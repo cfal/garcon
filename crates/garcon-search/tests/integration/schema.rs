@@ -1099,6 +1099,40 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     assert_eq!(exact.results[0].matched_message_count, 1);
     assert_eq!(exact.results[0].snippets.len(), 1);
     assert_eq!(exact.results[0].snippets[0].ordinal, 1);
+
+    let frontier = count as i64 + 250_000 - 20;
+    db.execute(
+        "WITH RECURSIVE extra(n) AS (VALUES(?1+1) UNION ALL SELECT n+1 FROM extra WHERE n<=?2)
+         INSERT INTO search_chunks SELECT NULL,'chat','view',n,0,NULL,?3 FROM extra",
+        rusqlite::params![
+            count as i64,
+            frontier,
+            zstd::bulk::compress(b"unrelated", 3).unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute("INSERT INTO search_chunks_fts(rowid, body) SELECT id, 'unrelated' FROM search_chunks WHERE ordinal > ?", [count as i64]).unwrap();
+    db.execute(
+        "UPDATE search_chat_state SET indexed_through=?1, target_through=?1",
+        [frontier + 1],
+    )
+    .unwrap();
+    for through_ordinal in [frontier, frontier + 1] {
+        let scope = [TranscriptSearchAllowedChat {
+            through_ordinal: through_ordinal as u64,
+            ..allowed[0].clone()
+        }];
+        let result = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&["broadmarker"]), &scope)
+            },
+        )
+        .unwrap();
+        assert_eq!(result.index.results_truncated, through_ordinal > frontier);
+        assert_eq!(result.results.is_empty(), through_ordinal > frontier);
+    }
 }
 
 #[test]
