@@ -96,7 +96,7 @@ impl Reader {
         let search = matches!(request, ReaderRequest::Search(_));
         self.searches
             .retain(|_, active| !active.reply.send.is_closed());
-        let response = self.process(identity.request_id, request, &reply);
+        let response = self.process(identity.request_id, request, &reply, retired);
         if search && response.is_err() {
             self.searches.remove(&identity.request_id);
         }
@@ -120,6 +120,7 @@ impl Reader {
         request_id: u64,
         request: ReaderRequest,
         reply: &Reply<ReaderEvent>,
+        retired: &CancellationToken,
     ) -> Result<Option<ReaderEvent>, WorkerFailure> {
         match request {
             ReaderRequest::Open(path) => {
@@ -170,7 +171,7 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let result = interruptible(connection, reply, |connection| {
+                let result = interruptible(connection, reply, retired, |connection| {
                     search_transcript_index_with(
                         connection,
                         SearchIndexOptions {
@@ -212,17 +213,22 @@ fn unavailable() -> WorkerFailure {
 fn interruptible<T, E: From<rusqlite::Error>>(
     db: &mut Connection,
     reply: &Reply<ReaderEvent>,
+    retired: &CancellationToken,
     query: impl FnOnce(&Connection) -> Result<T, E>,
 ) -> Result<T, E> {
     let sender = reply.send.clone();
-    db.progress_handler(1000, Some(move || sender.is_closed()))?;
+    let retired = retired.clone();
+    db.progress_handler(
+        1000,
+        Some(move || sender.is_closed() || retired.is_cancelled()),
+    )?;
     let result = query(db);
     db.progress_handler(0, None::<fn() -> bool>)?;
     result
 }
 
 #[test]
-fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
+fn dropped_reply_and_retirement_interrupt_sql_and_leave_the_connection_usable() {
     use crate::{
         query::TranscriptSearchOrder,
         schema::{ChunkBodyEncoder, open_search_database},
@@ -252,7 +258,8 @@ fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
         db: Some(open_search_read_database(&path).unwrap()),
         ..Reader::default()
     };
-    for request_id in [1, 2] {
+    for request_id in [1, 2, 3] {
+        let retired = CancellationToken::new();
         let (send, mut receive) = mpsc::channel(1);
         let reply = Reply {
             identity: WorkerIdentity {
@@ -270,10 +277,12 @@ fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
             snippet_limit: 1,
         });
         reader
-            .process(request_id, ReaderRequest::Search(start), &reply)
+            .process(request_id, ReaderRequest::Search(start), &reply, &retired)
             .unwrap();
         if request_id == 1 {
             receive.close();
+        } else if request_id == 2 {
+            retired.cancel();
         }
         let frame = ReaderFrame::SearchAllowlistChunk {
             chunk_index: 0,
@@ -284,8 +293,8 @@ fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
                 through_ordinal: 200,
             }],
         };
-        let result = reader.process(request_id, ReaderRequest::Search(frame), &reply);
-        if request_id == 1 {
+        let result = reader.process(request_id, ReaderRequest::Search(frame), &reply, &retired);
+        if request_id != 3 {
             assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
         } else {
             let Some(ReaderEvent::SearchResult(result)) = result.unwrap() else {
