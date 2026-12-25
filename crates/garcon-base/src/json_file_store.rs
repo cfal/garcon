@@ -517,12 +517,7 @@ async fn write_candidate(
 }
 
 pub fn sync_directory_blocking(dir: impl AsRef<Path>) -> io::Result<()> {
-    let result = (|| {
-        #[cfg(feature = "test-support")]
-        testing::check_directory_sync(dir.as_ref())?;
-        std::fs::File::open(dir).and_then(|file| file.sync_all())
-    })();
-    match result {
+    match std::fs::File::open(dir).and_then(|file| file.sync_all()) {
         Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
         result => result,
     }
