@@ -7,6 +7,7 @@ interface ChatListFixture {
 	lastSelectedChatId?: string | null;
 	workflowRuns?: WorkflowSidebarRun[];
 	sidebarOrder?: string[];
+	workflowRunsAvailable?: boolean;
 }
 
 export function chatListResponse({
@@ -18,6 +19,7 @@ export function chatListResponse({
 		...sessions.map((session) => session.id),
 		...workflowRuns.map((run) => run.runId),
 	],
+	workflowRunsAvailable = true,
 }: ChatListFixture = {}): ChatListResponse {
 	return {
 		sessions,
@@ -25,5 +27,6 @@ export function chatListResponse({
 		lastSelectedChatId,
 		workflowRuns,
 		sidebarOrder,
+		workflowRunsAvailable,
 	};
 }

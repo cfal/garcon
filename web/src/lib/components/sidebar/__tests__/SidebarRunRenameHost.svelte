@@ -24,6 +24,7 @@
 		get runs() {
 			return run ? [run] : [];
 		},
+		runsAvailable: true,
 		toggle: () => {},
 		openRun: () => {},
 		openChat: () => {},

@@ -1960,6 +1960,7 @@
 	"sidebar_workflow_item_open_chat": "Open chat {name}",
 	"sidebar_workflow_item_open_chat_detail": "Open chat {name}, {detail}",
 	"sidebar_workflow_item_owned_chat_detail": "Linked chat {name}, {detail}",
+	"sidebar_workflow_runs_unavailable": "Workflow runs are unavailable. A server restart may help. Chats still work.",
 	"settings_sidebar_inactivity_duration": "Inactivity duration",
 	"settings_sidebar_inactivity_duration_2_days": "2 days",
 	"settings_sidebar_inactivity_duration_3_days": "3 days",

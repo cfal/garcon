@@ -28,6 +28,7 @@
 
 	const controls: SidebarWorkflowControls = {
 		runs: [],
+		runsAvailable: true,
 		toggle(key) {
 			onToggle(key);
 		},

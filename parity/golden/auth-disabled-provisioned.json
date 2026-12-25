@@ -64,7 +64,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -91,7 +92,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -543,7 +545,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "87",
+          "content-length": "116",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -585,7 +587,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -652,7 +655,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -676,7 +680,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "87",
+          "content-length": "116",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -718,7 +722,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -785,7 +790,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {

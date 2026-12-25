@@ -89,6 +89,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 			runs: readonly string[];
 			order: readonly string[];
 			status: string;
+			runsAvailable: boolean;
 		} | null = null;
 		store.onChatListFetchStart((generation) => {
 			started = generation;
@@ -100,6 +101,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 				runs: store.workflowRuns.map((run) => run.runId),
 				order: store.sidebarOrder,
 				status: store.chatListStatus,
+				runsAvailable: store.workflowRunsAvailable,
 			};
 		});
 
@@ -112,8 +114,49 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 			runs: ['run-archived', 'run-open'],
 			order: ['run-archived', 'chat-a', 'run-open', 'chat-b'],
 			status: 'ready',
+			runsAvailable: true,
 		});
 		expect(store.workflowRuns).toBe(runs);
+	});
+
+	it('keeps the runs-unavailable flag beside an empty run roster until a list reports runs again', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(
+				chatListResponse({ sessions: [chat('chat-a')], workflowRunsAvailable: false }),
+			)
+			.mockRejectedValueOnce(new Error('Offline'))
+			.mockResolvedValueOnce(
+				chatListResponse({
+					sessions: [chat('chat-a')],
+					workflowRuns: [workflowSidebarRun('run-a')],
+				}),
+			);
+		const store = new ChatSessionsStore({ listChats });
+		expect(store.workflowRunsAvailable).toBe(true);
+		let published: boolean | null = null;
+		store.onChatListRefresh(() => {
+			published = store.workflowRunsAvailable;
+		});
+
+		await store.refreshChats();
+		expect(store.workflowRunsAvailable).toBe(false);
+		expect(published).toBe(false);
+		expect(store.workflowRuns).toEqual([]);
+		expect(store.sidebarOrder).toEqual(['chat-a']);
+		expect(store.chatListStatus).toBe('ready');
+
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await store.quietRefreshChats();
+		expect(store.workflowRunsAvailable).toBe(false);
+
+		await store.quietRefreshChats();
+		expect(store.workflowRunsAvailable).toBe(true);
+		expect(published).toBe(true);
+		expect(store.workflowRuns.map((run) => run.runId)).toEqual(['run-a']);
+
+		store.setOwner(null);
+		expect(store.workflowRunsAvailable).toBe(true);
 	});
 
 	it('keeps the last good combined roster when a quiet refresh fails', async () => {
@@ -467,14 +510,14 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		const listChats = vi
 			.fn()
 			.mockRejectedValueOnce(
-				new ApiError(503, 'Storage unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE'),
+				new ApiError(500, 'List unavailable', 'INTERNAL_ERROR'),
 			)
 			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-a')] }));
 		const store = new ChatSessionsStore({ listChats, notifyError });
 		const refreshing = store.refreshChats();
 		await flushMicrotasks();
 		expect(store.chatListStatus).toBe('error');
-		expect(store.chatListError).toBe('Storage unavailable');
+		expect(store.chatListError).toBe('List unavailable');
 		expect(store.isLoadingChats).toBe(false);
 		expect(notifyError).not.toHaveBeenCalled();
 
@@ -493,7 +536,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		const listChats = vi.fn();
 		for (let attempt = 0; attempt <= CHAT_LIST_RETRY_DELAYS_MS.length; attempt += 1) {
 			listChats.mockRejectedValueOnce(
-				new ApiError(503, 'Still unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE'),
+				new ApiError(500, 'Still unavailable', 'INTERNAL_ERROR'),
 			);
 		}
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -639,7 +682,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		vi.useFakeTimers();
 		const recovered = deferred<ChatListResponse>();
 		const listChats = vi.fn()
-			.mockRejectedValueOnce(new ApiError(503, 'Storage unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE'))
+			.mockRejectedValueOnce(new ApiError(500, 'List unavailable', 'INTERNAL_ERROR'))
 			.mockReturnValueOnce(recovered.promise);
 		const store = new ChatSessionsStore({ listChats });
 		store.setConnected(true);
@@ -724,7 +767,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	it('does not duplicate an active first-connect retry recovery', async () => {
 		vi.useFakeTimers();
 		const listChats = vi.fn()
-			.mockRejectedValueOnce(new ApiError(503, 'Storage unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE'))
+			.mockRejectedValueOnce(new ApiError(500, 'List unavailable', 'INTERNAL_ERROR'))
 			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-recovered')] }));
 		const store = new ChatSessionsStore({ listChats });
 		store.setConnected(true);
@@ -748,20 +791,20 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 				sessions: [chat('chat-a')],
 				workflowRuns: [workflowSidebarRun('run-a')],
 			}))
-			.mockRejectedValueOnce(new ApiError(503, 'Storage unavailable', 'WORKFLOW_STORAGE_UNAVAILABLE'))
+			.mockRejectedValueOnce(new ApiError(500, 'List unavailable', 'INTERNAL_ERROR'))
 			.mockReturnValueOnce(recovered.promise);
 		const store = new ChatSessionsStore({ listChats });
 		await store.refreshChats();
 		const quiet = store.quietRefreshChats();
 		await flushMicrotasks();
-		expect(store.chatListError).toBe('Storage unavailable');
+		expect(store.chatListError).toBe('List unavailable');
 		expect(store.isLoadingChats).toBe(false);
 		expect(store.workflowRuns.map((run) => run.runId)).toEqual(['run-a']);
 
 		await vi.advanceTimersByTimeAsync(CHAT_LIST_RETRY_DELAYS_MS[0]);
 		expect(store.isLoadingChats).toBe(true);
 		expect(store.workflowRuns.map((run) => run.runId)).toEqual(['run-a']);
-		expect(store.chatListError).toBe('Storage unavailable');
+		expect(store.chatListError).toBe('List unavailable');
 		recovered.resolve(chatListResponse({
 			sessions: [chat('chat-a')],
 			workflowRuns: [workflowSidebarRun('run-a')],
