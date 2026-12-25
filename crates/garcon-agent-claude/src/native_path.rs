@@ -525,9 +525,13 @@ pub async fn prepare_claude_native_session_relocation(
             .create(path::dirname(&target_path))
             .await?;
         let canonical_source = realpath(&source_path).await?;
-        let canonical_target = realpath(path::dirname(&target_path))
-            .await?
-            .join(path::basename(&target_path));
+        let canonical_target = match realpath(&target_path).await {
+            Ok(target) => target,
+            Err(error) if is_missing_path(&error) => realpath(path::dirname(&target_path))
+                .await?
+                .join(path::basename(&target_path)),
+            Err(error) => return Err(error.into()),
+        };
         if canonical_source == canonical_target {
             return Err(transcript_unavailable(
                 "Claude session source and destination refer to the same transcript",
