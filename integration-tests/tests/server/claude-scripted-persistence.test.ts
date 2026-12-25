@@ -284,7 +284,10 @@ describe('scripted Claude persistence', () => {
         chatId: id,
         select: (chat) => {
           const path = chat.nativeSession?.value.path;
-          return typeof path === 'string' && path.startsWith(`${profile.directory}/`) ? { ...chat, path } : null;
+          const { agentSessionId } = chat;
+          return agentSessionId && typeof path === 'string' && path.startsWith(`${profile.directory}/`)
+            ? { ...chat, agentSessionId, path }
+            : null;
         },
         timeoutMessage: `Chat ${id} did not store the session file of the relocated Claude profile.`,
       });
