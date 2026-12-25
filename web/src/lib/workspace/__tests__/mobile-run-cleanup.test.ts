@@ -117,7 +117,7 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 			presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
 		prepareChatSurfaceTransfer: () => null,
 		resolveSplitAdmission: resolveUnmeasuredWorkspaceSplit,
-		returnStackForTransient: (surfaceId) => presentation.returnStackForTransient(surfaceId),
+		returnStackForTransient: (surface) => presentation.returnStackForTransient(surface),
 		present: (surfaceId) => presentation.presentSurface(surfaceId),
 	});
 

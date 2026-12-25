@@ -1,8 +1,12 @@
 import { planDesktopReturnMutations } from './responsive-handoff.js';
-import type {
-	MobileReturnTarget,
-	WorkspaceLayoutMutation,
-	WorkspaceLayoutSnapshot,
+import {
+	SURFACE_KINDS,
+	isMobileOnlyCapable,
+	surfaceKind,
+	type MobileReturnTarget,
+	type SurfaceDescriptor,
+	type WorkspaceLayoutMutation,
+	type WorkspaceLayoutSnapshot,
 } from './surface-types.js';
 import { collectWindowNodes } from './window-tree.js';
 
@@ -27,11 +31,16 @@ export class MobilePresentationPlanner {
 	constructor(private readonly deps: MobilePresentationPlannerDeps) {}
 
 	returnStackForTransient(
-		nextSurfaceId: string,
+		surface: SurfaceDescriptor,
 		snapshot: WorkspaceLayoutSnapshot,
 		isMobile: boolean,
 	): readonly MobileReturnTarget[] {
-		if (!isMobile || snapshot.mobileActiveSurfaceId === nextSurfaceId) {
+		if (
+			!isMobile ||
+			snapshot.mobileActiveSurfaceId === surface.id ||
+			!isMobileOnlyCapable(surface) ||
+			!SURFACE_KINDS[surfaceKind(surface)].recordsReturnTarget
+		) {
 			return snapshot.mobileReturnStack;
 		}
 		const context = this.deps.getContext();

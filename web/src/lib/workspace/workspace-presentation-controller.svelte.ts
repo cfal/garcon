@@ -15,7 +15,7 @@ import { MobilePresentationPlanner } from './mobile-presentation-planner.js';
 import { selectMobileEntrySurface } from './responsive-handoff.js';
 import {
 	PORTABLE_SINGLETON_KINDS,
-	isTransientMobileSingletonKind,
+	SURFACE_KINDS,
 	isWorkflowRunSurface,
 	portableSingletonDescriptor,
 	singletonSurfaceId,
@@ -23,7 +23,7 @@ import {
 	type FocusOwner,
 	type PortableSingletonKind,
 	type PresentationHostId,
-	type TransientMobileSingletonKind,
+	type SurfaceDescriptor,
 	type WorkspaceLayoutMutation,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
@@ -60,21 +60,23 @@ class WorkspacePublicationInvariantError extends Error {
 	}
 }
 
-function transientMobileGitViewKinds(
-	snapshot: WorkspaceLayoutSnapshot,
-): TransientMobileSingletonKind[] {
+const SINGLETONS_CLOSING_ON_DESKTOP_RETURN = PORTABLE_SINGLETON_KINDS.filter(
+	(kind) => SURFACE_KINDS[kind].desktopReturn === 'close',
+);
+
+function kindsClosingOnDesktopReturn(snapshot: WorkspaceLayoutSnapshot): PortableSingletonKind[] {
 	return snapshot.mobileOnlySurfaceIds.flatMap((surfaceId) => {
 		const surface = snapshot.surfaces[surfaceId];
-		return surface?.type === 'singleton' && isTransientMobileSingletonKind(surface.kind)
+		return surface?.type === 'singleton' && SURFACE_KINDS[surface.kind].desktopReturn === 'close'
 			? [surface.kind]
 			: [];
 	});
 }
 
-function removeTransientMobileGitViews(
+function removeSurfacesClosingOnDesktopReturn(
 	snapshot: WorkspaceLayoutSnapshot,
 ): WorkspaceLayoutMutation[] {
-	return transientMobileGitViewKinds(snapshot).map((kind) => ({
+	return kindsClosingOnDesktopReturn(snapshot).map((kind) => ({
 		type: 'remove-surface' as const,
 		surfaceId: singletonSurfaceId(kind),
 	}));
@@ -215,10 +217,10 @@ export class WorkspacePresentationController {
 	}
 
 	returnStackForTransient(
-		surfaceId: string,
+		surface: SurfaceDescriptor,
 	): ReturnType<MobilePresentationPlanner['returnStackForTransient']> {
 		return this.#mobilePresentation.returnStackForTransient(
-			surfaceId,
+			surface,
 			this.layout.snapshot,
 			this.isMobile,
 		);
@@ -477,12 +479,12 @@ export class WorkspacePresentationController {
 		this.deps.workspaceInteractionGate.cancelBeforeInertTransition();
 		const focusGeneration = this.#focusIntentGeneration;
 		const responsiveGeneration = ++this.#responsiveGeneration;
-		let plannedTransientKinds: TransientMobileSingletonKind[] = [];
+		let plannedClosingKinds: PortableSingletonKind[] = [];
 		let current: boolean;
 		try {
 			current = await this.commit(
 				(latest) => {
-					plannedTransientKinds = transientMobileGitViewKinds(latest);
+					plannedClosingKinds = kindsClosingOnDesktopReturn(latest);
 					return this.#mobilePresentation.planDesktopReturn(latest);
 				},
 				{ presentationMode: 'desktop' },
@@ -498,11 +500,11 @@ export class WorkspacePresentationController {
 				responsiveGeneration === this.#responsiveGeneration &&
 				this.#presentationMode === 'desktop'
 			) {
-				await this.#reconcileTransientMobileGitViews(plannedTransientKinds, responsiveGeneration);
+				await this.#reconcileDesktopReturnClosures(plannedClosingKinds, responsiveGeneration);
 			}
 			throw error;
 		}
-		await this.#reconcileTransientMobileGitViews(plannedTransientKinds, responsiveGeneration);
+		await this.#reconcileDesktopReturnClosures(plannedClosingKinds, responsiveGeneration);
 		if (
 			!current ||
 			responsiveGeneration !== this.#responsiveGeneration ||
@@ -515,25 +517,22 @@ export class WorkspacePresentationController {
 
 	async focusMobileSingleton(kind: PortableSingletonKind): Promise<void> {
 		this.deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const surfaceId = singletonSurfaceId(kind);
-		if (!this.layout.surface(surfaceId)) {
-			await this.commit([{ type: 'register-surface', surface: portableSingletonDescriptor(kind) }]);
+		const surface = portableSingletonDescriptor(kind);
+		if (!this.layout.surface(surface.id)) {
+			await this.commit([{ type: 'register-surface', surface }]);
 		}
 		const current = await this.commit([
 			{
 				type: 'set-mobile-presentation',
-				activeId: surfaceId,
-				returnStack:
-					kind === 'commit' || isTransientMobileSingletonKind(kind)
-						? this.#mobilePresentation.returnStackForTransient(
-								surfaceId,
-								this.layout.snapshot,
-								this.isMobile,
-							)
-						: this.layout.snapshot.mobileReturnStack,
+				activeId: surface.id,
+				returnStack: this.#mobilePresentation.returnStackForTransient(
+					surface,
+					this.layout.snapshot,
+					this.isMobile,
+				),
 			},
 		]);
-		if (current) this.presentSurface(surfaceId);
+		if (current) this.presentSurface(surface.id);
 	}
 
 	async mobileBack(): Promise<void> {
@@ -640,29 +639,29 @@ export class WorkspacePresentationController {
 		}
 	}
 
-	async #reconcileTransientMobileGitViews(
-		plannedKinds: readonly TransientMobileSingletonKind[],
+	async #reconcileDesktopReturnClosures(
+		plannedKinds: readonly PortableSingletonKind[],
 		responsiveGeneration: number,
 	): Promise<void> {
-		this.#disposeAbsentTransientMobileGitViews(plannedKinds);
+		this.#disposeClosedSingletons(plannedKinds);
 		if (
 			responsiveGeneration !== this.#responsiveGeneration ||
 			this.#presentationMode !== 'desktop'
 		) {
 			return;
 		}
-		let reconciledKinds: TransientMobileSingletonKind[] = [];
+		let reconciledKinds: PortableSingletonKind[] = [];
 		await this.commitDestroyedRemovals(
-			(['git-history', 'git-compare'] as const).map((kind) => singletonSurfaceId(kind)),
+			SINGLETONS_CLOSING_ON_DESKTOP_RETURN.map(singletonSurfaceId),
 			(latest) => {
-				reconciledKinds = transientMobileGitViewKinds(latest);
-				return removeTransientMobileGitViews(latest);
+				reconciledKinds = kindsClosingOnDesktopReturn(latest);
+				return removeSurfacesClosingOnDesktopReturn(latest);
 			},
 		);
-		this.#disposeAbsentTransientMobileGitViews([...plannedKinds, ...reconciledKinds]);
+		this.#disposeClosedSingletons([...plannedKinds, ...reconciledKinds]);
 	}
 
-	#disposeAbsentTransientMobileGitViews(kinds: readonly TransientMobileSingletonKind[]): void {
+	#disposeClosedSingletons(kinds: readonly PortableSingletonKind[]): void {
 		for (const kind of new Set(kinds)) {
 			if (!this.layout.surface(singletonSurfaceId(kind))) this.deps.singletons.disposeSurface(kind);
 		}

@@ -66,7 +66,12 @@
 	import { AppShellSidebarWorkflows } from './app-shell-sidebar-workflows.svelte.js';
 	import { createAppShellMobileDrawer } from './app-shell-mobile-drawer.js';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
-	import { workflowRunSurface, type WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
+	import {
+		SURFACE_KINDS,
+		surfaceKind,
+		workflowRunSurface,
+		type WorkspaceWindowEdge,
+	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
@@ -195,21 +200,10 @@
 		}
 		return 'chat';
 	});
-	const mobileTransientSurface = $derived(
-		mobileActiveDescriptor?.type === 'file' ||
-			mobileActiveDescriptor?.type === 'workflow-editor' ||
-			mobileActiveDescriptor?.type === 'workflow-run' ||
-			mobileActiveDescriptor?.type === 'browser' ||
-			(mobileActiveDescriptor?.type === 'singleton' &&
-				(mobileActiveDescriptor.kind === 'commit' ||
-					mobileActiveDescriptor.kind === 'chat-map' ||
-					mobileActiveDescriptor.kind === 'chat-canvas' ||
-					mobileActiveDescriptor.kind === 'pull-requests' ||
-					mobileActiveDescriptor.kind === 'chat-board' ||
-					mobileActiveDescriptor.kind === 'tickets' ||
-					mobileActiveDescriptor.kind === 'usage' ||
-					mobileActiveDescriptor.kind === 'git-history' ||
-					mobileActiveDescriptor.kind === 'git-compare')),
+	const hidesMobileTabBar = $derived(
+		mobileActiveDescriptor
+			? SURFACE_KINDS[surfaceKind(mobileActiveDescriptor)].phoneNavigation !== 'tab-bar'
+			: false,
 	);
 	let notificationDesktopInlineStartPx = $derived(
 		!isMobile && !hideChatList && !chatListAutohideActive && localSettings.chatListDock === 'left'
@@ -812,7 +806,7 @@
 					chatActions={workspaceChatActions}
 				/>
 			</div>
-			{#if isMobile && !mobileKeyboardVisible && !mobileTransientSurface}
+			{#if isMobile && !mobileKeyboardVisible && !hidesMobileTabBar}
 				<BottomTabBar
 					activeItem={mobileActiveTab}
 					extras={localSettings.mobileNavigationExtras}

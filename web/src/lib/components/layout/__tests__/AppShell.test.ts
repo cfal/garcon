@@ -39,6 +39,12 @@ import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.s
 import { AppShellSidebarRosterStub } from './AppShellSidebarRosterStub.svelte.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
+import {
+	SURFACE_KIND_BEHAVIOUR,
+	SURFACE_KINDS_UNDER_TEST,
+	snapshotWithActivePhoneSurface,
+	surfaceOfKind,
+} from '$lib/workspace/__tests__/surface-kind-behaviour-fixtures.js';
 
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 const shortcuts = vi.hoisted(() => ({ userInteractionGeneration: 0 }) satisfies Pick<WorkspaceShortcutDispatcher, 'userInteractionGeneration'>);
@@ -134,6 +140,10 @@ vi.mock('$lib/components/sidebar/search/SidebarSearchDialogs.svelte', async () =
 }));
 
 const AppShell = (await import('../AppShell.svelte')).default;
+const kindCases = SURFACE_KINDS_UNDER_TEST.map((kind) => ({
+	kind,
+	...SURFACE_KIND_BEHAVIOUR[kind],
+}));
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -1293,28 +1303,22 @@ describe('AppShell responsive workspace binding', () => {
 		},
 	);
 
-	it.each(['git-history', 'git-compare', 'chat-map', 'chat-canvas', 'pull-requests'] as const)(
-		'hides the mobile bottom bar for transient %s',
-		async (kind) => {
+	it.each(kindCases)(
+		'shows the phone tab bar with $kind active: $phoneNavigation',
+		({ kind, phoneNavigation }) => {
 			const workspace = installContext();
-			const surfaceId = `singleton:${kind}`;
-			const mobile = reduceWorkspaceLayout(workspace.layout.snapshot, [
-				{
-					type: 'register-surface',
-					surface: portableSingletonDescriptor(kind),
-				},
-				{
-					type: 'set-mobile-presentation',
-					activeId: surfaceId,
-					returnStack: [],
-				},
-			]);
+			const mobile = snapshotWithActivePhoneSurface(
+				workspace.layout.snapshot,
+				surfaceOfKind(kind),
+			);
 			workspace.layout.publish(workspace.layout.revision, mobile);
 			workspace.isMobile = true;
 			setViewportWidth(390, false);
 
 			render(AppShell);
-			expect(screen.queryByTestId('bottom-tab-bar-stub')).toBeNull();
+			expect(Boolean(screen.queryByTestId('bottom-tab-bar-stub'))).toBe(
+				phoneNavigation === 'tab-bar',
+			);
 		},
 	);
 

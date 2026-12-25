@@ -193,7 +193,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			prepareChatSurfaceTransfer: (transfer) =>
 				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
 			resolveSplitAdmission: deps.resolveSplitAdmission,
-			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
+			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
 		this.#fileDialog = new FileDialogCoordinator({
@@ -245,7 +245,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			cancelWorkspaceDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
 			commit,
 			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
-			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
+			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
 			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
 			closeSurface: (surfaceId) => this.closeSurface(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
@@ -800,7 +800,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		}
 		if (this.layout.snapshot.mobileOnlySurfaceIds.includes(surfaceId) || this.isMobile) {
 			this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-			const returnStack = this.#presentation.returnStackForTransient(surfaceId);
+			const returnStack = this.#presentation.returnStackForTransient({
+				id: surfaceId,
+				type: 'file',
+				fileSessionId: sessionId,
+			});
 			const current = await this.#presentation.commit([
 				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
 			]);
@@ -935,13 +939,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		publication?: { publish(): void; rollback(): void },
 	): Promise<FilePlacementResult> {
 		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const returnStack = this.#presentation.returnStackForTransient(surfaceId);
+		const surface = { id: surfaceId, type: 'file' as const, fileSessionId: sessionId };
+		const returnStack = this.#presentation.returnStackForTransient(surface);
 		const current = await this.#presentation.commit(
 			[
-				{
-					type: 'register-surface',
-					surface: { id: surfaceId, type: 'file', fileSessionId: sessionId },
-				},
+				{ type: 'register-surface', surface },
 				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
 			],
 			{ publication },

@@ -33,6 +33,7 @@
 		type WorkspaceWindowTabState,
 	} from '$lib/workspace/surface-types.js';
 	import WorkspaceSurfaceIcon from './WorkspaceSurfaceIcon.svelte';
+	import { WORKSPACE_WINDOW_ADD_LABELS } from './workspace-surface-presentation.js';
 	import WorkspaceWindowMenuRoot from './WorkspaceWindowMenuRoot.svelte';
 	import {
 		workspaceWindowAddControlsWidth,
@@ -142,19 +143,6 @@
 	const availableSingletonKinds = $derived(
 		PORTABLE_SINGLETON_KINDS.filter((kind) => !tabs.order.includes(singletonSurfaceId(kind))),
 	);
-	const singletonLabels: Record<PortableSingletonKind, () => string> = {
-		git: m.workspace_surface_git_workbench,
-		'git-history': m.workspace_surface_git_history,
-		'git-compare': m.workspace_surface_git_compare,
-		'pull-requests': m.workspace_surface_pull_requests,
-		files: m.workspace_surface_files,
-		commit: m.workspace_surface_commit,
-		'chat-map': m.workspace_surface_chat_map,
-		'chat-canvas': m.workspace_surface_chat_canvas,
-		'chat-board': m.workspace_surface_chat_board,
-		tickets: m.tickets_title,
-		usage: m.workspace_surface_usage,
-	};
 	const eligibleActions = $derived.by((): readonly WorkspaceWindowAddAction[] => {
 		const actions: WorkspaceWindowAddAction[] = [];
 		for (const view of ADD_VIEWS) {
@@ -218,7 +206,7 @@
 		return {
 			id: `singleton:${kind}`,
 			kind,
-			label: openSingletonLabel(kind),
+			label: WORKSPACE_WINDOW_ADD_LABELS[kind](),
 			onclick: () => openSingleton(kind),
 		};
 	}
@@ -233,13 +221,6 @@
 
 	function openSingleton(kind: PortableSingletonKind): void {
 		void workspace.openSingletonAsTab(kind, windowId).catch(notifyFailure);
-	}
-
-	function openSingletonLabel(kind: PortableSingletonKind): string {
-		if (kind === 'chat-map') return m.workspace_open_chat_map();
-		if (kind === 'chat-canvas') return m.workspace_open_chat_canvas();
-		if (kind === 'chat-board') return m.workspace_open_chat_board();
-		return m.workspace_open_surface({ surface: singletonLabels[kind]() });
 	}
 
 	async function createTerminal(executorId?: string): Promise<void> {
