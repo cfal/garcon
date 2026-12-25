@@ -389,7 +389,8 @@ async fn sidebar_rows_join_current_membership_and_preserve_moved_descendants() {
                 .register_workflow_run(
                     run.clone(),
                     WorkflowRunEntry {
-                        definition_id: "definition".into(),
+                        parent_chat_id: None,
+                        definition_id: Some("definition".into()),
                         project_path: "/project".into(),
                         executor_id: "local".into(),
                         title: "Workflow".into(),

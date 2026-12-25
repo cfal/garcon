@@ -2293,7 +2293,8 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
 
 fn workflow_record() -> garcon_chats::registry_contracts::WorkflowRunEntry {
     garcon_chats::registry_contracts::WorkflowRunEntry {
-        definition_id: "definition".into(),
+        parent_chat_id: None,
+        definition_id: Some("definition".into()),
         project_path: "/workspace/project".into(),
         executor_id: "local".into(),
         title: "Review".into(),
@@ -2516,7 +2517,8 @@ async fn workflow_save_confirms_only_the_installed_executor_after_an_uncertain_m
         registry.flush().await.unwrap();
         let run = id(THIRD);
         let record = garcon_chats::registry_contracts::WorkflowRunEntry {
-            definition_id: "definition".into(),
+            parent_chat_id: None,
+            definition_id: Some("definition".into()),
             executor_id: EXECUTOR.into(),
             project_path: "/remote".into(),
             title: "Example".into(),

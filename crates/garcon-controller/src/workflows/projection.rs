@@ -239,6 +239,7 @@ fn decorate_sidebar_runs(
     let pinned = registry.pinned_chat_ids(settings);
     for run in runs {
         if let Some(entry) = snapshot.workflow_runs.get(run.run_id.as_str()) {
+            run.parent_chat_id.clone_from(&entry.parent_chat_id);
             run.executor_id.clone_from(&entry.executor_id);
             run.project_path.clone_from(&entry.project_path);
         }
@@ -289,6 +290,7 @@ fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
         links_truncated,
     } = run;
     WorkflowSidebarRun {
+        parent_chat_id: None,
         project_path: Default::default(),
         executor_id: Default::default(),
         is_pinned: Default::default(),

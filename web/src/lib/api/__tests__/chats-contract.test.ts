@@ -256,7 +256,9 @@ describe('chats API contract', () => {
 			sessions: [sidebarChat(chatId)],
 			total: 1,
 			lastSelectedChatId: chatId,
-			workflowRuns: [workflowRun(runId)],
+			workflowRuns: [
+				{ ...workflowRun(runId), origin: { kind: 'chat', chatId }, parentChatId: chatId },
+			],
 			workflowRunsAvailable: true,
 			sidebarOrder: [chatId, runId],
 		};
@@ -302,6 +304,10 @@ describe('chats API contract', () => {
 		};
 		const cases: Array<[Record<string, unknown>, string]> = [
 			[{ ...valid, workflowRuns: undefined }, 'workflowRuns'],
+			[
+				{ ...valid, workflowRuns: [{ ...workflowRun(runId), parentChatId: chatId }] },
+				'workflowRuns[0].parentChatId',
+			],
 			[{ ...valid, sidebarOrder: undefined }, 'sidebarOrder'],
 			[{ ...valid, workflowRunsAvailable: undefined }, 'workflowRunsAvailable'],
 			[{ ...valid, workflowRunsAvailable: 'true' }, 'workflowRunsAvailable'],

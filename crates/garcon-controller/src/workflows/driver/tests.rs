@@ -1057,7 +1057,8 @@ impl Harness {
             .register_workflow_run(
                 ChatId::parse_str(RUN).unwrap(),
                 garcon_chats::registry_contracts::WorkflowRunEntry {
-                    definition_id: "example".into(),
+                    parent_chat_id: None,
+                    definition_id: Some("example".into()),
                     project_path: "/synthetic/project".into(),
                     executor_id: EXECUTOR.into(),
                     title: "Example".into(),

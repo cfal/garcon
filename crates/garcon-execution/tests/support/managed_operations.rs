@@ -666,7 +666,8 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 .register_workflow_run(
                     run.clone(),
                     garcon_chats::registry_contracts::WorkflowRunEntry {
-                        definition_id: "example".into(),
+                        parent_chat_id: None,
+                        definition_id: Some("example".into()),
                         project_path: "/canonical".into(),
                         executor_id: "local".into(),
                         title: "Example".into(),

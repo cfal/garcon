@@ -61,7 +61,8 @@ async fn register_run(chats: &Rc<ChatRegistry>, run: &ChatId) {
         .register_workflow_run(
             run.clone(),
             garcon_chats::registry_contracts::WorkflowRunEntry {
-                definition_id: "example".into(),
+                parent_chat_id: None,
+                definition_id: Some("example".into()),
                 project_path: "/real/project".into(),
                 executor_id: "local".into(),
                 title: "Example".into(),

@@ -213,6 +213,11 @@ async fn start_sidebar_run(service: &WorkflowRunService) -> String {
 }
 
 async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> String {
+    service.journal.start_run(sidebar_start(id)).await.unwrap();
+    id.to_owned()
+}
+
+fn sidebar_start(id: &str) -> StartRunRequest {
     let bundle = WorkflowBundle {
         run_defaults: None,
         entry: "main.py".into(),
@@ -220,63 +225,100 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
         files: BTreeMap::from([("main.py".into(), "value = 1".into())]),
     };
     let digest = bundle.digest();
-    let run_id = id.to_owned();
-    service
-        .journal
-        .start_run(StartRunRequest {
-            receipt: Receipt {
-                actor: "browser:local".into(),
-                operation_id: format!("sidebar-http-{id}"),
-                intent_digest: format!("sha256:sidebar-http-{id}"),
+    StartRunRequest {
+        receipt: Receipt {
+            actor: "browser:local".into(),
+            operation_id: format!("sidebar-http-{id}"),
+            intent_digest: format!("sha256:sidebar-http-{id}"),
+        },
+        run_id: id.to_owned(),
+        source: RunSource::Unsaved {
+            bundle: Box::new(PinnedBundle {
+                digest: digest.clone(),
+                bundle,
+            }),
+        },
+        snapshot: RunSnapshot {
+            snapshot_version: 1,
+            ticket_store_id: None,
+            evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
+            bundle_digest: digest,
+            target: WorkflowTarget {
+                model_spec: None,
+                project_spec: None,
+                executor_id: "local".into(),
+                project_path: "/projects/synthetic".into(),
+                agent_id: "agent-a".into(),
             },
-            run_id: run_id.clone(),
-            source: RunSource::Unsaved {
-                bundle: Box::new(PinnedBundle {
-                    digest: digest.clone(),
-                    bundle,
-                }),
-            },
-            snapshot: RunSnapshot {
-                snapshot_version: 1,
-                ticket_store_id: None,
-                evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
-                bundle_digest: digest,
-                target: WorkflowTarget {
-                    model_spec: None,
-                    project_spec: None,
-                    executor_id: "local".into(),
-                    project_path: "/projects/synthetic".into(),
-                    agent_id: "agent-a".into(),
-                },
+            name: "Synthetic sidebar".into(),
+            inputs: BTreeMap::new(),
+            inputs_digest: "sha256:sidebar-inputs".into(),
+            program: WorkflowProgram {
                 name: "Synthetic sidebar".into(),
                 inputs: BTreeMap::new(),
-                inputs_digest: "sha256:sidebar-inputs".into(),
-                program: WorkflowProgram {
-                    name: "Synthetic sidebar".into(),
-                    inputs: BTreeMap::new(),
-                    actions: Vec::new(),
-                },
-                consent: RunConsent {
-                    preview_digest: "sha256:sidebar-preview".into(),
-                    bypass_confirmed: false,
-                    confirmed_by: "browser:local".into(),
-                    confirmed_username: None,
-                    confirmed_at: "2025-01-02T00:00:00.000Z".into(),
-                },
-                targets: RunTargets {
-                    selections: Vec::new(),
-                    executors: BTreeSet::new(),
-                    api_providers: BTreeSet::new(),
-                },
-                budget: RunBudget {
-                    launches: 1,
-                    per_action: BTreeMap::new(),
-                },
+                actions: Vec::new(),
             },
+            consent: RunConsent {
+                preview_digest: "sha256:sidebar-preview".into(),
+                bypass_confirmed: false,
+                confirmed_by: "browser:local".into(),
+                confirmed_username: None,
+                confirmed_at: "2025-01-02T00:00:00.000Z".into(),
+            },
+            targets: RunTargets {
+                selections: Vec::new(),
+                executors: BTreeSet::new(),
+                api_providers: BTreeSet::new(),
+            },
+            budget: RunBudget {
+                launches: 1,
+                per_action: BTreeMap::new(),
+            },
+        },
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_starting_chat_keeps_the_run_and_its_historical_origin() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, controller) = start_with_http_chats(&[FIRST_CHAT]).await;
+            let address = address_of(&controller);
+            let service = controller
+                .resources
+                .workflows
+                .as_ref()
+                .unwrap()
+                .run_service()
+                .unwrap();
+            let parent = garcon_contract::chat_id::ChatId::parse_str(FIRST_CHAT).unwrap();
+            service
+                .start_registered(sidebar_start(SECOND_RUN), Some(parent))
+                .await
+                .unwrap();
+            let origin = json!({"kind":"chat","chatId":FIRST_CHAT});
+            let (status, list) = exchange_path(address, "GET", CHATS_PATH, None).await;
+            assert_eq!(status, 200, "{list}");
+            assert_eq!(list["workflowRuns"][0]["parentChatId"], FIRST_CHAT);
+            let (status, body) = exchange_path(
+                address,
+                "DELETE",
+                CHATS_PATH,
+                Some(&json!({"chatId":FIRST_CHAT})),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let (status, list) = exchange_path(address, "GET", CHATS_PATH, None).await;
+            assert_eq!(status, 200, "{list}");
+            assert_eq!(list["sidebarOrder"], json!([SECOND_RUN]));
+            assert!(list["workflowRuns"][0].get("parentChatId").is_none());
+            assert_eq!(list["workflowRuns"][0]["origin"], origin);
+            let (status, filtered) = exchange(address, "GET", "/runs?origin=chat", None).await;
+            assert_eq!(status, 200, "{filtered}");
+            assert_eq!(filtered["runs"][0]["origin"], origin);
+            controller.shutdown().await.unwrap();
         })
-        .await
-        .unwrap();
-    run_id
+        .await;
 }
 
 #[tokio::test]
@@ -503,7 +545,8 @@ async fn seed_interleaved_sidebar() -> (tempfile::TempDir, super::Controller, Va
         .register_workflow_run(
             garcon_contract::chat_id::ChatId::parse_str(&second).unwrap(),
             garcon_chats::registry_contracts::WorkflowRunEntry {
-                definition_id: "example".into(),
+                parent_chat_id: None,
+                definition_id: Some("example".into()),
                 project_path: "/projects/synthetic".into(),
                 executor_id: "local".into(),
                 title: "Synthetic second sidebar".into(),
@@ -626,7 +669,8 @@ async fn owned_branch(
         .register_workflow_run(
             ChatId::parse_str(&run).unwrap(),
             WorkflowRunEntry {
-                definition_id: "example".into(),
+                parent_chat_id: None,
+                definition_id: Some("example".into()),
                 project_path: "/projects/synthetic".into(),
                 executor_id: "local".into(),
                 title: "Synthetic sidebar".into(),

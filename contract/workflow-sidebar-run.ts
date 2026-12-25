@@ -13,6 +13,7 @@ type Fail = (field: string) => never;
 
 const U32_MAX = 0xffff_ffff;
 const RUN_KEYS: readonly string[] = [
+  'parentChatId',
   'projectPath',
   'executorId',
   'isArchived',
@@ -47,6 +48,12 @@ export function parseWorkflowSidebarRun(value: unknown, path: string, fail: Fail
   const ownedChatIds = chatIds(source.ownedChatIds, `${path}.ownedChatIds`, fail);
   const owned = new Set(ownedChatIds);
   if (childChatIds.some((id) => !owned.has(id))) fail(`${path}.ownedChatIds`);
+  const origin = parseWorkflowRunOrigin(source.origin, `${path}.origin`, fail);
+  const parentChatId = source.parentChatId === undefined
+    ? undefined
+    : chatId(source.parentChatId, `${path}.parentChatId`, fail);
+  if (parentChatId !== undefined && (origin.kind !== 'chat' || parentChatId !== origin.chatId
+    || parentChatId === source.runId || owned.has(parentChatId))) fail(`${path}.parentChatId`);
   const definitionId = source.definitionId === undefined
     ? undefined
     : text(source.definitionId, `${path}.definitionId`, fail);
@@ -60,7 +67,8 @@ export function parseWorkflowSidebarRun(value: unknown, path: string, fail: Fail
     runId: text(source.runId, `${path}.runId`, fail),
     name: text(source.name, `${path}.name`, fail),
     status: runStatus(source.status, `${path}.status`, fail),
-    origin: parseWorkflowRunOrigin(source.origin, `${path}.origin`, fail),
+    origin,
+    ...(parentChatId === undefined ? {} : { parentChatId }),
     ...(definitionId === undefined ? {} : { definitionId }),
     updatedAt: canonicalTimestamp(source.updatedAt, `${path}.updatedAt`, fail),
     journalVersion: nonNegativeInteger(source.journalVersion, `${path}.journalVersion`, fail),

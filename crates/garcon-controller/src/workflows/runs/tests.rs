@@ -268,6 +268,145 @@ async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
 }
 
 #[tokio::test]
+async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
+    use garcon_chats::store::{ChatRemovalReason, NewChatRegistryEntry};
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use garcon_stores::workflows::records::PinnedBundle;
+
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let registry = &service.registry;
+            let chat = |id: &ChatId| {
+                NewChatRegistryEntry::new(
+                    id.clone(),
+                    "synthetic".into(),
+                    "model".into(),
+                    "/repo".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                )
+            };
+            let [parent, child, descendant] =
+                [1, 2, 3].map(|n| ChatId::parse_str(&sidebar_chat(n)).unwrap());
+            registry.add_chat(chat(&parent)).unwrap();
+            let request = browser();
+            let launch = preview_request(2);
+            let prepared = service
+                .prepare_start(
+                    launch.source,
+                    &launch.target,
+                    &launch.inputs,
+                    &workflow_data_digest(&launch.inputs),
+                    &launch.budget,
+                    request.signal(),
+                )
+                .await
+                .unwrap();
+            let digest = prepared.plan.preview_digest(&launch.budget);
+            let consent = service.consent(&request, digest.clone(), false).unwrap();
+            let (mut start, _reservation) = prepared
+                .request(
+                    receipt(&request, "saved", digest),
+                    launch.target,
+                    launch.inputs,
+                    launch.budget,
+                    consent,
+                    service,
+                )
+                .unwrap();
+            let saved = service
+                .start_registered(start.clone(), Some(parent.clone()))
+                .await
+                .unwrap();
+            assert!(saved.published.is_some());
+            let reservation = registry
+                .reserve_workflow_child(child.clone(), &saved.run_id)
+                .unwrap();
+            registry
+                .register_chat(chat(&child), Some(&reservation))
+                .unwrap();
+            let mut nested = chat(&descendant);
+            nested.entry.parent_chat_id = Some(child.clone());
+            registry.add_delegated_chat(nested).unwrap();
+            registry
+                .set_delegation_parent_phased(&descendant, None)
+                .await
+                .unwrap()
+                .unwrap();
+
+            let bundle = revision_bundle(2);
+            start.run_id = service.driver.allocate_run_id().unwrap().to_string();
+            start.receipt.operation_id = "unsaved".into();
+            start.snapshot.bundle_digest = bundle.digest();
+            start.snapshot.name = "Review".into();
+            start.source = RunSource::Unsaved {
+                bundle: Box::new(PinnedBundle {
+                    digest: bundle.digest(),
+                    bundle: bundle.clone(),
+                }),
+            };
+            for owner in [child, descendant] {
+                assert!(
+                    service
+                        .start_registered(start.clone(), Some(owner))
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(run_count(service).await, 1);
+            let run = service
+                .start_registered(start, Some(parent.clone()))
+                .await
+                .unwrap();
+            assert!(run.is_unsaved && run.published.is_none());
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+            let runs = sidebar(service, &request).await.unwrap();
+            assert_eq!(runs.len(), 2);
+            assert!(
+                runs.iter()
+                    .all(|r| r.parent_chat_id.as_ref() == Some(&parent))
+            );
+            assert_eq!(
+                service
+                    .bundle(&request, run.bundle_digest)
+                    .await
+                    .unwrap()
+                    .bundle,
+                bundle
+            );
+            assert_eq!(service.run_view(&run.run_id).await.unwrap().name, "Review");
+            service
+                .registry
+                .remove_chat(&parent, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            service.registry.flush().await.unwrap();
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.registry.add_chat(chat(&parent)).unwrap();
+            service.recover_registry().await.unwrap();
+            let runs = sidebar(service, &request).await.unwrap();
+            assert_eq!(runs.len(), 2);
+            for row in runs {
+                assert_eq!(row.parent_chat_id, None);
+                assert_eq!(
+                    row.origin,
+                    WorkflowRunOrigin::Chat {
+                        chat_id: parent.clone()
+                    }
+                );
+            }
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn starts_once_per_browser_intent_even_after_settings_change() {
     LocalSet::new()
         .run_until(async {
@@ -1969,8 +2108,10 @@ async fn simultaneous_starts_replay_one_registry_entry_and_repair_partial_writes
             let service = &harness.service;
             service.recover_registry().await.unwrap();
             assert_eq!(
-                service.registry.snapshot().workflow_runs[&id].definition_id,
-                "example"
+                service.registry.snapshot().workflow_runs[&id]
+                    .definition_id
+                    .as_deref(),
+                Some("example")
             );
             assert_eq!(
                 service.settings.snapshot().normal_chat_ids,

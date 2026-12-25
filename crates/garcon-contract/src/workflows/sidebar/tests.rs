@@ -368,6 +368,20 @@ fn rejects_repeated_run_ids_across_runs() {
 }
 
 #[test]
+fn live_parent_must_match_the_origin_and_cannot_be_owned() {
+    let mut run = valid_run(RUN_A);
+    run["parentChatId"] = json!(CHAT_B);
+    rejects("manual parent", &run);
+    run["origin"] = json!({"kind":"chat", "chatId":CHAT_A});
+    rejects("other parent", &run);
+    run["parentChatId"] = json!(CHAT_A);
+    let parsed: WorkflowSidebarRun = strict_json::decode(&run).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), run);
+    run["ownedChatIds"] = json!([CHAT_A]);
+    rejects("owned parent", &run);
+}
+
+#[test]
 fn origin_round_trips_and_rejects_malformed_shapes() {
     for origin in [
         json!({"kind": "chat", "chatId": "1700000000000001"}),

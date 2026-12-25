@@ -735,7 +735,11 @@ impl ChatRegistry {
             let mut state = self.state.borrow_mut();
             if state.snapshot.sessions.contains_key(&id)
                 || state.pending_children.contains_key(&id)
-                || run.definition_id.is_empty()
+                || run.definition_id.as_ref().is_some_and(String::is_empty)
+                || run
+                    .parent_chat_id
+                    .as_ref()
+                    .is_some_and(|id| !state.snapshot.can_start_workflow(id))
                 || (!run.project_path.is_empty() && run.executor_id.is_empty())
             {
                 return Err(invalid("Invalid workflow run identity"));
@@ -1017,6 +1021,11 @@ impl ChatRegistry {
             return Ok(false);
         };
         let snapshot = Rc::make_mut(&mut state.snapshot);
+        for run in snapshot.workflow_runs.values_mut() {
+            if run.parent_chat_id.as_ref() == Some(&id) {
+                run.parent_chat_id = None;
+            }
+        }
         let owner = snapshot
             .workflow_parents
             .shift_remove(&id)

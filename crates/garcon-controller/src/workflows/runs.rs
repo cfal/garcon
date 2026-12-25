@@ -583,6 +583,30 @@ impl WorkflowRunService {
         }
     }
 
+    pub(crate) async fn start_registered(
+        &self,
+        start: StartRunRequest,
+        parent: Option<garcon_contract::chat_id::ChatId>,
+    ) -> ExecutorResult<WorkflowRun> {
+        let group = SidebarGroup::from_launch(&start.snapshot);
+        let started = match parent {
+            Some(id) => {
+                if !self.registry.snapshot().can_start_workflow(&id) {
+                    return Err(invalid(
+                        "A workflow requires an existing chat outside a workflow run.",
+                    )
+                    .into());
+                }
+                self.journal.start_chat_run(start, id).await
+            }
+            None => self.journal.start_run(start).await,
+        }
+        .map_err(store_error)?;
+        self.ensure_registered(&started.run, Some(group)).await?;
+        self.driver.wake(&started.result.run_id);
+        Ok(run_view(&started.run))
+    }
+
     async fn resume_start(&self, id: &str) -> ExecutorResult<WorkflowRun> {
         let summary = self
             .journal
@@ -611,10 +635,15 @@ impl WorkflowRunService {
                 .register_workflow_run(
                     id.clone(),
                     garcon_chats::registry_contracts::WorkflowRunEntry {
-                        definition_id: summary
-                            .definition_id
-                            .clone()
-                            .ok_or_else(|| invalid("Workflow run requires a saved definition."))?,
+                        definition_id: summary.definition_id.clone(),
+                        parent_chat_id: match &summary.origin {
+                            WorkflowRunOrigin::Chat { chat_id }
+                                if self.registry.snapshot().can_start_workflow(chat_id) =>
+                            {
+                                Some(chat_id.clone())
+                            }
+                            _ => None,
+                        },
                         title: summary.name.clone(),
                         executor_id: group.executor_id,
                         project_path: group.project_path,
@@ -991,11 +1020,7 @@ impl WorkflowRuns for WorkflowRunService {
             consent,
             self,
         )?;
-        let group = SidebarGroup::from_launch(&start.snapshot);
-        let started = self.journal.start_run(start).await.map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(group)).await?;
-        self.driver.wake(&started.result.run_id);
-        Ok(run_view(&started.run))
+        self.start_registered(start, None).await
     }
 
     async fn runs(

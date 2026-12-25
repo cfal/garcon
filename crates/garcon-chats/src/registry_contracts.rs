@@ -277,7 +277,10 @@ impl Serialize for ChatRegistryEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunEntry {
-    pub definition_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_chat_id: Option<ChatId>,
     pub project_path: String,
     pub executor_id: String,
     pub title: String,
@@ -325,6 +328,10 @@ impl ChatRegistrySnapshot {
         if self.highest_id.as_ref() == Some(id) {
             self.allocation_high_water = Some(id.clone());
         }
+    }
+
+    pub fn can_start_workflow(&self, id: &ChatId) -> bool {
+        self.sessions.contains_key(id) && self.workflow_owner(id).is_none()
     }
 
     pub(crate) fn workflow_owner(&self, id: &ChatId) -> Option<&ChatId> {

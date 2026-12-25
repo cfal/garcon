@@ -493,6 +493,7 @@ export interface WorkflowSidebarAttention {
   budgetLimited: number;
 }
 export interface WorkflowSidebarRun {
+  parentChatId?: string;
   projectPath: string;
   executorId: string;
   isArchived: boolean;

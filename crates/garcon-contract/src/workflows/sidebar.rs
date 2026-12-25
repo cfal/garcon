@@ -96,6 +96,7 @@ pub struct WorkflowSidebarRun {
     pub name: String,
     pub status: WorkflowRunStatus,
     pub origin: WorkflowRunOrigin,
+    pub parent_chat_id: Option<ChatId>,
     pub definition_id: Option<String>,
     pub updated_at: String,
     pub journal_version: JsSafeU64,
@@ -118,6 +119,8 @@ struct WorkflowSidebarRunWire {
     name: String,
     status: WorkflowRunStatus,
     origin: WorkflowRunOrigin,
+    #[serde(default, deserialize_with = "present_string")]
+    parent_chat_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     definition_id: Option<String>,
     updated_at: String,
@@ -148,6 +151,13 @@ impl WorkflowSidebarRun {
         }
         let owned = unique_chat_ids(&self.owned_chat_ids)?;
         let direct = unique_chat_ids(&self.child_chat_ids)?;
+        if let Some(parent) = &self.parent_chat_id
+            && (!matches!(&self.origin, WorkflowRunOrigin::Chat { chat_id } if chat_id == parent)
+                || parent.as_str() == self.run_id
+                || owned.contains(parent))
+        {
+            return Err("Invalid workflow parent chat");
+        }
         if !direct.is_subset(&owned) {
             return Err("childChatIds must be included in ownedChatIds");
         }
@@ -177,6 +187,12 @@ impl TryFrom<WorkflowSidebarRunWire> for WorkflowSidebarRun {
             name: wire.name,
             status: wire.status,
             origin: wire.origin,
+            parent_chat_id: wire
+                .parent_chat_id
+                .as_deref()
+                .map(ChatId::parse_str)
+                .transpose()
+                .map_err(|_| "Invalid parentChatId")?,
             definition_id: wire.definition_id,
             updated_at: wire.updated_at,
             journal_version: wire.journal_version,
@@ -200,12 +216,17 @@ impl Serialize for WorkflowSidebarRun {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.check()
             .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let fields = if self.definition_id.is_some() { 17 } else { 16 };
+        let fields = 16
+            + usize::from(self.definition_id.is_some())
+            + usize::from(self.parent_chat_id.is_some());
         let mut wire = serializer.serialize_struct("WorkflowSidebarRun", fields)?;
         wire.serialize_field("runId", &self.run_id)?;
         wire.serialize_field("name", &self.name)?;
         wire.serialize_field("status", &self.status)?;
         wire.serialize_field("origin", &self.origin)?;
+        if let Some(parent) = &self.parent_chat_id {
+            wire.serialize_field("parentChatId", parent)?;
+        }
         if let Some(definition_id) = &self.definition_id {
             wire.serialize_field("definitionId", definition_id)?;
         }

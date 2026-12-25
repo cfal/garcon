@@ -114,7 +114,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             .map_err(|error| invalid(format!("Invalid workflow runs: {error}")))?;
         if parsed.workflow_runs.iter().any(|(id, run)| {
             sessions.contains_key(id.as_str())
-                || run.definition_id.is_empty()
+                || run.definition_id.as_ref().is_some_and(String::is_empty)
                 || (!run.project_path.is_empty() && run.executor_id.is_empty())
         }) {
             return Err(invalid("Invalid workflow run identity"));
@@ -139,6 +139,13 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         }) {
             return Err(invalid("Invalid workflow descendant binding"));
         }
+    }
+    if parsed.workflow_runs.values().any(|run| {
+        run.parent_chat_id
+            .as_ref()
+            .is_some_and(|id| !parsed.can_start_workflow(id))
+    }) {
+        return Err(invalid("Invalid workflow run parent"));
     }
     parsed.highest_id = parsed.workflow_runs.keys().max().cloned();
     if let Some(high) = object.get("allocationHighWater") {

@@ -97,7 +97,8 @@ fn another_run_gets_a_turn_before_a_wide_run_drains() -> TestResult {
             .register_workflow_run(
                 ChatId::parse_str(other)?,
                 garcon_chats::registry_contracts::WorkflowRunEntry {
-                    definition_id: "other".into(),
+                    parent_chat_id: None,
+                    definition_id: Some("other".into()),
                     project_path: "/synthetic/project".into(),
                     executor_id: EXECUTOR.into(),
                     title: "Second".into(),
