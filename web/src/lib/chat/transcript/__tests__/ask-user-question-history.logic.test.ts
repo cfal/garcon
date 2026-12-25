@@ -143,6 +143,34 @@ describe('historicalAskUserQuestion', () => {
 		expect(reconstructed.terminal).toMatchObject({ allowed: false, reason });
 	});
 
+	it('records no answer outcome for an empty successful result', () => {
+		const reconstructed = historicalAskUserQuestion(
+			question(),
+			new ToolResultMessage(TS, 'question-1', {}, false),
+		);
+
+		expect(reconstructed.terminal).toEqual({
+			state: 'resolved',
+			permissionOccurrenceId: 'ask-user-question-question-1',
+		});
+		expect(reconstructed.terminal.allowed).toBeUndefined();
+	});
+
+	it('retains unrecognized raw evidence without inferring an answer outcome', () => {
+		const raw = 'A1: User Skipped';
+		const reconstructed = historicalAskUserQuestion(
+			question(),
+			new ToolResultMessage(TS, 'question-1', { raw }, false),
+		);
+
+		expect(reconstructed.terminal).toEqual({
+			state: 'resolved',
+			permissionOccurrenceId: 'ask-user-question-question-1',
+			reason: raw,
+		});
+		expect(reconstructed.terminal.allowed).toBeUndefined();
+	});
+
 	it('reconstructs exact selected option ids from structured result metadata', () => {
 		const reconstructed = historicalAskUserQuestion(
 			question(),

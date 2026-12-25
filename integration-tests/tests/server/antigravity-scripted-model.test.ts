@@ -35,6 +35,18 @@ import { startAndObserveStartupPreferences } from '../../support/startup-prefere
 
 const TURN_TIMEOUT_MS = 120_000;
 
+const NATIVE_DEFAULT_REQUEST = {
+  model: 'gemini-4-neon',
+  body: { generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } } },
+};
+
+function proModelRequest(thinkingBudget: number) {
+  return {
+    model: 'gemini-3.1-pro-preview',
+    body: { generationConfig: { thinkingConfig: { thinkingBudget } } },
+  };
+}
+
 let environment: ScriptedAntigravityTestEnvironment | undefined;
 
 function requireEnvironment(): ScriptedAntigravityTestEnvironment {
@@ -214,9 +226,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
         chatId, projectPath: fixture.executionDirs.project, command: 'use the native default', model: agent.defaultModel,
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
-      expect(model.requests()).toMatchObject([{
-        model: 'gemini-3.1-pro-preview', body: { generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } },
-      }]);
+      expect(model.requests()).toMatchObject([NATIVE_DEFAULT_REQUEST]);
       model.assertSettled();
     }, { serverEnvironment });
   }, TURN_TIMEOUT_MS);
@@ -430,10 +440,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       expect(userContents(transcript)).toEqual(prompts);
       expect(assistantContents(transcript)).toEqual(replies);
       const requests = testEnvironment.model.requests();
-      const thinkingBudgets = native ? [1024, 1024, -1, 1024] : [1024, 1024, -1];
-      expect(requests).toMatchObject(thinkingBudgets.map((thinkingBudget) => ({
-        model: 'gemini-3.1-pro-preview', body: { generationConfig: { thinkingConfig: { thinkingBudget } } },
-      })));
+      const expectedRequests = native
+        ? [NATIVE_DEFAULT_REQUEST, NATIVE_DEFAULT_REQUEST, proModelRequest(-1), proModelRequest(1024)]
+        : [1024, 1024, -1].map(proModelRequest);
+      expect(requests).toMatchObject(expectedRequests);
       expect(await antigravityUpdaterSpawns(fixture.executionDirs)).toBe(0);
       testEnvironment.model.assertSettled();
     }, withScriptedAntigravity());

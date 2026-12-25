@@ -335,6 +335,18 @@ impl FakeAntigravityAgent {
         }));
     }
 
+    pub(crate) fn request_elicitation(&self, id: &str, params: Value) {
+        self.unanswered_permissions
+            .borrow_mut()
+            .insert(id.to_owned());
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "elicitation/create",
+            "params": params,
+        }));
+    }
+
     pub(crate) fn fail_prompt(&self, message: &str) {
         let id = self.take_open_prompt().0;
         self.send(

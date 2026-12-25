@@ -1,5 +1,7 @@
 use super::*;
 
+const INVALID_PARAMS: f64 = -32602.0;
+
 impl AcpAgentRuntime {
     pub(super) fn on_permission_request(
         &self,
@@ -33,6 +35,7 @@ impl AcpAgentRuntime {
         let tool_call = as_object(params.get("toolCall").unwrap_or(&Value::Null));
         let context = self.session_update_context(session);
         let converted = self.0.converter.permission_tool_use(tool_call, &context);
+        self.retire_ended_custom_requests(session, turn);
         let (aborted, mode) = {
             let turn = turn.borrow();
             (turn.aborted, turn.permission_mode)
@@ -45,12 +48,27 @@ impl AcpAgentRuntime {
             tool_call.get("kind"),
             self.0.policy.accepts_edits_on_client,
         );
-        let approval = permission_choice_outcome(
-            &options,
-            automatic.unwrap_or(AcpPermissionChoice::AllowOnce),
-        );
-        if automatic.is_some() || approval["outcome"]["outcome"] == "cancelled" {
-            return client.respond(request_id, approval);
+        let settle = {
+            let converter = Rc::clone(&self.0.converter);
+            let tool_call_id = tool_call
+                .get("toolCallId")
+                .and_then(as_string)
+                .unwrap_or_default()
+                .to_owned();
+            move |options: &[&Map<String, Value>], choice| {
+                let outcome = permission_choice_outcome(options, choice);
+                let allowed = choice != AcpPermissionChoice::Reject
+                    && outcome != permission_cancelled_outcome();
+                converter.approval_settled(&id, &tool_call_id, allowed);
+                outcome
+            }
+        };
+        let unanswerable = permission_choice_outcome(&options, AcpPermissionChoice::AllowOnce)
+            == permission_cancelled_outcome();
+        if let Some(choice) =
+            automatic.or_else(|| unanswerable.then_some(AcpPermissionChoice::AllowOnce))
+        {
+            return client.respond(request_id, settle(&options, choice));
         }
         let occurrence = (self.0.new_permission_id)();
         let tool = converted.unwrap_or_else(|| {
@@ -73,7 +91,7 @@ impl AcpAgentRuntime {
                     } else {
                         AcpPermissionChoice::AllowOnce
                     };
-                    permission_choice_outcome(&options, choice)
+                    settle(&options, choice)
                 }),
                 response_for_cancellation: Rc::new(|_| permission_cancelled_outcome()),
             },
@@ -91,22 +109,31 @@ impl AcpAgentRuntime {
     ) -> ExecutorResult<bool> {
         let occurrence = (self.0.new_permission_id)();
         let context = self.session_update_context(session);
-        let Some(request) = self.0.converter.custom_request_tool_use(
-            &AcpCustomRequest {
-                method,
-                params,
-                permission_occurrence_id: &occurrence,
-            },
-            &context,
-        ) else {
-            return Ok(false);
+        let custom = AcpCustomRequest {
+            method,
+            params,
+            permission_occurrence_id: &occurrence,
         };
-        if turn.borrow().aborted {
-            let client = Rc::clone(&session.borrow().client);
-            client.respond(
-                request_id,
-                (request.response_for_cancellation)(AcpRetireReason::Aborted),
-            )?;
+        let client = Rc::clone(&session.borrow().client);
+        let request = match self.0.converter.custom_request_tool_use(&custom, &context) {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(false),
+            Err(reason) => {
+                client.respond_error(request_id, INVALID_PARAMS, reason, None)?;
+                return Ok(true);
+            }
+        };
+        let retired = {
+            let turn = turn.borrow();
+            if turn.aborted {
+                Some(AcpRetireReason::Aborted)
+            } else {
+                (turn.completed || !turn.prompts.any_prompt_open())
+                    .then_some(AcpRetireReason::SessionComplete)
+            }
+        };
+        if let Some(reason) = retired {
+            client.respond(request_id, (request.response_for_cancellation)(reason))?;
         } else {
             self.request_permission(session, turn, request_id, occurrence, request);
         }
@@ -178,6 +205,7 @@ impl AcpAgentRuntime {
             .upgrade()
             .ok_or_else(no_longer_pending)?;
         if turn.borrow().source_retired
+            || !turn.borrow().prompts.any_prompt_open()
             || !self
                 .0
                 .state
@@ -215,38 +243,72 @@ impl AcpAgentRuntime {
         reason: AcpRetireReason,
     ) {
         let pending = turn.borrow().pending_permissions.clone();
-        let client = Rc::clone(&session.borrow().client);
-        let run_id = turn.borrow().operation.run_id.clone();
         for permission in pending {
-            if !self.remove_permission(&permission) {
-                continue;
-            }
-            let _ = client.respond(
-                permission.request_id.clone(),
-                (permission.response_for_cancellation)(reason),
-            );
-            self.flush_before_runtime_row(
-                session,
-                turn,
-                AcpRuntimeBoundary::PermissionSettlement {
-                    tool_call_id: permission.tool_call_id.clone(),
-                },
-            );
-            self.publish_turn_event(
-                turn,
-                AgentRuntimeEvent::Permission {
-                    run_id: run_id.clone(),
-                    lifecycle: AgentProviderPermissionLifecycle::Terminal(
-                        AgentTerminalPermission::Cancelled {
-                            permission_occurrence_id: permission.permission_occurrence_id.clone(),
-                            reason: Some(reason.as_str().to_owned()),
-                        },
-                    ),
-                    decision: None,
-                },
-            );
+            self.cancel_permission(session, turn, &permission, reason);
         }
         turn.borrow_mut().pending_permissions.clear();
+    }
+
+    pub(super) fn retire_ended_custom_requests(&self, session: &SessionRef, turn: &TurnRef) {
+        let ended = self
+            .0
+            .converter
+            .take_ended_custom_requests(&session.borrow().id);
+        if ended.is_empty() {
+            return;
+        }
+        let (retired, pending): (Vec<_>, Vec<_>) = turn
+            .borrow()
+            .pending_permissions
+            .iter()
+            .cloned()
+            .partition(|permission| ended.contains(&permission.permission_occurrence_id));
+        if retired.is_empty() {
+            return;
+        }
+        turn.borrow_mut().pending_permissions = pending;
+        for permission in retired {
+            self.cancel_permission(session, turn, &permission, AcpRetireReason::Cancelled);
+        }
+        self.announce_steerable(session, turn);
+    }
+
+    fn cancel_permission(
+        &self,
+        session: &SessionRef,
+        turn: &TurnRef,
+        permission: &Rc<PendingPermissionRequest>,
+        reason: AcpRetireReason,
+    ) {
+        if !self.remove_permission(permission) {
+            return;
+        }
+        let client = Rc::clone(&session.borrow().client);
+        let _ = client.respond(
+            permission.request_id.clone(),
+            (permission.response_for_cancellation)(reason),
+        );
+        self.flush_before_runtime_row(
+            session,
+            turn,
+            AcpRuntimeBoundary::PermissionSettlement {
+                tool_call_id: permission.tool_call_id.clone(),
+            },
+        );
+        let run_id = turn.borrow().operation.run_id.clone();
+        self.publish_turn_event(
+            turn,
+            AgentRuntimeEvent::Permission {
+                run_id,
+                lifecycle: AgentProviderPermissionLifecycle::Terminal(
+                    AgentTerminalPermission::Cancelled {
+                        permission_occurrence_id: permission.permission_occurrence_id.clone(),
+                        reason: Some(reason.as_str().to_owned()),
+                    },
+                ),
+                decision: None,
+            },
+        );
     }
 
     fn remove_permission(&self, permission: &Rc<PendingPermissionRequest>) -> bool {

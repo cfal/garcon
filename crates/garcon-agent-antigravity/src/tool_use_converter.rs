@@ -11,6 +11,8 @@ use garcon_js::{Number, OptionalNullable};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::question_form::{ASK_QUESTION_TOOL, tool_questions};
+
 pub(crate) const ANTIGRAVITY_TOOL_NAMESPACE: &str = "antigravity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -167,6 +169,24 @@ pub(crate) fn reports_plan_or_schedule(name: Option<&str>) -> bool {
     )
 }
 
+pub(crate) fn convert_antigravity_approval(
+    timestamp: &str,
+    call: &AntigravityToolCall,
+) -> ToolUseChatMessage {
+    match convert_antigravity_tool_use(timestamp, call) {
+        ToolUseChatMessage::AskUserQuestion {
+            timestamp, tool_id, ..
+        } => ToolUseChatMessage::External {
+            timestamp,
+            tool_id,
+            name: ASK_QUESTION_TOOL.to_owned(),
+            input: Opaque::from_value(Value::Object(call.input.clone())),
+            namespace: OptionalNullable::some(ANTIGRAVITY_TOOL_NAMESPACE.to_owned()),
+        },
+        tool => tool,
+    }
+}
+
 pub fn convert_antigravity_tool_use(
     timestamp: &str,
     call: &AntigravityToolCall,
@@ -233,6 +253,12 @@ fn convert_named_tool(
     let tool_id = id.to_owned();
     let string = |names: &[&str]| string_field(input, names);
     Some(match name {
+        ASK_QUESTION_TOOL => Tool::AskUserQuestion {
+            timestamp,
+            tool_id,
+            title: None,
+            questions: tool_questions(input)?,
+        },
         "run_command" => Tool::Bash {
             timestamp,
             tool_id,

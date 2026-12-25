@@ -76,6 +76,7 @@
 	);
 	const isResolved = $derived(terminal?.state === 'resolved');
 	const wasAllowed = $derived(isResolved && terminal?.allowed === true);
+	const answerNotRecorded = $derived(isResolved && terminal?.allowed === undefined);
 
 	type CardVariant = 'info' | 'success' | 'warning' | 'error' | 'neutral';
 
@@ -92,6 +93,8 @@
 		if (isResolved) return 'error';
 		return 'neutral';
 	});
+
+	const askUserQuestionCardVariant = $derived(answerNotRecorded ? 'neutral' : permCardVariant);
 
 	const resolvedOpacity = $derived(!isPending ? 'opacity-75' : '');
 
@@ -172,6 +175,7 @@
 	const askUserQuestionTitle = $derived.by(() => {
 		if (isPending) return askUserQuestionRequest?.title || m.chat_permission_question_required();
 		if (wasAllowed) return m.chat_permission_question_answered();
+		if (answerNotRecorded) return m.chat_permission_question_answer_not_recorded();
 		if (isResolved) return m.chat_permission_question_skipped();
 		return m.chat_permission_permission_cancelled();
 	});
@@ -343,7 +347,7 @@
 		{/snippet}
 	</ChatEventCard>
 {:else if askUserQuestionRequest}
-	<ChatEventCard variant={permCardVariant} class={resolvedOpacity}>
+	<ChatEventCard variant={askUserQuestionCardVariant} class={resolvedOpacity}>
 		{#snippet header()}
 			<div class="flex items-center gap-2">
 				<div

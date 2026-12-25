@@ -222,6 +222,7 @@ impl AcpAgentRuntime {
                 turn.reported_failure,
             )
         };
+        self.cancel_open_interaction(session, turn);
         self.complete_turn(session, turn);
         if open
             && !admission.is_some_and(CancellationToken::is_cancelled)
@@ -563,6 +564,7 @@ impl AcpAgentRuntime {
             rows.extend(self.0.converter.end_turn(&id, &context));
         }
         self.publish_messages(turn, rows);
+        self.retire_ended_custom_requests(session, turn);
     }
 
     fn log_panic(&self, report: &PanicReport, message: &str, context: &[(&str, Value)]) {

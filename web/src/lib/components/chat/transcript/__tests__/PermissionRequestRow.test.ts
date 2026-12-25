@@ -12,7 +12,11 @@ import {
 } from '$shared/chat-types';
 import PermissionRequestRowTestHost from './PermissionRequestRowTestHost.svelte';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
-import { ASK_USER_QUESTION_TEXT_MAX_BYTES } from '$shared/ask-user-question-response';
+import {
+	ASK_USER_QUESTION_TEXT_MAX_BYTES,
+	askUserQuestionDecisionValidationError,
+	normalizeAskUserQuestionDecisionResponse,
+} from '$shared/ask-user-question-response';
 
 const TS = '2026-07-02T00:00:00.000Z';
 
@@ -609,6 +613,108 @@ describe('PermissionRequestRow', () => {
 		]);
 	});
 
+	it('submits q1 single, q2 multi and Other text with shared option IDs', async () => {
+		const onDecision = vi.fn();
+		const tool = new AskUserQuestionToolUseMessage(TS, 'tool-agy-questions', undefined, [
+			{
+				id: 'q1',
+				prompt: 'Pick color',
+				options: [
+					{ id: '1', label: 'Blue' },
+					{ id: '2', label: 'Green' },
+				],
+				allowMultiple: false,
+				allowFreeText: true,
+			},
+			{
+				id: 'q2',
+				prompt: 'Pick several',
+				options: [
+					{ id: '1', label: 'One' },
+					{ id: '2', label: 'Two' },
+				],
+				allowMultiple: true,
+				allowFreeText: true,
+			},
+		]);
+		const request = new PermissionRequestMessage(TS, 'occurrence-agy-questions', tool);
+		const { container } = render(PermissionRequestRowTestHost, { request, onDecision });
+		const form = container.querySelector('form')!;
+		expect(container.querySelectorAll('form')).toHaveLength(1);
+		const q1 = within(screen.getByRole('group', { name: 'Pick color' }));
+		const q2 = within(screen.getByRole('group', { name: 'Pick several' }));
+		const blue = q1.getByRole<HTMLInputElement>('radio', { name: 'Blue' });
+		const green = q1.getByRole<HTMLInputElement>('radio', { name: 'Green' });
+		const one = q2.getByRole<HTMLInputElement>('checkbox', { name: 'One' });
+		const two = q2.getByRole<HTMLInputElement>('checkbox', { name: 'Two' });
+		const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
+		expect(submit.disabled).toBe(true);
+
+		await fireEvent.click(blue);
+		expect(blue.checked).toBe(true);
+		expect(green.checked).toBe(false);
+		expect(one.checked).toBe(false);
+		expect(two.checked).toBe(false);
+		expect(submit.disabled).toBe(true);
+
+		await fireEvent.click(two);
+		await fireEvent.click(one);
+		expect(blue.checked).toBe(true);
+		expect(green.checked).toBe(false);
+		expect(one.checked).toBe(true);
+		expect(two.checked).toBe(true);
+		expect(submit.disabled).toBe(false);
+
+		await fireEvent.click(submit);
+		expect(onDecision.mock.calls).toEqual([
+			[
+				'occurrence-agy-questions',
+				{
+					allow: true,
+					response: {
+						type: 'ask-user-question-response',
+						outcome: 'answered',
+						answers: [
+							{ questionId: 'q1', selectedOptionIds: ['1'] },
+							{ questionId: 'q2', selectedOptionIds: ['2', '1'] },
+						],
+					},
+				},
+			],
+		]);
+
+		await fireEvent.click(q1.getByRole('radio', { name: 'Other' }));
+		const input = q1.getByRole<HTMLInputElement>('textbox', { name: 'Pick color' });
+		await fireEvent.input(input, { target: { value: '   ' } });
+		expect(submit.disabled).toBe(true);
+		await fireEvent.submit(form);
+		expect(onDecision).toHaveBeenCalledTimes(1);
+
+		await fireEvent.input(input, { target: { value: 'Teal' } });
+		expect(one.checked).toBe(true);
+		expect(two.checked).toBe(true);
+		expect(submit.disabled).toBe(false);
+		await fireEvent.submit(form);
+
+		expect(onDecision).toHaveBeenNthCalledWith(2, 'occurrence-agy-questions', {
+			allow: true,
+			response: {
+				type: 'ask-user-question-response',
+				outcome: 'answered',
+				answers: [
+					{ questionId: 'q1', selectedOptionIds: [], text: 'Teal' },
+					{ questionId: 'q2', selectedOptionIds: ['2', '1'] },
+				],
+			},
+		});
+		for (const [, decision] of onDecision.mock.calls) {
+			const normalized = normalizeAskUserQuestionDecisionResponse(decision.response);
+			expect(normalized).toEqual(decision.response);
+			if (!normalized) throw new Error('Expected normalized question response');
+			expect(askUserQuestionDecisionValidationError(tool, decision.allow, normalized)).toBeNull();
+		}
+	});
+
 	it('allows Other to be unchecked on a multi-select question', async () => {
 		const request = askUserQuestionRequest({ allowFreeText: true, allowMultiple: true });
 		const onDecision = vi.fn();
@@ -718,6 +824,37 @@ describe('PermissionRequestRow', () => {
 		expect(careful.checked).toBe(false);
 		expect(fast.disabled).toBe(true);
 		expect(careful.disabled).toBe(true);
+		expect(screen.queryByRole('button', { name: /skip/i })).toBeNull();
+		expect(onDecision).not.toHaveBeenCalled();
+	});
+
+	it('renders unrecognized ask-user-question history as neutral with its raw evidence', () => {
+		const onDecision = vi.fn();
+		const request = askUserQuestionRequest();
+		const raw = 'A1: User Skipped';
+
+		render(PermissionRequestRowTestHost, {
+			request,
+			onDecision,
+			terminal: {
+				permissionOccurrenceId: 'incarnation-question',
+				state: 'resolved',
+				reason: raw,
+			},
+		});
+
+		const card = screen.getByText('Answer not recorded').closest('article');
+		const fast = screen.getByRole('radio', { name: /Fast/ }) as HTMLInputElement;
+		const careful = screen.getByRole('radio', { name: /Careful/ }) as HTMLInputElement;
+
+		expect(card?.classList.contains('border-status-neutral-border')).toBe(true);
+		expect(card?.classList.contains('border-status-error-border')).toBe(false);
+		expect(screen.getByText(raw)).toBeTruthy();
+		expect(fast.checked).toBe(false);
+		expect(careful.checked).toBe(false);
+		expect(fast.disabled).toBe(true);
+		expect(careful.disabled).toBe(true);
+		expect(screen.queryByRole('button', { name: /submit answer/i })).toBeNull();
 		expect(screen.queryByRole('button', { name: /skip/i })).toBeNull();
 		expect(onDecision).not.toHaveBeenCalled();
 	});

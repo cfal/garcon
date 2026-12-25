@@ -13,7 +13,10 @@ use garcon_agent_antigravity::{
 };
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-    event_converter::{AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext},
+    event_converter::{
+        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpRuntimeBoundary,
+        AcpSessionUpdateContext,
+    },
     execution::AcpExecution,
     protocol::AcpSessionUpdateNotification,
     runtime_types::{AcpExecutionRequest, AcpResumeRequest, AcpStartRequest, AcpStartedSession},
@@ -78,6 +81,22 @@ impl AcpEventConverter for SpyConverter {
         context: &AcpSessionUpdateContext,
     ) -> Option<ToolUseChatMessage> {
         self.inner.permission_tool_use(raw, context)
+    }
+
+    fn custom_request_tool_use(
+        &self,
+        request: &AcpCustomRequest<'_>,
+        context: &AcpSessionUpdateContext,
+    ) -> AcpCustomRequestOutcome {
+        self.inner.custom_request_tool_use(request, context)
+    }
+
+    fn approval_settled(&self, id: &str, tool_call_id: &str, allowed: bool) {
+        self.inner.approval_settled(id, tool_call_id, allowed);
+    }
+
+    fn take_ended_custom_requests(&self, id: &str) -> Vec<String> {
+        self.inner.take_ended_custom_requests(id)
     }
 
     fn flush_pending(
