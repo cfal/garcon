@@ -1,6 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
 import { createRandomId } from '$lib/utils/random-id.js';
-import type { ForkOpenPlacementPreference } from '$lib/stores/local-settings.svelte.js';
+import type { ForkOpenPlacementPreference } from './preference-definitions.js';
 import {
 	chatViewSurfaceId,
 	type ChatViewSurfaceId,

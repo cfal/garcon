@@ -5,6 +5,7 @@ import {
 	type ChatFilterTarget,
 } from '$shared/chat-filter-query';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import { isUnreadRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
 
 export function workflowRunCreatedAt(run: WorkflowSidebarRun): string {
 	return /^\d{16}$/.test(run.runId)
@@ -23,7 +24,7 @@ function workflowRunFilterTarget(run: WorkflowSidebarRun): ChatFilterTarget {
 		model: null,
 		tags: [],
 		isProcessing: run.status === 'running',
-		isUnread: ['awaiting-decision', 'needs-attention', 'failed'].includes(run.status),
+		isUnread: isUnreadRunStatus(run.status),
 		isPinned: run.isPinned,
 		isArchived: run.isArchived,
 		createdAt: workflowRunCreatedAt(run),
@@ -32,14 +33,22 @@ function workflowRunFilterTarget(run: WorkflowSidebarRun): ChatFilterTarget {
 	};
 }
 
+function isWorkflowTerm(term: { source: string }): boolean {
+	return /^workflow:/i.test(term.source);
+}
+
+export function hasWorkflowFilter(query: string): boolean {
+	return tokenizeChatFilter(query).some(isWorkflowTerm);
+}
+
 export function createWorkflowRunSearchMatcher(
 	query: string,
 ): (run: WorkflowSidebarRun) => boolean {
 	const terms = tokenizeChatFilter(query);
-	const workflowTerms = terms.filter((term) => /^workflow:/i.test(term.source));
+	const workflowTerms = terms.filter(isWorkflowTerm);
 	const spec = parseChatSearch(
 		terms
-			.filter((term) => !/^workflow:/i.test(term.source))
+			.filter((term) => !isWorkflowTerm(term))
 			.map((term) => term.source)
 			.join(' '),
 	);

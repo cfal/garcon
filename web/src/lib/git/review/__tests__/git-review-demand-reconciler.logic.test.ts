@@ -111,9 +111,10 @@ describe('GitReviewDemandReconciler', () => {
 		expect(harness.navigation).toHaveBeenCalledOnce();
 		expect(harness.navigation).toHaveBeenCalledWith(['target.ts']);
 		expect(harness.viewport).toHaveBeenNthCalledWith(2, ['viewport.ts']);
-		expect(harness.reconciler.snapshot().filePaths).toEqual(['viewport.ts']);
-		expect(harness.reconciler.demandsPath('doc-a', 'viewport.ts')).toBe(true);
-		expect(harness.reconciler.demandsPath('doc-b', 'viewport.ts')).toBe(false);
+		expect(harness.reconciler.snapshot()).toMatchObject({
+			documentId: 'doc-a',
+			filePaths: ['viewport.ts'],
+		});
 	});
 
 	it('clears retained demand and readiness state', () => {

@@ -22,11 +22,11 @@ import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geo
 import { collectWindowNodes, windowNodeById } from '$lib/workspace/window-tree';
 import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 import type { MobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import type {
-	LocalSettingsStore,
 	SidebarInactivityDuration,
 	SidebarSortMode,
-} from '$lib/stores/local-settings.svelte';
+} from '$lib/sidebar/display/preference-definitions.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 
 export class AppShellLocalSettingsState implements Pick<
@@ -80,7 +80,6 @@ export class AppShellBreakpointWorkspace implements Pick<
 	exitCalls = 0;
 	showChatCalls = 0;
 	readonly focusedMobileSingletons: PortableSingletonKind[] = [];
-	readonly openedSingletons: PortableSingletonKind[] = [];
 	readonly openedWorkflowSurfaces: {
 		surface: WorkflowSurfaceDescriptor;
 		windowId?: WorkspaceWindowId;
@@ -101,10 +100,6 @@ export class AppShellBreakpointWorkspace implements Pick<
 			: windowNodeById(snapshot.desktopRoot, this.currentWindowId)?.tabs.activeId;
 		const surface = activeSurfaceId ? snapshot.surfaces[activeSurfaceId] : null;
 		return surface?.type === 'chat' ? surface.chatId : null;
-	}
-
-	get currentChatSurfaceId() {
-		return CANONICAL_CHAT_SURFACE_ID;
 	}
 
 	resolveSplitAdmissions(): WorkspaceSplitAdmissions {
@@ -162,10 +157,6 @@ export class AppShellBreakpointWorkspace implements Pick<
 		this.focusedMobileSingletons.push(kind);
 	}
 	async focusChat(): Promise<void> {}
-	openSingletonInNewWindow(kind: PortableSingletonKind): Promise<string> {
-		this.openedSingletons.push(kind);
-		return Promise.resolve(`singleton:${kind}`);
-	}
 	focusMostRecentTerminalOrCreate(): Promise<void> {
 		return Promise.resolve();
 	}

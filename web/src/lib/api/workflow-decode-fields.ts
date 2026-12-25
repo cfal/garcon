@@ -1,11 +1,11 @@
 import type { JsonObject, JsonValue } from '$shared/json';
 import {
 	isWorkflowRunStatus,
+	liveWorkflowChatId,
 	parseWorkflowRunOrigin,
 	type WorkflowRunOrigin,
 	type WorkflowRunStatus,
 } from '$shared/workflow-types';
-import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import { WorkflowDecodeError } from './workflow-decode-error.js';
 
 export type Decoder<T> = (value: unknown, path: string) => T;

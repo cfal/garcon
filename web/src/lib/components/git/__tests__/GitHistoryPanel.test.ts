@@ -17,8 +17,8 @@ vi.mock('$lib/context', () => ({
 	}),
 }));
 
-vi.mock('../GitHistoryToolbar.svelte', async () => ({
-	default: (await import('./GitHistoryPanelToolbarStub.svelte')).default,
+vi.mock('../GitRefreshToolbar.svelte', async () => ({
+	default: (await import('./GitRefreshToolbarStub.svelte')).default,
 }));
 
 vi.mock('../GitHistoryView.svelte', async () => ({
@@ -71,4 +71,17 @@ describe('GitHistoryPanel refresh', () => {
 		expect(refresh).not.toHaveBeenCalled();
 		controller.dispose();
 	});
+
+	it.each([true, false])(
+		'passes active screen loading=%s to the shared refresh toolbar',
+		(loading) => {
+			const controller = new GitHistorySurfaceController(createGitSurfaceTestDeps());
+			vi.spyOn(controller.history, 'activeScreenLoading', 'get').mockReturnValue(loading);
+			render(GitHistoryPanel, { controller, presentation: 'window-main', visible: false });
+
+			const refresh = screen.getByRole('button', { name: 'Refresh' });
+			expect(refresh.getAttribute('data-refreshing')).toBe(String(loading));
+			controller.dispose();
+		},
+	);
 });

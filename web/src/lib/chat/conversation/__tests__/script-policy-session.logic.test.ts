@@ -5,6 +5,7 @@ import type {
 } from '$shared/script-permissions';
 import { scriptPolicyFixture } from '../../../../test/script-policy';
 import { ScriptPolicySession } from '../script-policy-session.svelte';
+import { waitForScriptPolicyChanges } from '../script-policy-write-barrier';
 
 const target = {
 	chatId: '1700000000000001',
@@ -258,7 +259,7 @@ it('waits for same-chat writes admitted during settlement and does not retain a 
 	const firstReply = Promise.withResolvers<ChatScriptPolicySnapshot>();
 	const secondReply = Promise.withResolvers<ChatScriptPolicySnapshot>();
 	const firstWrite = first.mutate(() => firstReply.promise);
-	const waiting = first.waitForSettlement();
+	const waiting = waitForScriptPolicyChanges(target.chatId);
 	let settled = false;
 	void waiting.then(() => {
 		settled = true;
@@ -274,10 +275,10 @@ it('waits for same-chat writes admitted during settlement and does not retain a 
 	const failed = first.mutate(async () => {
 		throw new Error('Lost reply');
 	});
-	const failedSettlement = first.waitForSettlement();
+	const failedSettlement = waitForScriptPolicyChanges(target.chatId);
 	await expect(failed).rejects.toThrow('Lost reply');
 	await expect(failedSettlement).resolves.toBe(false);
-	await expect(first.waitForSettlement()).resolves.toBe(true);
+	await expect(waitForScriptPolicyChanges(target.chatId)).resolves.toBe(true);
 	first.dispose();
 	second.dispose();
 });

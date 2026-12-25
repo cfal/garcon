@@ -8,7 +8,7 @@ import {
   TYPOGRAPHY_SIZE_OPTIONS,
   TYPOGRAPHY_DEFAULTS,
   parseSurfaceFont,
-  parseTypographyPreferences,
+  parseFontSizePreference,
   typographyFontOverride,
   type TypographyPreferences,
 } from "../../../web/src/lib/theme/typography";
@@ -397,11 +397,15 @@ describe("theme bootstrap", () => {
             stored = JSON.parse(scenario.storedSettings ?? "{}");
         } catch {
         }
-        const typography = parseTypographyPreferences(
+        const storedValues =
           stored && typeof stored === "object" && !Array.isArray(stored)
             ? (stored as Record<string, unknown>)
-            : {},
-        );
+            : {};
+        const typography = { ...TYPOGRAPHY_DEFAULTS };
+        for (const { id, fontKey, sizeKey } of TYPOGRAPHY_SURFACES) {
+          typography[fontKey] = parseSurfaceFont(id, storedValues[fontKey]);
+          typography[sizeKey] = parseFontSizePreference(storedValues[sizeKey]);
+        }
         expect(typography, scenario.name).toEqual({
           ...TYPOGRAPHY_DEFAULTS,
           ...scenario.typography,

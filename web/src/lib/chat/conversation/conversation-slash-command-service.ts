@@ -1,3 +1,4 @@
+import { waitForSubmission } from './submission-wait.js';
 import { compactChat } from '$lib/api/chats.js';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { scheduleChatPrompt } from '$lib/api/scheduled-prompts.js';
@@ -24,13 +25,8 @@ import {
 	parseTagCommand,
 	isLiteralAppCommand,
 } from '$lib/chat/composer/slash-commands.js';
+import type { ScheduleInCommandError } from '$lib/chat/composer/slash-commands.js';
 import { createClientCommandId } from '$lib/chat/conversation/client-command-id.js';
-import type {
-	ScheduleInCommandError,
-	ScheduleInCommandParseResult,
-	MoveChatBoundaryCommandParseResult,
-	TagCommandParseResult,
-} from '$lib/chat/composer/slash-commands.js';
 import { formatScheduledInstant } from '$lib/scheduling/local-schedule.js';
 import { errorDetail } from '$lib/chat/conversation/conversation-submission-helpers.js';
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
@@ -118,9 +114,27 @@ export type SlashCommandSubmissionResolution =
 	| { kind: 'steer'; content: string }
 	| { kind: 'continue'; content: string };
 
+interface SlashCommandInput {
+	transcriptViewId?: string;
+	chatId: string;
+	chat: ChatSessionRecord;
+	text: string;
+	images: File[];
+	ownsComposer: boolean;
+	executionPolicy?: 'conversation' | 'literal';
+	expectedSelection?: ScheduledPromptExecutionSelection;
+}
+
+interface ReadyCommand {
+	call(): Promise<string | boolean>;
+	failure?(error: unknown): { outcome: 'rejected' | 'unknown'; content: string };
+}
+
+type CommandEntry = (input: SlashCommandInput) => ReadyCommand | string | null;
+
 export class ConversationSlashCommandService {
 	readonly #forkHandoff: ConversationForkHandoffService;
-	readonly #scheduleInFlight = new Set<string>();
+	readonly #scheduling = new Set<string>();
 	readonly #tagMutationTails = new Map<string, Promise<void>>();
 
 	constructor(
@@ -132,397 +146,213 @@ export class ConversationSlashCommandService {
 		);
 	}
 
+	readonly #commands: Record<string, CommandEntry> = {
+		rename: ({ text, chat, chatId, images }) => {
+			const command = parseRenameCommand(text);
+			if (!command) return null;
+			if (!command.title) return m.chat_notice_rename_title_required();
+			if (chat.status !== 'running') return m.chat_notice_cannot_rename_draft();
+			if (images.length) return m.chat_notice_rename_attachments();
+			return { call: () => this.deps.sessions.renameChat(chatId, command.title) };
+		},
+		move: ({ text, chat, chatId, images }) => {
+			const command = parseMoveChatBoundaryCommand(text);
+			if (command.kind === 'not-command') return null;
+			if (command.kind === 'invalid') return m.chat_notice_move_arguments();
+			if (chat.status === 'draft') return m.chat_notice_move_draft();
+			if (images.length) return m.chat_notice_move_attachments();
+			return {
+				call: async () => {
+					const result = await this.deps.moveChatToBoundary(chatId, command.boundary);
+					return result ? moveChatNotice(command.boundary, result.changed) : false;
+				},
+			};
+		},
+		tag: ({ text, chatId, images }) => {
+			const command = parseTagCommand(text);
+			if (command.kind === 'not-command') return null;
+			if (command.kind === 'invalid') return m.chat_notice_tag_arguments();
+			if (images.length) return m.chat_notice_tag_attachments();
+			const { sessions } = this.deps;
+			const add = command.action === 'add';
+			return {
+				call: async () => {
+					const mutation = await sessions.applyChatTagDelta({
+						chatId,
+						...(add ? { addTags: command.tags } : { removeTags: command.tags }),
+					});
+					const changed = add ? mutation.addedTags : mutation.removedTags;
+					if (!changed.length) return m.chat_notice_tags_unchanged();
+					const tags = changed.join(', ');
+					return add ? m.chat_notice_tags_added({ tags }) : m.chat_notice_tags_removed({ tags });
+				},
+				failure: (error) => ({
+					outcome: 'rejected',
+					content: tagMutationFailureNotice(error, sessions.tagReconciliationKind(chatId)),
+				}),
+			};
+		},
+		in: ({ text, chat, chatId, images, executionPolicy, expectedSelection }) => {
+			const command = parseScheduleInCommand(text, executionPolicy);
+			if (command.kind === 'not-command') return null;
+			if (command.kind === 'invalid') return scheduleInErrorMessage(command.error);
+			if (chat.status === 'draft') return m.chat_notice_schedule_in_draft();
+			if (images.length) return m.chat_notice_schedule_in_attachments();
+			const { duration, prompt } = command;
+			return {
+				call: async () => {
+					const result = await scheduleChatPrompt({
+						chatId, duration, prompt,
+						...(expectedSelection === undefined ? {} : { expectedSelection }),
+					});
+					return m.chat_notice_schedule_in_success({
+						time: formatScheduledInstant(result.scheduledPrompt.schedule.nextRunAt),
+					});
+				},
+				failure: (error) => error instanceof ApiMutationOutcomeUnknownError
+					? {
+							outcome: 'unknown',
+							content: m.chat_notice_schedule_in_unconfirmed({ command: `/in ${duration} ${prompt}` }),
+						}
+					: {
+							outcome: 'rejected',
+							content: m.chat_notice_schedule_in_failed({ detail: errorDetail(error) }),
+						},
+			};
+		},
+	};
+
 	#submitAfterPendingSettings(
 		chat: ChatSessionRecord,
 		ownsComposer: boolean,
 		submit: (current: ChatSessionRecord) => Promise<ConversationSubmissionOutcome>,
 	): Promise<ConversationSubmissionOutcome> {
-		const pending = this.deps.pendingSettings(chat.id);
-		if (!pending) return submit(chat);
-		const draftRevision = this.deps.composerState.contentRevision;
-		return pending.then((accepted) => {
-			const current = this.deps.sessions.byId[chat.id];
-			if (!accepted || !current) return 'rejected';
-			if (
-				current.agentOwnershipEpoch !== chat.agentOwnershipEpoch ||
-				current.executorId !== chat.executorId ||
-				current.agentId !== chat.agentId
-			)
-				return 'rejected';
-			if (
-				ownsComposer &&
-				(this.deps.sessions.selectedChatId !== chat.id ||
-					this.deps.composerState.contentRevision !== draftRevision)
-			)
-				return 'no-op';
-			return submit(current);
-		});
+		const { sessions, composerState } = this.deps;
+		const { id, agentOwnershipEpoch, executorId, agentId } = chat;
+		const draftRevision = composerState.contentRevision;
+		return waitForSubmission<ConversationSubmissionOutcome>(
+			{ scriptPolicy: id, settings: this.deps.pendingSettings(id) },
+			{
+				chat: () => Boolean(sessions.byId[id]),
+				ownership: () => sessions.byId[id].agentOwnershipEpoch === agentOwnershipEpoch,
+				executor: () => sessions.byId[id].executorId === executorId,
+				agent: () => sessions.byId[id].agentId === agentId,
+				selection: () => !ownsComposer || sessions.selectedChatId === id,
+				draft: () => !ownsComposer || composerState.contentRevision === draftRevision,
+			},
+			(failure) => {
+				if (failure === 'selection' || failure === 'draft') return 'no-op';
+				return failure ? 'rejected' : submit(sessions.byId[id]);
+			},
+		) ?? submit(chat);
 	}
 
-	dispatchSubmission(input: {
-		chatId: string;
-		chat: ChatSessionRecord;
-		text: string;
-		images: File[];
-		ownsComposer: boolean;
-		executionPolicy?: 'conversation' | 'literal';
-		expectedSelection?: ScheduledPromptExecutionSelection;
-	}): SlashCommandSubmissionResolution {
-		const { chatId, chat, text, images, ownsComposer } = input;
+	dispatchSubmission(input: SlashCommandInput): SlashCommandSubmissionResolution {
 		const policy = input.executionPolicy ?? 'conversation';
-		if (policy === 'literal' && !isLiteralAppCommand(text))
-			return { kind: 'continue', content: text };
-		const rename = parseRenameCommand(text);
-		if (rename) {
-			return {
-				kind: 'handled',
-				outcome: this.submitRenameCommand(chatId, chat, rename.title, images, ownsComposer),
-			};
+		if (policy === 'literal' && !isLiteralAppCommand(input.text)) {
+			return { kind: 'continue', content: input.text };
+		}
+		const { chat, chatId, images, ownsComposer, text } = input;
+		const reject = (content: string): SlashCommandSubmissionResolution => {
+			this.deps.chatState.appendLocalNoticeForChat(chatId, 'error', content);
+			return { kind: 'handled', outcome: 'rejected' };
+		};
+		for (const [name, prepare] of Object.entries(this.#commands)) {
+			const command = prepare(input);
+			if (command === null) continue;
+			return { kind: 'handled', outcome: this.#runShared(name, command, input) };
 		}
 
-		const move = parseMoveChatBoundaryCommand(text);
-		if (move.kind !== 'not-command') {
-			return {
-				kind: 'handled',
-				outcome: this.submitMoveChatBoundaryCommand(chatId, chat, move, images, ownsComposer),
-			};
-		}
-
-		const tag = parseTagCommand(text);
-		if (tag.kind !== 'not-command') {
-			return {
-				kind: 'handled',
-				outcome: this.submitTagCommand(chatId, chat, tag, images, ownsComposer),
-			};
-		}
-
-		const schedule = parseScheduleInCommand(text, policy);
-		if (schedule.kind !== 'not-command') {
-			return {
-				kind: 'handled',
-				outcome: this.submitScheduleInCommand(
-					chatId,
-					chat,
-					schedule,
-					images,
-					ownsComposer,
-					input.expectedSelection,
-				),
-			};
-		}
-
+		const catalog = this.deps.modelCatalogForExecutor(effectiveExecutorId(chat.executorId));
 		const agentId = chat.agentId as SessionAgentId;
-		const modelCatalog = this.deps.modelCatalogForExecutor(effectiveExecutorId(chat.executorId));
 		const steer = parseSteerCommand(text);
 		if (steer.kind !== 'not-command') {
 			const prompt = steer.kind === 'valid' ? steer.prompt : '';
-			const rejection = steerSubmissionRejection({
+			const reason = steerSubmissionRejection({
 				prompt,
-				supportsSteering: modelCatalog.supportsSteering(agentId),
+				supportsSteering: catalog.supportsSteering(agentId),
 				attachmentCount: images.length,
 			});
-			if (rejection) {
-				this.deps.chatState.appendLocalNoticeForChat(
-					chatId,
-					'error',
-					steerSubmissionRejectionNotice(rejection),
-				);
-				return { kind: 'handled', outcome: 'rejected' };
-			}
-			return { kind: 'steer', content: prompt };
+			return reason ? reject(steerSubmissionRejectionNotice(reason)) : { kind: 'steer', content: prompt };
 		}
-
-		if (modelCatalog.supportsFork(agentId)) {
-			const fork = parseForkCommand(text);
-			if (fork) {
-				if (policy === 'literal' && images.length > 0) {
-					this.deps.chatState.appendLocalNoticeForChat(
-						chatId,
-						'error',
-						m.chat_notice_fork_attachments(),
-					);
-					return { kind: 'handled', outcome: 'rejected' };
-				}
-				if (
-					chat.status === 'running' &&
-					chat.isProcessing &&
-					!modelCatalog.supportsForkWhileRunning(agentId)
-				) {
-					this.deps.chatState.appendLocalNoticeForChat(
-						chatId,
-						'error',
-						m.chat_notice_cannot_fork_processing(),
-					);
-					return { kind: 'handled', outcome: 'rejected' };
-				}
-				return {
-					kind: 'handled',
-					outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-						this.submitForkCommand(chatId, current, fork.message, images, ownsComposer),
-					),
-				};
+		const execute = (
+			submit: (current: ChatSessionRecord) => Promise<ConversationSubmissionOutcome>,
+		): SlashCommandSubmissionResolution => ({
+			kind: 'handled',
+			outcome: this.#submitAfterPendingSettings(chat, ownsComposer, submit),
+		});
+		const fork = catalog.supportsFork(agentId) && parseForkCommand(text);
+		if (fork) {
+			if (!fork.message && images.length) return reject(m.chat_notice_fork_attachments());
+			if (chat.status === 'running' && chat.isProcessing && !catalog.supportsForkWhileRunning(agentId)) {
+				return reject(m.chat_notice_cannot_fork_processing());
 			}
+			return execute((current) =>
+				this.submitForkCommand(chatId, current, fork.message, images, ownsComposer, input.transcriptViewId),
+			);
 		}
-
 		const handoff = parseHandoffCommand(text);
 		if (handoff) {
-			return {
-				kind: 'handled',
-				outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-					this.submitHandoffCommand(chatId, current, handoff.message, images, ownsComposer),
-				),
-			};
+			return execute((current) =>
+				this.submitHandoffCommand(chatId, current, handoff.message, images, ownsComposer),
+			);
 		}
-
 		const compact = parseCompactCommand(text);
 		if (compact) {
-			return {
-				kind: 'handled',
-				outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-					this.submitCompactCommand(chatId, current, compact.instructions, ownsComposer),
-				),
-			};
+			if (images.length) return reject(m.chat_notice_compact_attachments());
+			return execute((current) =>
+				this.submitCompactCommand(chatId, current, compact.instructions, ownsComposer),
+			);
 		}
+		return { kind: 'continue', content: text };
+	}
 
-		return {
-			kind: 'continue',
-			content: text,
+	async #runShared(
+		name: string,
+		command: ReadyCommand | string,
+		{ chatId, ownsComposer }: SlashCommandInput,
+	): Promise<ConversationSubmissionOutcome> {
+		if (typeof command === 'string') {
+			this.deps.chatState.appendLocalNoticeForChat(chatId, 'error', command);
+			return 'rejected';
+		}
+		if (name === 'in') {
+			if (this.#scheduling.has(chatId)) return 'no-op';
+			this.#scheduling.add(chatId);
+		}
+		const { composerState, chatState } = this.deps;
+		const text = composerState.inputText;
+		const images = [...composerState.images];
+		const revision = ownsComposer ? composerState.clearAfterSubmit(chatId) : null;
+		const restore = () => {
+			if (revision !== null) composerState.restoreDraftIfRevision(chatId, revision, text, images);
 		};
-	}
-
-	async submitScheduleInCommand(
-		chatId: string,
-		chat: ChatSessionRecord,
-		command: ScheduleInCommandParseResult,
-		images: File[],
-		ownsComposer: boolean,
-		expectedSelection?: ScheduledPromptExecutionSelection,
-	): Promise<ConversationSubmissionOutcome> {
-		const { deps } = this;
-		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'error',
-				scheduleInErrorMessage(command.error),
-			);
-			return 'rejected';
-		}
-		if (command.kind !== 'valid') return 'no-op';
-		if (chat.status === 'draft') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_schedule_in_draft());
-			return 'rejected';
-		}
-		if (images.length > 0) {
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'error',
-				m.chat_notice_schedule_in_attachments(),
-			);
-			return 'rejected';
-		}
-		if (this.#scheduleInFlight.has(chatId)) return 'no-op';
-
-		this.#scheduleInFlight.add(chatId);
-		const previousText = deps.composerState.inputText;
-		const clearedRevision = ownsComposer ? deps.composerState.clearAfterSubmit(chatId) : null;
-		try {
-			const result = await scheduleChatPrompt({
-				chatId,
-				duration: command.duration,
-				prompt: command.prompt,
-				...(expectedSelection === undefined ? {} : { expectedSelection }),
-			});
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'info',
-				m.chat_notice_schedule_in_success({
-					time: formatScheduledInstant(result.scheduledPrompt.schedule.nextRunAt),
-				}),
-			);
-			if (deps.chatState.activeChatId === chatId) {
-				deps.chatState.isUserScrolledUp = false;
-				deps.scrollToBottom();
-			}
-			return 'accepted';
-		} catch (error) {
-			if (error instanceof ApiMutationOutcomeUnknownError) {
-				deps.chatState.appendLocalNoticeForChat(
-					chatId,
-					'error',
-					m.chat_notice_schedule_in_unconfirmed({
-						command: `/in ${command.duration} ${command.prompt}`,
-					}),
-				);
-				return 'unknown';
-			}
-			if (clearedRevision !== null) {
-				deps.composerState.restoreDraftIfRevision(chatId, clearedRevision, previousText, []);
-			}
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'error',
-				m.chat_notice_schedule_in_failed({ detail: errorDetail(error) }),
-			);
-			return 'rejected';
-		} finally {
-			this.#scheduleInFlight.delete(chatId);
-		}
-	}
-
-	async submitRenameCommand(
-		chatId: string,
-		chat: ChatSessionRecord,
-		title: string,
-		images: File[],
-		ownsComposer: boolean,
-	): Promise<ConversationSubmissionOutcome> {
-		const { deps } = this;
-		if (!title) {
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'error',
-				m.chat_notice_rename_title_required(),
-			);
-			return 'rejected';
-		}
-		if (chat.status !== 'running') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_cannot_rename_draft());
-			return 'rejected';
-		}
-		if (images.length > 0) {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_rename_attachments());
-			return 'rejected';
-		}
-
-		const previousText = deps.composerState.inputText;
-		const previousImages = [...deps.composerState.images];
-		const clearedContentRevision = ownsComposer
-			? deps.composerState.clearAfterSubmit(chatId)
-			: null;
-		const renamed = await deps.sessions.renameChat(chatId, title);
-		if (!renamed) {
-			this.#restoreComposerIfUntouched({
-				chatId,
-				ownsComposer,
-				text: previousText,
-				images: previousImages,
-				clearedContentRevision,
-			});
-		}
-		return renamed ? 'accepted' : 'rejected';
-	}
-
-	async submitMoveChatBoundaryCommand(
-		chatId: string,
-		chat: ChatSessionRecord,
-		command: MoveChatBoundaryCommandParseResult,
-		images: File[],
-		ownsComposer: boolean,
-	): Promise<ConversationSubmissionOutcome> {
-		const { deps } = this;
-		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_arguments());
-			return 'rejected';
-		}
-		if (command.kind !== 'valid') return 'no-op';
-		if (chat.status === 'draft') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_draft());
-			return 'rejected';
-		}
-		if (images.length > 0) {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_attachments());
-			return 'rejected';
-		}
-
-		const previousText = deps.composerState.inputText;
-		const previousImages = [...deps.composerState.images];
-		const clearedContentRevision = ownsComposer
-			? deps.composerState.clearAfterSubmit(chatId)
-			: null;
-		const result = await deps.moveChatToBoundary(chatId, command.boundary);
-		if (!result) {
-			this.#restoreComposerIfUntouched({
-				chatId,
-				ownsComposer,
-				text: previousText,
-				images: previousImages,
-				clearedContentRevision,
-			});
-			return 'rejected';
-		}
-
-		deps.chatState.appendLocalNoticeForChat(
-			chatId,
-			'info',
-			moveChatNotice(command.boundary, result.changed),
-		);
-		if (deps.chatState.activeChatId === chatId) {
-			deps.chatState.isUserScrolledUp = false;
-			deps.scrollToBottom();
-		}
-		return 'accepted';
-	}
-
-	async submitTagCommand(
-		chatId: string,
-		chat: ChatSessionRecord,
-		command: TagCommandParseResult,
-		images: File[],
-		ownsComposer: boolean,
-	): Promise<ConversationSubmissionOutcome> {
-		const { deps } = this;
-		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_tag_arguments());
-			return 'rejected';
-		}
-		if (command.kind !== 'valid') return 'no-op';
-		if (images.length > 0) {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_tag_attachments());
-			return 'rejected';
-		}
-
-		const previousText = deps.composerState.inputText;
-		const previousImages = [...deps.composerState.images];
-		const clearedContentRevision = ownsComposer
-			? deps.composerState.clearAfterSubmit(chatId)
-			: null;
-
-		return this.#enqueueTagMutation(chatId, async () => {
-			let mutation: ChatTagsMutationResponse;
+		const run = async (): Promise<ConversationSubmissionOutcome> => {
 			try {
-				mutation = await deps.sessions.applyChatTagDelta({
-					chatId,
-					...(command.action === 'add' ? { addTags: command.tags } : { removeTags: command.tags }),
-				});
+				const result = await command.call();
+				if (result === false) {
+					restore();
+					return 'rejected';
+				}
+				if (typeof result === 'string') {
+					chatState.appendLocalNoticeForChat(chatId, 'info', result);
+					if (chatState.activeChatId === chatId) {
+						chatState.isUserScrolledUp = false;
+						this.deps.scrollToBottom();
+					}
+				}
+				return 'accepted';
 			} catch (error) {
-				this.#restoreComposerIfUntouched({
-					chatId,
-					ownsComposer,
-					text: previousText,
-					images: previousImages,
-					clearedContentRevision,
-				});
-				deps.chatState.appendLocalNoticeForChat(
-					chatId,
-					'error',
-					tagMutationFailureNotice(error, deps.sessions.tagReconciliationKind(chatId)),
-				);
-				return 'rejected';
+				if (!command.failure) throw error;
+				const failure = command.failure(error);
+				if (failure.outcome !== 'unknown') restore();
+				chatState.appendLocalNoticeForChat(chatId, 'error', failure.content);
+				return failure.outcome;
+			} finally {
+				if (name === 'in') this.#scheduling.delete(chatId);
 			}
-			const changedTags = command.action === 'add' ? mutation.addedTags : mutation.removedTags;
-			const content =
-				changedTags.length === 0
-					? m.chat_notice_tags_unchanged()
-					: command.action === 'add'
-						? m.chat_notice_tags_added({ tags: changedTags.join(', ') })
-						: m.chat_notice_tags_removed({ tags: changedTags.join(', ') });
-			deps.chatState.appendLocalNoticeForChat(chatId, 'info', content);
-			if (deps.chatState.activeChatId === chatId) {
-				deps.chatState.isUserScrolledUp = false;
-				deps.scrollToBottom();
-			}
-			return 'accepted';
-		});
+		};
+		return name === 'tag' ? this.#enqueueTagMutation(chatId, run) : run();
 	}
 
 	#enqueueTagMutation(
@@ -540,23 +370,6 @@ export class ConversationSlashCommandService {
 			if (this.#tagMutationTails.get(chatId) === settled) this.#tagMutationTails.delete(chatId);
 		});
 		return result;
-	}
-
-	#restoreComposerIfUntouched(input: {
-		chatId: string;
-		ownsComposer: boolean;
-		text: string;
-		images: File[];
-		clearedContentRevision: number | null;
-	}): void {
-		const { deps } = this;
-		if (!input.ownsComposer || input.clearedContentRevision === null) return;
-		deps.composerState.restoreDraftIfRevision(
-			input.chatId,
-			input.clearedContentRevision,
-			input.text,
-			input.images,
-		);
 	}
 
 	async submitCompactCommand(

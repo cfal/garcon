@@ -1,7 +1,7 @@
+import { getGitCommitFileBodies } from '$lib/git/review/git-review-documents.js';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	getGitCommitFileBodies,
 	getGitCommitSnapshot,
 	getGitHistoryCommits,
 	type GitDiffFileRequest,
@@ -24,10 +24,17 @@ import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { installGitVirtualDiffTestLayout } from './git-virtual-diff-test-layout.js';
 import GitHistoryView from '../GitHistoryView.svelte';
 
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitCommitFileBodies: vi.fn(),
+	getGitComparisonFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitCommitFileBodies' | 'getGitComparisonFileBodies'
+>));
+
 vi.mock('$lib/api/git.js', () => ({
 	getGitHistoryCommits: vi.fn(),
 	getGitCommitSnapshot: vi.fn(),
-	getGitCommitFileBodies: vi.fn(),
 }));
 
 vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
@@ -36,7 +43,6 @@ vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
 		...actual,
 		getGitComparisonFreshness: vi.fn(),
 		getGitComparisonSnapshot: vi.fn(),
-		getGitComparisonFileBodies: vi.fn(),
 	};
 });
 

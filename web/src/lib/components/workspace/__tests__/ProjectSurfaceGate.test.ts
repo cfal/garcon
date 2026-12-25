@@ -133,4 +133,90 @@ describe('ProjectSurfaceGate', () => {
 		await waitFor(() => expect(fetchResolution).toHaveBeenCalledOnce());
 		expect(fetchResolution.mock.calls[0]?.[0]).toEqual(target);
 	});
+
+	it.each([
+		["executor-a", "executor-b"],
+		["executor-b", "executor-a"],
+	])(
+		"keeps same-path content hidden for a different executor (%s to %s) until its tree is retained",
+		async (fromExecutorId, toExecutorId) => {
+			const availableFor = (executorId: string) => ({
+				kind: "available" as const,
+				project: {
+					target: { kind: "chat" as const, chatId: "chat-1", projectPath: "/project" },
+					chatId: "chat-1",
+					projectPath: "/project",
+					effectiveProjectKey: "/canonical/project",
+					executorId,
+				},
+			});
+			const resolvingFor = (executorId: string) => ({
+				kind: "resolving" as const,
+				context: {
+					target: { kind: "chat" as const, chatId: "chat-1", projectPath: "/project" },
+					chatId: "chat-1",
+					projectPath: "/project",
+					executorId,
+				},
+			});
+			const { container, rerender } = render(ProjectSurfaceGateTestHost, {
+				...retained,
+				retainedExecutorId: fromExecutorId,
+				projectState: availableFor(toExecutorId),
+			});
+			const action = screen.getByRole("button", { name: "Project action", hidden: true });
+			const layer = action.parentElement!;
+			expect(layer.classList.contains("invisible")).toBe(true);
+			expect(layer.hasAttribute("inert")).toBe(true);
+			expect(layer.getAttribute("aria-hidden")).toBe("true");
+			expect(container.firstElementChild?.getAttribute("aria-busy")).toBe("true");
+
+			await rerender({ ...retained, retainedExecutorId: fromExecutorId, projectState: resolvingFor(toExecutorId) });
+			expect(layer.classList.contains("invisible")).toBe(true);
+			expect(layer.hasAttribute("inert")).toBe(true);
+			expect(container.firstElementChild?.getAttribute("aria-busy")).toBe("true");
+
+			await rerender({ ...retained, retainedExecutorId: toExecutorId, projectState: availableFor(toExecutorId) });
+			expect(layer.classList.contains("invisible")).toBe(false);
+			expect(layer.hasAttribute("inert")).toBe(false);
+			expect(container.firstElementChild?.getAttribute("aria-busy")).toBe("false");
+		},
+	);
+
+	it("keeps path-only matching when the retained tree has no executor yet", async () => {
+		const { container, rerender } = render(ProjectSurfaceGateTestHost, {
+			...retained,
+			retainedExecutorId: undefined,
+			projectState: {
+				kind: "resolving",
+				context: {
+					target: { kind: "chat" as const, chatId: "chat-1", projectPath: "/project" },
+					chatId: "chat-1",
+					projectPath: "/project",
+					executorId: "executor-b",
+				},
+			},
+		});
+		const action = screen.getByRole("button", { name: "Project action" });
+		const layer = action.parentElement!;
+		expect(layer.classList.contains("invisible")).toBe(false);
+		expect(layer.hasAttribute("inert")).toBe(true);
+
+		await rerender({
+			...retained,
+			retainedExecutorId: undefined,
+			projectState: {
+				kind: "available",
+				project: {
+					target: { kind: "chat" as const, chatId: "chat-1", projectPath: "/project" },
+					chatId: "chat-1",
+					projectPath: "/project",
+					effectiveProjectKey: "/canonical/project",
+					executorId: "executor-b",
+				},
+			},
+		});
+		expect(layer.hasAttribute("inert")).toBe(false);
+		expect(container.firstElementChild?.getAttribute("aria-busy")).toBe("false");
+	});
 });

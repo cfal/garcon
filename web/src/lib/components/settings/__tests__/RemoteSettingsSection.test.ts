@@ -674,6 +674,7 @@ describe('remote settings sections', () => {
 		render(RemoteSettingsSectionTestHost);
 
 		await fireEvent.click(screen.getAllByRole('button', { name: 'Claude Opus', description: /Default/ })[0]);
+		const firstMenu = await screen.findByRole('dialog');
 		await fireEvent.click(await screen.findByRole('button', { name: /High Thorough reasoning/ }));
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
@@ -683,6 +684,7 @@ describe('remote settings sections', () => {
 			});
 		});
 
+		await waitFor(() => expect(firstMenu.isConnected).toBe(false));
 		vi.mocked(updateRemoteSettings).mockClear();
 		await fireEvent.click(screen.getByRole('button', { name: 'Codex GPT-5.4', description: /Low/ }));
 		await fireEvent.click(

@@ -22,7 +22,7 @@
 		SIDEBAR_INACTIVITY_DURATION_VALUES,
 		isSidebarInactivityDuration,
 		type SidebarInactivityDuration,
-	} from '$lib/stores/local-settings.svelte';
+	} from '$lib/sidebar/display/preference-definitions.js';
 	import {
 		SIDEBAR_GROUPING_FIELDS,
 		enabledSidebarGroupingFields,

@@ -8,15 +8,11 @@
 		onChange,
 		onKeydown,
 		disabled = false,
-		label = m.tickets_project(),
-		placeholder = m.tickets_project(),
 	}: {
 		controller: TicketsController;
 		value: string;
 		onChange: (value: string) => void;
 		disabled?: boolean;
-		label?: string;
-		placeholder?: string;
 		onKeydown?: (event: KeyboardEvent) => void;
 	} = $props();
 	const id = $props.id();
@@ -46,7 +42,7 @@
 </script>
 
 <label class="ticket-field ticket-project-field" for={id}>
-	<span class="sr-only">{label}</span>
+	<span class="sr-only">{m.tickets_project()}</span>
 	<span class="ticket-project-control">
 		<Folder class="ticket-project-icon" size={15} aria-hidden="true" />
 		<input
@@ -55,7 +51,7 @@
 			class="ticket-input"
 			{value}
 			{disabled}
-			{placeholder}
+			placeholder={m.tickets_project()}
 			title={value}
 			onkeydown={onKeydown}
 			oninput={(event) => onChange(event.currentTarget.value)}

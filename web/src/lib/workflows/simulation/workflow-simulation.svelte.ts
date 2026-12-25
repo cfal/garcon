@@ -56,7 +56,7 @@ export class WorkflowSimulationState {
 		return this.#trace;
 	}
 
-	get sourceStale(): boolean {
+	private get sourceStale(): boolean {
 		const result = this.result;
 		return result !== null && !sameBundle(result.request.bundle, this.deps.currentBundle());
 	}
@@ -69,10 +69,6 @@ export class WorkflowSimulationState {
 
 	get stale(): boolean {
 		return this.sourceStale || this.scenarioStale;
-	}
-
-	get canContinuePinned(): boolean {
-		return this.result !== null && this.activity !== 'running';
 	}
 
 	async run(options: { pinned?: boolean } = {}): Promise<void> {

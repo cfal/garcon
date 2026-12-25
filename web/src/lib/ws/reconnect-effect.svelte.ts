@@ -1,5 +1,5 @@
 import { untrack } from 'svelte';
-import type { WsConnectionStatus } from './connection.svelte.js';
+import type { WsConnectionStatus } from './connection-types.js';
 
 export function createWsReconnectEffect(
 	getConnectionStatus: () => Pick<WsConnectionStatus, 'lastConnectedAt'>,

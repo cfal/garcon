@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BashToolUseMessage } from '$shared/chat-types';
 import type { PendingPermissionRequest } from '$lib/types/chat';
 import { composerLoadingStatus } from '../composer-loading-status.js';
@@ -65,6 +65,22 @@ describe('ConversationLifecycleState', () => {
 			expect(store.phase, initial).toBe(expected[index]);
 			expect(composerLoadingStatus(chatId, store, [])).toEqual(labels[store.phase]);
 		}
+	});
+
+	it.each([
+		[null, 'running'],
+		[1000, 'stopping'],
+	] as const)('handles a running snapshot with sentAt %s after Stop at 1000', (sentAt, expected) => {
+		const store = new ConversationLifecycleState();
+		store.beginTurn(chatId);
+		const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+		try {
+			store.beginStopping(chatId, 'stop');
+		} finally {
+			now.mockRestore();
+		}
+		store.applyProcessingSnapshotPhase(chatId, 'running', sentAt);
+		expect(store.phase).toBe(expected);
 	});
 
 	it('restores reconnecting after failed Stop and reveals permission on resume', () => {

@@ -41,7 +41,7 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
-	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
+	import type { SidebarSortMode } from '$lib/sidebar/display/preference-definitions.js';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';

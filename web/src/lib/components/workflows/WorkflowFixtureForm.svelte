@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { isWorkflowTurnReceipt, isWorkflowTurnResult } from '$shared/workflow-types';
+	import {
+		isSimulatedWorkflowChatId,
+		isSimulatedWorkflowTurnId,
+		isWorkflowTurnReceipt,
+		isWorkflowTurnResult,
+	} from '$shared/workflow-types';
 	import { untrack } from 'svelte';
 	import WorkflowLaunchInputs from './WorkflowLaunchInputs.svelte';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -13,7 +18,6 @@
 	import type { WorkflowDecisionDraft } from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
 	import { decodeWorkflowWorkspaceFixtureResult } from '$lib/api/workflow-decoders.js';
-	import { isSimulatedWorkflowChatId, isSimulatedWorkflowTurnId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 	import { createRandomId } from '$lib/utils/random-id.js';
 	import { copyToClipboard } from '$lib/utils/clipboard.js';
 	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';

@@ -1,4 +1,4 @@
-import { RevisionedCatalogStore, type CatalogStatus } from '$lib/stores/revisioned-catalog-store.svelte.js';
+import { RevisionedCatalogStore } from '$lib/stores/revisioned-catalog-store.svelte.js';
 import {
 	createPreamble,
 	getPreambles,
@@ -11,8 +11,6 @@ import {
 	type PreambleDefinitionInput,
 	type PreamblesSnapshot,
 } from '$shared/preambles';
-
-export type PreamblesStatus = CatalogStatus;
 
 export interface PreamblesStoreDeps {
 	get?: typeof getPreambles;

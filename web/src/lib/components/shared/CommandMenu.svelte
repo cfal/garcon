@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Fuse from 'fuse.js';
-	import { CHAT_OPEN_COMMAND_PREFIX } from '$lib/workspace/workbench-commands.svelte.js';
+	import { CHAT_OPEN_COMMAND_PREFIX } from '$lib/app/workbench-commands.svelte.js';
 	import { flushSync } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import Search from '@lucide/svelte/icons/search';
@@ -12,7 +12,7 @@
 	import type {
 		WorkbenchCommand,
 		WorkbenchCommandCategory,
-	} from '$lib/workspace/workbench-commands.svelte.js';
+	} from '$lib/app/workbench-commands.svelte.js';
 	const knownFilePrefix = 'file.open-known:';
 	const searchResultLimit = 50;
 	const recentChatLimit = 10;

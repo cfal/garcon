@@ -12,8 +12,6 @@ import {
 	PermissionRequestMessage,
 } from '$shared/chat-types';
 import type { ChatTransientFeedSnapshot } from '$shared/chat-transient-feed';
-import { tick } from 'svelte';
-import { mountConversationUiPruning } from './conversation-ui-state-effect-harness.svelte.js';
 
 function makeQueue(overrides: Partial<ChatQueueState> = {}): ChatQueueState {
 	return {
@@ -324,7 +322,6 @@ describe('ConversationUiState', () => {
 		expect(
 			store.pendingPermissionsFor('chat-b').map((request) => request.permissionOccurrenceId),
 		).toEqual(['plan-exit-b']);
-		expect(store.pendingPermissionChatIds.sort()).toEqual(['chat-a', 'chat-b']);
 	});
 
 	it('projects compatibility permissions from the activated chat', () => {
@@ -363,23 +360,21 @@ describe('ConversationUiState', () => {
 		expect(store.executionControlChatIds).toEqual(['chat-a']);
 	});
 
-	it('retains live transient controls while chat-list hydration is pending', async () => {
+	it('retains live transient controls while chat-list hydration is pending', () => {
 		const store = new ConversationUiState();
 		expect(store.setTransientFeedFromSnapshot(makeTransientFeed('chat-live'))).toMatchObject({
 			kind: 'applied',
 		});
 
-		const cleanup = mountConversationUiPruning(store, () => new Set());
-		await tick();
+		store.pruneExecutionControls(new Set());
 
-		expect(store.transientFeedChatIds).toEqual(['chat-live']);
+		expect(store.getTransientFeed('chat-live')).not.toBeNull();
 		expect(store.pendingPermissionsFor('chat-live')).toMatchObject([
 			{
 				permissionOccurrenceId: 'permission-live',
 				control: { chatId: 'chat-live', permissionOccurrenceId: 'permission-live' },
 			},
 		]);
-		cleanup();
 	});
 
 	it('prunes transient and plan controls when a previously listed chat is removed', () => {
@@ -390,7 +385,8 @@ describe('ConversationUiState', () => {
 		store.pruneExecutionControls(new Set(['removed', 'retained']));
 		store.pruneExecutionControls(new Set(['retained']));
 
-		expect(store.transientFeedChatIds).toEqual(['retained']);
+		expect(store.getTransientFeed('removed')).toBeNull();
+		expect(store.getTransientFeed('retained')).not.toBeNull();
 		expect(store.pendingPermissionsFor('removed')).toHaveLength(0);
 		expect(store.previousPermissionModeFor('removed')).toBeNull();
 	});

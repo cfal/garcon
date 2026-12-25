@@ -2,6 +2,7 @@ import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 import {
 	browserSurfaceDescriptor,
 	type MobileReturnTarget,
+	type SurfaceDescriptor,
 	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
@@ -21,7 +22,7 @@ export interface BrowserPlacementDeps {
 		snapshot: WorkspaceLayoutSnapshot,
 		preferred: WorkspaceWindowId,
 	): WorkspaceWindowId;
-	returnStackForTransient(surfaceId: string): readonly MobileReturnTarget[];
+	returnStackForTransient(surface: SurfaceDescriptor): readonly MobileReturnTarget[];
 	focusSurface(surfaceId: string): Promise<void>;
 	closeSurface(surfaceId: string): Promise<boolean>;
 	present(surfaceId: string): void;
@@ -36,7 +37,7 @@ export class BrowserPlacementService {
 		if (this.deps.reservations.has(surfaceId)) return;
 		this.deps.cancelWorkspaceDrag();
 		if (this.deps.isMobile()) {
-			const returnStack = this.deps.returnStackForTransient(surfaceId);
+			const returnStack = this.deps.returnStackForTransient(surface);
 			const current = await this.deps.commit((latest) => [
 				...(latest.surfaces[surfaceId] ? [] : [{ type: 'register-surface' as const, surface }]),
 				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },

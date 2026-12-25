@@ -21,7 +21,6 @@ export {
 	Root as DropdownMenu,
 	CheckboxItem as DropdownMenuCheckboxItem,
 	Content as DropdownMenuContent,
-	Portal as DropdownMenuPortal,
 	Group as DropdownMenuGroup,
 	Item as DropdownMenuItem,
 	Label as DropdownMenuLabel,

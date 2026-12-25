@@ -1,4 +1,4 @@
-import { liveWorkflowChatId } from './workflow-live-chat-id.js';
+import { liveWorkflowChatId } from '$shared/workflow-types';
 import type { WorkflowTraceNode } from './workflow-trace-model.js';
 
 export function workflowApprovalChats(nodes: readonly WorkflowTraceNode[]) {

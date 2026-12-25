@@ -1,7 +1,7 @@
 import type {
 	CompletionSoundMode,
 	CompletionSoundVisibility,
-} from '$lib/stores/local-settings.svelte.js';
+} from './preference-definitions.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { indexedDbRequest, indexedDbTransactionCompletion } from '$lib/utils/indexed-db.js';
 import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime';

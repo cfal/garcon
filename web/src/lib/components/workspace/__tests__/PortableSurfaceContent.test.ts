@@ -6,7 +6,7 @@ import type { AuthStore } from '$lib/stores/auth.svelte.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
-import type { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import type { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import type { TerminalClientSession } from '$lib/terminal/sessions/terminal-registry-types.js';
 import type { TicketSourceNavigationController } from '$lib/tickets/navigation/ticket-source-navigation-controller.js';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
@@ -225,8 +225,16 @@ describe.each(scenarios)('PortableSurfaceContent on $name', ({ presentation, sur
 		await tick();
 		expect(chunkGate.loads).toBe(1);
 		expect(screen.getByText(m.lazy_content_load_failed())).toBeTruthy();
+		expect(screen.getByRole('button', { name: m.workspace_close_view() })).toHaveProperty(
+			'disabled',
+			true,
+		);
 		mounted.layout.set('snapshot', { blocked: false });
 		await tick();
+		expect(screen.getByRole('button', { name: m.workspace_close_view() })).toHaveProperty(
+			'disabled',
+			false,
+		);
 		expect(screen.getByRole('button', { name: m.common_reload_application() })).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('button', { name: m.workspace_close_view() }));

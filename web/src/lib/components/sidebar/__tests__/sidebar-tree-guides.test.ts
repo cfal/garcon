@@ -10,7 +10,6 @@ import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__
 import {
 	estimateSidebarVirtualRowSize,
 	showsSidebarTreeGuides,
-	sidebarWorkflowRunKey,
 	type SidebarTreeContinuation,
 	type SidebarVirtualRow,
 	type SidebarVirtualWorkflowRunRow,
@@ -48,7 +47,7 @@ function workflowRunRow(
 	return {
 		type: 'workflow-run',
 		sortable: sortableRun(workflowRun()),
-		key: sidebarWorkflowRunKey('run-1'),
+		key: 'run:run-1',
 		depth: 1,
 		run: workflowRun(),
 		isCollapsed: false,

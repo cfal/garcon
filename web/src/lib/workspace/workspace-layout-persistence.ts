@@ -39,10 +39,6 @@ export class WorkspaceLayoutPersistence {
 		this.#document.addEventListener('visibilitychange', this.#visibility);
 	}
 
-	get hasError(): boolean {
-		return this.#failed;
-	}
-
 	schedule(snapshot: WorkspaceLayoutSnapshot): void {
 		this.#pending = snapshot;
 		if (this.#timer) clearTimeout(this.#timer);

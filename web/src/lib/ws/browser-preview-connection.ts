@@ -1,3 +1,4 @@
+import { isPreviewReply } from './normalize.js';
 import { createRandomId } from '$lib/utils/random-id';
 import {
 	AUTH_REVOKED_CLOSE_CODE,
@@ -5,13 +6,11 @@ import {
 	GARCON_WS_PROTOCOL,
 } from '$shared/ws-auth';
 import {
-	isBrowserPreviewControlType,
-	parseBrowserPreviewReply,
 	parseBrowserPreviewServerMessage,
 	type BrowserPreviewClientMessage,
 	type BrowserPreviewServerMessage,
 } from '$shared/ws-protocol';
-import type { BrowserPreviewParent, PairedConnectionPort } from './connection.svelte.js';
+import type { BrowserPreviewParent, PairedConnectionPort } from './connection-types.js';
 
 export interface BrowserPreviewReceipt {
 	isCurrent(): boolean;
@@ -58,11 +57,10 @@ export class BrowserPreviewConnection {
 		if (typeof document !== 'undefined')
 			document.addEventListener('visibilitychange', this.#visibility);
 		this.#receive = receive;
-		this.#unsubscribe = connection.addMessageConsumer((data) => {
-			if (!isBrowserPreviewControlType(data.type)) return false;
-			const message = parseBrowserPreviewReply(data);
+		this.#unsubscribe = connection.addMessageConsumer((message) => {
+			if (!isPreviewReply(message)) return false;
 			const parent = this.#parent;
-			if (!message || this.#request !== message.requestId || !parent?.isCurrent()) return true;
+			if (this.#request !== message.requestId || !parent?.isCurrent()) return true;
 			if (message.type === 'browser-preview-retired') {
 				this.#lost(parent);
 			} else if (!this.#socket && message.type === 'browser-preview-ticket-refused') {

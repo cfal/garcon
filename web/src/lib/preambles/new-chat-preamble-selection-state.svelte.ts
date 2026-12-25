@@ -44,21 +44,12 @@ export class NewChatPreambleSelectionState {
 		return effectiveExecutorId(this.options.executorId);
 	}
 
-	get previewCount(): number {
-		return this.preview?.eligiblePreambles.length ?? 0;
-	}
-
 	get configurable(): boolean {
 		return this.choice.mode === 'explicit' || this.preview !== null;
 	}
 
 	get canLoadAutomaticPreview(): boolean {
 		return this.options.nonblankPath.length > 0 && this.options.validationStatus === 'valid';
-	}
-
-	get orderedIds(): readonly PreambleId[] | undefined {
-		if (this.choice.mode === 'explicit') return this.choice.orderedPreambleIds;
-		return undefined;
 	}
 
 	get creationFields(): { orderedPreambleIds?: PreambleId[] } {

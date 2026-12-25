@@ -1,9 +1,9 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it, vi } from 'vitest';
-import * as gitApi from '$lib/api/git.js';
-import type { GitReviewBodyFetchOptions } from '$lib/api/git-review-documents.js';
+import * as gitApi from '$lib/git/review/git-review-documents.js';
+import type { GitReviewBodyFetchOptions } from '$lib/git/review/git-review-documents.js';
 import type {
 	GitReviewDocumentSummary,
-	GitReviewFileBody,
 	GitReviewFileSummary,
 } from '$lib/api/git.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';

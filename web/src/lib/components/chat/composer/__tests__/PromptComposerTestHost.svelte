@@ -33,13 +33,14 @@
 	import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 	import type {
 		ChatSessionRecord,
+		ChatStartupConfig,
 		ChatStatus,
 		SessionAgentId,
 	} from '$lib/chat/sessions/chat-session-types';
 	import type { ModelCatalogStore, ModelOption } from '$lib/agents/model-catalog-store.svelte';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import type { RecentAgentSetting, RemoteSettingsSnapshot } from '$shared/settings';
-	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte';
+	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -59,7 +60,7 @@
 	} from '$lib/workspace/workspace-shortcuts.js';
 	import { CANONICAL_CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import type { RecallPrompt } from '$lib/chat/composer/prompt-recall';
 	import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
@@ -82,7 +83,9 @@
 		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
 		executionAgentId?: SessionAgentId;
+		missingAgentId?: SessionAgentId;
 		selectedThinkingMode?: ChatSessionRecord['thinkingMode'];
+		startup?: ChatStartupConfig;
 		selectedStatus?: ChatStatus;
 		executionPolicy?: 'conversation' | 'literal';
 		inputFormatByModel?: InputFormatByModel;
@@ -97,6 +100,8 @@
 		recentAgentSettings?: RecentAgentSetting[];
 		allowDirectChats?: boolean;
 		reduceMotion?: boolean;
+		sendByShiftEnter?: boolean;
+		inheritsQueuedOwner?: boolean;
 		steerWithCtrlEnter?: boolean;
 		chatMaxWidth?: ChatMaxWidth;
 		snippetTrigger?: string;
@@ -132,7 +137,9 @@
 		executionProjectPath,
 		selectedAgentId = 'claude',
 		executionAgentId,
+		missingAgentId,
 		selectedThinkingMode = 'none',
+		startup,
 		selectedStatus = 'running',
 		executionPolicy = 'conversation',
 		inputFormatByModel = {},
@@ -147,6 +154,8 @@
 		recentAgentSettings = [],
 		allowDirectChats = false,
 		reduceMotion = false,
+		sendByShiftEnter = false,
+		inheritsQueuedOwner = false,
 		steerWithCtrlEnter = true,
 		chatMaxWidth = 'medium',
 		snippetTrigger = ';;',
@@ -352,7 +361,7 @@
 			if (key === 'composerInputMode') composerInputMode = mode;
 		},
 		get sendByShiftEnter() {
-			return false;
+			return sendByShiftEnter;
 		},
 		get steerWithCtrlEnter() {
 			return steerWithCtrlEnter;
@@ -382,7 +391,9 @@
 		get byId() {
 			return currentSelectionMissing ? {} : { [selectedChatId]: selectedChat };
 		},
-		startupByChatId: {},
+		get startupByChatId() {
+			return startup ? { [selectedChatId]: startup } : {};
+		},
 	} as never);
 	const fallbackCatalog = {
 		isValidated: true,
@@ -391,7 +402,7 @@
 		},
 		version: 0,
 		getSelectableAgents: () => selectableAgents,
-		getAgent: (agentId: string) => ({
+		getAgent: (agentId: string) => agentId === missingAgentId ? null : ({
 			id: agentId,
 			executionPolicy,
 			inputFormatByModel,
@@ -587,6 +598,7 @@
 	{isVisible}
 	{isPresented}
 	{composerEditorOpenRequestId}
+	{inheritsQueuedOwner}
 	{directAdmissionPending}
 	{requiresQueuedSubmission}
 	{onChooseProjectFolder}

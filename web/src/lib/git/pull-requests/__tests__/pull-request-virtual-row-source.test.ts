@@ -1,6 +1,7 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { PullRequestThread } from '$lib/api/pull-requests.js';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import { buildPullRequestVirtualRowSource } from '../pull-request-virtual-row-source.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 import {

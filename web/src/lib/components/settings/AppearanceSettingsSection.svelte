@@ -2,20 +2,24 @@
 	import { Switch } from '$lib/components/ui/switch/index.js';
 	import { getLocalSettings } from '$lib/context';
 	import {
+		isChatMaxWidth,
+		type ChatMaxWidth,
+	} from '$lib/chat/conversation/preference-definitions.js';
+	import {
 		INLINE_IMAGE_THUMBNAIL_SIZE_VALUES,
 		INLINE_MERMAID_THUMBNAIL_SIZE_VALUES,
 		USER_MESSAGE_ALIGNMENT_VALUES,
-		WORKSPACE_WINDOW_TITLEBAR_HEIGHT_DELTA_MAX_PX,
-		WORKSPACE_WINDOW_TITLEBAR_HEIGHT_DELTA_MIN_PX,
-		isChatMaxWidth,
 		isUserMessageAlignment,
 		isInlineImageThumbnailSize,
 		isInlineMermaidThumbnailSize,
-		type ChatMaxWidth,
 		type InlineImageThumbnailSize,
 		type InlineMermaidThumbnailSize,
 		type UserMessageAlignment,
-	} from '$lib/stores/local-settings.svelte.js';
+	} from '$lib/chat/transcript/preference-definitions.js';
+	import {
+		WORKSPACE_WINDOW_TITLEBAR_HEIGHT_DELTA_MAX_PX,
+		WORKSPACE_WINDOW_TITLEBAR_HEIGHT_DELTA_MIN_PX,
+	} from '$lib/workspace/preference-definitions.js';
 	import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation';
 	import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs';
 	import * as m from '$lib/paraglide/messages.js';

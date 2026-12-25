@@ -23,7 +23,7 @@ import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.j
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
-import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
 import {
 	AssistantMessage,
 	BashToolUseMessage,

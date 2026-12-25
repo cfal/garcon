@@ -90,7 +90,6 @@ export class ActiveTranscriptPresentationState {
 		visibleCount: this.visibleMessageCount,
 	}));
 	#displayMessages = $derived(messagesFromDisplayRows(this.#displayRows));
-	#visibleMessages = $derived(messagesFromDisplayRows(this.#visibleRows));
 
 	constructor(
 		sharedOverlay: ConversationTranscriptOverlayView | null,
@@ -184,10 +183,6 @@ export class ActiveTranscriptPresentationState {
 		return this.entries.length + this.visibleOptimisticInputs.length + this.#displayLocalNotices.length;
 	}
 
-	get visibleMessages(): ChatMessage[] {
-		return this.#visibleMessages;
-	}
-
 	get hasEarlierRowsToReveal(): boolean {
 		return hasEarlierTranscriptRowsToReveal(this.#visibleRows, this.entries);
 	}
@@ -211,11 +206,6 @@ export class ActiveTranscriptPresentationState {
 		if (this.#sharedOverlay) return;
 		if (chatId === this.activeChatId) this.appendLocalNotice(noticeType, content);
 		else this.notices.retain(chatId, noticeType, content);
-	}
-
-	discardServerNotices(chatId: string): void {
-		if (this.#sharedOverlay) return;
-		this.notices.discard(chatId);
 	}
 
 	protected drainServerNotices(chatId: string): void {

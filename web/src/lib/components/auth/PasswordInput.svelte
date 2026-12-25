@@ -4,16 +4,14 @@
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
-	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
 		id,
 		value = $bindable(''),
 		disabled = false,
-		class: className,
 		...props
-	}: Omit<HTMLInputAttributes, 'type' | 'value' | 'files'> & { id: string; value?: string } = $props();
+	}: Omit<HTMLInputAttributes, 'type' | 'value' | 'files' | 'class'> & { id: string; value?: string } = $props();
 	let revealed = $state(false);
 	const toggleLabel = $derived(revealed ? m.auth_password_hide() : m.auth_password_show());
 
@@ -29,7 +27,7 @@
 		bind:value
 		{disabled}
 		type={revealed ? 'text' : 'password'}
-		class={cn('pr-10', className)}
+		class="pr-10"
 	/>
 	<Button
 		type="button"

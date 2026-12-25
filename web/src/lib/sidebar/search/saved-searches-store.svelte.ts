@@ -29,7 +29,6 @@ export interface SavedSearchesDeps {
 export class SavedSearchesStore {
 	searches = $state.raw<SavedChatSearch[]>([]);
 	loaded = $state(false);
-	loading = $state(false);
 	private loadPromise: Promise<void> | null = null;
 
 	constructor(private readonly deps: SavedSearchesDeps) {}
@@ -47,7 +46,6 @@ export class SavedSearchesStore {
 		if (this.loaded) return Promise.resolve();
 		if (this.loadPromise) return this.loadPromise;
 
-		this.loading = true;
 		const load = this.deps.getSavedSearches ?? getSavedSearches;
 		this.loadPromise = load()
 			.then((result) => {
@@ -61,7 +59,6 @@ export class SavedSearchesStore {
 				);
 			})
 			.finally(() => {
-				this.loading = false;
 				this.loadPromise = null;
 			});
 

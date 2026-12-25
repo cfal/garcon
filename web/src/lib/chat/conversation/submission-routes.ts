@@ -32,7 +32,10 @@ type RouteDeps = Pick<
 	| 'onProjectUnavailable'
 >;
 
+type SubmissionTranscript = ReturnType<RouteDeps['chatState']['captureSubmissionTranscript']>;
+
 export interface SubmissionContext {
+	transcript: SubmissionTranscript;
 	chatId: string;
 	chat: ChatSessionRecord;
 	startup: ChatStartupConfig | undefined;
@@ -107,13 +110,15 @@ export async function submitQueueRoute(
 	context: SubmissionContext,
 	trackHandoffReceipt?: (clientMessageId: string) => void,
 ): Promise<ConversationSubmissionOutcome> {
+	const transcriptViewId = submissionViewId(deps, context);
+	if (!transcriptViewId) return rejectUnloadedTranscript(deps, context);
 	const sequence = queue.beginSubmission(context.chatId);
 	const response = deps.conversationUi.captureExecutionResponse();
 	const clearedRevision = clearOwnedComposer(deps, context);
 	if (clearedRevision !== null) queue.recordComposerClear(context.chatId, clearedRevision);
 	const submission = acceptedInputs.enqueue({
 		chatId: context.chatId,
-		transcriptViewId: requireTranscriptView(deps, context.chatId),
+		transcriptViewId,
 		content: context.content,
 		expectedModel: context.model,
 		...(context.expectedQueueDestination ? { expectedQueueDestination: context.expectedQueueDestination } : {}),
@@ -121,13 +126,13 @@ export async function submitQueueRoute(
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
 		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
-		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
+		excludedResendOrdinals: [...context.transcript.excludedResendOrdinals],
 	});
 	trackHandoffReceipt?.(submission.clientMessageId);
 	try {
 		const result = await submission.submit();
 		response.setExecutionControlFromLiveUpdate(context.chatId, result.control);
-		deps.chatState.clearResendExclusions();
+		context.transcript.clearSubmittedExclusions(transcriptViewId);
 		return 'accepted';
 	} catch (error) {
 		return await settleSubmissionFailure(deps, context, error, {
@@ -162,7 +167,8 @@ export async function submitSteerRoute(
 	acceptedInputs: AcceptedInputSubmissionService,
 	context: SubmissionContext,
 ): Promise<ConversationSubmissionOutcome> {
-	const transcriptViewId = requireTranscriptView(deps, context.chatId);
+	const transcriptViewId = submissionViewId(deps, context);
+	if (!transcriptViewId) return rejectUnloadedTranscript(deps, context);
 	const conversationUi = deps.conversationUi;
 	const chatId = context.chatId;
 	const response = conversationUi.captureExecutionResponse();
@@ -196,7 +202,7 @@ export async function submitSteerRoute(
 		const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 		if (!outcomeUnknown) {
 			deps.chatState.clearOptimisticUserInput(context.chatId, submission.clientMessageId);
-			restoreSteerComposer(deps, context, clearedComposerRevision);
+			restoreSubmissionComposer(deps, context, clearedComposerRevision);
 		} else {
 			deps.chatState.anchorUnconfirmedSteer(context.chatId, submission.clientMessageId);
 		}
@@ -214,9 +220,12 @@ export function submitSteerPreferenceRoute(
 	deps: RouteDeps,
 	acceptedInputs: AcceptedInputSubmissionService,
 	input: {
+		transcript: SubmissionTranscript;
 		chatId: string;
 		chat: ChatSessionRecord;
 		text: string;
+		previousText: string;
+		previousImages: File[];
 		supportsSteering: boolean;
 		contentMode: 'literal' | undefined;
 		contentFormat?: 'plain' | 'markdown';
@@ -225,7 +234,7 @@ export function submitSteerPreferenceRoute(
 	const rejection = steerSubmissionRejection({
 		prompt: input.text,
 		supportsSteering: input.supportsSteering,
-		attachmentCount: deps.composerState.images.length,
+		attachmentCount: input.previousImages.length,
 	});
 	if (rejection) {
 		deps.chatState.appendLocalNoticeForChat(
@@ -238,6 +247,7 @@ export function submitSteerPreferenceRoute(
 
 	return submitSteerRoute(deps, acceptedInputs, {
 		chatId: input.chatId,
+		transcript: input.transcript,
 		chat: input.chat,
 		startup: deps.sessions.startupByChatId[input.chatId],
 		text: input.text,
@@ -245,8 +255,8 @@ export function submitSteerPreferenceRoute(
 		contentMode: input.contentMode,
 		contentFormat: input.contentFormat,
 		images: [],
-		previousText: deps.composerState.inputText,
-		previousImages: [...deps.composerState.images],
+		previousText: input.previousText,
+		previousImages: input.previousImages,
 		ownsComposer: true,
 		composerRevisionAfterClear: null,
 	});
@@ -313,16 +323,18 @@ export async function submitRunRoute(
 	queue: ConversationQueueController,
 	context: SubmissionContext,
 ): Promise<ConversationSubmissionOutcome> {
+	const transcriptViewId = submissionViewId(deps, context);
+	if (!transcriptViewId) return rejectUnloadedTranscript(deps, context);
 	const submission = acceptedInputs.run({
 		chatId: context.chatId,
-		transcriptViewId: requireTranscriptView(deps, context.chatId),
+		transcriptViewId,
 		command: context.text,
 		...(context.model === undefined || context.handoff ? {} : { model: context.model }),
 		expectedAgentId: context.expectedAgentId,
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
 		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
-		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
+		excludedResendOrdinals: [...context.transcript.excludedResendOrdinals],
 	});
 	const composerRevisionAfterClear = beginOptimisticInput(
 		deps,
@@ -333,7 +345,7 @@ export async function submitRunRoute(
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
-		deps.chatState.clearResendExclusions();
+		context.transcript.clearSubmittedExclusions(transcriptViewId);
 		if (context.handoff && response.chat) reconcileRunHandoff(deps, context.handoff, response.chat);
 		pendingReply.apply(response);
 		if (response.tagMutation) {
@@ -391,10 +403,14 @@ function refreshUnavailableProject(
 	}
 }
 
-function requireTranscriptView(deps: RouteDeps, chatId: string): string {
-	const transcriptViewId = deps.chatState.getCursorForChat(chatId).transcriptViewId;
-	if (!transcriptViewId) throw new Error(`Transcript view is not loaded for ${chatId}`);
-	return transcriptViewId;
+function submissionViewId(deps: RouteDeps, { chatId, transcript }: SubmissionContext): string {
+	return transcript.transcriptViewId || deps.chatState.getCursorForChat(chatId).transcriptViewId;
+}
+
+function rejectUnloadedTranscript(deps: RouteDeps, context: SubmissionContext): ConversationSubmissionOutcome {
+	restoreSubmissionComposer(deps, context, context.composerRevisionAfterClear);
+	deps.chatState.appendLocalNoticeForChat(context.chatId, 'error', m.chat_notice_send_before_loaded());
+	return 'rejected';
 }
 
 function beginOptimisticInput(
@@ -410,13 +426,13 @@ function beginOptimisticInput(
 	return composerRevisionAfterClear;
 }
 
-function clearOwnedComposer(deps: RouteDeps, context: SubmissionContext): number | null {
+export function clearOwnedComposer(deps: RouteDeps, context: SubmissionContext): number | null {
 	if (!context.ownsComposer) return null;
 	if (context.composerRevisionAfterClear !== null) return context.composerRevisionAfterClear;
 	return deps.composerState.clearAfterSubmit(context.chatId);
 }
 
-function restoreSteerComposer(
+export function restoreSubmissionComposer(
 	deps: RouteDeps,
 	context: SubmissionContext,
 	clearedComposerRevision: number | null,

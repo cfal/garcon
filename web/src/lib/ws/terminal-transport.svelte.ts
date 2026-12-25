@@ -1,9 +1,9 @@
+import { isTerminalMessage } from './normalize.js';
 import {
-	parseTerminalStreamServerMessage,
 	type TerminalStreamClientMessage,
 	type TerminalStreamServerMessage,
 } from '$shared/terminal';
-import type { PrimaryWsConnectionPort } from './connection.svelte.js';
+import type { PrimaryWsConnectionPort } from './connection-types.js';
 import * as m from '$lib/paraglide/messages.js';
 
 export type TerminalTransportStatus =
@@ -37,9 +37,8 @@ export class TerminalTransport {
 
 	constructor(options: TerminalTransportOptions) {
 		this.#options = options;
-		this.#removeMessageConsumer = options.connection.addMessageConsumer((data) => {
-			const message = parseTerminalStreamServerMessage(data);
-			if (!message) return false;
+		this.#removeMessageConsumer = options.connection.addMessageConsumer((message) => {
+			if (!isTerminalMessage(message)) return false;
 			if (!this.#active) return false;
 			this.#handleMessage(message);
 			return true;

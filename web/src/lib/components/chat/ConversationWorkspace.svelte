@@ -43,8 +43,7 @@
 	} from '$lib/chat/conversation/reload-chat.js';
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
-	import { createDrainCursor } from '$lib/ws/drain';
-	import { ChatReconnectCoordinator } from '$lib/ws/reconnect-coordinator.svelte';
+	import { ChatReconnectCoordinator } from '$lib/chat/sync/reconnect-coordinator.svelte';
 	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
@@ -56,7 +55,6 @@
 		UserMessageNavigatorController,
 		type UserMessageNavigatorRegistration,
 	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
-	import { isAcceptedConversationSubmission } from '$lib/chat/conversation/conversation-submission-outcome.js';
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$lib/types/chat';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
@@ -65,6 +63,7 @@
 		getSidebarOrder,
 		getLocalSettings,
 		getAppShell,
+		getConversationEvents,
 		getWs,
 		setComposerState,
 		setAgentState,
@@ -94,7 +93,6 @@
 	} from '$shared/execution-defaults';
 
 	interface ConversationWorkspaceProps {
-		onRegisterSubmit?: (fn: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (fn: ChatDraftAppend) => void;
 		onRegisterReload?: (fn: (chatId: string) => Promise<void>) => void;
 		onRegisterUserMessageNavigator?: (command: UserMessageNavigatorRegistration) => void;
@@ -110,7 +108,6 @@
 	}
 
 	let {
-		onRegisterSubmit,
 		onRegisterAppendToDraft,
 		onRegisterReload,
 		onRegisterUserMessageNavigator,
@@ -222,18 +219,9 @@
 	const canInterruptSelectedChat = $derived(
 		selectedIsProcessing && lifecycle.loadingStatus?.canInterrupt !== false,
 	);
-	const drainHandle = createDrainCursor(ws);
-	onDestroy(() => {
-		controller.executorHandoff.cancel();
-		reloadDialog.dispose();
-		controller.clearHistory.handleChatSwitch(null);
-		drainHandle.cleanup();
-		transcriptCache.flush();
-	});
 
 	mountConversationRouter({
-		ws,
-		drainHandle,
+		events: getConversationEvents(),
 		sessions,
 		chatState,
 		agentState,
@@ -250,6 +238,13 @@
 			});
 		},
 	});
+	onDestroy(() => {
+		controller.executorHandoff.cancel();
+		reloadDialog.dispose();
+		controller.clearHistory.handleChatSwitch(null);
+		transcriptCache.flush();
+	});
+
 	reconnectCoordinator.mount();
 
 	function currentPanel() {
@@ -439,7 +434,6 @@
 	});
 
 	onMount(() => {
-		onRegisterSubmit?.(submitToActiveChat);
 		onRegisterAppendToDraft?.(appendToActiveDraft);
 		onRegisterReload?.(reloadSelectedChat);
 		onRegisterUserMessageNavigator?.(() => void userMessageNavigator.openForActiveChat());
@@ -524,10 +518,10 @@
 		return workspaceShortcuts.registerSurface(surfaceId, handleWorkspaceShortcut);
 	});
 
-	function onSubmit(text?: string, images?: File[]) {
+	function onSubmit() {
 		const chatId = sessions.selectedChatId;
 		if (!chatId) return;
-		void controller.submitForChat(chatId, text, images);
+		void controller.submitForChat(chatId);
 	}
 
 	function onSteerPreferredSubmit(): void {
@@ -545,16 +539,6 @@
 	function closeQueueEditor(): void {
 		queueEditorChatId = null;
 		queuedInputEditor.close();
-	}
-
-	async function submitToActiveChat(message: string): Promise<boolean> {
-		const chatId = sessions.selectedChatId;
-		if (!chatId || !allowsConversationalActions(chatId)) return false;
-		try {
-			return isAcceptedConversationSubmission(await controller.submitForChat(chatId, message));
-		} catch {
-			return false;
-		}
 	}
 
 	function appendToActiveDraft(block: string) {

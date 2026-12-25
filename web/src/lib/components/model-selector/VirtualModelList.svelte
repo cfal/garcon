@@ -9,8 +9,6 @@
 		activeIndex: number;
 		listId: string;
 		ariaLabel: string;
-		rowHeight?: number;
-		overscan?: number;
 		onActiveIndexChange: (index: number) => void;
 		onSelect: (value: string) => void;
 		onMetricsChange?: (metrics: {
@@ -25,24 +23,25 @@
 		activeIndex,
 		listId,
 		ariaLabel,
-		rowHeight = 36,
-		overscan = 8,
 		onActiveIndexChange,
 		onSelect,
 		onMetricsChange,
 	}: Props = $props();
 
+	const ROW_HEIGHT = 36;
+	const OVERSCAN = 8;
+
 	let viewport: HTMLDivElement | undefined = $state();
 	let scrollTop = $state(0);
 	let viewportHeight = $state(320);
 
-	let totalHeight = $derived(rows.length * rowHeight);
+	let totalHeight = $derived(rows.length * ROW_HEIGHT);
 	let startIndex = $derived(
-		Math.min(rows.length, Math.max(0, Math.floor(scrollTop / rowHeight) - overscan)),
+		Math.min(rows.length, Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)),
 	);
 	let endIndex = $derived.by(() => {
-		const visibleEnd = Math.ceil((scrollTop + viewportHeight) / rowHeight);
-		return Math.min(rows.length, visibleEnd + overscan);
+		const visibleEnd = Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT);
+		return Math.min(rows.length, visibleEnd + OVERSCAN);
 	});
 	let visibleRows = $derived(rows.slice(startIndex, endIndex));
 	let activeOptionId = $derived(
@@ -50,7 +49,7 @@
 			? optionId(activeIndex)
 			: undefined,
 	);
-	let visiblePageSize = $derived(Math.max(1, Math.floor(viewportHeight / rowHeight)));
+	let visiblePageSize = $derived(Math.max(1, Math.floor(viewportHeight / ROW_HEIGHT)));
 
 	function optionId(index: number): string {
 		return `${listId}-option-${index}`;
@@ -63,8 +62,8 @@
 
 	function scrollIndexIntoView(index: number): void {
 		if (!viewport || index < 0 || index >= rows.length) return;
-		const top = index * rowHeight;
-		const bottom = top + rowHeight;
+		const top = index * ROW_HEIGHT;
+		const bottom = top + ROW_HEIGHT;
 		const viewportBottom = viewport.scrollTop + viewportHeight;
 
 		if (top < viewport.scrollTop) {
@@ -82,7 +81,7 @@
 		if (!viewport || typeof ResizeObserver === 'undefined') return;
 		const observer = new ResizeObserver((entries) => {
 			for (const entry of entries) {
-				viewportHeight = Math.max(rowHeight, entry.contentRect.height);
+				viewportHeight = Math.max(ROW_HEIGHT, entry.contentRect.height);
 			}
 		});
 		observer.observe(viewport);
@@ -119,7 +118,7 @@
 				role="option"
 				aria-selected={row.value === selectedValue}
 				data-model-index={index}
-				style={`height:${rowHeight}px; transform:translateY(${index * rowHeight}px);`}
+				style={`height:${ROW_HEIGHT}px; transform:translateY(${index * ROW_HEIGHT}px);`}
 				class={cn(
 					'absolute left-0 right-0 top-0 flex w-full touch-pan-y items-center gap-2 rounded-sm px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
 					index === activeIndex

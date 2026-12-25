@@ -9,7 +9,7 @@ import {
 } from '$lib/workspace/workspace-layout.svelte.js';
 import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 import { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry.js';
-import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import {
 	chatViewSurfaceId,
 	workflowRunSurface,
@@ -43,7 +43,7 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import type { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';

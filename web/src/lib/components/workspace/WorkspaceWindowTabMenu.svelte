@@ -14,11 +14,12 @@
 		getWorkspaceCoordinator,
 	} from '$lib/context';
 	import { formatCompactProjectPath } from '$lib/project-paths/compact-project-path';
-	import type {
-		ActiveSurfaceKind,
-		WorkspaceWindowEdge,
-		WorkspaceWindowId,
-		WorkspaceWindowTabState,
+	import {
+		surfaceKind,
+		type ActiveSurfaceKind,
+		type WorkspaceWindowEdge,
+		type WorkspaceWindowId,
+		type WorkspaceWindowTabState,
 	} from '$lib/workspace/surface-types.js';
 	import {
 		moveWorkspaceTabToNewWindow,
@@ -83,10 +84,9 @@
 		chatMetadata || filePath ? 'w-80 max-w-[calc(100vw-1rem)]' : 'w-64',
 	);
 
-	function surfaceKind(targetSurfaceId: string): ActiveSurfaceKind {
+	function kindForSurface(targetSurfaceId: string): ActiveSurfaceKind {
 		const targetSurface = workspace.layout.surface(targetSurfaceId);
-		if (!targetSurface) return 'file';
-		return targetSurface.type === 'singleton' ? targetSurface.kind : targetSurface.type;
+		return targetSurface ? surfaceKind(targetSurface) : 'file';
 	}
 
 	function notifyFailure(error: unknown): void {
@@ -275,7 +275,7 @@
 				data-workspace-hidden-tab-id={hiddenSurfaceId}
 				onSelect={() => onSelect(hiddenSurfaceId)}
 			>
-				<WorkspaceSurfaceIcon kind={surfaceKind(hiddenSurfaceId)} />
+				<WorkspaceSurfaceIcon kind={kindForSurface(hiddenSurfaceId)} />
 				<span class="min-w-0 truncate">{labelFor(hiddenSurfaceId)}</span>
 			</menu.Item>
 		{/each}

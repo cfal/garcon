@@ -31,7 +31,8 @@
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 	import { createWsConnection } from '$lib/ws/connection.svelte.js';
 	import { createWsReconnectEffect } from '$lib/ws/reconnect-effect.svelte.js';
-	import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
+	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
+	import { ChatProcessingReconciler } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import { createReadReceiptOutbox } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
@@ -52,6 +53,7 @@
 		setChatSessions,
 		setAppShell,
 		setWs,
+		setConversationEvents,
 		setChatProcessingReconciler,
 		setFileSessions,
 		setWorkflowWorkspace,
@@ -83,7 +85,6 @@
 		setWorkbenchCommands,
 		setGitQuickSummary,
 		setGitBranchActions,
-		setGitMutations,
 		setGitReviewDisplay,
 		setGitViewLauncher,
 		setSingletonSurfaces,
@@ -103,11 +104,11 @@
 		isTerminalLauncherDismissed,
 		serializeTerminalLauncherDismissal,
 	} from '$lib/workspace/terminal-launcher-dismissal.js';
-	import { createWorkspaceServices } from '$lib/workspace/workspace-services.js';
+	import { createWorkspaceServices } from '$lib/app/workspace-services.js';
 	import type { ThemeControllerDeps } from '$lib/theme/theme-controller.svelte.js';
 	import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 	import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
-	import { setTicketChat, setTicketsInvalidations } from '$lib/context/tickets-context.js';
+	import { setTicketChat } from '$lib/context/tickets-context.js';
 	import { TicketChatController } from '$lib/tickets/chat/ticket-chat-controller.svelte.js';
 
 	let {
@@ -136,7 +137,6 @@
 	const chatPreambleSelectionInvalidationHub = createChatPreambleSelectionInvalidationHub();
 	const chatBoardInvalidations = createChatBoardInvalidationHub();
 	const ticketsInvalidations = new TicketsInvalidationHub();
-	setTicketsInvalidations(ticketsInvalidations);
 	const snippets = createSnippetsStore();
 	const navigation = createNavigationStore();
 	const notifications = createNotificationsStore();
@@ -147,6 +147,8 @@
 	});
 	const appShell = createAppShellStore();
 	const ws = createWsConnection();
+	const conversationEvents = new ConversationEvents(ws);
+	setConversationEvents(conversationEvents);
 	chatSessions.setConnected(ws.isConnected);
 	const chatProcessingReconciler = new ChatProcessingReconciler(ws, chatSessions);
 	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
@@ -202,7 +204,6 @@
 	const transientLayers = workspaceServices.transientLayers;
 	const surfaceFrames = workspaceServices.surfaceFrames;
 	const gitQuickSummary = workspaceServices.gitQuickSummary;
-	const gitMutations = workspaceServices.gitMutations;
 	const gitBranchActions = workspaceServices.gitBranchActions;
 	const gitReviewDisplay = workspaceServices.gitReviewDisplay;
 	const gitViews = workspaceServices.gitViews;
@@ -285,7 +286,6 @@
 	setWorkbenchCommands(workbenchCommands);
 	setGitQuickSummary(gitQuickSummary);
 	setGitBranchActions(gitBranchActions);
-	setGitMutations(gitMutations);
 	setGitReviewDisplay(gitReviewDisplay);
 	setGitViewLauncher(gitViews);
 	setSingletonSurfaces(singletonSurfaces);
@@ -564,6 +564,7 @@
 		minuteClock.destroy();
 		sidebarSearch.destroy();
 		readReceiptOutbox.destroy();
+		conversationEvents.destroy();
 		chatProcessingReconciler.destroy();
 		ws.disconnect();
 		workspaceServices.destroy();

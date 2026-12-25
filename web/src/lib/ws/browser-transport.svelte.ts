@@ -1,14 +1,13 @@
+import { isBrowserMessage } from './normalize.js';
 import {
-	parseBrowserStreamServerMessage,
 	type BrowserFrameMessage,
 	type BrowserInputEvent,
 	type BrowserStreamClientMessage,
 	type BrowserStreamServerMessage,
 	type BrowserViewport,
 } from '$shared/browser';
-import { isBrowserPreviewControlType } from '$shared/ws-protocol';
 import { createRandomId } from '$lib/utils/random-id';
-import type { PairedConnectionPort } from './connection.svelte.js';
+import type { PairedConnectionPort } from './connection-types.js';
 import {
 	BrowserPreviewConnection,
 	type BrowserPreviewStatus,
@@ -82,16 +81,10 @@ export class BrowserTransport {
 				this.#previewStatus = status;
 			},
 		);
-		this.#removeMessageConsumer = options.connection.addMessageConsumer((data) => {
-			if (
-				typeof data.type !== 'string' ||
-				!data.type.startsWith('browser-') ||
-				isBrowserPreviewControlType(data.type)
-			)
-				return false;
+		this.#removeMessageConsumer = options.connection.addMessageConsumer((message) => {
+			if (!isBrowserMessage(message)) return false;
 			if (this.#destroyed) return true;
-			const message = parseBrowserStreamServerMessage(data);
-			if (message) this.#handleMessage(message);
+			this.#handleMessage(message);
 			return true;
 		});
 		this.#removeConnectionListener = options.connection.onConnectionChange((connected) => {
@@ -103,10 +96,6 @@ export class BrowserTransport {
 			this.#preview.setDemand(this.#watches.size > 0);
 			this.#options.onReconnected?.();
 		});
-	}
-
-	isWatching(executorId: string, tabId: string): boolean {
-		return this.#watches.has(watchKey(executorId, tabId));
 	}
 
 	watch(target: BrowserStreamTarget): void {

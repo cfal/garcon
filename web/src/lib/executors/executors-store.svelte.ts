@@ -59,12 +59,6 @@ export class ExecutorsStore {
 		return executor?.enabled === true && executor.availability === 'ready';
 	}
 
-	scriptEvaluationAvailable(id: string): boolean {
-		const executor = this.get(id);
-		return this.isReady(id) && !!executor?.instanceId && executor.executorServices.scriptEvaluation &&
-			(executor.kind === 'local' || executor.bulk?.availability === 'ready');
-	}
-
 	filesAvailable(id?: string | null): boolean {
 		return this.isReady(id) && this.get(id)?.executorServices.files === true;
 	}

@@ -12,7 +12,6 @@
 		resolveChatReference?: ResolveChatReference;
 		resolveImageFile?: ResolveMarkdownImageFile;
 		acquireTransientActivity?: (close: () => void) => () => void;
-		class?: string;
 	}
 
 	let {
@@ -23,7 +22,6 @@
 		resolveChatReference,
 		resolveImageFile,
 		acquireTransientActivity,
-		class: className = '',
 	}: MarkdownContentProps = $props();
 
 	const fileLinkBasePath = $derived(projectBasePath ?? chatProjectPath);
@@ -42,6 +40,5 @@
 	{resolveImageFile}
 	{resolveChatReference}
 	chatReferencePolicy="explicit"
-	class={className}
 	{acquireTransientActivity}
 />

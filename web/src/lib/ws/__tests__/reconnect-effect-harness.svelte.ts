@@ -1,6 +1,6 @@
 import { flushSync } from 'svelte';
 import { createWsReconnectEffect } from '../reconnect-effect.svelte.js';
-import type { WsConnectionStatus } from '../connection.svelte.js';
+import type { WsConnectionStatus } from '../connection-types.js';
 
 export function mountReconnectEffectHarness(
 	onConnect: (connectedAt: number) => void | (() => void),

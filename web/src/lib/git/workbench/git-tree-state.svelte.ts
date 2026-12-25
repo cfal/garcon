@@ -25,7 +25,6 @@ export class GitTreeState {
 	hideGenerated = $state(false);
 	hideOtherTabFiles = $state(false);
 	private filePathsValue = $state.raw<string[]>([]);
-	private stagedFileNodesValue = $state.raw<GitTreeNode[]>([]);
 	private unstagedFilePathsValue = $state.raw<string[]>([]);
 	private stagedFilePathsValue = $state.raw<string[]>([]);
 	private fileNodeByPath = new Map<string, GitTreeNode>();
@@ -38,14 +37,6 @@ export class GitTreeState {
 
 	get totalChangedFiles(): number {
 		return this.filePathsValue.length;
-	}
-
-	get stagedFiles(): string[] {
-		return this.stagedFilePathsValue;
-	}
-
-	get stagedFileNodes(): GitTreeNode[] {
-		return this.stagedFileNodesValue;
 	}
 
 	get filePaths(): string[] {
@@ -176,7 +167,6 @@ export class GitTreeState {
 		this.activeTab = 'unstaged';
 		this.hideGenerated = false;
 		this.filePathsValue = [];
-		this.stagedFileNodesValue = [];
 		this.unstagedFilePathsValue = [];
 		this.stagedFilePathsValue = [];
 		this.fileNodeByPath = new Map();
@@ -206,7 +196,6 @@ export class GitTreeState {
 
 	private rebuildIndexes(): void {
 		const filePaths: string[] = [];
-		const stagedFileNodes: GitTreeNode[] = [];
 		const unstagedFilePaths: string[] = [];
 		const stagedFilePaths: string[] = [];
 		const fileNodeByPath = new Map<string, GitTreeNode>();
@@ -217,7 +206,6 @@ export class GitTreeState {
 			fileNodeByPath.set(node.path, node);
 			if (node.staged) {
 				stagedFilePaths.push(node.path);
-				stagedFileNodes.push(node);
 			}
 			if (node.hasUnstaged || node.changeKind === 'untracked') {
 				unstagedFilePaths.push(node.path);
@@ -225,7 +213,6 @@ export class GitTreeState {
 		});
 
 		this.filePathsValue = filePaths;
-		this.stagedFileNodesValue = stagedFileNodes;
 		this.unstagedFilePathsValue = unstagedFilePaths;
 		this.stagedFilePathsValue = stagedFilePaths;
 		this.fileNodeByPath = fileNodeByPath;

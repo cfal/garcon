@@ -3,16 +3,15 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowPreviewSummary from './WorkflowPreviewSummary.svelte';
 
-	let { preview, previewCurrent, lastSimulationDigest, noLivePreview }: {
+	let { preview, previewCurrent, noLivePreview }: {
 		preview: WorkflowPreviewResponse;
 		previewCurrent: boolean;
-		lastSimulationDigest?: string | null;
 		noLivePreview?: boolean;
 	} = $props();
 </script>
 
 {#if previewCurrent}
-	<WorkflowPreviewSummary {preview} {lastSimulationDigest} />
+	<WorkflowPreviewSummary {preview} />
 	{#if !preview.diagnostics.some((item) => item.severity === 'error')}
 		{#if noLivePreview}
 			<p role="status" class="text-muted-foreground">{m.workflow_launch_version_simulation_only()}</p>

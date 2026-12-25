@@ -81,15 +81,6 @@ export function parseSurfaceFont(surface: TypographySurface, value: unknown): Fo
 	return font;
 }
 
-export function parseTypographyPreferences(values: Record<string, unknown>): TypographyPreferences {
-	const typography = { ...TYPOGRAPHY_DEFAULTS };
-	for (const { id, fontKey, sizeKey } of TYPOGRAPHY_SURFACES) {
-		typography[fontKey] = parseSurfaceFont(id, values[fontKey]);
-		typography[sizeKey] = parseFontSizePreference(values[sizeKey]);
-	}
-	return typography;
-}
-
 export function observeTypographyChanges(
 	root: Document,
 	onChange: () => void,

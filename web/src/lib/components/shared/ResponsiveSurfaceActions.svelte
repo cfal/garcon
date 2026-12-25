@@ -35,7 +35,6 @@
 		menuContent,
 		menuLeadingContent,
 		menuIcon: MenuIcon = Ellipsis,
-		menuButtonClass,
 		class: className,
 	}: {
 		actions: readonly ResponsiveSurfaceAction[];
@@ -43,7 +42,6 @@
 		menuContent?: Snippet<[readonly ResponsiveSurfaceAction[]]>;
 		menuLeadingContent?: Snippet;
 		menuIcon?: Component<{ class?: string }>;
-		menuButtonClass?: string;
 		class?: string;
 	} = $props();
 
@@ -83,7 +81,6 @@
 		return cn(
 			buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
 			'text-muted-foreground',
-			menuButtonClass,
 		);
 	}
 

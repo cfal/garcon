@@ -5,5 +5,4 @@ export {
 	Root,
 	Scrollbar,
 	Root as ScrollArea,
-	Scrollbar as ScrollAreaScrollbar,
 };

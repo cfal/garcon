@@ -1,3 +1,4 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GitWorkbenchStore } from '$lib/git/workbench/git-workbench.svelte.js';
 import { makeLineSelectionKey } from '$lib/git/review/git-line-selection.svelte.js';
@@ -8,17 +9,22 @@ import type {
 } from '$lib/git/workbench/git-workbench-types.js';
 import type {
 	GitReviewDocumentSummary,
-	GitReviewFileBody,
 	GitReviewFileSummary,
 	GitTreeNode,
 	GitWorkbenchSnapshotResponse,
 } from '$lib/api/git.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitReviewFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitReviewFileBodies'
+>));
+
 vi.mock('$lib/api/git.js', () => ({
 	getGitWorkbenchSnapshot: vi.fn(),
 	getGitWorkingTreeFingerprint: vi.fn(),
-	getGitReviewFileBodies: vi.fn(),
 	getGitConflicts: vi.fn(),
 	getGitConflictDetails: vi.fn(),
 	gitAcceptConflictSide: vi.fn(),
@@ -46,6 +52,7 @@ vi.stubGlobal('localStorage', {
 });
 
 const gitApi = await import('$lib/api/git.js');
+const review = vi.mocked(await import('$lib/git/review/git-review-documents.js'));
 const mockedApi = vi.mocked(gitApi);
 
 function deferred<T>() {
@@ -278,7 +285,7 @@ describe('GitWorkbenchStore', () => {
 		vi.resetAllMocks();
 		mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(makeWorkbenchSnapshot());
 		mockedApi.getGitWorkingTreeFingerprint.mockResolvedValue(makeFingerprint('v1:baseline'));
-		mockedApi.getGitReviewFileBodies.mockResolvedValue({
+		review.getGitReviewFileBodies.mockResolvedValue({
 			status: 'ready',
 			documentId: 'doc',
 			files: { 'a.ts': makeReviewBody('a.ts') },
@@ -354,6 +361,7 @@ describe('GitWorkbenchStore', () => {
 			const tree = [makeTreeFile('a.ts')];
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(makeWorkbenchSnapshot({ root: tree }));
 
+			performance.clearMeasures('garcon.git-review.snapshot');
 			await wb.setTarget({
 				executorId: 'local',
 				projectPath: '/project',
@@ -363,6 +371,7 @@ describe('GitWorkbenchStore', () => {
 				source: 'chat-project',
 			});
 
+			expect(performance.getEntriesByName('garcon.git-review.snapshot', 'measure')).toHaveLength(1);
 			expect(wb.files.tree).toEqual(tree);
 			expect(wb.files.hasCommits).toBe(true);
 			expect(wb.files.selectedFile).toBe('a.ts');
@@ -445,7 +454,7 @@ describe('GitWorkbenchStore', () => {
 			expect(wb.review.rowSource.rowsInRange(0, wb.review.rowSource.rowCount)).toEqual([]);
 			expect(wb.loadedWorkbenchFingerprint).toBeNull();
 			expect(wb.isExternallyStale).toBe(false);
-			expect(mockedApi.getGitReviewFileBodies).not.toHaveBeenCalled();
+			expect(review.getGitReviewFileBodies).not.toHaveBeenCalled();
 		});
 
 		it('stores the ready snapshot fingerprint as the freshness baseline', async () => {
@@ -465,7 +474,6 @@ describe('GitWorkbenchStore', () => {
 			});
 
 			expect(wb.loadedWorkbenchFingerprint).toBe('v1:loaded');
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:loaded');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -493,7 +501,6 @@ describe('GitWorkbenchStore', () => {
 			});
 			await wb.checkFreshness({ executorId: 'local', projectPath: '/project' });
 
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:loaded');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -521,7 +528,6 @@ describe('GitWorkbenchStore', () => {
 			});
 			await wb.checkFreshness({ executorId: 'local', projectPath: '/project' });
 
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:changed');
 			expect(wb.isExternallyStale).toBe(true);
 		});
 
@@ -572,7 +578,6 @@ describe('GitWorkbenchStore', () => {
 
 			expect(wb.target?.projectPath).toBe('/project-b');
 			expect(wb.loadedWorkbenchFingerprint).toBe('v1:b');
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:b');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -650,7 +655,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('suppresses body fingerprint mismatch while a local mutation is reconciling', async () => {
-			const bodyLoad = deferred<Awaited<ReturnType<typeof gitApi.getGitReviewFileBodies>>>();
+			const bodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
 			const stageResult = deferred<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(
@@ -664,7 +669,7 @@ describe('GitWorkbenchStore', () => {
 						workbenchFingerprint: 'v1:new',
 					}),
 				);
-			mockedApi.getGitReviewFileBodies.mockReturnValueOnce(bodyLoad.promise);
+			review.getGitReviewFileBodies.mockReturnValueOnce(bodyLoad.promise);
 			mockedApi.gitStageHunk.mockReturnValueOnce(stageResult.promise);
 
 			await wb.setTarget(makeTarget());
@@ -692,14 +697,14 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('keeps body fingerprint mismatch as a stale signal outside local mutations', async () => {
-			const bodyLoad = deferred<Awaited<ReturnType<typeof gitApi.getGitReviewFileBodies>>>();
+			const bodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValueOnce(
 				makeWorkbenchSnapshot({
 					firstBodyCandidates: ['a.ts'],
 					workbenchFingerprint: 'v1:old',
 				}),
 			);
-			mockedApi.getGitReviewFileBodies.mockReturnValueOnce(bodyLoad.promise);
+			review.getGitReviewFileBodies.mockReturnValueOnce(bodyLoad.promise);
 
 			await wb.setTarget(makeTarget());
 			bodyLoad.resolve({
@@ -847,7 +852,7 @@ describe('GitWorkbenchStore', () => {
 
 	describe('virtual review document', () => {
 		it('loads visible file bodies with the active tab and document id', async () => {
-			mockedApi.getGitReviewFileBodies.mockResolvedValue({
+			review.getGitReviewFileBodies.mockResolvedValue({
 				status: 'ready',
 				documentId: 'doc',
 				files: { 'a.ts': makeReviewBody('a.ts', 'loaded') },
@@ -875,7 +880,7 @@ describe('GitWorkbenchStore', () => {
 			wb.review.requestBodies('/project', ['a.ts']);
 
 			await vi.waitFor(() => {
-				expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledWith(
+				expect(review.getGitReviewFileBodies).toHaveBeenCalledWith(
 					expect.objectContaining({ executorId: 'local', projectPath: '/project' }),
 					{ executorId: 'local', instanceId: 'test-instance', documentId: 'doc' },
 					['a.ts'],
@@ -906,17 +911,17 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates,
 				}),
 			);
-			mockedApi.getGitReviewFileBodies
+			review.getGitReviewFileBodies
 				.mockReturnValueOnce(firstVisible.promise)
 				.mockReturnValueOnce(prefetch.promise)
 				.mockResolvedValueOnce(makeReviewBodies([paths[8]]));
 
 			await wb.setTarget(makeTarget());
-			await vi.waitFor(() => expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
-			expect(mockedApi.getGitReviewFileBodies.mock.calls[0]?.[2]).toEqual([paths[0]]);
-			expect(mockedApi.getGitReviewFileBodies.mock.calls[0]?.[5]?.purpose).toBe('visible');
-			expect(mockedApi.getGitReviewFileBodies.mock.calls[1]?.[5]?.purpose).toBe('prefetch');
-			const firstSignal = mockedApi.getGitReviewFileBodies.mock.calls[0]?.[5]?.signal;
+			await vi.waitFor(() => expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
+			expect(review.getGitReviewFileBodies.mock.calls[0]?.[2]).toEqual([paths[0]]);
+			expect(review.getGitReviewFileBodies.mock.calls[0]?.[5]?.purpose).toBe('visible');
+			expect(review.getGitReviewFileBodies.mock.calls[1]?.[5]?.purpose).toBe('prefetch');
+			const firstSignal = review.getGitReviewFileBodies.mock.calls[0]?.[5]?.signal;
 			wb.handleReviewBodyDemand({
 				kind: 'viewport',
 				documentId: 'doc',
@@ -924,13 +929,13 @@ describe('GitWorkbenchStore', () => {
 			});
 
 			expect(firstSignal?.aborted).toBe(false);
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
 			firstVisible.resolve(makeReviewBodies([paths[0]]));
 			await vi.waitFor(() => {
 				expect(wb.review.fileBodies[paths[8]]?.bodyState).toBe('loaded');
-				expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(3);
+				expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(3);
 			});
-			expect(mockedApi.getGitReviewFileBodies.mock.calls[2]?.[2]).toEqual([paths[8]]);
+			expect(review.getGitReviewFileBodies.mock.calls[2]?.[2]).toEqual([paths[8]]);
 			prefetch.resolve(makeReviewBodies(firstBodyCandidates.slice(1)));
 		});
 
@@ -945,21 +950,21 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: [],
 				}),
 			);
-			mockedApi.getGitReviewFileBodies.mockResolvedValueOnce({
+			review.getGitReviewFileBodies.mockResolvedValueOnce({
 				...makeReviewBodies(['initial.ts']),
 				documentId: 'current-doc',
 			});
 			await wb.setTarget(makeTarget());
 			await vi.waitFor(() => expect(wb.review.fileBodies['initial.ts']).toBeTruthy());
-			mockedApi.getGitReviewFileBodies.mockClear();
-			mockedApi.getGitReviewFileBodies.mockReturnValue(pending.promise);
+			review.getGitReviewFileBodies.mockClear();
+			review.getGitReviewFileBodies.mockReturnValue(pending.promise);
 
 			wb.handleReviewBodyDemand({
 				kind: 'viewport',
 				documentId: 'old-doc',
 				filePaths: ['visible.ts'],
 			});
-			expect(mockedApi.getGitReviewFileBodies).not.toHaveBeenCalled();
+			expect(review.getGitReviewFileBodies).not.toHaveBeenCalled();
 
 			const demand = {
 				kind: 'viewport',
@@ -969,8 +974,8 @@ describe('GitWorkbenchStore', () => {
 			wb.handleReviewBodyDemand(demand);
 			wb.handleReviewBodyDemand({ ...demand, filePaths: [...demand.filePaths] });
 
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledOnce();
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledWith(
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledOnce();
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledWith(
 				expect.objectContaining({ executorId: 'local', projectPath: '/project' }),
 				{ executorId: 'local', instanceId: 'test-instance', documentId: 'current-doc' },
 				['visible.ts'],
@@ -995,7 +1000,7 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: ['a.ts'],
 				}),
 			);
-			mockedApi.getGitReviewFileBodies
+			review.getGitReviewFileBodies
 				.mockResolvedValueOnce({
 					status: 'ready',
 					documentId: 'doc',
@@ -1012,7 +1017,7 @@ describe('GitWorkbenchStore', () => {
 			wb.review.requestBodies('/project', ['a.ts']);
 
 			await vi.waitFor(() => expect(wb.review.fileBodies['a.ts']?.bodyState).toBe('loaded'));
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
 		});
 
 		it('retries a transient body error when the file is focused again', async () => {
@@ -1023,7 +1028,7 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: ['a.ts'],
 				}),
 			);
-			mockedApi.getGitReviewFileBodies
+			review.getGitReviewFileBodies
 				.mockResolvedValueOnce({
 					status: 'ready',
 					documentId: 'doc',
@@ -1039,7 +1044,7 @@ describe('GitWorkbenchStore', () => {
 			wb.review.focusFile('/project', 'a.ts');
 
 			await vi.waitFor(() => expect(wb.review.fileBodies['a.ts']?.bodyState).toBe('loaded'));
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2);
 		});
 
 		it('keeps the selected body when a speculative body consumes the aggregate budget first', async () => {
@@ -1059,12 +1064,12 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: paths,
 				}),
 			);
-			mockedApi.getGitReviewFileBodies
+			review.getGitReviewFileBodies
 				.mockReturnValueOnce(visible.promise)
 				.mockReturnValueOnce(prefetch.promise);
 
 			await wb.setTarget(makeTarget());
-			await vi.waitFor(() => expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
+			await vi.waitFor(() => expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
 			prefetch.resolve(makeReviewBodies([paths[1]]));
 			await vi.waitFor(() => expect(wb.review.fileBodies[paths[1]]?.bodyState).toBe('loaded'));
 
@@ -1091,7 +1096,7 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: paths,
 				}),
 			);
-			mockedApi.getGitReviewFileBodies.mockImplementation(
+			review.getGitReviewFileBodies.mockImplementation(
 				async (_target, _document, files, _tab, _context, options) =>
 					options?.purpose === 'prefetch' ? prefetch.promise : makeReviewBodies(files),
 			);
@@ -1121,7 +1126,7 @@ describe('GitWorkbenchStore', () => {
 					firstBodyCandidates: paths,
 				}),
 			);
-			mockedApi.getGitReviewFileBodies.mockImplementation(
+			review.getGitReviewFileBodies.mockImplementation(
 				async (_project, _documentId, requestedPaths) => {
 					if (requestedPaths.length === 1) return makeReviewBodies(requestedPaths);
 					return {
@@ -1136,7 +1141,7 @@ describe('GitWorkbenchStore', () => {
 			expect(wb.review.fileBodies['a.ts']?.bodyState).toBe('loaded');
 			expect(wb.review.fileBodies['b.ts']?.bodyState).toBe('loaded');
 			expect(wb.review.aggregateLimit).toBeNull();
-			expect(mockedApi.getGitReviewFileBodies.mock.calls.map(([, , files]) => files)).toEqual([
+			expect(review.getGitReviewFileBodies.mock.calls.map(([, , files]) => files)).toEqual([
 				['a.ts'],
 				['b.ts', 'c.ts'],
 				['c.ts'],
@@ -1157,7 +1162,7 @@ describe('GitWorkbenchStore', () => {
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(first)
 				.mockResolvedValueOnce(recovered);
-			mockedApi.getGitReviewFileBodies.mockImplementation(async (_project, document) => ({
+			review.getGitReviewFileBodies.mockImplementation(async (_project, document) => ({
 				status: 'document-expired',
 				documentId: document.documentId,
 				message: 'This workbench review expired.',
@@ -1166,13 +1171,13 @@ describe('GitWorkbenchStore', () => {
 			await wb.setTarget(makeTarget());
 
 			await vi.waitFor(() => expect(mockedApi.getGitWorkbenchSnapshot).toHaveBeenCalledTimes(2));
-			await vi.waitFor(() => expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
+			await vi.waitFor(() => expect(review.getGitReviewFileBodies).toHaveBeenCalledTimes(2));
 			expect(mockedApi.getGitWorkbenchSnapshot).toHaveBeenCalledTimes(2);
 			expect(wb.isExternallyStale).toBe(true);
 		});
 
 		it('ignores aborted body loads after tab changes', async () => {
-			const staleBodyLoad = deferred<Awaited<ReturnType<typeof gitApi.getGitReviewFileBodies>>>();
+			const staleBodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
 			const root = [
 				{
 					...makeTreeFile('a.ts'),
@@ -1197,7 +1202,7 @@ describe('GitWorkbenchStore', () => {
 						summary: makeReviewSummary(['a.ts'], { documentId: 'staged-doc', mode: 'staged' }),
 					}),
 				);
-			mockedApi.getGitReviewFileBodies
+			review.getGitReviewFileBodies
 				.mockReturnValueOnce(staleBodyLoad.promise)
 				.mockResolvedValueOnce({
 					status: 'ready',
@@ -1244,7 +1249,7 @@ describe('GitWorkbenchStore', () => {
 			);
 
 			expect(wb.files.visibleFilePaths).toHaveLength(25);
-			expect(mockedApi.getGitReviewFileBodies).not.toHaveBeenCalled();
+			expect(review.getGitReviewFileBodies).not.toHaveBeenCalled();
 		});
 
 		it('setContextLines clears loaded rows and requests a new snapshot', async () => {
@@ -1264,7 +1269,7 @@ describe('GitWorkbenchStore', () => {
 			});
 			await vi.waitFor(() => expect(mockedApi.getGitWorkbenchSnapshot).toHaveBeenCalledTimes(1));
 			wb.review.requestBodies('/project', ['a.ts']);
-			await vi.waitFor(() => expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalled());
+			await vi.waitFor(() => expect(review.getGitReviewFileBodies).toHaveBeenCalled());
 
 			wb.setContextLines(10);
 
@@ -1445,7 +1450,7 @@ describe('GitWorkbenchStore', () => {
 
 			expect(result).toBe(true);
 			expect(wb.files.selectedFile).toBe('b.ts');
-			expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledWith(
+			expect(review.getGitReviewFileBodies).toHaveBeenCalledWith(
 				expect.anything(),
 				expect.anything(),
 				['b.ts'],
@@ -1581,7 +1586,7 @@ describe('GitWorkbenchStore', () => {
 	});
 
 	describe('derived getters', () => {
-		it('stagedFiles collects staged file paths', () => {
+		it('visibleFilePaths lists staged paths on the staged tab', () => {
 			wb.files.applyTree([
 				{ path: 'a.ts', name: 'a.ts', kind: 'file', staged: true, hasUnstaged: false },
 				{ path: 'b.ts', name: 'b.ts', kind: 'file', staged: false, hasUnstaged: true },
@@ -1597,7 +1602,8 @@ describe('GitWorkbenchStore', () => {
 				},
 			] as any);
 
-			expect(wb.files.stagedFiles).toEqual(['a.ts', 'src/c.ts']);
+			wb.files.activeTab = 'staged';
+			expect(wb.files.visibleFilePaths).toEqual(['a.ts', 'src/c.ts']);
 		});
 
 		it('filteredTree filters by search query', () => {
@@ -2164,7 +2170,7 @@ describe('GitWorkbenchStore', () => {
 			expect(wb.files.selectedFile).toBe('a.ts');
 			expect(mockedApi.getGitWorkbenchSnapshot).toHaveBeenCalled();
 			await vi.waitFor(() => {
-				expect(mockedApi.getGitReviewFileBodies).toHaveBeenCalledWith(
+				expect(review.getGitReviewFileBodies).toHaveBeenCalledWith(
 					expect.objectContaining({ executorId: 'local', projectPath: '/project' }),
 					{ executorId: 'local', instanceId: 'test-instance', documentId: 'doc' },
 					['a.ts'],

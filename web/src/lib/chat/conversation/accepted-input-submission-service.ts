@@ -27,7 +27,7 @@ import type {
 import type { ChatListEntry } from '$shared/chat-list';
 import { createClientCommandId } from './client-command-id.js';
 import { submitIdempotentCommand } from './idempotent-command.js';
-import { pendingScriptPolicyChanges } from './script-policy-write-barrier.js';
+import { waitForSubmission } from './submission-wait.js';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface PreparedAcceptedInput<T> {
@@ -151,10 +151,9 @@ export class AcceptedInputSubmissionService {
 		chatId: string,
 		submit: () => Promise<R>,
 	): Promise<R> {
-		const pending = pendingScriptPolicyChanges(chatId);
-		if (pending && !(await pending)) {
-			throw new Error(m.script_permissions_policy_unavailable());
-		}
-		return submit();
+		return waitForSubmission({ scriptPolicy: chatId }, {}, failure => {
+			if (failure) throw new Error(m.script_permissions_policy_unavailable());
+			return submit();
+		}) ?? submit();
 	}
 }

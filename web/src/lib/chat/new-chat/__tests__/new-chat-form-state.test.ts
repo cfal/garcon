@@ -2182,7 +2182,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.projectPath = '  ';
 		formState.validatePath();
 		expect(formState.preambles.preview).toBeNull();
-		expect(formState.preambles.previewCount).toBe(0);
 
 		formState.projectPath = '/repo';
 		formState.validationStatus = 'valid';
@@ -2218,7 +2217,7 @@ describe('NewChatFormState preamble selection', () => {
 			ID_B,
 		]);
 		expect(formState.preambles.canonicalProjectPath).toBe('/canonical/repo');
-		expect(formState.preambles.previewCount).toBe(2);
+		expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(2);
 	});
 
 	it('drops an explicit-choice preview response that raced a reset to defaults', async () => {
@@ -2235,7 +2234,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.preambles.resetToDefaults();
 		await vi.advanceTimersByTimeAsync(200);
 		expect(formState.preambles.choice.mode).toBe('defaults');
-		expect(formState.preambles.orderedIds).toBeUndefined();
 	});
 
 	it('omits orderedPreambleIds in defaults mode and sends explicit lists exactly', () => {
@@ -2352,12 +2350,12 @@ describe('NewChatFormState preamble selection', () => {
 		formState.validationStatus = 'valid';
 
 		await formState.preambles.refreshPreview();
-		expect(formState.preambles.previewCount).toBe(1);
+		expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(1);
 
 		formState.reseed('next message');
 		expect(formState.preambles.choice).toEqual({ mode: 'defaults' });
 		expect(formState.preambles.previewLoading).toBe(true);
-		await vi.waitFor(() => expect(formState.preambles.previewCount).toBe(1));
+		await vi.waitFor(() => expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(1));
 		expect(preamblesApi.preambleSelectionPreview).toHaveBeenLastCalledWith({
 			projectPath: '/repo',
 			agentId: 'claude',

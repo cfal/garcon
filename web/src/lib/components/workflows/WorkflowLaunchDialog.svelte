@@ -35,7 +35,6 @@
 		previousTarget,
 		previousBudget,
 		defaults,
-		lastSimulationDigest = null,
 		earlier = false,
 		receipt,
 		onstarted,
@@ -49,7 +48,6 @@
 		inputSchema: WorkflowSchema;
 		actions: WorkflowAction[];
 		defaults?: WorkflowRunDefaults;
-		lastSimulationDigest?: string | null;
 		earlier?: boolean;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
@@ -278,7 +276,6 @@
 			{#if preview}
 				<WorkflowPreviewApproval
 					{preview}
-					{lastSimulationDigest}
 					{noLivePreview}
 					previewCurrent={launch.previewCurrent}
 				/>

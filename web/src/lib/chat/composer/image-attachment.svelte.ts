@@ -101,10 +101,6 @@ export class ImageAttachmentState {
 		this.revokeAll();
 	}
 
-	urlFor(file: File, _index: number): string | undefined {
-		return this.#urls.get(file);
-	}
-
 	syncUrls(): void {
 		const imageFiles = new Set(this.images.filter(isImageAttachment));
 		const next = new Map(untrack(() => this.#urls));

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import WorkflowResolvedSettings from './WorkflowResolvedSettings.svelte';
-	import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
+	import { liveWorkflowChatId } from '$shared/workflow-types';
 	import type { Snippet } from 'svelte';
 	import type { WorkflowCause, WorkflowSourceRef } from '$shared/workflow-types';
 	import type {

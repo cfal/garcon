@@ -9,7 +9,7 @@
 	import { getLocalSettings, getTransientLayers, getWorkspaceCoordinator } from '$lib/context';
 	import { singletonSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import { startGitFreshnessPolling } from './git-freshness-polling';
-	import GitCompareToolbar from './GitCompareToolbar.svelte';
+	import GitRefreshToolbar from './GitRefreshToolbar.svelte';
 	import GitProjectContent from './GitProjectContent.svelte';
 	import GitComparisonDialog from './GitComparisonDialog.svelte';
 	import GitComparisonScreen from './GitComparisonScreen.svelte';
@@ -76,9 +76,10 @@
 </script>
 
 <div class="relative flex h-full min-h-0 flex-col bg-background">
-	<GitCompareToolbar
-		{controller}
+	<GitRefreshToolbar
+		target={controller.target}
 		{presentation}
+		refreshing={controller.isLoading}
 		onRefresh={refreshComparison}
 		onClose={() => void workspace.closeSurface(singletonSurfaceId('git-compare'))}
 		{closeDisabled}

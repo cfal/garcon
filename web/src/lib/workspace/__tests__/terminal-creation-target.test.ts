@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { resolveProjectPath } from '../workspace-project-path-resolution.js';
-import type { ProjectResolutionLease } from '../project-resolution-store.svelte.js';
+import type { ProjectResolutionLease } from '$lib/project-paths/project-resolution-store.svelte.js';
 
 it('captures project executor/path across chat changes during validation', async () => {
 	const target = {

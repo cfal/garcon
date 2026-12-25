@@ -6,7 +6,6 @@ import type { ChatListResponse } from '$shared/chat-list';
 import * as events from '$shared/ws-events';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture';
-import { createDrainCursor } from '$lib/ws/drain';
 import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -102,7 +101,7 @@ describe('workspace event routing over the socket', () => {
 		}
 	});
 
-	it('delivers validated pushes immediately without taking them from the conversation drain', () => {
+	it('delivers validated pushes immediately once per subscriber', () => {
 		const fixture = openPushFixture();
 		const parsed = vi.spyOn(events, 'parseServerWsMessage');
 		const ticketsInvalidations = new TicketsInvalidationHub();
@@ -122,7 +121,8 @@ describe('workspace event routing over the socket', () => {
 			workflows: { invalidate: vi.fn() },
 		} satisfies Parameters<typeof subscribeWorkspaceEvents>[1];
 		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, targets);
-		const cursor = createDrainCursor(fixture.ws);
+		const rows = vi.fn();
+		fixture.ws.onMessageType('chat-messages', rows);
 		const onStatus = vi.fn();
 		const status = new TranscriptSearchStatusController(fixture.ws, onStatus);
 		status.start();
@@ -149,11 +149,14 @@ describe('workspace event routing over the socket', () => {
 			{ type: 'transcript-search-status', status: {} },
 		];
 		try {
-			fixture.send({ type: 'chat-messages', chatId: '1700000000000001', messages: [] });
+			fixture.send({
+				type: 'chat-messages', chatId: '1700000000000001', transcriptViewId: 'view',
+				firstOrdinal: 1, lastOrdinal: 0, messages: [], resendCandidates: [],
+			});
 			for (const frame of frames) fixture.send(frame);
 			fixture.send({ type: 'unknown-event' });
 
-			expect(parsed).toHaveBeenCalledTimes(frames.length);
+			expect(parsed).toHaveBeenCalledTimes(frames.length + 2);
 			expect(targets.apiProviders.invalidate).toHaveBeenCalledOnce();
 			expect(targets.chatBoardInvalidations.publish).toHaveBeenCalledExactlyOnceWith({
 				kind: 'catalog',
@@ -176,12 +179,7 @@ describe('workspace event routing over the socket', () => {
 			ticketsInvalidations.publishReconnect();
 			expect(receivedTicket).toHaveBeenLastCalledWith({ kind: 'reconnect' });
 			expect(onStatus).not.toHaveBeenCalled();
-			expect(cursor.drain().map(({ data }) => data.type)).toEqual([
-				'chat-messages',
-				...frames.map(({ type }) => type),
-				'unknown-event',
-			]);
-			expect(cursor.drain()).toEqual([]);
+			expect(rows).toHaveBeenCalledOnce();
 
 			unsubscribe();
 			fixture.send({ type: 'snippets-invalidated', reason: 'updated' });
@@ -192,7 +190,6 @@ describe('workspace event routing over the socket', () => {
 		} finally {
 			unsubscribe();
 			unsubscribeTicket();
-			cursor.cleanup();
 			status.destroy();
 			fixture.close();
 			parsed.mockRestore();

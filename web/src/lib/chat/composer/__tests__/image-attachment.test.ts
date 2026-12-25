@@ -84,12 +84,12 @@ describe('image attachment state', () => {
 		state.add([first, second]);
 
 		state.syncUrls();
-		expect(state.urlFor(first, 0)).toBe('blob:test-1');
-		expect(state.urlFor(second, 1)).toBe('blob:test-2');
+		expect(state.urls.get(first)).toBe('blob:test-1');
+		expect(state.urls.get(second)).toBe('blob:test-2');
 		state.remove(0);
 		state.syncUrls();
 
-		expect(state.urlFor(second, 0)).toBe('blob:test-2');
+		expect(state.urls.get(second)).toBe('blob:test-2');
 		expect(createObjectURL).toHaveBeenCalledTimes(2);
 		expect(revokeObjectURL).toHaveBeenCalledTimes(1);
 		expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
@@ -105,7 +105,7 @@ describe('image attachment state', () => {
 		const video = file('clip.mp4', 'video/mp4');
 		state.add([video], { allowImages: false, fileMimeTypes: ['video/mp4'] });
 		state.syncUrls();
-		expect(state.urlFor(video, 0)).toBeUndefined();
+		expect(state.urls.get(video)).toBeUndefined();
 		expect(createObjectURL).not.toHaveBeenCalled();
 	});
 

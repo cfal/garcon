@@ -1,11 +1,3 @@
-<script lang="ts">
-	interface Props {
-		class?: string;
-	}
-
-	let { class: className = 'size-4' }: Props = $props();
-</script>
-
 <svg
 	viewBox="0 0 24 24"
 	fill="none"
@@ -13,7 +5,7 @@
 	stroke-width="1.8"
 	stroke-linecap="round"
 	stroke-linejoin="round"
-	class={className}
+	class="size-4"
 	data-slot="agent-thinking-icon"
 	aria-hidden="true"
 >

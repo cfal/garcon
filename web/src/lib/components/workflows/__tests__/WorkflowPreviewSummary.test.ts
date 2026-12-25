@@ -146,17 +146,11 @@ describe('WorkflowPreviewSummary', () => {
 	it('shows every consent-relevant setting, route and bypass level', () => {
 		const rendered = render(WorkflowPreviewSummary, {
 			preview: preview(),
-			lastSimulationDigest: 'sha256:bundle-a',
 		});
 		const text = rendered.container.textContent ?? '';
 		expect(
 			rendered.container.querySelector('[data-workflow-preview-digest]')?.textContent,
 		).toContain('sha256:bundle-a');
-		expect(
-			rendered.container
-				.querySelector('[data-workflow-preview-simulation-match]')
-				?.getAttribute('data-workflow-preview-simulation-match'),
-		).toBe('true');
 		expect(text).toContain('Budget: 7 launches');
 		expect(rendered.container.querySelector('table, [class*="status-warning"]')).toBeNull();
 		expect(rendered.container.querySelectorAll('li > details:not([open])')).toHaveLength(3);
@@ -177,14 +171,6 @@ describe('WorkflowPreviewSummary', () => {
 		expect(text).toContain('Ask for permission');
 		expect(text).toContain('echo synthetic');
 		expect(text).toContain('garcon-workflows/4 monty-1.7.0');
-	});
-
-	it('flags a preview whose source differs from the last simulation', () => {
-		const rendered = render(WorkflowPreviewSummary, {
-			preview: preview(),
-			lastSimulationDigest: 'sha256:bundle-b',
-		});
-		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});
 
 	it('shows named presets and Custom rules with plain labels, treating missing rules as denied', () => {

@@ -8,10 +8,9 @@
 	interface CopyFilePathButtonProps {
 		path: string;
 		class?: string;
-		container?: Element;
 	}
 
-	let { path, class: className = '', container }: CopyFilePathButtonProps = $props();
+	let { path, class: className = '' }: CopyFilePathButtonProps = $props();
 	let copied = $state(false);
 	let resetTimer: ReturnType<typeof setTimeout> | null = null;
 	let copyGeneration = 0;
@@ -20,7 +19,7 @@
 	async function handleCopy(event: MouseEvent): Promise<void> {
 		event.stopPropagation();
 		const generation = ++copyGeneration;
-		const didCopy = await copyToClipboard(path, container);
+		const didCopy = await copyToClipboard(path);
 		if (!didCopy || destroyed || generation !== copyGeneration) return;
 		copied = true;
 		if (resetTimer) clearTimeout(resetTimer);

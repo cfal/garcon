@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import { PreamblesStore } from '../preambles-store.svelte';
-import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
+import type { Preamble, PreamblesSnapshot } from '$shared/preambles';
 
 function preamble(id: string): Preamble {
 	return {
@@ -92,20 +92,6 @@ describe('PreamblesStore', () => {
 		expect(store.preambles.map((entry) => entry.id)).toEqual(['a', 'b']);
 	});
 
-	it('refreshes a stale edit after a revision conflict without advancing its revision', async () => {
-		const conflict = new ApiError(409, 'revision conflict', 'PREAMBLE_REVISION_CONFLICT');
-		const get = vi.fn().mockResolvedValue(snapshot(4, ['a', 'b']));
-		const update = vi.fn().mockRejectedValue(conflict);
-		const store = new PreamblesStore({ get, update });
-		store.applySnapshot(snapshot(3, ['a']));
-
-		await expect(store.update('a', editedDefinition, 3)).rejects.toBe(conflict);
-
-		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 3 }));
-		expect(get).toHaveBeenCalledOnce();
-		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
-	});
-
 	it('performs a post-conflict read after joining an in-flight refresh', async () => {
 		const conflict = new ApiError(409, 'revision conflict', 'PREAMBLE_REVISION_CONFLICT');
 		const resolvers: Array<(value: PreamblesSnapshot) => void> = [];
@@ -117,6 +103,7 @@ describe('PreamblesStore', () => {
 
 		const updating = store.update('a', editedDefinition, 3);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 3 }));
 		resolvers[0]!(snapshot(3, ['a']));
 		await refreshing;
 		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
@@ -195,13 +182,6 @@ describe('PreamblesStore', () => {
 		await Promise.all([first, second]);
 
 		expect(store.snapshot).toEqual(snapshot(3, ['a', 'b']));
-	});
-
-	it('does not replace a newer mutation snapshot with a stale read', () => {
-		const store = new PreamblesStore();
-		store.applySnapshot(snapshot(4, ['a', 'b']));
-		store.applySnapshot(snapshot(3, ['a']));
-		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
 	});
 
 	it('ignores a stale overtaken refresh and preserves newer state when an overtaken refresh fails', async () => {
@@ -307,19 +287,6 @@ describe('PreamblesStore', () => {
 		await store.remove('a', 2);
 
 		expect(remove).toHaveBeenCalledWith({ expectedRevision: 2, id: 'a' });
-	});
-
-	it('refreshes on PREAMBLE_NOT_FOUND while preserving the original error', async () => {
-		const notFound = new ApiError(404, 'Preamble not found', PREAMBLE_ERROR_CODES.notFound);
-		const get = vi.fn().mockResolvedValueOnce(snapshot(1, []));
-		const remove = vi.fn().mockRejectedValueOnce(notFound);
-		const store = new PreamblesStore({ get, remove });
-		store.applySnapshot(snapshot(1, ['a']));
-
-		await expect(store.remove('a', 1)).rejects.toBe(notFound);
-		expect(get).toHaveBeenCalledOnce();
-		expect(store.snapshot).toEqual(snapshot(1, []));
-		expect(store.status).toBe('ready');
 	});
 
 	it('preserves a newer GET snapshot when a concurrent failed move overlaps it', async () => {

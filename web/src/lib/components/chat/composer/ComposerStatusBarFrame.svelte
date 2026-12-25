@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse.js';
-	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte.js';
+	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
 	import {
 		CHAT_DOCK_SHELL_BASE_CLASS,
 		CHAT_MAX_WIDTH_DOCK_SHELL_CLASS,

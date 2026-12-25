@@ -120,7 +120,7 @@ export class ModelSelectorState {
 		return buildThinkingModeOptions().filter((option) => supported.has(option.id));
 	}
 
-	get selectedThinkingModeLabel(): string {
+	private get selectedThinkingModeLabel(): string {
 		return this.thinkingModeOptions.find((option) => option.id === this.thinkingMode)?.label ?? '';
 	}
 
@@ -168,7 +168,7 @@ export class ModelSelectorState {
 	get draftExecutorLabel(): string {
 		return this.#options.executors?.label(this.executorId) ?? 'Local';
 	}
-	get committedCatalog(): ModelCatalogStore {
+	private get committedCatalog(): ModelCatalogStore {
 		return effectiveExecutorId(this.value.executorId) === 'local' ? this.#options.modelCatalog : this.#options.modelCatalog.forExecutor(this.value.executorId);
 	}
 
@@ -315,7 +315,7 @@ export class ModelSelectorState {
 		return this.#committedModelValueFor(this.agentId, this.sourceKey) ?? '';
 	}
 
-	get modelRows(): ModelSelectorRow[] {
+	private get modelRows(): ModelSelectorRow[] {
 		const catalogVersion = this.modelCatalog.version ?? 0;
 		const locale = getLocale();
 		const catalogKey = `${this.executorId}\0${catalogVersion}`;
@@ -365,7 +365,7 @@ export class ModelSelectorState {
 		return result;
 	}
 
-	get activeModelRow(): ModelSelectorRow | null {
+	private get activeModelRow(): ModelSelectorRow | null {
 		return this.filteredModelRows.items[this.activeModelIndex] ?? null;
 	}
 
@@ -462,15 +462,6 @@ export class ModelSelectorState {
 		const rows = this.filteredModelRows.items;
 		const selectedIndex = rows.findIndex((row) => row.value === this.currentModelValue);
 		this.activeModelIndex = selectedIndex >= 0 ? selectedIndex : 0;
-	}
-
-	clampActiveModelIndex(): void {
-		const rows = this.filteredModelRows.items;
-		if (rows.length === 0) {
-			this.activeModelIndex = 0;
-			return;
-		}
-		this.activeModelIndex = Math.min(Math.max(this.activeModelIndex, 0), rows.length - 1);
 	}
 
 	moveActiveModel(delta: number): void {

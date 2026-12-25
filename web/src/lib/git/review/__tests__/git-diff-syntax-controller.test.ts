@@ -1,5 +1,6 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it, vi } from 'vitest';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 import {
 	GitDiffSyntaxController,

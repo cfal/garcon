@@ -81,6 +81,6 @@ describe('FilePathTitle', () => {
 		expect(root.classList).toContain('text-xs');
 		expect(container.querySelector('p')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Copy file path' }));
-		await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(path, undefined));
+		await waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith(path));
 	});
 });
