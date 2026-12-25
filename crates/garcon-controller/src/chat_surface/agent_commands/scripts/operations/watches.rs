@@ -98,6 +98,7 @@ impl Operations {
                 ScriptCallResult::WatchChildTurns(ScriptWatchTurnsResult { watch_id })
             }),
             effect: Some(ScriptEffect::Workspace {
+                run_id: None,
                 call_index: request.index,
                 status: ScriptEffectStatus::Accepted,
                 operation: request.call.function(),

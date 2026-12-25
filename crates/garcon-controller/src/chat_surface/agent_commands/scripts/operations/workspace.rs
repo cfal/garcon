@@ -71,6 +71,7 @@ pub(super) fn workspace_effect(
     status: ScriptEffectStatus,
 ) -> ScriptEffect {
     ScriptEffect::Workspace {
+        run_id: None,
         call_index,
         operation,
         status,

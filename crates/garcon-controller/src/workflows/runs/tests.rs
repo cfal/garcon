@@ -3159,8 +3159,8 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             );
         }
         assert_eq!(run_count(service).await, 0);
-        let run = service
-            .start_script(
+        let (request, _reservation) = service
+            .prepare_script_start(
                 plan,
                 Receipt {
                     actor: format!("chat:{chat}"),
@@ -3168,6 +3168,9 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                     intent_digest: identity,
                 },
             )
+            .unwrap();
+        let run = service
+            .start_registered(request, Some(chat.clone()))
             .await
             .unwrap();
         let runs = service.list_for_chat(&chat, 50, 0).await.unwrap();

@@ -79,6 +79,8 @@ pub enum ScriptEffect {
         recipients: Vec<ScriptMessageEffect>,
     },
     Workspace {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_id: Option<ChatId>,
         call_index: u32,
         status: ScriptEffectStatus,
         operation: crate::script::ScriptFunction,

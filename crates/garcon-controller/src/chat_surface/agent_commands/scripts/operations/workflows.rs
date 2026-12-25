@@ -166,7 +166,7 @@ impl Operations {
                     operation_id: format!("{}-{}", request.invocation.invocation_id, request.index),
                     intent_digest: intent,
                 };
-                match &request.call {
+                let (run_id, result) = match &request.call {
                     Call::StartChildWorkflow(input) => {
                         let prepared = plan.ok_or_else(|| fail(CHANGED))?;
                         let current = service
@@ -177,42 +177,63 @@ impl Operations {
                             return Err(fail(CHANGED));
                         }
                         guard = Some(self.recheck_approval(request, permit, &operation)?);
-                        let run = service.start_script(current, receipt).await.map_err(|_| {
-                            fail("The workflow start could not be confirmed. Check list_child_workflows().")
-                        })?;
-                        Answer::StartChildWorkflow(WorkflowReceipt {
-                            run_id: ChatId::parse_str(&run.run_id)
-                                .map_err(|_| fail(UNAVAILABLE))?,
-                        })
+                        let (start, _reservation) = service
+                            .prepare_script_start(current, receipt)
+                            .map_err(|_| fail("The workflow could not be prepared."))?;
+                        let run_id =
+                            ChatId::parse_str(&start.run_id).map_err(|_| fail(UNAVAILABLE))?;
+                        self.check_request(request)?;
+                        let result = service
+                            .start_registered(start, Some(chat.clone()))
+                            .await
+                            .map(|_| {
+                                Answer::StartChildWorkflow(WorkflowReceipt {
+                                    run_id: run_id.clone(),
+                                })
+                            });
+                        (run_id, result)
                     }
                     Call::StopChildWorkflow { run_id } => {
                         guard = Some(self.recheck_approval(request, permit, &operation)?);
                         linked(run_id)?;
-                        service
-                        .stop_run(run_id.to_string(), receipt)
-                        .await
-                        .map_err(|_| fail("The workflow could not be stopped. Check get_child_workflow()."))?;
-                        Answer::StopChildWorkflow(WorkflowReceipt {
-                            run_id: run_id.clone(),
-                        })
+                        self.check_request(request)?;
+                        let result =
+                            service
+                                .stop_run(run_id.to_string(), receipt)
+                                .await
+                                .map(|_| {
+                                    Answer::StopChildWorkflow(WorkflowReceipt {
+                                        run_id: run_id.clone(),
+                                    })
+                                });
+                        (run_id.clone(), result)
                     }
                     _ => return Err(fail(UNAVAILABLE)),
-                }
+                };
+                let status = if result.is_ok() {
+                    ScriptEffectStatus::Accepted
+                } else {
+                    ScriptEffectStatus::Unknown
+                };
+                let answer=result.map_err(|_|fail("The workflow outcome is unknown. Check list_child_workflows() before acting again.")).and_then(|a|self.check_request(request).map(|_|a));
+                return Ok(ScriptHostOutcome {
+                    answer,
+                    effect: Some(ScriptEffect::Workspace {
+                        call_index: request.index,
+                        operation: request.call.function(),
+                        run_id: Some(run_id),
+                        status,
+                    }),
+                    disclosure: guard,
+                    after_result: None,
+                });
             }
             _ => return Err(fail(UNAVAILABLE)),
         };
         self.check_request(request)?;
         Ok(ScriptHostOutcome {
             answer: Ok(answer),
-            effect: matches!(
-                request.call,
-                Call::StartChildWorkflow(_) | Call::StopChildWorkflow { .. }
-            )
-            .then(|| ScriptEffect::Workspace {
-                call_index: request.index,
-                operation: request.call.function(),
-                status: ScriptEffectStatus::Accepted,
-            }),
+            effect: None,
             disclosure: guard,
             after_result: None,
         })

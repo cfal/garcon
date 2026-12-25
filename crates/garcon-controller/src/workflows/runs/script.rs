@@ -705,11 +705,11 @@ impl WorkflowRunService {
         })
     }
 
-    pub(crate) async fn start_script(
+    pub(crate) fn prepare_script_start(
         &self,
         plan: ScriptPlan,
         receipt: Receipt,
-    ) -> ExecutorResult<WorkflowRun> {
+    ) -> ExecutorResult<(StartRunRequest, impl Drop + use<>)> {
         let consent = RunConsent {
             preview_digest: plan.prepared.plan.preview_digest(&plan.budget),
             bypass_confirmed: plan.prepared.plan.preview.requires_bypass_confirmation,
@@ -717,7 +717,7 @@ impl WorkflowRunService {
             confirmed_username: None,
             confirmed_at: self.now()?,
         };
-        let (mut start, _reservation) = plan.prepared.request(
+        let (mut start, reservation) = plan.prepared.request(
             receipt,
             plan.target,
             plan.inputs,
@@ -728,8 +728,7 @@ impl WorkflowRunService {
         if let Some(name) = plan.title {
             start.snapshot.name = name;
         }
-        let parent = plan.rights.chat_id.clone();
         start.snapshot.chat_rights = Some(plan.rights);
-        self.start_registered(start, Some(parent)).await
+        Ok((start, reservation))
     }
 }
