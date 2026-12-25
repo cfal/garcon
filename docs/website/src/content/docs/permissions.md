@@ -37,16 +37,18 @@ CLI automation should retrieve current status and use `permission-decision` or `
 
 Each executor owns the Script rules for assistants that run there. The rules cover [Garcon Script](/garcon-script/) blocks and legacy agent commands, and one decision covers both. Open **Settings > Server > Executors** and choose **Permissions** beside an executor. Disconnected machines stay editable.
 
-Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**.
+Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, watch or read child turns, list agents and models, and read schedules. Off disables Script.
 
 | Preset | Script behavior within the selected scope |
 | --- | --- |
 | Off | Deny all actions |
 | Read-only | Allow the listed reads, deny mutations |
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Privileged | Allow all listed actions |
+| Privileged | Ask before answering requests in other chats and allow the other actions |
 
 Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pauses for your decision in the chat. **Deny** is final.
+
+`run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
 
 **Where can Script work** limits which machines the rules reach.
 
@@ -58,7 +60,7 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pau
 
 The origin is the executor running the chat that made the request. The default, **This executor only**, keeps every operation on the origin. **Direct access to other executors** also allows operations that name a known chat or executor ID on another machine. **All executors with shared search** also allows listing and searching chats across machines. Scope can only narrow a rule. Schedule rules apply to schedules in the current chat at every scope.
 
-The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and saved rules keep their values. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and older saved Script rules reset to Off. Scope and CLI settings stay intact. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
 
 Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 
@@ -69,6 +71,10 @@ A chat follows its executor's rules until you narrow them for that chat. Open **
 The result is always the stricter of the executor rules, any launch restriction and your choice, so a chat never gains access. The choice is saved with the chat and applies from the next operation. **New Chat** sends it with the first request, so the first turn already follows it. You can change it later or return to **Use executor settings**. A [handoff](/executors/handoffs/) keeps the launch restriction and the chat choice under the new executor's rules.
 
 ### Approvals
+
+**Answer agent requests in other chats** is denied in Read-only and Standard.
+In Privileged, review the other chat and proposed answer before approving.
+Each approval covers one answer. Scripts cannot approve Script cards.
 
 Review the operation and target in the approval card. Choose **Allow once** or, where offered, **Allow for this session**. The session grant covers that operation and target on that chat. It ends when the controller restarts, when the executor's rules or scope change, when the chat's Script permissions change, or when the chat moves to another executor.
 

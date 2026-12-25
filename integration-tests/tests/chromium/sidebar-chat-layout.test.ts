@@ -209,8 +209,8 @@ test('chats align with the innermost chevron and inherited groups only indent de
         await openSidebar(page);
         const parent = page.locator(`[data-sidebar-virtual-row="${a}"] .chat-item-root button`).first();
         const child = page.locator(`[data-sidebar-virtual-row="${a1}"] .chat-item-root button`).first();
-        const childPaddingLeft = mixed ? 102 : 54;
-        await browserExpect(parent).toHaveCSS('padding-left', '42px');
+        const childPaddingLeft = mixed ? 108 : 60;
+        await browserExpect(parent).toHaveCSS('padding-left', '48px');
         await browserExpect(child).toHaveCSS('padding-left', `${childPaddingLeft}px`);
         await browserExpect(child).toHaveCSS('padding-right', '8px');
         const bounds = await child.boundingBox();

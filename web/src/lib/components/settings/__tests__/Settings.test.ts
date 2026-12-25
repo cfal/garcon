@@ -323,8 +323,8 @@ describe('Settings', () => {
 			await fireEvent.input(trigger, { target: { value: '@a' } });
 			await fireEvent.blur(trigger);
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(input, { target: { value: 'list chats' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			await fireEvent.input(input, { target: { value: 'Read and search chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Read and search chats Executors' }));
 			expect(appShell.settingsTab).toBe('executors');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			const restored = screen.getByLabelText('Snippet trigger') as HTMLInputElement;
@@ -409,11 +409,11 @@ describe('Settings', () => {
 		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
 		try {
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(input, { target: { value: 'list chats' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			await fireEvent.input(input, { target: { value: 'Read and search chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Read and search chats Executors' }));
 			expect(openSettings).toHaveBeenCalledWith('executors', {
 				section: 'scripts',
-				ruleKey: 'list_chats',
+				ruleKey: 'read_chats',
 			});
 			expect(appShell.settingsTab).toBe('executors');
 			await Promise.resolve();

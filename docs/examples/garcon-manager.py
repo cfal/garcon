@@ -8,7 +8,7 @@ def garcon_manager_init():
     roster = {}
     for child in children["items"]:
         label = child.get("ref", "")
-        if label.startswith("team-"):
+        if label.startswith("team-") and not child["archived"]:
             if label in roster:
                 return {"error": "Ambiguous child reference", "ref": label}
             roster[label] = child["chat_id"]
@@ -26,19 +26,19 @@ def add_agent(label, task):
     key = "team-" + label
     if key in team["members"]:
         return {"error": "Already assigned", "chat_id": team["members"][key]}
-    child = start_chat(task, ref=key, preambles=["self:member"])
+    child = start_child_chat(task, ref=key, preambles=["self:member"])
     persist[ROSTER][key] = child["chat_id"]
     return child
 
 
 def message_team(label, body):
     target = persist[ROSTER]["team-" + label]
-    return resume_chat(target, body, allow_steer=True)
+    return resume_child_chat(target, body, allow_steer=True)
 
 
 def remove_agent(label):
     key = "team-" + label
-    receipt = retire_child(persist[ROSTER][key])
+    receipt = archive_child_chat(persist[ROSTER][key])
     persist[ROSTER].pop(key)
     return receipt
 
@@ -53,7 +53,7 @@ preamble(
     description="Coordinate direct children by label.",
     groups={
         "default": {
-            "guidance": "Run garcon_manager_init() first. Use add_agent(label, task) once per new label, message_team(label, body) for follow-ups and remove_agent(label) only for idle members. Investigate uncertain delivery before retrying.",
+            "guidance": "Run garcon_manager_init() first. Use add_agent(label, task) once per new label, message_team(label, body) for follow-ups and remove_agent(label) only for idle members. Archiving keeps the child in list_children() with archived set to True, so the roster skips it. Investigate uncertain delivery before retrying.",
             "exports": [garcon_manager_init, add_agent, message_team, remove_agent],
         },
         "member": {

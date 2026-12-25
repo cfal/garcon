@@ -1,3 +1,5 @@
+import { runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { withTimeout } from '../../support/deferred.js';
 import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
@@ -109,9 +111,53 @@ test('Shell permits explicit title generation, prose refinement, and scheduled c
   }, { chatTitleAgent: 'openAiResponses' });
 }, 120_000);
 
+test('unattended XML cannot start or message Shell from a default-mode chat', async () => {
+  await withCliFixture('shell-unattended', async fixture => {
+    await setExecutorScriptRules(fixture, { run_child_chats: 'allow', send_message: 'allow' });
+    const { client, fakeProviders: { openAi } } = fixture;
+    const agent = fixture.directAgents.openAi;
+    const chatId = fixture.newChatId();
+    const opening = openAi.holdNext({ lastUserText: 'Synthetic opening' });
+    const turn = await client.startDirectChat({
+      chatId, content: 'Synthetic opening', projectPath: fixture.executionDirs.project, agent,
+    });
+    await withTimeout(opening.received, 15_000, () => 'Missing opening');
+    opening.releaseText('Ready');
+    await client.waitForTurnTerminal(chatId, turn.turnId);
+    const request = openAi.holdNext({ lastUserText: 'Synthetic unattended task' });
+    const resumed = runCli(fixture, ['resume', chatId, '--model', agent.provider.model, 'Synthetic unattended task']);
+    await withTimeout(request.received, 15_000, () => 'Missing unattended turn');
+    request.releaseText('<garcon-start-agent ref="shell-task" async="true" agent="shell" model="sh">printf started</garcon-start-agent>');
+    expect((await resumed).exitCode).toBe(0);
+    await client.waitForProcessing(chatId, false);
+    const messages = (await client.getMessages(chatId)).messages.map(row => row.message);
+    expect(messages).toContainEqual(expect.objectContaining({
+      type: 'transcript-notice', detail: expect.objectContaining({ type: 'agent-start-outcome', status: 'rejected' }),
+    }));
+    expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([chatId]);
+
+    const child = fixture.newChatId();
+    const shell = await client.startChat({
+      chatId: child, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+      permissionMode: 'default', thinkingMode: 'none', agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+      origin: 'interactive', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: 'printf ready',
+    });
+    await client.waitForTurnTerminal(child, shell.turnId);
+    await client.waitForProcessing(child, false);
+    const before = (await client.getMessages(child)).messages;
+    const unattended = openAi.holdNext({ lastUserText: 'Unattended control' });
+    const sent = runCli(fixture, ['resume', chatId, '--model', agent.provider.model, 'Unattended control']);
+    await withTimeout(unattended.received, 15_000, () => 'Missing unattended control turn');
+    unattended.releaseText(`<garcon-send-message to="${child}" hide-sender="true">printf unattended</garcon-send-message>`);
+    expect((await sent).exitCode).toBe(0);
+    await client.waitForProcessing(chatId, false);
+    expect((await client.getMessages(child)).messages).toEqual(before);
+  });
+}, 90_000);
+
 test('agent commands can start and resume Shell tasks', async () => {
   await withIntegrationFixture('shell-automation', async fixture => {
-    await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', send_message: 'allow' });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'allow', send_message: 'allow' });
     const { client } = fixture;
     const parent = fixture.newChatId();
     const source = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Start a synthetic task.' });

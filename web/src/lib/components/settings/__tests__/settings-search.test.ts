@@ -129,4 +129,26 @@ describe('settings search', () => {
 		expect(searchSettings(entries, ' ')).toEqual([]);
 		expect(searchSettings(entries, 'not-a-setting')).toEqual([]);
 	});
+	it('finds the new Script permission rules by label and groups them for Local editing', () => {
+		const entries = settingsSearchEntries();
+		expect(searchSettings(entries, 'Delete child chats')).toContainEqual({
+			tab: 'executors',
+			label: 'Delete child chats',
+			section: 'Executors',
+			permissionTarget: { section: 'scripts', ruleKey: 'delete_child_chat' },
+		});
+		expect(searchSettings(entries, 'schedules in this chat')).toContainEqual({
+			tab: 'executors',
+			label: 'Create, change and delete schedules in this chat',
+			section: 'Executors',
+			permissionTarget: { section: 'scripts', ruleKey: 'schedules' },
+		});
+		expect(searchSettings(entries, 'list chats')).toEqual([]);
+		expect(searchSettings(entries, 'Read tickets')).toContainEqual({
+			tab: 'executors',
+			label: 'Read tickets',
+			section: 'Executors',
+			permissionTarget: { section: 'scripts', ruleKey: 'read_tickets' },
+		});
+	});
 });

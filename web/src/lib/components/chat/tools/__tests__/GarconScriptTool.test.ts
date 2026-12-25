@@ -107,8 +107,8 @@ describe('GarconScriptResultRow', () => {
   });
 
   it.each([
-    ['turn-profile', 'Unattended and emit-only turns cannot use this operation. Run it from an interactive chat turn.'],
-    ['rule', "The executor rules or launch restrictions block this operation."],
+    ['turn-profile', 'Nobody can answer approval requests in this turn. Set the rule to Allow to run it without approval.'],
+    ['rule', "The chat's Script choice, executor rules or launch limits block this operation."],
   ] as const)('explains the %s denial without private navigation', (denialCause, guidance) => {
     const { container } = render(GarconScriptResultSummary, { content: { ...content, denialCause } });
     const element = container.querySelector(`[data-script-denial-guidance="${denialCause}"]`);

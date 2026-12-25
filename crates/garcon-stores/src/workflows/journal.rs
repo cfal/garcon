@@ -43,7 +43,7 @@ use super::{
     runs::{RunState, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
-        optional_reservation, optional_uint, reservation, rows, uint,
+        optional_reservation, optional_uint, reservation, rows, stored_json, uint,
     },
     timers, validation, workspace,
 };
@@ -1435,9 +1435,7 @@ fn pinned_action(
         )?
         .query_row([run_id, action_id], |row| row.get(0))
         .optional()?;
-    Ok(encoded
-        .map(|encoded| garcon_js::json::from_str(&encoded))
-        .transpose()?)
+    Ok(encoded.map(|encoded| stored_json(&encoded)).transpose()?)
 }
 
 pub(crate) fn decide(
@@ -1944,7 +1942,7 @@ pub(crate) fn events(
             sequence: uint(row, 0)?,
             version: uint(row, 1)?,
             at: row.get(2)?,
-            event: garcon_js::json::from_str(&payload)?,
+            event: stored_json(&payload)?,
         });
     }
     Ok(JournalPage {
@@ -2128,7 +2126,7 @@ fn link(
                         sequence,
                         version,
                         at,
-                        event: garcon_js::json::from_str(&payload)?,
+                        event: stored_json(&payload)?,
                     })
                 },
             )

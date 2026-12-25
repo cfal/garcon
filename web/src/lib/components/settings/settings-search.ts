@@ -12,6 +12,8 @@ import { hideableToolGroupLabel } from './hidden-tool-group-labels';
 import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
 import type { PermissionSettingsTarget, SettingsTab } from '$lib/stores/app-shell.svelte';
 import type { ExecutorSnapshot } from '$shared/executors';
+import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
+import { scriptRuleLabels } from '$lib/components/permissions/rule-labels';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
@@ -189,14 +191,9 @@ export function settingsSearchEntries({
 		})),
 		...[
 			permissionsEntry(m.script_permissions_title(), { section: 'scripts' }),
-			permissionsEntry(m.script_permissions_rule_list_chats(), {
-				section: 'scripts',
-				ruleKey: 'list_chats',
-			}),
-			permissionsEntry(m.script_permissions_rule_read_chat(), {
-				section: 'scripts',
-				ruleKey: 'read_chat',
-			}),
+			...SCRIPT_PERMISSION_KEYS.map((ruleKey) =>
+				permissionsEntry(scriptRuleLabels[ruleKey](), { section: 'scripts', ruleKey }),
+			),
 			permissionsEntry(m.settings_permissions_nav_executors(), { section: 'executors' }),
 			permissionsEntry(m.settings_permissions_nav_management(), { section: 'executors' }),
 			permissionsEntry(m.executor_policy_initial(), { section: 'defaults' }),

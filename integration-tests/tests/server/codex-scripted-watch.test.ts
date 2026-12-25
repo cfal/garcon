@@ -6,7 +6,7 @@ import type { ChatScriptPermissionsInvalidatedMessage } from '../../../contract/
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { prepareScriptWorkspace, resultFromModelInput } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import { reloadUntilNativeContains } from '../../support/live-agent.js';
@@ -24,7 +24,7 @@ function liveScriptEntries(events: readonly PrimaryWsServerMessage[], chatId: st
     event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []));
 }
 
-test('watch_turns steers one child result into the originating Codex turn after its receipt', async () => {
+test('watch_child_turns steers one child result into the originating Codex turn after its receipt', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const { model } = environment;
   try {
@@ -34,9 +34,9 @@ test('watch_turns steers one child result into the originating Codex turn after 
       const child = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Synthetic child task' });
       const script = [
         '<garcon-script>',
-        `child = start_chat("Synthetic child task", agent_id="${target.agentId}",`,
+        `child = start_child_chat("Synthetic child task", agent_id="${target.agentId}",`,
         `  provider_id="${target.provider.providerId}", model="${target.provider.model}", permission_mode="default")`,
-        'return watch_turns([child])',
+        'return watch_child_turns([child])',
         '</garcon-script>',
       ].join('\n');
       model.scriptTurn([
@@ -178,7 +178,7 @@ test('watch_turns steers one child result into the originating Codex turn after 
         });
         expect(redactedResultContent?.executorId).toBeUndefined();
         const redactedEvidence = JSON.stringify(redactedWindow);
-        const uniqueSourceLine = 'return watch_turns([child])';
+        const uniqueSourceLine = 'return watch_child_turns([child])';
         expect(source).toContain(uniqueSourceLine);
         expect(redactedEvidence).not.toContain(uniqueSourceLine);
         for (const privateFragment of [
@@ -238,6 +238,38 @@ test('watch_turns steers one child result into the originating Codex turn after 
       prepareControllerWorkspace: prepareScriptWorkspace(),
     });
   } finally {
+    await environment.dispose();
+  }
+}, 90_000);
+
+test('resume_chat steers an unrelated running turn and preserves its bypass setting', async () => {
+  const environment = await startScriptedCodexTestEnvironment();
+  const initial = environment.model.scriptHeldStreamTurn([codexAssistantMessage('Initial reply')]);
+  const steered = environment.model.scriptHeldTurn([codexAssistantMessage('Steered reply')]);
+  try {
+    await withIntegrationFixture('script-independent-steering', async fixture => {
+      const caller = fixture.newChatId();
+      const run = directScriptRunner(fixture, caller, 'steer an independent chat');
+      const chatId = fixture.newChatId();
+      const turn = await fixture.client.startChat(liveCodexStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: 'Independent task', permissionMode: 'bypassPermissions',
+      }));
+      await withTimeout(initial.requested, 15_000, () => 'Missing initial request');
+      const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`);
+      expect(receipt).toMatchObject({ status: 'ok', value: { chat_id: chatId, turn_id: turn.turnId, delivery: 'steered' } });
+      const request = await withTimeout(steered.requested, 15_000, () => 'Missing steered request');
+      expect(request.lastUserText).toContain(`Message from chat ${caller}:\nNew direction`);
+      steered.release();
+      await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+      expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('bypassPermissions');
+    }, {
+      serverEnvironment: environment.serverEnvironment,
+      prepareWorkspace: environment.prepareWorkspace,
+      prepareControllerWorkspace: prepareScriptWorkspace({ run_chats: 'allow' }),
+    });
+  } finally {
+    initial.release();
+    steered.release();
     await environment.dispose();
   }
 }, 90_000);

@@ -1,10 +1,9 @@
 import { expect, it, vi } from 'vitest';
-import { SCRIPT_PERMISSION_BUILT_INS } from '$shared/script-permission-parsing';
-import {
-	SCRIPT_PERMISSION_KEYS,
-	type ChatScriptPolicySnapshot,
-	type SetChatScriptPermissionsRequest,
+import type {
+	ChatScriptPolicySnapshot,
+	SetChatScriptPermissionsRequest,
 } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../../test/script-policy';
 import { ScriptPolicySession } from '../script-policy-session.svelte';
 
 const target = {
@@ -17,12 +16,9 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 	return {
 		...target,
 		policyRevision,
-		chatScriptPermissions: { mode: 'executor' },
-		ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])) as ChatScriptPolicySnapshot['ceiling'],
-		effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
-			const value = SCRIPT_PERMISSION_BUILT_INS[key];
-			return [key, { value }];
-		})) as ChatScriptPolicySnapshot['effective'],
+		chatScriptPermissions: 'executor',
+		ceiling: scriptPolicyFixture('allow'),
+		effective: scriptPolicyFixture('allow'),
 		approval: approvalId ? {
 			approvalId,
 			allowsSession: false,
@@ -175,8 +171,7 @@ it('saves chat Script permissions with captured fences and serialized pending st
 	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
 	const send = vi.fn((_request: SetChatScriptPermissionsRequest, _signal: AbortSignal) => reply.promise);
 	const chatScriptPermissions: SetChatScriptPermissionsRequest['chatScriptPermissions'] = {
-		mode: 'custom',
-		rules: { read_chat: 'deny' },
+		rules: { read_chats: 'deny' },
 	};
 	const pending = session.mutate((current, signal) => send({
 		chatId: current.chatId,
@@ -202,14 +197,14 @@ it('marks a retained snapshot stale when a late save reply arrives after a targe
 	let current = true;
 	const read = vi.fn()
 		.mockResolvedValueOnce(snapshot('1'))
-		.mockResolvedValueOnce({ ...snapshot('2'), chatScriptPermissions: { mode: 'off' } });
+		.mockResolvedValueOnce({ ...snapshot('2'), chatScriptPermissions: 'off' });
 	const session = new ScriptPolicySession(target, read, () => current);
 	session.setConnected(true);
 	await Promise.resolve();
 	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
 	const pending = session.mutate(() => reply.promise);
 	current = false;
-	reply.resolve({ ...snapshot('2'), chatScriptPermissions: { mode: 'off' } });
+	reply.resolve({ ...snapshot('2'), chatScriptPermissions: 'off' });
 	await pending;
 	expect(session.snapshot?.policyRevision).toBe('1');
 	expect(session.fresh).toBe(false);
@@ -217,7 +212,7 @@ it('marks a retained snapshot stale when a late save reply arrives after a targe
 	await expect(session.mutate(vi.fn())).rejects.toThrow();
 	await session.refresh();
 	expect(session.snapshot?.policyRevision).toBe('2');
-	expect(session.snapshot?.chatScriptPermissions).toEqual({ mode: 'off' });
+	expect(session.snapshot?.chatScriptPermissions).toEqual('off');
 	expect(session.fresh).toBe(true);
 });
 

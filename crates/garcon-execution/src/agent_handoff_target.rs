@@ -296,6 +296,17 @@ pub(crate) fn assert_handoff_destination(
     }
 }
 
+pub fn script_handoff_permission_mode(
+    requested: Option<PermissionMode>,
+    saved: PermissionMode,
+    supported: &[PermissionMode],
+    caller: PermissionMode,
+) -> Option<PermissionMode> {
+    let inherited = is_permission_mode_supported(saved, supported).then_some(saved);
+    let mode = resolve_permission_mode(requested.or(inherited), supported, false).ok()?;
+    crate::agent_start_selection_service::provider_mode_is_narrower(caller, mode).then_some(mode)
+}
+
 fn resolve_permission_mode(
     requested: Option<PermissionMode>,
     supported: &[PermissionMode],
@@ -346,6 +357,40 @@ fn domain(code: ErrorCode, message: impl Into<String>, status: u16) -> Box<dyn s
 mod tests {
     use super::*;
     use garcon_interface::domain_error::as_domain_error;
+
+    #[test]
+    fn script_handoff_keeps_supported_modes_and_bounds_the_fallback_by_the_caller() {
+        use PermissionMode::{AcceptEdits, BypassPermissions, Default, Plan};
+        let supported = &[AcceptEdits, Default];
+        assert_eq!(
+            script_handoff_permission_mode(None, Plan, supported, Default),
+            Some(Default)
+        );
+        assert_eq!(
+            script_handoff_permission_mode(None, AcceptEdits, supported, AcceptEdits),
+            Some(AcceptEdits)
+        );
+        assert_eq!(
+            script_handoff_permission_mode(None, Plan, &[AcceptEdits], AcceptEdits),
+            Some(AcceptEdits)
+        );
+        assert_eq!(
+            script_handoff_permission_mode(None, Plan, supported, Plan),
+            None
+        );
+        assert_eq!(
+            script_handoff_permission_mode(None, Plan, &[BypassPermissions], Default),
+            None
+        );
+        assert_eq!(
+            script_handoff_permission_mode(Some(Plan), Default, supported, Default),
+            None
+        );
+        assert_eq!(
+            script_handoff_permission_mode(Some(Default), AcceptEdits, supported, Default),
+            Some(Default)
+        );
+    }
 
     #[test]
     fn bypass_only_handoffs_require_an_explicit_supported_mode_on_browser_paths() {

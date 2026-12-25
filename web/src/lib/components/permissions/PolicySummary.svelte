@@ -3,6 +3,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { getExecutorScriptPolicy, getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
 	import { draftFor, type PolicyDraft } from './executor-policy';
+	import { scriptLimitPreset } from '$lib/permissions/script-limit';
 	import { presetLabels } from './rule-labels';
 	let { executorId }: { executorId: string | null } = $props();
 	let draft = $state.raw<PolicyDraft>();
@@ -26,7 +27,7 @@
 
 <p class="flex flex-wrap gap-x-2 text-xs wrap-anywhere text-muted-foreground">
 	{#if draft}
-		<span>{m.executor_policy_script()} · {presetLabels[draft.scriptPreset ?? 'custom']()}</span>
+		<span>{m.executor_policy_script()} · {presetLabels[scriptLimitPreset(draft.script.limit)]()}</span>
 		<span>
 			{#if executorId === 'local'}
 				{m.executor_policy_local_cli()}

@@ -430,14 +430,14 @@ fn kind<T: std::fmt::Debug>(result: WorkflowResult<T>) -> WorkflowStoreErrorKind
 }
 
 #[test]
-fn a_saved_change_target_rule_is_ignored_in_published_run_defaults() {
-    use garcon_contract::script_permissions::ScriptPermissions;
+fn old_script_settings_are_off_in_published_run_defaults() {
+    use garcon_contract::script_permissions::ScriptLimit;
     use garcon_contract::workflows::WorkflowRunDefaults;
 
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    let restriction: ScriptPermissions =
-        serde_json::from_value(json!({"mode":"custom","rules":{"read_chat":"deny"}})).unwrap();
+    let restriction: ScriptLimit =
+        serde_json::from_value(json!({"rules":{"read_chats":"deny"}})).unwrap();
     let mut pinned = bundle("x = 1");
     pinned.bundle.run_defaults = Some(WorkflowRunDefaults {
         script_permissions: Some(restriction.clone()),
@@ -457,35 +457,48 @@ fn a_saved_change_target_rule_is_ignored_in_published_run_defaults() {
     let db = rusqlite::Connection::open(workspace.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
     db.execute(
         "UPDATE workflow_bundles
-         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions.rules.change_target', 'deny')",
+         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions.mode', 'custom')",
         [],
     )
     .unwrap();
     drop(db);
-
     let reopened = Harness::open(workspace.path());
     let stored = reopened
-        .block(reopened.journal.bundle(published.bundle_digest.clone()))
+        .block(reopened.journal.bundle(published.bundle_digest))
         .unwrap()
         .unwrap();
-    assert_eq!(
+    assert!(
         stored
             .bundle
             .run_defaults
-            .and_then(|defaults| defaults.script_permissions),
-        Some(restriction)
-    );
-    assert_eq!(stored.digest, published.bundle_digest);
-    assert_eq!(
-        reopened
-            .block(reopened.journal.definitions(None))
+            .as_ref()
             .unwrap()
-            .items
-            .iter()
-            .map(|definition| definition.bundle_digest.clone())
-            .collect::<Vec<_>>(),
-        [published.bundle_digest]
+            .script_permissions
+            .as_ref()
+            .unwrap()
+            .is_off()
     );
+    let definitions = reopened.block(reopened.journal.definitions(None)).unwrap();
+    assert_eq!(definitions.items[0].head_revision, 1);
+    let updated = reopened
+        .block(reopened.journal.publish(PublishRequest {
+            receipt: receipt("republish"),
+            definition_id: "review".into(),
+            name: "Review".into(),
+            expected_head: Some(1),
+            bundle: PinnedBundle {
+                digest: stored.bundle.digest(),
+                bundle: stored.bundle,
+            },
+        }))
+        .unwrap();
+    reopened
+        .block(reopened.journal.delete_definition(DeleteDefinitionRequest {
+            receipt: receipt("delete"),
+            definition_id: "review".into(),
+            expected_head: updated.revision,
+        }))
+        .unwrap();
     reopened.close();
 }
 

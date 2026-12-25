@@ -92,9 +92,9 @@ impl ExecutorManager {
                     config.allow_executor_management = false;
                     config.cli_permissions = CliPermissions::default();
                     config.script =
-                        garcon_contract::script_permissions::ExecutorScriptRules::preset(|_| {
-                            garcon_contract::script_permissions::ScriptPermissionValue::Deny
-                        });
+                        garcon_contract::script_permissions::ExecutorScriptRules::preset(
+                            garcon_contract::script_permissions::ScriptPreset::Off,
+                        );
                 }
                 (config.id.clone(), config)
             })

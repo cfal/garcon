@@ -51,25 +51,27 @@ impl Fixture {
                             executor_generation: "executor-a".into(),
                             chat_generation: 1,
                         },
-                        effective: [
-                            (Key::SendMessage, Value::Ask),
-                            (Key::Schedule, Value::Ask),
-                            (Key::StartChat, start_chat),
-                            (Key::ResumeChat, Value::Allow),
-                            (Key::DeleteChat, Value::Ask),
-                            (Key::ReadChat, Value::Deny),
-                        ]
-                        .into_iter()
-                        .map(|(key, value)| {
-                            (
-                                key,
-                                EffectiveScriptRule {
-                                    value,
-                                    constraint: None,
-                                },
-                            )
-                        })
-                        .collect(),
+                        effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                            enabled: true,
+                            rules: [
+                                (Key::SendMessage, Value::Ask),
+                                (Key::Schedules, Value::Ask),
+                                (Key::RunChildChats, start_chat),
+                                (Key::DeleteChildChat, Value::Ask),
+                                (Key::ReadChats, Value::Deny),
+                            ]
+                            .into_iter()
+                            .map(|(key, value)| {
+                                (
+                                    key,
+                                    EffectiveScriptRule {
+                                        value,
+                                        constraint: None,
+                                    },
+                                )
+                            })
+                            .collect(),
+                        },
                     })
                 }
             }),
@@ -129,6 +131,27 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn unruled_operations_require_script_but_no_approval() {
+    let f = Fixture::new();
+    let policy = f.broker.snapshot(&f.origin).unwrap();
+    let mut operation = Fixture::operation(Key::ReadChats);
+    operation.rules.clear();
+    let permit = f
+        .broker
+        .authorize(
+            &policy,
+            operation.clone(),
+            Instant::now() + APPROVAL_WAIT,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    f.broker.recheck(permit, &operation).unwrap();
+    let (pending, grants) = f.broker.views(&f.origin, &policy.stamp);
+    assert!(pending.is_none() && grants.is_empty());
+}
+
+#[tokio::test]
 async fn allow_once_requires_the_identical_resolved_call() {
     let f = Fixture::new();
     let policy = f.broker.snapshot(&f.origin).unwrap();
@@ -168,7 +191,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
     let mut editor = f.origin.clone();
     editor.turn_id.clear();
     let policy = f.broker.snapshot(&legacy).unwrap();
-    let operation = Fixture::operation(Key::Schedule);
+    let operation = Fixture::operation(Key::Schedules);
     let signal = CancellationToken::new();
     let mut pending = Box::pin(f.broker.authorize(
         &policy,
@@ -197,7 +220,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
         f.broker.matching_grant(&interactive, &operation).as_ref(),
         Some(&grant.grant_id)
     );
-    for key in [Key::ReadSchedules, Key::ManageSchedules] {
+    for key in [Key::ReadChats, Key::ManageChats] {
         assert!(
             f.broker
                 .matching_grant(&interactive, &Fixture::operation(key))
@@ -218,7 +241,7 @@ async fn legacy_approvals_and_grants_are_visible_and_revocable_from_the_chat_edi
 
     let mut remove = Box::pin(f.broker.authorize(
         &policy,
-        Fixture::operation(Key::DeleteChat),
+        Fixture::operation(Key::DeleteChildChat),
         Instant::now() + APPROVAL_WAIT,
         &signal,
     ));
@@ -299,7 +322,7 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     let run = |signal| {
         f.broker.authorize(
             &policy,
-            Fixture::operation(Key::DeleteChat),
+            Fixture::operation(Key::DeleteChildChat),
             Instant::now() + APPROVAL_WAIT,
             signal,
         )
@@ -328,7 +351,7 @@ async fn deny_cancel_stale_and_expiry_are_distinct_and_never_leave_pending() {
     let current = f.broker.snapshot(&f.origin).unwrap();
     let mut expires = Box::pin(f.broker.authorize(
         &current,
-        Fixture::operation(Key::DeleteChat),
+        Fixture::operation(Key::DeleteChildChat),
         Instant::now() + APPROVAL_WAIT,
         &denied,
     ));
@@ -359,7 +382,7 @@ async fn dropped_wait_is_removed_and_deny_precedes_any_ask() {
     assert!(futures::poll!(&mut wait).is_pending());
     drop(wait);
     let mut denied = operation;
-    denied.rules.push(Key::ReadChat);
+    denied.rules.push(Key::ReadChats);
     assert!(matches!(
         f.broker
             .authorize(&policy, denied, Instant::now() + APPROVAL_WAIT, &signal)
@@ -386,11 +409,12 @@ async fn a_second_call_for_the_same_chat_is_busy_without_displacing_its_card() {
     ));
     assert!(futures::poll!(&mut first).is_pending());
     let approval = f.pending(&policy.stamp);
-    let mut second =
-        Box::pin(
-            f.broker
-                .authorize(&other, Fixture::operation(Key::Schedule), deadline, &signal),
-        );
+    let mut second = Box::pin(f.broker.authorize(
+        &other,
+        Fixture::operation(Key::Schedules),
+        deadline,
+        &signal,
+    ));
     assert!(matches!(
         futures::poll!(&mut second),
         Poll::Ready(Err(ScriptPolicyError::Busy))
@@ -458,7 +482,7 @@ async fn a_full_chat_grant_list_still_allows_once_and_refuses_unknown_revocation
     let signal = CancellationToken::new();
     let deadline = Instant::now() + APPROVAL_WAIT;
     let operation = |index| {
-        let mut operation = Fixture::operation(Key::Schedule);
+        let mut operation = Fixture::operation(Key::Schedules);
         operation.session_scope_digest = Some([u8::try_from(index).unwrap(); 32]);
         operation
     };
@@ -518,7 +542,7 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
         ("Synthetic approval", vec!["x".into(); MAX_DETAIL_LINES + 1]),
         ("Synthetic approval", vec!["x".repeat(MAX_DETAIL_BYTES)]),
     ] {
-        let mut op = Fixture::operation(Key::Schedule);
+        let mut op = Fixture::operation(Key::Schedules);
         op.presentation = ScriptApprovalPresentation {
             summary: summary.into(),
             details,
@@ -542,7 +566,7 @@ async fn delete_requires_fresh_approval_even_for_the_same_scope() {
     let f = Fixture::new();
     let policy = f.broker.snapshot(&f.origin).unwrap();
     let signal = CancellationToken::new();
-    let operation = Fixture::operation(Key::DeleteChat);
+    let operation = Fixture::operation(Key::DeleteChildChat);
     for _ in 0..2 {
         let mut pending = Box::pin(f.broker.authorize(
             &policy,
@@ -567,7 +591,7 @@ async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy
     for value in [Value::Ask, Value::Allow] {
         let f = Fixture::with_start_chat(value);
         let policy = f.broker.snapshot(&f.origin).unwrap();
-        let operation = Fixture::operation(Key::StartChat);
+        let operation = Fixture::operation(Key::RunChildChats);
         let signal = CancellationToken::new();
         for attempt in 0..2 {
             let mut pending = Box::pin(f.broker.authorize_with_mode(
@@ -612,7 +636,7 @@ async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy
 async fn exact_target_ignores_an_existing_policy_grant() {
     let f = Fixture::with_start_chat(Value::Ask);
     let policy = f.broker.snapshot(&f.origin).unwrap();
-    let operation = Fixture::operation(Key::StartChat);
+    let operation = Fixture::operation(Key::RunChildChats);
     let signal = CancellationToken::new();
     let deadline = Instant::now() + APPROVAL_WAIT;
     let mut normal = Box::pin(
@@ -657,7 +681,7 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts() {
         let deadline = Instant::now() + APPROVAL_WAIT;
         let mut start = Box::pin(f.broker.authorize_with_mode(
             &policy,
-            Fixture::operation(Key::StartChat),
+            Fixture::operation(Key::RunChildChats),
             ScriptApprovalMode::ExactTarget,
             deadline,
             &signal,
@@ -707,7 +731,10 @@ async fn authorization_reports_exact_policy_denial_causes() {
                         executor_generation: "executor-1".into(),
                         chat_generation: 1,
                     },
-                    effective: [(Key::ReadChat, rule)].into_iter().collect(),
+                    effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                        enabled: true,
+                        rules: [(Key::ReadChats, rule)].into_iter().collect(),
+                    },
                 })
             }),
             Rc::new(|_| {}),
@@ -727,7 +754,7 @@ async fn authorization_reports_exact_policy_denial_causes() {
         let error = broker
             .authorize(
                 &snapshot,
-                Fixture::operation(Key::ReadChat),
+                Fixture::operation(Key::ReadChats),
                 Instant::now() + std::time::Duration::from_secs(30),
                 &CancellationToken::new(),
             )

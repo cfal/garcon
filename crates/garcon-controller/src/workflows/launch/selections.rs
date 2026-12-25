@@ -98,10 +98,17 @@ pub(crate) fn resume_settings(chat: &ChatRegistryEntry) -> WorkflowSettings {
             .map(|id| id.as_str().to_owned()),
         permission_mode: Some(chat.permission_mode),
         thinking_mode: Some(chat.thinking_mode),
-        script_permissions: Some(
-            chat.script_permissions
-                .intersect(&chat.chat_script_permissions),
-        ),
+        script_permissions: {
+            use garcon_contract::script_permissions::{ScriptLimit, ScriptPermissions};
+            match chat
+                .script_permissions
+                .intersect(&chat.chat_script_permissions)
+            {
+                ScriptPermissions::Executor => None,
+                ScriptPermissions::Preset(preset) => Some(ScriptLimit::Preset(preset)),
+                ScriptPermissions::Custom(rules) => Some(ScriptLimit::Custom(rules)),
+            }
+        },
         ..Default::default()
     }
 }

@@ -40,10 +40,11 @@ const REPLACEMENT: &str = "replacement-view";
 
 fn schedule_permission(profile: ScriptTurnProfile) -> ScriptPermissionValue {
     resolve_script_policy(
-        &ExecutorScriptRules::standard(),
+        &ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard),
         &ScriptPermissions::default(),
         profile,
-    )[&ScriptPermissionKey::Schedule]
+    )
+    .rules[&ScriptPermissionKey::Schedules]
         .value
 }
 

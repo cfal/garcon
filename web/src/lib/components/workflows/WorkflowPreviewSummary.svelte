@@ -5,6 +5,7 @@
 	import type { WorkflowControllerCapability, WorkflowPreviewResponse } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
 	import { operationKindLabel } from './workflow-labels.js';
+	import { customScriptRuleEntries, workflowScriptLimitLabel } from './workflow-script-limit-summary.js';
 	import WorkflowProblems from './WorkflowProblems.svelte';
 
 	let {
@@ -88,20 +89,19 @@
 						{#if action.nativePointFork !== undefined}
 							<span data-workflow-preview-native-point>{action.nativePointFork ? m.workflow_preview_point_available() : m.workflow_preview_point_unavailable()}</span>
 						{/if}
-						{#if action.kind === 'agent' && (!action.scriptPermissions || action.scriptPermissions.mode === 'executor')}
+						{#if action.kind === 'agent' && !action.scriptPermissions}
 							<span class="block text-muted-foreground">{m.workflow_executor_rules()}</span>
 						{:else if action.scriptPermissions}
-							<span class="block" data-workflow-preview-script-permissions>{m.workflow_preview_script_permissions({ mode: action.scriptPermissions.mode })}</span>
-							{#if action.scriptPermissions.mode === 'custom'}
-								{@const rules = Object.entries(action.scriptPermissions.rules ?? {})}
-								{@const denied = rules.filter(([, value]) => value === 'deny')}
-								{#each rules.filter(([, value]) => value !== 'deny') as [rule, value] (rule)}
-									<span class="block text-muted-foreground">{rule}: {value}</span>
+							<span class="block" data-workflow-preview-script-permissions>{m.workflow_preview_script_permissions({ mode: workflowScriptLimitLabel(action.scriptPermissions) })}</span>
+							{#if typeof action.scriptPermissions !== 'string'}
+								{@const entries = customScriptRuleEntries(action.scriptPermissions)}
+								{#each entries.selected as item (item.label)}
+									<span class="block text-muted-foreground">{item.label}: {item.value}</span>
 								{/each}
-								{#if denied.length}
+								{#if entries.deniedLabels.length}
 									<details class="text-muted-foreground">
-										<summary class="cursor-pointer">{m.workflow_preview_script_denied({ count: denied.length })}</summary>
-										<ul>{#each denied as [rule] (rule)}<li>{m.workflow_preview_script_rule_denied({ rule })}</li>{/each}</ul>
+										<summary class="cursor-pointer">{m.workflow_preview_script_denied({ count: entries.deniedLabels.length })}</summary>
+										<ul>{#each entries.deniedLabels as label (label)}<li>{m.workflow_preview_script_rule_denied({ rule: label })}</li>{/each}</ul>
 									</details>
 								{/if}
 							{/if}
