@@ -128,8 +128,39 @@ fn read_body(
     Ok(decoder.decode_value(row.get_ref(0)?)?)
 }
 
+fn candidate_ranges(db: &Connection, chat_count: usize) -> rusqlite::Result<Vec<(i64, i64)>> {
+    if chat_count > 8 {
+        return Ok(vec![(i64::MIN, i64::MAX)]);
+    }
+    let mut statement = db.prepare_cached(
+        "SELECT
+           (SELECT id FROM search_chunks WHERE chat_id = allowed.chat_id
+              AND transcript_view_id = allowed.transcript_view_id
+              AND ordinal <= allowed.through_ordinal ORDER BY ordinal LIMIT 1),
+           (SELECT id FROM search_chunks WHERE chat_id = allowed.chat_id
+              AND transcript_view_id = allowed.transcript_view_id
+              AND ordinal <= allowed.through_ordinal ORDER BY ordinal DESC LIMIT 1)
+         FROM temp.search_allowed_chats allowed ORDER BY 2 DESC",
+    )?;
+    let mut ranges: Vec<(i64, i64)> = Vec::new();
+    for span in statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
+        let (Some(start), Some(end)) = span? else {
+            continue;
+        };
+        if let Some((lower, _)) = ranges.last_mut()
+            && lower.saturating_sub(end) <= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
+        {
+            *lower = (*lower).min(start);
+        } else {
+            ranges.push((start, end));
+        }
+    }
+    Ok(ranges)
+}
+
 fn term_matches(
     db: &Connection,
+    ranges: &[(i64, i64)],
     term: &CompiledSearchTerm<'_>,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
@@ -145,29 +176,31 @@ fn term_matches(
          JOIN temp.search_allowed_chats allowed ON allowed.chat_id = chunks.chat_id
             AND allowed.transcript_view_id = chunks.transcript_view_id
             AND chunks.ordinal <= allowed.through_ordinal
-         WHERE search_chunks_fts MATCH ?
+         WHERE search_chunks_fts MATCH ? AND search_chunks_fts.rowid BETWEEN ? AND ?
          ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
     )?;
-    let mut rows = statement
-        .query_map(
-            params![
-                format!("body:({})", term.fts_query),
-                (SEARCH_QUERY_MATCH_ROW_LIMIT + 1) as i64
-            ],
-            |row| {
-                Ok((
-                    (row.get(1)?, row.get(2)?),
-                    Candidate {
-                        id: row.get(0)?,
-                        ordinal: read_counter(row, 3)?,
-                        role: row.get(4)?,
-                        timestamp: row.get(5)?,
-                        rank: row.get(6)?,
-                    },
-                ))
-            },
-        )?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = Vec::new();
+    let query = format!("body:({})", term.fts_query);
+    for &(start, end) in ranges {
+        let remaining = SEARCH_QUERY_MATCH_ROW_LIMIT + 1 - rows.len();
+        if remaining == 0 {
+            break;
+        }
+        for row in statement.query_map(params![query, start, end, remaining as i64], |row| {
+            Ok((
+                (row.get(1)?, row.get(2)?),
+                Candidate {
+                    id: row.get(0)?,
+                    ordinal: read_counter(row, 3)?,
+                    role: row.get(4)?,
+                    timestamp: row.get(5)?,
+                    rank: row.get(6)?,
+                },
+            ))
+        })? {
+            rows.push(row?);
+        }
+    }
     let truncated = rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT;
     rows.truncate(SEARCH_QUERY_MATCH_ROW_LIMIT);
 
@@ -359,9 +392,10 @@ pub(crate) fn search_transcript_index_with(
     let results = if allowed.is_empty() || terms.is_empty() {
         Vec::new()
     } else {
+        let ranges = candidate_ranges(&snapshot, allowed.len())?;
         let matches = terms
             .iter()
-            .map(|term| term_matches(&snapshot, term, decoder))
+            .map(|term| term_matches(&snapshot, &ranges, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;

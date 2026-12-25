@@ -765,7 +765,18 @@ fn keeps_sampling_truthful_when_literal_candidates_exceed_the_row_ceiling() {
 fn keeps_current_view_frontiers_and_allowlists_authoritative_for_literal_results() {
     let mut index = Index::new();
     index.add_chat("wanted", &["731", "#731"]);
-    index.add_chat("excluded", &["#731"]);
+    index.add_chat("excluded", &vec!["#731"; SEARCH_QUERY_MATCH_ROW_LIMIT]);
+    index.add_chat("newer", &["#731"]);
+    index.allowed_chats.remove(1);
+    index.db.progress_handler(20_000, Some(|| true)).unwrap();
+    let result = index.search("#731");
+    assert_eq!(result.page.total, 2);
+    assert!(
+        result
+            .results
+            .iter()
+            .all(|hit| hit.matched_message_count == 1)
+    );
     index.allowed_chats.truncate(1);
     index.allowed_chats[0].through_ordinal = 1;
     assert!(index.search("#731").results.is_empty());
