@@ -1131,6 +1131,7 @@ async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
             let service_ref = Rc::get_mut(&mut service).unwrap();
             let deadline = Duration::from_secs(4);
             service_ref.reader_request_timeout = deadline;
+            service_ref.reader_cancellation_grace = Duration::from_secs(60);
             let (started, mut searches) = mpsc::unbounded_channel();
             let (release, release_first) = oneshot::channel();
             ADMISSION_PROBE.set(Some(AdmissionProbe {
@@ -1895,4 +1896,43 @@ fn replacing_the_resync_handler_allows_cleanup_to_reenter_search() {
     }));
     service.set_resync_handler(Rc::new(|| Box::pin(ready(Ok(())))));
     assert!(observed.get());
+}
+
+#[tokio::test]
+async fn dropping_a_pending_search_outside_the_local_set_releases_its_reader() {
+    let local = LocalSet::new();
+    let dir = directory();
+    let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
+    let (started, mut searches) = mpsc::unbounded_channel();
+    let (release, release_first) = oneshot::channel();
+    ADMISSION_PROBE.set(Some(AdmissionProbe {
+        started,
+        release_first,
+    }));
+    Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+        reader_slot_with(admission_probe_reader);
+    let signal = CancellationToken::new();
+    local.run_until(service.enable(&signal)).await.unwrap();
+    let mut search = Box::pin(service.search(search_request(CHAT, 0, &signal)));
+    local
+        .run_until(async {
+            tokio::select! {
+                _ = &mut search => panic!("reader did not stall"),
+                started = searches.recv() => assert_eq!(started, Some(())),
+            }
+        })
+        .await;
+    drop(search);
+    release.send(()).unwrap();
+    local
+        .run_until(async {
+            eventually(|| service.readers.slots[0].idle()).await;
+            service
+                .search(search_request(OTHER, 0, &signal))
+                .await
+                .unwrap();
+            assert_eq!(searches.try_recv(), Ok(()));
+            service.close().await.unwrap();
+        })
+        .await;
 }

@@ -7,7 +7,10 @@ use std::{
 
 use garcon_contract::chat_search::{ChatSearchClauseV1, TranscriptSearchAllowedChat};
 use serde_json::json;
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::{oneshot, watch},
+    time::Instant,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -26,7 +29,6 @@ use super::{
 };
 
 const MAX_QUEUED_READERS: usize = 4;
-const CANCELLATION_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +50,7 @@ enum State {
 pub(super) struct Slot {
     pub(super) worker: ReaderSlot,
     state: Cell<State>,
+    pub(super) cancelled: watch::Sender<Option<CancellationToken>>,
 }
 
 impl Slot {
@@ -70,6 +73,7 @@ impl Readers {
             slots: std::array::from_fn(|_| Slot {
                 worker: reader_slot(),
                 state: Cell::new(State::Idle),
+                cancelled: watch::Sender::new(None),
             }),
             waiters: RefCell::new(VecDeque::new()),
             next_waiter: Cell::new(0),
@@ -100,35 +104,21 @@ struct ReaderLease {
 
 impl Drop for ReaderLease {
     fn drop(&mut self) {
-        let service = self.service.clone();
-        let index = self.index;
-        let epoch = self.worker.epoch();
-        let release = move |finished: bool| {
-            let Some(service) = service.upgrade() else {
-                return;
-            };
-            let slot = &service.readers.slots[index];
-            let Some(worker) = slot
-                .worker
-                .current_worker()
-                .filter(|worker| worker.epoch() == epoch)
-            else {
-                return;
-            };
-            if !finished || !worker.available() {
-                service.quarantine_reader(index);
-            } else if slot.state.get() == State::Busy {
-                slot.state.set(State::Idle);
-                service.dispatch_waiters();
-            }
+        let Some(service) = self.service.upgrade() else {
+            return;
         };
+        let slot = &service.readers.slots[self.index];
+        if !slot
+            .worker
+            .current_worker()
+            .is_some_and(|worker| worker.epoch() == self.worker.epoch())
+        {
+            return;
+        }
         if let Some(done) = self.completion.take().filter(|done| !done.is_cancelled()) {
-            tokio::task::spawn_local(async move {
-                let finished = tokio::time::timeout(CANCELLATION_GRACE, done.cancelled()).await;
-                release(finished.is_ok());
-            });
+            let _ = slot.cancelled.send(Some(done));
         } else {
-            release(true);
+            service.release_reader(self.index);
         }
     }
 }
@@ -142,6 +132,14 @@ async fn optional_abort(signal: Option<&CancellationToken>) {
 }
 
 impl TranscriptSearchService {
+    pub(super) fn release_reader(self: &Rc<Self>, index: usize) {
+        let slot = &self.readers.slots[index];
+        if slot.state.get() == State::Busy && slot.worker.worker().is_some() {
+            slot.state.set(State::Idle);
+            self.dispatch_waiters();
+        }
+    }
+
     pub(super) fn reader_admitted(self: &Rc<Self>, index: usize) {
         self.readers.slots[index].state.set(State::Idle);
         self.dispatch_waiters();
