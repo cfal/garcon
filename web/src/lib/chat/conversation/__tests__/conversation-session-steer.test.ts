@@ -1,5 +1,9 @@
 import {
 	mockRunChat,
+	mockForkChat,
+	mockSelfHandoffRunChat,
+	mockCompactChat,
+	mockForkRunChat,
 	mockCreateQueuedInput,
 	mockSteerChat,
 	deferred,
@@ -8,6 +12,7 @@ import {
 	emptyControl,
 	controlWithQueue,
 	mountedTranscriptFixture,
+	createServerEntry,
 	createDeps,
 } from './conversation-session-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,6 +23,161 @@ import { UserMessage } from '$shared/chat-types';
 import { ConversationUiState } from '../conversation-ui-state.svelte.js';
 
 describe('ConversationSessionController', () => {
+	it('routes /steer through command parsing for Ctrl+Enter during a running turn', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+		deps.composerState.inputText = '/steer Focus on the failing assertion';
+		mockSteerChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'steer',
+			clientRequestId: 'request-steer-command',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+		});
+
+		const outcome = await new ConversationSessionController(
+			deps,
+		).submitComposerWithSteerPreference('chat-1');
+
+		expect(outcome).toBe('accepted');
+		expect(mockSteerChat).toHaveBeenCalledWith(
+			expect.objectContaining({ content: 'Focus on the failing assertion' }),
+		);
+	});
+
+	it('restores a busy /handoff on Ctrl+Enter without steering', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+		deps.composerState.inputText = '/handoff Continue';
+		mockSelfHandoffRunChat.mockRejectedValueOnce(
+			new ApiError(409, 'Chat is running', 'CHAT_RUNNING', undefined, true),
+		);
+		const controller = new ConversationSessionController(deps);
+		expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('rejected');
+		expect(mockSelfHandoffRunChat).toHaveBeenCalledOnce();
+		expect(mockSteerChat).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('/handoff Continue');
+	});
+
+	it.each([
+		['conversation', '/compact keep decisions'],
+		['conversation', '/fork'],
+		['literal', '/fork'],
+	] as const)('preserves files for %s %s', async (executionPolicy, text) => {
+		for (const send of ['submitForChat', 'submitComposerWithSteerPreference'] as const) {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+			const agent = deps.modelCatalog.getAgent('codex')!;
+			deps.modelCatalog.getAgent.mockReturnValue({ ...agent, executionPolicy });
+			deps.composerState.inputText = text;
+			const file = new File(['synthetic'], 'image.png', { type: 'image/png' });
+			deps.composerState.images = [file];
+			const controller = new ConversationSessionController(deps);
+			expect(await controller[send]('chat-1')).toBe('rejected');
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe(text);
+			expect(deps.composerState.images[0]).toBe(file);
+			expect(deps.chatState.localNotices.at(-1)?.content).toContain('Remove the attachments');
+			expect(mockCompactChat).not.toHaveBeenCalled();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		}
+	});
+
+	it('routes /compact through its command for Ctrl+Enter during a running turn', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+		deps.composerState.inputText = '/compact keep the decisions';
+		mockCompactChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'compact',
+			clientRequestId: 'request-compact-shortcut',
+			chatId: 'chat-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+		});
+		mockSteerChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'steer',
+			clientRequestId: 'request-unexpected-steer',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+		});
+
+		const outcome = await new ConversationSessionController(
+			deps,
+		).submitComposerWithSteerPreference('chat-1');
+
+		expect(outcome).toBe('accepted');
+		expect(mockCompactChat).toHaveBeenCalledWith(
+			expect.objectContaining({ chatId: 'chat-1', instructions: 'keep the decisions' }),
+		);
+		expect(mockSteerChat).not.toHaveBeenCalled();
+	});
+
+	it('routes /fork through its command for Ctrl+Enter during a running turn', async () => {
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+		deps.modelCatalog.supportsForkWhileRunning.mockReturnValue(true);
+		deps.composerState.inputText = '/fork Continue from here';
+		mockForkRunChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'fork-run',
+			clientRequestId: 'request-fork-shortcut',
+			chatId: 'child-chat',
+			turnId: 'turn-child',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+			chat: createServerEntry('child-chat'),
+		});
+		mockSteerChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'steer',
+			clientRequestId: 'request-unexpected-steer',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+		});
+
+		const outcome = await new ConversationSessionController(
+			deps,
+		).submitComposerWithSteerPreference('chat-1');
+
+		expect(outcome).toBe('accepted');
+		expect(mockForkRunChat).toHaveBeenCalledWith(
+			expect.objectContaining({ sourceChatId: 'chat-1', command: 'Continue from here' }),
+		);
+		expect(mockSteerChat).not.toHaveBeenCalled();
+	});
+
+	it('still steers ordinary text for Ctrl+Enter during a running turn', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+		deps.composerState.inputText = 'Focus on the failing assertion';
+		mockSteerChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'steer',
+			clientRequestId: 'request-ordinary-steer',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-10T00:00:00.000Z',
+		});
+
+		const outcome = await new ConversationSessionController(
+			deps,
+		).submitComposerWithSteerPreference('chat-1');
+
+		expect(outcome).toBe('accepted');
+		expect(mockSteerChat).toHaveBeenCalledWith(
+			expect.objectContaining({ content: 'Focus on the failing assertion' }),
+		);
+		expect(mockCompactChat).not.toHaveBeenCalled();
+		expect(mockForkRunChat).not.toHaveBeenCalled();
+	});
+
 	it.each(['submitted', 'confirmed'] as const)('uses Ctrl+Enter preference to steer an active turn without queueing (%s)', async steerAcknowledgement => {
 		const chat = createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true });
 		const { deps } = createDeps(chat);

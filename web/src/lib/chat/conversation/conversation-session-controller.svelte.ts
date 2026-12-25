@@ -795,10 +795,12 @@ export class ConversationSessionController {
 		if (deps.sessions.selectedChatId !== chatId) return 'no-op';
 		const selected = deps.sessions.byId[chatId];
 		if (!selected?.projectPath) return 'no-op';
+		const activeTurn = selected.status === 'running' && selected.isProcessing;
+		if (!activeTurn) return this.submitForChat(chatId);
+		const changesOwner = this.#agentTarget.nextMessageChangesOwner(chatId);
+		if (changesOwner) return this.submitForChat(chatId);
 		const draft = deps.composerState.draftSnapshot(chatId);
 		const input = draft.text;
-		const activeTurn = selected.status === 'running' && selected.isProcessing;
-		const changesOwner = activeTurn && this.#agentTarget.nextMessageChangesOwner(chatId);
 		const ownerCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
 		const ownerPolicy = ownerCatalog.getAgent(selected.agentId)?.executionPolicy;
 		const commandTarget = chatCommandTarget(

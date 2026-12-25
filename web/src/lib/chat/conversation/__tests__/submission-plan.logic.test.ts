@@ -28,9 +28,9 @@ describe('planSubmission', () => {
 		['clear with file', { ...clear, attachmentCount: 1 }, { kind: 'blocked', reason: 'clear-attachments' }],
 		['padded clear', { text: ' /clear' }, { kind: 'command', text: '/clear' }],
 		['slash', { text: '/steer next' }, { kind: 'command', text: '/steer next' }],
-		['automatic', automatic, { kind: 'draft', text: 'hello' }],
+		['automatic', automatic, { kind: 'send', text: 'hello' }],
 		['automatic command', { ...automatic, text: '/rename new' }, { kind: 'command', text: '/rename new' }],
-		['literal start', { ...automatic, ...clear, literalInput: true }, { kind: 'draft', text: '/clear' }],
+		['literal start', { ...automatic, ...clear, literalInput: true }, { kind: 'send', text: '/clear' }],
 		['expired start', { ...automatic, startup: undefined }, { kind: 'blocked', reason: 'inactive-start' }],
 		['offline start', { ...automatic, readiness: offline }, { kind: 'blocked', reason: 'unavailable-start' }],
 		['pending start', { ...automatic, readiness: pending }, pending],
@@ -66,7 +66,7 @@ describe('planSteerPreference', () => {
 		['pending switch', true, true, null, 'send'],
 		['controller command', true, false, 'controller', 'send'],
 		['active turn', true, false, null, 'steer'],
-		['executor command', true, false, 'executor', 'steer'],
+		['executor command', true, false, 'executor', 'send'],
 	] as const)('%s', (_, activeTurn, changesOwner, commandTarget, expected) => {
 		expect(planSteerPreference({ activeTurn, changesOwner, commandTarget }).kind).toBe(expected);
 	});

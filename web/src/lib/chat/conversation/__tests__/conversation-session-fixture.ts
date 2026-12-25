@@ -2,6 +2,7 @@ import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutation
 import { beforeEach, vi } from 'vitest';
 import {
 	createQueuedInput,
+	compactChat,
 	deleteQueuedInput,
 	forkChat,
 	forkRunChat,
@@ -56,6 +57,7 @@ import { ConversationTurnReplies } from '../conversation-turn-replies.js';
 
 vi.mock('$lib/api/chats.js', () => ({
 	createQueuedInput: vi.fn(),
+	compactChat: vi.fn(),
 	deleteQueuedInput: vi.fn(),
 	forkChat: vi.fn(),
 	forkRunChat: vi.fn(),
@@ -87,6 +89,7 @@ vi.mock('$lib/api/scheduled-prompts.js', () => ({
 vi.mock('$lib/api/chat-clear.js', () => ({ clearChat: vi.fn() }));
 
 export const mockForkChat = vi.mocked(forkChat);
+export const mockCompactChat = vi.mocked(compactChat);
 export const mockForkRunChat = vi.mocked(forkRunChat);
 export const mockSelfHandoffRunChat = vi.mocked(selfHandoffRunChat);
 export const mockGetChatExecutionControl = vi.mocked(getChatExecutionControl);
@@ -792,6 +795,7 @@ export function createClearDeps() {
 beforeEach(() => {
 	localStorage.clear();
 	mockForkChat.mockReset();
+	mockCompactChat.mockReset();
 	mockForkRunChat.mockReset();
 	mockSelfHandoffRunChat.mockReset();
 	mockGetChatExecutionControl.mockReset();

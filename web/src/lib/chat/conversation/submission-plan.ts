@@ -31,10 +31,10 @@ export function planSubmission(input: EntryInput) {
 			return { kind: 'blocked', reason: 'unavailable-start' } as const;
 		return readiness;
 	}
-	if (automatic && input.literalInput) return { kind: 'draft', text } as const;
+	if (automatic && input.literalInput) return { kind: 'send', text } as const;
 	const content = input.literalOwner ? text : text.trim();
 	if (content.trimStart().startsWith('/')) return { kind: 'command', text: content } as const;
-	return { kind: automatic ? 'draft' : 'send', text: content } as const;
+	return { kind: 'send', text: content } as const;
 }
 
 export function planAfterCommand(input: {
@@ -68,7 +68,7 @@ export function planSteerPreference(input: {
 	changesOwner: boolean;
 	commandTarget: SubmissionReadinessInput['commandTarget'];
 }) {
-	if (!input.activeTurn || input.changesOwner || input.commandTarget === 'controller')
+	if (!input.activeTurn || input.changesOwner || input.commandTarget !== null)
 		return { kind: 'send' } as const;
 	return { kind: 'steer' } as const;
 }
