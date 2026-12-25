@@ -61,11 +61,6 @@ impl From<Code> for Failure {
         Self { code, detail: None }
     }
 }
-impl From<Failure> for Code {
-    fn from(failure: Failure) -> Self {
-        failure.code
-    }
-}
 struct Position {
     file: String,
     line: u32,

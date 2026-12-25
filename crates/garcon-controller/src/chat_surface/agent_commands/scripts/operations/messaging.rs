@@ -324,6 +324,38 @@ where
     }
 }
 
+pub(super) fn caller_mode_error(
+    scope: &Scope,
+    request: &ScriptHostRequest<'_>,
+) -> Option<ScriptResultError> {
+    let input = match &request.call {
+        ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input)
+            if !request.invocation.origin.legacy =>
+        {
+            input
+        }
+        _ => return None,
+    };
+    let mode = input.settings.permission_mode?;
+    let caller = scope
+        .chats
+        .get_chat(request.invocation.origin.ledger_key.chat_id())?;
+    if provider_mode_is_narrower(caller.permission_mode, mode) {
+        return None;
+    }
+    Some(selection_error(
+        request.index,
+        function_name(&request.call),
+        "CHILD_COMMAND_REFUSED",
+        StartSelectionErrorCode::UnsupportedPermissionMode,
+        if matches!(request.call, ScriptCall::ResumeChat(_)) {
+            "The requested chat or its settings are unavailable."
+        } else {
+            "The directly delegated child is unavailable."
+        },
+    ))
+}
+
 impl Operations {
     async fn resume_run(
         &self,
@@ -573,12 +605,13 @@ impl Operations {
             .into_iter()
             .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
-        let target_reasons = self
-            .approvals
-            .snapshot(&source)
-            .ok()
-            .and_then(|policy| script_policy_permission(&policy.effective, &rules).ok())
-            == Some(ScriptPermissionValue::Allow);
+        let target_reasons = !matches!(request.call, ScriptCall::ResumeChat(_))
+            || self
+                .approvals
+                .snapshot(&source)
+                .ok()
+                .and_then(|policy| script_policy_permission(&policy.effective, &rules).ok())
+                == Some(ScriptPermissionValue::Allow);
         let selection_refuse = |failure| {
             if !target_reasons {
                 return refuse();
@@ -639,24 +672,6 @@ impl Operations {
         let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
         let origin = &request.invocation.origin;
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
-        if let Some(input) = resume.filter(|_| !origin.legacy)
-            && input
-                .settings
-                .permission_mode
-                .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
-        {
-            return Err(selection_error(
-                index,
-                function,
-                "CHILD_COMMAND_REFUSED",
-                StartSelectionErrorCode::UnsupportedPermissionMode,
-                if matches!(request.call, ScriptCall::ResumeChat(_)) {
-                    "The requested chat or its settings are unavailable."
-                } else {
-                    "The directly delegated child is unavailable."
-                },
-            ));
-        }
         let binding = membership(&self.scope, sender, &chat, mode, any_chat).ok_or_else(|| {
             *admission = Some(AgentChildAdmissionOutcome::Rejected {
                 reason: AgentChildRejectionReason::NotDelegated,

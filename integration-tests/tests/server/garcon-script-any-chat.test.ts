@@ -155,6 +155,21 @@ test('child and any-chat calls check separate rules even for a direct child', as
   }, { prepareControllerWorkspace });
 }, 60_000);
 
+test('resume_child_chat names an invalid model under Ask', async () => {
+  await withIntegrationFixture('script-child-model-ask', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'child model ask');
+    const child = accepted(await run('return start_child_chat("Child target")'));
+    await fixture.client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    await setExecutorScriptRules(fixture, { run_child_chats: 'ask', read_chats: 'deny' });
+    const result = await run(`return resume_child_chat("${child.chat_id}", "Bad model", model="missing-model")`);
+    expect(result).toMatchObject({
+      status: 'error',
+      error: { code: 'CHILD_COMMAND_REFUSED', message: expect.stringContaining('list_models(agent_id, executor_id=…)') },
+      effects: [],
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });
+}, 60_000);
+
 test('caller mode refusal does not disclose whether the target chat exists', async () => {
   await withIntegrationFixture('script-mode-target-disclosure', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'mode target disclosure');
@@ -183,7 +198,6 @@ test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a di
       authToken: fixture.garcon.authToken, executorId: 'local',
     });
     const provider = await local.createOpenAiProvider(openAi.baseUrl);
-    await local.close();
     const agent = { ...fixture.directAgents.openAi, provider };
     const caller = fixture.newChatId();
     let sequence = 0;
@@ -207,7 +221,13 @@ test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a di
     await withTimeout(targetRequest.received, 15_000, () => 'Missing remote target request');
     targetRequest.releaseText('Remote target done.');
     await client.waitForTurnTerminal(targetId, targetTurn.turnId);
-    await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'allow' }, 'all-executors');
+    await setExecutorScriptRules({ ...fixture, client: local }, { read_chats: 'deny', run_chats: 'ask' }, 'this-executor');
+    const existing = await run(`return resume_chat("${targetId}", "Broader mode", permission_mode="bypassPermissions")`);
+    const missing = await run(`return resume_chat("${fixture.newChatId()}", "Broader mode", permission_mode="bypassPermissions")`);
+    expect(existing.error).toEqual(missing.error);
+    expect(existing.error).toMatchObject({ code: 'CHILD_COMMAND_REFUSED', message: expect.stringContaining('permission_mode') });
+    await setExecutorScriptRules({ ...fixture, client: local }, { read_chats: 'deny', run_chats: 'allow' }, 'all-executors');
+    await local.close();
     await fixture.stopExecutorWorker();
     expect(await run(`return resume_chat("${targetId}", "Disconnected")`)).toMatchObject({
       status: 'error',

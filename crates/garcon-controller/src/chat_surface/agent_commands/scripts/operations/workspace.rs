@@ -348,12 +348,17 @@ fn check_script_filter(index: u32, filter: Option<&str>) -> Result<(), ScriptRes
         let Some((operator, value)) = term.text.split_once(':') else {
             continue;
         };
-        if CHAT_FILTER_OPERATORS
-            .iter()
-            .any(|known| operator.eq_ignore_ascii_case(known))
-            || operator.eq_ignore_ascii_case("session")
-            || value.starts_with("//")
-            || operator.len() == 1 && (value.starts_with('\\') || value.starts_with('/'))
+        let (signed, operator) = operator
+            .strip_prefix('-')
+            .or_else(|| operator.strip_prefix('!'))
+            .map_or((false, operator), |operator| (true, operator));
+        if !signed
+            && (CHAT_FILTER_OPERATORS
+                .iter()
+                .any(|known| operator.eq_ignore_ascii_case(known))
+                || operator.eq_ignore_ascii_case("session")
+                || value.starts_with("//")
+                || operator.len() == 1 && (value.starts_with('\\') || value.starts_with('/')))
             || !operator
                 .as_bytes()
                 .first()

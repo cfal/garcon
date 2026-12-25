@@ -140,7 +140,10 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     })?;
     Ok(match p {
         Profile::Interactive => {
-            let x = data(*saved, limit(p), false).map_err(|_| Code::InvalidPersist)?;
+            let x = data(*saved, limit(p), false).map_err(|failure| Failure {
+                code: Code::InvalidPersist,
+                detail: failure.detail,
+            })?;
             PassOutput::Interactive {
                 silent,
                 value,
@@ -158,7 +161,7 @@ pub(crate) fn request(
     call: u32,
     position: &Position,
     program_left: &mut usize,
-) -> Result<ProposedCall, Code> {
+) -> Result<ProposedCall, Failure> {
     let bad = Code::InvalidArgument;
     let a = &c.args;
     let string = |i| a.arg(i).and_then(|v| v.as_str()).ok_or(bad);
@@ -167,7 +170,7 @@ pub(crate) fn request(
         || a.kwargs().len() != 0
         || !matches!(c.function_name.as_str(), "_g_export" | "_g_wait")
     {
-        return Err(bad);
+        return Err(bad.into());
     }
     let name = string(1)?.to_owned();
     let receiver = string(2).ok().map(str::to_owned);
@@ -179,7 +182,7 @@ pub(crate) fn request(
         (Profile::Workflow, "group") => Method::Group { name },
         (Profile::Workflow, "delivery") => Method::Delivery {},
         (Profile::Workflow, "branchDone") => Method::BranchDone {},
-        _ => return Err(bad),
+        _ => return Err(bad.into()),
     };
     let declaration = matches!(&method, Method::Declaration { name } if name != "bundled_text");
     let cap = if declaration { *program_left } else { limit(p) };
@@ -200,7 +203,7 @@ pub(crate) fn request(
                     Argument::Patch { value, clear }
                 }
             }
-            _ => return Err(bad),
+            _ => return Err(bad.into()),
         });
     }
     if !valid_call(&method, receiver.is_some(), &args)
@@ -209,7 +212,7 @@ pub(crate) fn request(
             .iter()
             .any(|arg| matches!(arg, Argument::Data { value: J::Null }))
     {
-        return Err(bad);
+        return Err(bad.into());
     }
     let encoded =
         encode(&args, if declaration { cap } else { cap + 1024 }).map_err(|_| Code::DataLimit)?;

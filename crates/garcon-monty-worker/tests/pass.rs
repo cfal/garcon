@@ -457,6 +457,10 @@ fn refused_values_name_their_type_and_line() {
         ),
         ("persist['x'] = 'a' * 70000", None),
         (
+            "persist['x'] = 1e999",
+            Some(ScriptFailureDetail::NonFiniteNumber),
+        ),
+        (
             "if True:\n    persist['x'] = None",
             value_type("NoneType", false),
         ),
@@ -525,6 +529,13 @@ fn conversion_failures_carry_their_type_and_location() {
                 name: "NoneType".into(),
                 key: false,
             }),
+        ),
+        (
+            "list_children(limit=1e999)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::NonFiniteNumber),
         ),
         (
             "return 1e999",

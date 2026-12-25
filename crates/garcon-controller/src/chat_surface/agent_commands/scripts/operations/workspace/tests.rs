@@ -129,6 +129,8 @@ fn script_filter_rejects_only_unknown_operator_shapes() {
         r#"role:"user""#,
         "mailto:user@example.com",
         "C:relative",
+        "-tag:done",
+        "!tag:done",
     ] {
         let error = check_script_filter(4, Some(filter)).unwrap_err();
         assert_eq!(error.code, "VALIDATION_FAILED", "{filter}");

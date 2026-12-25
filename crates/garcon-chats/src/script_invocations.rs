@@ -1230,10 +1230,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
             )
         }
         Construct::Attribute => {
-            let problem = format!(
-                "Scripts cannot use the attribute {}.",
-                quoted("this attribute")
-            );
+            let problem = format!("Scripts cannot use {}.", quoted("this attribute"));
             let replacement = match name.and_then(|name| name.split_once('.')) {
                 Some((base, attribute)) => {
                     format!("Use `{base}[\"{attribute}\"]` for a dictionary value instead.")
@@ -1280,7 +1277,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 Some(name) => format!("Scripts cannot define the function `{name}` this way."),
                 None => "Scripts cannot define a function this way.".into(),
             },
-            "Use a unique function name that Garcon does not reserve and a function form accepted by this script profile.",
+            "Choose another function name.",
         ),
         Construct::Parameter => (
             match name {
@@ -1482,6 +1479,11 @@ fn step_failure(
                 &format!("`persist` cannot store {what}. Store {data}."),
             )
         }
+        (ScriptErrorCode::InvalidPersist, Some(NonFiniteNumber)) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store a non-finite float. Store a finite number or a string.",
+        ),
         (ScriptErrorCode::InvalidPersist, Some(IntegerRange)) => diagnostic(
             Phase::Persist,
             "INVALID_PERSIST",

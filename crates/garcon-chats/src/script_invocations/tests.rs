@@ -1245,6 +1245,15 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
         ),
         (
             ScriptErrorCode::InvalidPersist,
+            Some(Detail::NonFiniteNumber),
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store a non-finite float. Store a finite number or a string.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidPersist,
             Some(Detail::IntegerRange),
             Phase::Persist,
             "INVALID_PERSIST",
@@ -1413,7 +1422,7 @@ fn syntax_failures_name_the_construct_and_replacement() {
         (
             Construct::Attribute,
             Some("chat.title"),
-            "Scripts cannot use the attribute `chat.title`. Use `chat[\"title\"]` for a dictionary value instead.",
+            "Scripts cannot use `chat.title`. Use `chat[\"title\"]` for a dictionary value instead.",
         ),
         (
             Construct::AugmentedAssign,
