@@ -9,8 +9,8 @@ use garcon_js::{Number, clock::ManualClock};
 use garcon_search::{
     message_projector::project_search_message,
     query::{
-        SEARCH_QUERY_MATCH_ROW_LIMIT, SearchIndexOptions, SearchIndexResult, TranscriptSearchOrder,
-        search_transcript_index_v1,
+        SEARCH_QUERY_MATCH_ROW_LIMIT, SearchError, SearchIndexOptions, SearchIndexResult,
+        TranscriptSearchOrder, search_transcript_index_v1,
     },
     rows::{HistoricalSearchMessageRow, SearchMessageRowInput},
     schema::{
@@ -800,8 +800,103 @@ fn sparse_chat_ranges_skip_unrelated_chunks_and_never_sample_a_partial_scope() {
     index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
 
     index.allowed_chats.push(middle);
-    index.add_chat("padding", &vec!["other"; 40_001]);
-    assert_eq!(chats(&index.search("newest")), ["z"]);
+    let mut padding = vec!["other"; 40_001];
+    padding[..128].fill("newest");
+    index.add_chat("padding", &padding);
+    index
+        .db
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_staging BEFORE INSERT ON search_scoped_chunks
+         BEGIN SELECT RAISE(ABORT, 'oversized scope staged'); END;",
+        )
+        .unwrap();
+    let result = index.search("newest");
+    assert_eq!(chats(&result), ["z", "padding"]);
+    assert!(!result.index.results_truncated);
+}
+
+#[test]
+fn separated_ranges_share_one_newest_first_match_limit() {
+    let mut index = Index::new();
+    index.add_chat("older", &vec!["marker"; 5_000]);
+    index.add_chat("gap", &vec!["marker"; 10_000]);
+    index.add_chat("newer", &vec!["marker"; 5_001]);
+    index.allowed_chats.remove(1);
+    for extra in [0, 1] {
+        index.allowed_chats[1].through_ordinal = 5_000 + extra;
+        let result = index.search("marker");
+        assert_eq!(result.index.results_truncated, extra == 1);
+        assert_eq!(chats(&result), ["older", "newer"]);
+        let older = &result.results[0];
+        assert_eq!(older.matched_message_count, 5_000 - extra);
+        assert_eq!(older.snippets[0].ordinal, 1 + extra);
+        assert_eq!(result.results[1].matched_message_count, 5_000 + extra);
+    }
+}
+
+#[test]
+fn interrupted_staging_leaves_the_reader_ready_for_a_different_scope() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let mut index = Index::new();
+    let mut bodies = vec!["common"; 10_001];
+    bodies[0] = "common rare";
+    index.add_chat("first", &bodies);
+    index.add_chat("second", &bodies);
+    let second = index.allowed_chats.pop().unwrap();
+    index.db.progress_handler(20_000, Some(|| true)).unwrap();
+    assert_eq!(chats(&index.search("rare")), ["first"]);
+    assert!(index.search("absent").results.is_empty());
+
+    let staging = Arc::new(AtomicBool::new(false));
+    let inserting = staging.clone();
+    index
+        .db
+        .authorizer(Some(move |ctx: AuthContext<'_>| {
+            if matches!(
+                ctx.action,
+                AuthAction::Insert {
+                    table_name: "search_scoped_chunks"
+                }
+            ) {
+                inserting.store(true, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    index
+        .db
+        .progress_handler(2_000, Some(move || staging.swap(false, Ordering::Relaxed)))
+        .unwrap();
+    let query = compile_chat_search_query("common", None);
+    let result = search_transcript_index_v1(
+        &index.db,
+        SearchIndexOptions {
+            query: &query,
+            allowed_chats: &index.allowed_chats,
+            order: TranscriptSearchOrder::Relevance,
+            mode: ChatSearchResultMode::Page,
+            offset: None,
+            limit: None,
+            snippet_limit: None,
+        },
+    );
+    assert!(
+        matches!(result, Err(SearchError::Sql(error)) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted))
+    );
+    index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
+    index
+        .db
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    index.allowed_chats = vec![second];
+    let next = index.search("common");
+    assert_eq!(chats(&next), ["second"]);
+    assert!(next.index.results_truncated);
 }
 
 #[test]

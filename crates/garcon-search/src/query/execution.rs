@@ -129,9 +129,47 @@ fn read_chunk(
 }
 
 const MAX_SCOPED_CHATS: usize = 8;
-const MAX_STAGED_CHUNKS: usize = 50_000;
+const MAX_STAGED_CHUNKS: i64 = 50_000;
+const STAGING_HIT_THRESHOLD: i64 = 128;
 
-fn stage_chunks(db: &Connection) -> rusqlite::Result<bool> {
+fn stage_chunks(
+    db: &Connection,
+    ranges: &[(i64, i64)],
+    terms: &[CompiledSearchTerm<'_>],
+) -> rusqlite::Result<bool> {
+    let mut probe = db.prepare_cached(
+        "SELECT count(*) FROM (
+            SELECT rowid FROM search_chunks_fts
+            WHERE search_chunks_fts MATCH ? AND rowid BETWEEN ? AND ? LIMIT ?
+         )",
+    )?;
+    let mut remaining = STAGING_HIT_THRESHOLD;
+    'terms: for term in terms {
+        let query = format!("body:({})", term.fts_query);
+        for &(start, end) in ranges {
+            remaining -= probe.query_row(params![query, start, end, remaining], |row| {
+                row.get::<_, i64>(0)
+            })?;
+            if remaining == 0 {
+                break 'terms;
+            }
+        }
+    }
+    if remaining > 0 {
+        return Ok(false);
+    }
+    const SCOPED: &str =
+        "SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal
+         FROM temp.search_allowed_chats allowed
+         CROSS JOIN search_chunks chunks ON chunks.chat_id = allowed.chat_id
+            AND chunks.transcript_view_id = allowed.transcript_view_id
+            AND chunks.ordinal <= allowed.through_ordinal";
+    if db
+        .prepare_cached(&format!("{SCOPED} LIMIT 1 OFFSET ?"))?
+        .exists([MAX_STAGED_CHUNKS])?
+    {
+        return Ok(false);
+    }
     db.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS search_scoped_chunks (
             id INTEGER PRIMARY KEY,
@@ -141,18 +179,9 @@ fn stage_chunks(db: &Connection) -> rusqlite::Result<bool> {
          ) STRICT;
          DELETE FROM temp.search_scoped_chunks;",
     )?;
-    let count = db
-        .prepare_cached(
-            "INSERT INTO temp.search_scoped_chunks
-         SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal
-         FROM temp.search_allowed_chats allowed
-         CROSS JOIN search_chunks chunks ON chunks.chat_id = allowed.chat_id
-            AND chunks.transcript_view_id = allowed.transcript_view_id
-            AND chunks.ordinal <= allowed.through_ordinal
-         LIMIT ?",
-        )?
-        .execute([(MAX_STAGED_CHUNKS + 1) as i64])?;
-    Ok(count <= MAX_STAGED_CHUNKS)
+    db.prepare_cached(&format!("INSERT INTO temp.search_scoped_chunks {SCOPED}"))?
+        .execute([])?;
+    Ok(true)
 }
 
 fn candidate_ranges(db: &Connection, chat_count: usize) -> rusqlite::Result<Vec<(i64, i64)>> {
@@ -429,7 +458,7 @@ pub(crate) fn search_transcript_index_with(
             && ranges.iter().any(|(start, end)| {
                 end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
             })
-            && stage_chunks(&snapshot)?;
+            && stage_chunks(&snapshot, &ranges, &terms)?;
         let matches = terms
             .iter()
             .map(|term| term_matches(&snapshot, &ranges, staged, term, decoder))

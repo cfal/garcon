@@ -414,9 +414,9 @@ look complete. Cancellation and deadlines close the request's reply channel.
 A SQLite progress handler checks that channel during execution. After the
 worker finishes the request, the reader accepts another with a fresh channel.
 Searches in up to eight chats restrict candidates to indexed ranges.
-For wide ranges the reader stages metadata for up to 50,000 chunks from the
-covering index and reads bodies only for literal verification or snippets.
-If it finds another chunk, it searches the full ranges instead.
+For wide ranges the reader probes for 128 FTS hits before staging chunk
+metadata from the covering index. It skips staging for fewer hits or more
+than 50,000 chunks and searches the original ranges instead.
 FTS ranking still uses global statistics. Each structured query clause
 materializes at most 10,000 newest matching derived rows and sets
 `resultsTruncated` when a successor exists, making broad-prefix cost bounded
