@@ -476,6 +476,18 @@ describe('WorkflowRunSurface', () => {
 		await fireEvent.click(button);
 	}
 
+	it.each([true, false])('links the chat of the exact save on Run again (earlier: %s)', async earlier => {
+		const { head, definition } = prepareRerun();
+		const pinned = { ...definition, savedByChatId: '1000000000000001' };
+		head.mockResolvedValue({
+			definition: earlier ? { ...definition, revision: 5, savedByChatId: '1000000000000002' } : pinned,
+			revisions: [pinned],
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = within(await screen.findByRole('dialog', { name: /Synthetic run/ }));
+		expect(dialog.getByRole('link', { name: pinned.savedByChatId }).getAttribute('href')).toContain(pinned.savedByChatId);
+	});
+
 	it('passes the original remote target and launch cap to Run again after revalidation', async () => {
 		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun();
 		await rerun('Run an earlier save of Synthetic run', 'Start earlier save');

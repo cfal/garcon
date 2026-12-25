@@ -14,6 +14,8 @@
 	import type { WorkflowStartReceipt } from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
+	import { loadPinnedRevision } from './workflow-schedule-update.js';
 	import WorkflowSavedLaunch from './WorkflowSavedLaunch.svelte';
 
 	let {
@@ -83,8 +85,14 @@
 				}
 				recovery = { receipt, requestId: pending.requestId };
 			}
+			const pinnedSave = earlier && !recovery
+				? await loadPinnedRevision(workflowDefinitionApi, revision.definitionId, revision.revision, controller.signal)
+				: head;
+			if (controller.signal.aborted || heads !== workflows.saveHeads) return;
+			const savedByChatId = pinnedSave?.revision === revision.revision && pinnedSave.bundleDigest === revision.bundleDigest
+				? pinnedSave.savedByChatId : undefined;
 			prepared = {
-				revision: { ...revision, name: head?.name ?? revision.name },
+				revision: { ...revision, savedByChatId, name: head?.name ?? revision.name },
 				bundle: pinned,
 				program: result.program,
 				diagnostics: result.diagnostics,
