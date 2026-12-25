@@ -105,7 +105,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             const previewBounds = (await preview.boundingBox())!;
             expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual((await tabs.boundingBox())!.y);
             await tabs.getByRole('tab', { name: 'Grouping' }).click();
-            await browserExpect(wizard.getByRole('combobox', { name: 'Add grouping' })).toBeVisible();
+            await browserExpect(wizard.getByRole('group', { name: 'Add grouping' })).toBeVisible();
             expect(await preview.boundingBox()).toEqual(previewBounds);
             expect((await wizard.boundingBox())!.height).toBe(bounds.height);
             await tabs.getByRole('tab', { name: 'Layout' }).click();
@@ -132,7 +132,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
 
         if (title === 'Arrange your sidebar') {
           await wizard.getByRole('tab', { name: 'Grouping', exact: true }).click();
-          await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
+          await wizard.getByRole('button', { name: 'Add Project path grouping', exact: true }).click();
           await wizard.getByRole('tab', { name: 'Layout', exact: true }).click();
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
           const layout = wizard.getByRole('combobox', { name: 'Chat layout' });

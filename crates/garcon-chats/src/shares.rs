@@ -1,4 +1,5 @@
 pub mod page;
+mod redaction;
 mod transcript;
 
 use garcon_base::{
@@ -19,55 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::diagnostics::task_failure;
 
+pub use redaction::withhold_execution_context;
 pub use transcript::render_shared_chat_text;
-
-pub fn withhold_execution_context(mut message: Value) -> Value {
-    let Some(object) = message.as_object_mut() else {
-        return message;
-    };
-    match object.get("type").and_then(Value::as_str) {
-        Some("command-output") => {
-            object.insert("context".into(), Value::Null);
-        }
-        Some("command-result") => {
-            if let Some(cwd) = object
-                .get_mut("result")
-                .and_then(Value::as_object_mut)
-                .and_then(|result| result.get_mut("cwd"))
-                && cwd["kind"] == "reported"
-            {
-                *cwd = serde_json::json!({"kind":"withheld"});
-            }
-        }
-        Some("garcon-script-tool-use") => {
-            object.insert(
-                "source".into(),
-                serde_json::json!({"unavailable":"redacted"}),
-            );
-        }
-        Some("tool-result") => {
-            if let Some(content) = object.get_mut("content").and_then(Value::as_object_mut)
-                && content.get("type").and_then(Value::as_str) == Some("garcon-script-result")
-            {
-                content.remove("executorId");
-            }
-        }
-        Some("permission-request") => {
-            if let Some(tool) = object
-                .get_mut("requestedTool")
-                .and_then(Value::as_object_mut)
-                && tool.get("type").and_then(Value::as_str) == Some("garcon-script-tool-use")
-            {
-                tool.insert(
-                    "source".into(),
-                    serde_json::json!({"unavailable":"redacted"}),
-                );
-            }
-        }
-        _ => (),
-    }
-    message
-}
 
 pub fn render_share_rows(rows: Vec<StoredLedgerRow>) -> RenderShareRows {
     Box::new(move |header, content_start, stop| {
@@ -152,14 +106,35 @@ pub(super) fn upgrade_share(
 }
 
 fn render(
-    header: ShareSnapshotHeader,
+    mut header: ShareSnapshotHeader,
     mut messages: Vec<Value>,
     stop: &CancellationToken,
     published: bool,
 ) -> Result<RenderedShareSnapshot, TaskFailure> {
+    let mut redaction = redaction::ShareRedaction::default();
+    for message in &messages {
+        check_cancelled(stop)?;
+        redaction.learn(message);
+    }
     for message in &mut messages {
         check_cancelled(stop)?;
-        *message = withhold_execution_context(std::mem::take(message));
+        *message = redaction.withhold(std::mem::take(message));
+    }
+    if let Some(title) = redaction.renamed(&header.entry.title) {
+        header.entry.title = title;
+    }
+    let mut text = transcript::metadata(
+        &header.entry.title,
+        &header.entry.agent_id,
+        &header.entry.model,
+        &header.entry.shared_at,
+    );
+    let mut questions = transcript::QuestionIndex::default();
+    for message in &mut messages {
+        check_cancelled(stop)?;
+        redaction.replace_agents(message);
+        transcript::append_entry(&mut text, message, &mut questions)
+            .map_err(|error| task_failure(error.as_ref()))?;
     }
     let snapshot = if published {
         garcon_stores::shares::encode_published_share_snapshot(&header, &messages)
@@ -167,17 +142,6 @@ fn render(
         encode_share_snapshot(&header, &messages)
     }
     .map_err(|error| task_failure(&error))?;
-    let mut text = transcript::metadata(
-        &header.entry.title,
-        &header.entry.agent_id,
-        &header.entry.model,
-        &header.entry.shared_at,
-    );
-    for message in &messages {
-        check_cancelled(stop)?;
-        transcript::append_entry(&mut text, message)
-            .map_err(|error| task_failure(error.as_ref()))?;
-    }
     Ok(RenderedShareSnapshot {
         header,
         snapshot,
@@ -192,63 +156,4 @@ fn check_cancelled(stop: &CancellationToken) -> Result<(), TaskFailure> {
         ));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn withholding_redacts_presented_script_evidence() {
-        let tool = withhold_execution_context(json!({
-            "type": "garcon-script-tool-use",
-            "timestamp": "2026-11-28T09:00:00.000Z",
-            "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
-            "source": {"code": "return private_value"},
-            "kind": "ordinary"
-        }));
-        assert_eq!(tool["source"], json!({"unavailable":"redacted"}));
-        let result = withhold_execution_context(json!({
-            "type": "tool-result",
-            "timestamp": "2026-11-28T09:00:00.000Z",
-            "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
-            "content": {
-                "type": "garcon-script-result",
-                "requestViewId": "41a9eae5-d032-4acd-97d9-411408afc8ae",
-                "requestOrdinal": 2,
-                "status": "error",
-                "returnKind": "silent",
-                "effectCount": 0,
-                "code": "SYNTAX",
-                "denialCause": "executor-limit",
-                "executorId": "remote-1"
-            },
-            "isError": true
-        }));
-        assert!(result["content"].get("executorId").is_none());
-        assert_eq!(result["content"]["code"], "SYNTAX");
-        let permission = withhold_execution_context(json!({
-            "type": "permission-request",
-            "timestamp": "2026-11-28T09:00:00.000Z",
-            "permissionOccurrenceId": "occurrence",
-            "requestedTool": {
-                "type": "garcon-script-tool-use",
-                "timestamp": "2026-11-28T09:00:00.000Z",
-                "toolId": "garcon-script:41a9eae5-d032-4acd-97d9-411408afc8ae",
-                "source": {"code": "return private_value"},
-                "kind": "ordinary"
-            }
-        }));
-        assert_eq!(
-            permission["requestedTool"]["source"],
-            json!({"unavailable":"redacted"})
-        );
-        let ordinary = withhold_execution_context(json!({
-            "type": "transcript-notice",
-            "timestamp": "t",
-            "content": "kept"
-        }));
-        assert_eq!(ordinary["content"], "kept");
-    }
 }

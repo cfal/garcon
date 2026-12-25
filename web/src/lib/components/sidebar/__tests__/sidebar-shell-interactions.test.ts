@@ -366,9 +366,7 @@ describe('sidebar search dialog flow', () => {
 			autoLoadSavedSearches: false,
 		});
 		await openGrouping();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
-			target: { value: 'activity' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Activity grouping' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-sidebar-section-header="inactive"]')).toBeTruthy(),
@@ -391,9 +389,7 @@ describe('sidebar search dialog flow', () => {
 		});
 		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
-			target: { value: 'status' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Status grouping' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
