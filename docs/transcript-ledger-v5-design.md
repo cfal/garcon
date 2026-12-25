@@ -694,7 +694,9 @@ The decisions:
 9. **The session row is the session authority.** The latest `session`
    ledger row at or after the view's `content_start_ordinal` is the
    durable authority for the current `agentSessionId`, native ref, and
-   seed receipt; absence means no current native session. Registry
+   seed receipt; absence means no current native session. A later
+   `session` row for the same `agentSessionId` that carries no seed
+   receipt keeps the receipt already recorded for it. Registry
    session fields are an execution/listing cache repaired from the
    authoritative row at open. Handoff advances `content_start_ordinal`
    behind a durable decision written after the sink is closed and a
@@ -792,8 +794,9 @@ The decisions:
   their synchronous appends begin on the event loop; no ledger
   transaction spans an `await`. A session event is required only before
   provider output that depends on a newly established native session;
-  resumed turns create no session row. `run-ended` is a durable
-  lifecycle row (`outcome: finished | failed | interrupted`,
+  a resumed turn creates a session row only when the provider reports a
+  changed native session for the same agent session. `run-ended` is a
+  durable lifecycle row (`outcome: finished | failed | interrupted`,
   `origin: provider | core`, optional sanitized `error`); run
   correlation is an ephemeral in-memory `runId`, mandatory on `run-ended`,
   permission lifecycle, and producer notice events and absent from stored
@@ -1044,9 +1047,13 @@ Kind semantics:
   holds `agentSessionId`, encoded native-session ref, seed receipt. The
   latest session row at or after the view's `content_start_ordinal` is
   the durable authority for the current native session (3.4); older
-  session rows are history. Emitted only when a native session is
-  established; resumed turns emit none. Session facts are
-  ownership-scoped, not run-scoped: they carry no `runId` and commit in
+  session rows are history. Emitted when a native session is
+  established and when a provider reports a changed native-session ref
+  for the same agent session, as Claude does when its CLI reports where
+  it stores the session file; other resumed turns emit none. A row for
+  the same `agentSessionId` that carries no seed receipt keeps the
+  recorded one. Session facts are ownership-scoped, not run-scoped: they
+  carry no `runId` and commit in
   observed order while the sink is open, so a session established just
   before an interrupt still lands.
 - `run-ended`: the durable lifecycle row
@@ -1166,9 +1173,12 @@ There is no stored binding object. The current native session derives
 from the ledger: **the latest `session` row at or after
 `content_start_ordinal` is the durable authority** for the current
 `agentSessionId`, native-session ref, and seed receipt; absence of such
-a row means the chat has no current native session. Registry session
-fields are an execution/listing cache: a session publish commits the
-row, updates the in-memory cache, and schedules the registry file flush;
+a row means the chat has no current native session. A provider may
+publish the same `agentSessionId` again with a changed native-session
+ref; that row keeps the seed receipt recorded for the agent session when
+it carries none. Registry session fields are an execution/listing cache:
+a session publish commits the row, updates the in-memory cache, and
+schedules the registry file flush;
 opening a chat repairs the cache from the authoritative row, which
 closes the crash window between the synchronous row commit and the
 asynchronous registry flush.
@@ -1945,7 +1955,9 @@ Core applies each chat's events in the order their synchronous appends
 begin on the event loop. Session ordering is exactly this: a `session`
 event is required before any provider output that depends on a newly
 established native session, and nothing else. User input is accepted
-before a new session may exist, and resumed turns create no session row.
+before a new session may exist, and a resumed turn creates a session row
+only when the provider reports a changed native session for the same
+agent session.
 
 Run correlation is ordinary in-memory execution state — an ephemeral `runId`
 held by the active execution, mandatory on `run-ended`, permission lifecycle,

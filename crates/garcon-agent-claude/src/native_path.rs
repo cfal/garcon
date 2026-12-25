@@ -112,6 +112,17 @@ fn transcript_file_name(agent_session_id: &str) -> String {
     format!("{agent_session_id}.jsonl")
 }
 
+pub(crate) fn reported_transcript_path<'a>(
+    session_id: &str,
+    hook_input: &'a Value,
+) -> Option<&'a str> {
+    let path = hook_input.get("transcript_path")?.as_str()?;
+    (hook_input["session_id"] == session_id
+        && Path::new(path).is_absolute()
+        && path::basename(path) == transcript_file_name(session_id))
+    .then_some(path)
+}
+
 fn config_home_dir_from_native_path(native_path: &str, session_id: &str) -> Option<String> {
     if path::basename(native_path) != transcript_file_name(session_id) {
         return None;
@@ -142,6 +153,16 @@ async fn is_file(path: &str) -> ExecutorResult<bool> {
         Ok(_) => Err(transcript_unavailable("Claude native transcript is not a file").into()),
         Err(error) if is_missing_path(&error) => Ok(false),
         Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn is_transcript_location(path: &str) -> bool {
+    match fs::symlink_metadata(path).await {
+        Ok(location) if location.file_type().is_symlink() => {
+            matches!(fs::metadata(path).await, Ok(target) if target.is_file())
+        }
+        Ok(location) => location.is_file(),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
 

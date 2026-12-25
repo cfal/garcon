@@ -2,7 +2,7 @@ use std::{path::Path, rc::Rc};
 
 use garcon_agent_claude::native_path::{
     ClaudeNativePathOptions, ClaudeNativePathSession, create_claude_native_path,
-    prepare_claude_native_session_relocation, resolve_claude_native_path,
+    is_transcript_location, prepare_claude_native_session_relocation, resolve_claude_native_path,
     sanitize_claude_project_path,
 };
 use garcon_cases::{CaseError, replay, text};
@@ -517,4 +517,45 @@ async fn rejects_missing_and_structurally_unsafe_source_transcripts() {
         "Claude session transcript is outside the expected project-state directory"
     );
     assert_eq!(fs::read(unsafe_source).await.unwrap(), b"{}\n");
+}
+
+#[tokio::test]
+async fn accepts_an_absent_or_regular_transcript_location_and_refuses_everything_else() {
+    let root = tempfile::tempdir().unwrap();
+    let regular = root.path().join("regular.jsonl");
+    fs::write(&regular, "").await.unwrap();
+    let directory = root.path().join("directory.jsonl");
+    fs::create_dir(&directory).await.unwrap();
+    #[cfg(unix)]
+    let (linked_file, linked_directory, dangling) = {
+        let linked_file = root.path().join("linked-file.jsonl");
+        let linked_directory = root.path().join("linked-directory.jsonl");
+        let dangling = root.path().join("dangling.jsonl");
+        std::os::unix::fs::symlink(&regular, &linked_file).unwrap();
+        std::os::unix::fs::symlink(&directory, &linked_directory).unwrap();
+        std::os::unix::fs::symlink(root.path().join("absent"), &dangling).unwrap();
+        (linked_file, linked_directory, dangling)
+    };
+    let not_written_yet = root.path().join("absent").join("later.jsonl");
+
+    for accepted in [&regular, &not_written_yet] {
+        assert!(
+            is_transcript_location(accepted.to_str().unwrap()).await,
+            "{}",
+            accepted.display()
+        );
+    }
+    assert!(!is_transcript_location(directory.to_str().unwrap()).await);
+    #[cfg(unix)]
+    for (refused, label) in [
+        (&linked_directory, "a link to a directory"),
+        (&dangling, "a dangling link"),
+    ] {
+        assert!(
+            !is_transcript_location(refused.to_str().unwrap()).await,
+            "{label}"
+        );
+    }
+    #[cfg(unix)]
+    assert!(is_transcript_location(linked_file.to_str().unwrap()).await);
 }

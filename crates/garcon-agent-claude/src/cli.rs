@@ -11,6 +11,7 @@ use garcon_agents_common::{
         permission_modes::provider_startup_permission_mode,
         runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome},
     },
+    native_session::path_native_session::PathNativeSessionCodec,
     shared::idle_session_purger::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     },
@@ -94,6 +95,7 @@ use crate::{
 
 mod launch;
 mod retirement;
+mod session_file;
 mod settlement;
 mod stream;
 mod turns;
@@ -111,6 +113,7 @@ pub(crate) struct ClaudeCli {
     retirements: ClaudeProcessRetirementTracker,
     attachment_directories: TaskTracker,
     idle_purger: IdleSessionPurger,
+    native_sessions: Rc<PathNativeSessionCodec>,
     pub pending_permissions: RefCell<Vec<PendingPermission>>,
     executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,
     pub version_probe: Rc<ClaudeCliVersionProbe>,
@@ -157,6 +160,7 @@ impl ClaudeCli {
                 retirements: ClaudeProcessRetirementTracker::default(),
                 attachment_directories: TaskTracker::new(),
                 idle_purger: IdleSessionPurger::default(),
+                native_sessions: Rc::new(PathNativeSessionCodec::new("claude")),
                 pending_permissions: RefCell::default(),
                 control: ClaudeControlBroker::new(Rc::new(move |session_id, frame| {
                     let process = runtime

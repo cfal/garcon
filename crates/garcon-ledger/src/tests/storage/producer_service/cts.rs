@@ -18,7 +18,10 @@ use crate::{
     },
     store::{LedgerPin, StageViewInput, TranscriptLedgerStore},
 };
-use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
+use garcon_contract::{
+    chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage,
+    transcript_seed::NativeSeedReceipt,
+};
 use garcon_interface::producer::{
     AgentEstablishedSession, AgentProducerEvent, AgentProducerPermission, AgentProducerSink,
     AgentRunFailureDetail, AgentRunOutcome, AgentTerminalPermission,
@@ -318,6 +321,54 @@ async fn rejects_invalid_session_authority_before_committing_it() {
         }
         f.session("session-one");
         f.assert_session(1, "session-one");
+    }).await;
+}
+
+#[tokio::test]
+async fn keeps_the_recorded_seed_receipt_when_the_same_agent_session_is_published_again() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::new().await;
+        let receipt = |id: &str| {
+            serde_json::from_value(json!({
+                "agentSessionId": id, "placement":"user-prefix", "format":"v3-xml", "codeUnitLength":1, "sha256":"a".repeat(64)
+            }))
+            .unwrap()
+        };
+        let publish = |id: &str, native_seed_receipt: Option<NativeSeedReceipt>| {
+            f.sink
+                .publish(AgentProducerEvent::Session {
+                    session: AgentEstablishedSession {
+                        agent_session_id: id.into(),
+                        native_session: None,
+                        native_seed_receipt,
+                    },
+                })
+                .unwrap();
+        };
+        let recorded = || {
+            let LedgerRowData::Session { detail } = f.store.current_session(CHAT).unwrap().unwrap().data
+            else {
+                panic!("expected a session row");
+            };
+            detail
+        };
+
+        publish("session-one", Some(receipt("session-one")));
+        publish("session-one", None);
+        assert_eq!(recorded().native_seed_receipt, Some(receipt("session-one")));
+        publish("session-two", None);
+        assert_eq!(
+            recorded(),
+            AgentEstablishedSession {
+                agent_session_id: "session-two".into(),
+                native_session: None,
+                native_seed_receipt: None,
+            }
+        );
+        publish("session-two", Some(receipt("session-two")));
+        publish("session-two", None);
+        assert_eq!(recorded().native_seed_receipt, Some(receipt("session-two")));
+        f.assert_session(5, "session-two");
     }).await;
 }
 
