@@ -1,8 +1,13 @@
 import { ESLint } from 'eslint';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
+import eslintConfig from '../../../eslint.config.js';
 
-const eslint = new ESLint({ cwd: fileURLToPath(new URL('../../../', import.meta.url)) });
+const eslint = new ESLint({
+	cwd: fileURLToPath(new URL('../../../', import.meta.url)),
+	overrideConfigFile: true,
+	overrideConfig: eslintConfig,
+});
 beforeAll(async () => { await eslint.calculateConfigForFile('src/lib/components/example.ts'); }, 60_000);
 
 describe('effective ESLint boundaries', () => {
