@@ -135,6 +135,10 @@ fn unreadable_run(fault: Fault) -> Fault {
         return fault;
     };
     log_fault("could not read a run", error);
+    unreadable()
+}
+
+fn unreadable() -> Fault {
     WorkflowStoreError::new(
         WorkflowStoreErrorKind::UnreadableRun,
         "The saved file of this workflow run could not be read. It may be missing or damaged.",
@@ -180,6 +184,9 @@ impl WorkflowStore {
         if self.attached.borrow().as_deref() == Some(id) {
             return Ok(false);
         }
+        if self.unreadable.borrow().contains(id) {
+            return Err(unreadable());
+        }
         self.detach(db)?;
         let created = attach(db, &self.root, id, create)?;
         self.attached.replace(Some(id.to_owned()));
@@ -196,6 +203,7 @@ impl WorkflowStore {
             let result = operation(db);
             if matches!(result, Err(Fault::Storage(_))) {
                 self.detach(db)?;
+                self.unreadable.borrow_mut().insert(id.to_owned());
             }
             result.map_err(unreadable_run)
         })

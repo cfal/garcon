@@ -83,39 +83,59 @@ fn stop_fences_a_timer_at_its_deadline() {
 }
 
 #[test]
-fn a_timer_fires_although_an_earlier_one_belongs_to_a_damaged_run() {
+fn a_timer_fires_although_an_earlier_one_belongs_to_an_unreadable_run() {
     on_local(async {
-        let harness = Harness::open().await;
-        start_wait(&harness).await;
-        let mut request = harness.start_request(TIMER, 0);
-        request.run_id = "other-run".into();
-        request.receipt = receipt("other");
-        harness.journal.start_run(request).await.unwrap();
-        harness.driver.wake("other-run");
-        let due = START_MS + 50;
-        let timers = loop {
-            let page = harness.journal.due_timers(due, None).await.unwrap();
-            if page.items.len() == 2 {
-                break page.items;
+        for undecodable in [false, true] {
+            let harness = Harness::open().await;
+            start_wait(&harness).await;
+            let mut request = harness.start_request(TIMER, 0);
+            request.run_id = "other-run".into();
+            request.receipt = receipt("other");
+            harness.journal.start_run(request).await.unwrap();
+            harness.driver.wake("other-run");
+            let due = START_MS + 50;
+            let mut timers = Vec::new();
+            while timers.len() < 2 {
+                settle_quietly().await;
+                timers = harness.journal.due_timers(due, None).await.unwrap().items;
             }
-            settle_quietly().await;
-        };
-        let runs = harness.dir.path().join("workflow-runs");
-        std::fs::remove_file(runs.join(&timers[0].run_id).join("journal.sqlite")).unwrap();
-        harness.clock.set(due);
-        harness.driver.start_timers();
-        harness.driver.timer_changed.notify_one();
-        while harness
-            .journal
-            .run_summary(timers[1].run_id.clone())
-            .await
-            .unwrap()
-            .status
-            != RunStatus::Completed
-        {
-            settle_quietly().await;
+            let file = harness
+                .dir
+                .path()
+                .join("workflow-runs")
+                .join(&timers[0].run_id)
+                .join("journal.sqlite");
+            if undecodable {
+                rusqlite::Connection::open(file)
+                    .unwrap()
+                    .execute(
+                        "UPDATE execution_state SET origin_kind='schedule', origin_json='{'",
+                        [],
+                    )
+                    .unwrap();
+                let read = harness.journal.run(timers[0].run_id.clone()).await;
+                assert_eq!(
+                    read.unwrap_err().kind,
+                    WorkflowStoreErrorKind::UnreadableRun
+                );
+            } else {
+                std::fs::remove_file(file).unwrap();
+            }
+            harness.clock.set(due);
+            harness.driver.start_timers();
+            harness.driver.timer_changed.notify_one();
+            let mut status = RunStatus::Active;
+            for _ in 0..100 {
+                settle_quietly().await;
+                let other = harness.journal.run_summary(timers[1].run_id.clone());
+                status = other.await.unwrap().status;
+                if status == RunStatus::Completed {
+                    break;
+                }
+            }
+            assert_eq!(status, RunStatus::Completed);
+            assert!(harness.journal.is_available());
+            harness.close().await;
         }
-        assert!(harness.journal.is_available());
-        harness.close().await;
     });
 }

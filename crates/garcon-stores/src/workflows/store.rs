@@ -1,4 +1,9 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    error::Error,
+    path::Path,
+};
 
 use garcon_base::{
     errors::ErrorInput,
@@ -112,6 +117,7 @@ impl Changes {
 pub struct WorkflowStore {
     root: std::path::PathBuf,
     attached: RefCell<Option<String>>,
+    unreadable: RefCell<HashSet<String>>,
     database: RefCell<Option<Connection>>,
     sidebar_cache: RefCell<SidebarCache>,
     store_id: String,
@@ -135,6 +141,7 @@ impl WorkflowStore {
         let (database, store_id) = map_open_result(open(&path, after_database_open))?;
         let store = Self {
             attached: RefCell::default(),
+            unreadable: RefCell::default(),
             root: workspace_dir.join("workflow-runs"),
             database: RefCell::new(Some(database)),
             sidebar_cache: RefCell::new(SidebarCache::default()),
