@@ -48,33 +48,27 @@ impl AcpAgentRuntime {
             tool_call.get("kind"),
             self.0.policy.accepts_edits_on_client,
         );
-        let settle = {
-            let converter = Rc::clone(&self.0.converter);
-            let tool_call_id = tool_call
-                .get("toolCallId")
-                .and_then(as_string)
-                .unwrap_or_default()
-                .to_owned();
-            move |options: &[&Map<String, Value>], choice| {
-                let outcome = permission_choice_outcome(options, choice);
-                let allowed = choice != AcpPermissionChoice::Reject
-                    && outcome != permission_cancelled_outcome();
-                converter.approval_settled(&id, &tool_call_id, allowed);
-                outcome
-            }
-        };
-        let unanswerable = permission_choice_outcome(&options, AcpPermissionChoice::AllowOnce)
-            == permission_cancelled_outcome();
-        if let Some(choice) =
-            automatic.or_else(|| unanswerable.then_some(AcpPermissionChoice::AllowOnce))
-        {
-            return client.respond(request_id, settle(&options, choice));
+        let tool_call_id = tool_call
+            .get("toolCallId")
+            .and_then(as_string)
+            .unwrap_or_default();
+        let selected = select_permission_option(
+            &options,
+            automatic.unwrap_or(AcpPermissionChoice::AllowOnce),
+        );
+        if automatic.is_some() || selected.is_none() {
+            self.0
+                .converter
+                .approval_settled(&id, tool_call_id, selected.is_some());
+            return client.respond(request_id, permission_selection_outcome(selected));
         }
         let occurrence = (self.0.new_permission_id)();
         let tool = converted.unwrap_or_else(|| {
             fallback_permission_tool_use(tool_call, &occurrence, &context.timestamp)
         });
         let options: Vec<_> = options.into_iter().cloned().collect();
+        let converter = Rc::clone(&self.0.converter);
+        let tool_call_id = tool_call_id.to_owned();
         self.request_permission(
             session,
             turn,
@@ -91,7 +85,10 @@ impl AcpAgentRuntime {
                     } else {
                         AcpPermissionChoice::AllowOnce
                     };
-                    settle(&options, choice)
+                    let selected = select_permission_option(&options, choice);
+                    let allowed = decision.allow && selected.is_some();
+                    converter.approval_settled(&id, &tool_call_id, allowed);
+                    permission_selection_outcome(selected)
                 }),
                 response_for_cancellation: Rc::new(|_| permission_cancelled_outcome()),
             },
@@ -257,16 +254,16 @@ impl AcpAgentRuntime {
         if ended.is_empty() {
             return;
         }
-        let (retired, pending): (Vec<_>, Vec<_>) = turn
-            .borrow()
+        let retired: Vec<_> = turn
+            .borrow_mut()
             .pending_permissions
-            .iter()
-            .cloned()
-            .partition(|permission| ended.contains(&permission.permission_occurrence_id));
+            .extract_if(.., |permission| {
+                ended.contains(&permission.permission_occurrence_id)
+            })
+            .collect();
         if retired.is_empty() {
             return;
         }
-        turn.borrow_mut().pending_permissions = pending;
         for permission in retired {
             self.cancel_permission(session, turn, &permission, AcpRetireReason::Cancelled);
         }

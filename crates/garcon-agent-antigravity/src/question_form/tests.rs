@@ -43,7 +43,7 @@ fn answered(answers: Value) -> PermissionDecisionPayload {
 
 #[test]
 fn a_verified_form_becomes_questions_with_scoped_identities() {
-    let form = parse(&three_questions()).ok().unwrap();
+    let form = parse(&three_questions()).unwrap();
     let tool = serde_json::to_value(form.tool_use("now", "ask")).unwrap();
     assert_eq!(tool["type"], "ask-user-question-tool-use");
     assert_eq!(tool["toolId"], "ask");
@@ -66,14 +66,11 @@ fn a_verified_form_becomes_questions_with_scoped_identities() {
 
 #[test]
 fn answers_to_every_question_share_one_accepted_content() {
-    let settled = parse(&three_questions())
-        .ok()
-        .unwrap()
-        .settle(&answered(json!([
-            {"questionId": "q3", "selectedOptionIds": [], "text": "Free text"},
-            {"questionId": "q2", "selectedOptionIds": ["3", "1"]},
-            {"questionId": "q1", "selectedOptionIds": ["1"]},
-        ])));
+    let settled = parse(&three_questions()).unwrap().settle(&answered(json!([
+        {"questionId": "q3", "selectedOptionIds": [], "text": "Free text"},
+        {"questionId": "q2", "selectedOptionIds": ["3", "1"]},
+        {"questionId": "q1", "selectedOptionIds": ["1"]},
+    ])));
     assert_eq!(
         settled.reply,
         json!({"action": "accept", "content": {
@@ -94,7 +91,7 @@ fn a_choice_without_a_companion_offers_no_free_text() {
     let params = form_params(json!({"q1": {
         "type": "string", "title": "Pick", "oneOf": [{"const": "1", "title": "Only"}],
     }}));
-    let form = parse(&params).ok().unwrap();
+    let form = parse(&params).unwrap();
     assert_eq!(form.questions[0].allow_free_text, Some(false));
     let settled = form.settle(&answered(
         json!([{"questionId": "q1", "selectedOptionIds": [], "text": "Free text"}]),
@@ -113,7 +110,7 @@ fn choices_may_state_their_text_type() {
 
 #[test]
 fn a_denial_declines_and_an_unusable_answer_cancels() {
-    let form = parse(&three_questions()).ok().unwrap();
+    let form = parse(&three_questions()).unwrap();
     let denied: PermissionDecisionPayload =
         serde_json::from_value(json!({"allow": false})).unwrap();
     let settled = form.settle(&denied);
@@ -140,30 +137,15 @@ fn a_denial_declines_and_an_unusable_answer_cancels() {
 
 #[test]
 fn malformed_and_unsupported_forms_are_refused() {
-    let mut url = three_questions();
-    url["mode"] = json!("url");
-    let mut no_schema = three_questions();
-    no_schema["requestedSchema"] = json!([]);
-    let mut required = three_questions();
-    required["requestedSchema"]["required"] = json!(["q1"]);
-    let mut bad_required = three_questions();
-    bad_required["requestedSchema"]["required"] = json!("q1");
-    let mut constrained = three_questions();
-    constrained["requestedSchema"]["properties"]["q2"]["minItems"] = json!(2);
-    let mut limited_text = three_questions();
-    limited_text["requestedSchema"]["properties"]["q1_other"]["maxLength"] = json!(3);
-    let mut enumerated_text = three_questions();
-    enumerated_text["requestedSchema"]["properties"]["q1_other"]["enum"] = json!(["Red"]);
-    let mut fixed_text = three_questions();
-    fixed_text["requestedSchema"]["properties"]["q1_other"]["const"] = json!("Red");
-    let mut numeric_items = three_questions();
-    numeric_items["requestedSchema"]["properties"]["q2"]["items"]["type"] = json!("integer");
-    let restricted_text = |key: &str| {
+    let changed = |parent: &str, key: &str, value: Value| {
         let mut params = three_questions();
-        params["requestedSchema"]["properties"]["q1_other"][key] =
-            json!([{"const": "1", "title": "Red"}]);
+        params.pointer_mut(parent).unwrap()[key] = value;
         params
     };
+    let schema = "/requestedSchema";
+    let multiple = "/requestedSchema/properties/q2";
+    let companion = "/requestedSchema/properties/q1_other";
+    let red = json!([{"const": "1", "title": "Red"}]);
     let choice = json!({
         "type": "string", "title": "Pick", "oneOf": [{"const": "1", "title": "One"}],
     });
@@ -175,20 +157,20 @@ fn malformed_and_unsupported_forms_are_refused() {
     };
     for params in [
         json!({}),
-        url,
-        no_schema,
+        changed("", "mode", json!("url")),
+        changed("", "requestedSchema", json!([])),
         form_params(json!({})),
         form_params(Value::Object(many)),
-        required,
-        bad_required,
-        constrained,
-        limited_text,
-        enumerated_text,
-        fixed_text,
-        numeric_items,
-        restricted_text("anyOf"),
-        restricted_text("oneOf"),
-        restricted_text("allOf"),
+        changed(schema, "required", json!(["q1"])),
+        changed(schema, "required", json!("q1")),
+        changed(multiple, "minItems", json!(2)),
+        changed(companion, "maxLength", json!(3)),
+        changed(companion, "enum", json!(["Red"])),
+        changed(companion, "const", json!("Red")),
+        changed(&format!("{multiple}/items"), "type", json!("integer")),
+        changed(companion, "anyOf", red.clone()),
+        changed(companion, "oneOf", red.clone()),
+        changed(companion, "allOf", red),
         form_params(json!({"": choice})),
         form_params(json!({"q1": true})),
         form_params(json!({"q1": {"type": "boolean", "title": "Pick"}})),

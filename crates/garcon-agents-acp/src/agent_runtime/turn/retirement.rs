@@ -37,11 +37,11 @@ impl AcpAgentRuntime {
             let turn = turn.borrow();
             !turn.completed && !turn.aborted && !turn.pending_permissions.is_empty()
         };
+        if !waiting || self.0.policy.abort_strategy != AcpAbortStrategy::Cancel {
+            return;
+        }
         let (id, client) = session_client(session);
-        if waiting
-            && self.0.policy.abort_strategy == AcpAbortStrategy::Cancel
-            && client.is_connected()
-        {
+        if client.is_connected() {
             self.cancel_session(&id, &client);
         }
     }

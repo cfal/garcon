@@ -58,24 +58,20 @@ type Request = (
     Rc<dyn RuntimePermissionResponse>,
 );
 
-fn requests(events: &Events) -> Vec<Request> {
-    events
-        .borrow()
-        .iter()
-        .filter_map(|event| match event {
-            AgentRuntimeEvent::Permission {
-                lifecycle,
-                decision: Some(decision),
-                ..
-            } => Some((lifecycle.clone(), Rc::clone(decision))),
-            _ => None,
-        })
-        .collect()
+fn request_count(events: &Events) -> usize {
+    let borrow = events.borrow();
+    decision_permissions(&borrow).count()
+}
+
+fn request_at(events: &Events, index: usize) -> Request {
+    let borrow = events.borrow();
+    let (lifecycle, decision) = decision_permissions(&borrow).nth(index).unwrap();
+    (lifecycle.clone(), Rc::clone(decision))
 }
 
 async fn next_request(h: &Harness, count: usize) -> Request {
-    wait_for(|| requests(&h.events).len() == count).await;
-    requests(&h.events).pop().unwrap()
+    wait_for(|| request_count(&h.events) == count).await;
+    request_at(&h.events, count - 1)
 }
 
 fn answer(answers: Value) -> PermissionDecisionPayload {
@@ -86,6 +82,36 @@ fn answer(answers: Value) -> PermissionDecisionPayload {
         },
     }))
     .unwrap()
+}
+
+fn choice_answer(option: &str) -> PermissionDecisionPayload {
+    answer(json!([{"questionId": "q1", "selectedOptionIds": [option]}]))
+}
+
+async fn start_session(h: &Harness) -> String {
+    h.runtime
+        .start_session(h.start())
+        .await
+        .unwrap()
+        .agent_session_id
+}
+
+async fn assert_refused(h: &Harness, id: &str) {
+    wait_for(|| !h.agent.answers(id).is_empty()).await;
+    assert_eq!(
+        h.agent.answers(id)[0]["error"]["code"].as_f64(),
+        Some(-32602.0),
+        "{id}"
+    );
+}
+
+fn request_tool_approval(fake: &FakeAntigravityAgent, session_id: &str, id: &str) {
+    fake.request_tool_permission(
+        session_id,
+        call("tool_call", "pending"),
+        permission_options(),
+        id,
+    );
 }
 
 fn tool_result(h: &Harness) -> Value {
@@ -101,19 +127,9 @@ async fn asks_the_question_separately_after_its_tool_is_approved() {
         let h = Harness::default();
         h.agent.on_prompt(|fake, session_id| {
             fake.update(session_id, call("tool_call", "pending"));
-            fake.request_tool_permission(
-                session_id,
-                call("tool_call", "pending"),
-                permission_options(),
-                "permission-1",
-            );
+            request_tool_approval(fake, session_id, "permission-1");
         });
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         assert_eq!(
             h.agent.requests("initialize")[0]["params"]["clientCapabilities"],
             json!({"elicitation": {"form": {}}})
@@ -141,7 +157,7 @@ async fn asks_the_question_separately_after_its_tool_is_approved() {
         assert_eq!(rows[0]["questions"], tool["questions"]);
         assert!(h.runtime.capture_steer_target(&id).is_none());
 
-        let choice = answer(json!([{"questionId": "q1", "selectedOptionIds": ["1"]}]));
+        let choice = choice_answer("1");
         decision.respond(choice.clone()).await.unwrap();
         assert_rejects(decision.respond(choice).await, "no longer pending");
         assert_eq!(h.agent.answers("form-1").len(), 1);
@@ -170,12 +186,7 @@ async fn bypassing_permissions_still_asks_and_a_skip_is_declined() {
         let h = Harness::default();
         h.agent.on_prompt(|fake, session_id| {
             fake.update(session_id, call("tool_call", "pending"));
-            fake.request_tool_permission(
-                session_id,
-                call("tool_call", "pending"),
-                permission_options(),
-                "permission-1",
-            );
+            request_tool_approval(fake, session_id, "permission-1");
             fake.request_elicitation("form-1", form(session_id));
         });
         let mut execution = h.request();
@@ -214,15 +225,10 @@ async fn stopping_sends_the_session_cancel_before_the_question_is_cancelled() {
     support::bounded(async {
         let h = Harness::default();
         h.agent.on_prompt(ask);
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         let (_, decision) = next_request(&h, 1).await;
         assert!(h.runtime.abort(&id));
-        let choice = answer(json!([{"questionId": "q1", "selectedOptionIds": ["1"]}]));
+        let choice = choice_answer("1");
         assert_rejects(decision.respond(choice).await, "no longer pending");
         let received = h.agent.received();
         let cancel = received
@@ -271,7 +277,7 @@ async fn refuses_malformed_foreign_and_stale_questions_without_publishing_them()
             fake.update(session_id, call("tool_call_update", "completed"));
             fake.request_elicitation("stale", form(session_id));
         });
-        h.runtime.start_session(h.start()).await.unwrap();
+        let _ = start_session(&h).await;
         for id in [
             "unannounced",
             "malformed",
@@ -281,12 +287,7 @@ async fn refuses_malformed_foreign_and_stale_questions_without_publishing_them()
             "unrelated",
             "stale",
         ] {
-            wait_for(|| !h.agent.answers(id).is_empty()).await;
-            assert_eq!(
-                h.agent.answers(id)[0]["error"]["code"].as_f64(),
-                Some(-32602.0),
-                "{id}"
-            );
+            assert_refused(&h, id).await;
         }
         assert!(!permission_requested(&h.events));
         assert_eq!(tool_result(&h)["content"], json!({}));
@@ -303,17 +304,8 @@ async fn a_second_form_for_the_same_call_leaves_the_first_answerable() {
             ask(fake, session_id);
             fake.request_elicitation("form-2", form(session_id));
         });
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
-        wait_for(|| !h.agent.answers("form-2").is_empty()).await;
-        assert_eq!(
-            h.agent.answers("form-2")[0]["error"]["code"].as_f64(),
-            Some(-32602.0)
-        );
+        let id = start_session(&h).await;
+        assert_refused(&h, "form-2").await;
         let (_, decision) = next_request(&h, 1).await;
         let choice = answer(json!([
             {"questionId": "q1", "selectedOptionIds": [], "text": "Free text"},
@@ -324,12 +316,8 @@ async fn a_second_form_for_the_same_call_leaves_the_first_answerable() {
             Some(json!({"action": "accept", "content": {"q1_other": "Free text"}}))
         );
         h.agent.request_elicitation("form-3", form(&id));
-        wait_for(|| !h.agent.answers("form-3").is_empty()).await;
-        assert_eq!(
-            h.agent.answers("form-3")[0]["error"]["code"].as_f64(),
-            Some(-32602.0)
-        );
-        assert_eq!(requests(&h.events).len(), 1);
+        assert_refused(&h, "form-3").await;
+        assert_eq!(request_count(&h.events), 1);
         h.runtime.shutdown().await.unwrap();
     })
     .await;
@@ -361,12 +349,7 @@ async fn an_unfinished_question_from_a_stopped_turn_cannot_be_asked_in_the_next(
             fresh["toolCallId"] = json!("ask-again");
             fake.request_elicitation("fresh", fresh);
         });
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         wait_for(|| published_messages(&h.events).len() == 2).await;
         assert!(h.runtime.abort(&id));
         wait_for(|| !h.runtime.is_running(&id)).await;
@@ -375,10 +358,7 @@ async fn an_unfinished_question_from_a_stopped_turn_cannot_be_asked_in_the_next(
         let (question, decision) = next_request(&h, 1).await;
         assert_eq!(requested_tool_json(&question)["toolId"], "ask-again");
         for stale in ["stale-late-name", "stale", "stale-after-update"] {
-            assert_eq!(
-                h.agent.answers(stale)[0]["error"]["code"].as_f64(),
-                Some(-32602.0)
-            );
+            assert_refused(&h, stale).await;
         }
         respond(decision, false).await;
         h.agent.end_prompt("end_turn", None);
@@ -412,15 +392,10 @@ async fn a_question_named_after_its_first_frame_is_asked_once() {
             fake.update(session_id, call("tool_call_update", "in_progress"));
             fake.request_elicitation("duplicate", form(session_id));
         });
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         let (question, decision) = next_request(&h, 1).await;
         assert_eq!(requested_tool_json(&question)["toolId"], "ask");
-        let choice = answer(json!([{"questionId": "q1", "selectedOptionIds": ["2"]}]));
+        let choice = choice_answer("2");
         decision.respond(choice).await.unwrap();
         assert_eq!(
             h.agent.result_for("form-1"),
@@ -431,14 +406,9 @@ async fn a_question_named_after_its_first_frame_is_asked_once() {
         h.agent.update(&id, call("tool_call_update", "in_progress"));
         h.agent.request_elicitation("completed", form(&id));
         for refused in ["before-name", "other-tool", "duplicate", "completed"] {
-            wait_for(|| !h.agent.answers(refused).is_empty()).await;
-            assert_eq!(
-                h.agent.answers(refused)[0]["error"]["code"].as_f64(),
-                Some(-32602.0),
-                "{refused}"
-            );
+            assert_refused(&h, refused).await;
         }
-        assert_eq!(requests(&h.events).len(), 1);
+        assert_eq!(request_count(&h.events), 1);
         assert_eq!(
             tool_result(&h)["content"],
             json!({"toolUseResult": {"answers": {"q1": "Green"}}})
@@ -490,15 +460,11 @@ async fn a_question_whose_tool_ends_or_changes_is_retired_while_the_prompt_runs(
                 })
                 .count();
             assert_eq!(cancelled, 1);
-            let choice = answer(json!([{"questionId": "q1", "selectedOptionIds": ["1"]}]));
+            let choice = choice_answer("1");
             assert_rejects(decision.respond(choice).await, "no longer pending");
 
             h.agent.request_elicitation("again", form(&id));
-            wait_for(|| !h.agent.answers("again").is_empty()).await;
-            assert_eq!(
-                h.agent.answers("again")[0]["error"]["code"].as_f64(),
-                Some(-32602.0)
-            );
+            assert_refused(&h, "again").await;
             assert_eq!(h.agent.answers("form-1").len(), 1);
             assert!(h.agent.requests("session/cancel").is_empty());
             h.agent.end_prompt("end_turn", None);
@@ -533,16 +499,11 @@ async fn an_open_question_reclassified_as_another_tool_cannot_be_asked() {
             renamed["toolCallId"] = json!("other");
             fake.request_elicitation("form-2", renamed);
         });
-        h.runtime.start_session(h.start()).await.unwrap();
+        let _ = start_session(&h).await;
         for refused in ["form-1", "form-2"] {
-            wait_for(|| !h.agent.answers(refused).is_empty()).await;
-            assert_eq!(
-                h.agent.answers(refused)[0]["error"]["code"].as_f64(),
-                Some(-32602.0),
-                "{refused}"
-            );
+            assert_refused(&h, refused).await;
         }
-        assert_eq!(requests(&h.events).len(), 1);
+        assert_eq!(request_count(&h.events), 1);
         h.runtime.shutdown().await.unwrap();
     })
     .await;
@@ -568,26 +529,16 @@ async fn a_question_awaiting_or_refused_approval_cannot_be_asked() {
                 fake.request_elicitation(&format!("form-{id}"), early);
             }
         });
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         let (approval, decision) = next_request(&h, 1).await;
         assert_eq!(requested_tool_json(&approval)["toolId"], "ask");
         wait_for(|| !h.agent.answers("form-unanswerable").is_empty()).await;
         respond(decision, false).await;
         h.agent.request_elicitation("form-denied", form(&id));
         for refused in ["form-ask", "form-unanswerable", "form-denied"] {
-            wait_for(|| !h.agent.answers(refused).is_empty()).await;
-            assert_eq!(
-                h.agent.answers(refused)[0]["error"]["code"].as_f64(),
-                Some(-32602.0),
-                "{refused}"
-            );
+            assert_refused(&h, refused).await;
         }
-        assert_eq!(requests(&h.events).len(), 1);
+        assert_eq!(request_count(&h.events), 1);
         h.runtime.shutdown().await.unwrap();
     })
     .await;
@@ -598,12 +549,7 @@ async fn a_question_evicted_by_later_calls_is_retired() {
     support::bounded(async {
         let h = Harness::default();
         h.agent.on_prompt(ask);
-        let id = h
-            .runtime
-            .start_session(h.start())
-            .await
-            .unwrap()
-            .agent_session_id;
+        let id = start_session(&h).await;
         let (_, decision) = next_request(&h, 1).await;
         h.agent.batch_output(|| {
             for index in 0..MAX_TOOL_ENTRIES_PER_SESSION {
@@ -616,7 +562,7 @@ async fn a_question_evicted_by_later_calls_is_retired() {
             Some(json!({"action": "cancel"}))
         );
         assert!(h.runtime.capture_steer_target(&id).is_some());
-        let choice = answer(json!([{"questionId": "q1", "selectedOptionIds": ["1"]}]));
+        let choice = choice_answer("1");
         assert_rejects(decision.respond(choice).await, "no longer pending");
         h.runtime.shutdown().await.unwrap();
     })
@@ -638,28 +584,18 @@ async fn overlapping_approvals_open_the_question_only_when_all_are_allowed() {
             h.agent.on_prompt(|fake, session_id| {
                 fake.update(session_id, call("tool_call", "pending"));
                 for id in ["permission-1", "permission-2"] {
-                    fake.request_tool_permission(
-                        session_id,
-                        call("tool_call", "pending"),
-                        permission_options(),
-                        id,
-                    );
+                    request_tool_approval(fake, session_id, id);
                 }
             });
-            let id = h
-                .runtime
-                .start_session(h.start())
-                .await
-                .unwrap()
-                .agent_session_id;
-            wait_for(|| requests(&h.events).len() == 2).await;
-            let approvals = requests(&h.events);
-            respond(Rc::clone(&approvals[first].1), decisions[0]).await;
+            let id = start_session(&h).await;
+            wait_for(|| request_count(&h.events) == 2).await;
+            let first_decision = request_at(&h.events, first).1;
+            let second_decision = request_at(&h.events, 1 - first).1;
+            respond(first_decision, decisions[0]).await;
             h.agent.request_elicitation("between", form(&id));
-            wait_for(|| !h.agent.answers("between").is_empty()).await;
-            respond(Rc::clone(&approvals[1 - first].1), decisions[1]).await;
+            assert_refused(&h, "between").await;
+            respond(second_decision, decisions[1]).await;
             h.agent.request_elicitation("after", form(&id));
-            let mut refused = vec!["between"];
             if decisions == [true, true] {
                 let (question, _) = next_request(&h, 3).await;
                 assert_eq!(
@@ -667,19 +603,42 @@ async fn overlapping_approvals_open_the_question_only_when_all_are_allowed() {
                     "ask-user-question-tool-use"
                 );
             } else {
-                wait_for(|| !h.agent.answers("after").is_empty()).await;
-                assert_eq!(requests(&h.events).len(), 2);
-                refused.push("after");
-            }
-            for refused in refused {
-                assert_eq!(
-                    h.agent.answers(refused)[0]["error"]["code"].as_f64(),
-                    Some(-32602.0),
-                    "{refused} {first} {decisions:?}"
-                );
+                assert_refused(&h, "after").await;
+                assert_eq!(request_count(&h.events), 2);
             }
             h.runtime.shutdown().await.unwrap();
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_approved_question_whose_tool_call_was_evicted_cannot_open_a_form() {
+    support::bounded(async {
+        let h = Harness::default();
+        h.agent.on_prompt(|fake, session_id| {
+            fake.update(session_id, call("tool_call", "pending"));
+            request_tool_approval(fake, session_id, "permission-1");
+            for index in 0..MAX_TOOL_ENTRIES_PER_SESSION {
+                fake.update(
+                    session_id,
+                    json!({
+                        "sessionUpdate": "tool_call", "toolCallId": format!("later-{index}"),
+                        "name": "run_command", "status": "pending",
+                        "rawInput": {"CommandLine": "echo synthetic"},
+                    }),
+                );
+            }
+            fake.probe_update_delivery();
+        });
+        let id = start_session(&h).await;
+        let (_, decision) = next_request(&h, 1).await;
+        wait_for(|| h.agent.updates_acknowledged()).await;
+        respond(decision, true).await;
+        h.agent.request_elicitation("after-eviction", form(&id));
+        assert_refused(&h, "after-eviction").await;
+        assert_eq!(request_count(&h.events), 1);
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }

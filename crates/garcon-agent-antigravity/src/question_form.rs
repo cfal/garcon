@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use garcon_agents_acp::event_converter::as_object;
 use garcon_contract::ask_user_question_response::{
     ASK_USER_QUESTION_MAX_ANSWERS, ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
@@ -43,56 +45,72 @@ pub(crate) fn cancelled_reply() -> Value {
     json!({"action": "cancel"})
 }
 
+fn nonblank_text(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !trim(text).is_empty())
+}
+
 fn nonblank<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    fields
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|text| !trim(text).is_empty())
+    fields.get(key).and_then(nonblank_text)
+}
+
+fn choice(id: String, label: &str) -> AskUserQuestionOption {
+    AskUserQuestionOption {
+        id,
+        label: label.to_owned(),
+        description: None,
+        preview: None,
+    }
+}
+
+fn question(
+    id: String,
+    prompt: &str,
+    options: Vec<AskUserQuestionOption>,
+    allow_multiple: bool,
+) -> AskUserQuestionPrompt {
+    AskUserQuestionPrompt {
+        id,
+        prompt: prompt.to_owned(),
+        options,
+        header: None,
+        allow_multiple: Some(allow_multiple),
+        allow_free_text: Some(true),
+        allow_notes: None,
+        is_secret: None,
+    }
+}
+
+fn bounded_entries(value: Option<&Value>, limit: usize) -> Option<&Vec<Value>> {
+    value?
+        .as_array()
+        .filter(|entries| (1..=limit).contains(&entries.len()))
 }
 
 pub(crate) fn tool_questions(input: &Map<String, Value>) -> Option<Vec<AskUserQuestionPrompt>> {
-    input
-        .get("questions")?
-        .as_array()
-        .filter(|questions| (1..=ASK_USER_QUESTION_MAX_ANSWERS).contains(&questions.len()))?
+    bounded_entries(input.get("questions"), ASK_USER_QUESTION_MAX_ANSWERS)?
         .iter()
-        .enumerate()
-        .map(|(index, question)| {
-            let question = question.as_object()?;
-            let options = question
-                .get("options")?
-                .as_array()
-                .filter(|options| {
-                    (1..=ASK_USER_QUESTION_MAX_SELECTED_OPTIONS).contains(&options.len())
-                })?
-                .iter()
-                .enumerate()
-                .map(|(index, label)| {
-                    Some(AskUserQuestionOption {
-                        id: (index + 1).to_string(),
-                        label: label
-                            .as_str()
-                            .filter(|label| !trim(label).is_empty())?
-                            .to_owned(),
-                        description: None,
-                        preview: None,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let allow_multiple = match question.get("is_multi_select") {
+        .zip(1_usize..)
+        .map(|(fields, number)| {
+            let fields = fields.as_object()?;
+            let options = bounded_entries(
+                fields.get("options"),
+                ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
+            )?
+            .iter()
+            .zip(1_usize..)
+            .map(|(label, number)| Some(choice(number.to_string(), nonblank_text(label)?)))
+            .collect::<Option<_>>()?;
+            let allow_multiple = match fields.get("is_multi_select") {
                 None => false,
                 Some(value) => value.as_bool()?,
             };
-            Some(AskUserQuestionPrompt {
-                id: format!("q{}", index + 1),
-                prompt: nonblank(question, "question")?.to_owned(),
+            let prompt = nonblank(fields, "question")?;
+            Some(question(
+                format!("q{number}"),
+                prompt,
                 options,
-                header: None,
-                allow_multiple: Some(allow_multiple),
-                allow_free_text: Some(true),
-                allow_notes: None,
-                is_secret: None,
-            })
+                allow_multiple,
+            ))
         })
         .collect()
 }
@@ -120,11 +138,7 @@ fn is_choice(schema: &Map<String, Value>) -> bool {
 }
 
 fn choices(entries: Option<&Value>) -> FormResult<Vec<AskUserQuestionOption>> {
-    let entries = entries
-        .and_then(Value::as_array)
-        .filter(|entries| {
-            !entries.is_empty() && entries.len() <= ASK_USER_QUESTION_MAX_SELECTED_OPTIONS
-        })
+    let entries = bounded_entries(entries, ASK_USER_QUESTION_MAX_SELECTED_OPTIONS)
         .ok_or("The form question has an unsupported number of options")?;
     let mut options: Vec<AskUserQuestionOption> = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -138,14 +152,8 @@ fn choices(entries: Option<&Value>) -> FormResult<Vec<AskUserQuestionOption>> {
             .and_then(Value::as_str)
             .filter(|id| options.iter().all(|option| option.id != *id))
             .ok_or("The form question has an invalid or duplicate option value")?;
-        options.push(AskUserQuestionOption {
-            id: id.to_owned(),
-            label: nonblank(entry, "title")
-                .ok_or("The form question has an untitled option")?
-                .to_owned(),
-            description: None,
-            preview: None,
-        });
+        let label = nonblank(entry, "title").ok_or("The form question has an untitled option")?;
+        options.push(choice(id.to_owned(), label));
     }
     Ok(options)
 }
@@ -182,17 +190,10 @@ fn parse_choice(
     } else {
         schema.get("oneOf")
     };
+    let prompt = nonblank(schema, "title").ok_or("The form question has no title")?;
     Ok(AskUserQuestionPrompt {
-        id: key.to_owned(),
-        prompt: nonblank(schema, "title")
-            .ok_or("The form question has no title")?
-            .to_owned(),
-        options: choices(entries)?,
-        header: None,
-        allow_multiple: Some(multiple),
         allow_free_text: Some(allow_free_text),
-        allow_notes: None,
-        is_secret: None,
+        ..question(key.to_owned(), prompt, choices(entries)?, multiple)
     })
 }
 
@@ -324,16 +325,19 @@ impl QuestionForm {
 
 fn submitted_answers(
     decision: &PermissionDecisionPayload,
-) -> Option<Vec<AskUserQuestionAnswerPayload>> {
-    let response = match decision.response.as_ref()? {
-        PermissionDecisionResponse::Structured(response) => response.clone(),
-        PermissionDecisionResponse::Provider(raw) => {
-            normalize_ask_user_question_decision_response(raw)?
+) -> Option<Cow<'_, [AskUserQuestionAnswerPayload]>> {
+    use AskUserQuestionDecisionResponse::{Answered, Skipped};
+    match decision.response.as_ref()? {
+        PermissionDecisionResponse::Structured(Answered { answers }) => {
+            Some(Cow::Borrowed(answers.as_slice()))
         }
-    };
-    match response {
-        AskUserQuestionDecisionResponse::Answered { answers } => Some(answers),
-        AskUserQuestionDecisionResponse::Skipped { .. } => None,
+        PermissionDecisionResponse::Structured(Skipped { .. }) => None,
+        PermissionDecisionResponse::Provider(raw) => {
+            match normalize_ask_user_question_decision_response(raw)? {
+                Answered { answers } => Some(Cow::Owned(answers)),
+                Skipped { .. } => None,
+            }
+        }
     }
 }
 

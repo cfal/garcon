@@ -33,7 +33,7 @@ use crate::policy::{AcpPrompt, configure_session_for};
 use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use crate::runtime_helpers::{
     AcpPermissionChoice, automatic_permission_choice, fallback_permission_tool_use,
-    permission_cancelled_outcome, permission_choice_outcome,
+    permission_cancelled_outcome, permission_selection_outcome, select_permission_option,
 };
 use crate::runtime_session::AcpTurnContext;
 use crate::runtime_types::mark_acp_execution_started;

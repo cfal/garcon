@@ -459,6 +459,24 @@ pub(crate) fn permission_requested(events: &Events) -> bool {
     })
 }
 
+pub(crate) fn decision_permissions(
+    events: &[AgentRuntimeEvent],
+) -> impl Iterator<
+    Item = (
+        &AgentProviderPermissionLifecycle,
+        &Rc<dyn RuntimePermissionResponse>,
+    ),
+> + '_ {
+    events.iter().filter_map(|event| match event {
+        AgentRuntimeEvent::Permission {
+            lifecycle,
+            decision: Some(decision),
+            ..
+        } => Some((lifecycle, decision)),
+        _ => None,
+    })
+}
+
 pub(crate) fn interactive_permission(
     events: &Events,
 ) -> (
@@ -466,17 +484,10 @@ pub(crate) fn interactive_permission(
     Rc<dyn RuntimePermissionResponse>,
 ) {
     let borrow = events.borrow();
-    let Some((lifecycle, decision)) = borrow.iter().find_map(|event| match event {
-        AgentRuntimeEvent::Permission {
-            lifecycle,
-            decision: Some(decision),
-            ..
-        } => Some((lifecycle.clone(), Rc::clone(decision))),
-        _ => None,
-    }) else {
+    let Some((lifecycle, decision)) = decision_permissions(&borrow).next() else {
         panic!("Expected an interactive approval");
     };
-    (lifecycle, decision)
+    (lifecycle.clone(), Rc::clone(decision))
 }
 
 pub(crate) async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {

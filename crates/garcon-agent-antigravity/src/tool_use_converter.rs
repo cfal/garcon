@@ -169,27 +169,23 @@ pub(crate) fn reports_plan_or_schedule(name: Option<&str>) -> bool {
     )
 }
 
-pub(crate) fn convert_antigravity_approval(
-    timestamp: &str,
-    call: &AntigravityToolCall,
-) -> ToolUseChatMessage {
-    match convert_antigravity_tool_use(timestamp, call) {
-        ToolUseChatMessage::AskUserQuestion {
-            timestamp, tool_id, ..
-        } => ToolUseChatMessage::External {
-            timestamp,
-            tool_id,
-            name: ASK_QUESTION_TOOL.to_owned(),
-            input: Opaque::from_value(Value::Object(call.input.clone())),
-            namespace: OptionalNullable::some(ANTIGRAVITY_TOOL_NAMESPACE.to_owned()),
-        },
-        tool => tool,
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolUseRole {
+    Transcript,
+    Approval,
 }
 
 pub fn convert_antigravity_tool_use(
     timestamp: &str,
     call: &AntigravityToolCall,
+) -> ToolUseChatMessage {
+    convert_tool_use(timestamp, call, ToolUseRole::Transcript)
+}
+
+pub(crate) fn convert_tool_use(
+    timestamp: &str,
+    call: &AntigravityToolCall,
+    role: ToolUseRole,
 ) -> ToolUseChatMessage {
     let id = &call.tool_call_id;
     if let Some(server) = call
@@ -205,7 +201,10 @@ pub fn convert_antigravity_tool_use(
     {
         return mcp(timestamp, id, server, tool, &call.input);
     }
-    let name = antigravity_tool_name(call);
+    let name = match role {
+        ToolUseRole::Transcript => antigravity_tool_name(call),
+        ToolUseRole::Approval => call.name.as_deref(),
+    };
     let input = if !call.is_mcp
         && reports_plan_or_schedule(name)
         && let Some(raw) = &call.raw_input
@@ -219,6 +218,7 @@ pub fn convert_antigravity_tool_use(
     };
     if let Some(name) = name
         && (!call.is_mcp || name == "call_mcp_tool")
+        && (role == ToolUseRole::Transcript || name != ASK_QUESTION_TOOL)
         && let Some(tool) = convert_named_tool(timestamp, id, name, &input)
     {
         return tool;

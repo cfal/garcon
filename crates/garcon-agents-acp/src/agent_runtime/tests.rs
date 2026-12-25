@@ -30,8 +30,8 @@ use crate::runtime_helpers::fallback_permission_tool_use;
 use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
 use crate::transport::AcpSignal;
 use garcon_agents_common::execution::runtime_events::{
-    AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
-    runtime_operation,
+    AgentRuntimeEvent, ProviderRunOutcome, RuntimePermissionResponse, RuntimeSteerRequest,
+    RuntimeSteerTarget, runtime_operation,
 };
 use garcon_agents_common::which::which;
 use garcon_interface::services::{AgentSteerFailureOutcome, AgentSteerRejectionReason};
@@ -407,30 +407,41 @@ fn respond_to_prompt(peer: &FakeAcpControl, index: usize, result: Value) {
     peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
 }
 
+fn form_request(id: &str, valid: bool) -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": id, "method": "synthetic/form", "params": {"valid": valid},
+    })
+}
+
+async fn next_permission(
+    events: &mut UnboundedReceiver<AgentRuntimeEvent>,
+) -> Rc<dyn RuntimePermissionResponse> {
+    loop {
+        if let AgentRuntimeEvent::Permission { decision, .. } = events.recv().await.unwrap() {
+            return decision.expect("the permission is answerable");
+        }
+    }
+}
+
 #[tokio::test]
 async fn custom_requests_are_refused_when_invalid_and_cancelled_after_the_turn() {
     bounded(async {
         let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
         let (events, mut received) = unbounded_channel();
         start_held_session(&runtime, &peer, &events).await;
-        let ask = |id: &str, method: &str, valid: bool| {
-            peer.write_stdout_line(&json!({
-                "jsonrpc": "2.0", "id": id, "method": method, "params": {"valid": valid},
-            }));
-        };
-        ask("invalid", "synthetic/form", false);
+        peer.write_stdout_line(&form_request("invalid", false));
         let invalid = peer_request(&peer, 4).await;
         assert_eq!(invalid["id"], "invalid");
         assert_eq!(invalid["error"]["code"], -32602);
         assert_eq!(invalid["error"]["message"], "synthetic form is invalid");
-        ask("unknown", "synthetic/unknown", true);
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0", "id": "unknown", "method": "synthetic/unknown",
+            "params": {"valid": true},
+        }));
         assert_eq!(peer_request(&peer, 5).await["error"]["code"], -32601);
         respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
-        while !matches!(
-            received.recv().await.unwrap(),
-            AgentRuntimeEvent::RunEnded { .. }
-        ) {}
-        ask("late", "synthetic/form", true);
+        through_terminal(&mut received).await;
+        peer.write_stdout_line(&form_request("late", true));
         let late = peer_request(&peer, 6).await;
         assert_eq!(late["id"], "late");
         assert_eq!(
@@ -455,11 +466,8 @@ async fn a_form_read_with_the_final_prompt_reply_is_cancelled_without_being_publ
         let reply = json!({
             "jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"},
         });
-        let form = json!({
-            "jsonrpc": "2.0", "id": "late", "method": "synthetic/form",
-            "params": {"valid": true},
-        });
-        let [reply, form] = [reply, form].map(|frame| garcon_js::json::stringify(&frame));
+        let [reply, form] =
+            [reply, form_request("late", true)].map(|frame| garcon_js::json::stringify(&frame));
         peer.write_stdout(format!("{reply}\n{form}\n").as_bytes());
         let answer = peer_request(&peer, 4).await;
         assert_eq!(answer["id"], "late");
@@ -517,14 +525,8 @@ async fn a_form_cannot_be_answered_between_the_final_reply_and_the_end_of_the_ru
                 "update": {"sessionUpdate": "agent_message_chunk", "content": "Synthetic answer"}
             }
         }));
-        peer.write_stdout_line(&json!({
-            "jsonrpc": "2.0", "id": "form", "method": "synthetic/form",
-            "params": {"valid": true},
-        }));
-        while !matches!(
-            received.recv().await.unwrap(),
-            AgentRuntimeEvent::Permission { .. }
-        ) {}
+        peer.write_stdout_line(&form_request("form", true));
+        next_permission(&mut received).await;
         respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
         through_terminal(&mut received).await;
         let refused = answered.take().expect("the answer settles at the boundary");
@@ -553,16 +555,9 @@ async fn a_form_is_answerable_while_only_a_steer_keeps_the_turn_open() {
         assert!(futures::poll!(steering.as_mut()).is_pending());
         peer_request(&peer, 4).await;
         respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
-        peer.write_stdout_line(&json!({
-            "jsonrpc": "2.0", "id": "form", "method": "synthetic/form",
-            "params": {"valid": true},
-        }));
-        let decision = loop {
-            if let AgentRuntimeEvent::Permission { decision, .. } = received.recv().await.unwrap() {
-                break decision.expect("the form is answerable");
-            }
-        };
-        decision
+        peer.write_stdout_line(&form_request("form", true));
+        next_permission(&mut received)
+            .await
             .respond(serde_json::from_value(json!({"allow": true})).unwrap())
             .await
             .unwrap();
@@ -606,14 +601,8 @@ async fn a_pending_form_is_cancelled_after_one_session_cancel_unless_the_prompt_
                 held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
             let (events, mut received) = unbounded_channel();
             let session = start_held_session(&runtime, &peer, &events).await;
-            peer.write_stdout_line(&json!({
-                "jsonrpc": "2.0", "id": "form", "method": "synthetic/form",
-                "params": {"valid": true},
-            }));
-            while !matches!(
-                received.recv().await.unwrap(),
-                AgentRuntimeEvent::Permission { .. }
-            ) {}
+            peer.write_stdout_line(&form_request("form", true));
+            next_permission(&mut received).await;
             let mut shutdown = None;
             match ending {
                 FormEnding::Stop => assert!(runtime.abort(&session.agent_session_id)),
