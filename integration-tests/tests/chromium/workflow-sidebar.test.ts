@@ -1199,7 +1199,7 @@ test('sidebar shows the unavailable runs notice and keeps chats usable until run
     expect(degraded.sessions.map(chat => chat.id)).toEqual([chatId]);
 
     phase('listing chats beside the notice while runs are unavailable');
-    const noticeText = 'Workflow runs are unavailable right now. Chats still work.';
+    const noticeText = 'Workflow runs are unavailable until the server restarts. Chats still work.';
     const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
     await browserExpect(runsNotice(sidebar)).toBeVisible();
     await browserExpect(runsNotice(sidebar)).toHaveText(noticeText);
