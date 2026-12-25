@@ -944,6 +944,9 @@ fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
             let mut batch: Vec<_> = (offset + 1..=end)
                 .map(|i| row(i as u64, "rangemarker"))
                 .collect();
+            if offset == 0 {
+                batch[0].row.body.push_str(" raremarker");
+            }
             if chat_id == "first" && offset == 0 {
                 batch[0].row.role = Role::User;
             }
@@ -969,18 +972,30 @@ fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
         }
     }
     db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
-    let result = search_transcript_index_v1(
-        &db,
-        SearchIndexOptions {
-            role: Some(garcon_contract::chat_search::ChatSearchRole::User),
-            ..search_options(&marker_query(&["rangemarker"]), &allowed)
-        },
-    )
-    .unwrap();
-    assert!(!result.index.results_truncated);
-    assert_eq!(result.results.len(), 1);
-    assert_eq!(result.results[0].chat_id, "first");
-    assert_eq!(result.results[0].snippets[0].ordinal, 1);
+    for marker in ["absentmarker", "raremarker", "rangemarker"] {
+        let result = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&[marker]), &allowed)
+            },
+        )
+        .unwrap();
+        let staged = db
+            .prepare("SELECT 1 FROM sqlite_temp_master WHERE name='search_scoped_chunks'")
+            .unwrap()
+            .exists([])
+            .unwrap();
+        assert_eq!(staged, marker == "rangemarker", "{marker}");
+        assert!(!result.index.results_truncated);
+        if marker == "absentmarker" {
+            assert!(result.results.is_empty());
+        } else {
+            assert_eq!(result.results.len(), 1);
+            assert_eq!(result.results[0].chat_id, "first");
+            assert_eq!(result.results[0].snippets[0].ordinal, 1);
+        }
+    }
 }
 
 #[test]

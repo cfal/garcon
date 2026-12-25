@@ -495,8 +495,8 @@ pub(crate) fn search_transcript_index_with(
             || allowed.len() <= MAX_SCOPED_CHATS
                 && ranges.iter().any(|(start, end)| {
                     end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
-                })
-                && has_enough_hits_to_stage(&snapshot, &ranges, &terms)?)
+                }))
+            && has_enough_hits_to_stage(&snapshot, &ranges, &terms)?
             && stage_chunks(&snapshot, role.filter(|_| covered))?;
         let matches = terms
             .iter()
