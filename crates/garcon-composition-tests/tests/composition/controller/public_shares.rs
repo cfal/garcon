@@ -11,7 +11,7 @@ use garcon_contract::{
 };
 use garcon_controller::workspace_version::open_workspace;
 use garcon_ledger::{
-    contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+    contracts::{LedgerAgentSwitchDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_stores::{
@@ -27,6 +27,8 @@ const CHAT: &str = "1795856400000000";
 const TITLE: &str = "Synthetic share <asset>";
 const ANSWER: &str = "Synthetic test output passed";
 const SENTINEL: &str = "/private/share-project";
+const FROM_EXECUTOR: &str = "11111111-1111-4111-8111-111111111111";
+const TO_EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 
 struct Reply {
@@ -64,6 +66,21 @@ async fn live(
     app_title: Option<&str>,
     check: impl AsyncFnOnce(&Fixture),
 ) {
+    serve(
+        trust_proxy,
+        app_title,
+        async |workspace| publish(workspace, large).await,
+        check,
+    )
+    .await;
+}
+
+async fn serve(
+    trust_proxy: bool,
+    app_title: Option<&str>,
+    share: impl AsyncFnOnce(&Path) -> String,
+    check: impl AsyncFnOnce(&Fixture),
+) {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let mut config = config(root.path());
@@ -92,13 +109,52 @@ async fn live(
             let settings = SettingsStore::open(&config.workspace_dir, SettingsStoreOptions::default()).await.unwrap();
             settings.set_ui_settings(json!({"appIdentity":{"title":app_title}}).as_object().unwrap()).await.unwrap();
         }
-        let token = publish(workspace, large).await;
+        let token = share(workspace).await;
         let workspace = workspace.to_owned();
         let server = start_controller(config).await;
         let f = Fixture { server, token, workspace };
         check(&f).await;
         f.server.shutdown().await.unwrap();
     }).await;
+}
+
+async fn stored_revision_two(workspace: &Path, messages: &[Value], stale: &str) -> String {
+    let token = "stored-revision-two";
+    fs::create_dir(workspace.join("shares")).await.unwrap();
+    let entry = json!({
+        "shareToken": token,
+        "chatId": CHAT,
+        "title": "Synthetic stored share",
+        "agentId": "codex",
+        "model": "synthetic-model",
+        "projectPath": SENTINEL,
+        "sharedAt": AT,
+        "artifactRevision": 2
+    });
+    let index = json!({"version": 2, "shares": {(token): entry.clone()}});
+    fs::write(
+        workspace.join("shared-chats.json"),
+        garcon_js::json::stringify(&index),
+    )
+    .await
+    .unwrap();
+    let mut header = entry;
+    header["messageCount"] = json!(messages.len());
+    let mut snapshot = garcon_js::json::stringify(&header);
+    for message in messages {
+        snapshot.push('\n');
+        snapshot.push_str(&garcon_js::json::stringify(message));
+    }
+    fs::write(
+        workspace.join("shares").join(format!("{token}.ndjson")),
+        snapshot,
+    )
+    .await
+    .unwrap();
+    fs::write(workspace.join("shares").join(format!("{token}.txt")), stale)
+        .await
+        .unwrap();
+    token.to_owned()
 }
 
 async fn publish(workspace: &Path, large: bool) -> String {
@@ -115,7 +171,7 @@ async fn publish(workspace: &Path, large: bool) -> String {
     } else {
         ANSWER.into()
     };
-    let rows = [
+    let mut rows = [
         json!({"type":"user-message","content":"Synthetic input"}),
         json!({"type":"command-output","commandId":"synthetic","channel":"stdout","format":"plain",
             "content":"Synthetic output","context":{"executorId":"local","projectPath":SENTINEL},"offset":0}),
@@ -126,13 +182,32 @@ async fn publish(workspace: &Path, large: bool) -> String {
         json!({"type":"assistant-message","content":content}),
         json!({"type":"bash-tool-use","toolId":"tool-1","command":"echo synthetic"}),
         json!({"type":"tool-result","toolId":"tool-1","content":{"raw":"Synthetic tool result"},"isError":false}),
-    ].map(|mut raw| {
+    ]
+    .map(|mut raw| {
         raw["timestamp"] = json!(AT);
         LedgerRowDraft {
-            at: AT.into(), provider_meta: None, data: LedgerRowData::ProviderRow {
+            at: AT.into(),
+            provider_meta: None,
+            data: LedgerRowData::ProviderRow {
                 message: parse_chat_message(&raw).unwrap().unwrap(),
             },
         }
+    })
+    .into_iter()
+    .collect::<Vec<_>>();
+    rows.push(LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::AgentSwitch {
+            detail: LedgerAgentSwitchDetail {
+                from_executor_id: Some(FROM_EXECUTOR.into()),
+                to_executor_id: Some(TO_EXECUTOR.into()),
+                from_agent_id: "claude".into(),
+                to_agent_id: "codex".into(),
+                from_model: Some("model-a".into()),
+                to_model: Some("model-b".into()),
+            },
+        },
     });
     store
         .initialize_current_view(
@@ -224,6 +299,16 @@ impl Fixture {
     }
     fn transcript(&self) -> String {
         format!("/shared/llm/{}", self.token)
+    }
+
+    async fn public_representations(&self) -> Vec<Reply> {
+        vec![
+            self.get(&format!("/api/v1/shared?token={}", self.token), None, None)
+                .await,
+            self.get(&self.transcript(), None, None).await,
+            self.get(&self.canonical(), Some("text/plain"), None).await,
+            self.get(&self.canonical(), Some("text/html"), None).await,
+        ]
     }
 }
 
@@ -417,6 +502,16 @@ async fn withholds_execution_context_and_the_project_path_from_every_public_repr
             assert!(!reply.body.contains(SENTINEL));
             assert!(!reply.body.contains("executorId"));
             assert!(!reply.body.contains("projectPath"));
+            assert!(!reply.body.contains(FROM_EXECUTOR));
+            assert!(!reply.body.contains(TO_EXECUTOR));
+            if accept == Some("text/plain") || path == f.transcript() {
+                assert!(
+                    reply
+                        .body
+                        .contains("Switched agent from claude (model-a) to codex (model-b)"),
+                    "{path}"
+                );
+            }
             if path.starts_with("/api/v1/shared?") {
                 let body: Value = garcon_js::json::from_str(&reply.body).unwrap();
                 let snapshot = &body["snapshot"];
@@ -446,6 +541,10 @@ async fn withholds_execution_context_and_the_project_path_from_every_public_repr
                 assert_eq!(messages[1].get("context"), Some(&Value::Null));
                 assert_eq!(messages[2]["type"], "command-result");
                 assert_eq!(messages[2]["result"]["cwd"], json!({"kind":"withheld"}));
+                let switch = messages.last().unwrap();
+                assert_eq!(switch["type"], "agent-switch");
+                assert!(switch.get("fromExecutorId").is_none());
+                assert!(switch.get("toExecutorId").is_none());
             }
         }
     })
@@ -590,5 +689,325 @@ async fn serves_the_not_found_path_without_throwing_when_the_token_is_unknown() 
         assert!([200, 404].contains(&reply.status));
         assert!(!reply.body.contains(ANSWER));
     })
+    .await;
+}
+
+const THREAD_A: &str = "11111111-1111-4111-8111-111111111111";
+const THREAD_B: &str = "22222222-2222-4222-8222-222222222222";
+const THREAD_INTERNAL: &str = "33333333-3333-4333-8333-333333333333";
+const FINGERPRINT: &str = "codex-subagent:private-fingerprint";
+const SECRET_TOKEN: &str = "SECRET_TOKEN_7b2e";
+
+fn answered(answers: Value) -> Value {
+    json!({"type":"ask-user-question-response","outcome":"answered","answers":answers})
+}
+
+fn withheld(id: &str) -> Value {
+    json!({"questionId": id, "selectedOptionIds":[], "text":"Answer withheld"})
+}
+
+fn codex_questions() -> Value {
+    json!([
+        {"id":"mode","prompt":"Which mode?","options":[
+            {"id":"option-0","label":"Fast","description":"Quick path"},
+            {"id":"option-1","label":"Careful","description":"Detailed path"}],
+         "header":"Mode","allowFreeText":true,"allowNotes":true,"isSecret":false},
+        {"id":"token","prompt":"Access token?","options":[],"allowFreeText":true,"allowNotes":true,"isSecret":true}
+    ])
+}
+
+fn codex_live_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"permission-request","timestamp":AT,"permissionOccurrenceId":"occurrence-questions",
+            "requestedTool":{"type":"ask-user-question-tool-use","timestamp":AT,"toolId":"item-questions",
+                "questions":codex_questions()}}),
+        json!({"type":"permission-resolved","timestamp":AT,"permissionOccurrenceId":"occurrence-questions",
+            "allowed":true,"questionResponse":answered(json!([
+                {"questionId":"mode","selectedOptionIds":["option-1"],"text":"PUBLIC_NOTE"},
+                {"questionId":"token","selectedOptionIds":[],"text":SECRET_TOKEN}]))}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"item-questions","isError":false,
+            "content":{"answers":{
+                "mode":{"answers":["Careful","user_note: PUBLIC_NOTE"]},
+                "token":{"answers":[SECRET_TOKEN]}}}}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"item-send","action":"send_input",
+            "details":{"target":THREAD_A,"message":"Inspect","agentStates":{(THREAD_A):{"status":"running"}}}}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"item-send","isError":false,
+            "content":{(THREAD_A):{"status":"completed","message":"Done"}}}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"item-wait","action":"wait_agent",
+            "details":{"targets":[THREAD_A,THREAD_B],"agentStates":{
+                (THREAD_A):{"status":"completed"},
+                (THREAD_B):{"status":"errored","message":"Failed"}}}}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"item-wait","isError":false,
+            "content":{(THREAD_A):{"status":"completed"},(THREAD_B):{"status":"errored","message":"Failed"}}}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("Agent {THREAD_A} finished; {THREAD_B} failed.")}),
+    ]
+}
+
+fn codex_older_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"ask-user-question-tool-use","timestamp":AT,"toolId":"call-questions",
+            "questions":codex_questions()}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"call-questions","isError":false,"content":{
+            "answers":{
+                "mode":{"answers":["Careful","user_note:  Only tests\n "]},
+                "token":{"answers":[SECRET_TOKEN]}},
+            "toolUseResult":{
+                "answers":{"mode":["Careful"],"token":[SECRET_TOKEN]},
+                "textAnswers":{"mode":" Only tests\n "}}}}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"call-v1-spawn","action":"spawn_agent",
+            "details":{"message":"inspect this repo","forkContext":true}}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"call-v1-spawn","isError":false,
+            "content":{"agent_id":THREAD_A,"nickname":"reviewer"}}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"activity-1","action":"agent_status",
+            "details":{"target":THREAD_A,"threadId":THREAD_INTERNAL,
+                "agentStates":{(THREAD_A):{"status":"running"}},"lifecycleSource":"structured"}}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"worker-final-v1","action":"agent_status",
+            "details":{"target":THREAD_A,"agentStates":{(THREAD_A):{"status":"completed"}},
+                "lifecycleSource":"legacy","sourceFingerprint":FINGERPRINT}}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"call-v1-send","isError":true,
+            "content":format!("agent {THREAD_B} not found")}),
+        json!({"type":"codex-subagent-tool-use","timestamp":AT,"toolId":"call-v1-wait","action":"wait_agent",
+            "details":{"targets":[THREAD_B],"agentStates":{}}}),
+    ]
+}
+
+fn claude_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"ask-user-question-tool-use","timestamp":AT,"toolId":"toolu_synthetic","title":"Release",
+            "questions":[{"id":"Which release?","prompt":"Which release?","header":"Release","options":[
+                {"id":"Minor","label":"Minor","description":"Patch fixes","preview":"1.2.3"}],"allowMultiple":false}]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"toolu_synthetic","isError":false,
+            "content":"User has answered your questions: \"Release\"=\"Minor\""}),
+    ]
+}
+
+fn fx_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"ask-user-question-tool-use","timestamp":AT,"toolId":"fx-question-call",
+            "questions":[{"id":"question-1","prompt":"Ship?","options":[],"allowMultiple":false,"allowFreeText":true}]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"fx-question-call","isError":false,"content":{
+            "raw":"[{\"question\":\"Ship?\",\"answer\":\"PUBLIC_FX\"}]",
+            "toolUseResult":{"answers":{"question-1":"PUBLIC_FX"}}}}),
+    ]
+}
+
+fn opencode_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"permission-request","timestamp":AT,"permissionOccurrenceId":"ope-question",
+            "requestedTool":{"type":"ask-user-question-tool-use","timestamp":AT,"toolId":"call-question",
+                "questions":[{"id":"question-1","prompt":"Deploy?","header":"Deploy","options":[
+                    {"id":"question-1-option-1","label":"Yes","description":"Ship it"}],"allowMultiple":false}]}}),
+        json!({"type":"permission-resolved","timestamp":AT,"permissionOccurrenceId":"ope-question","allowed":true,
+            "questionResponse":answered(json!([
+                {"questionId":"question-1","selectedOptionIds":["question-1-option-1"]}]))}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"call-question","isError":false,"content":{"raw":"Yes"}}),
+    ]
+}
+
+struct ProviderCase {
+    name: &'static str,
+    messages: Vec<Value>,
+    unchanged: bool,
+    forbidden: Vec<&'static str>,
+    kept_in_rows: Vec<&'static str>,
+    kept_in_text: Vec<&'static str>,
+    check: Option<fn(&[Value])>,
+}
+
+fn live_public_rows(rows: &[Value]) {
+    let rebuilt = answered(json!([
+        {"questionId":"mode","selectedOptionIds":["option-1"],"text":"PUBLIC_NOTE"},
+        withheld("token")
+    ]));
+    assert_eq!(rows[1]["questionResponse"], rebuilt);
+    assert_eq!(rows[2]["content"], rebuilt);
+    assert_eq!(rows[3]["details"]["target"], "Agent 1");
+    assert_eq!(
+        rows[3]["details"]["agentStates"]["Agent 1"]["status"],
+        "running"
+    );
+    assert_eq!(rows[4]["content"]["Agent 1"]["message"], "Done");
+    assert_eq!(rows[5]["details"]["targets"], json!(["Agent 1", "Agent 2"]));
+    assert_eq!(rows[6]["content"]["Agent 2"]["status"], "errored");
+    assert_eq!(
+        rows[7]["content"],
+        "Agent Agent 1 finished; Agent 2 failed."
+    );
+}
+
+fn older_public_rows(rows: &[Value]) {
+    assert_eq!(
+        rows[1]["content"],
+        answered(json!([
+            {"questionId":"mode","selectedOptionIds":["option-1"],"text":" Only tests\n "},
+            withheld("token")
+        ]))
+    );
+    assert_eq!(
+        rows[3]["content"],
+        json!({"agent_id":"Agent 1","nickname":"reviewer"})
+    );
+    assert_eq!(rows[4]["details"]["target"], "Agent 1");
+    assert!(rows[4]["details"].get("threadId").is_none());
+    assert_eq!(rows[5]["details"]["target"], "Agent 1");
+    assert!(rows[5]["details"].get("sourceFingerprint").is_none());
+    assert_eq!(rows[6]["content"], "agent Agent 2 not found");
+    assert_eq!(rows[7]["details"]["targets"], json!(["Agent 2"]));
+}
+
+fn provider_cases() -> Vec<ProviderCase> {
+    vec![
+        ProviderCase {
+            name: "codex live",
+            messages: codex_live_rows(),
+            unchanged: false,
+            forbidden: vec![SECRET_TOKEN, THREAD_A, THREAD_B],
+            kept_in_rows: vec!["PUBLIC_NOTE", "Answer withheld", "Agent 1", "Agent 2"],
+            kept_in_text: vec![
+                "- Which mode?: Careful; PUBLIC_NOTE",
+                "- Access token?: Answer withheld",
+                "Targets: Agent 1, Agent 2",
+                "Agent Agent 1 finished; Agent 2 failed.",
+            ],
+            check: Some(live_public_rows),
+        },
+        ProviderCase {
+            name: "codex older transcript",
+            messages: codex_older_rows(),
+            unchanged: false,
+            forbidden: vec![
+                SECRET_TOKEN,
+                THREAD_A,
+                THREAD_B,
+                THREAD_INTERNAL,
+                FINGERPRINT,
+            ],
+            kept_in_rows: vec![
+                "Only tests",
+                "Answer withheld",
+                "Agent 1",
+                "Agent 2",
+                "reviewer",
+            ],
+            kept_in_text: vec![
+                "- Which mode?: Careful; Only tests",
+                "- Access token?: Answer withheld",
+                "Agent 1",
+                "agent Agent 2 not found",
+            ],
+            check: Some(older_public_rows),
+        },
+        ProviderCase {
+            name: "claude",
+            messages: claude_rows(),
+            unchanged: true,
+            forbidden: vec![],
+            kept_in_rows: vec!["Minor"],
+            kept_in_text: vec!["Which release?", "Minor"],
+            check: None,
+        },
+        ProviderCase {
+            name: "fx",
+            messages: fx_rows(),
+            unchanged: true,
+            forbidden: vec![],
+            kept_in_rows: vec!["PUBLIC_FX"],
+            kept_in_text: vec!["Ship?", "PUBLIC_FX"],
+            check: None,
+        },
+        ProviderCase {
+            name: "opencode",
+            messages: opencode_rows(),
+            unchanged: true,
+            forbidden: vec![],
+            kept_in_rows: vec!["question-1-option-1"],
+            kept_in_text: vec!["Deploy?: Yes"],
+            check: None,
+        },
+    ]
+}
+
+fn public_rows(body: &str) -> Vec<Value> {
+    let body: Value = garcon_js::json::from_str(body).unwrap();
+    body["snapshot"]["messages"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn stored_revision_two_shares_are_rebuilt_from_provider_rows_before_every_public_read() {
+    for case in provider_cases() {
+        let case = &case;
+        let stale: String = case.forbidden.join(" stale ");
+        serve(
+            false,
+            None,
+            async |workspace| stored_revision_two(workspace, &case.messages, &stale).await,
+            async move |f| {
+                let replies = f.public_representations().await;
+                for reply in &replies {
+                    assert_eq!(reply.status, 200, "{}", case.name);
+                    for forbidden in &case.forbidden {
+                        assert!(
+                            !reply.body.contains(forbidden),
+                            "{}: {forbidden} reached a public response",
+                            case.name
+                        );
+                    }
+                }
+                let rows = public_rows(&replies[0].body);
+                assert_eq!(rows.len(), case.messages.len(), "{}", case.name);
+                if case.unchanged {
+                    assert_eq!(rows, case.messages, "{}", case.name);
+                }
+                for kept in &case.kept_in_rows {
+                    assert!(
+                        replies[0].body.contains(kept),
+                        "{} rows lack {kept}",
+                        case.name
+                    );
+                }
+                for kept in &case.kept_in_text {
+                    for reply in &replies[1..3] {
+                        assert!(reply.body.contains(kept), "{} text lacks {kept}", case.name);
+                    }
+                }
+                if let Some(check) = case.check {
+                    check(&rows);
+                }
+            },
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_marker_in_every_field_of_a_secret_answer_never_reaches_a_public_response() {
+    let marker = "MARKER_5f1c0d9e";
+    let mut messages = codex_older_rows();
+    let content = messages[1]["content"].as_object_mut().unwrap();
+    content["answers"]["token"] = json!({"answers":[marker, format!("user_note: {marker}")]});
+    content["toolUseResult"]["answers"]["token"] = json!([marker]);
+    content["toolUseResult"]["textAnswers"]["token"] = json!(marker);
+    content["toolUseResult"]["unexpected"] = json!({"nested": marker});
+    for field in ["raw", "content", "items", "rawOutput", "unexpected"] {
+        content.insert(field.into(), json!(format!("{field} {marker}")));
+    }
+    messages.push(json!({"type":"permission-resolved","timestamp":AT,
+        "permissionOccurrenceId":"untracked","allowed":true,
+        "questionResponse":answered(json!([
+            {"questionId":marker,"selectedOptionIds":[marker],"text":marker}]))}));
+    let rows = &messages;
+    let stale = format!("stale text {marker}");
+    serve(
+        false,
+        None,
+        async |workspace| stored_revision_two(workspace, rows, &stale).await,
+        async move |f| {
+            for reply in f.public_representations().await {
+                assert_eq!(reply.status, 200);
+                assert!(!reply.body.contains(marker), "{}", reply.body);
+            }
+        },
+    )
     .await;
 }

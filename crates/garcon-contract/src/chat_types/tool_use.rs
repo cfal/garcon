@@ -62,6 +62,8 @@ macro_rules! tool_messages {
             pub fn has_type(value: &str) -> bool {
                 matches!(value, $($tag)|*)
             }
+
+            pub const TYPES: &[&str] = &[$($tag),*];
         }
 
         impl Serialize for ToolUseChatMessage {

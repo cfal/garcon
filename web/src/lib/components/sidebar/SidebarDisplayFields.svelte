@@ -142,7 +142,7 @@
 	<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
 	<Tabs.Root
 		bind:value={selectedTab}
-		class="@container min-w-0 min-h-[max(25rem,24em)] max-sm:min-h-[max(25rem,27em)]"
+		class="@container min-w-0 min-h-[max(25rem,24em)] max-sm:min-h-[max(25rem,27em)] pointer-coarse:max-sm:min-h-[max(27rem,27em)]"
 	>
 		<Tabs.List aria-label={m.sidebar_display_configure()} class="w-full h-11">
 			<Tabs.Trigger value="overview" aria-label={m.settings_layout()} title={m.settings_layout()}>
@@ -208,8 +208,10 @@
 			</div>
 		</Tabs.Content>
 		<Tabs.Content value="grouping">
-			<p class="mb-2 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
-			<SidebarGroupingFields {value} onChange={update} />
+			{#if selectedTab === 'grouping'}
+				<p class="mb-2 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
+				<SidebarGroupingFields {value} onChange={update} />
+			{/if}
 		</Tabs.Content>
 		{#if !appShell.isMobile}
 			<Tabs.Content value="position" class="pt-1">
