@@ -411,14 +411,15 @@ existing 50% ingest duty cycle, and never adopts or probes missing views from a
 query request. Status distinguishes the total registry population from
 indexed, pending, failed, and still-unindexed chats, so partial coverage cannot
 look complete. Cancellation and deadlines close the request's reply channel.
-A SQLite progress handler checks that channel during execution. After the
-worker finishes the request, the reader accepts another with a fresh channel.
+A SQLite progress handler checks for channel closure and worker retirement.
+After finishing a cancelled request, a healthy reader accepts another with a fresh channel.
 If the worker has not finished after one second, the service quarantines it
 and starts its replacement after the old thread exits.
 Searches in up to eight chats restrict candidates to indexed ranges.
 For wide ranges the reader probes for 128 FTS hits before staging chunk
-metadata from the covering index. It skips staging for fewer hits or more
-than 50,000 chunks and searches the original ranges instead.
+IDs, allowlist row numbers and ordinals from the covering index. It clears
+these rows after matching. For fewer hits or more than 250,000 chunks,
+it skips staging and searches the original ranges.
 FTS ranking still uses global statistics. Each structured query clause
 materializes at most 10,000 newest matching derived rows and sets
 `resultsTruncated` when a successor exists, making broad-prefix cost bounded

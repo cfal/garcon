@@ -53,14 +53,24 @@ impl Index {
 
     fn add_chat(&mut self, chat_id: &str, bodies: &[&str]) {
         let transcript_view_id = format!("view-{chat_id}");
+        let current = self
+            .allowed_chats
+            .iter_mut()
+            .find(|chat| chat.chat_id == chat_id);
+        let after = current.as_ref().map_or(0, |chat| chat.through_ordinal);
+        let target_through = after + bodies.len() as u64;
         plan_chat_sync(
             &self.db,
             PlanChatSync {
-                mode: SearchSyncMode::Replace,
+                mode: if current.is_some() {
+                    SearchSyncMode::Append
+                } else {
+                    SearchSyncMode::Replace
+                },
                 chat_id,
                 transcript_view_id: &transcript_view_id,
-                target_through: bodies.len() as u64,
-                expected_after_ordinal: 0,
+                target_through,
+                expected_after_ordinal: after,
             },
             &self.clock,
         )
@@ -69,7 +79,7 @@ impl Index {
             .iter()
             .enumerate()
             .map(|(index, body)| HistoricalSearchMessageRow {
-                ordinal: index as u64 + 1,
+                ordinal: after + index as u64 + 1,
                 row: SearchMessageRowInput {
                     role: ChatSearchSnippetRole::Tool,
                     timestamp: None,
@@ -77,24 +87,28 @@ impl Index {
                 },
             })
             .collect();
-        for (offset, batch) in rows.chunks(SEARCH_INGEST_TXN_MAX_ROWS).enumerate() {
+        for batch in rows.chunks(SEARCH_INGEST_TXN_MAX_ROWS) {
             insert_rows_batch(
                 &self.db,
                 InsertRowsBatch {
                     chat_id,
                     transcript_view_id: &transcript_view_id,
                     rows: batch,
-                    advance_to: (offset * SEARCH_INGEST_TXN_MAX_ROWS + batch.len()) as u64,
+                    advance_to: batch.last().unwrap().ordinal,
                 },
                 &self.clock,
             )
             .unwrap();
         }
         finish_chat_sync(&self.db, chat_id, &transcript_view_id, &self.clock).unwrap();
+        if let Some(chat) = current {
+            chat.through_ordinal = target_through;
+            return;
+        }
         self.allowed_chats.push(TranscriptSearchAllowedChat {
             chat_id: chat_id.to_owned(),
             transcript_view_id,
-            through_ordinal: bodies.len() as u64,
+            through_ordinal: target_through,
         });
     }
 
@@ -791,16 +805,27 @@ fn sparse_chat_ranges_skip_unrelated_chunks_and_never_sample_a_partial_scope() {
     let mut index = Index::new();
     index.add_chat("a", &["#731"]);
     index.add_chat("middle", &vec!["#731"; 9_999]);
+    index.add_chat("a", &["#731 appended"]);
     index.add_chat("z", &["#731 newest"]);
     let middle = index.allowed_chats.remove(1);
     index.db.progress_handler(65_000, Some(|| true)).unwrap();
     let result = index.search("#731");
     assert_eq!(chats(&result), ["a", "z"]);
+    assert_eq!(result.results[0].matched_message_count, 2);
+    assert_eq!(result.results[1].matched_message_count, 1);
     assert!(!result.index.results_truncated);
     index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
 
+    assert!(
+        !index
+            .db
+            .prepare("SELECT 1 FROM temp.search_scoped_chunks")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
     index.allowed_chats.push(middle);
-    let mut padding = vec!["other"; 40_001];
+    let mut padding = vec!["other"; 240_001];
     padding[..128].fill("newest");
     index.add_chat("padding", &padding);
     index

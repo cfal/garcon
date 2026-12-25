@@ -129,7 +129,7 @@ fn read_chunk(
 }
 
 const MAX_SCOPED_CHATS: usize = 8;
-const MAX_STAGED_CHUNKS: i64 = 50_000;
+const MAX_STAGED_CHUNKS: i64 = 250_000;
 const STAGING_HIT_THRESHOLD: i64 = 128;
 
 fn stage_chunks(
@@ -158,8 +158,7 @@ fn stage_chunks(
     if remaining > 0 {
         return Ok(false);
     }
-    const SCOPED: &str =
-        "SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal
+    const SCOPED: &str = "SELECT chunks.id, allowed.rowid, chunks.ordinal
          FROM temp.search_allowed_chats allowed
          CROSS JOIN search_chunks chunks ON chunks.chat_id = allowed.chat_id
             AND chunks.transcript_view_id = allowed.transcript_view_id
@@ -173,11 +172,9 @@ fn stage_chunks(
     db.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS search_scoped_chunks (
             id INTEGER PRIMARY KEY,
-            chat_id TEXT NOT NULL,
-            transcript_view_id TEXT NOT NULL,
+            allowed_id INTEGER NOT NULL,
             ordinal INTEGER NOT NULL
-         ) STRICT;
-         DELETE FROM temp.search_scoped_chunks;",
+         ) STRICT;",
     )?;
     db.prepare_cached(&format!("INSERT INTO temp.search_scoped_chunks {SCOPED}"))?
         .execute([])?;
@@ -221,23 +218,28 @@ fn term_matches(
     term: &CompiledSearchTerm<'_>,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
-    let source = if staged {
-        "temp.search_scoped_chunks"
+    let (source, scope) = if staged {
+        (
+            "temp.search_scoped_chunks",
+            "allowed.rowid = chunks.allowed_id",
+        )
     } else {
-        "search_chunks"
+        (
+            "search_chunks",
+            "allowed.chat_id = chunks.chat_id AND allowed.transcript_view_id = chunks.transcript_view_id",
+        )
     };
     let mut statement = db.prepare_cached(&format!(
-        "SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal,
+        "SELECT chunks.id, allowed.chat_id, allowed.transcript_view_id, chunks.ordinal,
             search_chunks_fts.rank
          FROM search_chunks_fts
          JOIN {source} chunks ON chunks.id = search_chunks_fts.rowid
-         JOIN search_chat_state state ON state.chat_id = chunks.chat_id
-            AND state.transcript_view_id = chunks.transcript_view_id
+         JOIN temp.search_allowed_chats allowed ON {scope}
+            AND chunks.ordinal <= allowed.through_ordinal
+         JOIN search_chat_state state ON state.chat_id = allowed.chat_id
+            AND state.transcript_view_id = allowed.transcript_view_id
             AND state.status IN ('pending', 'indexed')
             AND chunks.ordinal <= state.indexed_through
-         JOIN temp.search_allowed_chats allowed ON allowed.chat_id = chunks.chat_id
-            AND allowed.transcript_view_id = chunks.transcript_view_id
-            AND chunks.ordinal <= allowed.through_ordinal
          WHERE search_chunks_fts MATCH ? AND search_chunks_fts.rowid BETWEEN ? AND ?
          ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
     ))?;
@@ -463,6 +465,9 @@ pub(crate) fn search_transcript_index_with(
             .iter()
             .map(|term| term_matches(&snapshot, &ranges, staged, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
+        if staged {
+            snapshot.execute("DELETE FROM temp.search_scoped_chunks", [])?;
+        }
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;
         let start = (offset.min(page.total)) as usize;
