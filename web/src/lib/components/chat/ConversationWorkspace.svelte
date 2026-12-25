@@ -43,7 +43,7 @@
 	} from '$lib/chat/conversation/reload-chat.js';
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
-	import { ChatReconnectCoordinator } from '$lib/ws/reconnect-coordinator.svelte';
+	import { ChatReconnectCoordinator } from '$lib/chat/sync/reconnect-coordinator.svelte';
 	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';

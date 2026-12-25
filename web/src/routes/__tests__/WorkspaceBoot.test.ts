@@ -185,7 +185,7 @@ vi.mock('$lib/ws/connection.svelte.js', () => ({
 vi.mock('$lib/ws/reconnect-effect.svelte.js', () => ({
 	createWsReconnectEffect: vi.fn(),
 }));
-vi.mock('$lib/ws/chat-processing-reconciler.svelte.js', () => ({
+vi.mock('$lib/chat/sync/chat-processing-reconciler.svelte.js', () => ({
 	ChatProcessingReconciler: class {
 		destroy = vi.fn();
 	},

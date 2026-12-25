@@ -70,7 +70,7 @@ vi.mock('$lib/chat/conversation/conversation-router-adapter.svelte.js', () => ({
 	mountConversationRouter: vi.fn(),
 }));
 
-vi.mock('$lib/ws/reconnect-coordinator.svelte', () => ({
+vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({
 	ChatReconnectCoordinator: class {
 		constructor(options: { onBackgroundMessages: BackgroundMessagesHandler }) {
 			reconnectHarness.onBackgroundMessages = options.onBackgroundMessages;

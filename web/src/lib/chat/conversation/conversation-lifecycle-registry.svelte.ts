@@ -5,7 +5,7 @@ import {
 	ConversationLifecycleState,
 	type StoppingSnapshot,
 } from './conversation-lifecycle-state.svelte.js';
-import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
+import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { ConversationTurnReplies, type PendingTurnReply } from './conversation-turn-replies.js';
 

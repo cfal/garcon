@@ -7,9 +7,32 @@ beforeAll(async () => { await eslint.calculateConfigForFile('src/lib/components/
 
 describe('effective ESLint boundaries', () => {
 	it.each([
+		['events/example.ts', "import '$lib/chat/sync/router.svelte';"],
+		['ws/example.ts', "import '../chat/sessions/chat-sessions.svelte.js';"],
+		['events/example.ts', "export type { Chat } from '../chat/model';"],
+		['ws/example.ts', "export type { Chat } from '$lib/chat/model';"],
+		['events/workspace-router.ts', "import '$lib/chat/sessions/chat-sessions.svelte.js';"],
+		['events/workspace-router.ts', "export type { Chat } from '$lib/chat/model';"],
+		['events/example.ts', "import '$lib/app/example';"],
+		['ws/example.ts', "import '$lib/app/example';"],
+		['chat/sync/example.ts', "import '$lib/app/example';"],
+	])('rejects forbidden imports in %s: %s', async (file, source) => {
+		const [result] = await eslint.lintText(source, { filePath: 'src/lib/' + file });
+		expect(result.messages.some(message => message.ruleId === '@typescript-eslint/no-restricted-imports')).toBe(true);
+	});
+
+	it('allows the workspace router to reference the chat sessions type', async () => {
+		const [result] = await eslint.lintText("export type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';", {
+			filePath: 'src/lib/events/workspace-router.ts',
+		});
+		expect(result.messages).toEqual([]);
+	});
+
+	it.each([
 		'src/lib/components/example.ts',
 		'src/lib/api/example.ts',
 		'src/lib/chat/example.ts',
+		'src/lib/chat/sync/example.ts',
 		'src/lib/utils/example.ts',
 		'src/lib/workspace/workspace-shortcuts.ts',
 		'src/lib/chat/__tests__/example.test.ts',
@@ -20,7 +43,7 @@ describe('effective ESLint boundaries', () => {
 		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
 	});
 
-	it.each(['src/lib/api/example.ts', 'src/lib/chat/example.ts', 'src/lib/utils/example.ts', 'src/lib/workspace/workspace-shortcuts.ts'])('retains the component boundary in %s', async (filePath) => {
+	it.each(['src/lib/api/example.ts', 'src/lib/chat/example.ts', 'src/lib/chat/sync/example.ts', 'src/lib/utils/example.ts', 'src/lib/workspace/workspace-shortcuts.ts'])('retains the component boundary in %s', async (filePath) => {
 		const [result] = await eslint.lintText("import type { Example } from '$lib/components/example'; export type { Example };", { filePath });
 		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
 	});

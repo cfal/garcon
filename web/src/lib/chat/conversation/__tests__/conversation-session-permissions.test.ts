@@ -9,7 +9,7 @@ import {
 	transientFeed,
 	createDeps,
 } from './conversation-session-fixture.js';
-import { handlePermissionLifecycleFromBatch } from '$lib/events/handlers/permissions.js';
+import { handlePermissionLifecycleFromBatch } from '$lib/chat/sync/handlers/permissions.js';
 import { chat_loading_waiting_for_permission } from '$lib/paraglide/messages.js';
 import { composerLoadingStatus } from '../composer-loading-status.js';
 import { describe, expect, it, vi } from 'vitest';

@@ -1,4 +1,4 @@
-import { renderRouterWithRawMessages } from '$lib/events/__tests__/conversation-events-fixture';
+import { renderRouterWithRawMessages } from '$lib/chat/sync/__tests__/conversation-events-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 import {

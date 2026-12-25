@@ -35,6 +35,10 @@ const appBoundary = {
 	regex: libPrefix(1) + 'app(?:/|$)',
 	message: 'Keep application wiring in lib/app and routes.',
 };
+const chatBoundary = {
+	regex: libPrefix() + 'chat(?:/|$)',
+	message: 'Keep chat state and handlers in lib/chat.',
+};
 function workspaceBoundary(depth = 1) {
 	return {
 		regex: libPrefix(depth) + '(?!(?:workspace|utils|paraglide|app|components)(?:/|$))[^./]+(?:/|$)',
@@ -163,6 +167,27 @@ export default defineConfig(
 		],
 		rules: {
 			'@typescript-eslint/no-restricted-imports': ['error', { patterns: [appBoundary] }],
+		},
+	},
+	{
+		files: ['src/lib/{events,ws}/**/*.{ts,svelte,js}'],
+		ignores: ['src/lib/**/__tests__/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, chatBoundary],
+			}],
+		},
+	},
+	{
+		files: ['src/lib/events/workspace-router.ts'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [
+					appBoundary,
+					{ ...chatBoundary, regex: libPrefix() + String.raw`chat/sessions/chat-sessions\.svelte\.js$`, allowTypeImports: true },
+					{ ...chatBoundary, regex: libPrefix() + String.raw`chat(?!/sessions/chat-sessions\.svelte\.js$)(?:/|$)` },
+				],
+			}],
 		},
 	},
 	{

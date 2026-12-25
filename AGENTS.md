@@ -292,7 +292,7 @@ Rules:
 - Root-owned lifetime is expressed by root construction and typed context.
 - State used by exactly one component subtree stays beside that component.
 - Components may import domain modules. Domain modules must not import from `lib/components`.
-- Integration code stays in `lib/api`, `lib/ws`, or `lib/events`; normalize transport data before it reaches rendering components.
+- Integration code stays in `lib/api`, `lib/ws`, or `lib/events`; normalize transport data before it reaches rendering components. The domain that owns the state decides what an event does.
 - Large domains use stable concern directories. Do not accumulate unrelated modules in a flat domain directory. `lib/workspace/` is the workspace kernel: layout, geometry, surfaces, presentation and placement. It imports no feature domain or `lib/api` at runtime. Code that connects features to the workspace lives in `lib/app/`. Introduce concern directories when a domain spans multiple distinct user flows, as Chat and Git do, rather than retrofitting cohesive existing domains.
 - Use direct module imports rather than domain barrel files.
 - Name rune-backed classes by role: `State` for feature/component state, `Store` for shared stores, `Controller` for orchestration, and `Service` for reusable operations.
@@ -305,9 +305,10 @@ Rules:
 
 ### Chat Domain
 
-`web/src/lib/chat/` is the canonical home for reusable Chat behavior and state. Its approved concerns are `actions`, `composer`, `conversation`, `file-links`, `new-chat`, `sessions`, `tools`, and `transcript`.
+`web/src/lib/chat/` is the canonical home for reusable Chat behavior and state. Its approved concerns are `actions`, `composer`, `conversation`, `file-links`, `new-chat`, `sessions`, `sync`, `tools`, and `transcript`.
 
 - `sessions` owns the root Chat session registry and read-receipt outbox.
+- `sync` owns how chat state follows the server, through event handlers, reconnect recovery and processing updates.
 - `conversation` owns the active conversation lifecycle and orchestration.
 - `composer` owns input, attachments, controls, and command parsing.
 - `transcript` owns transcript cache, active transcript state, feed models, scrolling, and transcript-derived presentation.
@@ -366,7 +367,7 @@ Location:
 Responsibilities:
 
 - HTTP/WS transport.
-- Event normalization and routing.
+- Event parsing and typed delivery. `lib/events` keeps only events that serve the whole app.
 - Contract adaptation between server payloads and UI state.
 
 Rules:
@@ -577,7 +578,7 @@ Do:
 - derive label/value from state with `$derived`.
 - pass `onSave`, `onDecision`, `onSelect` callbacks from parent.
 - use `createContext` wrappers from `$lib/context`.
-- keep chat transport shape handling in ws/router layers.
+- keep socket parsing in `lib/ws`; domains receive typed events.
 - extract companion state classes when components grow beyond rendering.
 - lazy-load heavy dependencies with dynamic `import()`.
 - wrap list-rendered external data in `<svelte:boundary>`.

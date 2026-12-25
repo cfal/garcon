@@ -14,7 +14,7 @@ import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import { getChatExecutionControl, getChatSnapshot } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
-import type { WsMessageConsumer, WsMessageContext, WsReply } from './connection-types.js';
+import type { WsMessageConsumer, WsMessageContext, WsReply } from '$lib/ws/connection-types.js';
 import type {
 	CommittedTranscriptBatch,
 	ConversationPanelBatchApplyResult,

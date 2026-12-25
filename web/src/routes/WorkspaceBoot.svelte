@@ -31,8 +31,8 @@
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 	import { createWsConnection } from '$lib/ws/connection.svelte.js';
 	import { createWsReconnectEffect } from '$lib/ws/reconnect-effect.svelte.js';
-	import { ConversationEvents } from '$lib/events/conversation-events.js';
-	import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
+	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
+	import { ChatProcessingReconciler } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import { createReadReceiptOutbox } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';

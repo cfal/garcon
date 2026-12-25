@@ -1,5 +1,5 @@
 import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
-import { deliverFrame } from './frame-fixture';
+import { deliverFrame } from '$lib/ws/__tests__/frame-fixture';
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
@@ -14,14 +14,14 @@ import ReconnectCoordinatorTestHost from './ReconnectCoordinatorTestHost.svelte'
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage, UserMessage } from '$shared/chat-types';
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
-import type { WsMessageConsumer } from '../connection-types.js';
+import type { WsMessageConsumer } from '$lib/ws/connection-types.js';
 import type { CompleteChatHistoryResponse, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import * as chatsApi from '$lib/api/chats.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationPanelRegistry, type ConversationPanelDescriptor, type ConversationPanelPresentationPort } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
-import { openPushFixture } from './push-fixture.js';
+import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
 import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';

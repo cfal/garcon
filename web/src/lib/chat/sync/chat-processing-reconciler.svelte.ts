@@ -7,8 +7,8 @@ import {
 } from '$shared/ws-events';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-import type { WsConnection } from './connection.svelte.js';
-import type { ChatProcessingSnapshotSource, WsMessageContext } from './connection-types.js';
+import type { WsConnection } from '$lib/ws/connection.svelte.js';
+import type { ChatProcessingSnapshotSource, WsMessageContext } from '$lib/ws/connection-types.js';
 
 export interface ChatProcessingPresentation {
 	readonly currentChatId: string | null;

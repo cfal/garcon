@@ -1,4 +1,4 @@
-import { deliverFrame } from './frame-fixture';
+import { deliverFrame } from '$lib/ws/__tests__/frame-fixture';
 import { describe, expect, it, vi } from 'vitest';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import type {
@@ -6,7 +6,7 @@ import type {
 	ChatSessionsPort,
 } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ChatProcessingPhase } from '$shared/chat-types';
-import type { ChatProcessingSnapshotSource, WsMessageConsumer, WsMessageContext } from '../connection-types.js';
+import type { ChatProcessingSnapshotSource, WsMessageConsumer, WsMessageContext } from '$lib/ws/connection-types.js';
 import {
 	ChatProcessingReconciler,
 	type ChatProcessingPresentation,

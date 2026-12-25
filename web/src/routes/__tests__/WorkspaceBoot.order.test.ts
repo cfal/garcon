@@ -1,7 +1,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { cleanup, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ConversationEvents } from '$lib/events/conversation-events.js';
+import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
 import { AuthStore } from '$lib/stores/auth.svelte.js';
 import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { WsConnection } from '$lib/ws/connection.svelte.js';
