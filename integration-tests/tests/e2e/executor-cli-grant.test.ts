@@ -42,6 +42,7 @@ test('executor permissions grant, narrow and revoke workspace CLI access without
     await expectProvidersDenied('off');
     const app = new SpaDriver(page, fixture.integration);
     await app.open();
+    await app.dismissEmptyWorkspaceLanding();
     await fixture.waitForSpaWebSocket();
     await app.clickButton('More actions');
     await app.waitForMenuItemEnabled('Settings');

@@ -9,6 +9,7 @@ import { withChromiumFixture, type ChromiumFixture } from '../../support/chromiu
 import { withTimeout } from '../../support/deferred.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
 import { completeScript, setExecutorScriptRules } from '../../support/garcon-script.js';
+import { chooseNewChatProject } from '../../support/new-chat-project.js';
 
 const chatPolicyPath = '/api/v1/chats/script-permissions';
 const workspacePolicyPath = '/api/v1/script-permissions/workspace';
@@ -24,10 +25,10 @@ const scriptChoice = (page: Page, name: 'read-only' | 'custom') =>
 const settleLayout = (page: Page) => page.evaluate(() => new Promise<void>((resolve) =>
   requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-async function openNewChat(page: Page, baseUrl: string): Promise<Locator> {
+async function openNewChat(page: Page, baseUrl: string, workspace: 'empty' | 'used'): Promise<Locator> {
   const response = await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   if (!response?.ok()) throw new Error(`SPA navigation failed with ${response?.status()}.`);
-  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
+  if (workspace === 'used') await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
   await page.getByRole('status', { name: 'Loading chat defaults...' }).waitFor({ state: 'detached' });
   const dialog = page.getByRole('dialog').filter({ has: page.locator('[data-slot="new-chat-composer"]') });
   await expect(composerOf(dialog)).toBeVisible();
@@ -78,8 +79,7 @@ async function expectPickerSelection(page: Page, dialog: Locator, selection: str
 }
 
 async function startFromNewChat(page: Page, dialog: Locator, content: string, projectPath: string) {
-  const path = dialog.getByRole('textbox', { name: 'Project Path', exact: true });
-  if ((await path.inputValue()) !== projectPath) await path.fill(projectPath);
+  await chooseNewChatProject(dialog, projectPath);
   await dialog.getByPlaceholder('How can I help you today?').fill(content);
   const isStart = (method: string, url: string) =>
     method === 'POST' && new URL(url).pathname === '/api/v1/chats/start';
@@ -115,7 +115,7 @@ test('New Chat saves its Script choice with the first request and the first turn
     await page.setViewportSize({ width: 1280, height: 900 });
 
     phase('starting without touching the picker');
-    let dialog = await openNewChat(page, integration.garcon.baseUrl);
+    let dialog = await openNewChat(page, integration.garcon.baseUrl, 'used');
     await expect(dialog.locator('[data-slot="model-selector-trigger"]'))
       .toHaveAttribute('title', /Direct \(Chat Completions\).*Integration Echo/);
     await expectPickerSelection(page, dialog, 'Use executor settings');
@@ -125,7 +125,7 @@ test('New Chat saves its Script choice with the first request and the first turn
     await client.waitForTurnTerminal(plain.chatId, plain.turnId, { afterIndex: cursor });
 
     phase('choosing Read-only and resizing the open picker to a phone');
-    dialog = await openNewChat(page, integration.garcon.baseUrl);
+    dialog = await openNewChat(page, integration.garcon.baseUrl, 'used');
     await openPicker(page, dialog);
     await expect(page.locator('[data-slot="chat-script-picker-popover"]')).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -185,7 +185,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       });
       let dialog!: Locator;
       try {
-        dialog = await openNewChat(page, integration.garcon.baseUrl);
+        dialog = await openNewChat(page, integration.garcon.baseUrl, 'empty');
         await chooseNewChatExecutor(page, dialog, labelOf('local'));
         await withTimeout(held.promise, 20_000, () => 'The controller limits request never started.');
 

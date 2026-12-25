@@ -3,10 +3,12 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 test('hidden tool call types toggle from one dropdown inside the settings dialog', async () => {
   await withChromiumFixture('hidden-tool-calls-setting', async ({ page, integration, assertNoBrowserErrors }) => {
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await page.getByRole('button', { name: 'More actions', exact: true }).first().click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });

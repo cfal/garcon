@@ -2,6 +2,7 @@ import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { browseDirectory, createDirectory } from '$lib/api/files.js';
 import * as m from '$lib/paraglide/messages.js';
 import { errorMessage } from '$lib/utils/error-message.js';
+import { projectPathKey } from '$shared/project-path-preferences';
 import {
 	directoryNameProblem,
 	type DirectoryEntry,
@@ -20,6 +21,7 @@ export interface DirectoryBrowserStateOptions {
 	get executorId(): string;
 	get executorContextKey(): string;
 	get currentPath(): string;
+	get initialDirectory(): string | undefined;
 	get basePath(): string;
 	get confirmsSelection(): boolean;
 	get supportsCreation(): boolean;
@@ -56,6 +58,7 @@ function isFileError(error: unknown, errorCode: string): boolean {
 }
 
 function fieldView(typed: string, basePath: string, navigated: string | undefined): DirectoryView {
+	typed = projectPathKey(typed);
 	const directory = normalizeDirectoryPath(typed);
 	if (
 		typed === navigated ||
@@ -74,6 +77,7 @@ function fieldView(typed: string, basePath: string, navigated: string | undefine
 
 export class DirectoryBrowserState {
 	readonly #options: DirectoryBrowserStateOptions;
+	readonly #initialDirectory: string | undefined;
 	#navigation = $state.raw<(DirectoryTarget & { readonly fallbacks: number }) | null>(null);
 	#filter = $state.raw<(DirectoryTarget & { readonly text: string }) | null>(null);
 	#listed = $state.raw<{ readonly target: string; readonly listing: DirectoryListing } | null>(
@@ -98,7 +102,8 @@ export class DirectoryBrowserState {
 		const typed =
 			currentPath.trim() && isWithinBasePath(currentPath, basePath) ? currentPath : basePath;
 		const navigated = this.#currentNavigation?.directory;
-		if (!confirmsSelection) return fieldView(typed, basePath, navigated);
+		if (!confirmsSelection && currentPath !== this.#initialDirectory)
+			return fieldView(typed, basePath, navigated);
 		const directory = navigated ?? normalizeDirectoryPath(typed);
 		return { directory, query: this.#filterIn(directory).trim(), matchesAnywhere: true };
 	});
@@ -149,6 +154,7 @@ export class DirectoryBrowserState {
 
 	constructor(options: DirectoryBrowserStateOptions) {
 		this.#options = options;
+		this.#initialDirectory = options.initialDirectory;
 	}
 
 	get parentPath(): string | null {
@@ -305,7 +311,10 @@ export class DirectoryBrowserState {
 
 	#retreatToParent(error: unknown, executorId: string, directory: string): boolean {
 		const navigation = this.#currentNavigation;
-		if (!this.#options.confirmsSelection || navigation?.fallbacks === 0) return false;
+		if (
+			(!this.#options.confirmsSelection && this.#options.currentPath !== this.#initialDirectory) ||
+			navigation?.fallbacks === 0
+		) return false;
 		const missing = isFileError(error, 'FILE_NOT_FOUND');
 		if (!missing && !isFileError(error, 'FILE_DIRECTORY_REQUIRED')) return false;
 		const parent = parentDirectoryPath(directory, this.#options.basePath);

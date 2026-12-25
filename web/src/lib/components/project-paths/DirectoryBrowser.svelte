@@ -1,6 +1,7 @@
 <script lang="ts">
 
 	import { onDestroy, tick } from 'svelte';
+	import Check from '@lucide/svelte/icons/check';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import CornerLeftUp from '@lucide/svelte/icons/corner-left-up';
@@ -24,6 +25,7 @@
 		executorContextKey?: string;
 		executorId?: string;
 		currentPath: string;
+		initialDirectory?: string;
 		basePath: string;
 		onSelect: (path: string) => void;
 		onClose: (reason: 'select' | 'dismiss') => void;
@@ -35,6 +37,7 @@
 		executorContextKey = '',
 		executorId = 'local',
 		currentPath,
+		initialDirectory,
 		basePath,
 		onSelect,
 		onClose,
@@ -42,6 +45,7 @@
 		isMobile,
 	}: DirectoryBrowserProps = $props();
 	const transientLayers = getTransientLayers();
+	const closeReason = () => (lastChosenPath === currentPath ? 'select' : 'dismiss');
 	const popoverId = allocateTransientLayerId('directory-browser-popover');
 	const executors = getExecutors();
 	const supportsCreation = $derived(executors.supportsDirectoryCreation(executorId));
@@ -58,6 +62,9 @@
 	let lastChosenPath: string | undefined;
 
 	const browser = new DirectoryBrowserState({
+		get initialDirectory() {
+			return initialDirectory;
+		},
 		get executorId() {
 			return executorId;
 		},
@@ -443,7 +450,7 @@
 		data-slot="directory-browser-dismiss"
 		tabindex="-1"
 		class="fixed inset-0 z-20 border-0 bg-transparent p-0"
-		onclick={() => onClose(lastChosenPath === currentPath ? 'select' : 'dismiss')}
+		onclick={() => onClose(closeReason())}
 		aria-label={m.editor_actions_close()}
 	></button>
 	<div
@@ -500,6 +507,18 @@
 
 		<div class="min-h-0 flex-1 overflow-y-auto">
 			{@render directoryList()}
+		</div>
+		<div class="flex shrink-0 justify-end border-t border-border p-1.5">
+			<Button
+				type="button"
+				size="icon"
+				class="size-11 sm:pointer-fine:size-9"
+				aria-label={m.common_close()}
+				title={m.common_close()}
+				onclick={() => onClose(closeReason())}
+			>
+				<Check class="size-4" aria-hidden="true" />
+			</Button>
 		</div>
 	</div>
 {/if}

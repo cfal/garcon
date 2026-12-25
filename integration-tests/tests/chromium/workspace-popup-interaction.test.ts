@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 test('Settings blocks the underlying pane without changing body hit testing', async () => {
   await withChromiumFixture('settings-overlay-hit-testing', async ({ page, integration }) => {
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     const trigger = page.locator('[data-workspace-window-menu-trigger="window-files"]');
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     const body = page.locator('body');

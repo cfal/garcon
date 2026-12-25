@@ -6,6 +6,7 @@ import type { Page } from 'playwright';
 import { parseTerminalStreamServerMessage, type TerminalCreateResponse, type TerminalListResponse, type TerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 type TerminalReconnectScope = typeof globalThis & { __terminalSocket?: WebSocket };
 type TerminalDrainScope = TerminalReconnectScope & { __releaseTerminalTimers?: () => number };
@@ -42,6 +43,7 @@ test('a terminal created during the initial tab claim attaches once the identity
     const frames = terminalFrames(page);
     const attached = () => frames.filter(message => message.type === 'terminal-attached');
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     await browserExpect(page.locator('.xterm')).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem('terminal_client_id_v1'))).toBeNull();
@@ -57,6 +59,7 @@ test('a restored page reclaims its terminal identity before reconnecting', async
     const frames = terminalFrames(page);
     const attached = () => frames.filter(message => message.type === 'terminal-attached').map(message => message.terminal.terminalId);
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     await browserExpect.poll(attached).toHaveLength(1);
     const owner = await page.evaluate(() => sessionStorage.getItem('terminal_client_id_v1'));
@@ -99,6 +102,7 @@ test('a duplicated tab cannot reclaim a terminal from a tab using storage coordi
     });
     const ownerFrames = terminalFrames(page);
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     await browserExpect.poll(() => ownerFrames.some(message => message.type === 'terminal-attached')).toBe(true);
     const ownerId = await page.evaluate(() => sessionStorage.getItem('terminal_client_id_v1'));
@@ -155,6 +159,7 @@ await Bun.write(${JSON.stringify(finished)}, 'finished');
       socket.on('framesent', frame => sent.push(JSON.parse(String(frame.payload))));
     });
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await clickWorkspaceWindowAddAction(page, 'New Terminal');
     await browserExpect(page.locator('.xterm')).toBeVisible();
     await browserExpect.poll(() => received.filter(message => message.type === 'terminal-attached').length).toBe(1);

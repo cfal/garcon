@@ -9,6 +9,7 @@ import {
 import { withTimeout } from '../../support/deferred.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 const detail = `<!doctype html><title>Detail</title><body style="margin:0;overflow:hidden">
 <canvas width="1920" height="1200" style="width:100vw;height:100vh"></canvas><script>
@@ -87,6 +88,7 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
         }
       });
       await page.goto(`${integration.garcon.baseUrl}/`);
+      await dismissNewChatLanding(page);
       await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().click();
       await page.getByRole('menuitem', { name: /Detail/ }).click();
       const canvas = page.locator('canvas:visible').first();
@@ -172,6 +174,7 @@ test.skipIf(!browserExecutablePath)('browser viewer paints native select options
       await titled(SELECT_CLOSED_ALPHA, afterOpen);
       const beforeViewer = client.markEvents();
       await page.goto(`${integration.garcon.baseUrl}/`);
+      await dismissNewChatLanding(page);
       await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().click();
       await page.getByRole('menuitem', { name: /Select closed/ }).click();
       const resized = await client.waitForEvent(browserEvent('browser-tab-updated', event =>

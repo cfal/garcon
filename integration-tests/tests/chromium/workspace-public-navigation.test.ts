@@ -32,7 +32,7 @@ function settingsRead(page: Page) {
 }
 
 function pinnedPath(page: Page, path: string) {
-  return page.getByRole('region', { name: 'Pinned paths' }).getByRole('button', { name: path, exact: true });
+  return page.getByRole('region', { name: 'Saved and recent projects', exact: true }).getByRole('button', { name: path, exact: true });
 }
 
 test('the first successful workspace connection refreshes an already loaded settings snapshot', async () => {
@@ -45,7 +45,6 @@ test('the first successful workspace connection refreshes an already loaded sett
     await page.addInitScript(holdFirstWorkspaceOpen);
     await page.goto(garcon.baseUrl);
     await browserExpect(page.locator('html')).toHaveAttribute('data-first-open-held', 'true');
-    await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
     await browserExpect(pinnedPath(page, originalPin)).toBeVisible();
 
     await client.put('/api/v1/app/settings', { paths: { pinnedProjectPaths: [updatedPin] } });

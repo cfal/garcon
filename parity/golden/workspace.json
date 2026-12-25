@@ -3266,8 +3266,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -3419,8 +3419,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -3571,8 +3571,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -3725,8 +3725,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -3878,8 +3878,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -4056,8 +4056,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -4241,8 +4241,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -4401,8 +4401,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -4560,8 +4560,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -4935,8 +4935,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -5360,8 +5360,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -5517,8 +5517,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -5677,8 +5677,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -6325,8 +6325,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -6522,8 +6522,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -7982,8 +7982,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -8220,8 +8220,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -8458,8 +8458,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -8696,8 +8696,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -8934,8 +8934,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -9172,8 +9172,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -9410,8 +9410,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -9648,8 +9648,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -9886,8 +9886,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -10124,8 +10124,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -10362,8 +10362,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -10600,8 +10600,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -10838,8 +10838,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -11076,8 +11076,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -11314,8 +11314,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -11552,8 +11552,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -11790,8 +11790,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -12028,8 +12028,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -12266,8 +12266,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -12504,8 +12504,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -12742,8 +12742,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -12980,8 +12980,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -13218,8 +13218,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -13456,8 +13456,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -13694,8 +13694,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -13932,8 +13932,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -14170,8 +14170,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -14408,8 +14408,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -14646,8 +14646,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -14884,8 +14884,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -15122,8 +15122,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -15360,8 +15360,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -15598,8 +15598,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -15836,8 +15836,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -16074,8 +16074,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -16312,8 +16312,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -16550,8 +16550,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -16788,8 +16788,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -17026,8 +17026,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -17264,8 +17264,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -17502,8 +17502,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -17740,8 +17740,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -17978,8 +17978,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -18216,8 +18216,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -18454,8 +18454,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -18692,8 +18692,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -18930,8 +18930,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -19168,8 +19168,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -19406,8 +19406,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -19644,8 +19644,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -19882,8 +19882,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -20132,8 +20132,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -20329,8 +20329,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -20565,8 +20565,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -20803,8 +20803,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -21053,8 +21053,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -21250,8 +21250,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -21486,8 +21486,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -21724,8 +21724,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -21974,8 +21974,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -22171,8 +22171,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -22407,8 +22407,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -22645,8 +22645,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -22883,8 +22883,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -23121,8 +23121,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -23359,8 +23359,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -23597,8 +23597,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -23847,8 +23847,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -24044,8 +24044,8 @@
                 }
               },
               "pinnedProjectPaths": [
-                "  /srv/other  ",
-                "{{projectDir}}"
+                "{{projectDir}}",
+                "  /srv/other  "
               ],
               "recentProjectPaths": [
                 "{{projectDir}}",
@@ -24280,8 +24280,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -24518,8 +24518,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",
@@ -26524,8 +26524,8 @@
                   }
                 },
                 "pinnedProjectPaths": [
-                  "  /srv/other  ",
-                  "{{projectDir}}"
+                  "{{projectDir}}",
+                  "  /srv/other  "
                 ],
                 "recentProjectPaths": [
                   "{{projectDir}}",

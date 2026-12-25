@@ -1,6 +1,11 @@
-use garcon_contract::settings::{GENERATION_UI_SETTING_KEYS, generation_selection_executor_error};
+use garcon_contract::settings::{
+    GENERATION_UI_SETTING_KEYS, generation_selection_executor_error,
+    parse_executor_project_preferences,
+};
 
 use super::*;
+
+mod project_pins;
 
 const EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
 const OTHER: &str = "33333333-3333-4333-8333-333333333333";

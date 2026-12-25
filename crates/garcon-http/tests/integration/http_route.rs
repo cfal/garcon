@@ -1541,6 +1541,7 @@ async fn native_routes_cover_the_original_inventory() {
                 "PUT /api/v1/files/text",
                 "GET /api/v1/app/settings",
                 "PUT /api/v1/app/settings",
+                "DELETE /api/v1/app/settings/project-path",
                 "POST /api/v1/app/telegram/test",
                 "POST /api/v1/app/telegram/token/test",
                 "PUT /api/v1/app/telegram/token",

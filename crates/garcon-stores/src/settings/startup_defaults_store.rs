@@ -1,8 +1,8 @@
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::agents::AgentId;
-use garcon_contract::settings::{ExecutionDefaultsPatch, parse_executor_project_preferences};
+use garcon_contract::settings::ExecutionDefaultsPatch;
 use garcon_js::trim;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::settings_shared::{optional_string, record};
 use super::startup_recents::{
@@ -16,12 +16,9 @@ use crate::error::StoreResult;
 impl SettingsStore {
     pub async fn forget_executor(&self, executor_id: &str) -> StoreResult<()> {
         self.mutate(|settings| {
-            if let Some(mut by_executor) =
-                parse_executor_project_preferences(&settings.paths["byExecutor"])
-            {
-                by_executor.shift_remove(executor_id);
-                let mut paths = record(&settings.paths);
-                paths.insert("byExecutor".into(), json!(by_executor));
+            let mut paths = record(&settings.paths);
+            if let Some(Value::Object(owners)) = paths.get_mut("byExecutor") {
+                owners.shift_remove(executor_id);
                 settings.paths = Value::Object(paths).into();
             }
             settings

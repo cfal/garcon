@@ -10,7 +10,7 @@ use garcon_contract::{
     },
     settings::{
         EffectiveGenerationProjection, EffectiveGenerationSettingsWireResponse,
-        GENERATION_UI_SETTING_KEYS, RemotePathSettings, parse_executor_project_preferences,
+        GENERATION_UI_SETTING_KEYS, RemotePathSettings, readable_executor_project_preferences,
     },
 };
 use garcon_execution::{
@@ -27,7 +27,7 @@ use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
-    settings::{SettingsStore, sorted_pinned_project_paths},
+    settings::SettingsStore,
     telegram_settings_store::TelegramSettingsStore,
 };
 use serde_json::{Map, Value, json};
@@ -55,24 +55,27 @@ impl RemoteSettingsSource for WorkspaceSettings {
         let snapshot = self.settings.snapshot();
         let ui = snapshot.ui.as_value();
         let paths = snapshot.paths.as_value();
+        let listed = |key: &str| {
+            paths[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
         Ok(AppSettingsSnapshot {
             version: snapshot.remote_settings_version,
             features: self.settings.feature_settings(),
             ui: ui.as_object().cloned().unwrap_or_default(),
             ui_effective: effective_settings(ui, self.discovery.as_ref()).await?,
             paths: RemotePathSettings {
-                pinned_project_paths: sorted_pinned_project_paths(&paths["pinnedProjectPaths"]),
+                pinned_project_paths: listed("pinnedProjectPaths"),
                 browse_start_path: paths["browseStartPath"].as_str().unwrap_or_default().into(),
-                recent_project_paths: paths["recentProjectPaths"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
+                recent_project_paths: listed("recentProjectPaths"),
                 by_executor: paths
                     .get("byExecutor")
-                    .map(|raw| parse_executor_project_preferences(raw).unwrap_or_default()),
+                    .map(readable_executor_project_preferences),
             },
             pinned_chat_ids: snapshot.pinned_chat_ids.clone(),
             recent_agent_settings: snapshot.recent_agent_settings.clone(),

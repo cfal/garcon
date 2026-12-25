@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{http_route_types::RouteResponse, json_route::json_response, route_error::RouteError};
 
-use super::{AppSettingsHost, SearchSettingsError};
+use super::{AppSettingsHost, SearchSettingsError, UpdatedSettings};
 
 struct InvalidPatch {
     code: &'static str,
@@ -181,15 +181,10 @@ pub(super) async fn apply(
     if let Some(reply) = rejected {
         return Ok(reply);
     }
-    #[derive(Serialize)]
-    struct Updated<T> {
-        success: bool,
-        settings: T,
-    }
     if context.is_forwarded_cli() {
         return Ok(json_response(
             StatusCode::OK,
-            &Updated {
+            &UpdatedSettings {
                 success: true,
                 settings: CliSearchSettings {
                     version: reply_settings.snapshot().remote_settings_version,
@@ -202,7 +197,7 @@ pub(super) async fn apply(
     }
     Ok(json_response(
         StatusCode::OK,
-        &Updated {
+        &UpdatedSettings {
             success: true,
             settings: host.remote_settings_snapshot().await?,
         },

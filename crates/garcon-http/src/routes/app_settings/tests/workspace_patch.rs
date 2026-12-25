@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, settings::readable_executor_project_preferences};
 use garcon_interface::domain_error::DomainError;
 
 use super::*;
@@ -213,33 +213,49 @@ struct SearchHost {
 #[async_trait(?Send)]
 impl RemoteSettingsSource for SearchHost {
     async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
-        let saved = self.settings.snapshot();
-        Ok(AppSettingsSnapshot {
-            version: saved.remote_settings_version,
-            features: saved.features,
-            ui: Default::default(),
-            ui_effective: Default::default(),
-            paths: RemotePathSettings {
-                pinned_project_paths: Vec::new(),
-                browse_start_path: String::new(),
-                recent_project_paths: Vec::new(),
-                by_executor: None,
-            },
-            pinned_chat_ids: Vec::new(),
-            recent_agent_settings: Vec::new(),
-            execution_defaults: saved.execution_defaults.clone(),
-            project_base_path: "/synthetic".into(),
-            telegram: RemoteTelegramStatus {
-                bot_token_available: false,
-                bot_username: None,
-                bot_first_name: None,
-                recipient_username: None,
-                recipient_display_name: None,
-                recipient_linked: false,
-                pending_link: false,
-                link_url: None,
-            },
-        })
+        Ok(saved_settings_snapshot(&self.settings))
+    }
+}
+
+pub(super) fn saved_settings_snapshot(settings: &SettingsStore) -> AppSettingsSnapshot {
+    let saved = settings.snapshot();
+    let listed = |key: &str| {
+        saved.paths[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    AppSettingsSnapshot {
+        version: saved.remote_settings_version,
+        features: saved.features,
+        ui: Default::default(),
+        ui_effective: Default::default(),
+        paths: RemotePathSettings {
+            pinned_project_paths: listed("pinnedProjectPaths"),
+            browse_start_path: String::new(),
+            recent_project_paths: listed("recentProjectPaths"),
+            by_executor: saved
+                .paths
+                .get("byExecutor")
+                .map(readable_executor_project_preferences),
+        },
+        pinned_chat_ids: Vec::new(),
+        recent_agent_settings: Vec::new(),
+        execution_defaults: saved.execution_defaults.clone(),
+        project_base_path: "/synthetic".into(),
+        telegram: RemoteTelegramStatus {
+            bot_token_available: false,
+            bot_username: None,
+            bot_first_name: None,
+            recipient_username: None,
+            recipient_display_name: None,
+            recipient_linked: false,
+            pending_link: false,
+            link_url: None,
+        },
     }
 }
 

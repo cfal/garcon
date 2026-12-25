@@ -22,8 +22,9 @@ import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { searchNavigationPort } from './app-shell-search-navigation-test-port.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import type { ListChatsResponse } from '$lib/api/chats';
 import { NavigationStore } from '$lib/stores/navigation';
-import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
@@ -366,6 +367,14 @@ function unifiedSessions() {
 	};
 }
 
+const emptyChatList: ListChatsResponse = {
+	sessions: [],
+	workflowRuns: [],
+	sidebarOrder: [],
+	total: 0,
+	lastSelectedChatId: null,
+};
+
 describe('AppShell responsive workspace binding', () => {
 	let hoverMediaQuery: TestMediaQueryList;
 
@@ -384,6 +393,7 @@ describe('AppShell responsive workspace binding', () => {
 	afterEach(() => {
 		cleanup();
 		page.url = new URL('http://localhost');
+		page.params = {};
 		document.querySelector('[data-mobile-sidebar-focus-trigger]')?.remove();
 		testContext.current = null;
 		vi.unstubAllGlobals();
@@ -717,6 +727,147 @@ describe('AppShell responsive workspace binding', () => {
 		render(AppShell);
 
 		await waitFor(() => expect(sessions.refreshChats).toHaveBeenCalledOnce());
+	});
+
+	it('opens the empty landing only after hydration and preserves its dismissal across refreshes', async () => {
+		installContext();
+		const pending = deferred<ListChatsResponse>();
+		const listChats = vi.fn<() => Promise<ListChatsResponse>>()
+			.mockReturnValueOnce(pending.promise).mockResolvedValue(emptyChatList);
+		const sessions = new ChatSessionsStore({ listChats });
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await waitFor(() => expect(listChats).toHaveBeenCalledOnce());
+		expect(appShell.newChatDialogOpen).toBe(false);
+		pending.resolve(emptyChatList);
+		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
+		expect(appShell.newChatDialogRequestId).toBe(1);
+		appShell.closeNewChatDialog();
+		await sessions.quietRefreshChats();
+		await tick();
+		expect(appShell.newChatDialogOpen).toBe(false);
+		expect(appShell.newChatDialogRequestId).toBe(1);
+	});
+
+	it('keeps initial load errors visible and opens the landing after a successful retry', async () => {
+		installContext();
+		const listChats = vi.fn<() => Promise<ListChatsResponse>>()
+			.mockRejectedValueOnce(new Error('Chat list unavailable')).mockResolvedValue(emptyChatList);
+		const sessions = new ChatSessionsStore({ listChats });
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await waitFor(() => expect(sessions.chatListStatus).toBe('error'));
+		expect(appShell.newChatDialogOpen).toBe(false);
+		await sessions.refreshChats();
+		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
+	});
+
+	it('counts a retained draft and opens the landing after the last chat is removed', async () => {
+		installContext();
+		const sessions = new ChatSessionsStore({
+			listChats: async () => emptyChatList,
+		});
+		sessions.createDraft({ id: 'draft-1', projectPath: '/repo', startup: {
+			agentId: 'claude', model: 'opus', permissionMode: 'default', thinkingMode: 'none',
+			agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} }, firstMessage: 'Synthetic draft',
+		} });
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await waitFor(() => expect(sessions.chatListStatus).toBe('ready'));
+		expect(sessions.orderedChats).toHaveLength(1);
+		expect(appShell.newChatDialogOpen).toBe(false);
+		sessions.removeChat('draft-1');
+		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
+	});
+
+	it('defers the empty landing behind a registered modal until it closes, then opens once', async () => {
+		installContext();
+		const sessions = new ChatSessionsStore({
+			listChats: async () => emptyChatList,
+		});
+		sessions.createDraft({ id: 'draft-modal', projectPath: '/repo', startup: {
+			agentId: 'claude', model: 'opus', permissionMode: 'default', thinkingMode: 'none',
+			agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} }, firstMessage: 'Synthetic draft',
+		} });
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		const transientLayers = testContext.current!.transientLayers as TransientLayerRegistry;
+		render(AppShell);
+		await waitFor(() => expect(sessions.chatListStatus).toBe('ready'));
+		const unregister = transientLayers.register({
+			id: 'canvas-add-chats', kind: 'application-dialog', modality: 'main-inert',
+			isOpen: () => true, element: () => null, onEscape: () => true, restoreFocus: () => {},
+		});
+		sessions.removeChat('draft-modal');
+		await tick();
+		expect(appShell.newChatDialogOpen).toBe(false);
+		expect(appShell.newChatDialogRequestId).toBe(0);
+		unregister();
+		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
+		expect(appShell.newChatDialogRequestId).toBe(1);
+		appShell.closeNewChatDialog();
+		await sessions.quietRefreshChats();
+		await tick();
+		expect(appShell.newChatDialogOpen).toBe(false);
+		expect(appShell.newChatDialogRequestId).toBe(1);
+	});
+
+	it('preserves an explicit seeded New Chat and does not reopen it after dismissal', async () => {
+		installContext();
+		const sessions = new ChatSessionsStore({
+			listChats: async () => emptyChatList,
+		});
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.openNewChatDialog({ prefill: 'Synthetic seeded prompt' });
+		const transientLayers = testContext.current!.transientLayers as TransientLayerRegistry;
+		const unregister = transientLayers.register({
+			id: 'new-chat', kind: 'application-dialog', modality: 'main-inert',
+			isOpen: () => appShell.newChatDialogOpen, element: () => null,
+			onEscape: () => true, restoreFocus: () => {},
+		});
+		render(AppShell);
+		await waitFor(() => expect(sessions.chatListStatus).toBe('ready'));
+		expect(appShell.newChatDialogRequestId).toBe(1);
+		expect(appShell.newChatDialogSeed?.prefill).toBe('Synthetic seeded prompt');
+		appShell.closeNewChatDialog();
+		unregister();
+		await sessions.quietRefreshChats();
+		await tick();
+		expect(appShell.newChatDialogOpen).toBe(false);
+	});
+
+	it.each<{ target: string; url: string; params: Record<string, string> }>([
+		{ target: 'chat', url: '/chat/linked-chat', params: { id: 'linked-chat' } },
+		{ target: 'workflow run', url: '/?workflowRun=linked-run', params: {} },
+		{ target: 'scheduled task', url: '/?workflowSchedule=linked-schedule', params: {} },
+	])('leaves a $target deep link in control even when the hydrated list is empty', async ({ url, params }) => {
+		installContext();
+		page.url = new URL(url, 'http://localhost');
+		page.params = params;
+		const sessions = new ChatSessionsStore({
+			listChats: async () => emptyChatList,
+		});
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await waitFor(() => expect(sessions.chatListStatus).toBe('ready'));
+		expect(appShell.newChatDialogOpen).toBe(false);
+	});
+
+	it('opens the empty landing when a restored workspace references a chat that no longer exists', async () => {
+		const workspace = installContext();
+		await workspace.showChatInCurrentWindow('removed-chat');
+		const sessions = new ChatSessionsStore({
+			listChats: async () => emptyChatList,
+		});
+		testContext.current!.sessions = sessions;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		render(AppShell);
+		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
 	});
 
 	it.each([-1, 1])(

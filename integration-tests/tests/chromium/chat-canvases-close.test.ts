@@ -4,6 +4,7 @@ import type { ChatCanvas, CanvasListResponse } from '../../../contract/chat-canv
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 import { Deferred } from '../../support/deferred.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 const endpoint = '/api/v1/chat-canvases';
 const draftKey = 'chat-canvas-recovery-v1:diagram';
@@ -13,6 +14,7 @@ async function openCanvas({ page, integration }: ChromiumFixture) {
     id: 'diagram', content: { title: 'Diagram', nodes: [], connections: [] },
   });
   await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+  await dismissNewChatLanding(page);
   await reopenCanvas(page);
 }
 
@@ -39,6 +41,7 @@ test('dismisses overflow when Chat Views moves inline before opening Canvas', as
   await withChromiumFixture('canvas-add-menu-promotion', async ({ page, integration }) => {
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+    await dismissNewChatLanding(page);
     const overflow = page.locator('[data-workspace-window-add-trigger="window-files"]');
     await overflow.click();
     const menu = page.locator('[data-workspace-window-add-menu="window-files"][data-state="open"]');

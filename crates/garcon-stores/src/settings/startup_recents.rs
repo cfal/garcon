@@ -8,78 +8,98 @@ use garcon_contract::chat_modes::{
     normalize_thinking_mode,
 };
 use garcon_contract::executors::{LOCAL_EXECUTOR_ID, parse_executor_id};
+use garcon_contract::project_pins::{
+    ReconciledProjectPins, ordered_project_paths, reconcile_project_pins,
+};
 use garcon_contract::settings::{
     ExecutionDefaults, ExecutionDefaultsPatch, ExecutorProjectPreferences, RecentAgentSetting,
-    RemoteExecutionDefaults, parse_executor_project_preferences,
+    RemoteExecutionDefaults, parse_project_preferences_entry,
+    readable_executor_project_preferences,
 };
 use garcon_js::{OptionalNullable, array_index, trim};
 use serde_json::{Value, json};
 
 use super::settings_shared::{optional_string, record};
 
-pub(super) const RECENT_PROJECT_PATHS_LIMIT: usize = 10;
+pub(super) const INVALID_EXECUTOR_PROJECT_PREFERENCES: &str =
+    "Invalid executor project preferences";
 const RECENT_AGENT_SETTINGS_PER_EXECUTOR_LIMIT: usize = 20;
 
 fn optional_path(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !trim(text).is_empty())
 }
 
-fn dedupe_paths<'a>(entries: impl Iterator<Item = &'a Value>, limit: usize) -> Vec<String> {
-    let mut seen = HashSet::new();
-    entries
-        .filter_map(optional_path)
-        .filter(|path| seen.insert(*path))
-        .take(limit)
-        .map(str::to_owned)
-        .collect()
+pub(super) fn stored_project_paths(value: &Value) -> Vec<String> {
+    ordered_project_paths(
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    )
 }
 
-fn values(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
-}
-
-pub fn sorted_pinned_project_paths(value: &Value) -> Vec<String> {
-    let mut paths = dedupe_paths(values(value), usize::MAX);
-    paths.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
-    paths
-}
-
-pub(super) fn normalize_path_settings(paths: &Value) -> Result<Value, &'static str> {
+pub(super) fn normalize_path_settings(paths: &Value) -> Value {
     let mut result = record(paths);
     if paths["pinnedProjectPaths"].is_array() {
-        result.insert(
-            "pinnedProjectPaths".into(),
-            json!(sorted_pinned_project_paths(&paths["pinnedProjectPaths"])),
+        let pins = reconcile_project_pins(
+            &[],
+            &stored_project_paths(&paths["pinnedProjectPaths"]),
+            &stored_project_paths(&paths["recentProjectPaths"]),
         );
+        result.insert("pinnedProjectPaths".into(), json!(pins.pinned_paths));
+        result.insert("recentProjectPaths".into(), json!(pins.recent_paths));
     }
-    if let Some(raw) = paths.get("byExecutor") {
-        let parsed = parse_executor_project_preferences(raw)
-            .ok_or("Invalid executor project preferences")?;
-        result.insert("byExecutor".into(), json!(parsed));
+    if let Some(owners) = paths["byExecutor"].as_object() {
+        let mut owners = owners.clone();
+        for (id, preferences) in readable_executor_project_preferences(&paths["byExecutor"]) {
+            let ReconciledProjectPins {
+                pinned_paths,
+                recent_paths,
+            } = reconcile_project_pins(&[], &preferences.pinned_paths, &preferences.recent_paths);
+            let mut owner = record(&owners[&id]);
+            owner.insert("pinnedPaths".into(), json!(pinned_paths));
+            owner.insert("recentPaths".into(), json!(recent_paths));
+            owners.insert(id, Value::Object(owner));
+        }
+        result.insert("byExecutor".into(), Value::Object(owners));
     }
-    Ok(Value::Object(result))
+    Value::Object(result)
+}
+
+pub(super) fn writable_executor_owners(
+    paths: &Value,
+) -> Result<serde_json::Map<String, Value>, &'static str> {
+    match paths.get("byExecutor") {
+        None => Ok(Default::default()),
+        Some(Value::Object(owners)) => Ok(owners.clone()),
+        Some(_) => Err(INVALID_EXECUTOR_PROJECT_PREFERENCES),
+    }
+}
+
+pub(super) fn writable_executor_preferences(
+    owners: &serde_json::Map<String, Value>,
+    executor_id: &str,
+) -> Result<ExecutorProjectPreferences, &'static str> {
+    owners
+        .get(executor_id)
+        .map_or_else(
+            || Some(ExecutorProjectPreferences::default()),
+            |owner| parse_project_preferences_entry(executor_id, owner),
+        )
+        .ok_or(INVALID_EXECUTOR_PROJECT_PREFERENCES)
 }
 
 pub(super) fn sanitize_path_settings(raw: &Value) -> (Value, bool) {
     let raw_paths = &raw["paths"];
-    let pinned = sorted_pinned_project_paths(&raw_paths["pinnedProjectPaths"]);
-    let current = dedupe_paths(
-        values(&raw_paths["recentProjectPaths"]),
-        RECENT_PROJECT_PATHS_LIMIT,
-    );
-    let recent = current;
-    let pinned = json!(pinned);
-    let has_pinned = raw_paths["pinnedProjectPaths"].is_array();
-    let migrated = (has_pinned && raw_paths["pinnedProjectPaths"] != pinned)
-        || raw_paths["recentProjectPaths"]
-            .as_array()
-            .is_none_or(|previous| previous.len() != recent.len());
-    let mut paths = record(raw_paths);
-    if has_pinned {
-        paths.insert("pinnedProjectPaths".into(), pinned);
-    }
+    let mut paths = record(&normalize_path_settings(raw_paths));
+    let recent = stored_project_paths(paths.get("recentProjectPaths").unwrap_or(&Value::Null));
     paths.insert("recentProjectPaths".into(), json!(recent));
-    (Value::Object(paths), migrated)
+    let paths = Value::Object(paths);
+    let migrated = ["pinnedProjectPaths", "recentProjectPaths", "byExecutor"]
+        .iter()
+        .any(|key| paths.get(key) != raw_paths.get(key));
+    (paths, migrated)
 }
 
 fn protocol(value: &Value) -> Option<ApiProtocol> {
@@ -244,40 +264,24 @@ pub(super) fn record_recent_project_path(
     project_path: &Value,
     target_executor: &Value,
 ) -> Result<Value, &'static str> {
-    let updated = normalize_path_settings(paths)?;
+    let normalized = normalize_path_settings(paths);
     let Some(path) = optional_path(project_path) else {
-        return Ok(updated);
+        return Ok(normalized);
     };
     let executor = parse_executor_id(target_executor).ok_or("Invalid executor ID")?;
-    let mut updated = record(&updated);
+    let mut updated = record(&normalized);
+    let recorded = |previous: &[String]| {
+        ordered_project_paths(std::iter::once(path).chain(previous.iter().map(String::as_str)))
+    };
     if executor == LOCAL_EXECUTOR_ID {
-        let previous = updated.get("recentProjectPaths").unwrap_or(&Value::Null);
-        let path = json!(path);
-        let recent = dedupe_paths(
-            std::iter::once(&path).chain(values(previous)),
-            RECENT_PROJECT_PATHS_LIMIT,
-        );
-        updated.insert("recentProjectPaths".into(), json!(recent));
+        let previous = stored_project_paths(&normalized["recentProjectPaths"]);
+        updated.insert("recentProjectPaths".into(), json!(recorded(&previous)));
     } else {
-        let mut by_executor = updated
-            .get("byExecutor")
-            .and_then(parse_executor_project_preferences)
-            .unwrap_or_default();
-        let previous = by_executor
-            .entry(executor)
-            .or_insert_with(|| ExecutorProjectPreferences {
-                default_path: None,
-                recent_paths: Vec::new(),
-                pinned_paths: Vec::new(),
-            });
-        let candidates =
-            std::iter::once(path.to_owned()).chain(std::mem::take(&mut previous.recent_paths));
-        let mut seen = HashSet::new();
-        previous.recent_paths = candidates
-            .filter(|value| !trim(value).is_empty() && seen.insert(value.clone()))
-            .take(RECENT_PROJECT_PATHS_LIMIT)
-            .collect();
-        updated.insert("byExecutor".into(), json!(by_executor));
+        let mut owners = writable_executor_owners(&normalized)?;
+        let mut preferences = writable_executor_preferences(&owners, &executor)?;
+        preferences.recent_paths = recorded(&preferences.recent_paths);
+        owners.insert(executor, json!(preferences));
+        updated.insert("byExecutor".into(), Value::Object(owners));
     }
     Ok(Value::Object(updated))
 }

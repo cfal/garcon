@@ -10,7 +10,9 @@ use crate::chat_modes::{
     DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode,
     coerce_thinking_mode, is_permission_mode, normalize_thinking_mode,
 };
-use crate::executors::{ExecutorId, LOCAL_EXECUTOR_ID, is_remote_executor_id, parse_executor_id};
+use crate::executors::{
+    ExecutorId, LOCAL_EXECUTOR_ID, is_remote_executor_id_text, parse_executor_id,
+};
 use crate::generation_prompts::GENERATION_PROMPT_TEMPLATE_MAX_LENGTH;
 use crate::handoff_sizing::{
     AgentSwitchContextWindowTokens, parse_agent_switch_context_window_tokens,
@@ -289,7 +291,7 @@ pub struct RemotePathSettings {
     pub by_executor: Option<IndexMap<ExecutorId, ExecutorProjectPreferences>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutorProjectPreferences {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -314,7 +316,7 @@ pub fn parse_executor_project_preferences_patch(
     raw.iter()
         .map(|(id, candidate)| {
             let entry = candidate.as_object()?;
-            if !is_remote_executor_id(&Value::String(id.clone()))
+            if !is_remote_executor_id_text(id)
                 || entry
                     .keys()
                     .any(|key| !matches!(key.as_str(), "defaultPath" | "pinnedPaths"))
@@ -340,23 +342,37 @@ pub fn parse_executor_project_preferences_patch(
 pub fn parse_executor_project_preferences(
     value: &Value,
 ) -> Option<IndexMap<ExecutorId, ExecutorProjectPreferences>> {
-    let raw = value.as_object()?;
-    raw.iter()
-        .map(|(id, candidate)| {
-            let entry = candidate.as_object()?;
-            if !is_remote_executor_id(&Value::String(id.clone())) {
-                return None;
-            }
-            Some((
-                id.clone(),
-                ExecutorProjectPreferences {
-                    default_path: optional_string(entry.get("defaultPath"))?,
-                    recent_paths: string_array(field(entry, "recentPaths"))?,
-                    pinned_paths: string_array(field(entry, "pinnedPaths"))?,
-                },
-            ))
-        })
+    value
+        .as_object()?
+        .iter()
+        .map(|(id, entry)| Some((id.clone(), parse_project_preferences_entry(id, entry)?)))
         .collect()
+}
+
+pub fn readable_executor_project_preferences(
+    value: &Value,
+) -> IndexMap<ExecutorId, ExecutorProjectPreferences> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, entry)| Some((id.clone(), parse_project_preferences_entry(id, entry)?)))
+        .collect()
+}
+
+pub fn parse_project_preferences_entry(
+    executor_id: &str,
+    value: &Value,
+) -> Option<ExecutorProjectPreferences> {
+    let entry = value.as_object()?;
+    if !is_remote_executor_id_text(executor_id) {
+        return None;
+    }
+    Some(ExecutorProjectPreferences {
+        default_path: optional_string(entry.get("defaultPath"))?,
+        recent_paths: string_array(field(entry, "recentPaths"))?,
+        pinned_paths: string_array(field(entry, "pinnedPaths"))?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

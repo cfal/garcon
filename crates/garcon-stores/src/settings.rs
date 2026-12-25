@@ -17,7 +17,6 @@ pub use chat_order_store::{ChatOrderStateMutationResult, FailedChatReorder};
 pub use folder_store::FolderPatch;
 pub use saved_search_store::SavedSearchPatch;
 pub use settings_shared::sanitize_folder_filter;
-pub use startup_recents::sorted_pinned_project_paths;
 pub use store::{SettingsChange, SettingsStore, SettingsStoreOptions};
 pub use types::{ChatFolder, FolderFilter, FolderFilterStatus, ProjectSettings, SavedChatSearch};
 

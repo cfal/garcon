@@ -57,7 +57,6 @@ fn recorded_startup_recents_match() {
         |function, args| {
             let input = unknown(function, args.first())?;
             Ok(match function {
-                "sortedPinnedProjectPaths" => value(sorted_pinned_project_paths(&input)),
                 "sanitizePathSettings" => {
                     let (paths, migrated) = sanitize_path_settings(&input);
                     value(SanitizedPathCase {

@@ -30,8 +30,7 @@
 	import { chatViewSurfaceId } from '$lib/workspace/surface-types.js';
 	import ComposerSnippetPalette from '../composer/ComposerSnippetPalette.svelte';
 	import NewChatPreambleControls from '../../preambles/NewChatPreambleControls.svelte';
-	import ChatTagEditor from '../ChatTagEditor.svelte';
-	import ChatTagToggleButton from '../ChatTagToggleButton.svelte';
+	import NewChatTags from './NewChatTags.svelte';
 	import {
 		getLocalSettings,
 		getAppShell,
@@ -48,13 +47,9 @@
 		getOptionalWorkspaceShortcuts,
 	} from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
-	import ProjectPathField from '$lib/components/project-paths/ProjectPathField.svelte';
-	import NewChatPinnedPaths from './NewChatPinnedPaths.svelte';
-	import GitWorktreePickerModal from '$lib/components/git/GitWorktreePickerModal.svelte';
+	import NewChatProjectPicker from './NewChatProjectPicker.svelte';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
-	import X from '@lucide/svelte/icons/x';
 	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
-	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
 	import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
 	import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
 	import type { ChatId } from '$shared/chat-id';
@@ -308,7 +303,6 @@
 		untrack(() => form.reconcileAgentSelection(selectableAgentIds));
 	});
 
-	let pathInput: HTMLInputElement | null = $state(null);
 
 	$effect(() => {
 		if (!pendingTextareaFocus || !initialContentReady || form.showBrowser || !canFocusTextarea())
@@ -434,7 +428,9 @@
 
 	function handleSubmit(): void {
 		if (!form.canSubmit || promptTransformPending) return;
-		const command = conversationInput ? parseSnippetCommand(form.firstMessage) : { kind: 'none' as const };
+		const command = conversationInput
+			? parseSnippetCommand(form.firstMessage)
+			: { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(
 				command.error === 'short-name-required'
@@ -524,120 +520,31 @@
 </script>
 
 <div
-	class="min-w-0 p-2 sm:p-4"
+	class="flex min-w-0 flex-1 flex-col"
 	{@attach snippetExpansion.pending && snippetExpansionLayer}
 	{@attach promptRefinement.pending && !composerEditor.open && promptRefinement.layerAttachment}
 >
-	<div class="relative">
+	<div class="relative flex flex-1 flex-col">
 		<div
 			data-slot="new-chat-form-content"
+			class="flex flex-1 flex-col"
 			class:invisible={!initialContentReady}
 			class:pointer-events-none={!initialContentReady}
 			inert={!initialContentReady}
 			aria-hidden={!initialContentReady}
 		>
-			<div class="space-y-2">
-				<ProjectPathField
-					id="project-path-input"
-					aria-label={m.chat_new_chat_project_path()}
-					bind:ref={pathInput}
-					bind:value={form.projectPath}
-					readonly={form.isUpdatingPinnedPath}
-					inputmode={isMobile && form.filesAvailable ? 'none' : undefined}
-					placeholder={form.projectBasePath}
-					class="h-[42px] sm:pointer-fine:h-[38px]"
-					validationStatus={form.validationStatus}
-					validationError={form.validationError}
-					onfocus={(event) => {
-						if (isMobile && form.filesAvailable) event.currentTarget.blur();
-						if (form.isUpdatingPinnedPath) return;
-						form.handlePathFocus();
-					}}
-					onclick={() => {
-						if (isMobile && !form.isUpdatingPinnedPath) form.handlePathFocus();
-					}}
-					oninput={() => {
-						form.clearError();
-						form.resetTabCompletions();
-					}}
-					onkeydown={(event) => {
-						if (event.key === 'Tab' && form.filesAvailable) {
-							event.preventDefault();
-							if (form.isUpdatingPinnedPath) return;
-							void form.handleTabCompletion();
-						}
-						if (event.key === 'Enter') {
-							event.preventDefault();
-							form.showBrowser = false;
-							returnTextareaFocus();
-						}
-					}}
-					pin={{
-						isPinned: form.isPinnedPath,
-						disabled: !form.nonblankPath || form.isUpdatingPinnedPath,
-						loading: form.isUpdatingPinnedPath,
-						onToggle: () => form.togglePinnedPath(),
-					}}
-					browser={{
-						open: form.filesAvailable && form.showBrowser && !form.isUpdatingPinnedPath,
-						executorId: form.executorId,
-						executorContextKey: form.pathContextKey,
-						currentPath: form.nonblankPath || form.browseStartPath || form.projectBasePath,
-						basePath: form.projectBasePath,
-						isMobile,
-						onSelect: (path) => {
-							if (form.isUpdatingPinnedPath) return;
-							form.selectProjectPath(path);
-						},
-						onClose: async (reason) => {
-							form.showBrowser = false;
-							await tick();
-							if (reason === 'select') returnTextareaFocus();
-							else pathInput?.focus({ preventScroll: true });
-						},
-					}}
-					feedback={{
-						class: '-mt-1',
-						error: form.validationStatus === 'invalid' ? form.validationError : null,
-						worktree:
-							form.gitAvailable && form.gitRepoStatus === 'git'
-								? { disabled: form.isUpdatingPinnedPath, onOpen: () => void form.worktreePicker.open() }
-								: undefined,
-					}}
-				>
-					{#snippet leading()}
-						<ExecutorSelector
-							{executors}
-							executorId={form.executorId}
-							service="agents"
-							presentation="field"
-							class="h-[42px] w-full sm:pointer-fine:h-[38px] @min-[32rem]/project-target:w-auto @min-[32rem]/project-target:max-w-44"
-							onSelect={(executorId) => form.selectExecutor(executorId)}
-						/>
-					{/snippet}
-					<ChatTagToggleButton
-						active={form.chatTags.length > 0}
-						onToggle={() => form.toggleTagInput()}
-					/>
-					{#if onCancel}
-						<button
-							type="button"
-							onclick={cancelForm}
-							class="px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted/50 transition-colors"
-							title={m.editor_actions_close()}
-							aria-label={m.editor_actions_close()}
-						>
-							<X class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-						</button>
-					{/if}
-				</ProjectPathField>
-
-				<NewChatPinnedPaths {form} onPathSelected={returnTextareaFocus} />
-
-				<ChatTagEditor
+			<div
+				data-slot="new-chat-project-region"
+				class="flex flex-1 flex-col justify-center pb-12 sm:pb-16"
+			>
+				<NewChatProjectPicker {form} {isMobile} onPathSelected={returnTextareaFocus} />
+			</div>
+			<div data-slot="new-chat-session-options" class="space-y-2">
+				<NewChatTags
 					tags={form.chatTags}
 					knownTags={allKnownTags}
 					open={form.showTagInput}
+					onToggle={() => form.toggleTagInput()}
 					onAdd={(raw) => form.addTag(raw)}
 					onRemove={(tag) => form.removeTag(tag)}
 					onClose={() => (form.showTagInput = false)}
@@ -648,6 +555,7 @@
 						selection={form.preambles}
 						nonblankPath={form.nonblankPath}
 						validationStatus={form.validationStatus}
+						summaryEmptyLabel={m.chat_new_chat_preambles_add_to_session()}
 						onClear={() => form.preambles.setExplicit([])}
 					/>
 				{/if}
@@ -670,7 +578,9 @@
 							{/if}
 					</div>
 				{:else if form.modelSelectionPending}
-					<p role="status" class="text-sm text-muted-foreground">{m.chat_composer_loading_models()}</p>
+					<p role="status" class="text-sm text-muted-foreground">
+						{m.chat_composer_loading_models()}
+					</p>
 				{/if}
 			</div>
 
@@ -774,10 +684,6 @@
 		{/if}
 	</div>
 </div>
-
-{#if form.worktreePicker.isOpen}
-	<GitWorktreePickerModal session={form.worktreePicker} description={form.firstMessage} />
-{/if}
 
 {#if composerEditor.open}
 	{#snippet expandedEditorHeaderStatus()}

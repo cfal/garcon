@@ -2,6 +2,7 @@ DELETE /api/v1/api-provider-assignments
 DELETE /api/v1/api-providers
 DELETE /api/v1/app/folders
 DELETE /api/v1/app/saved-searches
+DELETE /api/v1/app/settings/project-path
 DELETE /api/v1/app/telegram/recipient
 DELETE /api/v1/app/telegram/token
 DELETE /api/v1/browser/tabs

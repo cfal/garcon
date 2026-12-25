@@ -11,6 +11,7 @@ import type {
 } from '../../../contract/scheduled-prompts.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 const DEFINITIONS_PATH = '/api/v1/workflows/definitions/publish';
 const SCHEDULES_PATH = '/api/v1/scheduled-prompts/workflows';
@@ -50,6 +51,7 @@ async function openWorkspace(page: Page, baseUrl: string): Promise<void> {
   if (await setup.isVisible({ timeout: 2_000 }).catch(() => false)) {
     await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
   }
+  await dismissNewChatLanding(page);
   await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
 }
 

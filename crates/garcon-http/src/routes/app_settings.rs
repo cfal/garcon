@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod patch;
+mod project_path;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,12 @@ pub struct AppSettingsSnapshot {
     pub execution_defaults: RemoteExecutionDefaults,
     pub project_base_path: String,
     pub telegram: RemoteTelegramStatus,
+}
+
+#[derive(Serialize)]
+struct UpdatedSettings<T> {
+    success: bool,
+    settings: T,
 }
 
 #[async_trait(?Send)]
@@ -114,6 +121,7 @@ pub fn create_app_settings_routes(
             }
         },
     );
+    let remove_project_path = project_path::removal_route(settings.clone(), host.clone());
     let put = Route::shared(RouteMetadata::default(), move |mut request, context| {
         let (settings, host) = (settings.clone(), host.clone());
         async move {
@@ -129,6 +137,10 @@ pub fn create_app_settings_routes(
         (
             "/api/v1/app/settings".into(),
             [(Method::GET, get), (Method::PUT, put)].into(),
+        ),
+        (
+            "/api/v1/app/settings/project-path".into(),
+            [(Method::DELETE, remove_project_path)].into(),
         ),
         (
             "/api/v1/app/generation/effective".into(),

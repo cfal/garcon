@@ -9,6 +9,7 @@ import type {
 } from '../../contract/workflow-types.js';
 import type { IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import type { ConfiguredDirectTestAgent } from './garcon-client.js';
+import { dismissNewChatLanding } from './new-chat-project.js';
 import {
   WORKFLOW_CONTROLLER_CAPABILITIES, chooseWorkflowModel, dismissWorkflowSetup, fillProjectPath, launchInputs, liveActions,
   modelInput as modelField, openLaunchDefaults, openLiveRunById, openWorkflowLibrary, projectInput as projectField,
@@ -170,6 +171,7 @@ workflow(name=${JSON.stringify(name)}, inputs={"project": "project", "writer": "
   await page.goto(integration.garcon.baseUrl);
 
   await dismissWorkflowSetup(page);
+  await dismissNewChatLanding(page);
   const runs = () => client.get<WorkflowRunsResponse>(WORKFLOW_RUNS);
 
   const library = await openWorkflowLibrary(page);
@@ -283,6 +285,7 @@ workflow(name=${JSON.stringify(name)}, run=run)
   const saved = await saveWorkflowSource(client, singleFileWorkflowBundle(source), name);
   const definitionId = saved.published.definitionId;
   await openWorkspaceRoot(page, integration);
+  await dismissNewChatLanding(page);
   const runs = () => client.get<WorkflowRunsResponse>(WORKFLOW_RUNS);
   const decisions = decisionRequests(page);
 
@@ -373,6 +376,7 @@ workflow(name=${JSON.stringify(name)}, inputs={"project": "project", "author": "
 `;
   const saved = await saveWorkflowSource(client, singleFileWorkflowBundle(source), name);
   await openWorkspaceRoot(page, integration);
+  await dismissNewChatLanding(page);
   const decisions = decisionRequests(page);
 
   const { launch } = await openSavedLaunch(page, name, saved.published.definitionId);

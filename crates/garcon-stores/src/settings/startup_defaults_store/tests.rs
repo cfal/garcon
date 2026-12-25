@@ -4,6 +4,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     settings::default_execution_defaults,
 };
+use serde_json::json;
 
 use super::*;
 
@@ -107,7 +108,7 @@ async fn keeps_record_chat_startup_best_effort_when_persistence_fails() {
 }
 
 #[tokio::test]
-async fn moves_duplicate_recent_targets_to_the_front_and_caps_the_list() {
+async fn caps_agent_recents_while_retaining_every_saved_project_path() {
     let root = tempfile::tempdir().unwrap();
     let store = open(root.path()).await;
     for index in (0..21).chain([5]) {
@@ -130,7 +131,7 @@ async fn moves_duplicate_recent_targets_to_the_front_and_caps_the_list() {
         1
     );
     let paths = state.paths["recentProjectPaths"].as_array().unwrap();
-    assert_eq!(paths.len(), 10);
+    assert_eq!(paths.len(), 21);
     assert_eq!(paths[0], "/workspace/project-5");
 }
 

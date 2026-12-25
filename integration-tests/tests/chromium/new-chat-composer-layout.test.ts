@@ -24,9 +24,8 @@ async function openNewChat(fixture: ChromiumFixture): Promise<Locator> {
     throw new Error(`SPA navigation failed with ${response?.status()}.`);
 
   await fixture.page
-    .getByRole("button", { name: "New Chat", exact: true })
-    .first()
-    .click();
+    .getByRole("dialog", { name: "New Chat", exact: true })
+    .waitFor({ state: "visible" });
   await fixture.page
     .getByRole("status", { name: "Loading chat defaults..." })
     .waitFor({ state: "detached" });
@@ -78,7 +77,8 @@ describe("Chromium New Chat composer layout", () => {
         await waitForAnimations(dialog);
 
         markPhase("checking iPhone safe-area containment");
-        const dialogBoxAtPhoneWidth = await bounds(dialog);
+        const form = dialog.locator('[data-slot="new-chat-form-content"]');
+        const dialogBoxAtPhoneWidth = await bounds(form);
         expect(dialogBoxAtPhoneWidth.x).toBeGreaterThanOrEqual(16);
         expect(
           dialogBoxAtPhoneWidth.x + dialogBoxAtPhoneWidth.width,
@@ -89,9 +89,9 @@ describe("Chromium New Chat composer layout", () => {
 
         markPhase("checking content containment at 360px width");
         await fixture.page.setViewportSize({ width: 360, height: 844 });
-        const dialogBoxAt360 = await bounds(dialog);
+        const dialogBoxAt360 = await bounds(form);
         expect(dialogBoxAt360.x).toBeGreaterThanOrEqual(16);
-        expect(dialogBoxAt360.x + dialogBoxAt360.width).toBeLessThanOrEqual(344);
+        expect(dialogBoxAt360.x + dialogBoxAt360.width).toBeLessThanOrEqual(332);
         expect(
           await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
         ).toBe(true);
@@ -231,10 +231,10 @@ describe("Chromium New Chat composer layout", () => {
         );
         await modelPopover.waitFor({ state: "visible" });
         const [dialogBox, popoverBox] = await Promise.all([
-          bounds(dialog),
+          bounds(form),
           bounds(modelPopover),
         ]);
-        expect(dialogBox.width).toBeGreaterThanOrEqual(600);
+        expect(dialogBox.width).toBe(576);
         expect(dialogBox.x).toBeGreaterThanOrEqual(8);
         expect(dialogBox.x + dialogBox.width).toBeLessThanOrEqual(632);
         expect(popoverBox.x).toBeGreaterThanOrEqual(8);
@@ -261,13 +261,16 @@ describe("Chromium New Chat composer layout", () => {
         await expectLocator(addTrigger).toHaveCount(0);
         await expectLocator(settingsMenu).toHaveCount(0);
         markPhase("returning to the path field with an outside click");
-        const pathInput = dialog.locator('#project-path-input');
+        await dialog.getByRole('button', { name: 'Choose folder', exact: true }).click();
+        const pathInput = dialog.getByLabel('Project Path', { exact: true });
+        await expectLocator(pathInput).toBeFocused();
+        await pathInput.press("Escape");
+        await expectLocator(fixture.page.locator('[data-slot="directory-browser"]')).toHaveCount(0);
         await longModelTrigger.click();
         await modelPopover.waitFor();
         await pathInput.click({ position: { x: (await bounds(pathInput)).width - 16, y: 16 } });
         await modelPopover.waitFor({ state: "detached" });
         await expectLocator(pathInput).toBeFocused();
-        await pathInput.press("Escape");
         await expectLocator(fixture.page.locator('[data-slot="directory-browser"]')).toHaveCount(0);
         markPhase("dropping the agent prefix before folding any buttons");
         await bottomBar.evaluate(bar => {

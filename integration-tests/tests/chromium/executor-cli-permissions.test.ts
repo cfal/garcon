@@ -6,6 +6,7 @@ import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 const WORKSPACE_POLICY_PATH = '/api/v1/script-permissions/workspace';
 const executorPolicyPath = (executorId: string) => `/api/v1/script-permissions/executors/${executorId}`;
@@ -36,6 +37,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       const workspacePolicy = () => client.get<WorkspaceScriptPolicySnapshot>(WORKSPACE_POLICY_PATH);
       const before = await workspacePolicy();
       await page.goto(integration.garcon.baseUrl);
+      await dismissNewChatLanding(page);
       const settings = await openPermissionsSettings(page);
       const open = async (label: string) => {
         await settings.getByRole('button', { name: `Permissions for ${label}`, exact: true }).click();

@@ -8,6 +8,7 @@ import {
 } from '../../support/browser-select.js';
 import { authenticateChromiumContext } from '../../support/chromium-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 import { requireCurrentWebBuild } from '../../support/web-build-gate.js';
 
 test.skipIf(!browserExecutablePath)('mobile WebKit paints a preview and forwards touch input', async () => {
@@ -37,6 +38,7 @@ test.skipIf(!browserExecutablePath)('mobile WebKit paints a preview and forwards
         });
         const page = await context.newPage();
         await page.goto(`${integration.garcon.baseUrl}/`);
+        await dismissNewChatLanding(page);
         await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().tap();
         await page.getByRole('menuitem', { name: /Touch target/ }).tap();
         const canvas = page.locator('canvas:visible').first();
@@ -85,6 +87,7 @@ test.skipIf(!browserExecutablePath)('mobile WebKit taps a native select option p
         });
         const page = await context.newPage();
         await page.goto(`${integration.garcon.baseUrl}/`);
+        await dismissNewChatLanding(page);
         await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().tap();
         await page.getByRole('menuitem', { name: /Select closed/ }).tap();
         const canvas = page.locator('canvas:visible').first();

@@ -10,6 +10,7 @@ import { withTimeout } from '../../support/deferred.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 import { importAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions } from '../../support/workflow-browser-scenarios.js';
 import { chooseWorkflowModel, configureLaunch, editorSurface, liveActions, openLaunchDefaults, openLiveRunById, openNewWorkflow, openWorkflowLibrary, recordLiveDecision, refreshLaunchPreview, runSurface, saveAndRun, savedRow, selectLaunchExecutor, showSimulationPane } from '../../support/workflow-browser.js';
 
@@ -18,13 +19,14 @@ const CHOICE_SOURCE = `async def run(wf, inputs):
 workflow(name="Synthetic choice", run=run)
 `;
 
-async function openWorkspace(page: Page, baseUrl: string): Promise<void> {
+async function openWorkspace(page: Page, baseUrl: string, chatId?: string): Promise<void> {
   await page.setViewportSize({ width: 2200, height: 1000 });
-  await page.goto(baseUrl);
+  await page.goto(chatId ? `${baseUrl}/chat/${chatId}` : baseUrl);
   const setup = page.getByRole('dialog', { name: 'Setup' });
   if (await setup.isVisible({ timeout: 2_000 }).catch(() => false)) {
     await setup.getByRole('button', { name: 'Close', exact: true }).last().click();
   }
+  if (!chatId) await dismissNewChatLanding(page);
   await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
 }
 
@@ -550,7 +552,7 @@ workflow(name="Synthetic approval", run=run)`),
       await withTimeout(held.received, 20_000, () => 'Workflow agent did not request its completion');
       const watchRun = decision === 'Allow once';
       if (watchRun) {
-        await openWorkspace(page, `${integration.garcon.baseUrl}/chat/${target}`);
+        await openWorkspace(page, integration.garcon.baseUrl, target);
         await openLiveRunById(page, run.runId);
       }
       const surface = runSurface(page, `workflow-run:${run.runId}`);
@@ -733,6 +735,7 @@ test('logout clears local workflow drafts while saved workflows remain in the Li
     await page.getByLabel('Username', { exact: true }).fill(integration.garcon.credentials!.username);
     await page.getByLabel('Password', { exact: true }).fill(integration.garcon.credentials!.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await dismissNewChatLanding(page);
     await expect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
     const reopenedLibrary = await openWorkflowLibrary(page);
     await expect(reopenedLibrary.locator(`[data-workflow-library-definition="${definition.definitionId}"]`)).toBeVisible();

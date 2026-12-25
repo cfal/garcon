@@ -246,7 +246,7 @@ async fn set_path_settings_merges_a_patch() {
 }
 
 #[tokio::test]
-async fn sorts_pinned_project_paths_alphabetically_when_path_settings_change() {
+async fn preserves_pinned_project_age_when_path_settings_change() {
     let root = tempfile::tempdir().unwrap();
     LocalSet::new()
         .run_until(async {
@@ -262,10 +262,10 @@ async fn sorts_pinned_project_paths_alphabetically_when_path_settings_change() {
             assert_eq!(
                 paths["pinnedProjectPaths"],
                 json!([
+                    "/workspace/zeta",
                     " /workspace/alpha ",
-                    "/workspace/alpha",
                     "/workspace/beta",
-                    "/workspace/zeta"
+                    "/workspace/alpha"
                 ])
             );
             assert_eq!(
@@ -289,10 +289,10 @@ async fn normalizes_persisted_pinned_project_paths_on_load() {
     assert_eq!(
         value(&store.snapshot().paths)["pinnedProjectPaths"],
         json!([
+            "/workspace/zeta",
             " /workspace/alpha ",
-            "/workspace/alpha",
             "/workspace/beta",
-            "/workspace/zeta"
+            "/workspace/alpha"
         ])
     );
 }

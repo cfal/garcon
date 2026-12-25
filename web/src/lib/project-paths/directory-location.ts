@@ -1,4 +1,5 @@
 import { isWithinExecutorPath } from '$shared/executor-path';
+import { projectPathKey } from '$shared/project-path-preferences';
 
 export interface TypedDirectoryPath {
 	readonly directory: string;
@@ -11,7 +12,7 @@ export interface DirectoryBreadcrumb {
 }
 
 export function normalizeDirectoryPath(path: string): string {
-	return path.replace(/\/+$/, '') || '/';
+	return projectPathKey(path).replace(/\/+$/, '') || '/';
 }
 
 export function isWithinBasePath(path: string, basePath: string): boolean {
@@ -19,6 +20,7 @@ export function isWithinBasePath(path: string, basePath: string): boolean {
 }
 
 export function splitTypedDirectoryPath(typed: string): TypedDirectoryPath {
+	typed = projectPathKey(typed);
 	const lastSlash = typed.lastIndexOf('/');
 	if (lastSlash < 0) return { directory: '/', partial: '' };
 	return { directory: typed.slice(0, lastSlash) || '/', partial: typed.slice(lastSlash + 1) };

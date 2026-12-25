@@ -3,10 +3,12 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 test('settings search preserves drafts and opens matching sections on desktop and mobile', async () => {
   await withChromiumFixture('settings-search', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -61,6 +63,7 @@ test('settings search preserves drafts and opens matching sections on desktop an
 test('settings search cancels a queued permissions target when navigation changes', async () => {
   await withChromiumFixture('settings-search-cancel', async ({ page, integration, assertNoBrowserErrors }) => {
     await page.goto(integration.garcon.baseUrl);
+    await dismissNewChatLanding(page);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });

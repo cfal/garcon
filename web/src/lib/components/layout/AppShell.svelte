@@ -41,6 +41,7 @@
 		getLocalSettings,
 		getNotifications,
 		getSidebarSearch,
+		getTransientLayers,
 		getWorkspaceCoordinator,
 		getWorkflowWorkspace,
 		setChatDrafts,
@@ -48,6 +49,11 @@
 	} from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { WsConnectionNotificationPresenter } from '$lib/ws/connection-notifications';
+	import { appPathname } from '$lib/deployment/paths';
+	import { selectedTicketFromUrl } from '$lib/tickets/catalog/ticket-deep-link.js';
+	import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
+	import { selectedWorkflowRunFromUrl } from '$lib/workflows/runs/workflow-run-link.js';
+	import { isBareChatRoute } from './app-shell-route';
 	import { focusedConversationTarget, resolveAdjacentChatId } from './app-shell-chat-navigation';
 	import { bindAppShellRoute } from './app-shell-route-sync.svelte.js';
 	import NewChatDialog from '../chat/new-chat/NewChatDialog.svelte';
@@ -72,6 +78,7 @@
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
 	import { AppShellChatNavigationController } from './app-shell-chat-navigation-controller.svelte.js';
+	import { bindEmptyWorkspaceLanding } from './empty-workspace-landing-binding.svelte.js';
 	import type { DrawerComposerSelection } from '$lib/stores/app-shell.svelte.js';
 	import { ChatListAutohideState } from './chat-list-autohide-state.svelte.js';
 
@@ -245,6 +252,26 @@
 				error instanceof Error ? error.message : m.notifications_delete_chat_failed(),
 			);
 		},
+	});
+	bindEmptyWorkspaceLanding({
+		openNewChat: handleNewChat,
+		sessions,
+		workflows,
+		transientLayers: getTransientLayers(),
+		shell: appShell,
+		getNavigation: () => ({
+			isBareRoute: isBareChatRoute(appPathname(page.url.pathname)),
+			hasNavigationTarget: Boolean(
+				page.params.id ||
+					selectedTicketFromUrl(page.url) ||
+					selectedWorkflowRunFromUrl(page.url) ||
+					workflowOriginFromUrl(page.url.searchParams) ||
+					sessions.selectedChatId ||
+					chatNavigation.pendingChatTarget ||
+					chatNavigation.pendingWorkflowRunTarget ||
+					activeWorkflowRunId(),
+			),
+		}),
 	});
 
 	bindAppShellRoute(chatNavigation);

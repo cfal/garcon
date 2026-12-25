@@ -11,6 +11,7 @@ import type {
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 import {
   configureLaunch, refreshLaunchPreview, dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface,
 } from '../../support/workflow-browser.js';
@@ -43,6 +44,7 @@ async function setup(page: Page, fixture: IntegrationFixture): Promise<WorkflowD
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.goto(fixture.garcon.baseUrl);
   await dismissWorkflowSetup(page);
+  await dismissNewChatLanding(page);
   return definition;
 }
 

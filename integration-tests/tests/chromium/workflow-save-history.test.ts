@@ -8,6 +8,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 import {
   configureLaunch, refreshLaunchPreview, saveAndRun, dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface, sourceContent,
 } from '../../support/workflow-browser.js';
@@ -126,6 +127,7 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     await page.setViewportSize({ width: 1800, height: 1000 });
     await page.goto(integration.garcon.baseUrl);
     await dismissWorkflowSetup(page);
+    await dismissNewChatLanding(page);
     const library = await openWorkflowLibrary(page);
     await expect(library.getByRole('button', { name: 'New', exact: true })).toBeVisible();
     await expect(library.getByRole('button', { name: 'Import', exact: true })).toBeVisible();

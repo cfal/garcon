@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Page } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 
 async function settingsChunk(baseUrl: string) {
   const manifest = await Bun.file(new URL('../../../web/.svelte-kit/output/client/.vite/manifest.json', import.meta.url)).json();
@@ -17,6 +18,7 @@ test('first-use Settings opens offline and reopens when connectivity returns', a
     const baseUrl = integration.garcon.baseUrl;
     const chunk = await settingsChunk(baseUrl);
     await page.goto(baseUrl);
+    await dismissNewChatLanding(page);
     await browserExpect(page.getByRole('button', { name: 'More actions', exact: true })).toBeVisible();
     await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
     expect(await page.evaluate(url => performance.getEntriesByName(url).length, chunk)).toBe(0);
@@ -49,6 +51,7 @@ test('Settings exposes a working recovery action after its module fails to load'
       return route.abort('failed');
     });
     await page.goto(baseUrl);
+    await dismissNewChatLanding(page);
     await withExpectedConsoleErrors(['Failed to load resource: net::ERR_FAILED'], async () => {
       await openSettings(page);
       const reload = page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Reload application' });
@@ -57,6 +60,7 @@ test('Settings exposes a working recovery action after its module fails to load'
       await page.unroute(chunk);
       await Promise.all([page.waitForEvent('domcontentloaded'), reload.click()]);
     });
+    await dismissNewChatLanding(page);
     const loaded = page.waitForResponse(chunk);
     await openSettings(page);
     expect((await loaded).ok()).toBe(true);

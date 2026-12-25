@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ChatCanvas } from '../../../contract/chat-canvas.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { dismissNewChatLanding } from '../../support/new-chat-project.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 
 test('Space selects the focused canvas node and Shift+Space extends the selection', async () => {
@@ -14,6 +15,7 @@ test('Space selects the focused canvas node and Shift+Space extends the selectio
     };
     await integration.client.post('/api/v1/chat-canvases', { id: 'diagram', content });
     await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+    await dismissNewChatLanding(page);
     await collapseCanonicalFilesWindow(page);
     await clickWorkspaceWindowAddAction(page, 'Open Canvas');
     const node = (id: string) => page.locator(`.svelte-flow__node[data-id="${id}"]`);
@@ -56,6 +58,7 @@ test('commits a grouped selection drag as one ordered, undoable edit', async () 
     await page.goto(integration.garcon.baseUrl, {
       waitUntil: 'domcontentloaded',
     });
+    await dismissNewChatLanding(page);
     await collapseCanonicalFilesWindow(page);
     await clickWorkspaceWindowAddAction(page, 'Open Canvas');
     await page

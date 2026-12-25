@@ -24,6 +24,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         }),
       } });
       await page.goto(integration.garcon.baseUrl);
+      await page.getByRole('dialog', { name: 'New Chat', exact: true })
+        .getByRole('button', { name: 'Close', exact: true }).click();
       await page.clock.install();
 
       const validations: string[] = [];

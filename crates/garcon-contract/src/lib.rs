@@ -101,6 +101,8 @@ pub mod models;
 pub mod native_session_lookup;
 pub mod preamble_prefix;
 pub mod preambles;
+pub mod project_path_preferences;
+pub mod project_pins;
 pub mod project_resolution;
 pub mod prompt_refinement;
 #[cfg(test)]
