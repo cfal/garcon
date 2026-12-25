@@ -143,6 +143,21 @@ test('child and any-chat calls check separate rules even for a direct child', as
   }, { prepareControllerWorkspace });
 }, 60_000);
 
+test('caller mode refusal does not disclose whether the target chat exists', async () => {
+  await withIntegrationFixture('script-mode-target-disclosure', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'mode target disclosure');
+    const target = accepted(await run('return start_chat("Existing target")'));
+    await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
+    await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'ask' });
+    const existing = await run(`return resume_chat("${target.chat_id}", "Broader mode", permission_mode="bypassPermissions")`);
+    const missing = await run(`return resume_chat("${fixture.newChatId()}", "Broader mode", permission_mode="bypassPermissions")`);
+    expect(existing).toMatchObject({ status: 'error', effects: [] });
+    expect(missing).toMatchObject({ status: 'error', effects: [] });
+    expect(existing.error).toEqual(missing.error);
+    expect(existing.error).toMatchObject({ code: 'CHILD_COMMAND_REFUSED', message: expect.stringContaining('permission_mode') });
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
 test('direct API callers need one approval for each outside project even in bypass', async () => {
   await withIntegrationFixture('script-any-folder', async fixture => {
     const { client, executionDirs, directAgents, fakeProviders: { openAi } } = fixture;

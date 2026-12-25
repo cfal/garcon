@@ -618,6 +618,18 @@ impl Operations {
             }
         };
         let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
+        let origin = &request.invocation.origin;
+        let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
+        if let Some(input) = resume.filter(|_| !origin.legacy)
+            && input
+                .settings
+                .permission_mode
+                .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
+        {
+            return Err(selection_refuse(
+                StartSelectionErrorCode::UnsupportedPermissionMode,
+            ));
+        }
         let binding = membership(&self.scope, sender, &chat, mode, any_chat).ok_or_else(|| {
             *admission = Some(AgentChildAdmissionOutcome::Rejected {
                 reason: AgentChildRejectionReason::NotDelegated,
@@ -625,7 +637,6 @@ impl Operations {
             });
             refuse()
         })?;
-        let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
         if mode == DeliveryMode::Resume
             && self
@@ -641,7 +652,6 @@ impl Operations {
                 "The chat's executor is unavailable. Resume it when the executor is available, or choose another chat.",
             ));
         }
-        let origin = &request.invocation.origin;
         let delegation = if mode == DeliveryMode::Parent || !origin.legacy {
             None
         } else {
@@ -671,14 +681,6 @@ impl Operations {
         let mut exact = false;
         let run = if let Some(input) = resume.filter(|_| !origin.legacy) {
             let settings = &input.settings;
-            if settings
-                .permission_mode
-                .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
-            {
-                return Err(selection_refuse(
-                    StartSelectionErrorCode::UnsupportedPermissionMode,
-                ));
-            }
             let run = tokio::time::timeout_at(
                 request.budget.deadline(),
                 self.resume_run(input, &mut selected, from.permission_mode, &command),
