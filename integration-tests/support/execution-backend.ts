@@ -62,11 +62,11 @@ function canListen(port: number): Promise<boolean> {
   });
 }
 
-export async function reusableListenPort(reservedPorts: readonly number[] = []): Promise<number> {
+export async function reusableListenPort(): Promise<number> {
   const floor = await ephemeralPortFloor();
   for (let attempt = 0; attempt < 20; attempt++) {
     const port = floor - 1 - Math.floor(Math.random() * WORKER_PORT_SPAN);
-    if (port >= 1024 && !reservedPorts.includes(port) && await canListen(port)) return port;
+    if (port >= 1024 && await canListen(port)) return port;
   }
   throw new Error(`No free worker port below the ephemeral range at ${floor}`);
 }
@@ -102,7 +102,9 @@ export class ExecutorProcess {
       this.#logs.push({ text: line, receivedAt });
     };
     this.#pumps = [pumpLines(child.stdout, 'stdout', () => {}, capture), pumpLines(child.stderr, 'stderr', () => {}, capture)];
-    void child.exited.then((code) => {
+    void child.exited.then(async (code) => {
+      if (this.#stopping) return;
+      await Promise.allSettled(this.#pumps);
       if (this.#stopping) return;
       const error = new Error(`Execution worker exited (${code})\n${this.#describeLogs()}`);
       this.#unexpectedExit = error;
@@ -186,6 +188,10 @@ export class ExecutorProcess {
     this.assertNoUnexpectedExit();
   }
 
+  addressInUse(error: unknown): boolean {
+    return this.#unexpectedExit !== null && addressInUse(error);
+  }
+
   assertNoUnexpectedExit(): void {
     if (this.#unexpectedExit) throw this.#unexpectedExit;
   }
@@ -247,10 +253,6 @@ export class ExecutionBackendFixture {
       options.onListenerReady?.(controller.baseUrl);
       this.#controllerUrl = controller.baseUrl;
       this.#controllerAuthToken = controller.authToken;
-      if (this.#executorId && workerUrl && workerConnection?.kind === 'listen'
-        && workerConnection.port !== Number(workerUrl.port)) {
-        await this.#updateWorkerConnection(workerUrl);
-      }
       if (this.backend === 'remote-controller-dials') {
         if (!this.#worker) {
           await launchWorker(this.#workerLaunch?.connection ?? { kind: 'listen', port: 0 });
@@ -287,6 +289,10 @@ export class ExecutionBackendFixture {
         }
         if (!this.#worker) await launchWorker(this.#workerLaunch!.connection);
       }
+      if (this.#executorId && workerUrl && workerConnection?.kind === 'listen'
+        && workerConnection.port !== Number(workerUrl.port)) {
+        await this.#updateWorkerConnection(workerUrl);
+      }
       if (!this.#worker) throw new Error('Remote lane did not launch a worker');
       await this.#worker!.connected();
       await this.#waitReady(readiness);
@@ -304,14 +310,16 @@ export class ExecutionBackendFixture {
 
   async #startWorker(input: Parameters<typeof ExecutorProcess.start>[0]): Promise<URL | null> {
     let connection = input.connection;
-    let retries = 0;
     for (;;) {
       this.#workerLaunch = { ...input, connection };
       this.#worker = await ExecutorProcess.start(this.#workerLaunch);
-      this.executionProcessIds.add(this.#worker.child.pid);
-      if (connection.kind === 'dial') return null;
+      if (connection.kind === 'dial') {
+        this.executionProcessIds.add(this.#worker.child.pid);
+        return null;
+      }
       try {
         const listening = new URL(await this.#worker.listening());
+        this.executionProcessIds.add(this.#worker.child.pid);
         this.#workerLaunch = {
           ...this.#workerLaunch,
           connection: { ...connection, port: Number(listening.port) },
@@ -320,8 +328,7 @@ export class ExecutionBackendFixture {
         url.hostname = '127.0.0.1';
         return url;
       } catch (error) {
-        if (!addressInUse(error) || retries === 2) throw error;
-        retries += 1;
+        if (connection.port === 0 || !this.#worker.addressInUse(error)) throw error;
         const worker = this.#worker;
         this.#completedLogs.push(...worker.logEntries);
         await worker.stop().catch(() => undefined);
