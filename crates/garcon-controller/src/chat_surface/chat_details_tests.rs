@@ -172,3 +172,48 @@ async fn chat_details_map_a_ledger_view_refusal_by_its_admission_and_pass_the_re
         })
         .await;
 }
+
+#[test]
+fn failed_broadcast_serialization_publishes_nothing_and_later_message_is_published_once() {
+    use garcon_test_doubles::RecordingLogger;
+
+    struct Unencodable;
+
+    impl serde::Serialize for Unencodable {
+        fn serialize<S: serde::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("synthetic encode failure"))
+        }
+    }
+
+    let logger = RecordingLogger::default();
+    let mut published: Vec<Vec<u8>> = Vec::new();
+
+    if let Some(payload) = encode(
+        garcon_contract::ws_events::EventKey::ChatMessages,
+        &Unencodable,
+        &logger,
+    ) {
+        published.push(payload);
+    }
+    assert!(published.is_empty());
+    let warnings = logger.warnings();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].0.contains("ChatMessages"));
+    assert!(warnings[0].0.contains("synthetic encode failure"));
+
+    let valid = garcon_contract::ws_events::ServerWsMessage::ChatProcessingUpdated(
+        garcon_contract::ws_events::ChatProcessingUpdatedMessage::new(
+            "1000000000000001".to_owned(),
+            None,
+        ),
+    );
+    if let Some(payload) = encode(valid.event_key(), &valid, &logger) {
+        published.push(payload);
+    }
+    assert_eq!(published.len(), 1);
+    assert_eq!(logger.warnings().len(), 1);
+    assert_eq!(
+        garcon_js::json::from_slice::<serde_json::Value>(&published[0]).unwrap()["type"],
+        serde_json::json!("chat-processing-updated"),
+    );
+}

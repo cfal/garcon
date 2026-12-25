@@ -69,8 +69,7 @@ async fn child_terminal_fans_out_the_parent_result_before_followup_child_idle() 
 
                 let (release, held) = oneshot::channel::<()>();
                 drop(fixture.wiring.queue.schedule(CHAT, "hold child terminal", async {
-                    held.await?;
-                    Ok(())
+                    let _ = held.await;
                 }));
                 let turn = TurnEventMetadata {
                     turn_id: Some(TURN.into()), client_request_id: Some(REQUEST.into()),

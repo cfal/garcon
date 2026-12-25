@@ -14,9 +14,11 @@ pub(crate) use startup::{
     ChatSurfaceOptions, QuiescedChatSurface, StartedChatSurface, start_chat_surface,
 };
 
+use garcon_contract::ws_events::EventKey::ChatExecutionControlUpdated;
 use std::{cell::OnceCell, collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::log::create_logger;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_base::{log::AgentLogger, subscription::Subscription};
 use garcon_chats::{
@@ -42,7 +44,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome, chat_id::ChatId, chat_view::ResendCandidate,
-    error_codes::ErrorCode, executors::effective_executor_id,
+    error_codes::ErrorCode, executors::effective_executor_id, ws_events::EventKey,
 };
 use garcon_execution::{
     agent_registry::{AdoptionChatRegistry, AgentRegistry},
@@ -85,6 +87,7 @@ use garcon_ledger::{
 };
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
+use serde::Serialize;
 
 use crate::execution::ExecutionAdoption;
 
@@ -517,6 +520,27 @@ impl ChatReadStartup {
     }
 }
 
+fn encode<T: Serialize>(key: EventKey, event: &T, logger: &dyn Logger) -> Option<Vec<u8>> {
+    serde_json::to_vec(event)
+        .inspect_err(|error| logger.warn(&format!("failed to broadcast {key:?}: {error}")))
+        .ok()
+}
+
+fn publisher<T: Serialize + 'static>(
+    sockets: &Rc<BrowserSockets>,
+    key: fn(&T) -> EventKey,
+) -> Rc<dyn Fn(T)> {
+    let sockets = Rc::downgrade(sockets);
+    let logger = create_logger("server");
+    Rc::new(move |event| {
+        if let Some(sockets) = sockets.upgrade()
+            && let Some(payload) = encode(key(&event), &event, &logger)
+        {
+            sockets.publish(CHAT_TOPIC, &payload.into());
+        }
+    })
+}
+
 impl ChatReadSurface {
     pub(crate) fn wire_events(
         &self,
@@ -545,24 +569,8 @@ impl ChatReadSurface {
             resend_candidates: self.resend_candidates.clone(),
             queued_resend_candidates: self.queued_resend_candidates.clone(),
             needs_resend_candidates: self.needs_resend_candidates.clone(),
-            publish: {
-                let sockets = Rc::downgrade(sockets);
-                Rc::new(move |event| {
-                    if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
-                    }
-                    Ok(())
-                })
-            },
-            publish_execution_control: {
-                let sockets = Rc::downgrade(sockets);
-                Rc::new(move |event| {
-                    if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
-                    }
-                    Ok(())
-                })
-            },
+            publish: publisher(sockets, |event| event.event_key()),
+            publish_execution_control: publisher(sockets, |_| ChatExecutionControlUpdated),
         });
         let unsubscribe = wiring.wire_transcript(agents);
         (wiring, unsubscribe)
