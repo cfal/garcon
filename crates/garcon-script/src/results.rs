@@ -1,5 +1,6 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
+use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{
     SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptChatListPage, ScriptExportChatResult,
@@ -297,47 +298,47 @@ fn project_message(value: Json, depth: usize, raw: bool) -> Json {
         return value;
     }
     match value {
-        Json::Array(items) => Json::Array(
-            items
-                .into_iter()
-                .filter(|item| !item.is_null())
-                .map(|item| project_message(item, depth + 1, raw))
-                .collect(),
-        ),
-        Json::Object(fields) => {
-            let mut fields: serde_json::Map<_, _> = fields
-                .into_iter()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(key, value)| {
-                    let opaque = raw
-                        || matches!(key.as_str(), "content" | "input" | "permissions" | "reason");
-                    (
-                        if raw { key } else { snake_case(&key) },
-                        project_message(value, depth + 1, opaque),
-                    )
-                })
-                .collect();
-            if !raw
-                && let Some(tool) = fields
-                    .get("type")
-                    .and_then(Json::as_str)
-                    .and_then(|kind| kind.strip_suffix("-tool-use"))
-            {
-                let tool = tool.to_owned();
-                fields.remove("type");
-                let mut call = json!({
-                    "type": "tool-use",
-                    "timestamp": fields.remove("timestamp"),
-                    "tool_id": fields.remove("tool_id"),
-                    "tool": tool,
-                });
-                call["input"] = Json::Object(fields);
-                return call;
-            }
-            Json::Object(fields)
-        }
+        Json::Array(items) => items
+            .into_iter()
+            .filter(|item| !item.is_null())
+            .map(|item| project_message(item, depth + 1, raw))
+            .collect(),
+        Json::Object(fields) => fields
+            .into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| {
+                let raw_value = raw
+                    || matches!(
+                        key.as_str(),
+                        "agentStates" | "content" | "input" | "permissions" | "reason"
+                    );
+                (
+                    if raw { key } else { snake_case(&key) },
+                    project_message(value, depth + 1, raw_value),
+                )
+            })
+            .collect(),
         other => other,
     }
+}
+
+fn tool_call(message: Json) -> Json {
+    let Json::Object(mut fields) = message else {
+        return message;
+    };
+    let kind = fields.get("type").and_then(Json::as_str);
+    let Some(tool) = kind.and_then(|kind| kind.strip_suffix("-tool-use")) else {
+        return Json::Object(fields);
+    };
+    let tool = tool.to_owned();
+    fields.remove("type");
+    json!({
+        "type": "tool-use",
+        "timestamp": fields.remove("timestamp"),
+        "tool_id": fields.remove("tool_id"),
+        "tool": tool,
+        "input": fields,
+    })
 }
 
 pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversion<Json> {
@@ -350,6 +351,26 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
             if !plain_data(&message, 3) {
                 garcon_js::json::drop_value(message);
                 return Err("transcript result cannot be represented as script data");
+            }
+            let mut message = tool_call(message);
+            if let Some(tool) = message.get_mut("requested_tool") {
+                *tool = tool_call(tool.take());
+            }
+            if let ChatMessage::ToolResult(result) = &row.message
+                && let Some(primary) = &result.primary_text_items
+                && let Some(items) = result.content.as_value()["items"].as_array()
+            {
+                let position = |index: usize| {
+                    items
+                        .iter()
+                        .take(index)
+                        .filter(|item| !item.is_null())
+                        .count()
+                };
+                message["primary_text_items"] = primary
+                    .iter()
+                    .map(|&index| json!(position(index)))
+                    .collect();
             }
             let ordinal = serde_json::to_value(row.ordinal).map_err(|_| "invalid host result")?;
             Ok(Json::Object(

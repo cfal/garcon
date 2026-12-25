@@ -219,6 +219,48 @@ fn read_projects_external_tools_and_permission_requests() {
 }
 
 #[test]
+fn read_keeps_foreign_keys_nested_types_and_item_positions() {
+    let mut script = request("return read_chat('1700000000000001', include=['tools'])");
+    let call = next(&script);
+    let at = "2030-01-01T00:00:00Z";
+    let deep = (0..26).fold(json!(1), |value, _| json!([value]));
+    remember(
+        &mut script,
+        &call,
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
+            "truncated":false,"messages":[
+                {"ordinal":1,"message":{"type":"codex-subagent-tool-use","timestamp":at,"toolId":"tool-1",
+                    "action":"wait_agent","details":{"threadId":"thread-1",
+                        "items":[{"type":"custom-tool-use","imageUrl":"synthetic"}],
+                        "agentStates":{"reviewA":{"status":"running"},"review_a":{"status":"completed"}}}}},
+                {"ordinal":2,"message":{"type":"tool-result","timestamp":at,"toolId":"tool-1","isError":false,
+                    "content":{"items":[null,{"type":"text","text":"ok"}]},"primaryTextItems":[1]}},
+                {"ordinal":3,"message":{"type":"external-tool-use","timestamp":at,"toolId":"tool-2",
+                    "name":"lookup","input":{"deep":deep}}}
+            ]
+        }),
+    );
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(value),
+        ..
+    } = step(&script, &Interrupt::new())
+    else {
+        panic!("window was refused")
+    };
+    let window = json!(value);
+    assert_eq!(
+        window["messages"][0]["message"]["input"]["details"],
+        json!({"thread_id":"thread-1","items":[{"type":"custom-tool-use","image_url":"synthetic"}],
+            "agent_states":{"reviewA":{"status":"running"},"review_a":{"status":"completed"}}})
+    );
+    assert_eq!(
+        window["messages"][1]["message"]["primary_text_items"],
+        json!([0])
+    );
+}
+
+#[test]
 fn full_tool_window_can_be_returned_unchanged() {
     use garcon_contract::script::SCRIPT_MAX_VALUE_BYTES;
     let mut script = request(
