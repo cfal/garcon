@@ -388,10 +388,10 @@ impl Operations {
                         .preambles
                         .into_iter()
                         .filter(|entry| preamble_selectable_on(entry, &executor_id))
-                        .map(|entry| {
+                        .filter_map(|entry| {
                             let (description, groups) = match &entry.definition.script {
                                 Some(source) => {
-                                    let library = source.library();
+                                    let library = source.library().ok()?;
                                     (
                                         library.description.clone(),
                                         Some(library.groups.keys().cloned().collect()),
@@ -399,7 +399,7 @@ impl Operations {
                                 }
                                 None => (None, None),
                             };
-                            ScriptPreambleItem {
+                            Some(ScriptPreambleItem {
                                 id: entry.id,
                                 title: entry.definition.title,
                                 description,
@@ -409,7 +409,7 @@ impl Operations {
                                     &executor_id,
                                 ),
                                 is_default: entry.definition.enabled,
-                            }
+                            })
                         })
                         .collect::<Vec<_>>();
                     let (items, next_offset) =

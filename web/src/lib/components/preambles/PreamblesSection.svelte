@@ -313,6 +313,7 @@
 						{preamble}
 						{index}
 						total={preambles.preambles.length}
+						scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
 						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}
 						onEdit={() => openEdit(preamble)}

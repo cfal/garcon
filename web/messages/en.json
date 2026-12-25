@@ -2309,6 +2309,7 @@
 	"preambles_tag_filter_placeholder": "Add a tag",
 	"preambles_tag_filter_remove": "Remove {tag}",
 	"preambles_title": "Preambles",
+	"preambles_script_outdated": "This script does not work with this version of Garcon and stays off until you edit it: {error}",
 	"preambles_script_python": "Python script",
 	"preambles_script_markdown": "Markdown",
 	"preambles_script_import": "Import .py",
