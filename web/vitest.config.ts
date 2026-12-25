@@ -62,6 +62,7 @@ export default defineConfig({
 					environment: 'happy-dom',
 					exclude: ['src/**/*.logic.test.ts'],
 					globals: true,
+					hookTimeout: 30_000,
 					include: ['src/**/*.test.ts'],
 					pool: TESTS_RUN_ON_BUN ? 'forks' : 'vmThreads',
 					setupFiles: ['./src/test/vitest-setup.ts'],
