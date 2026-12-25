@@ -760,6 +760,70 @@ async fn discovers_and_expands_the_built_in_code_review_command() {
 }
 
 #[tokio::test]
+async fn reports_the_session_file_of_a_submitted_prompt_before_the_model_is_asked() {
+    scenario(async |h| {
+        h.send(
+            json!({"type":"control_request","request_id":CONTROL,"request":{
+                "subtype":"initialize",
+                "hooks":{"UserPromptSubmit":[{"hookCallbackIds":["synthetic-transcript-path"]}]}
+            }}),
+        )
+        .await;
+        h.until("initialize response", |frame, _| {
+            frame["type"] == "control_response" && frame["response"]["request_id"] == CONTROL
+        })
+        .await;
+        h.model
+            .script(vec![text("Synthetic acknowledged reply")])
+            .await;
+        h.user(
+            INPUT,
+            "Synthetic input that reports its session file",
+            false,
+        )
+        .await;
+        let callback = h
+            .until("session file callback", |frame, _| {
+                frame["type"] == "control_request" && frame["request"]["subtype"] == "hook_callback"
+            })
+            .await;
+        let callback = &h.frames[callback];
+        assert_eq!(
+            callback["request"]["callback_id"],
+            "synthetic-transcript-path"
+        );
+        assert_eq!(callback["request"]["input"]["session_id"], h.session);
+        assert_eq!(
+            callback["request"]["input"]["transcript_path"],
+            h.history.to_str().unwrap()
+        );
+        assert!(
+            fs::metadata(&h.history).await.is_err(),
+            "the first prompt reports its session file before the CLI writes it"
+        );
+        assert!(h.model.requests().await.is_empty());
+        h.send(json!({"type":"control_response","response":{
+            "subtype":"success","request_id":callback["request_id"],"response":{}
+        }}))
+        .await;
+        let result = h.result_for(INPUT).await;
+        h.idle_after(result).await;
+        assert_eq!(h.frames[result]["result"], "Synthetic acknowledged reply");
+        assert!(fs::metadata(&h.history).await.unwrap().is_file());
+        assert_eq!(h.model.requests().await.len(), 1);
+        assert_eq!(
+            h.frames
+                .iter()
+                .filter(|frame| frame["type"] == "control_request"
+                    && frame["request"]["subtype"] == "hook_callback")
+                .count(),
+            1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn reports_queued_steering_uuids_cancelled_by_interrupt() {
     scenario(async |h| {
         hold_first(h, vec![text("Synthetic interrupted reply")]).await;

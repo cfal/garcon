@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use garcon_contract::chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode};
+use garcon_interface::transcript::AgentNativeSessionRef;
 use garcon_js::{Clock, InvalidTimeValue, SystemClock, json::Opaque, to_iso_string};
 use indexmap::IndexMap;
 use tokio::time::Instant;
@@ -41,6 +42,7 @@ struct SessionState {
     unconfirmed_permission_update: Option<Rc<()>>,
     unconfirmed_native_bypass: bool,
     retirement: Option<Rc<Retirement>>,
+    native_session: Option<AgentNativeSessionRef>,
     options: ClaudeSessionOptions,
     applied: AppliedSettings,
 }
@@ -107,6 +109,7 @@ impl ClaudeRunningSession {
                 unconfirmed_permission_update: None,
                 unconfirmed_native_bypass: false,
                 retirement: None,
+                native_session: None,
                 applied: AppliedSettings::of(&options),
                 options,
             }),
@@ -303,6 +306,14 @@ impl ClaudeRunningSession {
             .retirement
             .take_if(|current| Rc::ptr_eq(current, retirement));
         drop(displaced);
+    }
+
+    pub(crate) fn native_session(&self) -> Option<AgentNativeSessionRef> {
+        self.state.borrow().native_session.clone()
+    }
+
+    pub(crate) fn replace_native_session(&self, native_session: Option<AgentNativeSessionRef>) {
+        self.state.borrow_mut().native_session = native_session;
     }
 
     pub(crate) fn options(&self) -> ClaudeSessionOptions {

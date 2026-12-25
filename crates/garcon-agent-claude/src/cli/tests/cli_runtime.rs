@@ -13,6 +13,7 @@ mod native_fork;
 mod permission_mode;
 mod protocol;
 mod session;
+mod session_file;
 mod steering;
 
 const SESSION: &str = "expected-session";

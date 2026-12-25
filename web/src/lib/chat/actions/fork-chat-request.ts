@@ -11,14 +11,14 @@ import {
 
 export async function requestChatFork(
 	request: Omit<ForkChatParams, 'clientRequestId'>,
-	confirmHandoffFork: (() => Promise<boolean>) | undefined,
+	confirmHandoffFork: ((reason: string) => Promise<boolean>) | undefined,
 ): Promise<ForkChatResponse | null> {
 	const params: ForkChatParams = { ...request, clientRequestId: createClientCommandId() };
 	try {
 		return await submitReplayedCommand(() => forkChat(params));
 	} catch (error) {
 		if (!isHandoffForkConfirmationError(error) || !confirmHandoffFork) throw error;
-		if (!(await confirmHandoffFork())) return null;
+		if (!(await confirmHandoffFork(error.message))) return null;
 		return submitReplayedCommand(() => forkChat({ ...params, allowHandoffFork: true }));
 	}
 }

@@ -5,10 +5,12 @@
 
 	let {
 		open,
+		reason,
 		onCancel,
 		onConfirm,
 	}: {
 		open: boolean;
+		reason: string;
 		onCancel: () => void;
 		onConfirm: () => void;
 	} = $props();
@@ -23,7 +25,7 @@
 		<Dialog.Header>
 			<Dialog.Title>{m.chat_handoff_fork_title()}</Dialog.Title>
 			<Dialog.Description>
-				{m.chat_handoff_fork_description()}
+				{m.chat_handoff_fork_description({ reason })}
 			</Dialog.Description>
 		</Dialog.Header>
 		<Dialog.Footer>

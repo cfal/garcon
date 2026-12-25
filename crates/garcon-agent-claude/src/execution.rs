@@ -171,6 +171,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
             command,
             attachments,
             env_overrides,
+            established.native_session.clone(),
             publish.clone(),
         );
         let operation = execution.operation.clone();
@@ -234,6 +235,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
                     request.prompt,
                     request.attachments,
                     env_overrides,
+                    request.native_session,
                     publish,
                 ),
                 agent_session_id: request.agent_session_id,
@@ -399,6 +401,7 @@ fn execution_fields(
     command: String,
     images: Vec<garcon_contract::agent_execution::AgentAttachment>,
     env_overrides: Option<IndexMap<String, String>>,
+    native_session: Option<AgentNativeSessionRef>,
     publish: AgentRuntimePublisher,
 ) -> ClaudeExecutionRequest {
     ClaudeExecutionRequest {
@@ -418,6 +421,7 @@ fn execution_fields(
         command,
         images,
         env_overrides,
+        native_session,
         operation: runtime_operation(context.run_id, publish),
     }
 }

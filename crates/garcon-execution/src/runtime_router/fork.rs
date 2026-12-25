@@ -277,6 +277,12 @@ fn fork_failure(error: &(dyn Error + 'static)) -> ForkFailure {
                     409,
                     true,
                 ),
+                Some("source-not-found") => DomainError::new(
+                    ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
+                    "The agent's session file for this chat was not found. Let a turn finish in this chat and fork again, or fork without the native session.",
+                    409,
+                    true,
+                ),
                 _ => DomainError::new(
                     ErrorCode::TRANSCRIPT_UNAVAILABLE,
                     transcript_unavailable_message(error.retryable),

@@ -1972,7 +1972,9 @@ describe('ConversationSlashCommandService', () => {
 
 		await new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 
-		expect(deps.confirmHandoffFork).toHaveBeenCalledTimes(1);
+		expect(deps.confirmHandoffFork).toHaveBeenCalledExactlyOnceWith(
+			'The transcript is not written yet',
+		);
 		expect(mockForkChat).toHaveBeenCalledTimes(2);
 		expect(mockForkChat.mock.calls[0]?.[0]).not.toHaveProperty('allowHandoffFork');
 		expect(mockForkChat.mock.calls[1]?.[0]).toMatchObject({
