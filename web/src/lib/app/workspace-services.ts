@@ -1,3 +1,4 @@
+import { DisposalStack } from './disposal-stack.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
@@ -114,6 +115,7 @@ export interface WorkspaceRootDependencies {
 	onTerminalLauncherDismissed(): void;
 	isTerminalLauncherDismissed(): boolean;
 	workspaceLayoutRaw?: string | null;
+	createWorkflows?: typeof createWorkflowWorkspace;
 }
 
 export interface WorkspaceServices {
@@ -143,6 +145,7 @@ export interface WorkspaceServices {
 }
 
 export function createWorkspaceServices(deps: WorkspaceRootDependencies): WorkspaceServices {
+	const lifetime = new DisposalStack();
 	const workspaceLayoutRaw =
 		deps.workspaceLayoutRaw === undefined
 			? getLocalStorageItem(LOCAL_STORAGE_KEYS.workspaceLayout)
@@ -158,13 +161,16 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			});
 		},
 	});
+	lifetime.defer(() => persistence.destroy());
 	const projectBindings = new ProjectBindingRefresh(deps.chatSessions);
 	const projectResolution = new ProjectResolutionStore(
 		undefined,
 		projectBindings.bindingChanged,
 		deps.executors,
 	);
+	lifetime.defer(() => projectResolution.destroy());
 	projectBindings.start(projectResolution);
+	lifetime.defer(() => projectBindings.destroy());
 	const context = createWorkspaceContextStore(
 		deps.chatSessions,
 		deps.modelCatalog,
@@ -196,7 +202,9 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			);
 		},
 	});
+	lifetime.defer(() => terminals.destroy());
 	const browserTabs = new BrowserTabRegistry({ connection: deps.ws, executors: deps.executors });
+	lifetime.defer(() => browserTabs.destroy());
 	const workspaceInteractionGate = new WorkspaceInteractionGate();
 	const hostGeometry: WorkspaceHostGeometryState = new WorkspaceHostGeometryState({
 		getSnapshot: () => layout.snapshot,
@@ -222,12 +230,16 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		workspaceWindowsFitHost(root, windowIds, hostGeometry.size);
 	const resolvePartitionRatioBounds = createPartitionRatioBoundsResolver(() => hostGeometry.size);
 	const windowDnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
+	lifetime.defer(() => windowDnd.endDrag());
 	const unregisterWorkspaceInteraction = workspaceInteractionGate.register({
 		cancelApplicationDrag: () => windowDnd.endDrag(),
 	});
+	lifetime.defer(unregisterWorkspaceInteraction);
 	const transientLayers = new TransientLayerRegistry(workspaceInteractionGate);
 	const surfaceFrames = new SurfaceFrameRegistry();
+	lifetime.defer(() => surfaceFrames.destroy());
 	const gitQuickSummary = new GitQuickSummaryStore();
+	lifetime.defer(() => gitQuickSummary.destroy());
 	const gitMutations = new GitMutationCoordinator({
 		onChanged: async (executorId, _effectiveProjectKey, projectPath) => {
 			gitProjectInvalidations.markChanged(executorId);
@@ -262,6 +274,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				}),
 		});
 	const gitBranchActions = createGitBranchSelector();
+	lifetime.defer(() => gitBranchActions.destroy());
 	const gitReviewDisplay = new GitReviewDisplaySettingsStore();
 	const comparisonPreferences = new LocalGitComparisonPreferences();
 	const projectSelection = {
@@ -302,6 +315,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		reviewDisplay: gitReviewDisplay,
 		comparisonPreferences,
 	});
+	lifetime.defer(() => singletonSurfaces.destroy());
 	const domainBindings = new WorkspaceDomainBindings({
 		workspaceContext: context,
 		projectResolution,
@@ -310,6 +324,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitQuickSummary,
 		gitBranchActions,
 	});
+	lifetime.defer(() => domainBindings.destroy());
 
 	const directoryLinkOpener = new DirectoryLinkOpener({
 		layout,
@@ -319,6 +334,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		openFiles: () => coordinator.openSingleton('files'),
 		revealDirectory: (identity) => singletonSurfaces.files().openDirectory(identity),
 	});
+	lifetime.defer(() => directoryLinkOpener.destroy());
 	const fileDocumentVisibility = new FileDocumentVisibility();
 	const files: FileSessionRegistry = new FileSessionRegistry({
 		saveText: async (request, options) => {
@@ -389,7 +405,9 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		openMainInert: (commitOpen) => transientLayers.open('main-inert', commitOpen),
 		isDocumentVisible: fileDocumentVisibility.isVisible,
 	});
-	const workflows = createWorkflowWorkspace(deps.localSettings, files);
+	lifetime.defer(() => void files.destroyAll());
+	const workflows = (deps.createWorkflows ?? createWorkflowWorkspace)(deps.localSettings, files);
+	lifetime.defer(() => workflows.destroy());
 	workflows.restoreSurfaces(
 		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),
 	);
@@ -426,6 +444,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		notifications: deps.notifications,
 		closeSurface: (surfaceId) => coordinator.closeSurface(surfaceId),
 	});
+	lifetime.defer(() => deletedRunSurfaces.destroy());
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);
 	placement = coordinator;
 	terminalLayoutBinding = new TerminalLayoutBinding({
@@ -439,6 +458,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			});
 		},
 	});
+	lifetime.defer(() => terminalLayoutBinding?.destroy());
 	const commands = new WorkbenchCommandRegistry({
 		workspace: coordinator,
 		workflows,
@@ -467,6 +487,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitQuickSummary.pruneExecutors(ids);
 		singletonSurfaces.pruneGitExecutors(ids);
 	});
+	lifetime.defer(stopGitExecutorBinding);
 
 	return {
 		restore,
@@ -491,25 +512,6 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		hostGeometry,
 		shortcuts,
 		commands,
-		destroy() {
-			directoryLinkOpener.destroy();
-			deletedRunSurfaces.destroy();
-			stopGitExecutorBinding();
-			windowDnd.endDrag();
-			unregisterWorkspaceInteraction();
-			domainBindings.destroy();
-			terminalLayoutBinding?.destroy();
-			terminals.destroy();
-			browserTabs.destroy();
-			void files.destroyAll();
-			workflows.destroy();
-			surfaceFrames.destroy();
-			singletonSurfaces.destroy();
-			gitQuickSummary.destroy();
-			gitBranchActions.destroy();
-			projectBindings.destroy();
-			projectResolution.destroy();
-			persistence.destroy();
-		},
+		destroy: () => lifetime.dispose(),
 	};
 }
