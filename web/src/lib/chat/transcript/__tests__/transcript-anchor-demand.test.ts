@@ -16,12 +16,13 @@ import {
 	type TranscriptAnchorRequest,
 } from '$shared/transcript-anchor-page';
 import { ApiError } from '$lib/api/client.js';
+import { loadScriptRequestPages } from '../script-request-pages.js';
+import { transcriptPagingPolicy } from '../transcript-paging-policy.js';
 import {
 	countTranscriptAnchors,
-	loadScriptRequestPages,
-	loadTranscriptAnchorChunk,
-	loadTranscriptAnchorSnapshot,
-} from '../transcript-anchor-demand.js';
+	loadTranscriptPageDemand,
+	planTranscriptPage,
+} from '../transcript-page-demand.js';
 
 const time = '2026-01-01T00:00:00.000Z';
 const request: TranscriptAnchorRequest = {
@@ -56,13 +57,33 @@ function pages(...responses: TranscriptAnchorPage[]) {
 }
 
 describe('anchor first-install demand', () => {
+	it('returns a hidden edge chunk to the loader before spending another response', async () => {
+		const loadPage = pages(chunk({ messages: [], anchorsRemaining: 100 }));
+		const result = await loadTranscriptPageDemand({
+			request: planTranscriptPage(transcriptPagingPolicy(true), {
+				chatId: request.chatId,
+				direction: 'backward',
+				transcriptViewId: 'synthetic-view',
+				cursorOrdinal: 1001,
+			}),
+			isCurrent: () => true,
+			loadPage,
+		});
+		expect(result).toMatchObject({
+			kind: 'complete',
+			page: { messages: [], nextBeforeOrdinal: 801 },
+			finalChunk: { pageStatus: 'partial', anchorsRemaining: 100 },
+		});
+		expect(loadPage).toHaveBeenCalledTimes(1);
+	});
+
 	it('installs a wide terminal response whole without coalescing another request', async () => {
 		const page = chunk({ startOrdinal: 1, pageStatus: 'exhausted', messages: [
 			...Array.from({ length: 999 }, (_, i) => ({ ordinal: i + 1, message: new BashToolUseMessage(time, `tool-${i}`, 'true') })),
 			{ ordinal: 1000, message: new AssistantMessage(time, 'answer') },
 		] });
 		const loadPage = vi.fn(async () => page);
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
 		expect(result).toMatchObject({ kind: 'complete', page: { messages: page.messages }, finalChunk: { pageStatus: 'exhausted' } });
 		expect(loadPage).toHaveBeenCalledTimes(1);
 	});
@@ -72,13 +93,13 @@ describe('anchor first-install demand', () => {
 			.mockResolvedValueOnce(chunk({ startOrdinal: 400, messages: [], anchorsRemaining: 100 }))
 			.mockResolvedValueOnce(chunk({ startOrdinal: 399, endOrdinal: 400,
 				messages: [{ ordinal: 399, message: new AssistantMessage(time, 'answer') }] }));
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
 		expect(result).toMatchObject({ kind: 'complete', page: { nextBeforeOrdinal: 399, lastOrdinal: 1000 } });
 		expect(loadPage).toHaveBeenCalledTimes(2);
 	});
 	it('resolves after first public chunk rather than accumulating the logical demand', async () => {
 		const loadPage = pages(chunk());
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage });
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true, loadPage });
 		expect(result.kind).toBe('complete');
 		expect(loadPage).toHaveBeenCalledTimes(1);
 	});
@@ -108,7 +129,7 @@ describe('anchor first-install demand', () => {
 				],
 			});
 			const loadPage = pages(first, second);
-			const result = await loadTranscriptAnchorSnapshot({
+			const result = await loadTranscriptPageDemand({
 				request: { ...request, direction },
 				isCurrent: () => true,
 				loadPage,
@@ -135,7 +156,7 @@ describe('anchor first-install demand', () => {
 			chunk({ startOrdinal: 1000 }),
 			chunk({ startOrdinal: 800, endOrdinal: 1000, messages: [], lastOrdinal: 1005 }),
 		);
-		const result = await loadTranscriptAnchorSnapshot({
+		const result = await loadTranscriptPageDemand({
 			request,
 			isCurrent: () => true,
 			loadPage,
@@ -150,7 +171,7 @@ describe('anchor first-install demand', () => {
 
 	it('stops disjoint coalescing at its local span target and installs all-hidden terminal history', async () => {
 		const loadPage = pages(chunk());
-		await loadTranscriptAnchorSnapshot({
+		await loadTranscriptPageDemand({
 			request,
 			isCurrent: () => true,
 			loadPage,
@@ -167,7 +188,7 @@ describe('anchor first-install demand', () => {
 			anchorsRemaining: 100,
 		});
 		expect(
-			await loadTranscriptAnchorSnapshot({
+			await loadTranscriptPageDemand({
 				request,
 				isCurrent: () => true,
 				loadPage: pages(empty),
@@ -183,7 +204,7 @@ describe('anchor first-install demand', () => {
 			const response = Promise.withResolvers<TranscriptAnchorPage>();
 			const loadPage = vi.fn(() => response.promise);
 			let current = true;
-			const pending = loadTranscriptAnchorChunk(request, () => current, { loadPage });
+			const pending = loadTranscriptPageDemand({ request, isCurrent: () => current, loadPage });
 			expect(loadPage).toHaveBeenCalledExactlyOnceWith(request);
 			current = false;
 			if (outcome === 'success') response.resolve(chunk());

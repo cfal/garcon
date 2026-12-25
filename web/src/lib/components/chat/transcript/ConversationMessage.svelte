@@ -22,7 +22,7 @@
 	import type {
 		ScriptRequestLoadStatus,
 		ScriptRequestTarget,
-	} from '$lib/chat/transcript/transcript-anchor-demand.js';
+	} from '$lib/chat/transcript/script-request-pages.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';

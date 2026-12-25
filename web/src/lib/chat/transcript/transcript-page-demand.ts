@@ -1,230 +1,222 @@
 import {
 	CHAT_MESSAGES_MAX_LIMIT,
 	isRelationallyValidBoundedTranscriptPage,
-	isUnavailableChatHistoryResponse,
-	type ChatHistoryResponse,
 	type CompleteChatHistoryResponse,
+	type ResendCandidate,
 	type TranscriptMessage,
 	type TranscriptPage,
 	type TranscriptReadPurpose,
 	type UnavailableChatHistoryResponse,
 } from '$shared/chat-view';
 import {
-	getChatMessages,
-	type ChatMessagesRequest,
-} from '$lib/api/chats.js';
+	isTranscriptAnchor,
+	transcriptAnchorContinuation,
+	transcriptAnchorWindow,
+	type TranscriptAnchorPage,
+	type TranscriptAnchorRequest,
+} from '$shared/transcript-anchor-page';
+import { getChatMessages, getCombinedChatMessages, type ChatMessagesRequest } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
-import {
-	consumeTranscriptRawFetch,
-	type TranscriptRawFetchBudget,
-} from './transcript-page-progress.js';
+import type { ChatCursor } from './active-transcript-port.js';
+import { consumeTranscriptRawFetch, type TranscriptRawFetchBudget } from './transcript-page-progress.js';
+import { VISIBLE_PAGE_SIZE, type TranscriptPagingPolicy } from './transcript-paging-policy.js';
 
 type CompletePage = CompleteChatHistoryResponse;
+type PageRequest = ChatMessagesRequest | TranscriptAnchorRequest;
+type WindowPage = TranscriptPage & { resendCandidates: ResendCandidate[] };
 
-interface TranscriptPageDemandBase {
-	chatId: string;
-	visibleLimit: number;
-	loadPage?: (request: ChatMessagesRequest) => Promise<ChatHistoryResponse>;
-	isCurrent?: () => boolean;
-	onPageValidated?: (request: ChatMessagesRequest, page: CompletePage) => void;
+export interface TranscriptAnchorSnapshot {
+	page: WindowPage;
+	finalChunk: TranscriptAnchorPage;
+}
+
+type Failure =
+	| { kind: 'unavailable'; response: UnavailableChatHistoryResponse }
+	| { kind: 'view-changed'; transcriptViewId?: string }
+	| { kind: 'cursor-ahead'; transcriptViewId?: string }
+	| { kind: 'invalidated' };
+
+interface Demand {
+	request: PageRequest;
+	isCurrent(): boolean;
+	throughOrdinal?: number;
+	knownHeads?: readonly ChatCursor[];
+	isDisjoint?: (page: TranscriptPage) => boolean;
+	loadPage?: typeof getCombinedChatMessages;
+	onPageValidated?: (beforeOrdinal: number, page: CompletePage) => void;
 	rawFetchBudget?: TranscriptRawFetchBudget;
 	targetOrdinal?: number;
 }
 
-export type TranscriptPageDemandOptions = TranscriptPageDemandBase & (
-	| {
-			direction: 'backward';
-			beforeOrdinal?: number;
-			transcriptViewId?: string;
-			purpose?: TranscriptReadPurpose;
-		}
-	| {
-			direction: 'later';
-			afterOrdinal: number;
-			throughOrdinal: number;
-			transcriptViewId: string;
-			purpose?: never;
-		}
-);
+type DemandResult =
+	| Failure
+	| ({ kind: 'complete' } & (TranscriptAnchorSnapshot | { page: WindowPage; finalChunk?: undefined }));
 
-export interface CompleteTranscriptPageDemand {
-	kind: 'complete';
-	pages: CompletePage[];
-	messages: TranscriptMessage[];
-	lastOrdinal: number;
-	rawFetchExhausted: boolean;
-}
-
-export type TranscriptPageDemandResult =
-	| CompleteTranscriptPageDemand
-	| { kind: 'unavailable'; response: UnavailableChatHistoryResponse }
-	| { kind: 'view-changed' }
-	| { kind: 'invalidated' };
-
-export async function loadTranscriptPageDemand(
-	options: TranscriptPageDemandOptions,
-): Promise<TranscriptPageDemandResult> {
-	if (
-		!Number.isSafeInteger(options.visibleLimit)
-		|| options.visibleLimit <= 0
-		|| options.visibleLimit > CHAT_MESSAGES_MAX_LIMIT
-	) {
+export function planTranscriptPage(policy: TranscriptPagingPolicy, options: {
+	chatId: string;
+	transcriptViewId?: string;
+	direction: 'backward' | 'forward';
+	cursorOrdinal?: number;
+	throughOrdinal?: number;
+	minimumLimit?: number;
+	purpose?: TranscriptReadPurpose;
+}): PageRequest {
+	const { chatId, direction, transcriptViewId, cursorOrdinal, purpose } = options;
+	const identity = {
+		chatId,
+		...(transcriptViewId ? { transcriptViewId } : {}),
+		...(purpose ? { purpose } : {}),
+	};
+	if (policy.anchorTarget !== null) {
+		return {
+			...identity, direction, anchorsRemaining: policy.anchorTarget,
+			...(cursorOrdinal === undefined ? {} : { cursorOrdinal }),
+		};
+	}
+	const limit = Math.max(VISIBLE_PAGE_SIZE, policy.restoreLimit(options.minimumLimit));
+	if (!Number.isSafeInteger(limit) || limit > CHAT_MESSAGES_MAX_LIMIT) {
 		throw new TypeError('Transcript visible limit is invalid');
 	}
+	if (direction === 'backward' && cursorOrdinal === undefined) return { ...identity, limit };
+	if (!transcriptViewId) throw new Error('Transcript demand has no view');
+	if (direction === 'forward') {
+		return forwardRequest(chatId, transcriptViewId, cursorOrdinal ?? 0, options.throughOrdinal, limit);
+	}
+	return { chatId, transcriptViewId, limit, beforeOrdinal: cursorOrdinal };
+}
 
-	const loadPage = options.loadPage ?? getChatMessages;
-	let expectedTranscriptViewId = options.transcriptViewId ?? null;
-	let remainingVisible = options.visibleLimit;
-	let beforeOrdinal = options.direction === 'backward' ? options.beforeOrdinal : undefined;
-	let loadedThroughOrdinal = options.direction === 'later' ? options.afterOrdinal : 0;
-	const pages: CompletePage[] = [];
-	let messages: TranscriptMessage[] = [];
-	let lastOrdinal = 0;
-	let rawFetchExhausted = false;
+function forwardRequest(
+	chatId: string, transcriptViewId: string, after: number, through: number | undefined, remaining: number,
+): ChatMessagesRequest {
+	if (through === undefined || through <= after) throw new Error('Initial transcript demand completed without a page');
+	const limit = Math.min(remaining, through - after);
+	return { chatId, transcriptViewId, limit, beforeOrdinal: after + limit + 1 };
+}
 
-	while (remainingVisible > 0) {
-		const request = pageRequest(
-			options,
-			expectedTranscriptViewId,
-			remainingVisible,
-			beforeOrdinal,
-			loadedThroughOrdinal,
-		);
-		if (request === null) break;
-		if (!consumeTranscriptRawFetch(options.rawFetchBudget)) {
-			rawFetchExhausted = true;
-			break;
-		}
-
-		let response: ChatHistoryResponse;
-		try {
-			response = await loadPage(request);
-		} catch (error) {
-			if (error instanceof ApiError && error.errorCode === 'STALE_TRANSCRIPT_VIEW') {
-				return { kind: 'view-changed' };
-			}
-			throw error;
-		}
-		if (options.isCurrent && !options.isCurrent()) return { kind: 'invalidated' };
-		if (isUnavailableChatHistoryResponse(response)) {
-			return { kind: 'unavailable', response };
-		}
-		if (
-			expectedTranscriptViewId !== null
-			&& response.transcriptViewId !== expectedTranscriptViewId
-		) {
+async function readPage(request: PageRequest, options: Demand): Promise<
+	Failure | { kind: 'complete'; page: CompletePage | TranscriptAnchorPage }
+> {
+	const anchored = 'anchorsRemaining' in request;
+	try {
+		const page = anchored
+			? await (options.loadPage ?? getCombinedChatMessages)(request)
+			: await getChatMessages(request);
+		if (!options.isCurrent()) return { kind: 'invalidated' };
+		if (page.transcriptViewId === undefined) return { kind: 'unavailable', response: page };
+		if (request.transcriptViewId && page.transcriptViewId !== request.transcriptViewId) {
 			return { kind: 'view-changed' };
 		}
-		expectedTranscriptViewId = response.transcriptViewId;
-		validateDemandPage(response, request);
-
-		if (options.direction === 'later') {
-			if (
-				response.pageNewestOrdinal <= loadedThroughOrdinal
-				|| response.messages.some((entry) => entry.ordinal <= loadedThroughOrdinal)
-			) {
-				throw new Error('Later transcript page did not advance the loaded window');
+		if (anchored && options.knownHeads?.some(head => head.transcriptViewId === page.transcriptViewId
+			&& page.lastOrdinal < head.lastOrdinal)) {
+			return { kind: 'cursor-ahead', transcriptViewId: page.transcriptViewId };
+		}
+		return { kind: 'complete', page };
+	} catch (error) {
+		if (anchored && !options.isCurrent()) return { kind: 'invalidated' };
+		if (error instanceof ApiError) {
+			if (error.errorCode === 'STALE_TRANSCRIPT_VIEW') return { kind: 'view-changed' };
+			if (anchored && error.errorCode === 'TRANSCRIPT_CURSOR_AHEAD') {
+				return { kind: 'cursor-ahead', transcriptViewId: request.transcriptViewId };
 			}
-			messages = [...messages, ...response.messages];
-			loadedThroughOrdinal = response.pageNewestOrdinal;
-		} else {
-			messages = [...response.messages, ...messages];
-			beforeOrdinal = response.nextBeforeOrdinal ?? undefined;
 		}
-
-		pages.push(response);
-		lastOrdinal = Math.max(lastOrdinal, response.lastOrdinal);
-		remainingVisible -= response.messages.length;
-		options.onPageValidated?.(request, response);
-
-		if (options.direction === 'later') {
-			if (loadedThroughOrdinal >= options.throughOrdinal) break;
-		} else if (response.nextBeforeOrdinal === null) {
-			break;
-		} else if (
-			options.targetOrdinal !== undefined
-			&& backwardResponseSpansOrdinal(response, options.targetOrdinal)
-		) {
-			break;
-		}
+		throw error;
 	}
-
-	return { kind: 'complete', pages, messages, lastOrdinal, rawFetchExhausted };
 }
 
-function backwardResponseSpansOrdinal(
-	response: CompletePage,
-	targetOrdinal: number,
-): boolean {
-	if (!Number.isSafeInteger(targetOrdinal) || targetOrdinal < 1) return false;
-	if (response.pageNewestOrdinal < targetOrdinal) return false;
-	return response.nextBeforeOrdinal === null || response.nextBeforeOrdinal <= targetOrdinal;
-}
-
-export function collapseBackwardTranscriptDemand(
-	demand: CompleteTranscriptPageDemand,
-): TranscriptPage & { resendCandidates: CompletePage['resendCandidates'] } {
-	const newestPage = demand.pages[0];
-	const oldestPage = demand.pages.at(-1);
-	if (!newestPage || !oldestPage) {
-		throw new Error('Transcript demand completed without a page');
-	}
+function extendWindow(previous: WindowPage, page: TranscriptPage, backward: boolean): WindowPage {
+	const messages = backward ? [...page.messages, ...previous.messages] : [...previous.messages, ...page.messages];
+	const nextBeforeOrdinal = backward ? page.nextBeforeOrdinal : previous.nextBeforeOrdinal;
 	return {
-		transcriptViewId: newestPage.transcriptViewId,
-		messages: demand.messages,
-		lastOrdinal: demand.lastOrdinal,
-		pageOldestOrdinal: demand.messages[0]?.ordinal ?? 0,
-		pageNewestOrdinal: newestPage.pageNewestOrdinal,
-		nextBeforeOrdinal: oldestPage.nextBeforeOrdinal,
-		hasMore: oldestPage.nextBeforeOrdinal !== null,
-		resendCandidates: newestPage.resendCandidates,
+		...previous, messages, nextBeforeOrdinal, hasMore: nextBeforeOrdinal !== null,
+		pageOldestOrdinal: messages[0]?.ordinal ?? 0,
+		pageNewestOrdinal: backward ? previous.pageNewestOrdinal : page.pageNewestOrdinal,
 	};
 }
 
-function pageRequest(
-	options: TranscriptPageDemandOptions,
-	transcriptViewId: string | null,
-	remainingVisible: number,
-	beforeOrdinal: number | undefined,
-	loadedThroughOrdinal: number,
-): ChatMessagesRequest | null {
-	if (options.direction === 'later') {
-		const remainingRaw = options.throughOrdinal - loadedThroughOrdinal;
-		if (remainingRaw <= 0) return null;
-		const limit = Math.min(remainingVisible, remainingRaw);
-		return {
-			chatId: options.chatId,
-			limit,
-			beforeOrdinal: loadedThroughOrdinal + limit + 1,
-			transcriptViewId: options.transcriptViewId,
-		};
-	}
+const DISJOINT_SNAPSHOT_RAW_SPAN_TARGET = 200;
 
-	if (beforeOrdinal !== undefined) {
-		if (!transcriptViewId) throw new Error('Earlier transcript demand has no view');
-		return {
-			chatId: options.chatId,
-			limit: remainingVisible,
-			beforeOrdinal,
-			transcriptViewId,
-		};
+function anchorContinuation(chunk: TranscriptAnchorPage, page: WindowPage, options: Demand) {
+	if (chunk.pageStatus !== 'partial' || 'cursorOrdinal' in options.request) return null;
+	const span = page.pageNewestOrdinal + 1 - (page.nextBeforeOrdinal ?? 1);
+	if (page.messages.length && (span >= DISJOINT_SNAPSHOT_RAW_SPAN_TARGET || !options.isDisjoint?.(page))) return null;
+	return transcriptAnchorContinuation(chunk);
+}
+
+function visibleContinuation(page: CompletePage, remaining: number, options: Demand): ChatMessagesRequest | null {
+	if (remaining <= 0) return null;
+	const { chatId, transcriptViewId, nextBeforeOrdinal, pageNewestOrdinal } = page;
+	if (options.throughOrdinal !== undefined) {
+		return pageNewestOrdinal >= options.throughOrdinal ? null
+			: forwardRequest(chatId, transcriptViewId, pageNewestOrdinal, options.throughOrdinal, remaining);
 	}
-	return transcriptViewId
-		? {
-				chatId: options.chatId,
-				limit: remainingVisible,
-				transcriptViewId,
-				...(options.purpose ? { purpose: options.purpose } : {}),
-			}
-		: {
-				chatId: options.chatId,
-				limit: remainingVisible,
-				...(options.purpose ? { purpose: options.purpose } : {}),
-			};
+	if (nextBeforeOrdinal === null || (options.targetOrdinal !== undefined
+		&& nextBeforeOrdinal <= options.targetOrdinal && options.targetOrdinal <= pageNewestOrdinal)) return null;
+	return { chatId, transcriptViewId, limit: remaining, beforeOrdinal: nextBeforeOrdinal };
+}
+
+function anchorWindow(chunk: TranscriptAnchorPage): WindowPage {
+	if (chunk.startOrdinal < chunk.endOrdinal || chunk.watermarkOrdinal === 0) {
+		return { ...transcriptAnchorWindow(chunk), resendCandidates: chunk.resendCandidates };
+	}
+	const nextBeforeOrdinal = chunk.startOrdinal > 1 ? chunk.startOrdinal : null;
+	return {
+		transcriptViewId: chunk.transcriptViewId,
+		messages: chunk.messages,
+		lastOrdinal: chunk.lastOrdinal,
+		pageOldestOrdinal: 0,
+		pageNewestOrdinal: chunk.endOrdinal - 1,
+		nextBeforeOrdinal,
+		hasMore: nextBeforeOrdinal !== null,
+		resendCandidates: chunk.resendCandidates,
+	};
+}
+
+function validateVisiblePage(chunk: CompletePage, request: PageRequest, options: Demand): void {
+	if ('anchorsRemaining' in request) throw new Error('Unexpected visible history response');
+	validateDemandPage(chunk, request);
+	if (request.beforeOrdinal === undefined) return;
+	if (options.throughOrdinal !== undefined) {
+		const after = request.beforeOrdinal - chunk.limit - 1;
+		if (chunk.pageNewestOrdinal <= after || chunk.messages.some(entry => entry.ordinal <= after)) {
+			throw new Error('Later transcript page did not advance the loaded window');
+		}
+	}
+	options.onPageValidated?.(request.beforeOrdinal, chunk);
+}
+
+export async function loadTranscriptPageDemand(options: Demand): Promise<DemandResult> {
+	let request = options.request;
+	let accumulated: WindowPage | undefined;
+	while (options.isCurrent()) {
+		const result = await readPage(request, options);
+		if (!options.isCurrent()) return { kind: 'invalidated' };
+		if (result.kind !== 'complete') return result;
+		const chunk = result.page;
+		const anchored = 'anchorsRemaining' in chunk;
+		if (!anchored) validateVisiblePage(chunk, request, options);
+		const page = anchored ? anchorWindow(chunk) : chunk;
+		const backward = anchored ? chunk.direction === 'backward' : options.throughOrdinal === undefined;
+		if (!accumulated) accumulated = page;
+		else if (!anchored || chunk.startOrdinal < chunk.endOrdinal) {
+			accumulated = extendWindow(accumulated, page, backward);
+		}
+		if (anchored) {
+			const next = anchorContinuation(chunk, accumulated, options);
+			if (!next) return { kind: 'complete', page: accumulated, finalChunk: chunk };
+			request = next;
+		} else {
+			const lastOrdinal = Math.max(accumulated.lastOrdinal, chunk.lastOrdinal, options.throughOrdinal ?? 0);
+			accumulated = { ...accumulated, lastOrdinal };
+			const next = visibleContinuation(chunk, chunk.limit - chunk.messages.length, options);
+			if (!next || !consumeTranscriptRawFetch(options.rawFetchBudget)) return { kind: 'complete', page: accumulated };
+			request = next;
+		}
+	}
+	return { kind: 'invalidated' };
 }
 
 function validateDemandPage(page: CompletePage, request: ChatMessagesRequest): void {
-	const requestLimit = request.limit ?? 50;
+	const requestLimit = request.limit ?? VISIBLE_PAGE_SIZE;
 	const effectiveLimit = Math.min(requestLimit, CHAT_MESSAGES_MAX_LIMIT);
 	const effectiveBefore = Math.min(
 		request.beforeOrdinal ?? page.lastOrdinal + 1,
@@ -239,4 +231,16 @@ function validateDemandPage(page: CompletePage, request: ChatMessagesRequest): v
 	) {
 		throw new Error('Transcript page did not make valid bounded progress');
 	}
+}
+
+export function countTranscriptAnchors(
+	entries: readonly TranscriptMessage[],
+	before = Infinity,
+): number {
+	let anchors = 0;
+	for (const entry of entries) {
+		if (entry.ordinal >= before) break;
+		if (isTranscriptAnchor(entry.message)) anchors += 1;
+	}
+	return anchors;
 }

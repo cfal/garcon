@@ -145,8 +145,7 @@
 		overlays: conversationTranscriptOverlays,
 		getComposerAnchorSurfaceId: () => workspace.composerAnchorSurfaceId,
 		getSelectedChatId: () => sessions.selectedChatId,
-		retainInactiveWindows: () => localSettings.activeCombineToolUseMessages,
-		combineMessages: localSettings.activeCombineToolUseMessages,
+		get combineMessages() { return localSettings.activeCombineToolUseMessages; },
 	});
 	setConversationPanels(conversationPanels);
 	const auth = getAuth();

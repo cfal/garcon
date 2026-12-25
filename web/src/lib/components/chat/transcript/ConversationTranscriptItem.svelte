@@ -24,7 +24,7 @@
 	import type {
 		ScriptRequestLoadStatus,
 		ScriptRequestTarget,
-	} from '$lib/chat/transcript/transcript-anchor-demand.js';
+	} from '$lib/chat/transcript/script-request-pages.js';
 
 	interface PermissionDecision {
 		allow: PermissionDecisionPayload['allow'];

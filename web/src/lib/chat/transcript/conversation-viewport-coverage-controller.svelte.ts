@@ -63,7 +63,7 @@ export class ConversationViewportCoverageController {
 
 	async fillUnderfilledViewport(): Promise<void> {
 		if (this.#disposed) return;
-		if (this.deps.chatState.combinedMode) {
+		if (this.deps.chatState.pagingPolicy.measureCoverage) {
 			this.#coveragePending = true;
 			this.#coverageWakeRevision += 1;
 			return this.#resumeCoverage();
@@ -115,7 +115,7 @@ export class ConversationViewportCoverageController {
 	}
 
 	wakeCoverage(): void {
-		if (this.#disposed || !this.deps.chatState.combinedMode) return;
+		if (this.#disposed || !this.deps.chatState.pagingPolicy.measureCoverage) return;
 		this.#coveragePending = true;
 		this.#coverageWakeRevision += 1;
 		if (this.#coveragePromise || this.#coverageScheduled) return;
@@ -127,7 +127,7 @@ export class ConversationViewportCoverageController {
 	}
 
 	#coverageAvailable(): boolean {
-		return !this.#disposed && this.deps.chatState.combinedMode && this.owner.isVisible()
+		return !this.#disposed && this.deps.chatState.pagingPolicy.measureCoverage && this.owner.isVisible()
 			&& !this.owner.hasTargetNavigation() && !this.owner.hasInitialRestore()
 			&& !this.deps.chatState.isLoadingMessages;
 	}
@@ -288,7 +288,7 @@ export class ConversationViewportCoverageController {
 	armIntentWake(): void {
 		if (this.#intentWakeTimer !== null) clearTimeout(this.#intentWakeTimer);
 		this.#intentWakeTimer = null;
-		if (!this.deps.chatState.combinedMode || !this.owner.hasRecentIntent() || this.#disposed) return;
+		if (!this.deps.chatState.pagingPolicy.measureCoverage || !this.owner.hasRecentIntent() || this.#disposed) return;
 		const delay = Math.max(1, USER_SCROLL_INTENT_WINDOW_MS - (performance.now() - this.owner.intentReceivedAt()) + 1);
 		this.#intentWakeTimer = setTimeout(() => { this.#intentWakeTimer = null; this.wakeCoverage(); }, delay);
 	}
@@ -335,7 +335,7 @@ export class ConversationViewportCoverageController {
 		direction?: TranscriptPageDirection,
 	): TranscriptPageApplicationGate | undefined {
 		const eligible = direction ? () => this.#allowCoverageChunk(direction) : undefined;
-		if (this.deps.chatState.combinedMode) {
+		if (this.deps.chatState.pagingPolicy.measureCoverage) {
 			const windowRevision = this.deps.chatState.windowRevision;
 			const current = () => !this.#disposed && this.owner.isVisible()
 				&& this.deps.chatState.windowRevision === windowRevision

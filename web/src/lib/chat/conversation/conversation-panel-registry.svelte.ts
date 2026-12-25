@@ -1,3 +1,4 @@
+import { transcriptPagingPolicy } from '$lib/chat/transcript/transcript-paging-policy.js';
 import { PanelRegistration, type ConversationPanelRegistration, type ConversationPanelSnapshotAdmission } from './conversation-panel-registration.js';
 export type { ConversationPanelRegistration, ConversationPanelPresentationPort, ConversationPanelSnapshotAdmission } from './conversation-panel-registration.js';
 import type {
@@ -228,7 +229,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.options.cache.setMountedChatIds(mounted.map((item) => item.chatId));
 		const desired = new Map(mounted.map((item) => [item.surfaceId, item]));
 		const admittedChatIds = new Set<string>();
-		const retainInactive = this.options.retainInactiveWindows?.() ?? false;
+		const retainInactive = this.options.retainInactiveWindows?.() ?? transcriptPagingPolicy(this.options.combineMessages).parkWindows;
 		if (!retainInactive) this.#inactiveWindows.clear();
 		const retainedForIncoming = new Map<ChatViewSurfaceId, InactiveTranscriptWindow | null>();
 		if (retainInactive) {
@@ -363,7 +364,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	loadChatSnapshot(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<boolean> {
 		if (!this.#findAdmittedPanel(chatId)) return Promise.resolve(false);
-		const minimumLimit = this.options.combineMessages ? 0 : Math.max(0, Math.floor(options.minimumLimit ?? 0));
+		const minimumLimit = transcriptPagingPolicy(this.options.combineMessages).restoreLimit(options.minimumLimit);
 		const pending = this.#snapshotLoads.get(chatId);
 		if (pending) {
 			const purposeCovered = options.purpose === undefined || pending.purpose === options.purpose;

@@ -2,7 +2,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ScriptResultContent } from '$shared/chat-types';
-	import type { ScriptRequestLoadStatus } from '$lib/chat/transcript/transcript-anchor-demand.js';
+	import type { ScriptRequestLoadStatus } from '$lib/chat/transcript/script-request-pages.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import GarconScriptResultSummary from './GarconScriptResultSummary.svelte';
 

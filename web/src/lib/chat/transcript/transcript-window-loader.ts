@@ -3,12 +3,6 @@ import type {
 	TranscriptPage,
 } from '$shared/chat-view';
 import type { ChatTranscriptSnapshot } from './chat-transcript-cache.svelte.js';
-import {
-	collapseBackwardTranscriptDemand,
-	loadTranscriptPageDemand,
-	type TranscriptPageDemandResult,
-} from './transcript-page-demand.js';
-import type { TranscriptWindowTarget } from './transcript-page-progress.js';
 
 export function mergeCachedLatestAnchorWindow(
 	page: TranscriptWindowPage,
@@ -30,62 +24,6 @@ export type TranscriptWindowPage = TranscriptPage & {
 };
 
 export type TranscriptSnapshotInstallMode = 'merge' | 'preserve-window' | 'replace';
-
-export type TranscriptWindowPageResult =
-	| { kind: 'complete'; page: TranscriptWindowPage }
-	| Exclude<TranscriptPageDemandResult, { kind: 'complete' }>;
-
-export async function loadTranscriptWindowPage(options: {
-	chatId: string;
-	target: TranscriptWindowTarget;
-	transcriptViewId: string;
-	lastOrdinal: number;
-	visibleLimit: number;
-	isCurrent: () => boolean;
-}): Promise<TranscriptWindowPageResult> {
-	const demand = await loadTranscriptPageDemand(
-		options.target === 'initial'
-			? {
-					direction: 'later',
-					chatId: options.chatId,
-					transcriptViewId: options.transcriptViewId,
-					afterOrdinal: 0,
-					throughOrdinal: options.lastOrdinal,
-					visibleLimit: options.visibleLimit,
-					isCurrent: options.isCurrent,
-				}
-			: {
-					direction: 'backward',
-					chatId: options.chatId,
-					transcriptViewId: options.transcriptViewId,
-					visibleLimit: options.visibleLimit,
-					isCurrent: options.isCurrent,
-				},
-	);
-	if (demand.kind !== 'complete') return demand;
-	if (options.target === 'latest') {
-		return { kind: 'complete', page: collapseBackwardTranscriptDemand(demand) };
-	}
-
-	const firstPage = demand.pages[0];
-	const finalPage = demand.pages.at(-1);
-	if (!firstPage || !finalPage) {
-		throw new Error('Initial transcript demand completed without a page');
-	}
-	return {
-		kind: 'complete',
-		page: {
-			transcriptViewId: options.transcriptViewId,
-			messages: demand.messages,
-			lastOrdinal: Math.max(options.lastOrdinal, demand.lastOrdinal),
-			pageOldestOrdinal: demand.messages[0]?.ordinal ?? 0,
-			pageNewestOrdinal: finalPage.pageNewestOrdinal,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-			resendCandidates: firstPage.resendCandidates,
-		},
-	};
-}
 
 export function preferCachedLatestTranscriptPage(
 	page: TranscriptWindowPage,

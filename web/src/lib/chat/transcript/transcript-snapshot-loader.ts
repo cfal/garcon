@@ -1,12 +1,10 @@
 import type { ChatTranscriptSnapshot } from './chat-transcript-cache.svelte.js';
 import type { ChatMessage } from '$shared/chat-types';
 import type { ChatHistoryState, ResendCandidate, TranscriptMessage, TranscriptPage } from '$shared/chat-view';
-import { TRANSCRIPT_ANCHOR_TARGET } from '$shared/transcript-anchor-page';
 import type { ActiveTranscriptState, ActiveTranscriptStateOptions, MessageApplyResult } from './active-transcript-state.svelte.js';
 import type { ChatLoadMessagesOptions } from './active-transcript-port.js';
 import type { ConversationFeedMutationKind } from './conversation-feed-mutations.js';
-import { loadTranscriptAnchorSnapshot, type TranscriptAnchorSnapshot, type TranscriptAnchorSnapshotResult } from './transcript-anchor-demand.js';
-import { collapseBackwardTranscriptDemand, loadTranscriptPageDemand, type TranscriptPageDemandResult } from './transcript-page-demand.js';
+import { loadTranscriptPageDemand, planTranscriptPage, type TranscriptAnchorSnapshot } from './transcript-page-demand.js';
 import { mergeTranscriptEntriesByOrdinal, retainTranscriptEntries, retainedEarlierPageCursor } from './transcript-page-progress.js';
 import { responseMessageTypesAfter } from './transcript-row-projection.js';
 import { transcriptSnapshotInstallMode, type TranscriptSnapshotInstallMode, type TranscriptWindowPage } from './transcript-window-loader.js';
@@ -16,7 +14,7 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'activeChatId'
 	| 'beginSnapshotLoad'
 	| 'chatMessages'
-	| 'combinedMode'
+	| 'pagingPolicy'
 	| 'entries'
 	| 'hasEarlierMessages'
 	| 'hasLaterMessages'
@@ -33,7 +31,6 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 >;
 
 interface TranscriptSnapshotLoaderOptions {
-	pageSize: number;
 	isCurrentLoad(epoch: number): boolean;
 	finishFailedLoad(chatId: string, epoch: number): boolean;
 	installPage(chatId: string, page: TranscriptWindowPage, epoch: number,
@@ -85,7 +82,7 @@ export class TranscriptSnapshotLoader {
 	}
 
 	retainWindow(messages: TranscriptMessage[], edge: 'earlier' | 'later', nextBeforeOrdinal: number | null) {
-		if (this.host.combinedMode) return { retainedMessages: messages, nextBeforeOrdinal };
+		if (!this.host.pagingPolicy.windowVisibleRows) return { retainedMessages: messages, nextBeforeOrdinal };
 		const retainedMessages = retainTranscriptEntries(messages, edge);
 		return {
 			retainedMessages,
@@ -200,10 +197,6 @@ export class TranscriptSnapshotLoader {
 		options: ChatLoadMessagesOptions = {},
 	): Promise<ChatMessage[]> {
 		if (!chatId) return [];
-		const limit = Math.max(
-			this.options.pageSize,
-			Math.floor(options.minimumLimit ?? this.options.pageSize),
-		);
 		const maxAttempts = 2;
 
 		for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -215,49 +208,30 @@ export class TranscriptSnapshotLoader {
 				&& snapshotRead.isCurrent()
 				&& (!this.host.activeChatId || this.host.activeChatId === chatId);
 			try {
-				let demand: TranscriptAnchorSnapshotResult | TranscriptPageDemandResult;
-				if (this.host.combinedMode) {
-					const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
-					if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
-					demand = await loadTranscriptAnchorSnapshot({
-						knownHeads,
-						request: {
-							chatId,
-							direction: 'backward',
-							anchorsRemaining: TRANSCRIPT_ANCHOR_TARGET,
-							...(options.purpose ? { purpose: options.purpose } : {}),
-						},
-						isCurrent,
-						isDisjoint: (page) => transcriptSnapshotInstallMode({
-							activeChatId: this.host.activeChatId,
-							chatId,
-							transcriptViewId: this.host.transcriptViewId,
-							entryCount: this.host.entries.length,
-							loadedThroughOrdinal: this.host.loadedThroughOrdinal,
-							nextBeforeOrdinal: this.host.nextBeforeOrdinal,
-							page,
-						}) === 'preserve-window',
-					});
-				} else {
-					demand = await loadTranscriptPageDemand({
-						direction: 'backward',
+				const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
+				if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
+				const demand = await loadTranscriptPageDemand({
+					request: planTranscriptPage(this.host.pagingPolicy, {
+						chatId, direction: 'backward', purpose: options.purpose, minimumLimit: options.minimumLimit,
+					}),
+					knownHeads,
+					isCurrent,
+					isDisjoint: (page) => transcriptSnapshotInstallMode({
+						activeChatId: this.host.activeChatId,
 						chatId,
-						visibleLimit: limit,
-						purpose: options.purpose,
-						isCurrent,
-					});
-				}
+						transcriptViewId: this.host.transcriptViewId,
+						entryCount: this.host.entries.length,
+						loadedThroughOrdinal: this.host.loadedThroughOrdinal,
+						nextBeforeOrdinal: this.host.nextBeforeOrdinal,
+						page,
+					}) === 'preserve-window',
+				});
 				if (demand.kind === 'invalidated' || !isCurrent()) {
 					this.host.abortSnapshotLoad(epoch);
 					return this.host.chatMessages;
 				}
 				const cachedView = this.host.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId;
-				let responseView: string | undefined;
-				if (demand.kind === 'complete') {
-					responseView = 'finalChunk' in demand
-						? demand.page.transcriptViewId
-						: demand.pages[0]?.transcriptViewId;
-				}
+				const responseView = demand.kind === 'complete' ? demand.page.transcriptViewId : undefined;
 				if (cachedView && cachedView !== cachedViewAtStart && cachedView !== responseView) {
 					this.host.abortSnapshotLoad(epoch);
 					if (this.installCachedSnapshot(chatId) === 'applied') return this.host.chatMessages;
@@ -280,15 +254,9 @@ export class TranscriptSnapshotLoader {
 					}
 					return this.host.chatMessages;
 				}
-				let page: TranscriptWindowPage;
-				let anchorSnapshot: TranscriptAnchorSnapshot | undefined;
-				if ('finalChunk' in demand) {
-					page = demand.page;
-					anchorSnapshot = demand;
-				} else {
-					page = collapseBackwardTranscriptDemand(demand);
-				}
-				const result = this.options.installPage(chatId, page, epoch, undefined, anchorSnapshot);
+				const result = this.options.installPage(
+					chatId, demand.page, epoch, undefined, demand.finalChunk ? demand : undefined,
+				);
 
 				if (result === 'applied' || result === 'stale') return this.host.chatMessages;
 
