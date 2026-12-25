@@ -775,6 +775,10 @@ impl ScheduledPromptStore {
             .cloned()
     }
 
+    pub fn is_durable(&self) -> bool {
+        !self.durability_unknown.get()
+    }
+
     fn require_durable_schedules(&self) -> Result<()> {
         if self.durability_unknown.get() {
             return Err(ScheduledPromptDomainError::new(

@@ -266,6 +266,12 @@ impl ScheduledPromptScheduler {
                 create_logger("scheduled-prompts").warn(&format!(
                     "Could not pause schedules of workflows that no longer exist: {error}"
                 ));
+                if !self.deps.store.is_durable() {
+                    self.stop();
+                    create_logger("scheduled-prompts").warn(
+                        "Scheduled prompts are stopped because their durability is unknown. Restart the controller before changing or dispatching schedules.",
+                    );
+                }
                 return Ok(());
             }
         };

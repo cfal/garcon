@@ -942,3 +942,33 @@ async fn a_failed_pause_write_leaves_the_missing_workflow_to_fail_at_its_slot() 
     assert_eq!(history[0].outcome, ScheduledPromptRunOutcome::Failed);
     assert!(history[0].message.contains("The schedule is paused"));
 }
+
+#[tokio::test]
+async fn an_uncertain_pause_write_stops_scheduling_without_stopping_startup() {
+    let writer = Rc::new(FaultingWriter::default());
+    let (f, store) = uncertain_fixture(
+        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+        writer.clone(),
+    );
+    let dispatch = bind(&f);
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    enroll(&f, 2).await;
+    *dispatch.missing.borrow_mut() = vec!["synthetic-workflow"];
+
+    writer.0.set(Some(WriteFault::AfterRename));
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert_eq!(armed_jobs(&f), 0);
+    assert!(f.scheduler.snapshot().run_log.is_empty());
+    let error: Box<dyn std::error::Error> = store
+        .has_enabled_workflow_schedule("synthetic-workflow")
+        .unwrap_err()
+        .into();
+    assert_eq!(
+        error
+            .downcast_ref::<ScheduledPromptDomainError>()
+            .unwrap()
+            .code,
+        "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE"
+    );
+}

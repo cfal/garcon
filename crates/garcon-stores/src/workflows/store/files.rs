@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use garcon_base::{
-    json_file_store::containing_dir,
+    json_file_store::{containing_dir, sync_directory_blocking},
     log::{Logger, create_logger},
     private_file::directory_builder,
 };
@@ -110,12 +110,9 @@ fn move_conflict(workspace: &Path, path: &Path, directory: &Path) -> FaultResult
     Ok(false)
 }
 
-fn sync_directories(_workspace: &Path, _previous: &Path, _directory: &Path) -> FaultResult<()> {
-    #[cfg(unix)]
-    for path in [_workspace, _previous, _directory] {
-        fs::File::open(path)
-            .and_then(|file| file.sync_all())
-            .map_err(StoreError::from)?;
+fn sync_directories(workspace: &Path, previous: &Path, directory: &Path) -> FaultResult<()> {
+    for path in [workspace, previous, directory] {
+        sync_directory_blocking(path).map_err(StoreError::from)?;
     }
     Ok(())
 }

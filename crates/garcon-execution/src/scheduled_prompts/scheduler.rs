@@ -247,6 +247,9 @@ impl ScheduledPromptScheduler {
                 || async {
                     self.stopped.set(false);
                     self.pause_missing_workflows().await?;
+                    if self.stopped.get() {
+                        return Ok(());
+                    }
                     self.recover_workflow_starts().await?;
                     self.reconcile_missed(now_ms, true).await?;
                     self.rebuild_jobs()?;

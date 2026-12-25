@@ -852,10 +852,21 @@ async fn an_older_database_leaves_run_chats_archivable_and_deletable() {
             let (service, run) = owned_branch(&controller, &[child]).await;
             service
                 .settings
+                .ensure_in_normal(&ChatId::parse_str(normal).unwrap())
+                .await
+                .unwrap();
+            service
+                .settings
+                .ensure_workflow_order(&ChatId::parse_str(&run).unwrap(), false)
+                .await
+                .unwrap();
+            service
+                .settings
                 .ensure_in_normal(&ChatId::parse_str(child).unwrap())
                 .await
                 .unwrap();
             assert!(service.settings.toggle_pin(pinned).await.unwrap());
+            let before = service.settings.snapshot();
             drop(service);
             controller.shutdown().await.unwrap();
 
@@ -904,7 +915,6 @@ async fn an_older_database_leaves_run_chats_archivable_and_deletable() {
                 .await
                 .unwrap();
             assert!(service.settings.is_archived(child));
-            let before = service.settings.snapshot();
 
             let chats = controller.chats();
             chats
@@ -918,16 +928,16 @@ async fn an_older_database_leaves_run_chats_archivable_and_deletable() {
             assert!(service.registry.has_chat(pinned));
             assert!(service.registry.has_chat(normal));
             assert_eq!(after.pinned_chat_ids, before.pinned_chat_ids);
-            assert_eq!(after.normal_chat_ids, before.normal_chat_ids);
             assert_eq!(
-                after.archived_chat_ids,
+                after.normal_chat_ids,
                 before
-                    .archived_chat_ids
+                    .normal_chat_ids
                     .iter()
-                    .filter(|id| id.as_str() != child)
+                    .filter(|id| id.as_str() != child && id.as_str() != run.as_str())
                     .cloned()
                     .collect::<Vec<_>>()
             );
+            assert_eq!(after.archived_chat_ids, before.archived_chat_ids);
             controller.shutdown().await.unwrap();
         })
         .await;
