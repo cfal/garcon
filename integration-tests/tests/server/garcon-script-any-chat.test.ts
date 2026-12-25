@@ -96,6 +96,7 @@ test('start and resume refusals name caller selection errors', async () => {
       ['provider_id="missing-provider", model="integration-echo"', 'provider'],
       ['endpoint_id="missing-endpoint"', 'endpoint'],
       ['reasoning_effort="persistent"', 'reasoning_effort'],
+      ['agent_id="shell", model="notes", reasoning_effort="high"', 'reasoning_effort'],
       ['permission_mode="plan"', 'permission_mode'],
     ] as const;
     for (const [option, reason] of cases) {
@@ -107,6 +108,7 @@ test('start and resume refusals name caller selection errors', async () => {
     }
     const target = accepted(await run('return start_chat("Selection target")'));
     await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
+    await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'allow' });
     for (const [option, reason] of cases) {
       expect(await run(`return resume_chat("${target.chat_id}", "Invalid resume", ${option})`)).toMatchObject({
         status: 'error',
@@ -155,6 +157,12 @@ test('caller mode refusal does not disclose whether the target chat exists', asy
     expect(missing).toMatchObject({ status: 'error', effects: [] });
     expect(existing.error).toEqual(missing.error);
     expect(existing.error).toMatchObject({ code: 'CHILD_COMMAND_REFUSED', message: expect.stringContaining('permission_mode') });
+    const existingEffort = await run(`return resume_chat("${target.chat_id}", "Unsupported effort", agent_id="shell", model="notes", reasoning_effort="high")`);
+    const missingEffort = await run(`return resume_chat("${fixture.newChatId()}", "Unsupported effort", agent_id="shell", model="notes", reasoning_effort="high")`);
+    expect(existingEffort.error).toEqual(missingEffort.error);
+    expect(existingEffort.error).toMatchObject({
+      code: 'CHILD_COMMAND_REFUSED', message: 'The requested chat or its settings are unavailable.',
+    });
   }, { prepareControllerWorkspace });
 }, 60_000);
 

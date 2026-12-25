@@ -862,7 +862,7 @@ fn selection_error(
     use StartSelectionErrorCode as Failure;
     let message = match failure {
         Failure::UnknownAgent => {
-            "The requested agent is not available on the selected executor. Call list_agents() and choose an available agent_id."
+            "The requested agent is not available on the selected executor. Choose an available agent_id from list_agents(executor_id=…)."
         }
         Failure::UnknownModel => {
             "The requested model is not available for the selected agent and route. Call list_models(agent_id) and choose an available model."
@@ -874,7 +874,7 @@ fn selection_error(
             "The requested endpoint is unavailable or incompatible with the selected model. Call list_models(agent_id) and choose a compatible endpoint_id."
         }
         Failure::UnsupportedReasoningEffort => {
-            "The requested reasoning_effort is not supported by the selected agent or model. Choose a supported effort from list_models(agent_id)."
+            "The requested reasoning_effort is not supported by the selected agent or model. Choose a supported effort from list_agents(executor_id=…)."
         }
         Failure::UnsupportedPermissionMode => {
             "The requested permission_mode is not supported by the selected agent or is broader than the caller permits. Choose a supported mode no broader than the caller's."

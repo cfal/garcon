@@ -85,7 +85,7 @@ fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
         ),
         (
             ErrorCode::SEARCH_INDEX_UNAVAILABLE,
-            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, rebuild the index under Settings > General.",
+            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, run garcon-cli transcript-search rebuild.",
         ),
     ] {
         let domain = DomainError::new(code, "private search detail", 503, true);

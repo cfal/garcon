@@ -111,6 +111,11 @@ fn selection_refusals_name_only_caller_actionable_reasons() {
         assert!(error.message.contains(reason), "{failure:?}: {error:?}");
         assert_ne!(error.message, "generic");
     }
+    for failure in [Failure::UnknownAgent, Failure::UnsupportedReasoningEffort] {
+        let error = selection_error(2, "start_chat", "START_REFUSED", failure, "generic");
+        assert!(error.message.contains("list_agents(executor_id=…)"));
+        assert!(!error.message.contains("list_models"));
+    }
     for failure in [Failure::InvalidCatalog, Failure::PermissionOverrideRequired] {
         assert_eq!(
             selection_error(2, "start_chat", "START_REFUSED", failure, "generic").message,

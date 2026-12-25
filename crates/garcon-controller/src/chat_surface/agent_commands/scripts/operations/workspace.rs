@@ -909,7 +909,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         ),
         Some(ErrorCode::SEARCH_INDEX_UNAVAILABLE) => (
             ErrorCode::SEARCH_INDEX_UNAVAILABLE.as_str(),
-            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, rebuild the index under Settings > General.",
+            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, run garcon-cli transcript-search rebuild.",
         ),
         Some(ErrorCode::STALE_TRANSCRIPT_VIEW) => (
             ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),

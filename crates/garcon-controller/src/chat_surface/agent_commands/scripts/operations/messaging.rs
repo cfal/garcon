@@ -452,13 +452,23 @@ impl Operations {
             }
             to.permission_mode = mode;
         }
-        if settings.reasoning_effort.is_some_and(|effort| {
-            garcon_contract::models::validate_model_effort(&to.route.model, effort).is_err()
-        }) {
-            return Err(StartSelectionError::new(
-                StartSelectionErrorCode::UnsupportedReasoningEffort,
-                "",
-            ));
+        if let Some(effort) = settings.reasoning_effort {
+            let integration = self
+                .directory
+                .require(&to.agent_id, Some(&to.executor_id))
+                .map_err(|_| {
+                    StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, "")
+                })?;
+            if !garcon_contract::execution_defaults::is_thinking_mode_supported(
+                effort,
+                &integration.descriptor.supported_thinking_modes,
+            ) || garcon_contract::models::validate_model_effort(&to.route.model, effort).is_err()
+            {
+                return Err(StartSelectionError::new(
+                    StartSelectionErrorCode::UnsupportedReasoningEffort,
+                    "",
+                ));
+            }
         }
         to.thinking_mode = settings.reasoning_effort.unwrap_or(to.thinking_mode);
         Ok(AgentRunCommandRequest {
@@ -556,7 +566,23 @@ impl Operations {
                 )
             }
         };
+        let rules = request
+            .call
+            .function()
+            .permission()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let source = self.preflight(request, &rules)?;
+        let target_reasons = self
+            .approvals
+            .snapshot(&source)
+            .ok()
+            .and_then(|policy| script_policy_permission(&policy.effective, &rules).ok())
+            == Some(ScriptPermissionValue::Allow);
         let selection_refuse = |failure| {
+            if !target_reasons {
+                return refuse();
+            }
             if mode == DeliveryMode::Resume {
                 selection_error(
                     index,
@@ -579,13 +605,6 @@ impl Operations {
                 )
             }
         };
-        let rules = request
-            .call
-            .function()
-            .permission()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let source = self.preflight(request, &rules)?;
         let sender = &source.chat_id;
         let (chat, command, summary) = match resume {
             Some(input) => (
@@ -626,8 +645,16 @@ impl Operations {
                 .permission_mode
                 .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
         {
-            return Err(selection_refuse(
+            return Err(selection_error(
+                index,
+                function,
+                "CHILD_COMMAND_REFUSED",
                 StartSelectionErrorCode::UnsupportedPermissionMode,
+                if matches!(request.call, ScriptCall::ResumeChat(_)) {
+                    "The requested chat or its settings are unavailable."
+                } else {
+                    "The directly delegated child is unavailable."
+                },
             ));
         }
         let binding = membership(&self.scope, sender, &chat, mode, any_chat).ok_or_else(|| {
@@ -645,6 +672,9 @@ impl Operations {
                 .ready_instance_id(&to.executor_id)
                 .is_err()
         {
+            if !target_reasons {
+                return Err(refuse());
+            }
             return Err(error(
                 index,
                 function,

@@ -132,7 +132,7 @@ impl Operations {
                     request.index,
                     function,
                     "START_REFUSED",
-                    "The selected executor is unavailable. Choose an available executor_id from list_agents().",
+                    "The selected executor is unavailable.",
                 )
             })?;
         let catalog = tokio::time::timeout_at(
