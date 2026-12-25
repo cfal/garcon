@@ -871,10 +871,50 @@ def start_child_workflow(
     max_launches: int = ...,
     executor_id: str = ...,
     project_path: str = ...,
+    endpoint_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+) -> WorkflowReceipt:
+    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
+    Settings apply only to steps that leave a choice open.
+    The entire script block, including inline workflow source, must fit in 64 KiB.
+    """
+    ...
+@overload
+def start_child_workflow(
+    *,
+    workflow: str,
+    inputs: dict[str, Value] = ...,
+    title: str = ...,
+    ref: str = ...,
+    max_launches: int = ...,
+    executor_id: str = ...,
+    project_path: str = ...,
     agent_id: str = ...,
     provider_id: str = ...,
     endpoint_id: str = ...,
-    model: str = ...,
+    model: str,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+) -> WorkflowReceipt:
+    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
+    Settings apply only to steps that leave a choice open.
+    The entire script block, including inline workflow source, must fit in 64 KiB.
+    """
+    ...
+@overload
+def start_child_workflow(
+    *,
+    source: str,
+    inputs: dict[str, Value] = ...,
+    title: str = ...,
+    ref: str = ...,
+    max_launches: int = ...,
+    executor_id: str = ...,
+    project_path: str = ...,
+    endpoint_id: str = ...,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
@@ -897,7 +937,7 @@ def start_child_workflow(
     agent_id: str = ...,
     provider_id: str = ...,
     endpoint_id: str = ...,
-    model: str = ...,
+    model: str,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
