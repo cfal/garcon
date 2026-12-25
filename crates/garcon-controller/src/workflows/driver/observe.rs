@@ -9,11 +9,11 @@ use garcon_stores::workflows::records::{
     AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
 };
 
+pub(super) use super::super::settlement::{failed, unknown};
 use super::{
     super::settlement::{attempt_outcome, unknown_reason},
     WorkflowDriver,
     attempt::LiveAttempt,
-    bounded,
     pass::RunContext,
     ports::{SignalScriptExecutor, TurnEvents},
 };
@@ -258,19 +258,5 @@ impl WorkflowDriver {
             return false;
         }
         true
-    }
-}
-
-pub(super) fn failed(reason: &str) -> AttemptOutcome {
-    AttemptOutcome::Settled {
-        settlement: Settlement::Failed {
-            reason: bounded(reason),
-        },
-    }
-}
-
-pub(super) fn unknown(reason: &str) -> AttemptOutcome {
-    AttemptOutcome::Unknown {
-        reason: bounded(reason),
     }
 }

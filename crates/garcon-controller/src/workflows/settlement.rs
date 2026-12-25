@@ -163,17 +163,17 @@ pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
     }
 }
 
-fn failed(message: &str) -> AttemptOutcome {
+pub(super) fn failed(message: &str) -> AttemptOutcome {
     AttemptOutcome::Settled {
         settlement: Settlement::Failed {
-            reason: message.into(),
+            reason: super::driver::bounded(message),
         },
     }
 }
 
-fn unknown(message: &str) -> AttemptOutcome {
+pub(super) fn unknown(message: &str) -> AttemptOutcome {
     AttemptOutcome::Unknown {
-        reason: message.into(),
+        reason: super::driver::bounded(message),
     }
 }
 

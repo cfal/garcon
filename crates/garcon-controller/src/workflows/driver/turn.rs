@@ -674,4 +674,43 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn checkpoint_errors_depend_on_the_expected_completion() {
+        use super::super::{super::settlement::attempt_outcome, tests::checkpoint};
+        use WorkflowOperationKind::{Agent, ResumeAgent};
+        let (chat, key) = receipt(WorkflowTurnKind::Chat);
+        let (shell, _) = receipt(WorkflowTurnKind::Shell);
+        let mut point = checkpoint(&key);
+        point.source.turn_id = "other".into();
+        let evidence = Evidence::AgentSucceeded {
+            text: "answer".into(),
+            checkpoint: point,
+        };
+        let managed = |kind| attempt_outcome("worker", &key, kind, "step", 1, evidence.clone());
+        let read = |receipt| evidence_result(Agent, receipt, "worker", &key, evidence.clone()).0;
+        assert_eq!(
+            managed(Agent),
+            unknown("The settled checkpoint does not match the reserved turn.")
+        );
+        assert_eq!(
+            managed(ResumeAgent),
+            unknown("The completion kind does not match the reserved operation.")
+        );
+        assert_eq!(
+            read(&chat),
+            snapshot(
+                &chat,
+                Status::Unknown,
+                Some("The checkpoint does not match the accepted turn.")
+            )
+        );
+        assert_eq!(
+            read(&shell),
+            snapshot(
+                &shell,
+                Status::Unknown,
+                Some("The completion kind does not match the submitted turn.")
+            )
+        );
+    }
 }

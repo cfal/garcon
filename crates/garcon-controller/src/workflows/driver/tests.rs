@@ -750,7 +750,7 @@ impl ManagedExecution for FakeManaged {
     }
 }
 
-fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
+pub(super) fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
     ManagedCheckpoint {
         route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
             agent_id: "claude".into(),
