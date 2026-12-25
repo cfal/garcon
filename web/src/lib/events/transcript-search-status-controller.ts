@@ -1,6 +1,6 @@
 import type { TranscriptSearchStatusV1 } from '$shared/chat-search';
 import { getTranscriptSearchStatus } from '$lib/api/chats';
-import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection-types.js';
 
 export class TranscriptSearchStatusController {
 	#unsubscribe: (() => void) | null = null;

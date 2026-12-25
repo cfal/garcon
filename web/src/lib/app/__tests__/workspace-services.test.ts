@@ -15,7 +15,7 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection-types.js';
 import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
 import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
 import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';

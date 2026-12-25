@@ -1,4 +1,4 @@
-import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import type {
 	AgentRunFinishedMessage,
 	ChatSessionDeletedWsMessage,

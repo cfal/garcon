@@ -1,17 +1,14 @@
+import type { PrimaryWsServerMessage } from '$shared/ws-protocol';
 import {
 	ChatProcessingUpdatedMessage,
 	ReconnectStateMessage,
 	WsPongMessage,
-	parseServerWsMessage,
 	type ChatProcessingSnapshotResult,
 } from '$shared/ws-events';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-import type {
-	ChatProcessingSnapshotSource,
-	WsConnection,
-	WsMessageContext,
-} from './connection.svelte.js';
+import type { WsConnection } from './connection.svelte.js';
+import type { ChatProcessingSnapshotSource, WsMessageContext } from './connection-types.js';
 
 export interface ChatProcessingPresentation {
 	readonly currentChatId: string | null;
@@ -52,15 +49,7 @@ export class ChatProcessingReconciler implements ChatProcessingPresentationRegis
 		this.#removeConsumer();
 	}
 
-	#consume(data: Record<string, unknown>, context: WsMessageContext = {}): boolean {
-		if (
-			data.type !== 'chat-processing-updated' &&
-			data.type !== 'reconnect-state' &&
-			data.type !== 'ws-pong'
-		)
-			return false;
-
-		const message = parseServerWsMessage(data);
+	#consume(message: PrimaryWsServerMessage, context: WsMessageContext = {}): boolean {
 		if (message instanceof ChatProcessingUpdatedMessage) {
 			this.sessions.applyProcessingEvent(message.chatId, message.phase);
 			this.#applyPresentationPhase(message.chatId, message.phase);

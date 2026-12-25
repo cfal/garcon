@@ -1,3 +1,4 @@
+import { loggedFrames } from '$lib/ws/__tests__/frame-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import RouterIntegrationHost from '$lib/events/__tests__/RouterIntegrationHost.svelte';
@@ -165,7 +166,7 @@ describe('buildRouterStores', () => {
 		const stores = buildRouterStores(deps);
 		const host = render(RouterIntegrationHost, {
 			connection: new WsConnection(),
-			drainHandle: { drain: () => events.map(data => ({ data, timestamp: Date.now() })), cleanup: vi.fn() },
+			drainHandle: { drain: () => loggedFrames(events), cleanup: vi.fn() },
 			stores,
 		});
 		try {

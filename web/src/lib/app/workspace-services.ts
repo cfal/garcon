@@ -29,7 +29,7 @@ import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
-import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection-types.js';
 import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 import { getLocalStorageItem, LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';

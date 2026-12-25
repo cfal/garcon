@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
 import { normalizeEvent } from '../normalize';
 
 describe('normalizeEvent', () => {
@@ -16,10 +17,10 @@ describe('normalizeEvent', () => {
 		expect(consoleError).not.toHaveBeenCalled();
 	});
 
-	it('reports malformed terminal messages as unknown', () => {
+	it('rejects malformed terminal messages at the socket boundary', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-		expect(normalizeEvent({ type: 'terminal-terminated' })).toBeNull();
-		expect(consoleError).toHaveBeenCalledOnce();
+		expect(parsePrimaryWsServerMessage({ type: 'terminal-terminated' })).toBeNull();
+		expect(consoleError).not.toHaveBeenCalled();
 	});
 });

@@ -1,3 +1,5 @@
+import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
+import { deliverFrame } from './frame-fixture';
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
@@ -12,7 +14,7 @@ import ReconnectCoordinatorTestHost from './ReconnectCoordinatorTestHost.svelte'
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage, UserMessage } from '$shared/chat-types';
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
-import type { WsMessageConsumer } from '../connection.svelte.js';
+import type { WsMessageConsumer } from '../connection-types.js';
 import type { CompleteChatHistoryResponse, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import * as chatsApi from '$lib/api/chats.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
@@ -377,7 +379,16 @@ function createReconnectDeps(
 	} satisfies ReconnectPanelRegistryPort;
 
 	const deps = {
-		ws: { isConnected: true as boolean, sendRequest, addMessageConsumer },
+		ws: {
+			isConnected: true as boolean,
+			async sendRequest(request: object) {
+				const message = parsePrimaryWsServerMessage(await sendRequest(request));
+				if (message?.type !== 'chat-subscribed' && message?.type !== 'reconnect-state')
+					throw new Error('Invalid reconnect reply');
+				return { message, context: {} };
+			},
+			addMessageConsumer,
+		},
 		panels,
 		conversationUi,
 		sessions,
@@ -393,12 +404,12 @@ function createReconnectDeps(
 			return true;
 		}),
 	} satisfies ChatReconnectCoordinatorOptions;
-	return { ...deps, chatState };
+	return { ...deps, chatState, sendRequest };
 }
 
 function clearConnectionCalls(deps: ReturnType<typeof createReconnectDeps>): void {
 	for (const fn of [
-		deps.ws.sendRequest,
+		deps.sendRequest,
 		deps.chatState.getCursor,
 		deps.chatState.applyMessages,
 		deps.chatState.beginReconnectReplay,
@@ -500,7 +511,7 @@ describe('ChatReconnectCoordinator', () => {
 		const conversationUi = new ConversationUiState();
 		const deps = createReconnectDeps({ selectedChatId: chatId });
 		let instance = 'original';
-		deps.ws.sendRequest.mockImplementation(async request => {
+		deps.sendRequest.mockImplementation(async request => {
 			if ('type' in request && request.type === 'reconnect-state-query') {
 				return reconnectStateResponse([], [chatId], { [chatId]: controlState(false, instance) }, instance);
 			}
@@ -524,7 +535,7 @@ describe('ChatReconnectCoordinator', () => {
 			instance = nextInstance;
 			await coordinator.handleConnectionState(true);
 			expect(conversationUi.isExecutionControlSocketInstanceConfirmed(nextInstance)).toBe(true);
-			expect(deps.ws.sendRequest).toHaveBeenCalledWith(expect.objectContaining({
+			expect(deps.sendRequest).toHaveBeenCalledWith(expect.objectContaining({
 				type: 'chat-subscribe', chatId, transcriptViewId: currentPage.transcriptViewId, afterOrdinal: 1,
 			}));
 			expect(cache.readAppliedCursor(chatId)).toMatchObject({
@@ -587,10 +598,10 @@ describe('ChatReconnectCoordinator', () => {
 			const consumer = deps.ws.addMessageConsumer.mock.calls[0]![0];
 			clock.mockReturnValue(20);
 			conversationUi.setExecutionControlFromRefresh('chat-1', controlState(false, 'retired'));
-			expect(consumer({ type: 'chat-transient-feed-mutation', ...snapshot.transientFeed,
+			expect(deliverFrame(consumer)({ type: 'chat-transient-feed-mutation', ...snapshot.transientFeed,
 				mutation: { kind: 'clear-run', runId: 'run' } }, { connectionStartedAt: 15 })).toBe(true);
 			clock.mockReturnValue(30);
-			const pong = () => consumer({ type: 'ws-pong', clientRequestId: 'ping', sentAt: 1, serverTime: TS,
+			const pong = () => deliverFrame(consumer)({ type: 'ws-pong', clientRequestId: 'ping', sentAt: 1, serverTime: TS,
 				serverInstanceId: 'successor', processing: { outcome: 'snapshot', chats: [] } }, { requestStartedAt: 30 });
 			pong();
 			await vi.waitFor(() => expect(conversationUi.getTransientFeed('chat-1')).toEqual(snapshot.transientFeed));
@@ -648,7 +659,7 @@ describe('ChatReconnectCoordinator', () => {
 			panels.reconcile([descriptor]);
 			const pending = panels.loadChatSnapshot('chat-1');
 			const deps = createReconnectDeps();
-			deps.ws.sendRequest.mockImplementation(async request => 'chatId' in request
+			deps.sendRequest.mockImplementation(async request => 'chatId' in request
 				? deltaResponse('chat-1', 'generation-selected', [messageJson(2, 'row-2')])
 				: reconnectStateResponse());
 			const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
@@ -686,7 +697,7 @@ describe('ChatReconnectCoordinator', () => {
 			panels.reconcile([descriptor]);
 			const pending = panels.loadChatSnapshot('chat-1');
 			const deps = createReconnectDeps();
-			deps.ws.sendRequest.mockImplementation(async request => 'chatId' in request
+			deps.sendRequest.mockImplementation(async request => 'chatId' in request
 				? replay.promise : reconnectStateResponse());
 			const invalidate = vi.spyOn(panels, 'invalidateChatSnapshot');
 			const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
@@ -720,7 +731,7 @@ describe('ChatReconnectCoordinator', () => {
 		const replay = deferred<Record<string, unknown>>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages').mockResolvedValueOnce(page(1)).mockResolvedValue(page(2));
 		const deps = createReconnectDeps();
-		deps.ws.sendRequest.mockImplementation(async request => 'chatId' in request
+		deps.sendRequest.mockImplementation(async request => 'chatId' in request
 			? replay.promise : reconnectStateResponse());
 		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
 		let reconnect: Promise<void> | undefined;
@@ -734,7 +745,7 @@ describe('ChatReconnectCoordinator', () => {
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			reconnect = coordinator.handleConnectionState(true);
-			await flushUntil(() => deps.ws.sendRequest.mock.calls.some(([request]) => 'type' in request && request.type === 'chat-subscribe'));
+			await flushUntil(() => deps.sendRequest.mock.calls.some(([request]) => 'type' in request && request.type === 'chat-subscribe'));
 			await panels.loadChatSnapshot('chat-1');
 			expect(cache.readAppliedCursor('chat-1')).toMatchObject({ stale: false, lastOrdinal: 1 });
 			expect(panels.applyCommittedBatch({
@@ -943,7 +954,7 @@ describe('ChatReconnectCoordinator', () => {
 		const heldContinuation = deferred<Record<string, unknown>>();
 		const deps = createReconnectDeps();
 		let subscribeCount = 0;
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') {
 				return reconnectStateResponse([], ['chat-1']);
@@ -1076,7 +1087,7 @@ describe('ChatReconnectCoordinator', () => {
 		const consumer = deps.ws.addMessageConsumer.mock.calls[0]?.[0];
 		if (!consumer) throw new Error('Reconnect authority consumer was not registered.');
 		expect(
-			consumer(
+			deliverFrame(consumer)(
 				{
 					type: 'ws-pong',
 					clientRequestId: 'probe-malformed',
@@ -1089,12 +1100,12 @@ describe('ChatReconnectCoordinator', () => {
 		).toBe(false);
 		expect(deps.conversationUi.confirmExecutionControlSocketInstance).not.toHaveBeenCalled();
 
-		consumer({ type: 'ws-pong', clientRequestId: 'unmatched', sentAt: 1, serverTime: TS,
+		deliverFrame(consumer)({ type: 'ws-pong', clientRequestId: 'unmatched', sentAt: 1, serverTime: TS,
 			serverInstanceId: 'unmatched-server', processing: { outcome: 'snapshot', chats: [] } }, {});
 		expect(deps.conversationUi.confirmExecutionControlSocketInstance).not.toHaveBeenCalled();
 
 		expect(
-			consumer(
+			deliverFrame(consumer)(
 				{
 					type: 'ws-pong',
 					clientRequestId: 'probe-1',
@@ -1128,7 +1139,7 @@ describe('ChatReconnectCoordinator', () => {
 		const consumer = deps.ws.addMessageConsumer.mock.calls[0]?.[0];
 		if (!consumer) throw new Error('Reconnect authority consumer was not registered.');
 
-		consumer(
+		deliverFrame(consumer)(
 			{
 				type: 'ws-pong',
 				clientRequestId: 'probe-1',
@@ -1155,8 +1166,8 @@ describe('ChatReconnectCoordinator', () => {
 
 		await coordinator.handleConnectionState(true);
 
-		expect(deps.ws.sendRequest).toHaveBeenCalledOnce();
-		expect(deps.ws.sendRequest).toHaveBeenCalledWith({
+		expect(deps.sendRequest).toHaveBeenCalledOnce();
+		expect(deps.sendRequest).toHaveBeenCalledWith({
 			type: 'reconnect-state-query',
 			controlChatIds: ['chat-1'],
 		});
@@ -1169,7 +1180,7 @@ describe('ChatReconnectCoordinator', () => {
 			expect.any(Number),
 		);
 		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalledOnce();
-		expect(deps.ws.sendRequest).not.toHaveBeenCalledWith(
+		expect(deps.sendRequest).not.toHaveBeenCalledWith(
 			expect.objectContaining({ type: 'chat-subscribe' }),
 		);
 	});
@@ -1183,7 +1194,7 @@ describe('ChatReconnectCoordinator', () => {
 			conversationUi.confirmExecutionControlSocketInstance('previous', 10);
 			const deps = createReconnectDeps();
 			const response = deferred<Record<string, unknown>>();
-			deps.ws.sendRequest.mockReturnValueOnce(response.promise);
+			deps.sendRequest.mockReturnValueOnce(response.promise);
 			const current = controlState(true, 'successor');
 			const getExecutionControl = vi.fn(async () => ({ control: current }));
 			const coordinator = new ChatReconnectCoordinator({ ...deps, conversationUi, getExecutionControl });
@@ -1225,7 +1236,7 @@ describe('ChatReconnectCoordinator', () => {
 			conversationUi.confirmExecutionControlSocketInstance('first', 10);
 			const deps = createReconnectDeps();
 			const response = deferred<Record<string, unknown>>();
-			deps.ws.sendRequest.mockReturnValueOnce(response.promise);
+			deps.sendRequest.mockReturnValueOnce(response.promise);
 			const getExecutionControl = vi.fn(async (): Promise<{ control: ChatExecutionControlState }> => { throw new Error('reconnecting'); });
 			const coordinator = new ChatReconnectCoordinator({ ...deps, conversationUi, getExecutionControl });
 			await coordinator.handleConnectionState(false);
@@ -1259,14 +1270,14 @@ describe('ChatReconnectCoordinator', () => {
 			const conversationUi = new ConversationUiState((chatId, control) => overlays.reconcileQueuedSteers(chatId, control));
 			const chatId = 'chat-1', clientMessageId = 'own';
 			const deps = createReconnectDeps();
-			deps.ws.sendRequest.mockResolvedValueOnce(reconnectStateResponse([], [chatId], { [chatId]: controlState(false, 'first') }, 'first'));
+			deps.sendRequest.mockResolvedValueOnce(reconnectStateResponse([], [chatId], { [chatId]: controlState(false, 'first') }, 'first'));
 			const current = controlState(true, 'successor');
 			const getExecutionControl = vi.fn(async () => ({ control: current }));
 			const coordinator = new ChatReconnectCoordinator({ ...deps, conversationUi, getExecutionControl });
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			const query = deferred<Record<string, unknown>>(), replay = deferred<Record<string, unknown>>();
-			deps.ws.sendRequest.mockImplementation(request => 'type' in request && request.type === 'reconnect-state-query' ? query.promise : replay.promise);
+			deps.sendRequest.mockImplementation(request => 'type' in request && request.type === 'reconnect-state-query' ? query.promise : replay.promise);
 			clock.mockReturnValue(15);
 			const reconnect = coordinator.handleConnectionState(true);
 			clock.mockReturnValue(20);
@@ -1369,7 +1380,7 @@ describe('ChatReconnectCoordinator', () => {
 			},
 		});
 		deps.panels.hasInactiveWindow.mockReturnValue(true);
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') return reconnectStateResponse();
 			if (request.type !== 'chat-subscribe') {
@@ -1403,7 +1414,7 @@ describe('ChatReconnectCoordinator', () => {
 		await reconnectAfterFirstConnection(deps);
 
 		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalled();
-		expect(deps.ws.sendRequest).toHaveBeenCalledWith({
+		expect(deps.sendRequest).toHaveBeenCalledWith({
 			type: 'reconnect-state-query',
 			controlChatIds: ['chat-1'],
 		});
@@ -1412,7 +1423,7 @@ describe('ChatReconnectCoordinator', () => {
 			controlState(false),
 		);
 		expect(deps.getExecutionControl).not.toHaveBeenCalled();
-		expect(deps.ws.sendRequest).toHaveBeenCalledWith(
+		expect(deps.sendRequest).toHaveBeenCalledWith(
 			expect.objectContaining({
 				type: 'chat-subscribe',
 				chatId: 'chat-1',
@@ -1443,7 +1454,7 @@ describe('ChatReconnectCoordinator', () => {
 		await coordinator.handleConnectionState(false);
 		const authority = deferred<Record<string, unknown>>();
 		const replay = deferred<Record<string, unknown>>();
-		deps.ws.sendRequest.mockImplementation(request => {
+		deps.sendRequest.mockImplementation(request => {
 			if ('type' in request && request.type === 'reconnect-state-query') return authority.promise;
 			return replay.promise;
 		});
@@ -1457,7 +1468,7 @@ describe('ChatReconnectCoordinator', () => {
 		const response = { ...deltaResponse('chat-1', 'generation-selected', [messageJson(3, 'Synthetic reply')]), transientFeed: current };
 		const reconnect = coordinator.handleConnectionState(true);
 		try {
-			await vi.waitFor(() => expect(deps.ws.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat-subscribe' })));
+			await vi.waitFor(() => expect(deps.sendRequest).toHaveBeenCalledWith(expect.objectContaining({ type: 'chat-subscribe' })));
 			authority.resolve(global);
 			await vi.waitFor(() => expect(conversationUi.isExecutionControlSocketInstanceConfirmed('successor')).toBe(true));
 			expect(conversationUi.getTransientFeed('chat-1')).toBeNull();
@@ -1481,7 +1492,7 @@ describe('ChatReconnectCoordinator', () => {
 		const coordinator = new ChatReconnectCoordinator(deps);
 		await coordinator.handleConnectionState(true);
 		clearConnectionCalls(deps);
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') return controlState.promise;
 				if (request.type === 'chat-subscribe') {
@@ -1510,7 +1521,7 @@ describe('ChatReconnectCoordinator', () => {
 	it('completes global reconciliation while the selected resume is pending', async () => {
 		const selectedSubscribe = deferred<Record<string, unknown>>();
 		const deps = createReconnectDeps({ runningIds: ['chat-1'] });
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse(['chat-1'], ['chat-1']);
@@ -1543,7 +1554,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.ws.sendRequest).toHaveBeenCalledWith({
+		expect(deps.sendRequest).toHaveBeenCalledWith({
 			type: 'reconnect-state-query',
 			controlChatIds: ['chat-1'],
 		});
@@ -1558,7 +1569,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.ws.sendRequest).toHaveBeenCalledWith({
+		expect(deps.sendRequest).toHaveBeenCalledWith({
 			type: 'reconnect-state-query',
 			controlChatIds: ['chat-1', 'chat-2', 'chat-3'],
 		});
@@ -1571,7 +1582,7 @@ describe('ChatReconnectCoordinator', () => {
 			selectedChatId: 'chat-1',
 			controlChatIds: ['chat-1', 'chat-2'],
 		});
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse([], ['chat-1']);
@@ -1602,7 +1613,7 @@ describe('ChatReconnectCoordinator', () => {
 			selectedChatId: 'chat-1',
 			controlChatIds: ['chat-2', 'chat-3'],
 		});
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return {
@@ -1645,7 +1656,7 @@ describe('ChatReconnectCoordinator', () => {
 			selectedChatId: 'chat-1',
 			controlChatIds: ['chat-2', 'chat-3'],
 		});
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return {
@@ -1686,7 +1697,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await coordinator.handleConnectionState(false);
 		expect(deps.conversationUi.markExecutionControlSocketDisconnected).toHaveBeenCalledOnce();
-		deps.ws.sendRequest.mockImplementation(async (request: object) => {
+		deps.sendRequest.mockImplementation(async (request: object) => {
 			if (!('type' in request)) throw new Error('Request is missing a type');
 			if (request.type === 'reconnect-state-query') {
 				throw new Error('reconnect state unavailable');
@@ -1704,7 +1715,7 @@ describe('ChatReconnectCoordinator', () => {
 		conversationUi.confirmExecutionControlSocketInstance('server-a');
 		conversationUi.setExecutionControlFromLiveUpdate('chat-1', controlState(true, 'server-a'));
 		const deps = createReconnectDeps();
-		deps.ws.sendRequest.mockImplementation(async (request: object) => {
+		deps.sendRequest.mockImplementation(async (request: object) => {
 			if ('type' in request && request.type === 'reconnect-state-query') {
 				throw new Error('reconnect state unavailable');
 			}
@@ -1728,7 +1739,7 @@ describe('ChatReconnectCoordinator', () => {
 		conversationUi.confirmExecutionControlSocketInstance('server-a');
 		conversationUi.setExecutionControlFromLiveUpdate('chat-1', controlState(true, 'server-a'));
 		const deps = createReconnectDeps();
-		deps.ws.sendRequest.mockRejectedValue(new Error('reconnect state unavailable'));
+		deps.sendRequest.mockRejectedValue(new Error('reconnect state unavailable'));
 		deps.getExecutionControl
 			.mockImplementationOnce(() => firstFallback.promise)
 			.mockResolvedValueOnce({ control: controlState(false, 'server-c') });
@@ -1751,7 +1762,7 @@ describe('ChatReconnectCoordinator', () => {
 			selectedChatId: 'chat-1',
 			controlChatIds: ['chat-2'],
 		});
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return {
@@ -1791,7 +1802,7 @@ describe('ChatReconnectCoordinator', () => {
 		clearConnectionCalls(deps);
 		await coordinator.handleConnectionState(false);
 		deps.conversationUi.confirmExecutionControlSocketInstance.mockClear();
-		deps.ws.sendRequest.mockImplementation(async (request: object) => {
+		deps.sendRequest.mockImplementation(async (request: object) => {
 			if (!('type' in request)) throw new Error('Request is missing a type');
 			if (request.type === 'reconnect-state-query') {
 				return reconnectStateResponse(
@@ -1825,7 +1836,7 @@ describe('ChatReconnectCoordinator', () => {
 		const coordinator = new ChatReconnectCoordinator(deps);
 		await coordinator.handleConnectionState(true);
 		clearConnectionCalls(deps);
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') return heldControlState.promise;
 				if (request.type === 'chat-subscribe') {
@@ -1927,7 +1938,7 @@ describe('ChatReconnectCoordinator', () => {
 		];
 		const deps = createReconnectDeps();
 		let pageIndex = 0;
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse([], ['chat-1']);
@@ -1947,7 +1958,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		const subscribeRequests = deps.ws.sendRequest.mock.calls
+		const subscribeRequests = deps.sendRequest.mock.calls
 			.map(([request]) => request as Record<string, unknown>)
 			.filter((request) => request.type === 'chat-subscribe');
 		expect(subscribeRequests).toHaveLength(3);
@@ -1977,7 +1988,7 @@ describe('ChatReconnectCoordinator', () => {
 	it('rejects a continuation that changes the captured replay watermark', async () => {
 		const deps = createReconnectDeps();
 		let pageIndex = 0;
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') {
 				return reconnectStateResponse([], ['chat-1']);
@@ -2055,7 +2066,7 @@ describe('ChatReconnectCoordinator', () => {
 		const heldContinuation = deferred<Record<string, unknown>>();
 		const baseDeps = createReconnectDeps();
 		let subscribeCount = 0;
-		baseDeps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		baseDeps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') {
 				return reconnectStateResponse([], ['chat-1']);
@@ -2154,7 +2165,7 @@ describe('ChatReconnectCoordinator', () => {
 			],
 		});
 		let backgroundPage = 0;
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') return reconnectStateResponse();
 			if (request.type !== 'chat-subscribe') {
@@ -2188,7 +2199,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		const requests = deps.ws.sendRequest.mock.calls
+		const requests = deps.sendRequest.mock.calls
 			.map(([request]) => request as Record<string, unknown>)
 			.filter(
 				(request) => request.type === 'chat-subscribe' && request.chatId === 'chat-background',
@@ -2241,7 +2252,7 @@ describe('ChatReconnectCoordinator', () => {
 				},
 			],
 		});
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') return reconnectStateResponse();
 			if (request.type !== 'chat-subscribe') {
@@ -2292,7 +2303,7 @@ describe('ChatReconnectCoordinator', () => {
 		const deps = createReconnectDeps({ selectedChatId: '' });
 		deps.getBackgroundCursors.mockImplementation(limit => cache.listCursors(limit));
 		deps.markBackgroundStale.mockImplementation(chatId => panels.markChatStale(chatId));
-		deps.ws.sendRequest.mockImplementation(async request => {
+		deps.sendRequest.mockImplementation(async request => {
 			if ('type' in request && request.type === 'chat-subscribe') return replay.promise;
 			return reconnectStateResponse();
 		});
@@ -2312,7 +2323,7 @@ describe('ChatReconnectCoordinator', () => {
 			panels.prepareForReconcile([]);
 			panels.reconcile([], initial === 'retained' ? [descriptor] : []);
 			reconnect = coordinator.handleConnectionState(true);
-			await flushUntil(() => deps.ws.sendRequest.mock.calls.some(([request]) => 'type' in request && request.type === 'chat-subscribe'));
+			await flushUntil(() => deps.sendRequest.mock.calls.some(([request]) => 'type' in request && request.type === 'chat-subscribe'));
 			expect(panels.panel(descriptor.surfaceId)).toBe(original);
 			if (original) expect(original.isPresentationVisible).toBe(false);
 			expect(cache.get('chat-1')?.stale).toBe(true);
@@ -2422,7 +2433,7 @@ describe('ChatReconnectCoordinator', () => {
 				chatId: 'chat-background', transcriptViewId: 'generation-background', lastOrdinal: 1,
 			}],
 		});
-		deps.ws.sendRequest.mockImplementation(async (rawRequest: object) => {
+		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
 			const request = rawRequest as Record<string, unknown>;
 			if (request.type === 'reconnect-state-query') return reconnectStateResponse();
 			if (request.type !== 'chat-subscribe') {
@@ -2470,7 +2481,7 @@ describe('ChatReconnectCoordinator', () => {
 		const heldContinuation = deferred<Record<string, unknown>>();
 		const deps = createReconnectDeps();
 		let subscribeCount = 0;
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse([], ['chat-1']);
@@ -2527,7 +2538,7 @@ describe('ChatReconnectCoordinator', () => {
 		);
 		await interruptedReplay;
 
-		const subscribeRequests = deps.ws.sendRequest.mock.calls
+		const subscribeRequests = deps.sendRequest.mock.calls
 			.map(([request]) => request as Record<string, unknown>)
 			.filter((request) => request.type === 'chat-subscribe');
 		expect(subscribeRequests).toHaveLength(3);
@@ -2546,7 +2557,7 @@ describe('ChatReconnectCoordinator', () => {
 
 	it('falls back to selected snapshot when subscribe request fails', async () => {
 		const deps = createReconnectDeps();
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse([], ['chat-1']);
@@ -2621,12 +2632,12 @@ describe('ChatReconnectCoordinator', () => {
 
 			await reconnectAfterFirstConnection(deps);
 
-			const subscribedIds = deps.ws.sendRequest.mock.calls
+			const subscribedIds = deps.sendRequest.mock.calls
 				.map(([request]) => request as Record<string, unknown>)
 				.filter(request => request.type === 'chat-subscribe')
 				.map(request => request.chatId);
 			expect(subscribedIds.sort()).toEqual([...visibleChatIds, 'hidden'].sort());
-			expect(deps.ws.sendRequest).toHaveBeenCalledWith({
+			expect(deps.sendRequest).toHaveBeenCalledWith({
 				type: 'chat-subscribe',
 				chatId: 'hidden',
 				transcriptViewId: 'view',
@@ -2665,7 +2676,7 @@ describe('ChatReconnectCoordinator', () => {
 		const deps = createReconnectDeps();
 		const held = deferred<Record<string, unknown>>();
 		const subscribed: string[] = [];
-		deps.ws.sendRequest.mockImplementation(async request => {
+		deps.sendRequest.mockImplementation(async request => {
 			if (!('chatId' in request)) return reconnectStateResponse();
 			const chatId = String(request.chatId);
 			subscribed.push(chatId);
@@ -2707,7 +2718,7 @@ describe('ChatReconnectCoordinator', () => {
 		const deps = createReconnectDeps({ selectedChatId: '', backgroundCursors: cursors });
 		const held = deferred<Record<string, unknown>>();
 		const subscribed: string[] = [];
-		deps.ws.sendRequest.mockImplementation(async request => {
+		deps.sendRequest.mockImplementation(async request => {
 			if (!('chatId' in request)) return reconnectStateResponse();
 			const chatId = String(request.chatId);
 			subscribed.push(chatId);
@@ -2759,7 +2770,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		const backgroundSubscribes = (deps.ws.sendRequest as ReturnType<typeof vi.fn>).mock.calls
+		const backgroundSubscribes = (deps.sendRequest as ReturnType<typeof vi.fn>).mock.calls
 			.map(([request]) => request as Record<string, unknown>)
 			.filter((request) => request.type === 'chat-subscribe' && request.chatId !== 'chat-1');
 		expect(backgroundSubscribes).toHaveLength(20);
@@ -2835,7 +2846,7 @@ describe('ChatReconnectCoordinator', () => {
 		const firstSubscribe = deferred<Record<string, unknown>>();
 		let subscribeCount = 0;
 		const deps = createReconnectDeps();
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					return reconnectStateResponse([], ['chat-1']);
@@ -2874,7 +2885,7 @@ describe('ChatReconnectCoordinator', () => {
 		const coordinator = new ChatReconnectCoordinator(deps);
 		await coordinator.handleConnectionState(true);
 		clearConnectionCalls(deps);
-		(deps.ws.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
+		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
 				if (request.type === 'reconnect-state-query') {
 					queueQueryCount += 1;

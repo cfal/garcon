@@ -28,7 +28,7 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import ReconnectCoordinatorTestHost from '$lib/ws/__tests__/ReconnectCoordinatorTestHost.svelte';
-import type { WsMessageConsumer } from '$lib/ws/connection.svelte.js';
+import type { WsMessageConsumer } from '$lib/ws/connection-types.js';
 import {
 	getChatMessages,
 	freshSession,

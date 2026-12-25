@@ -1,4 +1,5 @@
-import type { WsConnection, DrainCursor, WsMessage } from './connection.svelte';
+import type { WsConnection } from './connection.svelte';
+import type { DrainCursor, WsMessage } from './connection-types.js';
 
 export type WsMessageLog = Pick<
 	WsConnection,

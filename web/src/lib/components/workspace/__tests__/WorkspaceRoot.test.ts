@@ -45,7 +45,7 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
 
 const loadSchedules = vi.fn(async () => {});

@@ -6,16 +6,37 @@ import {
 	AUTH_REVOKED_CLOSE_CODE,
 	AUTH_UNAVAILABLE_CLOSE_CODE,
 } from '$shared/ws-auth';
-import { isBrowserPreviewControlType, type PrimaryWsClientMessage } from '$shared/ws-protocol';
+import {
+	parsePrimaryWsServerMessage,
+	type PrimaryWsServerMessage,
+} from '$shared/ws-protocol';
+import {
+	replyTypes,
+	type WsMessage,
+	type WsConnectionIssue,
+	type WsConnectionStatus,
+	type DrainCursor,
+	type ChatProcessingSnapshotSource,
+	type WsMessageContext,
+	type WsMessageConsumer,
+	type WsConnectionListener,
+	type EventKey,
+	type MessageOf,
+	type MessageListener,
+	type BrowserPreviewParent,
+	type RequestType,
+	type ReplyFor,
+	type WsReply,
+	type WsRequestProgress,
+	type WsProgressRequest,
+	type PendingRequest,
+} from './connection-types.js';
+import { isPreviewReply } from './normalize';
 import { createRandomId } from '$lib/utils/random-id';
 import { reconnectDelayMs } from './reconnect-policy';
 import { WsRequestError } from './ws-request-error';
 import {
-	parseServerWsMessage,
-	WsPongMessage,
 	type ChatProcessingSnapshotResult,
-	type EventKey,
-	type ServerWsMessage,
 } from '$shared/ws-events';
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
@@ -30,100 +51,8 @@ const FAST_RECOVERY_TIMEOUTS = 2;
 const MAX_MESSAGE_LOG_LENGTH = 2048;
 const MESSAGE_LOG_TRIM_BATCH = 512;
 
-export interface WsMessage {
-	data: Record<string, unknown>;
-	timestamp: number;
-}
-
-export type WsConnectionPhase =
-	'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'failed' | 'destroyed';
-
-export type WsConnectionIssue =
-	| 'initial-connect'
-	| 'socket-close'
-	| 'socket-error'
-	| 'heartbeat-timeout'
-	| 'browser-offline'
-	| 'browser-online'
-	| 'visibility-visible'
-	| 'connect-timeout'
-	| 'connect-threw'
-	| 'missing-auth'
-	| 'workspace-inactive'
-	| 'manual-disconnect';
-
-export interface WsConnectionStatus {
-	phase: WsConnectionPhase;
-	reason: WsConnectionIssue | null;
-	episodeId: number;
-	reconnectAttempt: number;
-	nextRetryAt: number | null;
-	lastConnectedAt: number | null;
-	lastDisconnectedAt: number | null;
-}
-
-export interface DrainCursor {
-	current: number;
-}
-
-export type ChatProcessingSnapshotSource =
-	'heartbeat' | 'visibility' | 'stop-probe' | 'admission' | 'reconnect';
-
-export interface WsMessageContext {
-	readonly processingSnapshotSource?: ChatProcessingSnapshotSource;
-	readonly requestStartedAt?: number;
-	readonly connectionStartedAt?: number;
-}
-
-export type WsMessageConsumer = (
-	data: Record<string, unknown>,
-	context: WsMessageContext,
-) => boolean;
-export type WsConnectionListener = (connected: boolean) => void;
-type MessageOf<T extends EventKey> = Extract<ServerWsMessage, { type: T }>;
-type MessageListener = (message: ServerWsMessage) => void;
-
-function isMessageType<T extends EventKey>(message: ServerWsMessage, type: T): message is MessageOf<T> {
+function isMessageType<T extends EventKey>(message: PrimaryWsServerMessage, type: T): message is MessageOf<T> {
 	return message.type === type;
-}
-
-export type WsPushEvents = Pick<WsConnection, 'onMessageType'>;
-
-export interface PrimaryWsConnectionPort {
-	readonly isConnected: boolean;
-	sendMessage(message: PrimaryWsClientMessage): boolean;
-	addMessageConsumer(consumer: WsMessageConsumer): () => void;
-	onConnectionChange(listener: WsConnectionListener): () => void;
-}
-
-export interface BrowserPreviewParent {
-	isCurrent(): boolean;
-	probeHeartbeat(): void;
-	open(ticket: string): WebSocket;
-}
-
-export interface PairedConnectionPort extends PrimaryWsConnectionPort {
-	readonly browserPreviewParent: BrowserPreviewParent | null;
-}
-
-export interface WsRequestProgress {
-	readonly type: string;
-	readonly idleTimeoutMs: number;
-	readonly onProgress: (data: Record<string, unknown>) => void;
-}
-
-export interface WsProgressRequest<T> {
-	readonly clientRequestId: string;
-	readonly response: Promise<T>;
-}
-
-interface PendingRequest {
-	resolve: (data: Record<string, unknown>) => void;
-	reject: (error: Error) => void;
-	timer: ReturnType<typeof setTimeout>;
-	expire: () => void;
-	context: WsMessageContext;
-	progress: WsRequestProgress | null;
 }
 
 const INITIAL_CONNECTION_STATUS: WsConnectionStatus = {
@@ -303,54 +232,14 @@ export class WsConnection {
 				if (!this.#isCurrentSocket(websocket) || !isBrowserDataCurrent()) return;
 				this.#lastInboundAt = Date.now();
 				try {
-					const data = JSON.parse(event.data as string) as Record<string, unknown>;
-					if (isBrowserPreviewControlType(data.type)) {
-						this.#consumeMessage(data, { connectionStartedAt });
+					const raw: Record<string, unknown> | null = JSON.parse(event.data as string);
+					if (!raw || typeof raw !== 'object') {
+						console.error('[ws-events] Invalid frame', 'unknown', 'Expected an object');
 						return;
 					}
-
-					const rid = data.clientRequestId as string | undefined;
-					if (rid && this.#pendingRequests.has(rid)) {
-						const pending = this.#pendingRequests.get(rid)!;
-						if (pending.progress && data.type === pending.progress.type) {
-							clearTimeout(pending.timer);
-							pending.timer = setTimeout(pending.expire, pending.progress.idleTimeoutMs);
-							pending.progress.onProgress(data);
-							return;
-						}
-						this.#consumeMessage(data, { ...pending.context, connectionStartedAt });
-						this.#pendingRequests.delete(rid);
-						clearTimeout(pending.timer);
-
-						if (data.type === 'client-request-error') {
-							pending.reject(
-								new WsRequestError(
-									String(data.code),
-									String(data.message),
-									data.retryable === true,
-								),
-							);
-						} else {
-							pending.resolve(data);
-						}
-						return;
-					}
-
-					if (this.#consumeMessage(data, { connectionStartedAt })) return;
-
-					this.#messageLog.push({ data, timestamp: Date.now() });
-					if (this.#messageLog.length > MAX_MESSAGE_LOG_LENGTH) {
-						this.#messageLog.splice(0, MESSAGE_LOG_TRIM_BATCH);
-						this.#trimOffset += MESSAGE_LOG_TRIM_BATCH;
-						if (!this.#warnedLogOverflow) {
-							this.#warnedLogOverflow = true;
-							console.warn('WebSocket message buffer exceeded its limit; dropped oldest frames');
-						}
-					}
-					this.messageVersion++;
-					this.#publishMessage(data);
-				} catch (error) {
-					console.error('Error parsing WebSocket message:', error);
+					this.#dispatchFrame(raw, connectionStartedAt);
+				} catch {
+					console.error('[ws-events] Invalid frame', 'unknown', 'Message parsing failed');
 				}
 			};
 
@@ -533,9 +422,9 @@ export class WsConnection {
 		return () => this.#messageConsumers.delete(consumer);
 	}
 
-	onMessageType<T extends EventKey>(type: T, listener: (message: MessageOf<T>) => void): () => void {
-		const dispatch: MessageListener = (message) => {
-			if (isMessageType(message, type)) listener(message);
+	onMessageType<T extends EventKey>(type: T, listener: (message: MessageOf<T>, context: WsMessageContext) => void): () => void {
+		const dispatch: MessageListener = (message, context) => {
+			if (isMessageType(message, type)) listener(message, context);
 		};
 		const listeners = this.#messageListeners.get(type) ?? new Set<MessageListener>();
 		this.#messageListeners.set(type, listeners);
@@ -553,39 +442,43 @@ export class WsConnection {
 		return () => this.#connectionListeners.delete(listener);
 	}
 
-	sendRequest<T = Record<string, unknown>>(msg: object, timeoutMs = 10_000): Promise<T> {
-		return this.#sendRequest<T>(msg, timeoutMs, {}, null).response;
+	sendRequest<T extends RequestType>(msg: { type: T } & Record<string, unknown>, timeoutMs = 10_000) {
+		return this.#sendRequest(msg, timeoutMs, {}, null).response;
 	}
 
-	sendProgressRequest<T = Record<string, unknown>>(
-		msg: object,
+	sendProgressRequest(
+		msg: { type: 'chat-reload'; chatId: string },
 		progress: WsRequestProgress,
-	): WsProgressRequest<T> {
-		return this.#sendRequest<T>(msg, progress.idleTimeoutMs, {}, progress);
+	) {
+		return this.#sendRequest(msg, progress.idleTimeoutMs, {}, progress);
 	}
 
-	#sendRequest<T>(
-		msg: object,
+	#sendRequest<T extends RequestType>(
+		msg: { type: T },
 		timeoutMs: number,
 		context: WsMessageContext,
 		progress: WsRequestProgress | null,
-	): WsProgressRequest<T> {
+	): WsProgressRequest<ReplyFor<T>> {
+		const replyType = replyTypes[msg.type];
 		const clientRequestId = generateRequestId();
-		const payload = { ...(msg as Record<string, unknown>), clientRequestId };
+		const payload = { ...msg, clientRequestId };
 
-		const response = new Promise<T>((resolve, reject) => {
+		const response = new Promise<WsReply<ReplyFor<T>>>((resolve, reject) => {
 			const expire = () => {
 				this.#pendingRequests.delete(clientRequestId);
-				reject(new Error(`WS request timed out: ${String((msg as Record<string, unknown>).type)}`));
+				reject(new Error(`WS request timed out: ${msg.type}`));
 			};
 			const timer = setTimeout(expire, timeoutMs);
 
 			this.#pendingRequests.set(clientRequestId, {
-				resolve: resolve as (data: Record<string, unknown>) => void,
+				replyType,
+				resolve(message, context) {
+					if (isMessageType(message, replyType)) resolve({ message, context });
+				},
 				reject,
 				timer,
 				expire,
-				context,
+				context: { requestStartedAt: performance.now(), ...context },
 				progress,
 			});
 
@@ -608,18 +501,14 @@ export class WsConnection {
 		source: Exclude<ChatProcessingSnapshotSource, 'reconnect'>,
 		timeoutMs: number,
 	): Promise<ChatProcessingSnapshotResult> {
-		const raw = await this.#sendRequest<Record<string, unknown>>(
-			{ type: 'ws-ping', sentAt: Date.now() },
+		const ping = { type: 'ws-ping', sentAt: Date.now() } as const;
+		const { message } = await this.#sendRequest(
+			ping,
 			timeoutMs,
-			{ processingSnapshotSource: source, requestStartedAt: performance.now() },
+			{ processingSnapshotSource: source },
 			null,
 		).response;
-		const parsed = parseServerWsMessage(raw);
-		if (!(parsed instanceof WsPongMessage)) {
-			console.error('[WsConnection] Malformed processing snapshot response', { source });
-			throw new Error('Malformed processing snapshot response');
-		}
-		return parsed.processing;
+		return message.processing;
 	}
 
 	registerCursor(cursor: DrainCursor): () => void {
@@ -686,7 +575,58 @@ export class WsConnection {
 		this.#pendingRequests.clear();
 	}
 
-	#consumeMessage(data: Record<string, unknown>, context: WsMessageContext): boolean {
+	#dispatchFrame(raw: Record<string, unknown>, connectionStartedAt: number): void {
+		const data = parsePrimaryWsServerMessage(raw);
+		const rid = typeof raw.clientRequestId === 'string' ? raw.clientRequestId : '';
+		const pending = this.#pendingRequests.get(rid);
+		if (!data) {
+			const reason = pending?.replyType === 'ws-pong'
+				? 'Malformed processing snapshot response'
+				: 'Malformed WebSocket response';
+			console.error('[ws-events] Invalid frame', typeof raw.type === 'string' ? raw.type : 'unknown', reason);
+			if (pending && raw.type !== 'chat-reload-progress') {
+				this.#pendingRequests.delete(rid);
+				clearTimeout(pending.timer);
+				pending.reject(new Error(reason));
+			}
+			return;
+		}
+		if (pending?.progress && data.type === pending.progress.type) {
+			clearTimeout(pending.timer);
+			pending.timer = setTimeout(pending.expire, pending.progress.idleTimeoutMs);
+			pending.progress.onProgress(data, { connectionStartedAt, ...pending.context });
+			return;
+		}
+		if (pending && (data.type === pending.replyType || data.type === 'client-request-error')) {
+			const context = { connectionStartedAt, ...pending.context };
+			this.#consumeMessage(data, context);
+			this.#pendingRequests.delete(rid);
+			clearTimeout(pending.timer);
+			if (data.type === 'client-request-error') {
+				pending.reject(new WsRequestError(data.code, data.message, data.retryable));
+			} else {
+				pending.resolve(data, context);
+			}
+			return;
+		}
+
+		const context = { connectionStartedAt };
+		if (this.#consumeMessage(data, context)) return;
+		if (isPreviewReply(data)) return this.#publishMessage(data, context);
+		this.#messageLog.push({ data, context, timestamp: Date.now() });
+		if (this.#messageLog.length > MAX_MESSAGE_LOG_LENGTH) {
+			this.#messageLog.splice(0, MESSAGE_LOG_TRIM_BATCH);
+			this.#trimOffset += MESSAGE_LOG_TRIM_BATCH;
+			if (!this.#warnedLogOverflow) {
+				this.#warnedLogOverflow = true;
+				console.warn('WebSocket message buffer exceeded its limit; dropped oldest frames');
+			}
+		}
+		this.messageVersion++;
+		this.#publishMessage(data, context);
+	}
+
+	#consumeMessage(data: PrimaryWsServerMessage, context: WsMessageContext): boolean {
 		for (const consumer of [...this.#messageConsumers]) {
 			try {
 				if (consumer(data, context)) return true;
@@ -697,15 +637,12 @@ export class WsConnection {
 		return false;
 	}
 
-	#publishMessage(data: Record<string, unknown>): void {
-		if (typeof data.type !== 'string') return;
-		const listeners = this.#messageListeners.get(data.type);
+	#publishMessage(message: PrimaryWsServerMessage, context: WsMessageContext): void {
+		const listeners = this.#messageListeners.get(message.type);
 		if (!listeners?.size) return;
-		const message = parseServerWsMessage(data);
-		if (!message) return;
 		for (const listener of [...listeners]) {
 			try {
-				listener(message);
+				listener(message, context);
 			} catch (error) {
 				console.error('WebSocket message listener failed:', error);
 			}

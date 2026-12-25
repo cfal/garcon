@@ -4,7 +4,7 @@ import {
 	WS_CONNECTION_NOTIFICATION_KEY,
 	WsConnectionNotificationPresenter,
 } from '../connection-notifications';
-import type { WsConnectionStatus } from '../connection.svelte';
+import type { WsConnectionStatus } from '../connection-types.js';
 
 function status(overrides: Partial<WsConnectionStatus>): WsConnectionStatus {
 	return {

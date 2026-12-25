@@ -149,11 +149,14 @@ describe('workspace event routing over the socket', () => {
 			{ type: 'transcript-search-status', status: {} },
 		];
 		try {
-			fixture.send({ type: 'chat-messages', chatId: '1700000000000001', messages: [] });
+			fixture.send({
+				type: 'chat-messages', chatId: '1700000000000001', transcriptViewId: 'view',
+				firstOrdinal: 1, lastOrdinal: 0, messages: [], resendCandidates: [],
+			});
 			for (const frame of frames) fixture.send(frame);
 			fixture.send({ type: 'unknown-event' });
 
-			expect(parsed).toHaveBeenCalledTimes(frames.length);
+			expect(parsed).toHaveBeenCalledTimes(frames.length + 2);
 			expect(targets.apiProviders.invalidate).toHaveBeenCalledOnce();
 			expect(targets.chatBoardInvalidations.publish).toHaveBeenCalledExactlyOnceWith({
 				kind: 'catalog',
@@ -178,8 +181,16 @@ describe('workspace event routing over the socket', () => {
 			expect(onStatus).not.toHaveBeenCalled();
 			expect(cursor.drain().map(({ data }) => data.type)).toEqual([
 				'chat-messages',
-				...frames.map(({ type }) => type),
-				'unknown-event',
+				'api-providers-invalidated',
+				'chat-boards-invalidated',
+				'executors-changed',
+				'preambles-invalidated',
+				'chat-preambles-invalidated',
+				'scheduled-prompts-invalidated',
+				'snippets-invalidated',
+				'tickets-invalidated',
+				'workflows-invalidated',
+				'settings-changed',
 			]);
 			expect(cursor.drain()).toEqual([]);
 

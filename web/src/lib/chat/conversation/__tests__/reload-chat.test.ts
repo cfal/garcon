@@ -1,3 +1,6 @@
+import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
+import { reloadReply } from '$lib/ws/__tests__/frame-fixture.js';
+import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +16,7 @@ import { ConversationLifecycleState } from '../conversation-lifecycle-state.svel
 import { getChatMessages } from '$lib/api/chats.js';
 import { AssistantMessage } from '$shared/chat-types';
 import type { CompleteChatHistoryResponse } from '$shared/chat-view';
-import type { WsRequestProgress } from '$lib/ws/connection.svelte.js';
+import type { WsRequestProgress } from '$lib/ws/connection-types.js';
 import { WsRequestError } from '$lib/ws/ws-request-error.js';
 
 vi.mock('$lib/api/chats.js', () => ({
@@ -42,11 +45,20 @@ function wsWithResponse(response: Record<string, unknown> | Promise<Record<strin
 	const ws = {
 		sendProgressRequest: vi.fn((_message: object, progress: WsRequestProgress) => {
 			requests.push(progress);
-			return { clientRequestId: 'req-1', response: Promise.resolve(response) };
+			return { clientRequestId: 'req-1', response: Promise.resolve(response).then(raw => {
+				const message = parsePrimaryWsServerMessage(raw);
+				if (message?.type !== 'chat-reloaded') throw new Error('Invalid reload fixture');
+				return { message, context: {} };
+			}) };
 		}),
 		sendMessage: vi.fn(() => true),
 	} satisfies ChatReloadPort;
-	return Object.assign(ws, { progress: () => requests[0]! });
+	return Object.assign(ws, { progress: () => ({
+		onProgress(raw: Record<string, unknown>) {
+			const message = parsePrimaryWsServerMessage(raw);
+			if (message?.type === 'chat-reload-progress') requests[0]!.onProgress(message, {});
+		},
+	}) });
 }
 
 function options(overrides: Partial<ChatReloadOptions> = {}): ChatReloadOptions {
@@ -136,16 +148,8 @@ describe('reloadChatFromNative', () => {
 		expect(chat.hasEarlierMessages).toBe(false);
 	});
 
-	it('rejects unexpected reload responses', async () => {
-		const ws = wsWithResponse({
-			type: 'chat-subscribed',
-			clientRequestId: 'req-1',
-			chatId: 'chat-1',
-			transcriptViewId: 'generation-1',
-			mode: 'delta',
-			messages: [],
-			lastOrdinal: 0,
-		});
+	it('rejects a reload for a different chat', async () => {
+		const ws = wsWithResponse({ ...reloadReply('req-1'), chatId: 'chat-2' });
 
 		await expect(
 			reloadChatFromNative(ws, fixture().panels, 'chat-1', options()),
@@ -241,9 +245,24 @@ describe('reloadChatFromNative', () => {
 	);
 
 	it('keeps the current transcript when replacement page metadata is malformed', async () => {
-		const ws = wsWithResponse({
+		const { chat, panels } = fixture();
+		seedTranscript(chat, 'chat-1', 'generation-1', [
+			{ ordinal: 1, message: new AssistantMessage(TS, 'current') },
+		], {
+			lastOrdinal: 1,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 1,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+
+		const socket = openPushFixture();
+		cleanups.push(socket.close);
+		socket.open();
+		const result = reloadChatFromNative(socket.ws, panels, 'chat-1', options());
+		socket.send({
 			type: 'chat-reloaded',
-			clientRequestId: 'req-1',
+			clientRequestId: socket.sent[0].clientRequestId,
 			chatId: 'chat-1',
 			transcriptViewId: 'generation-2',
 			lastOrdinal: 2,
@@ -258,20 +277,7 @@ describe('reloadChatFromNative', () => {
 				},
 			],
 		});
-		const { chat, panels } = fixture();
-		seedTranscript(chat, 'chat-1', 'generation-1', [
-			{ ordinal: 1, message: new AssistantMessage(TS, 'current') },
-		], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			pageNewestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-
-		await expect(reloadChatFromNative(ws, panels, 'chat-1', options())).rejects.toThrow(
-			'Unexpected chat reload response',
-		);
+		await expect(result).rejects.toThrow('Malformed WebSocket response');
 		expect(chat.transcriptViewId).toBe('generation-1');
 		expect(chat.chatMessages).toEqual([
 			expect.objectContaining({ type: 'assistant-message', content: 'current' }),

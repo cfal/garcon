@@ -13,7 +13,7 @@ import type {
 } from '$shared/terminal';
 import type { TerminalTransportOptions } from '$lib/ws/terminal-transport.svelte.js';
 import { TerminalTransport } from '$lib/ws/terminal-transport.svelte.js';
-import type { PrimaryWsConnectionPort, WsConnectionListener } from '$lib/ws/connection.svelte.js';
+import type { PrimaryWsConnectionPort, WsConnectionListener } from '$lib/ws/connection-types.js';
 import { ApiError } from '$lib/api/client.js';
 import { parseTerminalStreamClientMessage } from '$shared/terminal';
 

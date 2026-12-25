@@ -1,12 +1,8 @@
+import type { PrimaryWsServerMessage } from '$shared/ws-protocol';
 import { untrack } from 'svelte';
 import {
-	ChatExecutionControlUpdatedMessage,
-	ChatTransientFeedMutationMessage,
-	ChatTranscriptReplacedMessage,
 	ChatSubscribedMessage,
 	ReconnectStateMessage,
-	WsPongMessage,
-	parseServerWsMessage,
 } from '$shared/ws-events';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import type { TranscriptMessage } from '$shared/chat-view';
@@ -18,7 +14,7 @@ import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import { getChatExecutionControl, getChatSnapshot } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
-import type { WsMessageConsumer, WsMessageContext } from './connection.svelte.js';
+import type { WsMessageConsumer, WsMessageContext, WsReply } from './connection-types.js';
 import type {
 	CommittedTranscriptBatch,
 	ConversationPanelBatchApplyResult,
@@ -30,7 +26,9 @@ import type {
 
 export interface ReconnectWsPort {
 	isConnected: boolean;
-	sendRequest(message: object): Promise<Record<string, unknown>>;
+	sendRequest(
+		message: { type: 'reconnect-state-query' | 'chat-subscribe' } & Record<string, unknown>,
+	): Promise<WsReply<ReconnectStateMessage | ChatSubscribedMessage>>;
 	addMessageConsumer(consumer: WsMessageConsumer): () => void;
 }
 
@@ -128,42 +126,32 @@ export class ChatReconnectCoordinator {
 		});
 	}
 
-	#consumeAuthorityFrame(data: Record<string, unknown>, context: WsMessageContext): boolean {
-		switch (data.type) {
+	#consumeAuthorityFrame(message: PrimaryWsServerMessage, context: WsMessageContext): boolean {
+		switch (message.type) {
 			case 'chat-session-deleted':
-				if (typeof data.chatId === 'string') this.#suppressedChats.delete(data.chatId);
+				this.#suppressedChats.delete(message.chatId);
 				return false;
 			case 'chat-transcript-replaced': {
-				const message = parseServerWsMessage(data);
-				if (message instanceof ChatTranscriptReplacedMessage && this.#suppressedChats.has(message.chatId)) {
+				if (this.#suppressedChats.has(message.chatId)) {
 					this.#suppressedChats.set(message.chatId, Symbol());
 				}
 				return false;
 			}
 			case 'ws-pong': {
 				if (context.requestStartedAt === undefined) return false;
-				const message = parseServerWsMessage(data);
-				if (message instanceof WsPongMessage) {
-					const decision = this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt);
-					if (decision !== null) {
-						if (decision === 'restart') void this.#refreshChatsAfterConfirmation();
-						void this.#refreshSuppressedChats(message.serverInstanceId);
-					}
+				const decision = this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt);
+				if (decision !== null) {
+					if (decision === 'restart') void this.#refreshChatsAfterConfirmation();
+					void this.#refreshSuppressedChats(message.serverInstanceId);
 				}
 				return false;
 			}
 			case 'chat-execution-control-updated':
 			case 'chat-transient-feed-mutation': {
 				if (context.connectionStartedAt === undefined) return false;
-				const message = parseServerWsMessage(data);
-				let serverInstanceId: string;
-				if (message instanceof ChatExecutionControlUpdatedMessage) {
-					serverInstanceId = message.control.serverInstanceId;
-				} else if (message instanceof ChatTransientFeedMutationMessage) {
-					serverInstanceId = message.serverInstanceId;
-				} else {
-					return false;
-				}
+				const serverInstanceId = message.type === 'chat-execution-control-updated'
+					? message.control.serverInstanceId
+					: message.serverInstanceId;
 				if (this.options.conversationUi.acceptsExecutionControlSocketObservation(serverInstanceId, context.connectionStartedAt)) return false;
 				this.#suppressedChats.set(message.chatId, Symbol());
 				return true;
@@ -320,11 +308,10 @@ export class ChatReconnectCoordinator {
 		try {
 			const probeStartedAt = performance.now();
 			const removals = new Map(controlChatIds.map(chatId => [chatId, this.options.conversationUi.captureExecutionControlRemoval(chatId)]));
-			const raw = await this.options.ws.sendRequest({
+			const { message } = await this.options.ws.sendRequest({
 				type: 'reconnect-state-query',
 				controlChatIds,
 			});
-			const message = parseServerWsMessage(raw);
 			if (!(message instanceof ReconnectStateMessage) || epoch !== this.#reconnectEpoch) {
 				throw new Error('Unexpected reconnect-state response');
 			}
@@ -562,14 +549,13 @@ export class ChatReconnectCoordinator {
 		afterOrdinal: number,
 		throughOrdinal?: number,
 	): Promise<ChatSubscribedMessage> {
-		const raw = await this.options.ws.sendRequest({
+		const { message } = await this.options.ws.sendRequest({
 			type: 'chat-subscribe',
 			chatId,
 			transcriptViewId,
 			afterOrdinal,
 			...(throughOrdinal === undefined ? {} : { throughOrdinal }),
 		});
-		const message = parseServerWsMessage(raw);
 		if (
 			!(message instanceof ChatSubscribedMessage) ||
 			message.chatId !== chatId ||

@@ -1,3 +1,4 @@
+import { loggedFrames } from '$lib/ws/__tests__/frame-fixture';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
@@ -226,7 +227,7 @@ function renderRouterWithRawMessages(
 		drain: () => {
 			if (drained) return [];
 			drained = true;
-			return rawMessages.map((data) => ({ data, timestamp: Date.now() }));
+			return loggedFrames(rawMessages);
 		},
 		cleanup: vi.fn(),
 	};

@@ -15,7 +15,7 @@ import {
 	type ViewerFrame,
 	type ResizeResult,
 } from '$lib/ws/browser-transport.svelte.js';
-import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection-types.js';
 import {
 	BROWSER_MAX_TABS,
 	type BrowserCloseReason,
