@@ -49,7 +49,7 @@ Install Cursor Agent and sign in to its CLI on the executor. `GARCON_CURSOR_BINA
 
 ## OpenCode
 
-Install OpenCode and configure its providers on the execution machine. Its native configuration and session database remain executor-local. OpenCode exposes native compaction. In Docker, preserve its XDG data and state volumes rather than assuming a host configuration directory is mounted.
+Install OpenCode and configure its providers on the execution machine. Its native configuration and session database remain executor-local. OpenCode exposes native compaction. Stop a turn running in Bypass or Accept Edits before choosing a stricter permission mode. In Docker, preserve its XDG data and state volumes rather than assuming a host configuration directory is mounted.
 
 ## Amp
 

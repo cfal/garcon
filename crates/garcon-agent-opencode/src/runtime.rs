@@ -72,6 +72,7 @@ mod single_query;
 mod state;
 #[cfg(test)]
 mod tests;
+mod turn_permissions;
 mod turns;
 
 struct SilentLogger;
@@ -337,6 +338,7 @@ impl OpenCodeRuntime {
                 .await;
             runtime.close_instance();
             runtime.processes.wait().await;
+            runtime.state.borrow_mut().permission_writes.clear();
             runtime.plugin.close().await;
             let _ = send.send(());
         });

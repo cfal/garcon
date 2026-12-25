@@ -46,6 +46,15 @@ struct Starting {
     prompt: HeldReply,
 }
 
+fn confirm_creation(created: oneshot::Sender<Value>) {
+    let rules = crate::permissions::map_permission_mode("default");
+    assert!(
+        created
+            .send(json!({"id":"session-1","permission":rules}))
+            .is_ok()
+    );
+}
+
 fn starting(
     instance: InstanceFixture,
     order: &Order,
@@ -106,7 +115,7 @@ async fn activates_after_admission_and_before_prompt_dispatch() {
                     failure: None,
                 }),
             );
-            created.send(json!({"id": "session-1"})).unwrap();
+            confirm_creation(created);
             let Starting {
                 mut instance,
                 runtime,
@@ -161,7 +170,7 @@ async fn a_clock_that_reads_the_runtime_stamps_a_new_session() {
             clock.runtime.replace(Rc::downgrade(&runtime));
             let published = Published::default();
             let request = published.start("run-default");
-            created.send(json!({"id": "session-1"})).unwrap();
+            confirm_creation(created);
 
             assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
             assert!(runtime.is_running("session-1"));
@@ -183,7 +192,7 @@ async fn start_dispatches_a_held_prompt_before_returning_the_session() {
                 prompt: _prompt,
                 ..
             } = starting;
-            created.send(json!({"id": "session-1"})).unwrap();
+            confirm_creation(created);
 
             assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
             assert_eq!(
@@ -250,7 +259,7 @@ async fn deletes_the_unannounced_session_when_start_fails_before_activation() {
                     failure: Some("execution admission closed"),
                 }),
             );
-            created.send(json!({"id": "session-1"})).unwrap();
+            confirm_creation(created);
             let Starting {
                 instance,
                 runtime,
@@ -315,7 +324,7 @@ async fn fences_session_activation_when_shutdown_crosses_session_creation() {
 
             let shutdown = runtime.shutdown();
             wait_for(|| runtime.get_client_if_initialized().is_none()).await;
-            created.send(json!({"id": "session-1"})).unwrap();
+            confirm_creation(created);
             assert_eq!(
                 start.await.unwrap().unwrap_err().to_string(),
                 "OpenCode server process was retired while the request was in flight"

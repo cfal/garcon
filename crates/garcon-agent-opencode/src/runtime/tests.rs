@@ -30,6 +30,7 @@ mod panic_containment;
 mod server_death;
 mod session_activation;
 mod steering;
+mod turn_permissions;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 type Call = (OpenCodeRequest, Map<String, Value>);
@@ -78,6 +79,7 @@ struct Client {
     abort_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     summarize_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
+    update_sdk: Cell<Option<OpenCodeSdkClient>>,
     event_sdk: Cell<Option<OpenCodeSdkClient>>,
     event_stream: Cell<Option<OpenCodeEnvelopes>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
@@ -120,9 +122,22 @@ impl OpenCodeClient for Client {
         if let Some(on_request) = self.on_request.borrow().clone() {
             on_request(operation);
         }
-        let _ = self.requests.send(operation);
+        if !matches!(
+            operation,
+            OpenCodeRequest::SessionGet
+                | OpenCodeRequest::ConfigGet
+                | OpenCodeRequest::AgentList
+                | OpenCodeRequest::SessionUpdate
+        ) {
+            let _ = self.requests.send(operation);
+        }
+        if operation == OpenCodeRequest::SessionUpdate
+            && let Some(sdk) = self.update_sdk.take()
+        {
+            return sdk.request(operation, parameters, signal).await;
+        }
         if operation == OpenCodeRequest::SessionPrompt {
-            self.prompt_parameters.replace(Some(parameters));
+            self.prompt_parameters.replace(Some(parameters.clone()));
         }
         let pending = match operation {
             OpenCodeRequest::SessionPrompt => self.prompt_reply.take(),
@@ -164,11 +179,24 @@ impl OpenCodeClient for Client {
         if operation == OpenCodeRequest::SessionCreate
             && let Some(id) = self.sessions.borrow_mut().pop_front()
         {
-            return Ok(OpenCodeSdkResult::success(json!({"id": id}), 200));
+            return Ok(OpenCodeSdkResult::success(
+                json!({"id": id,"permission":parameters["permission"]}),
+                200,
+            ));
         }
         Ok(OpenCodeSdkResult::success(
             match operation {
-                OpenCodeRequest::SessionCreate => json!({"id": "new-session"}),
+                OpenCodeRequest::SessionGet => {
+                    json!({"id":parameters["sessionID"], "permission":[]})
+                }
+                OpenCodeRequest::SessionUpdate => {
+                    json!({"id":parameters["sessionID"], "permission":parameters["permission"]})
+                }
+                OpenCodeRequest::ConfigGet => json!({}),
+                OpenCodeRequest::AgentList => test_agents(),
+                OpenCodeRequest::SessionCreate => {
+                    json!({"id": "new-session","permission":parameters["permission"]})
+                }
                 OpenCodeRequest::PermissionReply
                 | OpenCodeRequest::QuestionReply
                 | OpenCodeRequest::QuestionReject => json!({}),
@@ -244,6 +272,7 @@ impl InstanceFixture {
             abort_reply: Cell::new(None),
             summarize_reply: Cell::new(None),
             events: Cell::new(None),
+            update_sdk: Cell::new(None),
             event_sdk: Cell::new(None),
             event_stream: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
@@ -320,6 +349,10 @@ impl InstanceFixture {
     }
 }
 
+fn test_agents() -> Value {
+    json!([{"name":"build","mode":"primary","permission":[{"permission":"*","pattern":"*","action":"allow"}]}])
+}
+
 struct ScriptedEndpoint {
     instance: InstanceFixture,
     requests: mpsc::UnboundedReceiver<ObservedRequest>,
@@ -331,6 +364,25 @@ impl ScriptedEndpoint {
         let (scripted, requests) = mpsc::unbounded_channel();
         instance.client.scripted.replace(Some(scripted));
         Self { instance, requests }
+    }
+
+    async fn resumed_prompt(&mut self) -> ObservedRequest {
+        let get = self.request(OpenCodeRequest::SessionGet).await;
+        let id = get.parameters["sessionID"].clone();
+        get.success(json!({"id":id, "permission":[]}));
+        self.request(OpenCodeRequest::ConfigGet)
+            .await
+            .success(json!({}));
+        self.request(OpenCodeRequest::AgentList)
+            .await
+            .success(test_agents());
+        let update = self.request(OpenCodeRequest::SessionUpdate).await;
+        let session_id = update.parameters["sessionID"].clone();
+        let rules = update.parameters["permission"].clone();
+        update.success(json!({"id":session_id, "permission":rules}));
+        let prompt = self.request(OpenCodeRequest::SessionPrompt).await;
+        assert_eq!(prompt.parameters["sessionID"], session_id);
+        prompt
     }
 
     async fn request(&mut self, operation: OpenCodeRequest) -> ObservedRequest {
@@ -974,4 +1026,80 @@ async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
             runtime.shutdown().await;
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_permission_update_prevents_prompt_delivery() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            instance.client.answer(
+                OpenCodeRequest::SessionUpdate,
+                Answer::Reject("permission update refused".to_owned()),
+            );
+            instance
+                .client
+                .prompt
+                .replace(Some(abort::response(&abort::completion(
+                    "reply", "input", None,
+                ))));
+            let result = runtime
+                .run_turn(OpenCodeResumeRequest {
+                    agent_session_id: "existing".to_owned(),
+                    start: request(|_| {}),
+                })
+                .await;
+            assert!(
+                result.is_err_and(|failure| failure
+                    .to_string()
+                    .contains("permission update refused"))
+            );
+            assert_eq!(
+                abort::called(&[&instance.client], OpenCodeRequest::SessionPrompt),
+                0
+            );
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resumed_prompts_install_permissions_only_when_unknown_or_changed() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            for (index, mode, updates) in [
+                (1, PermissionMode::Default, 1),
+                (2, PermissionMode::Default, 1),
+                (3, PermissionMode::BypassPermissions, 2),
+                (4, PermissionMode::Default, 3),
+                (5, PermissionMode::Default, 3),
+            ] {
+                let mut start = request(|_| {});
+                start.execution.permission_mode = mode;
+                instance
+                    .client
+                    .prompt
+                    .replace(Some(abort::response(&abort::completion(
+                        &format!("reply-{index}"),
+                        &format!("input-{index}"),
+                        None,
+                    ))));
+                runtime
+                    .run_turn(OpenCodeResumeRequest {
+                        agent_session_id: "existing".to_owned(),
+                        start,
+                    })
+                    .await?;
+                assert_eq!(
+                    abort::called(&[&instance.client], OpenCodeRequest::SessionUpdate),
+                    updates
+                );
+            }
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
 }

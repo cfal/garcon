@@ -623,13 +623,13 @@ fn fixture_with_settlement(
     });
     if scenario == "hidden-paused" {
         let mut control = repository.load(CHAT);
-        control.pause = Some(QueuePause {
+        Rc::make_mut(&mut control).pause = Some(QueuePause {
             id: "pause".into(),
             kind: QueuePauseKind::Manual {
                 paused_at: TIME.into(),
             },
         });
-        repository.save(CHAT, &control).unwrap();
+        repository.save(CHAT, control).unwrap();
     }
     let no_options = scenario == "no-options";
     let coordinator = ChatExecutionCoordinator::new(

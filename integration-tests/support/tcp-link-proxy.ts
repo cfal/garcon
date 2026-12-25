@@ -11,6 +11,7 @@ export interface ProxyConnection {
   throttle(bytesPerSecond: number): void;
   blackhole(): void;
   hold(direction?: ProxyDirection): void;
+  forwardHeldThrough(direction: ProxyDirection, receivedBytes: number): void;
   restore(): void;
   disconnect(): void;
   disconnectLeg(leg: 'dialer' | 'listener'): void;
@@ -50,6 +51,8 @@ export async function tcpLinkProxy(target: URL) {
     sockets.add(client); sockets.add(upstream);
     const mode: { rate: number | null; silent: boolean; holding: ProxyDirection | 'both' | null } = { rate, silent, holding: null };
     const received = { toTarget: 0, fromTarget: 0 };
+    const forwardLimit = { toTarget: 0, fromTarget: 0 };
+    const clearForwardLimits = () => { forwardLimit.toTarget = 0; forwardLimit.fromTarget = 0; };
     const waiters = new Set<{ direction: ProxyDirection; minimum: number; resolve(): void; reject(error: Error): void }>();
     const payloadEnds = webSocketPayloadEnds();
     const lanes: { pump(): void; drop(): void }[] = [];
@@ -63,7 +66,8 @@ export async function tcpLinkProxy(target: URL) {
       const pump = () => {
         if (writing || source.destroyed || destination.destroyed) return;
         if (mode.silent) { source.resume(); return; }
-        if (isHeld()) {
+        const forwardable = isHeld() ? forwardLimit[direction] - (received[direction] - pendingBytes) : Infinity;
+        if (forwardable <= 0) {
           if (pendingBytes < HELD_BUFFER_BYTES) source.resume();
           else source.pause();
           return;
@@ -71,7 +75,7 @@ export async function tcpLinkProxy(target: URL) {
         const chunk = pending[0];
         if (!chunk) { source.resume(); return; }
         source.pause();
-        const end = Math.min(chunk.length, offset + (mode.rate === null ? chunk.length : Math.max(1, Math.floor(mode.rate / 8))));
+        const end = Math.min(chunk.length, offset + forwardable, offset + (mode.rate === null ? chunk.length : Math.max(1, Math.floor(mode.rate / 8))));
         const writable = destination.write(chunk.subarray(offset, end));
         pendingBytes -= end - offset;
         offset = end;
@@ -126,10 +130,16 @@ export async function tcpLinkProxy(target: URL) {
       },
       hold(direction) {
         mode.holding = direction ?? 'both';
+        clearForwardLimits();
+        for (const lane of lanes) lane.pump();
+      },
+      forwardHeldThrough(direction, receivedBytes) {
+        forwardLimit[direction] = receivedBytes;
         for (const lane of lanes) lane.pump();
       },
       restore() {
         mode.silent = false; mode.holding = null; mode.rate = null;
+        clearForwardLimits();
         for (const lane of lanes) lane.pump();
       },
       disconnect: close,

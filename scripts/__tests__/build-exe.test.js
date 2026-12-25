@@ -165,9 +165,47 @@ const codeModeReleaseStep = {
   shell: 'bash',
   run: String.raw`set -o pipefail
 cargo test --locked --release -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
-grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/code-mode-lib.log" \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::arrays_max \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::blocks_max \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::call_args_max \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::not_chain_max \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_1000 \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_4000 \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_max \
+  code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::ternary_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::arrays_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::blocks_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::call_args_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::not_chain_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_1000 \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_4000 \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_max \
+  code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::ternary_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::arrays_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::blocks_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::call_args_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::not_chain_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_1000 \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_4000 \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_max \
+  code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::ternary_max \
+  code_mode_command_parser::tests::a_panic_on_the_inline_path_yields_no_projection_and_the_next_call_projects \
+  code_mode_command_parser::tests::a_panic_on_the_projection_thread_yields_no_projection \
+  code_mode_command_parser::tests::a_projection_thread_that_cannot_start_yields_no_projection \
+  code_mode_command_parser::tests::recursive_shapes_just_below_the_inline_cutoff_run_inline_on_every_caller_stack
 cargo test --locked --release -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
-grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/code-mode-cases.log" \
+  code_mode_command_parser::code_mode_projection_matches_acorn \
+  code_mode_command_parser::deep_sources_without_a_command_return_none_on_every_caller_stack \
+  code_mode_command_parser::deepest_reporters_at_the_size_limit_project_on_every_caller_stack \
+  code_mode_command_parser::fork_rewrite_cuts_a_deep_projected_batch_on_the_smallest_stack \
+  code_mode_command_parser::fork_rewrite_keeps_deep_input_as_a_plain_exec_entry \
+  code_mode_command_parser::hostile_input_stream_child \
+  code_mode_command_parser::hostile_inputs_in_sequence_release_each_grown_stack \
+  code_mode_command_parser::live_conversion_renders_deep_input_as_a_plain_exec_row \
+  code_mode_command_parser::regex_literals_project_up_to_the_bracket_bound \
+  code_mode_command_parser::rollout_import_renders_deep_input_as_a_plain_exec_row
 `,
 };
 

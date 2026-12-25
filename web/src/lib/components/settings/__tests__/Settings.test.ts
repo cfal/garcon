@@ -535,7 +535,7 @@ describe('Settings', () => {
 		});
 	});
 
-	it('opens the delegated chat section directly from settings search', async () => {
+	it('opens the matching sidebar tab directly from settings search', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('behavior');
 		const rendered = render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
@@ -544,9 +544,16 @@ describe('Settings', () => {
 			await fireEvent.input(search, { target: { value: 'collapse delegated' } });
 			await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
 			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
-			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
+			const nesting = dialog.getByRole('switch', { name: 'Nest delegated chats' });
+			await waitFor(() => expect(document.activeElement).toBe(nesting));
+			expect(dialog.getByRole('combobox', { name: 'Show idle delegated chats' })).toBeTruthy();
 			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 			expect(search).toHaveProperty('value', 'collapse delegated');
+			await fireEvent.input(search, { target: { value: 'inactivity duration' } });
+			await fireEvent.click(screen.getByRole('button', { name: /Inactivity duration/ }));
+			const grouping = screen.getByRole('tab', { name: 'Grouping', selected: true });
+			await waitFor(() => expect(document.activeElement).toBe(grouping));
+			expect(screen.getByRole('combobox', { name: 'Add grouping' })).toBeTruthy();
 		} finally {
 			rendered.unmount();
 		}
