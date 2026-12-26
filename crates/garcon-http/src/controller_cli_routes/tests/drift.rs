@@ -133,7 +133,7 @@ fn scoped_pages(scope: CliTargetScope, workspace_read: bool) -> [DriftCase; 2] {
         DriftCase {
             operation: "POST /api/v1/chats/catalog",
             query: json!([]),
-            body: json!({"limit":10}),
+            body: json!({"limit":10,"offset":0}),
             lane: RpcLane::Bulk,
             scope,
             grants: if workspace_read {
@@ -145,7 +145,7 @@ fn scoped_pages(scope: CliTargetScope, workspace_read: bool) -> [DriftCase; 2] {
         DriftCase {
             operation: "POST /api/v1/chats/search-page",
             query: json!([]),
-            body: json!({"query":"synthetic"}),
+            body: json!({"query":"synthetic","limit":10,"offset":0,"sort":"relevance","snippetLimit":1}),
             lane: RpcLane::Bulk,
             scope,
             grants: if workspace_read {
@@ -163,22 +163,35 @@ async fn dispatch(
     move_during_handler: bool,
 ) -> (CliDispatchReply, RpcReplyGuard) {
     let (method, path) = case.operation.split_once(' ').unwrap();
-    let scoped_page = matches!(path, "/api/v1/chats/catalog" | "/api/v1/chats/search-page");
+    let handler = if matches!(path, "/api/v1/chats/catalog" | "/api/v1/chats/search-page") {
+        let routes = crate::routes::chat_search_routes::tests::page_routes(registry).await;
+        Some(
+            routes[path][&Method::POST]
+                .shared_handler()
+                .unwrap()
+                .clone(),
+        )
+    } else {
+        None
+    };
     let route = Route::shared(RouteMetadata::default(), {
         let registry = registry.clone();
-        move |_, context| {
+        move |request, context| {
             let registry = registry.clone();
+            let handler = handler.clone();
             async move {
                 context.assert_current()?;
-                if scoped_page {
-                    context.bind_page(&registry, [CHAT].into_iter())?;
-                }
+                let reply = if let Some(handler) = handler {
+                    handler(request, context).await?
+                } else {
+                    http::Response::new(Some(Bytes::from_static(
+                        br#"{"handlerResult":"synthetic"}"#,
+                    )))
+                };
                 if move_during_handler {
                     move_chat(&registry, TARGET).await;
                 }
-                Ok(http::Response::new(Some(Bytes::from_static(
-                    br#"{"handlerResult":"synthetic"}"#,
-                ))))
+                Ok(reply)
             }
         }
     });
@@ -247,6 +260,26 @@ async fn delegated_target_drift_during_dispatch_distinguishes_mutation_from_read
         .await;
 }
 
+const FAILED: &str = "1787000000000104";
+
+fn check_reply(operation: &str, reply: &CliDispatchReply) {
+    let body = reply.body.as_value();
+    match operation {
+        "POST /api/v1/chats/catalog" => assert!(
+            body["chats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["chatId"] == CHAT)
+        ),
+        "POST /api/v1/chats/search-page" => {
+            assert_eq!(body["search"]["results"][0]["chatId"], CHAT);
+            assert_eq!(body["search"]["index"]["failedChats"][0]["chatId"], FAILED);
+        }
+        _ => assert_eq!(body, &json!({"handlerResult":"synthetic"})),
+    }
+}
+
 #[tokio::test]
 async fn delegated_scoped_pages_refuse_ownership_drift_before_result_publication() {
     LocalSet::new()
@@ -254,6 +287,7 @@ async fn delegated_scoped_pages_refuse_ownership_drift_before_result_publication
             let root = tempfile::tempdir().unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
             add_chat(&registry, CHAT, ORIGIN);
+            add_chat(&registry, FAILED, ORIGIN);
             for (scope, workspace_read, expected) in [
                 (CliTargetScope::ThisExecutor, true, 403),
                 (CliTargetScope::AllExecutors, false, 403),
@@ -281,11 +315,7 @@ async fn delegated_scoped_pages_refuse_ownership_drift_before_result_publication
                             "{operation}"
                         );
                     } else {
-                        assert_eq!(
-                            reply.body.as_value(),
-                            &json!({"handlerResult":"synthetic"}),
-                            "{operation}"
-                        );
+                        check_reply(operation, &reply);
                     }
                     guard(1024).unwrap();
                     move_chat(&registry, ORIGIN).await;
@@ -302,6 +332,30 @@ async fn delegated_reply_guard_rechecks_ownership_after_encoding_even_after_aba(
             let root = tempfile::tempdir().unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
             add_chat(&registry, CHAT, ORIGIN);
+            add_chat(&registry, FAILED, ORIGIN);
+            let [_, failed_search] = scoped_pages(CliTargetScope::ThisExecutor, false);
+            let operation = failed_search.operation;
+            let (reply, guard) = dispatch(failed_search, &registry, false).await;
+            assert_eq!(reply.status, 200);
+            check_reply(operation, &reply);
+            guard(1024).unwrap();
+            for owner in [TARGET, ORIGIN] {
+                registry
+                    .install_agent_ownership(
+                        FAILED,
+                        Some(owner.into()),
+                        "/synthetic".into(),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            let error = guard(1024).unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::CLI_ACCESS_DENIED
+            );
             let [stop, receipt, read] = targeted_cases();
             let [catalog, search] = scoped_pages(CliTargetScope::AllExecutors, false);
             for (case, status, code) in [
@@ -314,11 +368,7 @@ async fn delegated_reply_guard_rechecks_ownership_after_encoding_even_after_aba(
                 let operation = case.operation;
                 let (reply, guard) = dispatch(case, &registry, false).await;
                 assert_eq!(reply.status, 200, "{operation}");
-                assert_eq!(
-                    reply.body.as_value(),
-                    &json!({"handlerResult":"synthetic"}),
-                    "{operation}"
-                );
+                check_reply(operation, &reply);
                 guard(1024).unwrap();
                 add_chat(&registry, FOREIGN_CHAT, TARGET);
                 guard(1024).unwrap();

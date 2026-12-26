@@ -338,7 +338,7 @@ async fn empty_projector(
     })
 }
 
-pub(super) fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
+fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
     let mut entry = NewChatRegistryEntry::new(
         ChatId::parse_str(id).unwrap(),
         "claude".into(),
@@ -683,6 +683,7 @@ struct IndexedPage {
     registry: Rc<ChatRegistry>,
     serialization_gate: RefCell<Option<std::sync::mpsc::Receiver<()>>>,
     move_during_query: Cell<bool>,
+    deletions: RefCell<Vec<&'static str>>,
     view_current: Cell<bool>,
 }
 
@@ -714,6 +715,13 @@ impl ChatSearchDep for IndexedPage {
             move_search_chats(&self.registry).await;
         } else if let Some(gate) = self.serialization_gate.take() {
             tokio::task::spawn_blocking(move || gate.recv().unwrap());
+        } else if let Some(id) = self.deletions.borrow_mut().pop() {
+            assert!(ids.iter().any(|candidate| candidate == id));
+            assert!(
+                self.registry
+                    .remove_chat(id, ChatRemovalReason::UserDeletion)
+                    .unwrap()
+            );
         } else if !ids.is_empty() {
             add_chat(&self.registry, OTHER, None);
             assert!(
@@ -792,6 +800,68 @@ async fn move_search_chats(registry: &Rc<ChatRegistry>) {
     }
 }
 
+#[tokio::test]
+async fn search_retries_only_for_returned_chats_and_refuses_a_second_change() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for first in [OTHER, CHILD, FAILED] {
+                let root = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                let second = if first == FAILED {
+                    CHILD
+                } else {
+                    "1796000000000504"
+                };
+                for id in [CHILD, FAILED, OTHER, "1796000000000504"] {
+                    add_chat(&registry, id, None);
+                }
+                let projector = empty_projector(&registry, Rc::default()).await;
+                let index = IndexedPage {
+                    registry: registry.clone(),
+                    serialization_gate: RefCell::default(),
+                    move_during_query: Cell::default(),
+                    deletions: RefCell::new(vec![second, first]),
+                    view_current: Cell::new(true),
+                };
+                let request = SearchTranscriptsRequest {
+                    role: None,
+                    query: "synthetic".into(),
+                    filter: None,
+                    sort: ChatSearchSort::Relevance,
+                    offset: 0,
+                    limit: 1,
+                    snippet_limit: 1,
+                };
+                let page = workspace_reads::script_search_transcripts(
+                    (&registry, &projector, &index),
+                    &request,
+                    ChatListAccess {
+                        executor_id: Some("local"),
+                        transcript_previews: true,
+                    },
+                    60_000,
+                    &CancellationToken::new(),
+                )
+                .await;
+                assert_eq!(index.deletions.borrow().len(), usize::from(first == OTHER));
+                if first == FAILED {
+                    let error = page.unwrap_err();
+                    assert_eq!(
+                        read_domain_error(0, error.as_ref()).code,
+                        "CLI_SERVICE_BUSY"
+                    );
+                } else {
+                    let page = page.unwrap();
+                    assert_eq!(page.results.len(), usize::from(first == OTHER));
+                    assert_eq!(page.index.failed_chats.len(), 1);
+                    assert_eq!(page.index.failed_chats[0].chat_id, FAILED);
+                }
+                registry.drain().await;
+            }
+        })
+        .await;
+}
+
 #[test]
 fn search_rechecks_hits_failures_and_off_page_matches_during_query_and_serialization() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -821,6 +891,7 @@ fn search_rechecks_hits_failures_and_off_page_matches_during_query_and_serializa
             let index = IndexedPage {
                 registry: registry.clone(),
                 serialization_gate: RefCell::new((!during_query).then_some(gate)),
+                deletions: RefCell::default(),
                 move_during_query: Cell::new(during_query),
                 view_current: Cell::new(true),
             };
@@ -877,7 +948,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
         };
         let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
-        let index = Rc::new(IndexedPage { serialization_gate: RefCell::default(), move_during_query: Cell::default(), registry: registry.clone(), view_current: Cell::new(true) });
+        let index = Rc::new(IndexedPage { serialization_gate: RefCell::default(), deletions: RefCell::default(), move_during_query: Cell::default(), registry: registry.clone(), view_current: Cell::new(true) });
         let outcome = run_search(&authority, 0, (&registry, &projector, index.clone()), &request, &signal).await.unwrap();
         assert!(matches!(outcome.answer, Ok(ScriptCallResult::SearchTranscripts(page)) if page.results.len() == 1 && page.index.failed_chats.len() == 1));
         let disclose = outcome.disclosure.unwrap();

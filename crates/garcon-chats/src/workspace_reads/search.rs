@@ -319,6 +319,18 @@ async fn search_with_filter(
         check_signal(signal)?;
         let mut search = search?;
         search.query.clone_from(&normalized.query);
+        let returned: Vec<_> = search
+            .results
+            .iter()
+            .map(|hit| hit.chat_id.clone())
+            .chain(
+                search
+                    .index
+                    .failed_chats
+                    .iter()
+                    .map(|failure| failure.chat_id.clone()),
+            )
+            .collect();
         let reply = project_search(registry, projector, access, search, ids.len())?;
         let (reply, size) = tokio::task::spawn_blocking(move || {
             let bytes = garcon_js::json::to_vec(&reply)?;
@@ -326,24 +338,13 @@ async fn search_with_filter(
         })
         .await??;
         check_signal(signal)?;
-        let before = ids.len();
-        ids.retain(|id| still_owned(registry, &owners, id));
-        if ids.len() != before {
-            continue;
-        }
-        if !reply
-            .search
-            .results
-            .iter()
-            .all(|hit| still_owned(registry, &owners, &hit.chat_id))
-            || !reply
-                .search
-                .index
-                .failed_chats
+        if let Some(executor) = access.executor_id
+            && returned
                 .iter()
-                .all(|failure| still_owned(registry, &owners, &failure.chat_id))
+                .any(|id| !still_owned(registry, &owners, executor, id))
         {
-            break;
+            ids.retain(|id| still_owned(registry, &owners, executor, id));
+            continue;
         }
         if size > max_result_bytes {
             return Err(DomainError::new(

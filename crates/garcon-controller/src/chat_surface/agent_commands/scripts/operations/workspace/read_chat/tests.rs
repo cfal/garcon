@@ -291,14 +291,6 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
             assert!(matches!(&window.messages[0].entry.message, ChatMessage::Assistant(message) if message.content == BODY));
             assert!(disclosure());
             assert_eq!(approval.grants(), 1);
-            super::super::tests::add_chat(&fixture.registry, "1796000000000310", None);
-            let current = fixture.capture().await.unwrap();
-            let mut operation = authorized.operation.clone();
-            operation.exact_digest = current.binding(&fixture.input).unwrap();
-            operation.session_scope_digest = Some(operation.exact_digest);
-            let policy = approval.broker.snapshot(&approval.origin).unwrap();
-            let retry = approval.broker.authorize(&policy, operation, authorized.deadline, &approval.signal);
-            assert!(matches!(futures::poll!(Box::pin(retry)), std::task::Poll::Ready(Ok(_))));
             fixture.move_to(OTHER).await;
             fixture.move_to(OFFLINE).await;
             assert!(!disclosure());

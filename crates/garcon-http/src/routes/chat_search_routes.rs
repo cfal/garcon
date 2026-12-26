@@ -400,4 +400,4 @@ fn current_search_status(index: Option<&dyn ChatSearchDep>) -> TranscriptSearchS
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

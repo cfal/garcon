@@ -180,12 +180,12 @@ pub async fn matching_chat_ids(
     )
 }
 
-type SelectedOwners = HashMap<ChatId, (String, ChatOwnership)>;
+type SelectedOwners = HashMap<ChatId, ChatOwnership>;
 
-fn still_owned(registry: &ChatRegistry, owners: &SelectedOwners, id: &str) -> bool {
-    owners.get(id).is_some_and(|(executor, token)| {
-        registry.chat_ownership(id, executor).as_ref() == Some(token)
-    })
+fn still_owned(registry: &ChatRegistry, owners: &SelectedOwners, executor: &str, id: &str) -> bool {
+    owners
+        .get(id)
+        .is_some_and(|token| registry.chat_ownership(id, executor).as_ref() == Some(token))
 }
 
 async fn select_chats(
@@ -216,11 +216,12 @@ async fn select_chats(
             entry.0.title = projector.metadata_only_title(&id);
         }
         if matches(&entry, filter, access) {
-            let executor = effective_executor_id(entry.executor_id.as_deref());
-            let Some(token) = registry.chat_ownership(&id, &executor) else {
-                continue;
-            };
-            owners.insert(id.clone(), (executor, token));
+            if let Some(executor) = access.executor_id {
+                let Some(token) = registry.chat_ownership(&id, executor) else {
+                    continue;
+                };
+                owners.insert(id.clone(), token);
+            }
             let time = match order {
                 ChatMatchOrder::Registry => 0,
                 ChatMatchOrder::Activity | ChatMatchOrder::Created => {
@@ -248,7 +249,9 @@ async fn select_chats(
     })
     .await?;
     check_signal(signal)?;
-    ids.retain(|id| still_owned(registry, &owners, id));
+    if let Some(executor) = access.executor_id {
+        ids.retain(|id| still_owned(registry, &owners, executor, id));
+    }
     Ok((ids, owners))
 }
 
