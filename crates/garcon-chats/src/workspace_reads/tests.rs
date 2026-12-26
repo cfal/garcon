@@ -822,7 +822,7 @@ impl crate::store::RegistryWriter for UnconfirmedSave {
 }
 
 #[tokio::test]
-async fn unscoped_lists_and_searches_include_chats_with_unconfirmed_saves() {
+async fn unscoped_cli_pages_include_chats_with_unconfirmed_saves() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
@@ -862,7 +862,7 @@ async fn unscoped_lists_and_searches_include_chats_with_unconfirmed_saves() {
                     executor_id,
                     transcript_previews: true,
                 };
-                let page = script_chat_list(
+                let page = chat_catalog(
                     &registry,
                     &projector,
                     &ListChatsRequest {
@@ -871,14 +871,13 @@ async fn unscoped_lists_and_searches_include_chats_with_unconfirmed_saves() {
                         limit: 1,
                     },
                     access,
-                    None,
                     60_000,
                     &signal,
                 )
                 .await
                 .unwrap();
-                assert_eq!(page.items.len(), usize::from(executor_id.is_none()));
-                let search = script_search_transcripts(
+                assert_eq!(page.chats.len(), usize::from(executor_id.is_none()));
+                let search = search_transcripts(
                     (&registry, &projector, &index),
                     &request,
                     access,
@@ -887,7 +886,10 @@ async fn unscoped_lists_and_searches_include_chats_with_unconfirmed_saves() {
                 )
                 .await
                 .unwrap();
-                assert_eq!(search.results.len(), usize::from(executor_id.is_none()));
+                assert_eq!(
+                    search.search.results.len(),
+                    usize::from(executor_id.is_none())
+                );
             }
         })
         .await;

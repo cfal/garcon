@@ -679,6 +679,127 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
     }).await;
 }
 
+struct UnconfirmedSave;
+
+#[async_trait::async_trait(?Send)]
+impl garcon_chats::store::RegistryWriter for UnconfirmedSave {
+    async fn write(
+        &self,
+        _: &std::path::Path,
+        _: &garcon_chats::registry_contracts::ChatRegistrySnapshot,
+    ) -> Result<(), garcon_chats::store::RegistryWriteFailure> {
+        Err(garcon_chats::store::RegistryWriteFailure {
+            renamed: true,
+            cause: std::io::Error::other("synthetic sync failure").into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn unscoped_script_list_keeps_confirmed_chats_when_a_save_is_uncertain() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let options = garcon_chats::store::ChatRegistryOptions {
+                writer: Rc::new(UnconfirmedSave),
+                ..Default::default()
+            };
+            let registry = ChatRegistry::open_with_options(root.path(), options)
+                .await
+                .unwrap();
+            add_chat(&registry, CHILD, None);
+            add_chat(&registry, OTHER, None);
+            registry
+                .update_chat_phased(
+                    OTHER,
+                    ChatRegistryPatch {
+                        tags: Some(vec!["pending".into()]),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(registry.script_policy(OTHER).is_none());
+            let projector = empty_projector(&registry, Rc::default()).await;
+            let outcome = session_list(&registry, &projector, "", None, Rc::default()).await;
+            let Ok(ScriptCallResult::ListChats(page)) = outcome.answer else {
+                panic!("expected a list")
+            };
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].chat_id.as_str(), CHILD);
+            assert_eq!(page.total, 1);
+            assert_eq!(page.next_offset, None);
+            assert!(outcome.disclosure.unwrap()());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unscoped_script_search_skips_deleted_hits_and_failures_at_binding() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for deleted in [CHILD, FAILED] {
+                let root = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                add_chat(&registry, CHILD, None);
+                add_chat(&registry, FAILED, None);
+                let projector = empty_projector(&registry, Rc::default()).await;
+                let signal = CancellationToken::new();
+                let request = SearchTranscriptsRequest {
+                    role: None,
+                    query: "synthetic".into(),
+                    filter: None,
+                    sort: ChatSearchSort::Relevance,
+                    offset: 0,
+                    limit: 1,
+                    snippet_limit: 1,
+                };
+                let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
+                let mut authority =
+                    workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal)
+                        .await
+                        .unwrap();
+                authority.list_executor = None;
+                authority.admit().unwrap();
+                let index = Rc::new(IndexedPage {
+                    registry: registry.clone(),
+                    serialization_gate: RefCell::default(),
+                    move_during_query: Cell::default(),
+                    deletions: RefCell::new(vec![deleted]),
+                    view_current: Cell::new(true),
+                });
+                let outcome = run_search(
+                    &authority,
+                    0,
+                    (&registry, &projector, index),
+                    &request,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                let Ok(ScriptCallResult::SearchTranscripts(page)) = outcome.answer else {
+                    panic!("expected search results")
+                };
+                page.validate_for(&request.index_request()).unwrap();
+                assert_eq!(page.results.len(), usize::from(deleted != CHILD));
+                assert_eq!(
+                    page.index.failed_chats.len(),
+                    usize::from(deleted != FAILED)
+                );
+                let disclose = outcome.disclosure.unwrap();
+                assert!(disclose());
+                let remaining = if deleted == CHILD { FAILED } else { CHILD };
+                registry
+                    .remove_chat(remaining, ChatRemovalReason::UserDeletion)
+                    .unwrap();
+                assert!(!disclose());
+                registry.drain().await;
+            }
+        })
+        .await;
+}
+
 struct IndexedPage {
     registry: Rc<ChatRegistry>,
     serialization_gate: RefCell<Option<std::sync::mpsc::Receiver<()>>>,

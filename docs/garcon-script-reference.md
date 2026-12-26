@@ -154,6 +154,7 @@ including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
 paths with `/` or `\` stay text without quotes. Quote other colon forms such as
 `mailto:user@example.com` and `C:relative` to keep them as text.
 
+Script lists and searches omit chats whose ownership cannot be confirmed.
 Executor-scoped lists and searches skip chats that change owners during
 selection. If a hit or failed chat changes owners, Garcon retries the search
 once without the moved chats. Off-page changes can leave totals slightly out

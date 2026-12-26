@@ -184,12 +184,12 @@ impl Authorized {
         &self,
         index: u32,
         read: impl Future<Output = ExecutorResult<T>>,
-        bind: impl FnOnce(T) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)>,
+        bind: impl FnOnce(T) -> (ScriptCallResult, ScriptDisclosureGuard),
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let (result, source) = self.read_checked(index, Rc::new(|| true), |_| read).await?;
         let (result, disclosure) = match result {
             Ok(page) => {
-                let (answer, targets) = bind(page).map_err(|_| read_error(index))?;
+                let (answer, targets) = bind(page);
                 let disclosure: ScriptDisclosureGuard = Rc::new(move || source() && targets());
                 (Ok(answer), disclosure)
             }
@@ -257,24 +257,34 @@ impl ReturnedChat {
     }
 }
 
+fn retain_bound<T, B>(items: &mut Vec<T>, bind: impl Fn(&T) -> Option<B>) -> Vec<B> {
+    let mut bindings = Vec::with_capacity(items.len());
+    items.retain(|item| {
+        let Some(binding) = bind(item) else {
+            return false;
+        };
+        bindings.push(binding);
+        true
+    });
+    bindings
+}
+
 fn bind_list(
     registry: Rc<ChatRegistry>,
     replaced: Rc<ReplacedOwners>,
-    page: ScriptChatListPage,
+    mut page: ScriptChatListPage,
     parent: Option<&str>,
-) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
-    let targets = page
-        .items
-        .iter()
-        .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
-        .collect::<ExecutorResult<Vec<_>>>()?;
+) -> (ScriptCallResult, ScriptDisclosureGuard) {
+    let targets = retain_bound(&mut page.items, |item| {
+        ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)).ok()
+    });
     let answer = if parent.is_some() {
         ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)
     };
     let parent = parent.map(str::to_owned);
-    Ok((
+    (
         answer,
         Rc::new(move || {
             targets.iter().all(|target| {
@@ -284,33 +294,27 @@ fn bind_list(
                     })
             })
         }),
-    ))
+    )
 }
 
 fn bind_search(
     registry: Rc<ChatRegistry>,
     replaced: Rc<ReplacedOwners>,
     index: Rc<dyn ChatSearchDep>,
-    page: ChatSearchResponse,
+    mut page: ChatSearchResponse,
     executor: Option<&str>,
-) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
-    let hits = page
-        .results
-        .iter()
-        .map(|hit| {
-            Ok((
-                ReturnedChat::capture(&registry, &hit.chat_id, executor)?,
-                hit.transcript_view_id.clone(),
-            ))
-        })
-        .collect::<ExecutorResult<Vec<_>>>()?;
-    let failures = page
-        .index
-        .failed_chats
-        .iter()
-        .map(|failure| ReturnedChat::capture(&registry, &failure.chat_id, executor))
-        .collect::<ExecutorResult<Vec<_>>>()?;
-    Ok((
+) -> (ScriptCallResult, ScriptDisclosureGuard) {
+    let before = page.results.len();
+    let hits = retain_bound(&mut page.results, |hit| {
+        let chat = ReturnedChat::capture(&registry, &hit.chat_id, executor).ok()?;
+        Some((chat, hit.transcript_view_id.clone()))
+    });
+    page.removed_stale_result_count += (before - hits.len()) as u64;
+    let failures = retain_bound(&mut page.index.failed_chats, |failure| {
+        ReturnedChat::capture(&registry, &failure.chat_id, executor).ok()
+    });
+    page.index.failed_chat_count = failures.len() as u64 + page.index.failed_chats_omitted_count;
+    (
         ScriptCallResult::SearchTranscripts(Box::new(page)),
         Rc::new(move || {
             hits.iter().all(|(chat, view)| {
@@ -326,7 +330,7 @@ fn bind_search(
                 .iter()
                 .all(|chat| chat.is_current(&registry, &replaced))
         }),
-    ))
+    )
 }
 
 fn check_script_filter(index: u32, filter: Option<&str>) -> Result<(), ScriptResultError> {

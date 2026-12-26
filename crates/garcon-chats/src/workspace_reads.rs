@@ -414,6 +414,11 @@ pub async fn script_chat_list(
     )
     .await?;
     narrow_session_chats(registry, &sessions, &mut ids);
+    if access.executor_id.is_none() {
+        ids.retain(|id| {
+            registry.chat_mutation_durability(id) == crate::store::ChatMutationDurability::Confirmed
+        });
+    }
     let membership = projector.membership_snapshot();
     let total = ids.len() as u64;
     let envelope = serde_json::to_vec(&ScriptChatListPage {
