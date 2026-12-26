@@ -127,13 +127,7 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
                 } else {
                     attr.attr.to_string()
                 };
-                let keyword = |key: &str| {
-                    call.arguments
-                        .keywords
-                        .iter()
-                        .find(|k| k.arg.as_deref() == Some(key))
-                        .map(|k| &k.value)
-                };
+                let keyword = |key: &str| call.arguments.find_keyword(key).map(|k| &k.value);
                 let input = |key| {
                     let Expr::Subscript(index) = keyword(key)? else {
                         return None;
@@ -192,21 +186,12 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
         )
     })?;
     calls.entry = parsed.syntax().body.iter().find_map(|stmt| {
-        let Stmt::Expr(stmt) = stmt else {
-            return None;
-        };
-        let Expr::Call(call) = stmt.value.as_ref() else {
-            return None;
-        };
-        if !matches!(call.func.as_ref(),Expr::Name(name) if name.id.as_str()=="workflow") {
+        let call = stmt.as_expr_stmt()?.value.as_call_expr()?;
+        if call.func.as_name_expr()?.id != "workflow" {
             return None;
         }
-        call.arguments.keywords.iter().find_map(|k| match &k.value {
-            Expr::Name(n) if k.arg.as_ref().is_some_and(|arg| arg.as_str() == "run") => {
-                Some(n.id.to_string())
-            }
-            _ => None,
-        })
+        let run = &call.arguments.find_keyword("run")?.value;
+        Some(run.as_name_expr()?.id.to_string())
     });
     calls.visit_body(&parsed.syntax().body);
     Ok(calls.items)

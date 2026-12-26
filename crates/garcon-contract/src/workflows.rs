@@ -19,7 +19,7 @@ mod sidebar;
 
 pub use record_validation::{
     WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
-    validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
+    field_type_name, validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
 };
 pub use records::{
     WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec,
@@ -750,11 +750,6 @@ pub enum WorkflowLaunchSource {
     },
 }
 
-fn target_override<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
 pub(crate) fn browser_target<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowTarget, D::Error> {
     let target = WorkflowTarget::deserialize(d)?;
     if target.permission_mode.is_some() || target.script_permissions.is_some() {
@@ -771,13 +766,13 @@ pub struct WorkflowTarget {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "target_override"
+        deserialize_with = "crate::command_request_validation::present"
     )]
     pub permission_mode: Option<PermissionMode>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "target_override"
+        deserialize_with = "crate::command_request_validation::present"
     )]
     pub script_permissions: Option<ScriptLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

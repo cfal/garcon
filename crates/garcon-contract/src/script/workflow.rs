@@ -97,7 +97,10 @@ pub struct ScriptWorkflowRun {
     #[serde(flatten)]
     pub summary: WorkflowSummary,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default, deserialize_with = "present")]
+    #[serde(
+        default,
+        deserialize_with = "crate::command_request_validation::present"
+    )]
     pub result: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -110,10 +113,6 @@ pub struct ScriptWorkflowRun {
     pub total_chats: usize,
     pub launches: u32,
     pub max_launches: u32,
-}
-
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<serde_json::Value>, D::Error> {
-    serde_json::Value::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

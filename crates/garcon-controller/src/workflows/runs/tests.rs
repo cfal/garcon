@@ -3382,7 +3382,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            script::child_details(page, true, vec![], 0, 1024)
+            script::child_details(page, vec![], 0, 1024)
                 .unwrap()
                 .max_launches,
             100

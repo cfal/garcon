@@ -68,7 +68,7 @@ impl ProgramValidator {
         signal: &CancellationToken,
         inspect: bool,
     ) -> ExecutorResult<(WorkflowValidateResponse, WorkflowBundle, Inspection)> {
-        let result = self
+        let mut result = self
             .worker
             .run(
                 Validation {
@@ -85,6 +85,9 @@ impl ProgramValidator {
             .await?;
         if super::evaluator::unavailable(&result.0.diagnostics) {
             return Err(super::evaluation_worker::unavailable().into());
+        }
+        if super::runs::first_error(&result.0.diagnostics).is_some() {
+            result.0.program = None;
         }
         Ok(result)
     }

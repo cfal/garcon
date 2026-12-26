@@ -4,7 +4,7 @@ use garcon_contract::script::{SavedWorkflow, ScriptWorkflowRun, WorkflowPage, Wo
 use garcon_contract::script_permissions::WorkflowApprovalStep;
 use garcon_stores::workflows::records::{DefinitionSummary, RunSummary};
 
-use super::super::driver::{ports::ApprovedLaunch, rights::approval_key};
+use super::super::driver::rights::approval_key;
 use garcon_contract::{
     script::ScriptStartWorkflow,
     script_permissions::{
@@ -56,31 +56,46 @@ fn short(mut text: String) -> String {
     text
 }
 
+pub(super) fn location(
+    source: Option<&garcon_contract::workflows::WorkflowSourceRef>,
+    entry: Option<&str>,
+) -> String {
+    let file = entry
+        .map(|file| source.map_or(file, |s| s.relative_file.as_str()))
+        .unwrap_or("source");
+    format!("{file}:{}", source.map_or(1, |s| s.line))
+}
+
+pub(super) fn diagnostic(d: &WorkflowDiagnostic, entry: Option<&str>) -> String {
+    format!("{}: {}", location(d.source.as_ref(), entry), d.message)
+}
+
 fn summary(
     run: &RunSummary,
     rights: &WorkflowChatRights,
     disclose: bool,
 ) -> ExecutorResult<WorkflowSummary> {
     let view = run_view(run);
-    Ok(WorkflowSummary {
+    let mut summary = WorkflowSummary {
         run_id: ChatId::parse_str(&run.id)?,
         name: short(view.name),
-        workflow_id: if disclose {
-            run.definition_id.clone()
-        } else {
-            None
-        },
-        revision: if disclose { run.revision } else { None },
         status: view.status,
-        archived: disclose.then_some(view.archived),
-        reference: if disclose {
-            rights.reference.clone()
-        } else {
-            None
-        },
-        created_at: disclose.then_some(view.created_at),
-        updated_at: disclose.then_some(view.updated_at),
-    })
+        workflow_id: None,
+        revision: None,
+        archived: None,
+        reference: None,
+        created_at: None,
+        updated_at: None,
+    };
+    if disclose {
+        summary.workflow_id = run.definition_id.clone();
+        summary.revision = run.revision;
+        summary.archived = Some(view.archived);
+        summary.reference = rights.reference.clone();
+        summary.created_at = Some(view.created_at);
+        summary.updated_at = Some(view.updated_at);
+    }
+    Ok(summary)
 }
 
 impl WorkflowRunService {
@@ -120,17 +135,7 @@ impl WorkflowRunService {
             if signal.is_cancelled() {
                 return Err("Cancelled".into());
             }
-            let cached = self
-                .programs
-                .input_schemas
-                .borrow()
-                .get(&def.bundle_digest)
-                .cloned();
-            let schema = if let Some(schema) = cached {
-                Some(schema)
-            } else {
-                self.saved_inputs(&def.bundle_digest, signal).await.ok()
-            };
+            let schema = self.saved_inputs(&def.bundle_digest, signal).await.ok();
             let error = schema
                 .is_none()
                 .then(|| "The saved workflow could not be read.".to_owned());
@@ -163,6 +168,9 @@ impl WorkflowRunService {
         digest: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<garcon_contract::workflows::WorkflowSchema> {
+        if let Some(schema) = self.programs.input_schemas.borrow().get(digest) {
+            return Ok(schema.clone());
+        }
         let bundle = self
             .journal
             .bundle(digest.to_owned())
@@ -243,82 +251,77 @@ impl WorkflowRunService {
     }
 }
 
-pub(crate) fn child_details(
-    page: garcon_stores::workflows::records::RunPageRecord,
+pub(crate) fn child_summary(
+    detail: &RunDetail,
     disclose: bool,
-    ids: Vec<ChatId>,
-    offset: u32,
-    limit: u32,
 ) -> ExecutorResult<ScriptWorkflowRun> {
-    let rights = page
-        .detail
+    let rights = detail
         .snapshot
         .chat_rights
         .as_ref()
         .ok_or("Missing parent")?;
-    let summary = summary(&page.detail.summary, rights, disclose)?;
-    let view = super::super::projection::run_page_view(page);
-    let mut run = ScriptWorkflowRun {
+    Ok(ScriptWorkflowRun {
         redacted: !disclose,
-        summary,
+        summary: summary(&detail.summary, rights, disclose)?,
         result: None,
         text: None,
         next_offset: None,
         error: None,
         questions: Vec::new(),
-        total_chats: if disclose { ids.len() } else { 0 },
-        chat_ids: ids
-            .into_iter()
-            .take(if disclose { 100 } else { 0 })
-            .collect(),
-        launches: if disclose {
-            view.budget.launches_used
-        } else {
-            0
-        },
-        max_launches: if disclose {
-            view.budget.max_launches
-        } else {
-            0
-        },
-    };
-    if disclose {
-        run.error = view.diagnostic.map(|d| short(d.message));
-        run.questions = view
-            .pending
-            .into_iter()
-            .filter_map(|q| q.prompt)
-            .take(16)
-            .map(short)
-            .collect();
-        if let Some(result) = view.result {
-            let text = serde_json::to_string(&result)?;
-            if offset == 0 && text.len() <= limit as usize {
-                run.result = Some(result);
-                if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
-                    return Ok(run);
-                }
-                run.result = None;
+        total_chats: 0,
+        chat_ids: Vec::new(),
+        launches: 0,
+        max_launches: 0,
+    })
+}
+
+pub(crate) fn child_details(
+    page: garcon_stores::workflows::records::RunPageRecord,
+    ids: Vec<ChatId>,
+    offset: u32,
+    limit: u32,
+) -> ExecutorResult<ScriptWorkflowRun> {
+    let mut run = child_summary(&page.detail, true)?;
+    let view = super::super::projection::run_page_view(page);
+    run.total_chats = ids.len();
+    run.chat_ids = ids.into_iter().take(100).collect();
+    run.launches = view.budget.launches_used;
+    run.max_launches = view.budget.max_launches;
+    run.error = view.diagnostic.map(|d| short(d.message));
+    run.questions = view
+        .pending
+        .into_iter()
+        .filter_map(|q| q.prompt)
+        .take(16)
+        .map(short)
+        .collect();
+    if let Some(result) = view.result {
+        let text = serde_json::to_string(&result)?;
+        if offset == 0 && text.len() <= limit as usize {
+            run.result = Some(result);
+            if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
+                return Ok(run);
             }
-            let start = offset as usize;
-            let remaining = text
-                .get(start..)
-                .ok_or("Use next_offset from the preceding page.")?;
-            let mut bytes = remaining.floor_char_boundary(remaining.len().min(limit as usize));
-            loop {
-                if bytes == 0 && !remaining.is_empty() {
-                    return Err("Increase limit_bytes to fit the next character.".into());
-                }
-                run.text = Some(remaining[..bytes].to_owned());
-                run.next_offset = (bytes < remaining.len()).then_some((start + bytes) as u32);
-                if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
-                    break;
-                }
-                if bytes == 0 {
-                    return Err("Workflow details exceed the result limit.".into());
-                }
-                bytes = remaining.floor_char_boundary(bytes / 2);
+            run.result = None;
+        }
+        let start = offset as usize;
+        let remaining = text
+            .get(start..)
+            .ok_or("Use next_offset from the preceding page.")?;
+        let mut bytes = remaining.floor_char_boundary(remaining.len().min(limit as usize));
+        loop {
+            if bytes == 0 && !remaining.is_empty() {
+                return Err("Increase limit_bytes to fit the next character.".into());
             }
+            run.text = Some(remaining[..bytes].to_owned());
+            run.next_offset = (bytes < remaining.len()).then_some((start + bytes) as u32);
+            if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
+                break;
+            }
+            if bytes == 0 {
+                return Err("Workflow details exceed the result limit.".into());
+            }
+            bytes = remaining.floor_char_boundary(bytes / 2);
         }
     }
     Ok(run)
@@ -371,9 +374,9 @@ impl WorkflowRunService {
         chat: &ChatId,
         input: &ScriptStartWorkflow,
         bundle: &WorkflowBundle,
-        stored: &WorkflowChatRights,
+        source: &DelegatingChat,
+        rights: &super::super::driver::rights::Rights<'_>,
     ) -> Result<WorkflowTarget, String> {
-        let source = &stored.source;
         let defaults = bundle.run_defaults.clone().unwrap_or_default();
         let project = defaults.project_spec.as_ref();
         let model = defaults.model_spec.as_ref();
@@ -383,7 +386,7 @@ impl WorkflowRunService {
             .or_else(|| project.map(|s| s.executor_id.clone()))
             .or_else(|| model.map(|s| s.executor_id.clone()))
             .unwrap_or_else(|| source.executor_id.clone());
-        self.driver.rights(stored)?.target(&executor_id)?;
+        rights.target(&executor_id)?;
         let project_path = input
             .project_path
             .clone()
@@ -649,17 +652,8 @@ impl WorkflowRunService {
             }
         };
         let entry = filename(&bundle.entry);
-        let diagnostic = |d: &WorkflowDiagnostic| {
-            format!(
-                "{}:{}: {}",
-                d.source
-                    .as_ref()
-                    .map(|s| filename(&s.relative_file))
-                    .unwrap_or_else(|| entry.clone()),
-                d.source.as_ref().map_or(1, |s| s.line),
-                d.message
-            )
-        };
+        let saved_entry = input.source.is_none().then_some(entry.as_str());
+        let diagnostic = |d: &WorkflowDiagnostic| diagnostic(d, saved_entry);
         let mut rules = vec![Key::RunChildChats];
         let mut sites = std::collections::BTreeMap::new();
 
@@ -673,35 +667,31 @@ impl WorkflowRunService {
             .validate(bundle, None, signal, true)
             .await
             .map_err(|_| "Workflow validation is unavailable.")?;
-        {
-            let rights = self.driver.rights(&stored)?;
-            for (file, inspected) in inspection {
-                let path = file.clone();
-                let file = filename(&file);
-                for call in
-                    inspected.map_err(|(line, message)| format!("{file}:{line}: {message}"))?
-                {
-                    if let Some(message) = call.refusal() {
-                        return Err(format!("{file}:{}: {message}", call.line));
-                    }
-                    if let Some(key) = call.permission() {
-                        if rights.permission(&[key]).is_err() {
-                            let key = match key {
-                                Key::ReadChats => "read_chats",
-                                Key::ReadTickets => "read_tickets",
-                                _ => "fork_chat",
-                            };
-                            return Err(format!(
-                                "{file}:{}: wf.{} needs {key}, which this chat does not have.",
-                                call.line, call.method
-                            ));
-                        }
-                        if !rules.contains(&key) {
-                            rules.push(key)
-                        }
-                    }
-                    sites.insert((path.clone(), call.start), call);
+        let rights = self.driver.rights(&stored)?;
+        for (file, inspected) in inspection {
+            let path = file.clone();
+            let file = filename(&file);
+            for call in inspected.map_err(|(line, message)| format!("{file}:{line}: {message}"))? {
+                if let Some(message) = call.refusal() {
+                    return Err(format!("{file}:{}: {message}", call.line));
                 }
+                if let Some(key) = call.permission() {
+                    if rights.permission(&[key]).is_err() {
+                        let key = match key {
+                            Key::ReadChats => "read_chats",
+                            Key::ReadTickets => "read_tickets",
+                            _ => "fork_chat",
+                        };
+                        return Err(format!(
+                            "{file}:{}: wf.{} needs {key}, which this chat does not have.",
+                            call.line, call.method
+                        ));
+                    }
+                    if !rules.contains(&key) {
+                        rules.push(key)
+                    }
+                }
+                sites.insert((path.clone(), call.start), call);
             }
         }
         if let Some(d) = first_error(&validation.diagnostics) {
@@ -710,7 +700,6 @@ impl WorkflowRunService {
         let program = validation.program.ok_or("Invalid workflow.")?;
         let inputs = inputs_for(input, &bundle, &program)
             .map_err(|msg| format!("{entry}:{registration}: {msg}"))?;
-        let rights = self.driver.rights(&stored)?;
         for (key, value) in &inputs {
             if matches!(
                 program.inputs.get(key),
@@ -727,7 +716,7 @@ impl WorkflowRunService {
             }
         }
         let target = self
-            .script_target(chat, input, &bundle, &stored)
+            .script_target(chat, input, &bundle, &stored.source, &rights)
             .await
             .map_err(|msg| {
                 let line = program
@@ -750,17 +739,7 @@ impl WorkflowRunService {
         let program = validation.program.ok_or("Invalid workflow.")?;
         let semantics = bundle.semantics_version;
         let bundle_digest = validation.bundle_digest;
-        let location = |a: &WorkflowAction| {
-            format!(
-                "{}:{}",
-                a.source
-                    .as_ref()
-                    .map(|s| filename(&s.relative_file))
-                    .unwrap_or_else(|| entry.clone()),
-                a.source.as_ref().map_or(1, |s| s.line)
-            )
-        };
-        let rights = self.driver.rights(&stored)?;
+        let location = |a: &WorkflowAction| location(a.source.as_ref(), saved_entry);
         for a in &program.actions {
             if let Some(executor) = &a.settings.executor_id {
                 rights
@@ -925,21 +904,11 @@ impl WorkflowRunService {
             }
             let multiple = targets.len() > 1;
             for resolved in targets {
-                let dest = &resolved.target;
-                let agent = dest
-                    .agent
-                    .as_ref()
+                let launch = resolved
+                    .target
+                    .clone()
+                    .approved_launch(self.launch.generation())
                     .ok_or_else(|| format!("{at}: Cannot resolve the agent."))?;
-                let launch = ApprovedLaunch {
-                    provider_revision: agent.provider_revision,
-                    executor_id: dest.executor_id.clone(),
-                    project_path: dest.project_path.clone(),
-                    requested_project_path: dest.requested_project_path.clone(),
-                    agent_id: agent.agent_id.clone(),
-                    selection: agent.selection.clone(),
-                    script_permissions: dest.script_permissions.clone(),
-                    generation: self.launch.generation(),
-                };
                 let child = rights
                     .launch_limits(&launch, rights.permissions())
                     .map_err(|m| format!("{at}: {m}"))?;
@@ -1122,10 +1091,7 @@ pub(super) fn input_types(
         .map(|(name, ty)| {
             (
                 name,
-                serde_json::json!(ty)
-                    .as_str()
-                    .unwrap_or("project")
-                    .to_owned(),
+                garcon_contract::workflows::field_type_name(ty).to_owned(),
             )
         })
         .collect()

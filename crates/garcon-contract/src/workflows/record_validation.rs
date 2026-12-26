@@ -117,7 +117,7 @@ fn value_problem(value: &Value, depth: usize, max_depth: usize) -> Option<Workfl
     }
 }
 
-pub(super) fn field_type_name(kind: WorkflowFieldType) -> &'static str {
+pub fn field_type_name(kind: WorkflowFieldType) -> &'static str {
     match kind {
         WorkflowFieldType::Text => "text",
         WorkflowFieldType::Number => "number",

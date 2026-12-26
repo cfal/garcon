@@ -222,12 +222,6 @@ impl PreparedStart {
     }
 }
 
-struct Program {
-    program: Option<WorkflowProgram>,
-    bundle_digest: String,
-    diagnostics: Vec<WorkflowDiagnostic>,
-}
-
 fn actor(principal: &WorkflowPrincipal) -> String {
     match principal {
         WorkflowPrincipal::LocalBrowser => WorkflowBrowserActor::Local,
@@ -305,7 +299,7 @@ fn check_budget(budget: &WorkflowBudget) -> Result<(), DomainError> {
     Ok(())
 }
 
-fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic> {
+pub(super) fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic> {
     diagnostics
         .iter()
         .find(|diagnostic| diagnostic.severity == WorkflowSeverity::Error)
@@ -355,20 +349,15 @@ impl WorkflowRunService {
         signal: &CancellationToken,
         bundle: WorkflowBundle,
         launch: Option<(&WorkflowTarget, &WorkflowData)>,
-    ) -> ExecutorResult<(Program, WorkflowBundle)> {
+    ) -> ExecutorResult<(
+        garcon_contract::workflows::WorkflowValidateResponse,
+        WorkflowBundle,
+    )> {
         let (validated, bundle, _) = self
             .programs
             .validate(bundle, launch, signal, false)
             .await?;
-        let valid = first_error(&validated.diagnostics).is_none();
-        Ok((
-            Program {
-                program: validated.program.filter(|_| valid),
-                bundle_digest: validated.bundle_digest,
-                diagnostics: validated.diagnostics,
-            },
-            bundle,
-        ))
+        Ok((validated, bundle))
     }
 
     async fn prepare_start(
@@ -390,10 +379,7 @@ impl WorkflowRunService {
             *out = calls;
         }
         let semantics = bundle.semantics_version;
-        let source_program = program
-            .program
-            .filter(|_| first_error(&program.diagnostics).is_none())
-            .ok_or_else(preview_changed)?;
+        let source_program = program.program.ok_or_else(preview_changed)?;
         let plan = plan_launch(
             self.launch.as_ref(),
             &LaunchRequest {
@@ -1012,11 +998,7 @@ impl WorkflowRuns for WorkflowRunService {
             )
             .await?;
         let semantics = bundle.semantics_version;
-        let Some(source_program) = program
-            .program
-            .as_ref()
-            .filter(|_| first_error(&program.diagnostics).is_none())
-        else {
+        let Some(source_program) = program.program.as_ref() else {
             return Ok(WorkflowPreviewResponse {
                 preview_digest: String::new(),
                 bundle_digest: program.bundle_digest,

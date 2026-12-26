@@ -81,39 +81,48 @@ impl Operations {
                 limit_bytes,
             } => {
                 linked(run_id)?;
-                let page = service
+                let detail = service
                     .journal
-                    .run_page(run_id.to_string(), None)
+                    .run(run_id.to_string())
                     .await
                     .map_err(|_| fail(UNAVAILABLE))?
                     .ok_or_else(|| fail(MISSING))?;
                 linked(run_id)?;
-                let rights = page
-                    .detail
+                let rights = detail
                     .snapshot
                     .chat_rights
                     .clone()
                     .filter(|r| &r.chat_id == chat)
                     .ok_or_else(|| fail(MISSING))?;
-                let ids = self
-                    .scope
-                    .chats
-                    .snapshot()
-                    .workflow_parents
-                    .iter()
-                    .filter(|(_, parent)| *parent == run_id)
-                    .map(|(id, _)| id.clone())
-                    .collect();
                 let show = self.scope.disclose(&rights);
+                let result = if show {
+                    let page = service
+                        .journal
+                        .run_page(run_id.to_string(), None)
+                        .await
+                        .map_err(|_| fail(UNAVAILABLE))?
+                        .ok_or_else(|| fail(MISSING))?;
+                    linked(run_id)?;
+                    let ids = self
+                        .scope
+                        .chats
+                        .snapshot()
+                        .workflow_parents
+                        .iter()
+                        .filter(|(_, parent)| *parent == run_id)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    crate::workflows::child_details(page, ids, *offset, *limit_bytes)
+                } else {
+                    crate::workflows::child_summary(&detail, false)
+                }
+                .map_err(|e| fail(&e.to_string()))?;
                 let scope = self.scope.clone();
                 let id = run_id.clone();
                 guard = Some(Rc::new(move || {
                     service.linked(&rights.chat_id, &id) && (!show || scope.disclose(&rights))
                 }));
-                Answer::GetChildWorkflow(Box::new(
-                    crate::workflows::child_details(page, show, ids, *offset, *limit_bytes)
-                        .map_err(|e| fail(&e.to_string()))?,
-                ))
+                Answer::GetChildWorkflow(Box::new(result))
             }
             Call::CreateWorkflow(_)
             | Call::UpdateWorkflow(_)

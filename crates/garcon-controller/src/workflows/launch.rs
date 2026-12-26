@@ -814,6 +814,22 @@ pub(crate) struct WorkspaceLaunchAdmission {
     pub(crate) launch: Rc<dyn LaunchContext>,
 }
 
+impl ResolvedTarget {
+    pub(super) fn approved_launch(self, generation: AdmissionGeneration) -> Option<ApprovedLaunch> {
+        let agent = self.agent?;
+        Some(ApprovedLaunch {
+            provider_revision: agent.provider_revision,
+            executor_id: self.executor_id,
+            project_path: self.project_path,
+            requested_project_path: self.requested_project_path,
+            agent_id: agent.agent_id,
+            selection: agent.selection,
+            script_permissions: self.script_permissions,
+            generation,
+        })
+    }
+}
+
 fn admission_changed(run_id: &str) -> DomainError {
     DomainError::new(
         ErrorCode::WORKFLOW_PREVIEW_CHANGED,
@@ -885,22 +901,9 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         {
             return Err(conflict("A fork must run on the executor of its source."));
         }
-        let Some(agent) = target.agent else {
-            return Err(conflict(
-                "A user decision is not a launchable workflow action.",
-            ));
-        };
-        let generation = self.launch.generation();
-        let approved = ApprovedLaunch {
-            provider_revision: agent.provider_revision,
-            executor_id: target.executor_id,
-            project_path: target.project_path,
-            requested_project_path: target.requested_project_path,
-            agent_id: agent.agent_id,
-            selection: agent.selection,
-            script_permissions: target.script_permissions,
-            generation,
-        };
+        let approved = target
+            .approved_launch(self.launch.generation())
+            .ok_or_else(|| conflict("A user decision is not a launchable workflow action."))?;
         if approved.selection.permission_mode.is_bypass() {
             match check.origin {
                 WorkflowRunOriginKind::Manual => {}

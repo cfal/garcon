@@ -95,13 +95,7 @@ impl WorkflowRunService {
                 .program
                 .map(|p| script::input_types(p.inputs))
                 .unwrap_or_default(),
-            error: first_error(&program.diagnostics).map(|d| {
-                format!(
-                    "source:{}: {}",
-                    d.source.as_ref().map_or(1, |s| s.line),
-                    d.message
-                )
-            }),
+            error: first_error(&program.diagnostics).map(|d| script::diagnostic(d, None)),
             dropped_defaults: Vec::new(),
         };
         let result = WorkflowSource { workflow, source };
@@ -194,11 +188,7 @@ impl WorkflowRunService {
             .await
             .map_err(|e| e.to_string())?;
         if let Some(d) = first_error(&checked.diagnostics) {
-            return Err(format!(
-                "source:{}: {}",
-                d.source.as_ref().map_or(1, |s| s.line),
-                d.message
-            ));
+            return Err(script::diagnostic(d, None));
         }
         let program = checked.program.ok_or("The workflow source is invalid.")?;
         let inputs = script::input_types(program.inputs.clone());
@@ -259,15 +249,17 @@ impl WorkflowRunService {
             dropped_defaults,
             error: None,
         };
-        if !script_fits_encoded(
-            &WorkflowSource {
-                workflow: summary.clone(),
-                source: source.clone(),
-            },
-            script::PAGE_BYTES,
-        ) {
+        let saved = WorkflowSource {
+            workflow: summary,
+            source: source.clone(),
+        };
+        if !script_fits_encoded(&saved, script::PAGE_BYTES) {
             return Err(BROWSER.into());
         }
+        let WorkflowSource {
+            workflow: summary,
+            source,
+        } = saved;
         let presentation = ScriptApprovalPresentation {
             summary: match &previous {
                 Some(old) => format!("Update workflow '{}'{}?", old.workflow.name, suffix),
@@ -278,7 +270,7 @@ impl WorkflowRunService {
                 version,
                 inputs: "{}".into(),
                 steps: vec![],
-                source: Some(source.clone()),
+                source: Some(source),
                 previous_source: previous.map(|old| old.source),
             }),
         };
