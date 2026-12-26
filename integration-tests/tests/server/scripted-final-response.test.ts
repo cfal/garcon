@@ -69,7 +69,7 @@ async function environmentFor(agent: string): Promise<FinalResponseEnvironment> 
         const { text, phase } = await reply(request.lastUserText);
         const message = chatCompletionsText(text);
         return phase === 'commentary'
-          ? [message, chatCompletionsToolUse('synthetic_tool', 'bash', { command: 'printf synthetic' })]
+          ? [message, chatCompletionsToolUse('synthetic_tool', agent === 'pi' ? 'bash' : 'shell', { command: 'printf synthetic' })]
           : [message];
       });
     }, settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };

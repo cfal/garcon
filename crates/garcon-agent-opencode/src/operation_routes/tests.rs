@@ -103,13 +103,9 @@ fn tlv5_l07_10_test_07_repeated_retirement_returns_every_opencode_route_index_to
         }))));
         assert!(Rc::ptr_eq(
             &routes
-                .bind_task_descendant_session(&event(
-                    "session.created",
-                    json!({
-                        "sessionID": descendant, "info": {"id": descendant, "parentID": child},
-                    })
-                ))
-                .unwrap(),
+                .resolve_task_event(&descendant,&event("permission.asked",json!({
+                    "sessionID":descendant,"taskOwner":{"sessionID":session,"partID":route.turn.borrow().provider_prompt_part_id}
+                }))).unwrap(),
             &route
         ));
         assert_eq!(index_sizes(), [4, 3, 2, 2, 2]);

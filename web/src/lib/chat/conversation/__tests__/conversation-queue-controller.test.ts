@@ -124,6 +124,7 @@ function createHarness() {
 		setExecutionControlFromLiveUpdate: vi.fn(() => true),
 		setExecutionControlFromRefresh: vi.fn(() => true),
 		isExecutionControlSocketInstanceConfirmed: vi.fn(() => true),
+		suppressSteerNotice: vi.fn(() => ({ discard: vi.fn(), flush: vi.fn() })),
 	};
 	const acceptedInputs = {
 		enqueue: vi.fn(() => ({
@@ -635,6 +636,234 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
+		);
+	});
+
+	it.each(['reply', 'socket'] as const)('suppresses the general steer receipt only in the sending browser (%s)', async arrival => {
+		const harness = createHarness();
+		const senderNotices = vi.fn();
+		const otherNotices = vi.fn();
+		const senderUi = new ConversationUiState(undefined, senderNotices);
+		const otherUi = new ConversationUiState(undefined, otherNotices);
+		const controller = controllerWithConversationUi(harness, senderUi);
+		const entry = queueEntry('entry-head', 3);
+		const control = emptyChatExecutionControlState('server-instance-test');
+		control.version = 1;
+		senderUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		otherUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		control.queue.recentlyDispatched = [{
+			entryId: entry.id,
+			revision: entry.revision,
+			dispatchedAt: '2026-08-02T00:00:00.000Z',
+			steerOutcome: 'not-sent',
+		}];
+		const error = queueSteerError('QUEUE_ENTRY_REORDER_CONFLICT', 'not-sent', control);
+		harness.acceptedInputs.steerQueuedEntry.mockReturnValue({
+			clientRequestId: 'request-steer',
+			clientMessageId: 'message-steer',
+			submit: vi.fn(async () => {
+				if (arrival === 'socket') {
+					senderUi.setExecutionControlFromLiveUpdate('chat-1', control);
+					otherUi.setExecutionControlFromLiveUpdate('chat-1', control);
+				}
+				throw error;
+			}),
+		});
+
+		await expect(controller.steerEntryForChat('chat-1', entry, 7)).rejects.toBe(error);
+		if (arrival === 'reply') otherUi.setExecutionControlFromLiveUpdate('chat-1', control);
+
+		expect(otherUi.getExecutionControl('chat-1')).toEqual(control);
+		expect(senderNotices).not.toHaveBeenCalled();
+		expect(otherNotices).toHaveBeenCalledWith(
+			'chat-1',
+			'error',
+			m.chat_notice_pending_steer_not_sent(),
+		);
+		expect(harness.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'error',
+			expect.any(String),
+			'steer',
+		);
+	});
+
+	it.each(['not-sent', 'unknown'] as const)('releases a deferred steer receipt after queued delivery (%s)', async steerOutcome => {
+		const harness = createHarness();
+		const senderNotices = vi.fn();
+		const otherNotices = vi.fn();
+		const senderUi = new ConversationUiState(undefined, senderNotices);
+		const otherUi = new ConversationUiState(undefined, otherNotices);
+		senderUi.confirmExecutionControlSocketInstance('server-instance-test');
+		const controller = controllerWithConversationUi(harness, senderUi);
+		const entry = queueEntry('entry-head', 3);
+		const control = emptyChatExecutionControlState('server-instance-test');
+		control.version = 1;
+		control.queue.recentlyDispatched = [{
+			entryId: entry.id,
+			revision: entry.revision,
+			dispatchedAt: '2026-08-02T00:00:00.000Z',
+			steerOutcome,
+		}];
+		senderUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		otherUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		harness.acceptedInputs.steerQueuedEntry.mockReturnValue({
+			clientRequestId: 'request-steer',
+			clientMessageId: 'message-steer',
+			submit: vi.fn(async () => {
+				senderUi.setExecutionControlFromLiveUpdate('chat-1', control);
+				otherUi.setExecutionControlFromLiveUpdate('chat-1', control);
+				return {
+					success: true as const,
+					commandType: 'steer' as const,
+					clientRequestId: 'request-steer',
+					chatId: 'chat-1',
+					status: 'accepted' as const,
+					acceptedAt: '2026-08-02T00:00:00.000Z',
+					delivery: 'queued' as const,
+					entryId: entry.id,
+					serverInstanceId: 'server-instance-test',
+					control,
+				};
+			}),
+		});
+
+		await controller.steerEntryForChat('chat-1', entry, 7);
+
+		const expectedNotice = steerOutcome === 'not-sent'
+			? m.chat_notice_pending_steer_not_sent()
+			: m.chat_notice_pending_steer_unknown();
+		expect(senderNotices).toHaveBeenCalledWith(
+			'chat-1',
+			steerOutcome === 'not-sent' ? 'error' : 'warning',
+			expectedNotice,
+		);
+		expect(senderNotices).toHaveBeenCalledTimes(1);
+		expect(otherNotices).toHaveBeenCalledWith(
+			'chat-1',
+			steerOutcome === 'not-sent' ? 'error' : 'warning',
+			expectedNotice,
+		);
+		expect(otherNotices).toHaveBeenCalledTimes(1);
+		expect(harness.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+	});
+
+	it('releases a reply-carried uncertain receipt after acknowledgement none', async () => {
+		const harness = createHarness();
+		const senderNotices = vi.fn();
+		const otherNotices = vi.fn();
+		const senderUi = new ConversationUiState(undefined, senderNotices);
+		const otherUi = new ConversationUiState(undefined, otherNotices);
+		senderUi.confirmExecutionControlSocketInstance('server-instance-test');
+		const controller = controllerWithConversationUi(harness, senderUi);
+		const entry = queueEntry('entry-head', 3);
+		const control = emptyChatExecutionControlState('server-instance-test');
+		control.version = 1;
+		control.queue.recentlyDispatched = [{
+			entryId: entry.id,
+			revision: entry.revision,
+			dispatchedAt: '2026-08-02T00:00:00.000Z',
+			steerOutcome: 'unknown',
+		}];
+		senderUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		otherUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		harness.acceptedInputs.steerQueuedEntry.mockReturnValue({
+			clientRequestId: 'request-steer',
+			clientMessageId: 'message-steer',
+			submit: vi.fn(async () => ({
+				success: true as const,
+				commandType: 'steer' as const,
+				clientRequestId: 'request-steer',
+				chatId: 'chat-1',
+				status: 'accepted' as const,
+				acceptedAt: '2026-08-02T00:00:00.000Z',
+				turnId: 'turn-active',
+				serverInstanceId: 'server-instance-test',
+				control,
+			})),
+		});
+
+		await controller.steerEntryForChat('chat-1', entry, 7);
+		otherUi.setExecutionControlFromLiveUpdate('chat-1', control);
+
+		expect(senderNotices).toHaveBeenCalledWith(
+			'chat-1',
+			'warning',
+			m.chat_notice_pending_steer_unknown(),
+		);
+		expect(senderNotices).toHaveBeenCalledTimes(1);
+		expect(otherNotices).toHaveBeenCalledWith(
+			'chat-1',
+			'warning',
+			m.chat_notice_pending_steer_unknown(),
+		);
+		expect(harness.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+	});
+
+	it('discards a deferred receipt when the sender reports an unconfirmed success', async () => {
+		const harness = createHarness();
+		const senderNotices = vi.fn();
+		const senderUi = new ConversationUiState(undefined, senderNotices);
+		const controller = controllerWithConversationUi(harness, senderUi);
+		const entry = queueEntry('entry-head', 3);
+		const control = emptyChatExecutionControlState('server-instance-test');
+		control.version = 1;
+		control.queue.recentlyDispatched = [{
+			entryId: entry.id,
+			revision: entry.revision,
+			dispatchedAt: '2026-08-02T00:00:00.000Z',
+			steerOutcome: 'unknown',
+		}];
+		senderUi.setExecutionControlFromLiveUpdate(
+			'chat-1',
+			emptyChatExecutionControlState('server-instance-test'),
+		);
+		harness.acceptedInputs.steerQueuedEntry.mockReturnValue({
+			clientRequestId: 'request-steer',
+			clientMessageId: 'message-steer',
+			submit: vi.fn(async () => {
+				senderUi.setExecutionControlFromLiveUpdate('chat-1', control);
+				return {
+					success: true as const,
+					commandType: 'steer' as const,
+					clientRequestId: 'request-steer',
+					chatId: 'chat-1',
+					status: 'accepted' as const,
+					acceptedAt: '2026-08-02T00:00:00.000Z',
+					delivery: 'queued' as const,
+					entryId: entry.id,
+					serverInstanceId: 'server-instance-test',
+					control,
+				};
+			}),
+		});
+
+		await controller.steerEntryForChat('chat-1', entry, 7);
+
+		expect(senderNotices).not.toHaveBeenCalled();
+		expect(harness.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'error',
+			m.chat_notice_steer_outcome_unconfirmed(),
 			'steer',
 		);
 	});

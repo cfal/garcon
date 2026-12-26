@@ -111,12 +111,16 @@ fn stored_seed() -> Value {
 }
 
 async fn fork_child_and_check_scope(endpoint: &mut ScriptedEndpoint) {
-    let fork = endpoint.request(OpenCodeRequest::SessionFork).await;
+    let fork = endpoint.scoped_fork().await;
     assert_eq!(
         json!(fork.parameters),
         json!({"sessionID":SOURCE,"directory":DIRECTORY})
     );
     fork.child();
+    let permission = endpoint.request(OpenCodeRequest::SessionUpdate).await;
+    assert_eq!(permission.parameters["sessionID"], CHILD);
+    assert_eq!(permission.parameters["directory"], DIRECTORY);
+    permission.success(json!({}));
 }
 
 async fn child_history(endpoint: &mut ScriptedEndpoint) -> ObservedRequest {
@@ -152,7 +156,7 @@ async fn deletes_a_native_child_before_surfacing_post_start_admission_cancellati
             let request = fork_request();
             let signal = request.signal.clone();
             let outcome = spawn_fork(&runtime, request);
-            let provider_fork = endpoint.request(OpenCodeRequest::SessionFork).await;
+            let provider_fork = endpoint.scoped_fork().await;
             signal.cancel();
             assert!(!provider_fork.signal.aborted());
             assert!(!outcome.is_finished());
@@ -344,7 +348,11 @@ async fn rejects_late_fork_replies_after_process_replacement() {
     LocalSet::new()
         .run_until(async {
             let replies = [
-                (OpenCodeRequest::SessionFork, json!({"id":CHILD})),
+                (
+                    OpenCodeRequest::SessionFork,
+                    json!({"id":CHILD,"directory":DIRECTORY}),
+                ),
+                (OpenCodeRequest::SessionUpdate, json!({})),
                 (OpenCodeRequest::SessionGet, json!({"directory":DIRECTORY})),
                 (OpenCodeRequest::SessionMessages, stored_seed()),
             ];
@@ -353,6 +361,7 @@ async fn rejects_late_fork_replies_after_process_replacement() {
                 let mut second = ScriptedEndpoint::new();
                 let runtime = runtime(&[&first.instance, &second.instance]);
                 let outcome = spawn_fork(&runtime, seeded_fork_request());
+                first.check_source().await;
                 for (operation, data) in &replies[..index] {
                     first.request(*operation).await.success(data.clone());
                 }
@@ -424,4 +433,63 @@ async fn deletes_the_forked_session_on_discard() {
             runtime.shutdown().await;
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn fork_rejects_a_tip_advanced_by_another_client() -> Result<(), Box<dyn std::error::Error>> {
+    LocalSet::new().run_until(async {
+        let mut endpoint = ScriptedEndpoint::new();
+        let runtime = runtime(&[&endpoint.instance]);
+        let outcome = spawn_fork(&runtime, point_fork_request());
+        endpoint.request(OpenCodeRequest::SessionMessages).await.success(json!([
+            {"info":{"id":"selected","role":"assistant","time":{"completed":2}},"parts":[{"id":"part-anchor"}]}
+        ]));
+        let request = endpoint.scoped_fork().await;
+        assert!(!request.parameters.contains_key("messageID"));
+        request.success(json!({"id":CHILD,"directory":DIRECTORY,"fork":{"sessionID":SOURCE,"boundary":{"type":"through","messageID":"later"}}}));
+        delete_scoped_child(&mut endpoint).await;
+        let Err(failure) = outcome.await? else {return Err("unexpected fork".into())};
+        assert_eq!(failure.to_string(), "The selected ledger row has no provider-native fork position");
+        runtime.shutdown().await;
+        Ok(())
+    }).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn fork_refuses_a_moved_source_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
+    LocalSet::new()
+        .run_until(async {
+            let mut endpoint = ScriptedEndpoint::new();
+            let runtime = runtime(&[&endpoint.instance]);
+            let outcome = spawn_fork(&runtime, fork_request());
+            let source = endpoint.request(OpenCodeRequest::SessionGet).await;
+            assert_eq!(source.parameters["sessionID"], SOURCE);
+            source.success(json!({"directory":"/another"}));
+            assert!(outcome.await?.is_err());
+            assert!(endpoint.requests.try_recv().is_err());
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn fork_discards_a_misplaced_child_before_permission_update()
+-> Result<(), Box<dyn std::error::Error>> {
+    LocalSet::new()
+        .run_until(async {
+            let mut endpoint = ScriptedEndpoint::new();
+            let runtime = runtime(&[&endpoint.instance]);
+            let outcome = spawn_fork(&runtime, fork_request());
+            endpoint
+                .scoped_fork()
+                .await
+                .success(json!({"id":CHILD,"directory":"/another"}));
+            delete_scoped_child(&mut endpoint).await;
+            assert!(outcome.await?.is_err());
+            assert!(endpoint.requests.try_recv().is_err());
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
 }

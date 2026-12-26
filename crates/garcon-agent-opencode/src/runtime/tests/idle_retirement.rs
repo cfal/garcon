@@ -179,7 +179,7 @@ async fn does_not_retire_an_instance_with_an_active_turn() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             idle.check_at(5000).await;
             assert_eq!(endpoint.instance.closed.get(), 0);
             assert!(idle.runtime.is_running(SESSION));
@@ -209,7 +209,7 @@ async fn retires_after_an_unexpectedly_aborted_turn_settles() {
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
-                .resumed_prompt()
+                .request(OpenCodeRequest::SessionPrompt)
                 .await
                 .success(response(&completion("aborted", "user", ABORTED)));
             assert_eq!(turn.await.unwrap().unwrap_err().to_string(), INTERRUPTED);
@@ -228,7 +228,7 @@ async fn retires_after_a_rejected_prompt_request_settles_the_turn() {
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
-                .resumed_prompt()
+                .request(OpenCodeRequest::SessionPrompt)
                 .await
                 .settle(Err(error("Error", "prompt transport closed")));
             assert_eq!(
@@ -249,7 +249,7 @@ async fn retires_after_an_acknowledged_stop() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             let stop = idle.runtime.abort(SESSION);
             endpoint
                 .request(OpenCodeRequest::SessionAbort)
@@ -275,7 +275,7 @@ async fn retires_after_a_rejected_stop_settles_a_completed_aborted_prompt() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             let stop = idle.runtime.abort(SESSION);
             let abort = endpoint.request(OpenCodeRequest::SessionAbort).await;
             prompt.success(response(&completion("aborted", "user", ABORTED)));
@@ -300,7 +300,7 @@ async fn retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_faile
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             provider
                 .send(prompt_part(&prompt.parameters, "user"))
                 .unwrap();
@@ -330,7 +330,7 @@ async fn retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_faile
 }
 
 #[tokio::test(start_paused = true)]
-async fn retains_a_settled_session_until_its_pending_steering_revert_is_applied() {
+async fn retains_a_settled_session_until_its_pending_steer_is_cancelled() {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
@@ -348,20 +348,23 @@ async fn retains_a_settled_session_until_its_pending_steering_revert_is_applied(
                     }
                 });
                 endpoint
-                    .resumed_prompt()
+                    .request(OpenCodeRequest::SessionPrompt)
                     .await
                     .success(response(&completion("assistant", "user", None)));
                 turn.await.unwrap().unwrap();
             }
             let session = idle.runtime.session(SESSION).unwrap();
-            session.borrow_mut().pending_steering_revert_message_id = Some("user-steer".to_owned());
+            session
+                .borrow_mut()
+                .pending_steering_cancellations
+                .insert("user-steer".to_owned());
             idle.clock.set(31 * 60 * 1000);
             advance(Duration::from_secs(5 * 60)).await;
             tokio::task::yield_now().await;
             assert!(idle.runtime.session("other-session").is_none());
             assert!(idle.runtime.session(SESSION).is_some());
 
-            session.borrow_mut().pending_steering_revert_message_id = None;
+            session.borrow_mut().pending_steering_cancellations.clear();
             advance(Duration::from_secs(5 * 60)).await;
             tokio::task::yield_now().await;
             assert!(idle.runtime.session(SESSION).is_none());
@@ -440,4 +443,19 @@ fn error_entries(logger: &RecordingLogger) -> Vec<String> {
             }
         })
         .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn unexpected_service_loss_invalidates_an_otherwise_fresh_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
+            let idle = IdleRuntime::start(&[&first, &second], None, 5000);
+            refresh_model(&idle.runtime, &mut first, "before").await;
+            let _requests = first.exit(&idle.runtime).await;
+            refresh_model(&idle.runtime, &mut second, "after").await;
+            idle.runtime.shutdown().await;
+        })
+        .await;
 }

@@ -805,6 +805,96 @@ fn opencode_rows() -> Vec<Value> {
     ]
 }
 
+const SESSION_ID: &str = "ses_019c45f7853aK3mZ9pQwErTyUi";
+const SHELL_ID: &str = "sh_019c45f7853bXyZa1B2c3D4eFZ";
+const SCRIPT_ID: &str = "cm_019c45f7853fBCd5E6f7G8hIjZ";
+const SCRIPT_RUN_ID: &str = "cmr_019c45f78540Cd6E7f8G9hIjKZ";
+const IMAGE_ID: &str = "image_019c45f7853dYzAb3C4d5E6fGZ";
+const VIDEO_ID: &str = "video_019c45f7853eZABc4D5e6F7gHZ";
+const AUTOMATION_ID: &str = "019c45f78541De7F8gH9iJkLmZ";
+
+fn opencode_cancel_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"opencode-wait-tool-use","timestamp":AT,"toolId":"wait-1"}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"call-cancel",
+            "ids":[SESSION_ID, SHELL_ID]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"call-cancel","isError":false,
+            "content":format!(
+                "Cancelled {SESSION_ID}.\nNo running background work with id {SHELL_ID}.")}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"image-1","isError":false,
+            "content":format!("<background-result kind=\"image\" id=\"{IMAGE_ID}\">Synthetic image</background-result>")}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"video-1","isError":false,
+            "content":format!("<background-result kind=\"video\" id=\"{VIDEO_ID}\">Synthetic video</background-result>")}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("Command {SCRIPT_ID}; run {SCRIPT_RUN_ID}; first automation ses_aut_{AUTOMATION_ID}_1; second ses_aut_{AUTOMATION_ID}_2.")}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-2",
+            "ids":[format!("{IMAGE_ID} ")]}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("_{IMAGE_ID}_ __{VIDEO_ID}__ msg_fork_notice_ses_aut_{AUTOMATION_ID}_3")}),
+    ]
+}
+
+fn opencode_cancel_public_rows(rows: &[Value]) {
+    assert_eq!(rows[0]["type"], "opencode-wait-tool-use");
+    assert_eq!(
+        rows[1]["ids"],
+        json!(["Background work 1", "Background work 2"])
+    );
+    assert_eq!(
+        rows[2]["content"],
+        "Cancelled Background work 1.\nNo running background work with id Background work 2."
+    );
+    assert_eq!(
+        rows[3]["content"],
+        "<background-result kind=\"image\" id=\"Background work 3\">Synthetic image</background-result>"
+    );
+    assert_eq!(
+        rows[4]["content"],
+        "<background-result kind=\"video\" id=\"Background work 4\">Synthetic video</background-result>"
+    );
+    assert_eq!(
+        rows[5]["content"],
+        "Command Background work 5; run Background work 6; first automation Background work 7; second Background work 8."
+    );
+    assert_eq!(rows[6]["ids"], json!(["Background work 3 "]));
+    assert_eq!(
+        rows[7]["content"],
+        "_Background work 3_ __Background work 4__ msg_fork_notice_Background work 9"
+    );
+}
+
+fn opencode_subagent_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"task-tool-use","timestamp":AT,"toolId":"task-1","subagentType":"reviewer",
+            "description":"Synthetic review","prompt":"Review the synthetic module"}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":format!("The subagent is working in the background (sessionID: {SESSION_ID}).")}),
+        json!({"type":"task-tool-use","timestamp":AT,"toolId":"task-2","subagentType":"reviewer",
+            "prompt":"Check the synthetic edge case","resume":SESSION_ID}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":format!(
+                "<background-result kind=\"subagent\" id=\"{SESSION_ID}\">\nSynthetic report\n</background-result>")}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("The reviewer {SESSION_ID} found nothing.")}),
+    ]
+}
+
+fn opencode_subagent_public_rows(rows: &[Value]) {
+    assert_eq!(
+        rows[1]["content"],
+        "The subagent is working in the background (sessionID: Background work 1)."
+    );
+    assert_eq!(rows[2]["resume"], "Background work 1");
+    assert_eq!(
+        rows[3]["content"],
+        "<background-result kind=\"subagent\" id=\"Background work 1\">\nSynthetic report\n</background-result>"
+    );
+    assert_eq!(
+        rows[4]["content"],
+        "The reviewer Background work 1 found nothing."
+    );
+}
+
 struct ProviderCase {
     name: &'static str,
     messages: Vec<Value>,
@@ -924,6 +1014,52 @@ fn provider_cases() -> Vec<ProviderCase> {
             kept_in_rows: vec!["question-1-option-1"],
             kept_in_text: vec!["Deploy?: Yes"],
             check: None,
+        },
+        ProviderCase {
+            name: "opencode cancel",
+            messages: opencode_cancel_rows(),
+            unchanged: false,
+            forbidden: vec![
+                SESSION_ID,
+                SHELL_ID,
+                SCRIPT_ID,
+                SCRIPT_RUN_ID,
+                IMAGE_ID,
+                VIDEO_ID,
+                AUTOMATION_ID,
+            ],
+            kept_in_rows: vec![
+                "Background work 1",
+                "Background work 2",
+                "Background work 3",
+                "Background work 4",
+                "Background work 5",
+                "Background work 6",
+                "Background work 7",
+                "Background work 8",
+            ],
+            kept_in_text: vec![
+                "Wait for background work",
+                "Cancel background work",
+                "Cancelled Background work 1.",
+                "No running background work with id Background work 2.",
+                "Background work 7",
+                "Background work 8",
+                "msg_fork_notice_Background work 9",
+            ],
+            check: Some(opencode_cancel_public_rows),
+        },
+        ProviderCase {
+            name: "opencode subagent",
+            messages: opencode_subagent_rows(),
+            unchanged: false,
+            forbidden: vec![SESSION_ID],
+            kept_in_rows: vec!["Background work 1"],
+            kept_in_text: vec![
+                "sessionID: Background work 1",
+                "The reviewer Background work 1 found nothing.",
+            ],
+            check: Some(opencode_subagent_public_rows),
         },
     ]
 }

@@ -33,15 +33,21 @@ export class QueuedInputEditorState {
 		return this.options.queue?.entries.find((entry) => entry.id === this.entryId) ?? null;
 	});
 
+	dispatchedEntry = $derived.by(() => {
+		if (!this.entryId) return null;
+		return (
+			this.options.queue?.recentlyDispatched.find((entry) => entry.entryId === this.entryId) ?? null
+		);
+	});
+	steerOutcome = $derived(this.dispatchedEntry?.steerOutcome);
+
 	phase = $derived.by<QueuedInputEditPhase>(() => {
 		if (!this.entryId) return 'closed';
 		if (this.options.queue?.steeringEntryId === this.entryId) return 'steering';
 		if (this.liveEntry) {
 			return this.liveEntry.revision === this.baseRevision ? 'editable' : 'conflict';
 		}
-		if (this.options.queue?.recentlyDispatched.some((entry) => entry.entryId === this.entryId)) {
-			return 'sent';
-		}
+		if (this.dispatchedEntry) return 'sent';
 		return 'removed';
 	});
 	mutationBlocked = $derived.by(() => this.options.queue?.steeringEntryId != null);

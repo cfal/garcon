@@ -19,6 +19,8 @@
     {"type": "agent-switch", "timestamp": "2026-01-01T00:00:00.000Z", "fromAgentId": "claude", "toAgentId": "codex", "fromModel": "model-a", "toModel": "model-b", "fromExecutorId": "local", "toExecutorId": "local"},
     {"type": "bash-tool-use", "timestamp": "ts", "toolId": "tool", "command": "synthetic command", "description": ""},
     {"type": "exec-tool-use", "timestamp": "ts", "toolId": "tool", "code": "sample", "language": "text"},
+    {"type": "opencode-wait-tool-use", "timestamp": "ts", "toolId": "tool"},
+    {"type": "opencode-cancel-tool-use", "timestamp": "ts", "toolId": "tool", "ids": ["job-a", "job-b"]},
     {"type": "wait-tool-use", "timestamp": "ts", "toolId": "tool", "executionId": "work", "yieldTimeMs": " 4.5", "maxTokens": "0x10", "terminate": false},
     {"type": "read-tool-use", "timestamp": "ts", "toolId": "tool", "filePath": "/fixture", "offset": "1e2", "limit": true, "endLine": ""},
     {"type": "list-tool-use", "timestamp": "ts", "toolId": "tool", "path": "base"},

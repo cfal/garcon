@@ -58,7 +58,6 @@ use super::{
     },
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{OpenCodeRequestScope, OpenCodeSdkResult, with_open_code_request_scope},
-    session_identity_plugin::SessionIdentityPlugin,
     steering::{OpenCodeSteeringController, OpenCodeSteeringOptions},
     turn_events::{OpenCodeSession, SessionStatus},
 };
@@ -72,7 +71,6 @@ mod single_query;
 mod state;
 #[cfg(test)]
 mod tests;
-mod turn_permissions;
 mod turns;
 
 struct SilentLogger;
@@ -103,7 +101,6 @@ pub struct OpenCodeRuntime {
     idle: Rc<OpenCodeIdleLifecycle>,
     creations: Rc<OpenCodeInstanceCreationTracker>,
     processes: TaskTracker,
-    plugin: SessionIdentityPlugin,
     available: OnceCell<bool>,
 }
 
@@ -119,20 +116,23 @@ pub(super) fn closed() -> Box<dyn Error> {
     error("Error", "OpenCode runtime is shutting down")
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "The shared OpenCode service cannot enforce Garcon's Direct or Custom proxy. Select Inherit to use the service's proxy settings."
+)]
+pub(crate) struct UnsupportedServiceProxy;
+
+fn require_service_proxy(policy: &ProviderProxyPolicy) -> ExecutorResult<()> {
+    if matches!(policy, ProviderProxyPolicy::Inherit) {
+        Ok(())
+    } else {
+        Err(UnsupportedServiceProxy.into())
+    }
+}
+
 impl OpenCodeRuntime {
     pub fn new(options: OpenCodeRuntimeOptions) -> Rc<Self> {
-        Self::new_with_process_tracker(
-            options,
-            TaskTracker::new(),
-            SessionIdentityPlugin::default(),
-        )
-    }
-
-    pub(super) fn new_with_process_tracker(
-        options: OpenCodeRuntimeOptions,
-        processes: TaskTracker,
-        plugin: SessionIdentityPlugin,
-    ) -> Rc<Self> {
+        let processes = TaskTracker::new();
         let logger: Rc<dyn AgentLogger> = options
             .logger
             .clone()
@@ -141,7 +141,7 @@ impl OpenCodeRuntime {
             .new_id
             .clone()
             .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string()));
-        let normalized = normalize_open_code_runtime_options(&options, &processes, &plugin);
+        let normalized = normalize_open_code_runtime_options(&options, &processes);
         Rc::new_cyclic(|weak: &Weak<Self>| {
             let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
                 assert_available: Rc::new({
@@ -200,6 +200,14 @@ impl OpenCodeRuntime {
                 get_client: get_client.clone(),
                 run_scoped_request: request.clone(),
                 get_session: session.clone(),
+                stop_unconfirmed_approval: Rc::new({
+                    let weak = weak.clone();
+                    move |id| {
+                        if let Some(runtime) = weak.upgrade() {
+                            drop(runtime.abort_with_reason(id, Some("Garcon could not confirm whether OpenCode received an automatic approval in Manual Bypass.")));
+                        }
+                    }
+                }),
                 fail_turn: Rc::new({
                     let weak = weak.clone();
                     move |id, session, failure| {
@@ -281,7 +289,6 @@ impl OpenCodeRuntime {
                     Self::is_shutting_down,
                 ))),
                 processes,
-                plugin,
                 available: OnceCell::new(),
             }
         })
@@ -338,8 +345,6 @@ impl OpenCodeRuntime {
                 .await;
             runtime.close_instance();
             runtime.processes.wait().await;
-            runtime.state.borrow_mut().permission_writes.clear();
-            runtime.plugin.close().await;
             let _ = send.send(());
         });
         shutdown.boxed_local()
@@ -472,6 +477,7 @@ impl OpenCodeRuntime {
     }
 
     fn close_instance(&self) {
+        self.models.invalidate();
         let instance = {
             let mut state = self.state.borrow_mut();
             state.generation = state.generation.wrapping_add(1);
@@ -508,15 +514,23 @@ impl OpenCodeRuntime {
         }
     }
 
+    fn owns_instance(&self, instance: &Rc<OpenCodeInstance>) -> bool {
+        self.state
+            .borrow()
+            .instance()
+            .is_some_and(|current| Rc::ptr_eq(current, instance))
+    }
+
     pub(super) fn assert_instance_current(
         &self,
         instance: &Rc<OpenCodeInstance>,
     ) -> ExecutorResult<()> {
-        if !self
-            .state
-            .borrow()
-            .instance()
-            .is_some_and(|current| Rc::ptr_eq(current, instance))
+        if !self.owns_instance(instance)
+            || instance
+                .server
+                .as_ref()
+                .and_then(|server| server.exit_observed.as_ref())
+                .is_some_and(|observed| observed())
         {
             return Err(error(
                 "Error",
@@ -572,7 +586,7 @@ impl OpenCodeRuntime {
         if expected_exit {
             return;
         }
-        if self.assert_instance_current(instance).is_err() {
+        if !self.owns_instance(instance) {
             if self.instance().is_none() {
                 self.mark_available(None);
             }
@@ -587,13 +601,20 @@ impl OpenCodeRuntime {
             ),
             OpenCodeServerTermination::Error(failure) => failure.to_string(),
         };
-        self.fail_running_turns(
-            shared_error(
-                "Error",
-                format!("OpenCode server process terminated unexpectedly ({detail})"),
+        let (failure, message) = match &outcome {
+            OpenCodeServerTermination::Exit { .. } => (
+                shared_error(
+                    "Error",
+                    format!("OpenCode server process terminated unexpectedly ({detail})"),
+                ),
+                "OpenCode server process terminated; retiring the instance",
             ),
-            RetiredSource::Process,
-        );
+            OpenCodeServerTermination::Error(failure) => (
+                failure.clone(),
+                "OpenCode service disconnected; retiring the instance",
+            ),
+        };
+        self.fail_running_turns(failure, RetiredSource::Process);
         self.close_instance();
         self.mark_available(None);
         if let OpenCodeServerTermination::Error(failure) = &outcome
@@ -605,7 +626,6 @@ impl OpenCodeRuntime {
                 &[],
             );
         }
-        let message = "OpenCode server process terminated; retiring the instance";
         let fields = log_fields([("detail", json!(detail))]);
         log_contained(self.logger.as_ref(), message, || {
             self.logger.warn(message, Some(&fields));
@@ -688,28 +708,23 @@ impl OpenCodeRuntime {
             .await
     }
 
-    async fn refresh_proxy(
-        &self,
-        acquisition: Acquisition,
-    ) -> ExecutorResult<Option<ProviderProxyPolicy>> {
+    async fn check_cached_proxy(&self, acquisition: Acquisition) -> ExecutorResult<()> {
         if self.is_shutting_down() {
             return Err(closed());
         }
-        let (admissions, signal, timeout) = match acquisition {
-            Acquisition::Control => return Ok(None),
-            Acquisition::Discovery => (0, None, self.options.model_discovery_timeout),
-            Acquisition::Query(signal) => (0, Some(signal), self.options.startup_timeout),
-            Acquisition::Turn(signal) => (1, Some(signal), self.options.startup_timeout),
+        let (signal, timeout) = match acquisition {
+            Acquisition::Control => return Ok(()),
+            Acquisition::Discovery => (None, self.options.model_discovery_timeout),
+            Acquisition::Query(signal) | Acquisition::Turn(signal) => {
+                (Some(signal), self.options.startup_timeout)
+            }
         };
         if let Some(signal) = &signal {
             signal.throw_if_aborted()?;
         }
         let Some(instance) = self.instance() else {
-            return Ok(None);
+            return Ok(());
         };
-        if !self.idle.can_retire_instance(self, admissions) {
-            return Ok(None);
-        }
         let generation = self.generation();
         let reader = self.options.proxy.clone();
         let resolved = with_abortable_timeout(
@@ -725,34 +740,41 @@ impl OpenCodeRuntime {
         if let Some(signal) = &signal {
             signal.throw_if_aborted()?;
         }
-        if generation != self.generation() || self.assert_instance_current(&instance).is_err() {
-            return Ok(None);
+        if generation != self.generation() || !self.owns_instance(&instance) {
+            return Ok(());
         }
-        if let Some(outcome) = instance
+        if self.retire_terminated_instance(&instance) {
+            return Ok(());
+        }
+        require_service_proxy(&resolved?)
+    }
+
+    fn retire_terminated_instance(&self, instance: &Rc<OpenCodeInstance>) -> bool {
+        let Some(outcome) = instance
             .server
             .as_ref()
             .and_then(|server| server.termination.clone())
             .and_then(FutureExt::now_or_never)
-        {
-            self.handle_server_termination(&instance, outcome);
-            return Ok(None);
-        }
-        let proxy = resolved?;
-        if proxy == instance.applied_proxy || !self.idle.can_retire_instance(self, admissions) {
-            return Ok(None);
-        }
-        self.models.invalidate();
-        self.close_instance();
-        Ok(Some(proxy))
+        else {
+            return false;
+        };
+        self.handle_server_termination(instance, outcome);
+        true
     }
 
     async fn ensure_unlocked(
         self: &Rc<Self>,
         acquisition: Acquisition,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
-        let proxy = self.refresh_proxy(acquisition).await?;
+        if let Some(instance) = self.instance() {
+            self.retire_terminated_instance(&instance);
+        }
+        self.check_cached_proxy(acquisition).await?;
         let pending = match &self.state.borrow().server {
-            ServerState::Running(instance) => return Ok(instance.clone()),
+            ServerState::Running(instance) => {
+                self.assert_instance_current(instance)?;
+                return Ok(instance.clone());
+            }
             ServerState::Starting { startup, .. } => Some(startup.clone()),
             ServerState::Stopped => None,
         };
@@ -785,8 +807,10 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         spawn_local(async move {
             test_fault::maybe_panic("opencode.startup");
-            let result = runtime.start_instance(&signal, proxy).await;
-            if let Err(failure) = &result {
+            let result = runtime.start_instance(&signal).await;
+            if let Err(failure) = &result
+                && error_of::<UnsupportedServiceProxy>(failure.as_ref()).is_none()
+            {
                 let reason = failure.to_string();
                 if runtime.mark_temporarily_unavailable(reason.clone(), None) {
                     runtime.logger.warn(
@@ -804,7 +828,6 @@ impl OpenCodeRuntime {
     async fn start_instance(
         self: &Rc<Self>,
         signal: &AbortSignal,
-        proxy: Option<ProviderProxyPolicy>,
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         let available = !self.options.requires_executable || self.find_executable().await;
         if self.is_shutting_down() || signal.aborted() {
@@ -822,12 +845,9 @@ impl OpenCodeRuntime {
                 let provider_signal = signal.clone();
                 tracker.track(
                     move || async move {
-                        let policy = match proxy {
-                            Some(value) => value,
-                            None => {
-                                launch_proxy(None, reader.as_ref(), provider_signal.token()).await?
-                            }
-                        };
+                        let policy =
+                            launch_proxy(None, reader.as_ref(), provider_signal.token()).await?;
+                        require_service_proxy(&policy)?;
                         provider_signal.throw_if_aborted()?;
                         if runtime
                             .upgrade()
@@ -901,29 +921,74 @@ impl OpenCodeRuntime {
 
     async fn run_request(
         &self,
-        request: OpenCodeEndpointRequest,
+        mut request: OpenCodeEndpointRequest,
     ) -> ExecutorResult<OpenCodeSdkResult> {
         let generation = self.generation();
+        let stopping = matches!(
+            request.operation,
+            OpenCodeRequest::SessionAbort | OpenCodeRequest::SessionQuiesce
+        );
         let timeout = match request.control.timeout {
+            OpenCodeRequestTimeout::Default if stopping => None,
             OpenCodeRequestTimeout::Default => Some(self.options.request_timeout),
             OpenCodeRequestTimeout::After(timeout) => Some(timeout),
             OpenCodeRequestTimeout::Unbounded => None,
+        };
+        let approval = (request.operation == OpenCodeRequest::PermissionReply)
+            .then(|| request.control.signal.take())
+            .flatten();
+        let dispatched = approval
+            .as_ref()
+            .map(|_| Rc::new(std::cell::Cell::new(false)));
+        let sent = dispatched.clone();
+        let dispatch_scope = match request.operation {
+            OpenCodeRequest::SessionPrompt => Some(self.listener.ready_signal()?),
+            _ => None,
         };
         self.endpoint.request_started();
         let _lease = RequestLease(&self.endpoint);
         let result = await_promise(with_abortable_timeout(
             move |signal| async move {
-                request
+                if let (Some(approval), Some(sent)) = (approval, sent) {
+                    return request
+                        .client
+                        .automatic_reply(request.parameters, &signal, &|| {
+                            signal.throw_if_aborted()?;
+                            approval.throw_if_aborted()?;
+                            sent.set(true);
+                            Ok(())
+                        })
+                        .await;
+                }
+                let work = request
                     .client
-                    .request(request.operation, request.parameters, &signal)
-                    .await
+                    .request(request.operation, request.parameters, &signal);
+                let Some(scope) = dispatch_scope else {
+                    return work.await;
+                };
+                tokio::select! {
+                    biased;
+                    () = scope.token().cancelled() => {
+                        signal.abort(scope.abort_reason());
+                        Err(signal.abort_reason().into())
+                    }
+                    result = work => result,
+                }
             },
             timeout,
             request.label,
             request.control.signal.as_ref(),
         ))
         .await;
-        if let Err(failure) = &result
+        if let Some(sent) = dispatched {
+            if !sent.get() {
+                return Err(super::questions::ApprovalNotSent.into());
+            }
+            return result;
+        }
+        if !stopping
+            && request.operation != OpenCodeRequest::PermissionList
+            && let Err(failure) = &result
             && error_of::<OpenCodeTimeoutError>(failure.as_ref()).is_some()
         {
             let reason = failure.to_string();

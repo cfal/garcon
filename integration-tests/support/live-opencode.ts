@@ -11,7 +11,6 @@ import {
   OPENCODE_VERSION,
   openCodePaths,
   terminateOrphanedOpenCodeSupervisors,
-  writeOpenCodePluginSeed,
   writeOpenCodeSupervisorShim,
   type OpenCodePaths,
 } from './scripted-opencode.js';
@@ -143,7 +142,6 @@ export async function liveOpenCodeFixtureOptions(): Promise<IntegrationFixtureOp
     await writeFile(paths.config, JSON.stringify(liveOpenCodeConfig(provider), null, 2), {
       mode: 0o600,
     });
-    await writeOpenCodePluginSeed(paths.globalConfig);
     await writeOpenCodeSupervisorShim(paths.bin);
     const version = await verifyPinnedBinaryVersion({
       binary: OPENCODE_BINARY,

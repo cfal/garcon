@@ -184,6 +184,8 @@ fn tool_detail(message: &ToolUseChatMessage) -> Cow<'_, str> {
                     .join("; "),
             ),
         },
+        OpenCodeWait { .. } => Cow::Borrowed("Background work"),
+        OpenCodeCancel { ids, .. } => Cow::Owned(ids.join(", ")),
         Wait { execution_id, .. } => Cow::Borrowed(execution_id),
         Mcp { server, tool, .. } if server.is_empty() => Cow::Borrowed(tool),
         _ => legacy_tool_detail(message),

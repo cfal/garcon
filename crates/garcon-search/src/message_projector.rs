@@ -212,6 +212,8 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
         ),
         FxInstallSkill { source, skill, .. } => budget.join([source, maybe(skill)]),
         Exec { language, code, .. } => budget.join([language, code]),
+        OpenCodeWait { .. } => budget.join(["Background work"]),
+        OpenCodeCancel { ids, .. } => budget.join(ids),
         Wait {
             execution_id,
             yield_time_ms,

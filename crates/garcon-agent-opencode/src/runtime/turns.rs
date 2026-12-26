@@ -3,17 +3,19 @@ use super::{
         operation_routes::Route,
         permissions::map_permission_mode,
         prompt::{build_prompt_body, parse_open_code_model},
+        prompt_response::parse_open_code_prompt_response,
         runtime_types::{
             OpenCodeExecutionRequest, OpenCodeResumeRequest, OpenCodeStartRequest,
             assert_open_code_execution_open, mark_open_code_execution_started,
         },
         sdk_result::{create_open_code_request_scope, throw_open_code_result_error},
+        sse_events::{OpenCodeAssistantTerminal, open_code_assistant_terminal},
         turn_events::{
             ActivateTurnInput, OpenCodeTurnContext, SessionData, activate_open_code_session_turn,
             create_open_code_turn_context, open_code_turn_requires_provider_quiescence,
         },
     },
-    sessions::session_params,
+    sessions::{interrupt_params, session_params},
     *,
 };
 
@@ -31,7 +33,6 @@ impl OpenCodeRuntime {
             chat_id: input.chat_id,
             model: input.model,
             thinking_variant: input.thinking_variant,
-            installed_permissions: None,
             permission_mode: input.permission_mode,
             directory: input.directory,
             started_at,
@@ -39,7 +40,7 @@ impl OpenCodeRuntime {
             provider_work_requires_quiescence: false,
             active_steering_deliveries: 0,
             deferred_terminal: None,
-            pending_steering_revert_message_id: None,
+            pending_steering_cancellations: Default::default(),
             turn: input.turn,
         });
         let replaced = self
@@ -57,7 +58,6 @@ impl OpenCodeRuntime {
         input: ActivateTurnInput,
         supersedes: bool,
     ) -> ExecutorResult<Route> {
-        self.assert_permission_write_settled(id)?;
         let route = self.routes.register(
             id,
             &input.chat_id,
@@ -145,16 +145,16 @@ impl OpenCodeRuntime {
         let client = instance.client.clone();
         let result = self
             .scoped_request(
-                "OpenCode retired session abort",
+                "OpenCode retired session quiescence",
                 client.clone(),
-                OpenCodeRequest::SessionAbort,
-                session_params(id),
+                OpenCodeRequest::SessionQuiesce,
+                interrupt_params(id, &turn),
                 scope,
                 OpenCodeRequestControl::default(),
             )
             .await?;
         self.assert_instance_current(instance)?;
-        throw_open_code_result_error(&result, "OpenCode retired session abort failed")?;
+        throw_open_code_result_error(&result, "OpenCode retired session quiescence failed")?;
         self.await_event_barrier(client, scope.directory.clone(), None)
             .await?;
         self.assert_instance_current(instance)?;
@@ -175,14 +175,15 @@ impl OpenCodeRuntime {
         scope: &OpenCodeRequestScope,
         signal: &AbortSignal,
     ) -> ExecutorResult<()> {
-        let changed = || error("Error", "OpenCode session changed during turn admission");
         let validate = || {
             self.assert_instance_current(instance)?;
-            self.assert_permission_write_settled(id)?;
             if self.session(id).as_ref() != session
                 || session.is_some_and(|session| Some(&session.borrow().turn) != previous)
             {
-                return Err(changed());
+                return Err(error(
+                    "Error",
+                    "OpenCode session changed during turn admission",
+                ));
             }
             Ok(())
         };
@@ -217,17 +218,16 @@ impl OpenCodeRuntime {
         self.quiesce_retired_provider_work(instance, id, session, scope)
             .await?;
         validate()?;
-        let revert = session.borrow().pending_steering_revert_message_id.clone();
-        if let Some(message_id) = revert {
+        let pending = session.borrow().pending_steering_cancellations.clone();
+        for message_id in pending {
             self.steering
                 .remove_unconsumed(instance.client.clone(), id, &message_id, scope)
                 .await?;
             validate()?;
-            let mut data = session.borrow_mut();
-            if data.pending_steering_revert_message_id.as_ref() != Some(&message_id) {
-                return Err(changed());
-            }
-            data.pending_steering_revert_message_id = None;
+            session
+                .borrow_mut()
+                .pending_steering_cancellations
+                .shift_remove(&message_id);
         }
         signal.throw_if_aborted()
     }
@@ -261,8 +261,10 @@ impl OpenCodeRuntime {
                 return Err(error("Error", closed_stream));
             }
         }
-        self.assert_instance_current(instance)?;
-        self.assert_permission_write_settled(&route.session_id)
+        route.request_abort_controller.throw_if_aborted()?;
+        assert_open_code_execution_open(request)?;
+        route.turn.borrow_mut().delivery_admitted = true;
+        Ok(())
     }
 
     pub(super) async fn run_turn_request(
@@ -302,6 +304,12 @@ impl OpenCodeRuntime {
             &attachments,
             variant,
         ));
+        parameters.insert(
+            "permission".into(),
+            json!(map_permission_mode(
+                start.execution.permission_mode.as_str()
+            )),
+        );
         let request = turn_request(
             client,
             "OpenCode prompt",
@@ -321,7 +329,7 @@ impl OpenCodeRuntime {
         request: OpenCodeStartRequest,
     ) -> ExecutorResult<String> {
         let execution = &request.execution;
-        let admission = TurnAdmission::new(self, TurnAdmission::signal(execution));
+        let admission = TurnAdmission::new(self, execution);
 
         assert_open_code_execution_open(execution)?;
         let scope = create_open_code_request_scope(Some(&execution.project_path));
@@ -333,13 +341,22 @@ impl OpenCodeRuntime {
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(execution)?;
         let client = instance.client.clone();
-        let rules = json!(map_permission_mode(execution.permission_mode.as_str()));
+        let mut settings = Map::from_iter([(
+            "permission".to_owned(),
+            json!(map_permission_mode(execution.permission_mode.as_str())),
+        )]);
+        if let Some(model) = parse_open_code_model(execution.model.as_deref()) {
+            settings.insert(
+                "model".into(),
+                json!({"id":model.model_id,"providerID":model.provider_id}),
+            );
+        }
         let result = self
             .scoped_request(
                 "OpenCode session create",
                 client.clone(),
                 OpenCodeRequest::SessionCreate,
-                Map::from_iter([("permission".to_owned(), rules.clone())]),
+                settings,
                 &scope,
                 OpenCodeRequestControl::default(),
             )
@@ -349,7 +366,6 @@ impl OpenCodeRuntime {
             create_open_code_turn_context(execution.operation.clone(), false, self.new_id.as_ref());
         let prepared = async {
             self.assert_instance_current(&instance)?;
-            super::turn_permissions::confirm_created_permissions(&result, &rules)?;
             let variant = self
                 .models
                 .resolve_thinking_variant_for_turn(
@@ -382,10 +398,6 @@ impl OpenCodeRuntime {
                 return Err(failure);
             }
         };
-        if let Some(session) = self.session(&id) {
-            session.borrow_mut().installed_permissions =
-                Some((generation, execution.permission_mode));
-        }
         self.logger.info(
             "OpenCode session created and registered",
             Some(&log_fields([("agentSessionId", json!(id))])),
@@ -416,7 +428,9 @@ impl OpenCodeRuntime {
     pub async fn run_turn(self: &Rc<Self>, request: OpenCodeResumeRequest) -> ExecutorResult<()> {
         let id = &request.agent_session_id;
         let execution = &request.start.execution;
-        let admission = TurnAdmission::resume(self, id, execution).await?;
+        let admission = TurnAdmission::new(self, execution);
+
+        assert_open_code_execution_open(execution)?;
         let session = self.session(id);
         let previous = session
             .as_ref()
@@ -467,19 +481,15 @@ impl OpenCodeRuntime {
                 session.borrow_mut().status = SessionStatus::Completed;
             }
         });
-        let delivery = async {
-            self.install_turn_permissions(&instance, &route, &scope, &admission.signal)
-                .await?;
-            self.admit_delivery(
+        let delivery = self
+            .admit_delivery(
                 &instance,
                 &route,
                 execution,
                 &scope,
                 "OpenCode event stream ended before prompt delivery",
             )
-            .await
-        }
-        .await;
+            .await;
         abandoned.disarm();
         drop(abandoned);
         if let Err(failure) = delivery {
@@ -507,7 +517,8 @@ impl OpenCodeRuntime {
         id: &str,
         execution: OpenCodeExecutionRequest,
     ) -> ExecutorResult<()> {
-        let admission = TurnAdmission::resume(self, id, &execution).await?;
+        let admission = TurnAdmission::new(self, &execution);
+        assert_open_code_execution_open(&execution)?;
         let session = self.session(id);
         let previous = session
             .as_ref()
@@ -528,6 +539,12 @@ impl OpenCodeRuntime {
         self.listener.start(scope.directory.clone()).await?;
         self.assert_instance_current(&instance)?;
         assert_open_code_execution_open(&execution)?;
+        let variant = self
+            .models
+            .resolve_thinking_variant_for_turn(execution.model.as_deref(), execution.thinking_mode)
+            .await;
+        self.assert_instance_current(&instance)?;
+        assert_open_code_execution_open(&execution)?;
         let turn =
             create_open_code_turn_context(execution.operation.clone(), true, self.new_id.as_ref());
         let _retire = RetireTurn(&self.routes, &turn);
@@ -545,7 +562,7 @@ impl OpenCodeRuntime {
             .register_turn(
                 id,
                 session.as_ref(),
-                turn_input(&execution, &scope, None, turn.clone()),
+                turn_input(&execution, &scope, variant.clone(), turn.clone()),
                 false,
             )
             .inspect_err(|_| {
@@ -561,9 +578,17 @@ impl OpenCodeRuntime {
             )
             .await?;
             let mut params = session_params(id);
+            params.insert(
+                "permission".into(),
+                json!(map_permission_mode(execution.permission_mode.as_str())),
+            );
+            params.insert("id".into(), json!(turn.borrow().provider_prompt_part_id));
             if let Some(model) = parse_open_code_model(execution.model.as_deref()) {
                 params.insert("providerID".to_owned(), json!(model.provider_id));
                 params.insert("modelID".to_owned(), json!(model.model_id));
+                if let Some(variant) = variant {
+                    params.insert("variant".into(), json!(variant));
+                }
             }
             let client = instance.client.clone();
             let result = self
@@ -583,12 +608,27 @@ impl OpenCodeRuntime {
             )
             .await?;
             throw_open_code_result_error(&result, "OpenCode compaction failed")?;
-            if turn.borrow().provider_message_id.is_none() {
+            route.request_abort_controller.throw_if_aborted()?;
+            let response = parse_open_code_prompt_response(&result, id)?;
+            let terminal = open_code_assistant_terminal(&response.message_event)
+                .ok_or_else(|| error("Error", "OpenCode compaction did not settle"))?;
+            if !matches!(terminal, OpenCodeAssistantTerminal::Aborted { .. })
+                && !turn
+                    .borrow()
+                    .assistant_terminals
+                    .contains_key(terminal.message_id())
+            {
                 return Err(error(
                     "Error",
                     "OpenCode compaction did not create a compaction message",
                 ));
             }
+            let session = self
+                .session(id)
+                .filter(|session| session.borrow().turn == turn)
+                .ok_or_else(|| error("Error", "OpenCode compaction was retired"))?;
+            turn.borrow_mut().provider_prompt_request_completed = true;
+            self.settle_turn_terminal(id, &session, terminal);
             Ok(())
         }
         .await;
@@ -674,28 +714,12 @@ struct TurnAdmission<'a> {
 }
 
 impl<'a> TurnAdmission<'a> {
-    fn signal(execution: &OpenCodeExecutionRequest) -> AbortSignal {
-        execution
+    fn new(runtime: &'a OpenCodeRuntime, execution: &OpenCodeExecutionRequest) -> Self {
+        let signal = execution
             .execution_admission
             .as_ref()
             .map(|admission| AbortSignal::from_token(admission.signal().child_token()))
-            .unwrap_or_default()
-    }
-
-    async fn resume(
-        runtime: &'a OpenCodeRuntime,
-        id: &str,
-        execution: &OpenCodeExecutionRequest,
-    ) -> ExecutorResult<Self> {
-        assert_open_code_execution_open(execution)?;
-        let signal = Self::signal(execution);
-        runtime.wait_for_permission_write(id, &signal).await?;
-        assert_open_code_execution_open(execution)?;
-        runtime.assert_permission_write_settled(id)?;
-        Ok(Self::new(runtime, signal))
-    }
-
-    fn new(runtime: &'a OpenCodeRuntime, signal: AbortSignal) -> Self {
+            .unwrap_or_default();
         runtime.endpoint.turn_admission_started();
         Self { runtime, signal }
     }

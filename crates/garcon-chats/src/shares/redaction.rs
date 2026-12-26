@@ -21,12 +21,57 @@ const ANSWER_WITHHELD: &str = "Answer withheld";
 const TICKET_NOTICE_WITHHELD: &str = "Ticket command outcome";
 const THREAD_ID_LENGTH: usize = 36;
 const USER_NOTE_PREFIX: &str = "user_note: ";
+const WORK_ID_BODY_LENGTH: usize = 26;
+const WORK_PREFIXES: &[&str] = &["ses_aut_", "image_", "video_", "ses_", "sh_", "cmr_", "cm_"];
 
 #[derive(Default)]
 pub(super) struct ShareRedaction {
     agents: IndexMap<String, String>,
+    work: WorkIndex,
     codex_tools: IndexSet<String>,
     questions: QuestionIndex,
+}
+
+#[derive(Default)]
+struct WorkIndex {
+    labels: IndexMap<String, String>,
+}
+
+impl WorkIndex {
+    fn is_empty(&self) -> bool {
+        self.labels.is_empty()
+    }
+
+    fn remember(&mut self, id: &str) -> String {
+        if let Some(label) = self.labels.get(id) {
+            return label.clone();
+        }
+        let label = format!("Background work {}", self.labels.len() + 1);
+        self.labels.insert(id.to_owned(), label.clone());
+        label
+    }
+
+    fn renamed(&self, text: &str) -> Option<String> {
+        if self.labels.is_empty() {
+            return None;
+        }
+        let mut public = String::new();
+        let mut end = 0;
+        let mut renamed = false;
+        for (start, id) in work_id_spans(text) {
+            let Some(label) = self.labels.get(id) else {
+                continue;
+            };
+            public.push_str(&text[end..start]);
+            public.push_str(label);
+            end = start + id.len();
+            renamed = true;
+        }
+        renamed.then(|| {
+            public.push_str(&text[end..]);
+            public
+        })
+    }
 }
 
 #[derive(Default)]
@@ -114,6 +159,7 @@ pub fn withhold_execution_context(message: Value) -> Value {
 
 impl ShareRedaction {
     pub(super) fn learn(&mut self, message: &Value) {
+        self.learn_work_ids(message);
         let tool = if message["type"] == "permission-request" {
             &message["requestedTool"]
         } else {
@@ -193,6 +239,30 @@ impl ShareRedaction {
         if is_thread_id(id) {
             let label = format!("Agent {}", self.agents.len() + 1);
             self.agents.entry(id.to_ascii_lowercase()).or_insert(label);
+        }
+    }
+
+    fn learn_work_ids(&mut self, value: &Value) {
+        match value {
+            Value::String(text) => self.learn_work_text(text),
+            Value::Array(items) => {
+                for item in items {
+                    self.learn_work_ids(item);
+                }
+            }
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    self.learn_work_text(key);
+                    self.learn_work_ids(value);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn learn_work_text(&mut self, text: &str) {
+        for (_, id) in work_id_spans(text) {
+            self.work.remember(id);
         }
     }
 
@@ -278,7 +348,7 @@ impl ShareRedaction {
     }
 
     pub(super) fn replace_agents(&self, value: &mut Value) {
-        if self.agents.is_empty() {
+        if self.agents.is_empty() && self.work.is_empty() {
             return;
         }
         match value {
@@ -305,6 +375,12 @@ impl ShareRedaction {
     }
 
     pub(super) fn renamed(&self, text: &str) -> Option<String> {
+        let threads = self.renamed_threads(text);
+        let work = self.work.renamed(threads.as_deref().unwrap_or(text));
+        work.or(threads)
+    }
+
+    fn renamed_threads(&self, text: &str) -> Option<String> {
         if self.agents.is_empty() || text.len() < THREAD_ID_LENGTH {
             return None;
         }
@@ -528,6 +604,71 @@ fn is_thread_id(value: &str) -> bool {
 fn thread_id_at(text: &str, index: usize) -> Option<&str> {
     let candidate = text.get(index..index + THREAD_ID_LENGTH)?;
     is_thread_id(candidate).then_some(candidate)
+}
+
+fn work_id_spans(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        while index < text.len() {
+            let start = index;
+            index += 1;
+            if let Some(id) = work_id_at(text, start) {
+                index = start + id.len();
+                return Some((start, id));
+            }
+        }
+        None
+    })
+}
+
+fn work_id_at(text: &str, index: usize) -> Option<&str> {
+    let bytes = text.as_bytes();
+    if index > 0 && is_word_byte(bytes[index - 1]) {
+        return None;
+    }
+    let tail = bytes.get(index..)?;
+    for prefix in WORK_PREFIXES {
+        if !tail.starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let body = index + prefix.len();
+        let first = bytes.get(body..body + 12)?;
+        if !first
+            .iter()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            continue;
+        }
+        let second = bytes.get(body + 12..body + WORK_ID_BODY_LENGTH)?;
+        if !second.iter().all(|byte| byte.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let mut end = body + WORK_ID_BODY_LENGTH;
+        if *prefix == "ses_aut_" {
+            if bytes.get(end) != Some(&b'_') {
+                continue;
+            }
+            let run = end + 1;
+            let digits = bytes
+                .get(run..)?
+                .iter()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            if digits == 0 {
+                continue;
+            }
+            end = run + digits;
+        }
+        if bytes.get(end).is_some_and(|byte| is_word_byte(*byte)) {
+            continue;
+        }
+        return text.get(index..end);
+    }
+    None
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
 }
 
 fn withhold_tool_arguments(tool: &mut Map<String, Value>) {

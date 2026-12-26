@@ -58,6 +58,8 @@ export const HIDEABLE_TOOL_GROUPS = [
 			'amp-read-thread-tool-use',
 			'fx-vision-tool-use',
 			'fx-install-skill-tool-use',
+			'opencode-wait-tool-use',
+			'opencode-cancel-tool-use',
 			'external-tool-use',
 			'mcp-tool-use',
 			'pi-tool-search-tool-use',

@@ -1996,8 +1996,7 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
 }
 
 #[tokio::test]
-async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_the_queue_without_a_receipt()
- {
+async fn a_refused_manual_steer_leaves_the_queue_once_its_input_has_committed() {
     LocalSet::new()
         .run_until(async {
             let (execution, ports) = fixture("manual-steer-refused");
@@ -2076,12 +2075,17 @@ async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_th
                 .collect();
             assert_eq!(admitted, [json!(["direct-admission", "early guidance"])]);
             let control = execution.read_chat_execution_control(CHAT).await.unwrap();
-            assert!(matches!(&control.entries[..], [entry] if
-                entry.id == "steer-1" && entry.status == StoredQueueEntryStatus::Queued));
-            assert!(control.recently_dispatched.is_empty());
+            assert!(control.entries.is_empty());
+            assert_eq!(control.recently_dispatched.len(), 1);
+            assert_eq!(control.recently_dispatched[0].entry_id, "steer-1");
+            assert_eq!(control.recently_dispatched[0].revision, 1);
+            assert_eq!(
+                json!(control.recently_dispatched[0].steer_outcome),
+                json!("not-sent")
+            );
             let cleared = execution.clear_chat_queue(CHAT).await.unwrap();
             assert!(cleared.entries.is_empty());
-            assert!(cleared.recently_dispatched.is_empty());
+            assert_eq!(cleared.recently_dispatched, control.recently_dispatched);
             execution.complete_direct_turn(&reservation).await.unwrap();
             execution.wait_for_dispatches().await.unwrap();
         })

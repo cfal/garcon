@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    endpoint_coordinator::OpenCodeForkOptions,
+    endpoint_coordinator::{ForkBoundary, OpenCodeForkOptions},
     execution::{encode_session, resolve_session_id},
     history_loader::{
         HistoryLoadOptions, fetch_open_code_stored_messages, load_required_open_code_chat_messages,
@@ -74,9 +74,8 @@ impl OpenCodeNativeForking {
             }
             return Ok(AgentNativeForkOutcome::Unmaterialized);
         };
-        let message_id = if request.provider_meta.is_some() {
-            self.resolve_exclusive_boundary(&request, &source_id, &signal)
-                .await?
+        let boundary = if request.provider_meta.is_some() {
+            Some(self.resolve_boundary(&request, &source_id, &signal).await?)
         } else {
             None
         };
@@ -86,9 +85,10 @@ impl OpenCodeNativeForking {
                 &source_id,
                 OpenCodeForkOptions {
                     project_path: Some(request.project_path.clone()),
-                    message_id,
+                    boundary,
                     signal: Some(signal.clone()),
                 },
+                Some(request.permission_mode),
             )
             .await?;
         let id = &fork.id;
@@ -140,12 +140,12 @@ impl OpenCodeNativeForking {
         }
     }
 
-    async fn resolve_exclusive_boundary(
+    async fn resolve_boundary(
         &self,
         request: &AgentNativeForkRequest,
         id: &str,
         signal: &AbortSignal,
-    ) -> ExecutorResult<Option<String>> {
+    ) -> ExecutorResult<ForkBoundary> {
         let entry_id = request
             .provider_meta
             .as_ref()
@@ -187,11 +187,32 @@ impl OpenCodeNativeForking {
                 .into()
             }
         })?;
-        exclusive_boundary(&messages, entry_id).await
+        fork_boundary(&messages, entry_id).await
     }
 }
 
-async fn exclusive_boundary(messages: &[Value], entry_id: &str) -> ExecutorResult<Option<String>> {
+pub(super) fn check_directory(
+    data: &Value,
+    scope: &crate::sdk_result::OpenCodeRequestScope,
+) -> ExecutorResult<()> {
+    if let Some(directory) = &scope.directory
+        && !crate::project_path::same_directory(
+            data["directory"].as_str().unwrap_or_default(),
+            directory,
+        )?
+    {
+        return Err(AgentIntegrationError::new(
+            Code::TRANSCRIPT_UNAVAILABLE,
+            "OpenCode session belongs to a different project directory",
+            true,
+            None,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+async fn fork_boundary(messages: &[Value], entry_id: &str) -> ExecutorResult<ForkBoundary> {
     if messages.is_empty() {
         return Err(fork_failure(
             "The OpenCode source session is unavailable",
@@ -209,20 +230,28 @@ async fn exclusive_boundary(messages: &[Value], entry_id: &str) -> ExecutorResul
                     .any(|part| part["id"].as_str() == Some(entry_id))
             });
         if owns_entry {
+            let info = &message["info"];
+            if info["role"] == "assistant" && !info["time"]["completed"].is_number() {
+                return Err(not_settled().into());
+            }
             let Some(boundary) = messages.get(index + 1) else {
-                return Ok(None);
+                let id = info["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(not_settled)?;
+                return Ok(ForkBoundary::Through(id.to_owned()));
             };
             let id = boundary["info"]["id"]
                 .as_str()
                 .filter(|id| !id.is_empty())
                 .ok_or_else(not_settled)?;
-            return Ok(Some(id.to_owned()));
+            return Ok(ForkBoundary::Before(id.to_owned()));
         }
     }
     Err(not_settled().into())
 }
 
-fn not_settled() -> AgentIntegrationError {
+pub(super) fn not_settled() -> AgentIntegrationError {
     fork_failure(
         "The selected ledger row has no provider-native fork position",
         "not-settled",
@@ -252,22 +281,22 @@ mod tests {
             json!({"info": {"id": "b"}}),
         ];
         assert_eq!(
-            exclusive_boundary(&messages, "part")
-                .await
-                .unwrap()
-                .as_deref(),
-            Some("b")
+            fork_boundary(&messages, "part").await.unwrap(),
+            ForkBoundary::Before("b".into())
         );
     }
 
     #[tokio::test]
-    async fn bounds_message_anchors_chronologically_and_omits_the_boundary_at_the_tip() {
+    async fn bounds_message_anchors_chronologically_and_checks_the_tip() {
         let messages = [json!({"info":{"id":"z"}}), json!({"info":{"id":"a"}})];
         assert_eq!(
-            exclusive_boundary(&messages, "z").await.unwrap().as_deref(),
-            Some("a")
+            fork_boundary(&messages, "z").await.unwrap(),
+            ForkBoundary::Before("a".into())
         );
-        assert_eq!(exclusive_boundary(&messages, "a").await.unwrap(), None);
+        assert_eq!(
+            fork_boundary(&messages, "a").await.unwrap(),
+            ForkBoundary::Through("a".into())
+        );
     }
 
     #[tokio::test]
@@ -282,8 +311,18 @@ mod tests {
         assert_boundary_failure(&messages, "before", "not-settled").await;
     }
 
+    #[tokio::test]
+    async fn fork_refuses_selected_text_while_its_neighbouring_tool_runs() {
+        let messages = [
+            json!({"info":{"id":"step","role":"assistant","time":{"created":1}},
+            "parts":[{"id":"answer","type":"text","text":"answer"},
+                     {"id":"tool","type":"tool","state":{"status":"running"}}]}),
+        ];
+        assert_boundary_failure(&messages, "answer", "not-settled").await;
+    }
+
     async fn assert_boundary_failure(messages: &[Value], anchor: &str, reason: &str) {
-        let failure = exclusive_boundary(messages, anchor).await.unwrap_err();
+        let failure = fork_boundary(messages, anchor).await.unwrap_err();
         let failure = failure.downcast::<AgentIntegrationError>().unwrap();
         assert_eq!(failure.code, Code::TRANSCRIPT_UNAVAILABLE);
         assert!(failure.retryable);

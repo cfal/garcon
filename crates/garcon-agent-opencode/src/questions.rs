@@ -1,4 +1,8 @@
-use std::{cell::RefCell, error::Error, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture};
@@ -12,6 +16,7 @@ use garcon_contract::chat_command_contracts::{
 use garcon_contract::chat_message_coercion::AskUserQuestionPrompt;
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
     producer::{
         AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
     },
@@ -25,6 +30,7 @@ use tokio::task::spawn_local;
 use super::{
     endpoint_coordinator::{OpenCodeEndpointRequest, OpenCodeRequestControl},
     operation_routes::{OpenCodeOperationEventSource, Route},
+    permissions::AnswerState,
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{
         OpenCodeRequestScope, OpenCodeSdkResult, is_open_code_not_found_result,
@@ -32,7 +38,7 @@ use super::{
     },
     sse_events::SseEvent,
     tool_use_converter::convert_open_code_question_tool_use,
-    turn_events::{OpenCodeSession, SessionStatus},
+    turn_events::{OpenCodeSession, OpenCodeTurnContext, SessionStatus},
 };
 use crate::errors::error;
 use crate::logging::log_fields;
@@ -199,6 +205,7 @@ pub struct OpenCodeQuestionControllerOptions {
     pub run_scoped_request: RunScopedRequest,
     pub get_session: GetSession,
     pub fail_turn: FailTurn,
+    pub stop_unconfirmed_approval: Rc<dyn Fn(&str)>,
     pub clock: Rc<dyn Clock>,
     pub new_id: Rc<dyn Fn() -> String>,
 }
@@ -298,13 +305,17 @@ impl OpenCodeQuestionControllerOptions {
         operation: OpenCodeRequest,
         body: Map<String, Value>,
         scope: &OpenCodeRequestScope,
+        signal: Option<garcon_interface::abort_signal::AbortSignal>,
     ) -> LocalBoxFuture<'static, ExecutorResult<OpenCodeSdkResult>> {
         (self.run_scoped_request)(OpenCodeEndpointRequest {
             client,
             label,
             operation,
             parameters: with_open_code_request_scope(body, scope),
-            control: OpenCodeRequestControl::default(),
+            control: OpenCodeRequestControl {
+                signal,
+                ..Default::default()
+            },
         })
     }
 
@@ -312,11 +323,12 @@ impl OpenCodeQuestionControllerOptions {
         self: &Rc<Self>,
         client: Rc<dyn OpenCodeClient>,
         route: &Route,
+        source_session: &str,
         request_id: String,
         decision: OpenCodeAutomaticDecision,
     ) {
         let (label, operation, error_label, missing_label, stale_label) = match decision {
-            OpenCodeAutomaticDecision::ManualBypass => (
+            OpenCodeAutomaticDecision::ManualBypass(_) => (
                 "OpenCode manual bypass permission reply",
                 OpenCodeRequest::PermissionReply,
                 "OpenCode manual bypass permission reply failed",
@@ -332,9 +344,12 @@ impl OpenCodeQuestionControllerOptions {
             ),
         };
         let mut body = Map::from_iter([("requestID".to_owned(), Value::String(request_id))]);
-        if matches!(decision, OpenCodeAutomaticDecision::ManualBypass) {
+        body.insert("sessionID".into(), json!(source_session));
+        if matches!(decision, OpenCodeAutomaticDecision::ManualBypass(_)) {
             body.insert("reply".to_owned(), Value::from("once"));
         }
+        let automatic = matches!(decision, OpenCodeAutomaticDecision::ManualBypass(_))
+            .then(|| route.automatic_approval.borrow().clone());
         let pending = self.run_request(
             client,
             label,
@@ -343,17 +358,25 @@ impl OpenCodeQuestionControllerOptions {
             &OpenCodeRequestScope {
                 directory: route.directory.clone(),
             },
+            automatic,
         );
         let options = self.clone();
         let route = route.clone();
         spawn_local(async move {
             let result = pending.await.and_then(|result| {
-                if is_open_code_not_found_result(&result) {
+                if is_open_code_not_found_result(&result)
+                    || (operation == OpenCodeRequest::QuestionReject && form_settled(&result))
+                {
                     options.logger.debug(
                         missing_label,
                         Some(&log_fields([("agentSessionId", json!(route.session_id))])),
                     );
                     return Ok(());
+                }
+                if operation == OpenCodeRequest::PermissionReply
+                    && result["response"]["status"] != 204
+                {
+                    return Err(crate::errors::error("Error", error_label));
                 }
                 throw_open_code_result_error(&result, error_label).map_err(Into::into)
             });
@@ -365,6 +388,22 @@ impl OpenCodeQuestionControllerOptions {
                 data.status == SessionStatus::Running && data.turn == route.turn
             });
             if let Some(current) = current {
+                if let OpenCodeAutomaticDecision::ManualBypass(reconcile) = decision {
+                    if !route.request_abort_controller.aborted()
+                        && current.borrow().aborting != Some(true)
+                    {
+                        let outcome =
+                            if crate::errors::error_of::<ApprovalNotSent>(failure.as_ref())
+                                .is_some()
+                            {
+                                ApprovalFailure::NotSent
+                            } else {
+                                ApprovalFailure::Unconfirmed
+                            };
+                        reconcile(outcome).await;
+                    }
+                    return;
+                }
                 (options.fail_turn)(&route.session_id, current, failure.to_string());
             } else {
                 options.logger.debug(
@@ -379,12 +418,36 @@ impl OpenCodeQuestionControllerOptions {
     }
 }
 
+fn form_settled(result: &OpenCodeSdkResult) -> bool {
+    matches!(result["response"]["status"].as_u64(), Some(404 | 409))
+}
+
+fn question_not_pending() -> Box<dyn Error> {
+    AgentCallError::new(
+        AgentDeliveryOutcome::Rejected,
+        "OpenCode question occurrence is no longer pending",
+    )
+    .into()
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("OpenCode automatic approval was not sent")]
+pub(super) struct ApprovalNotSent;
+
+pub(super) enum ApprovalFailure {
+    NotSent,
+    Unconfirmed,
+}
+
 pub(crate) enum OpenCodeAutomaticDecision {
-    ManualBypass,
+    ManualBypass(Box<dyn FnOnce(ApprovalFailure) -> LocalBoxFuture<'static, ()>>),
     RejectQuestion,
 }
 
 struct PendingOpenCodeQuestion {
+    turn: OpenCodeTurnContext,
+    answer: Cell<AnswerState>,
+    source_session: String,
     decision: PendingOpenCodeDecision,
     questions: Vec<AskUserQuestionPrompt>,
 }
@@ -448,6 +511,7 @@ impl OpenCodeQuestionController {
                 self.options.run_automatic_decision(
                     client,
                     route,
+                    source.session_id(),
                     id.to_owned(),
                     OpenCodeAutomaticDecision::RejectQuestion,
                 );
@@ -459,6 +523,9 @@ impl OpenCodeQuestionController {
         };
         let id = (self.options.new_id)();
         let pending = Rc::new(PendingOpenCodeQuestion {
+            turn: route.turn.clone(),
+            answer: Cell::new(AnswerState::Pending),
+            source_session: source.session_id().into(),
             decision: PendingOpenCodeDecision::new(route, id.clone(), request.request_id),
             questions: questions.clone(),
         });
@@ -473,15 +540,68 @@ impl OpenCodeQuestionController {
                     let controller = controller.upgrade();
                     let pending = pending.clone();
                     async move {
-                        let controller = controller.ok_or_else(|| {
-                            error("Error", "OpenCode question occurrence is no longer pending")
-                        })?;
+                        let controller = controller.ok_or_else(question_not_pending)?;
                         controller.resolve(pending, decision).await
                     }
                     .boxed_local()
                 }
             }),
         );
+    }
+
+    pub(crate) fn handle_settlement(&self, event: &SseEvent) {
+        let (Some(session), Some(id)) = (
+            event.property("sessionID").as_str(),
+            event.property("id").as_str(),
+        ) else {
+            return;
+        };
+        let pending = self
+            .pending
+            .borrow()
+            .values()
+            .find(|pending| {
+                pending.source_session == session && pending.decision.original_request_id == id
+            })
+            .cloned();
+        let Some(pending) = pending else {
+            return;
+        };
+        let reason = if event.kind == "form.replied" {
+            "provider-replied"
+        } else {
+            "cancelled"
+        };
+        if !AnswerState::record_reply(&pending.answer, reason) {
+            self.cancel(&pending, reason);
+        }
+    }
+
+    fn remove(&self, pending: &PendingOpenCodeQuestion) -> bool {
+        let mut entries = self.pending.borrow_mut();
+        let id = &pending.decision.occurrence_id;
+        if !entries
+            .get(id)
+            .is_some_and(|current| std::ptr::eq(current.as_ref(), pending))
+        {
+            return false;
+        }
+        entries.shift_remove(id);
+        true
+    }
+
+    fn retire(&self, pending: &PendingOpenCodeQuestion, unanswered: Option<&str>) {
+        if let Some(reason) = pending.answer.get().cancellation(unanswered) {
+            self.cancel(pending, reason);
+        } else {
+            self.remove(pending);
+        }
+    }
+
+    fn cancel(&self, pending: &PendingOpenCodeQuestion, reason: &str) {
+        if self.remove(pending) {
+            self.options.publish_cancellation(&pending.decision, reason);
+        }
     }
 
     pub(crate) fn cancel_for_session(&self, agent_session_id: &str, reason: &str) {
@@ -493,10 +613,7 @@ impl OpenCodeQuestionController {
             .cloned()
             .collect();
         for pending in matching {
-            self.pending
-                .borrow_mut()
-                .shift_remove(&pending.decision.occurrence_id);
-            self.options.publish_cancellation(&pending.decision, reason);
+            self.retire(&pending, Some(reason));
         }
     }
 
@@ -510,16 +627,14 @@ impl OpenCodeQuestionController {
         decision: PermissionDecisionPayload,
     ) -> ExecutorResult<()> {
         let request = &pending.decision;
-        if !self
-            .pending
-            .borrow()
-            .get(&request.occurrence_id)
-            .is_some_and(|current| Rc::ptr_eq(&pending, current))
+        if pending.answer.get() != AnswerState::Pending
+            || !self
+                .pending
+                .borrow()
+                .get(&request.occurrence_id)
+                .is_some_and(|current| Rc::ptr_eq(&pending, current))
         {
-            return Err(error(
-                "Error",
-                "OpenCode question occurrence is no longer pending",
-            ));
+            return Err(question_not_pending());
         }
         let response = map_open_code_question_decision(&pending.questions, &decision)?;
         let client = (self.options.get_client)().await?;
@@ -527,9 +642,45 @@ impl OpenCodeQuestionController {
             "requestID".to_owned(),
             Value::from(request.original_request_id.clone()),
         )]);
+        if pending.answer.get() != AnswerState::Pending
+            || !self
+                .pending
+                .borrow()
+                .get(&request.occurrence_id)
+                .is_some_and(|current| Rc::ptr_eq(&pending, current))
+        {
+            return Err(question_not_pending());
+        }
+        body.insert("sessionID".into(), json!(pending.source_session));
+        if !decision.allow && decision.response.is_none() {
+            body.insert("message".into(), json!("Question declined"));
+        } else if pending.source_session == request.session_id
+            && !pending
+                .turn
+                .borrow()
+                .pending_steering_message_ids
+                .is_empty()
+            && let Some(answer) = decision.response.as_ref()
+            && parse_question_response(Some(&response_json(answer)))
+                .is_some_and(|answer| answer["outcome"] == "skipped")
+        {
+            body.insert(
+                "message".into(),
+                json!("The user skipped this question and sent a message instead."),
+            );
+        }
         let (operation, label, failure) = match response {
             OpenCodeQuestionDecision::Reply { answers } => {
-                body.insert("answers".to_owned(), json!(answers));
+                let mut answer = Map::new();
+                for (i, (question, values)) in pending.questions.iter().zip(answers).enumerate() {
+                    let key = format!("q{i}");
+                    if question.allow_multiple == Some(true) {
+                        answer.insert(key, json!(values));
+                    } else if let Some(value) = values.into_iter().next() {
+                        answer.insert(key, Value::String(value));
+                    }
+                }
+                body.insert("answer".to_owned(), Value::Object(answer));
                 (
                     OpenCodeRequest::QuestionReply,
                     "OpenCode question reply",
@@ -542,14 +693,26 @@ impl OpenCodeQuestionController {
                 "OpenCode question reject failed",
             ),
         };
+        let expected = if operation == OpenCodeRequest::QuestionReply {
+            "provider-replied"
+        } else {
+            "cancelled"
+        };
+        pending.answer.set(AnswerState::Answering(expected));
+        let _finish = garcon_base::panic_containment::defer(|| self.retire(&pending, None));
         let result = self
             .options
-            .run_request(client, label, operation, body, &request.scope)
+            .run_request(client, label, operation, body, &request.scope, None)
             .await?;
+        if form_settled(&result) {
+            let reason = match pending.answer.get() {
+                AnswerState::Replied { reason, .. } => reason,
+                _ => "cancelled",
+            };
+            self.cancel(&pending, reason);
+            return Err(question_not_pending());
+        }
         throw_open_code_result_error(&result, failure)?;
-        self.pending
-            .borrow_mut()
-            .shift_remove(&request.occurrence_id);
         Ok(())
     }
 }

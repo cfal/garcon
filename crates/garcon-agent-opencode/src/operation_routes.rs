@@ -25,6 +25,7 @@ pub struct OpenCodeOperationRoute {
     pub supersedes_chat_source: bool,
     pub permission_mode: PermissionMode,
     pub(crate) approval_mode: Cell<PermissionMode>,
+    pub(crate) automatic_approval: RefCell<AbortSignal>,
     pub directory: Option<String>,
     pub registration_ordinal: u64,
     pub request_abort_controller: AbortSignal,
@@ -110,6 +111,7 @@ impl OpenCodeOperationRoutes {
             supersedes_chat_source,
             permission_mode,
             approval_mode: Cell::new(permission_mode),
+            automatic_approval: RefCell::default(),
             directory,
             registration_ordinal,
             request_abort_controller: AbortSignal::new(),
@@ -255,6 +257,27 @@ impl OpenCodeOperationRoutes {
             return false;
         }
         self.bind_task_child(route, &child_session_id)
+    }
+
+    pub(crate) fn resolve_task_event(&self, session_id: &str, event: &SseEvent) -> Option<Route> {
+        let owner = event.property("taskOwner");
+        if !owner.is_null() {
+            if !matches!(event.kind.as_str(), "permission.asked" | "question.asked") {
+                return None;
+            }
+            let root = owner["sessionID"].as_str()?;
+            let part = owner["partID"].as_str()?;
+            let route = self.by_part.borrow().get(&route_key(root, part)).cloned()?;
+            if root == session_id
+                || route.turn.borrow().provider_prompt_part_id != part
+                || !self.is_registered(&route)
+            {
+                return None;
+            }
+            return self.bind_task_child(&route, session_id).then_some(route);
+        }
+        self.bind_task_descendant_session(event)
+            .or_else(|| self.resolve_task_child(session_id))
     }
 
     pub fn bind_task_descendant_session(&self, event: &SseEvent) -> Option<Route> {
@@ -481,6 +504,10 @@ impl OpenCodeOperationRoutes {
     }
 
     fn retire_route(&self, route: &Route) {
+        route.automatic_approval.borrow().abort(shared_error(
+            "AbortError",
+            "OpenCode operation route retired",
+        ));
         route
             .request_abort_controller
             .abort(shared_error("Error", "OpenCode operation route retired"));
@@ -519,15 +546,18 @@ fn task_child_session_id(event: &SseEvent) -> Option<String> {
         return None;
     }
     let part = event.property("part");
-    if part["type"].as_str() != Some("tool") || part["tool"].as_str() != Some("task") {
+    if part["type"].as_str() != Some("tool")
+        || !matches!(part["tool"].as_str(), Some("task" | "subagent"))
+    {
         return None;
     }
     let metadata = &part["state"]["metadata"];
     if !metadata.is_object() {
         return None;
     }
-    metadata["sessionId"]
+    metadata["sessionID"]
         .as_str()
+        .or_else(|| metadata["sessionId"].as_str())
         .filter(|session_id| !session_id.is_empty())
         .map(str::to_owned)
 }

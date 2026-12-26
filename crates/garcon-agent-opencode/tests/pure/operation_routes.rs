@@ -179,7 +179,6 @@ fn task_child_created_event(child_session_id: &str, parent_session_id: &str) -> 
 
 fn running_session(turn: OpenCodeTurnContext) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
-        installed_permissions: None,
         status: SessionStatus::Running,
         aborting: None,
         chat_id: "chat-1".to_owned(),
@@ -192,7 +191,7 @@ fn running_session(turn: OpenCodeTurnContext) -> OpenCodeSession {
         provider_work_requires_quiescence: false,
         active_steering_deliveries: 0,
         deferred_terminal: None,
-        pending_steering_revert_message_id: None,
+        pending_steering_cancellations: Default::default(),
         turn,
     })
 }

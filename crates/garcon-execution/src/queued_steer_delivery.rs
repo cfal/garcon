@@ -256,11 +256,7 @@ impl QueuedSteerDelivery {
             })
             .await;
         let outcome = match result {
-            Ok(delivery) => match delivery.acknowledgement {
-                Some(SteerAcknowledgement::Submitted) => PendingSteerOutcome::Submitted,
-                Some(SteerAcknowledgement::Confirmed) => PendingSteerOutcome::Confirmed,
-                None => PendingSteerOutcome::Unknown,
-            },
+            Ok(delivery) => pending_steer_outcome(delivery.acknowledgement),
             Err(error) if !admitted.get() => {
                 let blocked = execution_domain_error(error.as_ref())
                     .is_some_and(|domain| domain.code == ErrorCode::SESSION_BUSY)
@@ -328,5 +324,15 @@ impl QueuedSteerDelivery {
         } else {
             Some(target)
         }
+    }
+}
+
+pub(crate) fn pending_steer_outcome(
+    acknowledgement: Option<SteerAcknowledgement>,
+) -> PendingSteerOutcome {
+    match acknowledgement {
+        Some(SteerAcknowledgement::Submitted) => PendingSteerOutcome::Submitted,
+        Some(SteerAcknowledgement::Confirmed) => PendingSteerOutcome::Confirmed,
+        None => PendingSteerOutcome::Unknown,
     }
 }

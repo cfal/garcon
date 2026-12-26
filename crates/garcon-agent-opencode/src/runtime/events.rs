@@ -5,7 +5,6 @@ use garcon_interface::native_message_source::{
     NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     get_native_message_source,
 };
-use tokio::task::yield_now;
 
 use super::{
     super::{
@@ -150,7 +149,7 @@ impl OpenCodeRuntime {
         }
     }
 
-    fn settle_turn_terminal(
+    pub(super) fn settle_turn_terminal(
         &self,
         id: &str,
         session: &OpenCodeSession,
@@ -297,6 +296,14 @@ impl OpenCodeRuntime {
                 .provider_continuation_message_ids
                 .insert(parent);
         }
+        if let Some(cancelled) =
+            response.message_event.property("info")["cancelledSteers"].as_array()
+        {
+            let mut turn = route.turn.borrow_mut();
+            for id in cancelled.iter().filter_map(Value::as_str) {
+                turn.pending_steering_message_ids.shift_remove(id);
+            }
+        }
         self.routes.observe(route, &response.message_event);
         if !response.is_compaction {
             route
@@ -354,13 +361,18 @@ impl OpenCodeRuntime {
                 .session(&route.session_id)
                 .filter(|session| session.borrow().turn == route.turn)
             {
-                let terminal = route
-                    .turn
-                    .borrow()
-                    .assistant_terminals
-                    .get(terminal.message_id())
-                    .cloned()
-                    .unwrap_or(terminal);
+                let terminal = {
+                    let turn = route.turn.borrow();
+                    turn.assistant_terminals
+                        .get(terminal.message_id())
+                        .filter(|event| {
+                            !turn
+                                .automatic_compaction_message_ids
+                                .contains(event.message_id())
+                        })
+                        .cloned()
+                        .unwrap_or(terminal)
+                };
                 self.settle_turn_terminal(&route.session_id, &session, terminal);
             }
             Ok(())
@@ -387,7 +399,10 @@ impl OpenCodeRuntime {
         client: Rc<dyn OpenCodeClient>,
         event: SseEvent,
     ) -> ExecutorResult<()> {
-        if event.kind == "permission.replied" {
+        if matches!(
+            event.kind.as_str(),
+            "permission.replied" | "form.replied" | "form.cancelled"
+        ) {
             self.decisions.handle_reply(&event);
             return Ok(());
         }
@@ -424,8 +439,7 @@ impl OpenCodeRuntime {
         if event.kind == "session.status" {
             return self.handle_session_status_event(id, &event);
         }
-        self.routes.bind_task_descendant_session(&event);
-        let child = self.routes.resolve_task_child(id);
+        let child = self.routes.resolve_task_event(id, &event);
         if let Some(child) = &child
             && !matches!(event.kind.as_str(), "permission.asked" | "question.asked")
         {
@@ -518,19 +532,11 @@ impl OpenCodeRuntime {
             self.routes.bind_task_child_session(&route, &event);
             self.dispatch_event(&event, &route)?;
             if let Some(terminal) = open_code_assistant_terminal(&event) {
-                let compaction = {
-                    let mut turn = route.turn.borrow_mut();
-                    turn.assistant_terminals
-                        .insert(terminal.message_id().to_owned(), terminal.clone());
-                    turn.compaction
-                };
-                if compaction
-                    && let Some(session) = self
-                        .session(&route.session_id)
-                        .filter(|session| session.borrow().turn == route.turn)
-                {
-                    self.settle_turn_terminal(&route.session_id, &session, terminal);
-                }
+                route
+                    .turn
+                    .borrow_mut()
+                    .assistant_terminals
+                    .insert(terminal.message_id().to_owned(), terminal);
             }
         }
         Ok(())
@@ -600,48 +606,18 @@ impl OpenCodeRuntime {
         self: Rc<Self>,
         input: ConfirmEventDeliveryInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
-        let marker = format!("garcon-event-stream-readiness-{}", (self.new_id)());
-        let mut delivery = (input.wait_for_event)(
-            Rc::new({
-                let marker = marker.clone();
-                move |event| {
-                    event.kind == "tui.toast.show"
-                        && event.property("message").as_str() == Some(marker.as_str())
-                }
-            }),
-            Some(input.signal.clone()),
-        );
         async move {
-            let scope = OpenCodeRequestScope {
-                directory: input.directory,
-            };
-            loop {
-                if let Some(result) = (&mut delivery).now_or_never() {
-                    return result.map(|_| ());
-                }
-                let result = self
-                    .scoped_request(
-                        "OpenCode event stream delivery probe",
-                        input.client.clone(),
-                        OpenCodeRequest::ShowToast,
-                        Map::from_iter([
-                            ("message".to_owned(), json!(marker)),
-                            ("variant".to_owned(), json!("info")),
-                            ("duration".to_owned(), json!(1)),
-                        ]),
-                        &scope,
-                        OpenCodeRequestControl {
-                            signal: Some(input.signal.clone()),
-                            ..Default::default()
-                        },
-                    )
-                    .await?;
-                throw_open_code_result_error(
-                    &result,
-                    "OpenCode event stream delivery probe failed",
-                )?;
-                yield_now().await;
+            input.client.verify(&input.signal).await?;
+            if !self
+                .get_client_if_initialized()
+                .is_some_and(|client| Rc::ptr_eq(&client, &input.client))
+            {
+                return Err(error(
+                    "Error",
+                    "OpenCode service retired during stream verification",
+                ));
             }
+            input.signal.throw_if_aborted()
         }
         .boxed_local()
     }

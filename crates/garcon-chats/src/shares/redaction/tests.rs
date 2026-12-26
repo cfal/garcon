@@ -621,6 +621,290 @@ fn a_codex_tool_inside_a_permission_request_loses_its_thread_internals() {
     assert!(!text.contains("private-fingerprint"));
 }
 
+const SESSION_ID: &str = "ses_019c45f7853aK3mZ9pQwErTyUi";
+const SECOND_SESSION_ID: &str = "ses_019c45f7853cMn4Lk5Ji6Hg7Fd";
+const SHELL_ID: &str = "sh_019c45f7853bXyZa1B2c3D4eFZ";
+const SCRIPT_ID: &str = "cm_019c45f7853fBCd5E6f7G8hIjZ";
+const SCRIPT_RUN_ID: &str = "cmr_019c45f78540Cd6E7f8G9hIjKZ";
+const IMAGE_ID: &str = "image_019c45f7853dYzAb3C4d5E6fGZ";
+const VIDEO_ID: &str = "video_019c45f7853eZABc4D5e6F7gHZ";
+const AUTOMATION_ID: &str = "019c45f78541De7F8gH9iJkLmZ";
+
+fn opencode_cancel_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"tool-result","timestamp":AT,"toolId":"start","isError":false,
+            "content":format!("<background-result id=\"{SHELL_ID}\">Synthetic output</background-result>")}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":[SESSION_ID, SHELL_ID]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"cancel-1","isError":false,
+            "content":{"raw":format!(
+                "Cancelled {SESSION_ID}.\n{SHELL_ID} had already finished.")}}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-2",
+            "ids":[SHELL_ID, SECOND_SESSION_ID]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"cancel-2","isError":false,
+            "content":format!(
+                "No running background work with id {SHELL_ID}.\nCancelled {SECOND_SESSION_ID}.")}),
+    ]
+}
+
+fn assert_opencode_cancel_share(rows: &[Value], text: &str) {
+    assert_eq!(
+        rows[0]["content"],
+        "<background-result id=\"Background work 1\">Synthetic output</background-result>"
+    );
+    assert_eq!(
+        rows[1]["ids"],
+        json!(["Background work 2", "Background work 1"])
+    );
+    assert_eq!(
+        rows[2]["content"]["raw"],
+        "Cancelled Background work 2.\nBackground work 1 had already finished."
+    );
+    assert_eq!(
+        rows[3]["ids"],
+        json!(["Background work 1", "Background work 3"])
+    );
+    assert_eq!(
+        rows[4]["content"],
+        "No running background work with id Background work 1.\nCancelled Background work 3."
+    );
+    assert!(text.contains(&format!("[Tool Call] {AT}\nCancel background work")));
+    for line in [
+        "Cancelled Background work 2.",
+        "Background work 1 had already finished.",
+        "No running background work with id Background work 1.",
+        "Cancelled Background work 3.",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    for id in [SESSION_ID, SHELL_ID, SECOND_SESSION_ID, "ses_", "sh_"] {
+        assert!(!whole_output(rows, text).contains(id), "{id}");
+    }
+}
+
+#[test]
+fn opencode_cancel_ids_become_share_local_labels_in_the_call_and_its_result() {
+    let (rows, text) = shared(opencode_cancel_rows());
+    assert_opencode_cancel_share(&rows, &text);
+}
+
+#[test]
+fn strings_that_are_not_opencode_identifiers_are_not_labelled() {
+    let (rows, text) = shared(vec![
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":["reviewer", "ses_short", "SESSION_019c45f7853aK3mZ9pQwErTyUi"]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"cancel-1","isError":false,
+            "content":"No running background work with id reviewer."}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":"The reviewer session was not started by this chat."}),
+    ]);
+    assert_eq!(
+        rows[0]["ids"],
+        json!([
+            "reviewer",
+            "ses_short",
+            "SESSION_019c45f7853aK3mZ9pQwErTyUi"
+        ])
+    );
+    assert_eq!(
+        rows[1]["content"],
+        "No running background work with id reviewer."
+    );
+    assert_eq!(
+        rows[2]["content"],
+        "The reviewer session was not started by this chat."
+    );
+    assert!(!text.contains("Background work"));
+}
+
+fn started(session: &str) -> String {
+    format!(
+        "The subagent is working in the background (sessionID: {session}). You will receive a <background-result kind=\"subagent\"> message when it goes idle."
+    )
+}
+
+fn reported(session: &str) -> String {
+    format!(
+        "<background-result kind=\"subagent\" id=\"{session}\">\nSynthetic report\n</background-result>"
+    )
+}
+
+fn opencode_subagent_rows() -> Vec<Value> {
+    vec![
+        json!({"type":"task-tool-use","timestamp":AT,"toolId":"task-1","subagentType":"reviewer",
+            "description":"Synthetic review","prompt":"Review the synthetic module"}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":started(SESSION_ID)}),
+        json!({"type":"task-tool-use","timestamp":AT,"toolId":"task-2","subagentType":"reviewer",
+            "prompt":"Check the synthetic edge case","resume":SESSION_ID}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-2","isError":false,
+            "content":{"raw":started(SESSION_ID)}}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":reported(SESSION_ID)}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("The reviewer {SESSION_ID} found nothing.")}),
+    ]
+}
+
+fn assert_opencode_session_share(rows: &[Value], text: &str) {
+    assert_eq!(rows[1]["content"], started("Background work 1"));
+    assert_eq!(rows[2]["resume"], "Background work 1");
+    assert_eq!(rows[3]["content"]["raw"], started("Background work 1"));
+    assert_eq!(rows[4]["content"], reported("Background work 1"));
+    assert_eq!(
+        rows[5]["content"],
+        "The reviewer Background work 1 found nothing."
+    );
+    for line in [
+        "sessionID: Background work 1",
+        "<background-result kind=\"subagent\" id=\"Background work 1\">",
+        "The reviewer Background work 1 found nothing.",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    assert!(!whole_output(rows, text).contains(SESSION_ID));
+}
+
+#[test]
+fn opencode_session_ids_become_share_local_labels_wherever_they_appear() {
+    let (rows, text) = shared(opencode_subagent_rows());
+    assert_opencode_session_share(&rows, &text);
+}
+
+#[test]
+fn words_that_only_look_like_opencode_ids_stay_as_they_are() {
+    let rows = vec![
+        json!({"type":"task-tool-use","timestamp":AT,"toolId":"task-1","subagentType":"reviewer",
+            "prompt":"Synthetic follow-up","resume":"ses_short"}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":"The subagent is working in the background (sessionID: ses_short)."}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":"ses_short, classes_01234567890123456789 and SES_01234567890123456789 stay as they are."}),
+        json!({"type":"assistant-message","timestamp":AT,"content":format!(
+            "Saved image_20261226093000.png, image_20261226ABCDEFghijklmn.png and video_20261226093000.png. The ID {AUTOMATION_ID} has no prefix, job_019c45f7853bXyZa1B2c3D4eF is no OpenCode ID, and {SHELL_ID}y is glued to another letter."
+        )}),
+    ];
+    let (public, text) = shared(rows.clone());
+    assert_eq!(public, rows);
+    assert!(!text.contains("Background work"));
+}
+
+#[test]
+fn opencode_ids_next_to_underscores_keep_their_surroundings() {
+    let (rows, text) = shared(vec![json!({"type":"assistant-message","timestamp":AT,
+        "content":format!("_{IMAGE_ID}_ __{VIDEO_ID}__ msg_fork_notice_ses_aut_{AUTOMATION_ID}_3 {SHELL_ID}_copy {SHELL_ID}y")})]);
+    assert_eq!(
+        rows[0]["content"],
+        format!(
+            "_Background work 1_ __Background work 2__ msg_fork_notice_Background work 3 Background work 4_copy {SHELL_ID}y"
+        )
+    );
+    assert!(text.contains("_Background work 1_"));
+    assert!(text.contains("__Background work 2__"));
+    assert!(text.contains("msg_fork_notice_Background work 3"));
+    assert!(text.contains("Background work 4_copy"));
+    for id in [IMAGE_ID, VIDEO_ID, AUTOMATION_ID] {
+        assert!(!whole_output(&rows, &text).contains(id), "{id}");
+    }
+    assert!(!whole_output(&rows, &text).contains(&format!("{SHELL_ID}_copy")));
+}
+
+#[test]
+fn every_opencode_work_id_gets_a_label_in_the_order_in_which_it_appears() {
+    let (rows, text) = shared(vec![
+        json!({"type":"tool-result","timestamp":AT,"toolId":"image-1","isError":false,
+            "content":format!("<background-result kind=\"image\" id=\"{IMAGE_ID}\">\nSynthetic image\n</background-result>")}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"script-1","isError":false,
+            "content":format!("Script {SCRIPT_ID} is still running; its result will arrive in this session.")}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":[VIDEO_ID, SCRIPT_RUN_ID, format!("{SHELL_ID} ")]}),
+        json!({"type":"assistant-message","timestamp":AT,"content":format!(
+            "The video job {VIDEO_ID} was cancelled; the run {SCRIPT_RUN_ID} had already finished.")}),
+    ]);
+    assert_eq!(
+        rows[0]["content"],
+        "<background-result kind=\"image\" id=\"Background work 1\">\nSynthetic image\n</background-result>"
+    );
+    assert_eq!(
+        rows[1]["content"],
+        "Script Background work 2 is still running; its result will arrive in this session."
+    );
+    assert_eq!(
+        rows[2]["ids"],
+        json!([
+            "Background work 3",
+            "Background work 4",
+            "Background work 5 "
+        ])
+    );
+    assert_eq!(
+        rows[3]["content"],
+        "The video job Background work 3 was cancelled; the run Background work 4 had already finished."
+    );
+    for line in [
+        "Script Background work 2 is still running",
+        "The video job Background work 3 was cancelled",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    for id in [IMAGE_ID, SCRIPT_ID, VIDEO_ID, SCRIPT_RUN_ID, SHELL_ID] {
+        assert!(!whole_output(&rows, &text).contains(id), "{id}");
+    }
+}
+
+#[test]
+fn runs_of_one_automation_get_their_own_labels() {
+    let (rows, text) = shared(vec![
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("The first run is ses_aut_{AUTOMATION_ID}_1.")}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("The second run is ses_aut_{AUTOMATION_ID}_2.")}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":[format!("ses_aut_{AUTOMATION_ID}_12")]}),
+    ]);
+    assert_eq!(rows[0]["content"], "The first run is Background work 1.");
+    assert_eq!(rows[1]["content"], "The second run is Background work 2.");
+    assert_eq!(rows[2]["ids"], json!(["Background work 3"]));
+    assert!(!whole_output(&rows, &text).contains(AUTOMATION_ID));
+}
+
+#[test]
+fn session_ids_and_cancel_ids_share_one_numbering_by_first_appearance() {
+    let (rows, text) = shared(vec![
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":started(SESSION_ID)}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":[SHELL_ID, SECOND_SESSION_ID]}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("{SECOND_SESSION_ID} was cancelled; {SESSION_ID} keeps running.")}),
+    ]);
+    assert_eq!(rows[0]["content"], started("Background work 1"));
+    assert_eq!(
+        rows[1]["ids"],
+        json!(["Background work 2", "Background work 3"])
+    );
+    assert_eq!(
+        rows[2]["content"],
+        "Background work 3 was cancelled; Background work 1 keeps running."
+    );
+    for id in [SESSION_ID, SHELL_ID, SECOND_SESSION_ID] {
+        assert!(!whole_output(&rows, &text).contains(id), "{id}");
+    }
+
+    let (rows, text) = shared(vec![
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-1",
+            "ids":[SHELL_ID, SESSION_ID]}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"task-1","isError":false,
+            "content":started(SESSION_ID)}),
+    ]);
+    assert_eq!(
+        rows[0]["ids"],
+        json!(["Background work 1", "Background work 2"])
+    );
+    assert_eq!(rows[1]["content"], started("Background work 2"));
+    assert!(!whole_output(&rows, &text).contains(SESSION_ID));
+}
+
 #[test]
 fn withholding_redacts_presented_script_evidence() {
     let tool = withhold_execution_context(json!({

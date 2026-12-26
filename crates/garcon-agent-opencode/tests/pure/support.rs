@@ -247,12 +247,6 @@ fn string_map(values: &IndexMap<String, String>) -> Value {
     )
 }
 
-pub(crate) fn javascript_object(map: Map<String, Value>) -> Value {
-    let mut value = Value::Object(map);
-    garcon_js::json::normalize(&mut value);
-    value
-}
-
 pub(crate) fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
     let data = turn.borrow();
     let mut snapshot = serde_json::json!({
@@ -293,7 +287,6 @@ pub(crate) fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
 
 pub(crate) fn build_session(state: &Value) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
-        installed_permissions: None,
         status: match state.get("status").and_then(Value::as_str) {
             Some("running") => SessionStatus::Running,
             Some("aborted") => SessionStatus::Aborted,
@@ -329,10 +322,9 @@ pub(crate) fn build_session(state: &Value) -> OpenCodeSession {
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize,
         deferred_terminal: state.get("deferredTerminal").and_then(terminal),
-        pending_steering_revert_message_id: state
-            .get("pendingSteeringRevertMessageId")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        pending_steering_cancellations: string_list(state, "pendingSteeringCancellations")
+            .into_iter()
+            .collect(),
         turn: build_turn(state.get("turn").unwrap_or(&Value::Null), None),
     })
 }
@@ -356,7 +348,7 @@ pub(crate) fn snapshot_session(session: &OpenCodeSession) -> Value {
         "providerWorkRequiresQuiescence": data.provider_work_requires_quiescence,
         "activeSteeringDeliveries": data.active_steering_deliveries,
         "deferredTerminal": data.deferred_terminal.as_ref().map(terminal_value),
-        "pendingSteeringRevertMessageId": data.pending_steering_revert_message_id,
+        "pendingSteeringCancellations": indexed(&data.pending_steering_cancellations),
         "turn": snapshot_turn(&data.turn),
     })
 }

@@ -113,7 +113,7 @@ fn assert_pinned_binaries(read: &impl Fn(&str) -> String) {
         ("@anthropic-ai/claude-code", "claude"),
         ("@openai/codex", "codex"),
         ("@earendil-works/pi-coding-agent", "pi"),
-        ("opencode-ai", "opencode"),
+        ("@opencode/cli", "opencode"),
     ] {
         let version = manifest["devDependencies"][package].as_str().unwrap();
         let mut parts = version.split('.');

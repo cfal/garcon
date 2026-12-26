@@ -15,6 +15,12 @@ use crate::{
 };
 use garcon_test_doubles::RecordingLogger;
 
+impl OpenCodeDecisionController {
+    pub(crate) fn automatic_replies_finished(&self) -> bool {
+        self.automatic.borrow().is_empty()
+    }
+}
+
 struct Fixture {
     controller: Rc<OpenCodeDecisionController>,
     client: Rc<dyn OpenCodeClient>,
@@ -74,6 +80,7 @@ fn fixture_with(
             async { Ok(OpenCodeSdkResult::success(Value::Bool(true), 200)) }.boxed_local()
         }),
         get_session: Rc::new(|_| None),
+        stop_unconfirmed_approval: Rc::new(|_| {}),
         fail_turn: Rc::new(|_, _, _| panic!("provider requests succeed")),
         clock: Rc::new(ManualClock::new(1_700_000_000_000)),
         new_id: Rc::new(|| "occurrence".to_owned()),
@@ -97,41 +104,61 @@ fn permission() -> SseEvent {
     }).as_object().cloned() }
 }
 
-#[tokio::test]
-async fn permission_client_failure_before_dispatch_allows_retry() {
-    let Fixture {
-        controller,
-        client,
-        route,
-        source,
-        published,
-        mut requests,
-    } = fixture_with(PermissionMode::Default, |options| {
-        let get_client = options.get_client.clone();
-        let first = Cell::new(true);
-        options.get_client = Rc::new(move || {
-            if first.replace(false) {
-                async { Err(std::io::Error::other("no provider client").into()) }.boxed_local()
-            } else {
-                get_client()
-            }
-        });
+fn form_request() -> SseEvent {
+    let properties = json!({
+        "sessionID": "session",
+        "id": "form",
+        "tool": {"callID": "call", "messageID": "assistant"},
+        "questions": [{
+            "header": "Mode",
+            "question": "Continue?",
+            "options": [{"label": "Yes", "description": "Continue"}]
+        }]
     });
-    assert!(controller.handle(client, &permission(), &source, &route));
-    let response = requested(&published);
-    assert_eq!(
-        response.respond(deny()).await.unwrap_err().to_string(),
-        "no provider client"
-    );
-    assert!(requests.try_recv().is_err());
-    assert!(published.borrow().is_empty());
-    assert!(!controller.idle());
-    response.respond(deny()).await.unwrap();
-    assert_eq!(
-        requests.try_recv().unwrap().operation,
-        OpenCodeRequest::PermissionReply
-    );
-    assert!(controller.idle());
+    SseEvent {
+        id: None,
+        kind: "question.asked".into(),
+        properties: properties.as_object().cloned(),
+    }
+}
+
+#[tokio::test]
+async fn permission_and_question_client_failures_before_dispatch_allow_retry() {
+    for (event, operation) in [
+        (permission(), OpenCodeRequest::PermissionReply),
+        (form_request(), OpenCodeRequest::QuestionReject),
+    ] {
+        let Fixture {
+            controller,
+            client,
+            route,
+            source,
+            published,
+            mut requests,
+        } = fixture_with(PermissionMode::Default, |options| {
+            let get_client = options.get_client.clone();
+            let first = Cell::new(true);
+            options.get_client = Rc::new(move || {
+                if first.replace(false) {
+                    async { Err(std::io::Error::other("no provider client").into()) }.boxed_local()
+                } else {
+                    get_client()
+                }
+            });
+        });
+        assert!(controller.handle(client, &event, &source, &route));
+        let response = requested(&published);
+        assert_eq!(
+            response.respond(deny()).await.unwrap_err().to_string(),
+            "no provider client"
+        );
+        assert!(requests.try_recv().is_err());
+        assert!(published.borrow().is_empty());
+        assert!(!controller.idle());
+        response.respond(deny()).await.unwrap();
+        assert_eq!(requests.try_recv().unwrap().operation, operation);
+        assert!(controller.idle());
+    }
 }
 
 #[tokio::test]
@@ -196,6 +223,54 @@ fn deny() -> PermissionDecisionPayload {
         always_allow: None,
         response: None,
     }
+}
+
+#[tokio::test]
+async fn skip_feedback_requires_a_waiting_steer_in_the_question_session() -> ExecutorResult<()> {
+    use garcon_contract::chat_command_contracts::PermissionDecisionResponse;
+    use garcon_js::json::Opaque;
+
+    for (child, waiting) in [(false, true), (true, true), (false, false)] {
+        let Fixture {
+            controller,
+            client,
+            route,
+            mut source,
+            published,
+            mut requests,
+        } = fixture(PermissionMode::Default);
+        if child {
+            source = OpenCodeOperationEventSource::TaskChild {
+                session_id: "child".into(),
+            };
+        }
+        let mut form = form_request();
+        if let Some(properties) = &mut form.properties {
+            properties.insert("sessionID".into(), json!(source.session_id()));
+        }
+        assert!(controller.handle(client, &form, &source, &route));
+        if waiting {
+            route
+                .turn
+                .borrow_mut()
+                .pending_steering_message_ids
+                .insert("steer".into());
+        }
+        let mut skip = deny();
+        skip.response = Some(PermissionDecisionResponse::Provider(Opaque::from_value(
+            json!({"type":"ask-user-question-response","outcome":"skipped"}),
+        )));
+        requested(&published).respond(skip).await?;
+        let request = requests.try_recv()?;
+        assert_eq!(request.operation, OpenCodeRequest::QuestionReject);
+        assert_eq!(request.parameters["sessionID"], source.session_id());
+        assert_eq!(
+            request.parameters.get("message").and_then(Value::as_str),
+            (!child && waiting)
+                .then_some("The user skipped this question and sent a message instead.")
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -284,4 +359,106 @@ async fn rejects_an_unrenderable_question_without_publishing_a_permission() {
         assert!(published.borrow().is_empty());
         assert!(controller.idle());
     }).await;
+}
+
+#[tokio::test]
+async fn a_competing_permission_reply_during_lookup_or_a_failed_send_cancels_the_occurrence_once() {
+    for before_send in [true, false] {
+        let Fixture {
+            controller,
+            client,
+            route,
+            source,
+            published,
+            ..
+        } = fixture_with(PermissionMode::Default, |options| {
+            if before_send {
+                let get = options.get_client.clone();
+                options.get_client = Rc::new(move || {
+                    let pending = get();
+                    async move {
+                        tokio::task::yield_now().await;
+                        pending.await
+                    }
+                    .boxed_local()
+                });
+            } else {
+                options.run_scoped_request = Rc::new(|_| {
+                    async {
+                        tokio::task::yield_now().await;
+                        Ok(OpenCodeSdkResult::failure(json!({"message":"failed"}), 500))
+                    }
+                    .boxed_local()
+                });
+            }
+        });
+        assert!(controller.handle(client, &permission(), &source, &route));
+        let response = requested(&published);
+        let mut send = std::pin::pin!(response.respond(deny()));
+        assert!(futures::poll!(&mut send).is_pending());
+        let reply = SseEvent {
+            id: None,
+            kind: "permission.replied".into(),
+            properties:
+                json!({"sessionID":"session","requestID":"provider-request","reply":"once"})
+                    .as_object()
+                    .cloned(),
+        };
+        controller.handle_reply(&reply);
+        assert_eq!(published.borrow().len(), usize::from(before_send));
+        assert!(send.await.is_err());
+        controller.handle_reply(&reply);
+        assert!(controller.idle());
+        assert!(
+            matches!(published.borrow().as_slice(),[AgentRuntimeEvent::Permission { lifecycle: AgentProviderPermissionLifecycle::Terminal(
+            AgentTerminalPermission::Cancelled { permission_occurrence_id, reason: Some(reason) }
+        ), decision: None, .. }] if permission_occurrence_id=="occurrence" && reason=="provider-replied-once")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_terminal_during_a_dispatched_deny_does_not_cancel_the_decision() {
+    for (event, kind, properties) in [
+        (
+            permission(),
+            "permission.replied",
+            json!({"sessionID":"session","requestID":"provider-request","reply":"reject"}),
+        ),
+        (
+            form_request(),
+            "form.cancelled",
+            json!({"sessionID":"session","id":"form"}),
+        ),
+    ] {
+        let Fixture {
+            controller,
+            client,
+            route,
+            source,
+            published,
+            ..
+        } = fixture_with(PermissionMode::Default, |options| {
+            options.run_scoped_request = Rc::new(|_| {
+                async {
+                    tokio::task::yield_now().await;
+                    Ok(OpenCodeSdkResult::success(Value::Bool(true), 200))
+                }
+                .boxed_local()
+            });
+        });
+        assert!(controller.handle(client, &event, &source, &route));
+        let response = requested(&published);
+        let mut send = std::pin::pin!(response.respond(deny()));
+        assert!(futures::poll!(&mut send).is_pending());
+        controller.handle_reply(&SseEvent {
+            id: None,
+            kind: kind.into(),
+            properties: properties.as_object().cloned(),
+        });
+        controller.cancel_for_session("session", "session-complete");
+        send.await.unwrap();
+        assert!(published.borrow().is_empty(), "{kind}");
+        assert!(controller.idle());
+    }
 }

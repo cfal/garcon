@@ -1078,6 +1078,243 @@ async fn revision_two_mcp_prefixed_unknown_tools_drop_their_input() {
         .await;
 }
 
+const SESSION_ID: &str = "ses_019c45f7853aK3mZ9pQwErTyUi";
+const SHELL_ID: &str = "sh_019c45f7853bXyZa1B2c3D4eFZ";
+const SCRIPT_ID: &str = "cm_019c45f7853fBCd5E6f7G8hIjZ";
+const SCRIPT_RUN_ID: &str = "cmr_019c45f78540Cd6E7f8G9hIjKZ";
+const IMAGE_ID: &str = "image_019c45f7853dYzAb3C4d5E6fGZ";
+const VIDEO_ID: &str = "video_019c45f7853eZABc4D5e6F7gHZ";
+const AUTOMATION_ID: &str = "019c45f78541De7F8gH9iJkLmZ";
+
+fn opencode_cancel_rows() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "opencode-cancel-tool-use",
+            "timestamp": AT,
+            "toolId": "cancel-1",
+            "ids": [SESSION_ID, SHELL_ID]
+        }),
+        json!({
+            "type": "tool-result",
+            "timestamp": AT,
+            "toolId": "cancel-1",
+            "content": format!("Cancelled {SESSION_ID}.\n{SHELL_ID} had already finished."),
+            "isError": false
+        }),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"image-1","isError":false,
+            "content":format!("<background-result kind=\"image\" id=\"{IMAGE_ID}\">Synthetic image</background-result>")}),
+        json!({"type":"tool-result","timestamp":AT,"toolId":"video-1","isError":false,
+            "content":format!("<background-result kind=\"video\" id=\"{VIDEO_ID}\">Synthetic video</background-result>")}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("Command {SCRIPT_ID}; run {SCRIPT_RUN_ID}; first automation ses_aut_{AUTOMATION_ID}_1; second ses_aut_{AUTOMATION_ID}_2.")}),
+        json!({"type":"opencode-cancel-tool-use","timestamp":AT,"toolId":"cancel-2",
+            "ids":[format!("{IMAGE_ID} ")]}),
+        json!({"type":"assistant-message","timestamp":AT,
+            "content":format!("_{IMAGE_ID}_ __{VIDEO_ID}__ msg_fork_notice_ses_aut_{AUTOMATION_ID}_3")}),
+    ]
+}
+
+fn assert_opencode_cancel_labels(rows: &[Value], text: &str) {
+    assert_eq!(
+        rows[0]["ids"],
+        json!(["Background work 1", "Background work 2"])
+    );
+    assert_eq!(
+        rows[1]["content"],
+        "Cancelled Background work 1.\nBackground work 2 had already finished."
+    );
+    assert!(text.contains("Cancelled Background work 1."));
+    assert!(text.contains("Background work 2 had already finished."));
+    assert_eq!(
+        rows[2]["content"],
+        "<background-result kind=\"image\" id=\"Background work 3\">Synthetic image</background-result>"
+    );
+    assert_eq!(
+        rows[3]["content"],
+        "<background-result kind=\"video\" id=\"Background work 4\">Synthetic video</background-result>"
+    );
+    assert_eq!(
+        rows[4]["content"],
+        "Command Background work 5; run Background work 6; first automation Background work 7; second Background work 8."
+    );
+    assert_eq!(rows[5]["ids"], json!(["Background work 3 "]));
+    assert_eq!(
+        rows[6]["content"],
+        "_Background work 3_ __Background work 4__ msg_fork_notice_Background work 9"
+    );
+    assert!(text.contains("Background work 7"));
+    assert!(text.contains("Background work 8"));
+    assert!(text.contains("msg_fork_notice_Background work 9"));
+    let rows = garcon_js::json::stringify(&Value::Array(rows.to_vec()));
+    for id in [
+        SESSION_ID,
+        SHELL_ID,
+        SCRIPT_ID,
+        SCRIPT_RUN_ID,
+        IMAGE_ID,
+        VIDEO_ID,
+        AUTOMATION_ID,
+        "ses_",
+        "sh_",
+        "cm_",
+        "cmr_",
+        "image_",
+        "video_",
+        "ses_aut_",
+    ] {
+        assert!(!text.contains(id), "text contains {id}");
+        assert!(!rows.contains(id), "rows contain {id}");
+    }
+}
+
+#[tokio::test]
+async fn stored_opencode_cancel_ids_become_labels_in_both_snapshot_formats() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            inspect_revision_two(&opencode_cancel_rows(), |page, text| {
+                assert_opencode_cancel_labels(&parsed_rows(page), text);
+            })
+            .await;
+
+            let root = tempfile::tempdir().unwrap();
+            let legacy = json!({
+                "version": 1,
+                "shares": {"fixture": {
+                    "shareToken": "fixture", "chatId": CHAT, "title": "Old title",
+                    "agentId": "opencode", "model": "fixture", "projectPath": "/workspace",
+                    "sharedAt": AT, "messages": opencode_cancel_rows()
+                }}
+            });
+            std::fs::write(
+                root.path().join("shared-chats.json"),
+                garcon_js::json::stringify(&legacy),
+            )
+            .unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+            let page = store.get_messages("fixture", None).await.unwrap().unwrap();
+            let text =
+                std::fs::read_to_string(store.get_text_path("fixture").await.unwrap().unwrap())
+                    .unwrap();
+            assert_opencode_cancel_labels(&parsed_rows(&page.messages), &text);
+            rendering.close();
+        })
+        .await;
+}
+
+fn started(session: &str) -> String {
+    format!(
+        "The subagent is working in the background (sessionID: {session}). You will receive a <background-result kind=\"subagent\"> message when it goes idle."
+    )
+}
+
+fn reported(session: &str) -> String {
+    format!(
+        "<background-result kind=\"subagent\" id=\"{session}\">\nSynthetic report\n</background-result>"
+    )
+}
+
+fn opencode_subagent_rows() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "task-tool-use",
+            "timestamp": AT,
+            "toolId": "task-1",
+            "subagentType": "reviewer",
+            "description": "Synthetic review",
+            "prompt": "Review the synthetic module"
+        }),
+        json!({
+            "type": "tool-result",
+            "timestamp": AT,
+            "toolId": "task-1",
+            "content": started(SESSION_ID),
+            "isError": false
+        }),
+        json!({
+            "type": "task-tool-use",
+            "timestamp": AT,
+            "toolId": "task-2",
+            "subagentType": "reviewer",
+            "prompt": "Check the synthetic edge case",
+            "resume": SESSION_ID
+        }),
+        json!({
+            "type": "tool-result",
+            "timestamp": AT,
+            "toolId": "task-2",
+            "content": format!("The subagent is working in the background (sessionID: {SESSION_ID})."),
+            "isError": false
+        }),
+        json!({
+            "type": "tool-result",
+            "timestamp": AT,
+            "toolId": "task-1",
+            "content": reported(SESSION_ID),
+            "isError": false
+        }),
+        json!({
+            "type": "assistant-message",
+            "timestamp": AT,
+            "content": format!("The reviewer {SESSION_ID} found nothing.")
+        }),
+    ]
+}
+
+fn assert_opencode_session_labels(rows: &[Value], text: &str) {
+    assert_eq!(rows[1]["content"], started("Background work 1"));
+    assert_eq!(rows[2]["resume"], "Background work 1");
+    assert_eq!(rows[4]["content"], reported("Background work 1"));
+    assert_eq!(
+        rows[5]["content"],
+        "The reviewer Background work 1 found nothing."
+    );
+    assert!(text.contains("sessionID: Background work 1"));
+    assert!(text.contains("The reviewer Background work 1 found nothing."));
+    let rows = garcon_js::json::stringify(&Value::Array(rows.to_vec()));
+    for id in [SESSION_ID, "ses_"] {
+        assert!(!text.contains(id), "text contains {id}");
+        assert!(!rows.contains(id), "rows contain {id}");
+    }
+}
+
+#[tokio::test]
+async fn stored_opencode_session_ids_become_labels_in_both_snapshot_formats() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            inspect_revision_two(&opencode_subagent_rows(), |page, text| {
+                assert_opencode_session_labels(&parsed_rows(page), text);
+            })
+            .await;
+
+            let root = tempfile::tempdir().unwrap();
+            let legacy = json!({
+                "version": 1,
+                "shares": {"fixture": {
+                    "shareToken": "fixture", "chatId": CHAT, "title": "Old title",
+                    "agentId": "opencode", "model": "fixture", "projectPath": "/workspace",
+                    "sharedAt": AT, "messages": opencode_subagent_rows()
+                }}
+            });
+            std::fs::write(
+                root.path().join("shared-chats.json"),
+                garcon_js::json::stringify(&legacy),
+            )
+            .unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+            let page = store.get_messages("fixture", None).await.unwrap().unwrap();
+            let text =
+                std::fs::read_to_string(store.get_text_path("fixture").await.unwrap().unwrap())
+                    .unwrap();
+            assert_opencode_session_labels(&parsed_rows(&page.messages), &text);
+            rendering.close();
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn revision_two_agent_switches_are_redacted_before_the_next_public_read() {
     tokio::task::LocalSet::new()

@@ -200,7 +200,7 @@ async fn fences_admission_when_discovery_crosses_death() {
                         first
                             .request(OpenCodeRequest::SessionCreate)
                             .await
-                            .success(json!({"id":SESSION, "permission":crate::permissions::map_permission_mode("default")}));
+                            .success(json!({"id":SESSION}));
                     }
                     let discovery = first.request(OpenCodeRequest::ProviderList).await;
                     let mut retired = first.exit(&runtime).await;
@@ -244,7 +244,7 @@ async fn preserves_the_replacement_turn_waiter_when_retired_discovery_finishes_l
             let mut stale_requests = first.exit(&runtime).await;
             let replacement = Published::default();
             let successor = replacement.resume(&runtime, "replacement");
-            let prompt = second.resumed_prompt().await;
+            let prompt = second.request(OpenCodeRequest::SessionPrompt).await;
 
             discovery.success(json!({"connected":[],"all":[]}));
             assert_eq!(stale.await.unwrap().unwrap_err().to_string(), RETIRED);
@@ -304,7 +304,7 @@ async fn waits_for_the_turn_terminal_when_the_stream_fails_during_discovery() {
             published.assert_empty();
 
             discovery.success(json!({"connected":[],"all":[]}));
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             assert!(!turn.is_finished());
             finish_prompt(prompt);
             turn.await.unwrap().unwrap();
@@ -323,7 +323,7 @@ async fn publishes_exactly_one_failure_when_a_provider_error_terminal_races_the_
             let runtime = runtime(&[&endpoint.instance]);
             let published = Published::default();
             let turn = published.resume(&runtime, "running");
-            let prompt = endpoint.resumed_prompt().await;
+            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
             let mut retired = endpoint.exit(&runtime).await;
 
             assert!(prompt.signal.aborted());
@@ -372,7 +372,7 @@ async fn an_oversized_event_fails_all_active_turns_and_retires_the_shared_instan
 
             let primary = Published::default();
             let primary_turn = primary.resume(&runtime, "primary");
-            let primary_prompt = first.resumed_prompt().await;
+            let primary_prompt = first.request(OpenCodeRequest::SessionPrompt).await;
             let peer = Published::default();
             let mut start = peer.start("peer");
             start.execution.chat_id = "peer-chat".to_owned();
@@ -387,7 +387,7 @@ async fn an_oversized_event_fails_all_active_turns_and_retires_the_shared_instan
                         .await
                 }
             });
-            let peer_prompt = first.resumed_prompt().await;
+            let peer_prompt = first.request(OpenCodeRequest::SessionPrompt).await;
             assert!(runtime.mark_temporarily_unavailable("synthetic cooldown".to_owned(), None));
 
             chunks.send(vec![b'x'; limit]).unwrap();
@@ -415,7 +415,7 @@ async fn an_oversized_event_fails_all_active_turns_and_retires_the_shared_instan
 
             let replacement = Published::default();
             let successor = replacement.resume(&runtime, "replacement");
-            finish_prompt(second.resumed_prompt().await);
+            finish_prompt(second.request(OpenCodeRequest::SessionPrompt).await);
             successor.await.unwrap().unwrap();
             replacement.assert_terminal("replacement", None);
             assert_eq!(primary.terminal_count(), 1);
@@ -434,7 +434,7 @@ async fn skips_quiescence_for_a_session_whose_provider_work_died_with_the_proces
             let runtime = runtime(&[&first.instance, &second.instance]);
             let previous = Published::default();
             let turn = previous.resume(&runtime, "running");
-            let prompt = first.resumed_prompt().await;
+            let prompt = first.request(OpenCodeRequest::SessionPrompt).await;
             first.exit(&runtime).await;
             prompt.settle(Err(error("Error", "retired provider")));
             assert_eq!(turn.await.unwrap().unwrap_err().to_string(), EXITED);
@@ -442,7 +442,7 @@ async fn skips_quiescence_for_a_session_whose_provider_work_died_with_the_proces
 
             let replacement = Published::default();
             let successor = replacement.resume(&runtime, "replacement");
-            finish_prompt(second.resumed_prompt().await);
+            finish_prompt(second.request(OpenCodeRequest::SessionPrompt).await);
             successor.await.unwrap().unwrap();
             assert!(second.requests.try_recv().is_err());
             replacement.assert_terminal("replacement", None);
@@ -505,16 +505,20 @@ async fn compaction_in_flight(
 ) -> (JoinHandle<ExecutorResult<()>>, ObservedRequest) {
     let seed = Published::default();
     let seed_turn = seed.resume(runtime, "seed");
-    finish_prompt(endpoint.resumed_prompt().await);
+    finish_prompt(endpoint.request(OpenCodeRequest::SessionPrompt).await);
     seed_turn.await.unwrap().unwrap();
     seed.assert_terminal("seed", None);
-    let mut execution = published.start("compaction").execution;
-    execution.model = Some("provider/model".to_owned());
+    let execution = discovery_request(published, "compaction").execution;
     let compact = spawn_local({
         let runtime = runtime.clone();
         async move { runtime.compact(SESSION, execution).await }
     });
+    endpoint
+        .request(OpenCodeRequest::ProviderList)
+        .await
+        .success(json!([{"providerID":"provider","id":"model","variants":[{"id":"high"}]}]));
     let summarize = endpoint.request(OpenCodeRequest::SessionSummarize).await;
+    assert_eq!(summarize.parameters["variant"], "high");
     (compact, summarize)
 }
 
@@ -529,7 +533,7 @@ async fn rejects_a_native_fork_while_the_source_session_is_running_a_compaction(
                 compaction_in_flight(&mut endpoint, &runtime, &published).await;
             let failure = timeout(
                 Duration::from_millis(10),
-                runtime.fork_session(SESSION, OpenCodeForkOptions::default()),
+                runtime.fork_session(SESSION, OpenCodeForkOptions::default(), None),
             )
             .await
             .unwrap()
@@ -573,4 +577,28 @@ async fn fails_a_manual_compaction_turn_once_when_the_server_dies_during_summari
             runtime.shutdown().await;
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disconnect_does_not_claim_the_process_died() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let mut first = ScriptedEndpoint::new();
+            *first.instance.termination.borrow_mut() =
+                OpenCodeServerTermination::Error(crate::errors::shared_error(
+                    "Error",
+                    "Shared OpenCode service disconnected. Native work may continue or resume.",
+                ));
+            let runtime = runtime(&[&first.instance]);
+            let previous = Published::default();
+            let turn = previous.resume(&runtime, "running");
+            let prompt = first.request(OpenCodeRequest::SessionPrompt).await;
+            first.exit(&runtime).await;
+            prompt.settle(Err(error("Error", "retired provider")));
+            let message = turn.await?.err().ok_or("missing disconnect")?.to_string();
+            assert!(message.contains("disconnected"));
+            assert!(!message.contains("process terminated"));
+            Ok(())
+        })
+        .await
 }

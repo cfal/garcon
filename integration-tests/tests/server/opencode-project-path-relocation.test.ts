@@ -288,7 +288,7 @@ function scriptTouchTurn(
   reply: string,
 ): void {
   testEnvironment.model.scriptTurn([
-    chatCompletionsToolUse(callId, 'bash', { command: `touch ${path}` }),
+    chatCompletionsToolUse(callId, 'shell', { command: `touch ${path}` }),
   ]);
   testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
 }

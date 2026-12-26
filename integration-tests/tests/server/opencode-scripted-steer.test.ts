@@ -18,6 +18,7 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
+  holdOpenCodeTurnAfterTool,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -45,13 +46,12 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     const toolOutput = marker('TOOL_OUTPUT');
     const steerReply = marker('TOOL_STEER_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
-    const held = testEnvironment.model.scriptHeldTurn([
-      chatCompletionsToolUse('call_oc_steer', 'bash', { command: `printf %s ${toolOutput}` }),
-    ]);
-    testEnvironment.model.scriptTurn([chatCompletionsText(steerReply)]);
-
     await withIntegrationFixture('opencode-steer-tool', async (fixture) => {
       const chatId = fixture.newChatId();
+      const held = holdOpenCodeTurnAfterTool(fixture, testEnvironment.model, [
+        chatCompletionsToolUse('call_oc_steer', 'shell', { command: `printf %s ${toolOutput}` }),
+      ], chatId);
+      testEnvironment.model.scriptTurn([chatCompletionsText(steerReply)]);
       const eventCursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId,
@@ -92,7 +92,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
       })).type);
 
       const requests = testEnvironment.model.requestsSince(requestCursor);
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
       const steeredRequest = requests.at(-1);
       if (!steeredRequest) throw new Error('OpenCode did not make the steered model request.');
       expect(steeredRequest.userTexts.at(-1)).toBe(steerPrompt);
@@ -123,7 +123,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
     const receivedReply = marker('CHAT_ID_RECEIVED');
     testEnvironment.model.scriptTurn(() => [
       chatCompletionsText(`<garcon-get-chat-id />${marker('CHAT_ID_REQUEST')}`),
-      chatCompletionsToolUse('call_oc_chat_id', 'bash', {
+      chatCompletionsToolUse('call_oc_chat_id', 'shell', {
         command: `while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
       }),
     ]);
@@ -216,7 +216,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
       });
 
       const requestCursor = testEnvironment.model.markRequests();
-      const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(firstReply)]);
+      const held = holdOpenCodeTurnAfterTool(fixture, testEnvironment.model, [chatCompletionsText(firstReply)], chatId);
       testEnvironment.model.scriptTurn([chatCompletionsText(steeredReply)]);
       const eventCursor = fixture.client.markEvents();
       const first = await fixture.client.runChat(scriptedOpenCodeRunRequest({
@@ -249,7 +249,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
       })).type);
 
       const requests = testEnvironment.model.requestsSince(requestCursor);
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(3);
       const transcript = await fixture.client.getMessages(chatId);
       const committedInputs = userContents(transcript.messages);
       expect(committedInputs).toEqual([
@@ -259,7 +259,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode steering', () =
         expect.stringMatching(new RegExp(`^(?:${firstSteer}|${secondSteer})$`)),
       ]);
       expect(new Set(committedInputs.slice(-2))).toEqual(new Set([firstSteer, secondSteer]));
-      expect(requests[1].userTexts.slice(-2)).toEqual(committedInputs.slice(-2));
+      expect(requests[2].userTexts.slice(-2)).toEqual(committedInputs.slice(-2));
       const assistants = assistantContents(transcript.messages);
       expect(assistants.some((text) => text.includes(bootstrapReply))).toBe(true);
       expect(assistants.some((text) => text.includes(firstReply))).toBe(true);

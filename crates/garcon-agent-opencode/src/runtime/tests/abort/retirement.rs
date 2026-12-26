@@ -70,7 +70,7 @@ async fn cancels_an_older_reconnect_timer_when_user_admission_starts_a_replaceme
             let provider = stream_for(&instance);
             connect(&provider);
             let second_turn = successor.resume(&runtime, "run-b");
-            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            next_request(&mut instance, OpenCodeRequest::SessionQuiesce).await;
             next_prompt(&mut instance).await;
             drop(provider);
             assert_eq!(
@@ -221,7 +221,7 @@ async fn still_quiesces_a_live_provider_when_stream_loss_precedes_the_abort_task
             let prompt = HeldReply::install(&instance.client.prompt_reply);
             let recovered = Published::default();
             let next = recovered.resume(&runtime, "run-b");
-            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            next_request(&mut instance, OpenCodeRequest::SessionQuiesce).await;
             next_prompt(&mut instance).await;
             prompt
                 .success(response(&completion("assistant-b", "user-b", None)))
@@ -518,7 +518,7 @@ async fn retains_a_stream_failed_turn_through_idle_purging_until_successor_quies
             let prompt = HeldReply::install(&instance.client.prompt_reply);
             let successor = Published::default();
             let outcome = successor.resume(&runtime, "run-b");
-            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            next_request(&mut instance, OpenCodeRequest::SessionQuiesce).await;
             provider
                 .send(prompt_part(&old_parameters, "user-a"))
                 .unwrap();
