@@ -612,6 +612,26 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
       await browserExpect(summary).toHaveAttribute('data-layout', 'detailed');
       await expectRowGeometry(row, true);
 
+      phase('checking detailed row geometry in compact density');
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+      const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
+      await settingsDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+      await settingsDialog
+        .getByRole('combobox', { name: 'Display density', exact: true })
+        .selectOption('compact');
+      await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await browserExpect(settingsDialog).toHaveCount(0);
+      await expectRowGeometry(row, true);
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+      await settingsDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+      await settingsDialog
+        .getByRole('combobox', { name: 'Display density', exact: true })
+        .selectOption('default');
+      await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await browserExpect(settingsDialog).toHaveCount(0);
+
       phase('switching chats without remounting the composer');
       await page.setViewportSize({ width: 1440, height: 900 });
       await openSidebar(page);

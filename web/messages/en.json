@@ -3152,7 +3152,7 @@
 	"settings_tab_behavior": "Behavior",
 	"settings_ui_style": "UI Style",
 	"settings_ui_zoom": "UI zoom",
-	"settings_ui_zoom_description": "Scales text, icons, and spacing together across the interface.",
+	"settings_ui_zoom_description": "Scales interface text, icons, and spacing together. Code editors, diffs, and terminals keep their own Typography font sizes.",
 	"settings_display_density": "Display density",
 	"settings_display_density_description": "Adjusts padding and control spacing without changing text size.",
 	"settings_display_density_compact": "Compact",

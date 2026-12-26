@@ -20,7 +20,8 @@ export interface SidebarDisplayOptions {
 	chatItemLayout: ChatItemLayout;
 	showProjectPath: boolean;
 	chatFontScale: number;
-	rowScale?: number;
+	uiScale?: number;
+	densityScale?: number;
 	sortMode: SidebarSortMode;
 	pinnedInsertPosition: PinnedInsertPosition;
 }
@@ -86,7 +87,7 @@ export function defaultSidebarDisplayPreferences(
 export function sidebarDisplayOptions(
 	preferences: SidebarDisplayPreferences,
 	ambient: Pick<SidebarDisplayOptions, 'sortMode' | 'pinnedInsertPosition' | 'chatFontScale'> &
-		Partial<Pick<SidebarDisplayOptions, 'rowScale'>>,
+		Partial<Pick<SidebarDisplayOptions, 'uiScale' | 'densityScale'>>,
 ): SidebarDisplayOptions {
 	return {
 		groupingFields: preferences.sidebarGroupingFields,

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { preserveComposerFocusOnMouseDown } from '../preserve-composer-focus.js';
+import {
+	clearPendingComposerFocus,
+	preserveComposerFocusOnMouseDown,
+	restorePendingComposerFocusOnClick,
+} from '../preserve-composer-focus.js';
 
 function setCoarsePointer(matches: boolean): void {
 	vi.stubGlobal(
@@ -19,45 +23,90 @@ function setCoarsePointer(matches: boolean): void {
 
 describe('preserveComposerFocusOnMouseDown', () => {
 	afterEach(() => {
+		clearPendingComposerFocus();
 		vi.unstubAllGlobals();
 		document.body.innerHTML = '';
 	});
 
-	it('prevents mousedown blur on coarse-pointer devices when plain composer textarea is focused', () => {
+	it('prevents mousedown blur on non-draggable coarse-pointer targets when plain composer textarea is focused', () => {
 		setCoarsePointer(true);
 		const textarea = document.createElement('textarea');
 		textarea.setAttribute('data-composer-plain-input', '');
-		document.body.appendChild(textarea);
+		const button = document.createElement('button');
+		document.body.append(textarea, button);
 		textarea.focus();
 
 		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
 		preserveComposerFocusOnMouseDown(event);
 		expect(event.defaultPrevented).toBe(true);
 	});
 
-	it('prevents mousedown blur when formatted markdown composer child is focused', () => {
+	it('does not cancel mousedown on draggable coarse-pointer targets and restores composer focus on click', () => {
+		setCoarsePointer(true);
+		const textarea = document.createElement('textarea');
+		textarea.setAttribute('data-composer-plain-input', '');
+		const button = document.createElement('button');
+		button.draggable = true;
+		document.body.append(textarea, button);
+		textarea.focus();
+
+		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
+		preserveComposerFocusOnMouseDown(event);
+		expect(event.defaultPrevented).toBe(false);
+
+		button.focus();
+		expect(document.activeElement).toBe(button);
+		restorePendingComposerFocusOnClick();
+		expect(document.activeElement).toBe(textarea);
+	});
+
+	it('clears pending focus restore when a drag starts', () => {
+		setCoarsePointer(true);
+		const textarea = document.createElement('textarea');
+		textarea.setAttribute('data-composer-plain-input', '');
+		const button = document.createElement('button');
+		button.draggable = true;
+		document.body.append(textarea, button);
+		textarea.focus();
+
+		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
+		preserveComposerFocusOnMouseDown(event);
+		clearPendingComposerFocus();
+		button.focus();
+		restorePendingComposerFocusOnClick();
+		expect(document.activeElement).toBe(button);
+	});
+
+	it('prevents mousedown blur when formatted markdown composer child is focused on non-draggable target', () => {
 		setCoarsePointer(true);
 		const host = document.createElement('div');
 		host.setAttribute('data-composer-markdown-editor', '');
 		const editable = document.createElement('div');
 		editable.tabIndex = 0;
 		host.appendChild(editable);
-		document.body.appendChild(host);
+		const button = document.createElement('button');
+		document.body.append(host, button);
 		editable.focus();
 
 		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
 		preserveComposerFocusOnMouseDown(event);
 		expect(event.defaultPrevented).toBe(true);
 	});
 
-	it('does nothing on fine-pointer desktops so native drag-and-drop stays untouched', () => {
+	it('does nothing on fine-pointer desktops', () => {
 		setCoarsePointer(false);
 		const textarea = document.createElement('textarea');
 		textarea.setAttribute('data-composer-plain-input', '');
-		document.body.appendChild(textarea);
+		const button = document.createElement('button');
+		document.body.append(textarea, button);
 		textarea.focus();
 
 		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
 		preserveComposerFocusOnMouseDown(event);
 		expect(event.defaultPrevented).toBe(false);
 	});

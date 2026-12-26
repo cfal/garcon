@@ -140,9 +140,9 @@
 				class={cn(
 					'min-w-0 flex-1',
 					profile.mode === 'columns' && 'flex items-center',
-					profile.mode === 'details' && 'grid h-8 grid-rows-[16px_16px]',
+					profile.mode === 'details' && 'grid h-[2rem] grid-rows-[1rem_1rem]',
 					profile.mode === 'details' &&
-						(entry.type === 'file' ? 'grid-cols-[minmax(0,1fr)_24px]' : 'grid-cols-1'),
+						(entry.type === 'file' ? 'grid-cols-[minmax(0,1fr)_1.5rem]' : 'grid-cols-1'),
 				)}
 				data-file-tree-entry-text
 			>

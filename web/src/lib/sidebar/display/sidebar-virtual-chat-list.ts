@@ -179,30 +179,41 @@ export function estimateSidebarVirtualRowSize(
 	chatItemLayout: ChatItemLayout,
 	showProjectPath = false,
 	chatFontScale: number,
-	rowScale = 1,
+	uiScale = 1,
+	densityScale = 1,
 ): number {
 	if (row?.type === 'executor-header') {
-		return Math.ceil(EXECUTOR_HEADER_ROW_HEIGHT * rowScale);
+		return Math.ceil((16 + (EXECUTOR_HEADER_ROW_HEIGHT - 16) * densityScale) * uiScale);
 	}
 	if (row?.type === 'project-header') {
-		return Math.ceil(PROJECT_HEADER_ROW_HEIGHT * rowScale);
+		return Math.ceil((16 + (PROJECT_HEADER_ROW_HEIGHT - 16) * densityScale) * uiScale);
 	}
 	if (row?.type === 'section-header') {
-		return Math.ceil(SECTION_HEADER_ROW_HEIGHT * rowScale);
+		return Math.ceil((14 + (SECTION_HEADER_ROW_HEIGHT - 14) * densityScale) * uiScale);
 	}
-	const scale = Math.max(1, chatFontScale) * rowScale;
-	const pathHeight =
-		showProjectPath && (row?.type === 'workflow-run' ? row.run : row?.chat)?.projectPath?.trim()
-			? PROJECT_PATH_LINE_HEIGHT
-			: 0;
+	const textScale = Math.max(1, chatFontScale) * uiScale;
+	const hasPath = Boolean(
+		showProjectPath && (row?.type === 'workflow-run' ? row.run : row?.chat)?.projectPath?.trim(),
+	);
+	const pathText = hasPath ? 15 : 0;
+	const pathSpacing = hasPath ? PROJECT_PATH_LINE_HEIGHT - 15 : 0;
+	let baseText: number;
+	let baseSpacing: number;
 	switch (chatItemLayout) {
 		case 'single-line':
-			return Math.ceil((SINGLE_LINE_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 24;
+			baseSpacing = SINGLE_LINE_CHAT_ROW_HEIGHT - 24;
+			break;
 		case 'compact':
-			return Math.ceil((COMPACT_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 50;
+			baseSpacing = COMPACT_CHAT_ROW_HEIGHT - 50;
+			break;
 		case 'detailed':
-			return Math.ceil((DESKTOP_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 66;
+			baseSpacing = DESKTOP_CHAT_ROW_HEIGHT - 66;
+			break;
 	}
+	return Math.ceil((baseText + pathText) * textScale + (baseSpacing + pathSpacing) * textScale * densityScale);
 }
 
 function clamp(value: number, min: number, max: number): number {
