@@ -589,7 +589,12 @@ impl Operations {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
-        let operation = message_operation(
+        let from = (!origin.legacy)
+            .then(|| {
+                capture_target(&self.scope, &source.chat_id).ok_or_else(|| refused(request.index))
+            })
+            .transpose()?;
+        let mut operation = message_operation(
             request.invocation.ordinal,
             request.index,
             &source.chat_id,
@@ -597,8 +602,18 @@ impl Operations {
             &targets,
         )
         .map_err(|_| refused(request.index))?;
-        let permit = self.ask(request, &source, &operation).await?;
+        let mode = if let Some(sender) = &from {
+            self.delivery_approval(request, sender, &targets, &mut operation, &message.body)?
+        } else {
+            ScriptApprovalMode::Policy
+        };
+        let permit = self
+            .ask_with_mode(request, &source, &operation, mode)
+            .await?;
         if !(request.prior_disclosure)()
+            || from.as_ref().is_some_and(|sender| {
+                capture_target(&self.scope, &sender.chat_id).as_ref() != Some(sender)
+            })
             || !self.scope.is_current(origin)
             || !targets
                 .iter()
@@ -619,6 +634,9 @@ impl Operations {
                     && prior()
                     && disclosed()
                     && scope.is_current(&origin)
+                    && from.as_ref().is_none_or(|sender| {
+                        capture_target(&scope, &sender.chat_id).as_ref() == Some(sender)
+                    })
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
                             && supports_delivery(&scope, &directory, target, &origin)

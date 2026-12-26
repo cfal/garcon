@@ -1195,3 +1195,41 @@ fn executor_catalog_calls_check_named_executor_scope() {
         ));
     }
 }
+
+#[test]
+fn saved_modes_control_script_delivery_across_agents() {
+    use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
+    let modes = [Plan, Default, AcceptEdits, ManualBypass, BypassPermissions];
+    let mut caller = target(id("1796000000000001"));
+    let mut recipient = target(id("1796000000000002"));
+    recipient.agent_id = "other-agent".into();
+    let resume = ScriptResumeChat {
+        settings: std::default::Default::default(),
+        style: std::default::Default::default(),
+        allow_steer: true,
+        chat_id: recipient.chat_id.clone(),
+        prompt: "Review".into(),
+    };
+    let calls = [
+        ScriptCall::ResumeChat(resume.clone()),
+        ScriptCall::ResumeChildChat(resume),
+        ScriptCall::SendMessage(ScriptSendMessage {
+            recipients: vec![recipient.chat_id.clone()],
+            body: "Review".into(),
+            hide_sender: false,
+        }),
+    ];
+    for (i, source) in modes.iter().enumerate() {
+        caller.permission_mode = *source;
+        for (j, destination) in modes.iter().enumerate() {
+            recipient.permission_mode = *destination;
+            for call in &calls {
+                assert_eq!(
+                    messaging::broader_chat(call, &caller, std::slice::from_ref(&recipient)),
+                    j > i,
+                    "{call:?} from {source:?} to {destination:?}"
+                );
+            }
+        }
+    }
+}

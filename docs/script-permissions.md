@@ -128,8 +128,16 @@ can switch among themselves under the normal rule. Only a caller that runs
 tools itself in bypass mode on the same executor can skip the extra approval.
 Without someone to approve a required request, the call is refused. Legacy XML commands
 require an interactive turn for such agent changes.
-Both starts with `copy_history=True` also need `fork_chat`. Resuming or messaging a
-chat can give work to a chat with more rights, so use Read-only to prevent delegation.
+Both starts with `copy_history=True` also need `fork_chat`.
+
+When a script resumes a chat without specifying a mode or sends a message,
+Garcon compares the saved modes, even across agents and when steering.
+From least to most permissive, the modes are `plan`, `default`, `acceptEdits`,
+`manualBypass` and `bypassPermissions`. A more permissive recipient needs
+approval even if the rule says Allow. Deny still blocks delivery. One decision
+covers the whole call. Session approval for more permissions applies only to
+the same operation, chats, owners and modes. Garcon checks both sides again
+before delivery. Replies through `reply_parent` are exempt from this check.
 
 ### Turns
 

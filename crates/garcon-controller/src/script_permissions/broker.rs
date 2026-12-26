@@ -80,7 +80,13 @@ impl ScriptOperation {
             .flatten()
     }
 
-    fn bounded(&self) -> bool {
+    fn bounded(&self, mode: ScriptApprovalMode) -> bool {
+        let limit = match mode {
+            ScriptApprovalMode::BroaderChat => {
+                MAX_DETAIL_BYTES + garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES
+            }
+            _ => MAX_DETAIL_BYTES,
+        };
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.workflow.as_ref().is_none_or(|plan| {
@@ -99,7 +105,7 @@ impl ScriptOperation {
                 .fold(self.presentation.summary.len(), |size, item| {
                     size.saturating_add(item.len())
                 })
-                <= MAX_DETAIL_BYTES
+                <= limit
             && !self.presentation.summary.trim().is_empty()
             && self
                 .presentation
@@ -135,6 +141,7 @@ impl ScriptPolicyError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptApprovalMode {
     Policy,
+    BroaderChat,
     ExactTarget,
 }
 
@@ -253,7 +260,7 @@ impl ScriptApprovalBroker {
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
         self.check(policy, cancellation)?;
-        if !operation.bounded() {
+        if !operation.bounded(mode) {
             return Err(ScriptPolicyError::PermissionDenied(None));
         }
         if policy.origin.profile == ScriptTurnProfile::EmitOnly {
@@ -286,7 +293,9 @@ impl ScriptApprovalBroker {
             }
             _ => {
                 let grant = match mode {
-                    ScriptApprovalMode::Policy => self.matching_grant(policy, &operation),
+                    ScriptApprovalMode::Policy | ScriptApprovalMode::BroaderChat => {
+                        self.matching_grant(policy, &operation)
+                    }
                     ScriptApprovalMode::ExactTarget => None,
                 };
                 if let Some(grant) = grant {
@@ -372,7 +381,7 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session = mode == ScriptApprovalMode::Policy
+            let allows_session = mode != ScriptApprovalMode::ExactTarget
                 && operation.session_scope().is_some()
                 && has_grant_capacity(&state, chat_id);
             state.pending.insert(

@@ -69,6 +69,9 @@ a letter or digit.
 `send_message(recipients, body, *, hide_sender?)` takes another chat ID or
 a list of 1–16 distinct IDs. The body limit is 60 KiB of UTF-8 text.
 Sender information is shown by default.
+If any recipient has a more permissive saved mode than the sender,
+the call needs approval even when the rule allows it. An unattended
+turn cannot get this approval.
 Returns a list of `{chat_id, status}` in recipient order. Check each
 `delivered` or `queued` receipt separately from any eventual reply.
 
@@ -342,7 +345,13 @@ counts as another project. Switching agents or raising the permission mode of
 a chat with an incomparable agent also needs one approval. Direct API agents
 in Default mode can switch among themselves under the normal rule. Only a
 caller running tools in bypass mode on the same executor can skip the extra
-approval. A mode broader than the caller's is refused.
+approval. An explicit `permission_mode` broader than the caller's is refused.
+
+Without an explicit mode, `resume_chat` and `resume_child_chat` need approval
+when the target's saved mode is more permissive than the caller's. This also
+applies to forks and steering. An unattended turn must leave the request for
+an attended turn. The comparison applies across agents and excludes
+`reply_parent`.
 
 Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
 `get_turn(turn, *, offset?, limit_bytes?)` to read exact turns

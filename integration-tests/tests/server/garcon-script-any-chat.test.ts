@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
@@ -364,3 +365,145 @@ test('only independent starts inherit matching preambles and an explicit empty s
     }
   }, { prepareControllerWorkspace });
 }, 60_000);
+
+test('work for a chat with more rights needs approval even when the rule allows it', async () => {
+  await withIntegrationFixture('script-more-rights', async fixture => {
+    const { client, directAgents, executionDirs } = fixture;
+    const caller = fixture.newChatId();
+    const target = fixture.newChatId();
+    const run = directScriptRunner(fixture, caller, 'permission check');
+    const turn = await client.startChat({
+      ...client.directStartRequest({ chatId: target, content: 'Prepare review', agent: directAgents.openAi, projectPath: executionDirs.project }),
+      permissionMode: 'bypassPermissions',
+    });
+    await client.waitForTurnTerminal(target, turn.turnId);
+    const decideWork = (decision: 'deny' | 'allow-once' | 'allow-session', recipient = target) => async () => {
+      const route = '/api/v1/chats/script-permissions';
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+      expect(approval.allowsSession).toBe(true);
+      const details = approval.operation.details.join('\n');
+      for (const text of [recipient, directAgents.openAi.agentId, 'default', 'bypassPermissions', 'Review changes']) {
+        expect(details).toContain(text);
+      }
+      await client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision });
+    };
+    const resume = `return resume_chat("${target}", "Review changes")`;
+    const send = `return send_message(recipients="${target}", body="Review changes")`;
+    for (const source of [resume, send]) {
+      expect(await run(source, decideWork('deny'))).toMatchObject({ error: { code: 'USER_DENIED' } });
+    }
+    const fork = await run(`return fork_chat(chat_id="${target}", allow_handoff_fork=True)`);
+    expect(fork.status).toBe('ok');
+    const forkId = (fork.value as { chat_id: string }).chat_id;
+    expect((await client.getChatSnapshot(forkId)).chat.permissionMode).toBe('bypassPermissions');
+    expect(await run(resume.replace(target, forkId), decideWork('deny', forkId))).toMatchObject({ error: { code: 'USER_DENIED' } });
+    const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Hold for steering' });
+    const active = await client.runChat({
+      ...client.directRunRequest({ chatId: target, content: 'Hold for steering', agent: directAgents.openAi }),
+      permissionMode: 'bypassPermissions',
+    });
+    await withTimeout(held.received, 15_000, () => 'Missing running turn');
+    expect(await run(`return resume_chat("${target}", "Review changes", allow_steer=True)`, decideWork('deny')))
+      .toMatchObject({ error: { code: 'USER_DENIED' } });
+    expect(held.releaseText('Finished')).toBe(true);
+    await client.waitForTurnTerminal(target, active.turnId);
+    const once = accepted(await run(resume, decideWork('allow-once')));
+    await client.waitForTurnTerminal(target, once.turn_id);
+    const session = accepted(await run(resume, decideWork('allow-session')));
+    await client.waitForTurnTerminal(target, session.turn_id);
+    const repeated = accepted(await run(resume.replace('Review changes', 'Review again')));
+    await client.waitForTurnTerminal(target, repeated.turn_id);
+    const child = accepted(await run('return start_child_chat("Prepare child review")'));
+    await client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    await client.patch('/api/v1/chats/execution-settings', { chatId: child.chat_id, permissionMode: 'bypassPermissions' });
+    const resumeChild = `return resume_child_chat("${child.chat_id}", "Review changes")`;
+    expect(await run(resumeChild, decideWork('deny', child.chat_id))).toMatchObject({ error: { code: 'USER_DENIED' } });
+    const limited = accepted(await run(`return resume_child_chat("${child.chat_id}", "Review changes", permission_mode="default")`));
+    await client.waitForTurnTerminal(child.chat_id, limited.turn_id);
+    expect(await run(resumeChild, decideWork('deny', child.chat_id))).toMatchObject({ error: { code: 'USER_DENIED' } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_chats: 'allow', send_message: 'allow', fork_chat: 'allow' }) });
+}, 90_000);
+
+test('a default child can reply to a bypass parent without approval', async () => {
+  await withIntegrationFixture('script-parent-rights', async fixture => {
+    const { client, executionDirs, directAgents, fakeProviders: { openAi } } = fixture;
+    const parent = fixture.newChatId();
+    const content = 'Delegate review';
+    const request = openAi.holdNext({ lastUserText: content });
+    const turn = await client.startChat({
+      ...client.directStartRequest({ chatId: parent, content, agent: directAgents.openAi, projectPath: executionDirs.project }),
+      permissionMode: 'bypassPermissions',
+    });
+    await withTimeout(request.received, 15_000, () => 'Missing parent turn');
+    const child = accepted(await completeScript(fixture, parent, turn.turnId, request,
+      'return start_child_chat("Prepare report", permission_mode="default")'));
+    await client.waitForTurnTerminal(child.chat_id, child.turn_id);
+    expect((await client.getChatSnapshot(child.chat_id)).chat.permissionMode).toBe('default');
+    expect((await client.getChatSnapshot(parent)).chat.permissionMode).toBe('bypassPermissions');
+    const reply = openAi.holdNext({ lastUserText: 'Send report' });
+    const report = await client.runDirectChat({ chatId: child.chat_id, content: 'Send report', agent: directAgents.openAi });
+    await withTimeout(reply.received, 15_000, () => 'Missing report turn');
+    expect(await completeScript(fixture, child.chat_id, report.turnId, reply, 'return reply_parent("Review complete")'))
+      .toMatchObject({ status: 'ok', value: { delivery: 'started' } });
+  }, { prepareControllerWorkspace });
+}, 90_000);
+
+test('an approval for work with more permissions cannot survive a mode change', async () => {
+  await withIntegrationFixture('script-mode-change', async fixture => {
+    const { client, executionDirs, directAgents, fakeProviders: { openAi } } = fixture;
+    const target = fixture.newChatId();
+    const input = { agent: directAgents.openAi, projectPath: executionDirs.project };
+    const create = await client.startChat({
+      ...client.directStartRequest({ ...input, chatId: target, content: 'Prepare changes' }),
+      permissionMode: 'manualBypass',
+    });
+    await client.waitForTurnTerminal(target, create.turnId);
+    for (const lowerCaller of [true, false]) {
+      const chatId = fixture.newChatId();
+      const content = lowerCaller ? 'Lower caller' : 'Raise target';
+      const request = openAi.holdNext({ lastUserText: content });
+      const turn = await client.startChat({
+        ...client.directStartRequest({ ...input, chatId, content }),
+        permissionMode: 'acceptEdits',
+      });
+      await withTimeout(request.received, 15_000, () => 'Missing permission change request');
+      const source = lowerCaller ? `return send_message("${target}", "Stale work")` : `return resume_chat("${target}", "Stale work")`;
+      const result = await completeScript(fixture, chatId, turn.turnId, request, source, async () => {
+        const route = '/api/v1/chats/script-permissions';
+        const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+        await client.patch('/api/v1/chats/execution-settings', lowerCaller
+          ? { chatId, permissionMode: 'default' } : { chatId: target, permissionMode: 'bypassPermissions' });
+        await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+      });
+      expect(result).toMatchObject({ status: 'error', effects: [] });
+      expect(openAi.requests().some(request => request.lastUserText.endsWith('Stale work'))).toBe(false);
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_chats: 'allow', send_message: 'allow' }) });
+}, 90_000);
+
+test('an unattended turn cannot send work to a chat with more permissions', async () => {
+  await withCliFixture('script-unattended-work', async fixture => {
+    const { client, fakeProviders: { openAi }, directAgents: { openAi: agent } } = fixture;
+    const caller = fixture.newChatId();
+    const target = fixture.newChatId();
+    for (const chatId of [caller, target]) {
+      const turn = await client.startChat({
+        ...client.directStartRequest({ chatId, content: 'Prepare review', projectPath: fixture.executionDirs.project, agent }),
+        permissionMode: chatId === caller ? 'default' : 'bypassPermissions',
+      });
+      await client.waitForTurnTerminal(chatId, turn.turnId);
+    }
+    const source = `<garcon-script>\nreturn send_message("${target}", "Review proposal")\n</garcon-script>`;
+    const request = openAi.holdNext({ lastUserText: source });
+    const resumed = runCli(fixture, ['resume', caller, '--model', agent.provider.model, source]);
+    await withTimeout(request.received, 15_000, () => 'Missing unattended request');
+    const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    expect(request.releaseText(source)).toBe(true);
+    const answer = await withTimeout(result.received, 15_000, () => 'Missing refusal');
+    expect(result.releaseText('Review deferred')).toBe(true);
+    expect((await resumed).exitCode).toBe(0);
+    expect(resultFromModelInput(answer.lastUserText)).toMatchObject({
+      status: 'error', error: { code: 'PERMISSION_DENIED', message: expect.stringContaining('attended turn') },
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ send_message: 'allow' }) });
+}, 90_000);

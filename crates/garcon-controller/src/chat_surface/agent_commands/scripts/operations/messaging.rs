@@ -357,7 +357,113 @@ pub(super) fn caller_mode_error(
     ))
 }
 
+pub(super) fn broader_chat(
+    call: &ScriptCall,
+    from: &MessageTarget,
+    targets: &[MessageTarget],
+) -> bool {
+    let uses_saved_mode = match call {
+        ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
+            input.settings.permission_mode.is_none()
+        }
+        ScriptCall::SendMessage(_) => true,
+        _ => false,
+    };
+    uses_saved_mode
+        && targets
+            .iter()
+            .any(|to| !provider_mode_is_narrower(from.permission_mode, to.permission_mode))
+}
+
 impl Operations {
+    pub(super) fn delivery_approval(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        from: &MessageTarget,
+        targets: &[MessageTarget],
+        operation: &mut ScriptOperation,
+        message: &str,
+    ) -> Result<ScriptApprovalMode, ScriptResultError> {
+        let origin = &request.invocation.origin;
+        if origin.legacy || !broader_chat(&request.call, from, targets) {
+            return Ok(if operation.session_scope_digest.is_none() {
+                ScriptApprovalMode::ExactTarget
+            } else {
+                ScriptApprovalMode::Policy
+            });
+        }
+        let function = function_name(&request.call);
+        if origin.profile != ScriptTurnProfile::Interactive {
+            let failure = error(
+                request.index,
+                function,
+                "PERMISSION_DENIED",
+                "This chat has fewer permissions than the target. Ask the user to approve the message in an attended turn or raise this chat's permission mode.",
+            );
+            record_denial(
+                request,
+                &failure,
+                ScriptPolicyError::PermissionDenied(Some(DenialCause::TurnProfile)),
+            );
+            return Err(failure);
+        }
+        let refuse = || {
+            error(
+                request.index,
+                function,
+                "PERMISSION_DENIED",
+                "The chat or its permissions are unavailable.",
+            )
+        };
+        let details = &mut operation.presentation.details;
+        for (line, target) in details.iter_mut().zip(targets) {
+            let summary = self
+                .projector
+                .build_summary(&target.chat_id)
+                .ok()
+                .flatten()
+                .ok_or_else(refuse)?;
+            let title = &summary.chat.title;
+            *line = format!(
+                "Chat {} ({}, {}): {:?}",
+                target.chat_id,
+                target.agent_id,
+                target.permission_mode.as_str(),
+                &title[..title.floor_char_boundary(320)]
+            );
+        }
+        let sending = matches!(request.call, ScriptCall::SendMessage(_));
+        let body_index = targets.len() + usize::from(sending);
+        details[body_index] = message.to_owned();
+        details.insert(
+            0,
+            format!(
+                "This chat uses {}. The message gives work to a chat with more permissions.",
+                from.permission_mode.as_str()
+            ),
+        );
+        if let Some(scope) = operation.session_scope_digest {
+            let source = to_policy_origin(origin).map_err(|_| refuse())?;
+            let policy = self.approvals.snapshot(&source).map_err(|_| refuse())?;
+            let permission = script_policy_permission(&policy.effective, &operation.rules)
+                .map_err(|_| refuse())?;
+            let exact = (permission == ScriptPermissionValue::Ask).then_some(scope);
+            let hide_sender =
+                matches!(&request.call, ScriptCall::SendMessage(message) if message.hide_sender);
+            let resume = match &request.call {
+                ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
+                    Some((&input.settings, input.allow_steer))
+                }
+                _ => None,
+            };
+            operation.session_scope_digest = Some(
+                digest(&(function, from, targets, hide_sender, resume, exact))
+                    .map_err(|_| refuse())?,
+            );
+        }
+        Ok(ScriptApprovalMode::BroaderChat)
+    }
+
     async fn resume_run(
         &self,
         input: &ScriptResumeChat,
@@ -768,7 +874,7 @@ impl Operations {
             &delegation,
         ))
         .map_err(|_| refuse())?;
-        let operation = ScriptOperation {
+        let mut operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: index,
             rules,
@@ -780,23 +886,22 @@ impl Operations {
             },
             presentation,
         };
+        let approval = self.delivery_approval(
+            request,
+            &from,
+            std::slice::from_ref(&to),
+            &mut operation,
+            &command,
+        )?;
         let permit = self
-            .ask_with_mode(
-                request,
-                &source,
-                &operation,
-                if exact {
-                    ScriptApprovalMode::ExactTarget
-                } else {
-                    ScriptApprovalMode::Policy
-                },
-            )
+            .ask_with_mode(request, &source, &operation, approval)
             .await?;
         let deadline = request.budget.deadline();
         let keys = [format!("chat:{sender}"), format!("chat:{chat}")];
         let dispatch = || async {
             self.check_request(request)?;
-            if capture_target(&self.scope, &chat).as_ref() != Some(&to)
+            if capture_target(&self.scope, sender).as_ref() != Some(&from)
+                || capture_target(&self.scope, &chat).as_ref() != Some(&to)
                 || delegation
                     .as_ref()
                     .is_some_and(|policy| !policy.is_current(&self.scope, origin, &to.executor_id))
