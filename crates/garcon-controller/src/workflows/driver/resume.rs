@@ -147,7 +147,9 @@ impl WorkflowDriver {
         let executor = effective_executor_id(chat.executor_id.as_deref());
         let allow_steer = candidate.allows_steering();
         if let Some(rights) = &run.snapshot.chat_rights
-            && rights.approved_launches.contains(&candidate.action_id)
+            && rights
+                .approved
+                .contains(&garcon_contract::script_permissions::ScriptPermissionKey::RunChildChats)
         {
             let prompt = run
                 .snapshot
@@ -204,7 +206,6 @@ impl WorkflowDriver {
         let turn_id = reservation.turn_id;
         live.number.set(Some(attempt.number));
         let mut watched = Watched {
-            rights: run.snapshot.chat_rights.clone(),
             run_id: run.run_id.clone(),
             operation_id: candidate.operation_id,
             number: attempt.number,

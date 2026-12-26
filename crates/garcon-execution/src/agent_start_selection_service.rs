@@ -98,12 +98,13 @@ pub fn delegated_script_provider_mode_allowed(
     target: &ResolvedStartSelection,
     authority: DelegatedAuthority,
 ) -> bool {
-    delegated_mode_allowed(
+    mode_allowed(
         directory,
         &delegation_source(source),
         agent_id,
         executor_id,
-        target,
+        &target.model_selection,
+        target.permission_mode,
         authority,
     )
 }
@@ -143,48 +144,32 @@ pub fn exact_target_approval(
             ))
 }
 
-pub fn delegated_resume_allowed(
+pub fn delegated_authority(
     directory: &AgentDirectory,
     source: &DelegatingChat,
-    child: &DelegatingChat,
+    agent_id: &str,
+    executor_id: &str,
+    route: &ResolvedModelSelection,
+    mode: PermissionMode,
     approved: bool,
-) -> bool {
+) -> Option<DelegatedAuthority> {
     [
         DelegatedAuthority::Policy,
         DelegatedAuthority::UnrestrictedParent,
     ]
     .into_iter()
     .chain(approved.then_some(DelegatedAuthority::ExactTarget))
-    .any(|authority| {
+    .find(|authority| {
         mode_allowed(
             directory,
             source,
-            &child.agent_id,
-            &child.executor_id,
-            &child.route,
-            child.permission_mode,
-            authority,
+            agent_id,
+            executor_id,
+            route,
+            mode,
+            *authority,
         )
     })
-}
-
-pub fn delegated_mode_allowed(
-    directory: &AgentDirectory,
-    source: &DelegatingChat,
-    agent_id: &str,
-    executor_id: &str,
-    target: &ResolvedStartSelection,
-    authority: DelegatedAuthority,
-) -> bool {
-    mode_allowed(
-        directory,
-        source,
-        agent_id,
-        executor_id,
-        &target.model_selection,
-        target.permission_mode,
-        authority,
-    )
 }
 
 fn mode_allowed(

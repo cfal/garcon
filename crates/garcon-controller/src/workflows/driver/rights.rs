@@ -11,8 +11,8 @@ use garcon_contract::{
     workflows::workflow_json_digest,
 };
 use garcon_execution::agent_start_selection_service::{
-    DelegatedAuthority, DelegatedScriptCeiling, delegated_mode_allowed, delegated_resume_allowed,
-    delegation_source, exact_target_approval, outside_project, unrestricted_script_parent,
+    DelegatedScriptCeiling, delegated_authority, delegation_source, exact_target_approval,
+    outside_project, unrestricted_script_parent,
 };
 use garcon_stores::workflows::records::WorkflowChatRights;
 
@@ -144,19 +144,21 @@ impl WorkflowDriver {
             return Err("The workflow cannot resume an archived chat.");
         }
         let child = delegation_source(&self.deps.registry.get_chat(id).ok_or(UNAVAILABLE)?);
-        if !std::iter::once(&stored.source)
-            .chain(rights.current.as_ref())
-            .all(|source| {
-                delegated_resume_allowed(
-                    self.deps.workspace.directory(),
-                    source,
-                    &child,
-                    stored
-                        .approved_launches
-                        .contains(&workflow_json_digest(serde_json::json!(child))),
-                )
-            })
-        {
+        let approved = stored
+            .approved_launches
+            .contains(&workflow_json_digest(serde_json::json!(child)));
+        if !rights.sources().all(|(source, _)| {
+            delegated_authority(
+                self.deps.workspace.directory(),
+                source,
+                &child.agent_id,
+                &child.executor_id,
+                &child.route,
+                child.permission_mode,
+                approved,
+            )
+            .is_some()
+        }) {
             return Err(
                 "The child chat's permission mode exceeds the starting chat's permissions.",
             );
@@ -202,13 +204,8 @@ impl WorkflowDriver {
         }
         let launch = &prepared.launch;
         let child = rights.launch_limits(launch, &child)?;
-        let keys = if prepared.source.is_some() {
-            &[Key::RunChildChats, Key::ForkChat][..]
-        } else {
-            &[Key::RunChildChats][..]
-        };
-        let mut approval = rights.permission(keys)? == Value::Ask;
-        for source in std::iter::once(&stored.source).chain(rights.current.as_ref()) {
+        let mut approval = rights.asks_for_launch(prepared.source.is_some())?;
+        for (source, _) in rights.sources() {
             approval |= rights.needs_approval(source, launch)?;
         }
         if approval {
@@ -298,14 +295,27 @@ impl Rights<'_> {
         }
     }
 
+    pub(crate) fn asks_for_launch(&self, fork: bool) -> Result<bool, &'static str> {
+        let keys = if fork {
+            &[Key::RunChildChats, Key::ForkChat][..]
+        } else {
+            &[Key::RunChildChats][..]
+        };
+        Ok(self.permission(keys)? == Value::Ask)
+    }
+
+    fn sources(&self) -> impl Iterator<Item = (&DelegatingChat, ExecutorScope)> {
+        std::iter::once((&self.stored.source, self.stored_scope)).chain(
+            self.current
+                .as_ref()
+                .map(|source| (source, self.current_scope)),
+        )
+    }
+
     pub(crate) fn target(&self, executor: &str) -> Result<(), &'static str> {
         if !self
-            .stored_scope
-            .allows(&self.stored.source.executor_id, executor)
-            || self
-                .current
-                .as_ref()
-                .is_some_and(|source| !self.current_scope.allows(&source.executor_id, executor))
+            .sources()
+            .all(|(source, scope)| scope.allows(&source.executor_id, executor))
         {
             return Err(SCOPE);
         }
@@ -318,15 +328,14 @@ impl Rights<'_> {
             Call::ReadChat { .. } if scope == ExecutorScope::ThisExecutor => Some(id.to_owned()),
             _ => None,
         };
-        let stored = filter(self.stored_scope, &self.stored.source.executor_id);
-        let live = self
-            .current
-            .as_ref()
-            .and_then(|source| filter(self.current_scope, &source.executor_id));
-        match (stored, live) {
-            (Some(a), Some(b)) if a != b => Err(SCOPE),
-            (a, b) => Ok(a.or(b)),
+        let mut ids = self
+            .sources()
+            .filter_map(|(source, scope)| filter(scope, &source.executor_id));
+        let first = ids.next();
+        if ids.any(|id| Some(&id) != first.as_ref()) {
+            return Err(SCOPE);
         }
+        Ok(first)
     }
 
     fn child(&self, run: &str, id: &ChatId) -> Result<(), &'static str> {
@@ -367,23 +376,15 @@ impl Rights<'_> {
             return Ok(!unrestricted);
         }
         let directory = self.driver.deps.workspace.directory();
-        let permits = |authority| {
-            delegated_mode_allowed(
-                directory,
-                source,
-                &launch.agent_id,
-                &launch.executor_id,
-                &launch.selection,
-                authority,
-            )
-        };
-        let authority = [
-            DelegatedAuthority::Policy,
-            DelegatedAuthority::UnrestrictedParent,
-            DelegatedAuthority::ExactTarget,
-        ]
-        .into_iter()
-        .find(|a| permits(*a))
+        let authority = delegated_authority(
+            directory,
+            source,
+            &launch.agent_id,
+            &launch.executor_id,
+            &launch.selection.model_selection,
+            launch.selection.permission_mode,
+            true,
+        )
         .ok_or("The requested permission mode exceeds the starting chat's permissions.")?;
         let outside = outside_project(
             &source.executor_id,

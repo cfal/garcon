@@ -17,7 +17,7 @@ use std::{collections::HashSet, time::Duration};
 pub(super) struct ReportWakes {
     ready: tokio::sync::Notify,
     chats: RefCell<HashSet<String>>,
-    executors: RefCell<HashSet<String>>,
+    availability: std::cell::Cell<bool>,
     claiming: RefCell<HashSet<String>>,
 }
 
@@ -31,8 +31,7 @@ impl ReportWakes {
 impl StartedChatSurface {
     pub(crate) fn workflow_reports(
         &self,
-        runs: Option<Weak<crate::workflows::WorkflowRunService>>,
-        journal: Rc<WorkflowJournal>,
+        runs: &Rc<crate::workflows::WorkflowRunService>,
         stop: CancellationToken,
     ) -> impl Future<Output = ()> + use<> {
         let ports = self
@@ -40,8 +39,9 @@ impl StartedChatSurface {
             .scripts
             .get()
             .map(|scripts| (scripts.ports.clone(), scripts.driver.clone()));
-        if let (Some((ports, _)), Some(runs)) = (&ports, runs) {
-            let _ = ports.operations.workflows.set(runs);
+        let journal = runs.journal.clone();
+        if let Some((ports, _)) = &ports {
+            let _ = ports.operations.workflows.set(Rc::downgrade(runs));
         }
         async move {
             let Some((ports, driver)) = ports else { return };
@@ -88,24 +88,16 @@ impl StartedChatSurface {
             let _settings = ports.scope.settings.on_change(Rc::new({
                 let ready = ready.clone();
                 move |change| {
-                    match change {
-                        SettingsChange::List { chat_id, .. } => ready.chat(chat_id),
-                        SettingsChange::RemoteSettings => ready.ready.notify_one(),
-                        SettingsChange::SessionName { .. } => {}
+                    if let SettingsChange::List { chat_id, .. } = change {
+                        ready.chat(chat_id);
                     }
                     Ok(())
                 }
             }));
-            let _rules = ports.scope.executors.on_changed(Rc::new({
-                let ready = ready.clone();
-                move || ready.ready.notify_one()
-            }));
             let _authority = ports.scope.chats.subscribe(Rc::new({
                 let ready = ready.clone();
                 move |change| {
-                    if let RegistryEvent::ChatScriptAuthorityUpdated(chat)
-                    | RegistryEvent::ChatScriptPermissionsUpdated(chat) = change
-                    {
+                    if let RegistryEvent::ChatScriptAuthorityUpdated(chat) = change {
                         ready.chat(chat);
                     }
                     Ok(())
@@ -113,12 +105,11 @@ impl StartedChatSurface {
             }));
             let _availability = ports.scope.executors.on_availability_changed(Rc::new({
                 let ready = ready.clone();
-                move |executor, _| {
-                    ready.executors.borrow_mut().insert(executor.into());
+                move |_, _| {
+                    ready.availability.set(true);
                     ready.ready.notify_one();
                 }
             }));
-            let mut generations = HashMap::new();
             let mut active = HashSet::<ChatId>::new();
             let slots = tokio::sync::Semaphore::new(4);
             let mut deliveries = FuturesUnordered::new();
@@ -142,11 +133,11 @@ impl StartedChatSurface {
                     _ = slow.tick() => true,
                 };
                 let chats = ready.chats.take();
-                let mut executors = ready.executors.take();
+                let all = ready.availability.take() || all;
                 again.extend(
                     active
                         .iter()
-                        .filter(|chat| chats.contains(chat.as_str()))
+                        .filter(|chat| all || chats.contains(chat.as_str()))
                         .cloned(),
                 );
                 let Ok(ids) = journal.pending_reports().await else {
@@ -160,7 +151,6 @@ impl StartedChatSurface {
                         .is_some_and(|run| run.parent_chat_id.is_some())
                 });
                 let mut pending = HashMap::<ChatId, Vec<String>>::new();
-                let previous = std::mem::take(&mut generations);
                 for id in ids {
                     let Some(chat) = registry
                         .workflow_runs
@@ -173,23 +163,13 @@ impl StartedChatSurface {
                         continue;
                     };
                     let executor = policy.executor_id;
-                    generations.entry(executor.clone()).or_insert_with(|| {
-                        let current = ports.scope.generation(&executor);
-                        if previous.get(&executor).is_some_and(|old| old != &current) {
-                            executors.insert(executor.clone());
-                        }
-                        current
-                    });
-                    if (all || chats.contains(chat.as_str()) || executors.contains(&executor))
+                    if (all || chats.contains(chat.as_str()))
                         && ports.scope.executors.is_ready(&executor)
                         && !ports.scope.settings.is_archived(chat)
                         && !driver.has_scripts(chat)
+                        && !active.contains(chat)
                     {
-                        if active.contains(chat) {
-                            again.insert(chat.clone());
-                        } else {
-                            pending.entry(chat.clone()).or_default().push(id);
-                        }
+                        pending.entry(chat.clone()).or_default().push(id);
                     }
                 }
                 for (chat, ids) in pending {
@@ -211,7 +191,6 @@ impl Scope {
             .get(run)
             .and_then(|entry| entry.parent_chat_id.as_ref())
             == Some(chat)
-            && self.chats.has_chat(chat)
             && !self.settings.is_archived(chat)
     }
 
@@ -229,12 +208,9 @@ impl Scope {
 impl Ports {
     async fn can_receive_report(&self, chat: &ChatId) -> bool {
         self.coordinator
-            .read_chat_execution_control(chat)
+            .can_receive_report(chat)
             .await
-            .is_ok_and(|control| {
-                control.pause.is_none()
-                    && !garcon_execution::control_state::has_pending_turn_input(&control)
-            })
+            .unwrap_or(false)
     }
 
     async fn send_report(
@@ -250,18 +226,6 @@ impl Ports {
             return (chat, None);
         };
         for id in ids {
-            if stop.is_cancelled()
-                || driver.has_scripts(&chat)
-                || self.scope.settings.is_archived(&chat)
-                || !self
-                    .scope
-                    .chats
-                    .script_policy(&chat)
-                    .is_some_and(|p| self.scope.executors.is_ready(&p.executor_id))
-                || !self.can_receive_report(&chat).await
-            {
-                break;
-            }
             let Ok(Some(run)) = journal.pending_report(id).await else {
                 continue;
             };

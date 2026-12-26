@@ -176,7 +176,7 @@ async fn install_admission(
     });
 }
 
-async fn prepare_with_admission(
+pub(super) async fn prepare_with_admission(
     context: Rc<dyn LaunchContext>,
     source: &str,
     launches: u32,
@@ -859,52 +859,5 @@ workflow(name="Bypass", inputs={"project":"project"}, run=run)
         );
         assert_eq!(recovered.invocation_executor.as_deref(), Some(EXECUTOR));
         harness.close().await;
-    });
-}
-
-#[test]
-fn chat_workflow_bypass_uses_the_same_authority_for_literal_and_computed_folders() {
-    on_local(async {
-        let source = r#"
-async def run(wf, inputs):
-    await wf.start_chat("Static.", name="static")
-    return await wf.start_chat("Dynamic.", name="dynamic", project=inputs["folder"])
-workflow(name="Start", inputs={"folder":"project"}, run=run)
-"#;
-        for mode in [PermissionMode::Default, PermissionMode::BypassPermissions] {
-            let context = Rc::new(FakeLaunchContext::new());
-            context
-                .permission_mode
-                .replace(PermissionMode::BypassPermissions);
-            let inputs = WorkflowData::from([(
-                "folder".into(),
-                json!({"kind":"project","executorId":EXECUTOR,"projectPath":"/synthetic/project"}),
-            )]);
-            let (h, mut request) = prepare_with_admission(context, source, 2, inputs).await;
-            let mut parent = rights::workflow_chat("1700000000000009");
-            parent.entry.permission_mode = mode;
-            let chat_id = parent.id.clone();
-            h.driver.deps.registry.add_chat(parent).unwrap();
-            request.snapshot.chat_rights = Some(h.driver.workflow_ceiling(&chat_id).unwrap());
-            h.start_run(request).await;
-            h.driver.wake(RUN);
-            if mode == PermissionMode::Default {
-                h.until_attempts("mode refused", |a| {
-                    a.first().is_some_and(|a| a.status == AttemptStatus::Failed)
-                })
-                .await;
-                assert_eq!(h.managed.count(), 0);
-            } else {
-                h.until_dispatched(2).await;
-                for i in 0..2 {
-                    h.managed.succeed(&h.managed.dispatched(i).turn, "Done");
-                }
-                h.until_run("both authorized", |r| {
-                    r.summary.status == RunStatus::Completed
-                })
-                .await;
-            }
-            h.close().await;
-        }
     });
 }

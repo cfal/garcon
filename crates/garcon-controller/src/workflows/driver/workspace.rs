@@ -692,12 +692,6 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 Ok(WorkflowWorkspaceResult::TicketRead { reply }.into())
             }
             WorkflowWorkspaceCall::TicketWrite { payload } => {
-                if context.starting_chat.is_some() {
-                    return Err(DomainError::new_validation(
-                        "Workflows started by chats cannot change tickets.",
-                    )
-                    .into());
-                }
                 let service = self.ticket_access(&context)?;
                 let caller = context.ticket_caller()?;
                 let receipt = workflow_tickets::write(
