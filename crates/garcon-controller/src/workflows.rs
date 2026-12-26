@@ -90,6 +90,7 @@ impl OpenedWorkflowJournal {
         let unavailable = self.unavailable;
         let journal = self.opened.as_ref().map(|(journal, _)| journal.clone());
         Rc::new(move |chat_id| match &journal {
+            Some(journal) if !journal.is_available() => Err(storage_unavailable(unavailable)),
             Some(journal) if !journal.references_chat(chat_id) => Ok(()),
             Some(_) => Err(DomainError::new(
                 ErrorCode::WORKFLOW_CHAT_IN_USE,
@@ -100,14 +101,18 @@ impl OpenedWorkflowJournal {
             None if unavailable == ErrorCode::WORKFLOW_SCHEMA_INCOMPATIBLE => {
                 Err(errors::incompatible_schema())
             }
-            None => Err(DomainError::new(
-                unavailable,
-                "Workflow storage is unavailable, so chats it may reference cannot be deleted.",
-                503,
-                true,
-            )),
+            None => Err(storage_unavailable(unavailable)),
         })
     }
+}
+
+fn storage_unavailable(code: ErrorCode) -> DomainError {
+    DomainError::new(
+        code,
+        "Workflow storage is unavailable, so chats it may reference cannot be deleted.",
+        503,
+        true,
+    )
 }
 
 pub(crate) async fn open_workflow_journal(
@@ -382,7 +387,13 @@ fn compose_live(
         chats.script_activities.clone(),
     ));
     let registry = chats.registry();
+    let runtime = &chats.execution.runtime;
+    let ledger = chats.transcript_ledger().clone();
     let driver = WorkflowDriver::new(DriverDeps {
+        sessions: driver::SessionSlots::new(runtime.turn_runner.session_limit(), move || {
+            ledger.active_chat_ids()
+        })
+        .observe(chats.transcript_ledger()),
         journal: journal.clone(),
         clock,
         workspace,

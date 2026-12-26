@@ -7,7 +7,10 @@ use std::{
 
 use garcon_contract::chat_search::{ChatSearchClauseV1, TranscriptSearchAllowedChat};
 use serde_json::json;
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::{oneshot, watch},
+    time::Instant,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -47,6 +50,13 @@ enum State {
 pub(super) struct Slot {
     pub(super) worker: ReaderSlot,
     state: Cell<State>,
+    pub(super) cancelled: watch::Sender<Option<CancellationToken>>,
+}
+
+impl Slot {
+    pub(super) fn idle(&self) -> bool {
+        self.state.get() == State::Idle
+    }
 }
 
 type ReaderWaiter = (u64, oneshot::Sender<SearchResult<ReaderLease>>);
@@ -63,6 +73,7 @@ impl Readers {
             slots: std::array::from_fn(|_| Slot {
                 worker: reader_slot(),
                 state: Cell::new(State::Idle),
+                cancelled: watch::Sender::new(None),
             }),
             waiters: RefCell::new(VecDeque::new()),
             next_waiter: Cell::new(0),
@@ -88,7 +99,7 @@ struct ReaderLease {
     service: Weak<TranscriptSearchService>,
     index: usize,
     worker: ReaderWorker,
-    executing: bool,
+    completion: Option<CancellationToken>,
 }
 
 impl Drop for ReaderLease {
@@ -100,15 +111,14 @@ impl Drop for ReaderLease {
         if !slot
             .worker
             .current_worker()
-            .is_some_and(|current| current.epoch() == self.worker.epoch())
+            .is_some_and(|worker| worker.epoch() == self.worker.epoch())
         {
             return;
         }
-        if self.executing || !self.worker.available() {
-            service.quarantine_reader(self.index);
-        } else if slot.state.get() == State::Busy {
-            slot.state.set(State::Idle);
-            service.dispatch_waiters();
+        if let Some(done) = self.completion.take().filter(|done| !done.is_cancelled()) {
+            let _ = slot.cancelled.send(Some(done));
+        } else {
+            service.release_reader(self.index);
         }
     }
 }
@@ -122,6 +132,14 @@ async fn optional_abort(signal: Option<&CancellationToken>) {
 }
 
 impl TranscriptSearchService {
+    pub(super) fn release_reader(self: &Rc<Self>, index: usize) {
+        let slot = &self.readers.slots[index];
+        if slot.state.get() == State::Busy && slot.worker.worker().is_some() {
+            slot.state.set(State::Idle);
+            self.dispatch_waiters();
+        }
+    }
+
     pub(super) fn reader_admitted(self: &Rc<Self>, index: usize) {
         self.readers.slots[index].state.set(State::Idle);
         self.dispatch_waiters();
@@ -161,7 +179,7 @@ impl TranscriptSearchService {
             .iter()
             .enumerate()
             .find_map(|(index, slot)| {
-                if slot.state.get() != State::Idle {
+                if !slot.idle() {
                     return None;
                 }
                 let worker = slot.worker.worker()?;
@@ -170,7 +188,7 @@ impl TranscriptSearchService {
                     service: Rc::downgrade(self),
                     index,
                     worker,
-                    executing: false,
+                    completion: None,
                 })
             })
     }
@@ -266,23 +284,24 @@ impl TranscriptSearchService {
         let frames = search_frames(request.search.clone(), request.allowed_chats.clone())?;
         let framing = executing.elapsed();
         let session = lease.worker.begin_session()?;
-        lease.executing = true;
+        let done = CancellationToken::new();
+        lease.completion = Some(done.clone());
         let response = tokio::select! { biased;
             () = request.execution_signal.cancelled() => Err(WorkerError::Timeout("SEARCH_TIMEOUT")),
-            reply = session.request(frames.into_iter().map(ReaderRequest::Search), None, self.reader_request_timeout, |candidate| {
+            reply = session.interruptible_request(done.drop_guard(), frames.into_iter().map(ReaderRequest::Search), request.admission_signal, self.reader_request_timeout, |candidate| {
                 if matches!(candidate, ReaderEvent::SearchResult(_)) { Response::Complete } else { Response::Continue }
             }) => reply,
         };
-        if matches!(
-            response,
-            Err(WorkerError::Aborted | WorkerError::Timeout(_))
-        ) {
+        if matches!(response, Err(WorkerError::Aborted)) {
+            return Err(SearchServiceError::Aborted);
+        }
+        if matches!(response, Err(WorkerError::Timeout(_))) {
             drop(lease);
             self.state.borrow_mut().latency.record_timed_out();
             self.warn_timeout(&request, admission, framing, executing.elapsed());
             return Err(SearchServiceError::Timeout);
         }
-        lease.executing = false;
+        lease.completion = None;
         let event = match response {
             Ok(event) => event,
             Err(error) => {

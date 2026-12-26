@@ -194,6 +194,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#workflowList.workflowRuns;
 	}
 
+	get workflowRunsAvailable(): boolean {
+		return this.#workflowList.workflowRunsAvailable;
+	}
+
 	get sidebarOrder(): readonly string[] {
 		return this.#sidebarOrder;
 	}
@@ -307,10 +311,8 @@ export class ChatSessionsStore implements ChatSessionsPort {
 						typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
 					this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
 					this.#presentationFallback.clear();
-					this.#workflowList = {
-						workflowRuns: res.workflowRuns,
-						sidebarOrder: res.sidebarOrder,
-					};
+					const { workflowRuns, sidebarOrder, workflowRunsAvailable } = res;
+					this.#workflowList = { workflowRuns, sidebarOrder, workflowRunsAvailable };
 					this.#tags.reconciliation.settleFetch(fetchGeneration);
 					this.#latestSuccessfulFetchGeneration = fetchGeneration;
 					this.chatListStatus = 'ready';
@@ -524,7 +526,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			await removeRemoteChat(chatId);
 		} catch (err) {
 			console.error('[ChatSessionsStore] Delete failed:', err);
-			this.#deps.notifyError?.(m.notifications_delete_chat_failed());
+			this.#deps.notifyError?.(err instanceof Error ? err.message : m.notifications_delete_chat_failed());
 			await this.quietRefreshChats();
 		}
 	}

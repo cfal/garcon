@@ -106,6 +106,7 @@ describe('ChatBoardTransitionDialog', () => {
 					lastSelectedChatId: null,
 					total: 0,
 					workflowRuns: [],
+					workflowRunsAvailable: true,
 					sidebarOrder: [],
 				}),
 		});
@@ -252,6 +253,7 @@ describe('ChatBoardTransitionDialog', () => {
 					lastSelectedChatId: null,
 					total: 0,
 					workflowRuns: [],
+					workflowRunsAvailable: true,
 					sidebarOrder: [],
 				}),
 		});

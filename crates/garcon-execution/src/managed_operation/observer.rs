@@ -46,7 +46,8 @@ use super::{
 
 pub const MAX_SIGNALS_PER_TURN: usize = 1024;
 pub const MAX_SIGNAL_BYTES_PER_TURN: usize = 1024 * 1024;
-pub const MAX_COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
+pub const MAX_COMMAND_OUTPUT_BYTES: usize =
+    garcon_contract::workflows::WORKFLOW_SHELL_OUTPUT_MAX_BYTES;
 pub const MAX_AGENT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PENDING_WATCHES: usize = 1024;
 pub const MALFORMED_WORKFLOW_SIGNAL_CODE: &str = "WORKFLOW_SIGNAL_MALFORMED";
@@ -96,6 +97,7 @@ impl DirectDispatchFailures for ChatExecutionCoordinator {
 struct ChannelOutput {
     content: String,
     next_offset: Option<u64>,
+    starts_late: bool,
     gapped: bool,
 }
 
@@ -125,7 +127,7 @@ struct WatchState {
     command: CommandEvidence,
     signals: usize,
     signal_bytes: usize,
-    signal_limit_exceeded: bool,
+    signal_limit: Option<ManagedUnknownReason>,
     pending_signals: BTreeMap<u64, PendingSignal>,
     gap: Option<ManagedUnknownReason>,
     signal_rejected: bool,
@@ -585,23 +587,24 @@ impl ManagedTurnObserver {
                             None
                         }
                     };
-                    let mut exceeded = state.signal_limit_exceeded;
                     for (index, script) in event.scripts.iter().enumerate() {
                         let ordinal = script.request_ordinal;
                         let bytes = script.source.as_ref().map_or(0, |source| source.len());
-                        if exceeded
-                            || state.signals >= MAX_SIGNALS_PER_TURN
-                            || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
-                        {
-                            if !state.signal_limit_exceeded {
-                                state.signal_limit_exceeded = true;
+                        if state.signal_limit.is_none() {
+                            if state.signals >= MAX_SIGNALS_PER_TURN {
+                                state.signal_limit =
+                                    Some(ManagedUnknownReason::SignalLimitExceeded);
+                            } else if state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN {
+                                state.signal_limit =
+                                    Some(ManagedUnknownReason::SignalSourceLimitExceeded);
                                 self.limit_exceeded(
                                     &watch.key,
-                                    "workflow signals",
+                                    "signal script source",
                                     MAX_SIGNAL_BYTES_PER_TURN,
                                 );
                             }
-                            exceeded = true;
+                        }
+                        if state.signal_limit.is_some() {
                             if let Some(occurrence) = occurrence(script) {
                                 let code = script
                                     .source
@@ -863,7 +866,11 @@ fn observe_turn_row(state: &mut WatchState, row: &LedgerRow) {
                 CommandOutputChannel::Stderr => &mut command.stderr,
             };
             if output.offset != channel.next_offset.unwrap_or(0) {
-                channel.gapped = true;
+                if channel.next_offset.is_none() {
+                    channel.starts_late = true;
+                } else {
+                    channel.gapped = true;
+                }
             }
             channel.next_offset = Some(output.offset + utf16::len(&output.content) as u64);
             let room = MAX_COMMAND_OUTPUT_BYTES - retained;
@@ -905,12 +912,15 @@ impl CommandEvidence {
     fn outcome(&self) -> Option<ManagedCommandOutcome> {
         let result = self.result.as_ref()?;
         let gapped = self.stdout.gapped || self.stderr.gapped;
+        let starts_late = self.stdout.starts_late || self.stderr.starts_late;
         let capture = match result.capture {
             _ if self.overflowed => CommandCapture::Incomplete,
-            CommandCapture::Complete if gapped || self.conflicting => CommandCapture::Incomplete,
+            _ if self.conflicting || gapped => CommandCapture::Incomplete,
+            CommandCapture::Complete if starts_late => CommandCapture::Incomplete,
             capture => capture,
         };
         Some(ManagedCommandOutcome {
+            outcome: result.outcome,
             exit_code: result.exit_code,
             signal: result.signal.clone(),
             capture,
@@ -955,10 +965,8 @@ fn settle_evidence(
             reason: ManagedUnknownReason::PublicationGap,
         };
     }
-    if state.signal_limit_exceeded {
-        return ManagedTurnEvidence::Unknown {
-            reason: ManagedUnknownReason::SignalLimitExceeded,
-        };
+    if let Some(reason) = state.signal_limit {
+        return ManagedTurnEvidence::Unknown { reason };
     }
     if state.signal_rejected {
         return ManagedTurnEvidence::Failed {

@@ -6,8 +6,12 @@ use crate::workflows::driver::{
     recovery::Retry,
 };
 use garcon_contract::workflows::WorkflowSeverity;
-use garcon_stores::workflows::records::ExtendBudgetRequest;
-use garcon_workflows::Domain;
+use garcon_stores::workflows::{limits::MAX_BRANCH_DEPTH, records::ExtendBudgetRequest};
+use garcon_workflows::{Domain, Limits};
+
+const _: () = assert!(
+    garcon_stores::workflows::limits::MAX_COMMIT_ENTRIES == Limits::MAX_EVALUATION_COMMIT_ENTRIES
+);
 
 pub(super) fn parallel_writers(count: usize) -> String {
     let members = (0..count)
@@ -22,6 +26,30 @@ async def run(wf, inputs):
     return await wf.parallel({{{members}}})
 
 workflow(name="Wide", run=run)
+"#
+    )
+}
+
+fn nested_parallel(depth: usize) -> String {
+    let members = (0..depth)
+        .rev()
+        .map(|index| {
+            let body = if index + 1 == depth {
+                r#"return (await branch.start_chat_blocking("Draft.", name="write"))["text"]"#
+                    .to_owned()
+            } else {
+                let inner = index + 1;
+                format!(r#"return await branch.parallel({{"m{inner}": member{inner}}})"#)
+            };
+            format!("    async def member{index}(branch):\n        {body}\n")
+        })
+        .collect::<String>();
+    format!(
+        r#"
+async def run(wf, inputs):
+{members}    return await wf.parallel({{"m0": member0}})
+
+workflow(name="Deep", run=run)
 "#
     )
 }
@@ -117,10 +145,10 @@ fn an_unknown_snapshot_tag_blocks_before_replay() {
 }
 
 #[test]
-fn a_frontier_wider_than_one_atomic_commit_blocks_without_partial_admission() {
+fn a_frontier_beyond_the_branch_limit_blocks_without_partial_admission() {
     on_local(async {
         let harness = Harness::open().await;
-        harness.start(&parallel_writers(257), 300).await;
+        harness.start(&parallel_writers(1_001), 300).await;
         harness.driver.wake(RUN);
         let run = harness
             .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
@@ -128,7 +156,36 @@ fn a_frontier_wider_than_one_atomic_commit_blocks_without_partial_admission() {
         let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
             panic!("expected a blocked terminal");
         };
+        assert_eq!(diagnostic.code, "branch-limit");
+        assert!(harness.operations().await.is_empty());
+        settle_quietly().await;
+        assert_eq!(harness.managed.count(), 0);
+        assert_eq!(harness.admission.calls.get(), 0);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_frontier_refused_by_the_store_blocks_without_partial_admission() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start(&nested_parallel(MAX_BRANCH_DEPTH + 1), 1)
+            .await;
+        harness.driver.wake(RUN);
+        let run = harness
+            .until_run("the refused frontier", |run| {
+                run.summary.status == RunStatus::Blocked
+            })
+            .await;
+        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
+            panic!("expected a blocked terminal");
+        };
         assert_eq!(diagnostic.code, "workflow-commit-refused");
+        assert_eq!(
+            diagnostic.message,
+            format!("A branch path is limited to {MAX_BRANCH_DEPTH} segments.")
+        );
         assert!(harness.operations().await.is_empty());
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 0);

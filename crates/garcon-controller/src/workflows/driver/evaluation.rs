@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowData, WorkflowDiagnostic, WorkflowObservationKind,
@@ -28,6 +28,7 @@ pub(super) struct LiveJob {
 pub(super) struct Frontier {
     pub(super) commit: Option<JournalCommit>,
     pub(super) pending: Vec<OperationRecord>,
+    pub(super) pending_with_receipt: BTreeSet<String>,
     pub(super) signals: BTreeMap<String, String>,
     pub(super) closable: Vec<ClosableIntake>,
 }
@@ -132,6 +133,7 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         }
         frontier.signals.insert(id, subscription.signal_id.clone());
     }
+    frontier.pending_with_receipt = history.pending_with_receipt;
     frontier.pending = job
         .operations
         .into_iter()

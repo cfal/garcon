@@ -4,6 +4,7 @@ use std::{
 };
 
 use garcon_base::log::Logger;
+use garcon_contract::chat_id::ChatId;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::workflows::{
     WorkflowData, WorkflowDelivery, WorkflowOperationKind, WorkflowSettings, WorkflowTurnKind,
@@ -22,13 +23,17 @@ use garcon_stores::workflows::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    super::launch::LaunchBatch,
+    super::{
+        launch::LaunchBatch,
+        settlement::{dispatch_reason, session_limit_reached},
+    },
     DISPATCH_DRAIN_GRACE, PassEnd, WorkflowDriver,
     command::{Dispatch, ManagedRequest, Reservation, managed_request},
     observe::{Recorded, SignalIntake, Watched, failed, unknown},
     pass::{MAX_PREPARED_PER_PASS, RunContext},
     ports::{ApprovedLaunch, LaunchCheck, TurnEvents},
     recovery::PROBE_INTERVAL,
+    sessions::SessionDemand,
 };
 
 const RECHECK_ROUNDS: usize = 4;
@@ -36,6 +41,7 @@ const SHUT_DOWN: &str = "The controller shut down before this attempt was dispat
 
 #[derive(Default)]
 pub(super) struct LiveAttempt {
+    pub(super) session: Cell<Option<super::sessions::SessionPermit>>,
     pub(super) number: Cell<Option<u32>>,
     pub(super) dispatched_turn: RefCell<Option<ManagedTurnKey>>,
     fence: ManagedAttemptFence,
@@ -111,6 +117,7 @@ impl WorkflowDriver {
                 Submission::Launch(prepared) => driver.drive_attempt(run, *prepared, &live).await,
                 Submission::Resume(candidate) => driver.resume_turn(run, candidate, &live).await,
             }
+            live.session.take();
             let attempts = &mut driver.state.borrow_mut().attempts;
             if attempts
                 .get(&key)
@@ -154,6 +161,11 @@ impl WorkflowDriver {
         }
     }
 
+    pub(super) fn readmit(&self, run_id: &str) {
+        self.retire_evaluation(run_id);
+        self.wake(run_id);
+    }
+
     pub(super) async fn refuse_before_claim(
         &self,
         run: &RunContext,
@@ -169,32 +181,79 @@ impl WorkflowDriver {
             .refuse_launch(run.run_id.clone(), operation_id.to_owned(), reason.into())
             .await
         {
-            Ok(()) => self.wake(&run.run_id),
+            Ok(()) => self.readmit(&run.run_id),
             Err(error) => {
                 self.commit_refused(&run.run_id, run.version, &error).await;
             }
         }
     }
 
+    fn reserve_child(&self, chat_id: &ChatId, run: &RunContext, live: &LiveAttempt) -> Option<()> {
+        let child = match self
+            .deps
+            .registry
+            .reserve_workflow_child(chat_id.clone(), &run.run_id)
+        {
+            Ok(child) => child,
+            Err(error) => {
+                self.logger.warn(&format!(
+                    "Workflow run {} could not bind its child: {error}",
+                    run.run_id
+                ));
+                return None;
+            }
+        };
+        live.fence.bind_child(child).ok()
+    }
+
     pub(super) async fn claim(
         &self,
         run: &RunContext,
         operation_id: &str,
-        reservation: AttemptReservation,
+        executor: &str,
+        demand: SessionDemand<'_>,
         live: &LiveAttempt,
-    ) -> Option<AttemptRef> {
+    ) -> Option<(AttemptRef, Reservation)> {
         let run_id = &run.run_id;
+        if !self.wait_for_session(run_id, demand, live).await {
+            return None;
+        }
+        let chat_id = match demand {
+            SessionDemand::Child(_) => (self.deps.allocate_chat_id)()
+                .map_err(|error| {
+                    self.logger.warn(&format!(
+                        "Workflow run {run_id} could not reserve a chat: {error}"
+                    ));
+                })
+                .ok()?,
+            SessionDemand::Resume { chat_id, .. } => chat_id.clone(),
+        };
+        let reservation = Reservation {
+            chat_id,
+            request_id: (self.deps.new_id)(),
+            turn_id: (self.deps.new_id)(),
+            client_message_id: (self.deps.new_id)(),
+        };
         let request = ClaimRequest {
             run_id: run_id.clone(),
             operation_id: operation_id.to_owned(),
-            reservation,
+            reservation: AttemptReservation {
+                executor_id: executor.to_owned(),
+                chat_id: Some(reservation.chat_id.to_string()),
+                request_id: reservation.request_id.clone(),
+                turn_id: reservation.turn_id.clone(),
+                client_message_id: reservation.client_message_id.clone(),
+            },
         };
         let mut first_check = true;
         let claim = loop {
+            live.session
+                .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
             let error = match self.deps.journal.prepare_claim(request.clone()) {
                 Ok(claim) => break claim,
                 Err(error) => error,
             };
+            live.session.take();
             match error.downcast_ref::<DomainError>() {
                 Some(e) if e.code == ErrorCode::EXECUTOR_NOT_FOUND => {
                     self.refuse_before_claim(
@@ -218,22 +277,25 @@ impl WorkflowDriver {
             }
             if first_check {
                 first_check = false;
-                self.wake(run_id);
+                self.readmit(run_id);
             }
             tokio::select! {
                 () = self.cancel.cancelled() => return None,
                 () = live.cancelling.cancelled() => return None,
+                () = live.retired.cancelled() => return None,
                 () = tokio::time::sleep(PROBE_INTERVAL) => {}
             }
-            if !self.wait_unfenced(run_id).await || self.sealed() || live.cancelling.is_cancelled()
-            {
+            if !self.wait_for_session(run_id, demand, live).await {
                 return None;
             }
         };
+        if matches!(demand, SessionDemand::Child(_)) {
+            self.reserve_child(&reservation.chat_id, run, live)?;
+        }
         match claim.await {
-            Ok(ClaimOutcome::Claimed { attempt }) => Some(attempt),
+            Ok(ClaimOutcome::Claimed { attempt }) => Some((attempt, reservation)),
             Ok(ClaimOutcome::BudgetLimited { .. }) => {
-                self.wake(run_id);
+                self.readmit(run_id);
                 None
             }
             Err(error) => {
@@ -288,50 +350,12 @@ impl WorkflowDriver {
         if self.sealed() || live.cancelling.is_cancelled() {
             return;
         }
-        let chat_id = match (self.deps.allocate_chat_id)() {
-            Ok(chat_id) => chat_id,
-            Err(error) => {
-                self.logger.warn(&format!(
-                    "Workflow run {} could not reserve a chat: {error}",
-                    run.run_id
-                ));
-                return;
-            }
-        };
-        let child = match self
-            .deps
-            .registry
-            .reserve_workflow_child(chat_id.clone(), &run.run_id)
-        {
-            Ok(child) => child,
-            Err(error) => {
-                self.logger.warn(&format!(
-                    "Workflow run {} could not bind its child: {error}",
-                    run.run_id
-                ));
-                return;
-            }
-        };
-        if live.fence.bind_child(child).is_err() {
-            return;
-        }
-        let reservation = Reservation {
-            chat_id,
-            request_id: (self.deps.new_id)(),
-            turn_id: (self.deps.new_id)(),
-            client_message_id: (self.deps.new_id)(),
-        };
-        let Some(attempt) = self
+        let Some((attempt, reservation)) = self
             .claim(
                 &run,
                 &prepared.operation_id,
-                AttemptReservation {
-                    executor_id: prepared.launch.executor_id.clone(),
-                    chat_id: Some(reservation.chat_id.to_string()),
-                    request_id: reservation.request_id.clone(),
-                    turn_id: reservation.turn_id.clone(),
-                    client_message_id: reservation.client_message_id.clone(),
-                },
+                &prepared.launch.executor_id,
+                SessionDemand::Child(prepared.launch.generation),
                 live,
             )
             .await
@@ -426,7 +450,7 @@ impl WorkflowDriver {
             Err(ManagedDispatchError::Refused(error)) => {
                 self.settle(
                     &watched,
-                    failed(&format!("The dispatch was refused: {error}")),
+                    failed(&dispatch_reason("The dispatch was refused", error.as_ref())),
                 )
                 .await;
             }
@@ -434,9 +458,15 @@ impl WorkflowDriver {
                 let recorded = self
                     .settle(
                         &watched,
-                        unknown(&format!("The dispatch outcome is uncertain: {error}")),
+                        unknown(&dispatch_reason(
+                            "The dispatch outcome is uncertain",
+                            error.as_ref(),
+                        )),
                     )
                     .await;
+                if session_limit_reached(error.as_ref()) {
+                    return;
+                }
                 if typed {
                     self.submit_receipt(&watched, submission(None, events))
                         .await;

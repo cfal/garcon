@@ -1,5 +1,6 @@
 use super::*;
 use garcon_contract::{chat_modes::PermissionMode, script_permissions::ScriptPermissions};
+use garcon_stores::workflows::records::AttemptReservation;
 use serde_json::json;
 
 #[test]

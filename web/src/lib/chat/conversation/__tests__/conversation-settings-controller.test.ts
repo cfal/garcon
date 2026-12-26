@@ -568,6 +568,7 @@ describe('ConversationSettingsController', () => {
 			total: 1,
 			lastSelectedChatId: entry.id,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: [entry.id],
 		};
 		const fetchChats = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(latest);
@@ -585,6 +586,7 @@ describe('ConversationSettingsController', () => {
 			total: 1,
 			lastSelectedChatId: entry.id,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: [entry.id],
 		});
 		await before;

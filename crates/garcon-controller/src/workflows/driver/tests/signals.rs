@@ -1,4 +1,5 @@
 use super::*;
+use garcon_contract::garcon_workflow_signal::WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES;
 
 pub(super) const SIGNAL_FAN_OUT: &str = r#"
 async def run(wf, inputs):
@@ -8,6 +9,29 @@ async def run(wf, inputs):
 
 workflow(name="Signal script", run=run)
 "#;
+
+const SIGNAL_COUNT: &str = r#"
+async def run(wf, inputs):
+    async def count(branch, item):
+        return item["key"]
+    return await wf.each_signal("Find.", name="producer", signal="finding", schema={"claim": "text"}, callback=count)
+
+workflow(name="Signal count", run=run)
+"#;
+
+fn largest_claim_text() -> String {
+    "x".repeat(WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES - r#"{"claim":""}"#.len())
+}
+
+fn largest_claim() -> String {
+    let claim = format!(r#"{{"claim":"{}"}}"#, largest_claim_text());
+    assert_eq!(claim.len(), WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES);
+    claim
+}
+
+fn largest_claim_item_bytes() -> usize {
+    WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES + "finding".len() + "K000".len()
+}
 
 pub(super) fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
     harness.managed.emit(
@@ -27,8 +51,12 @@ pub(super) fn queue_signal_script(harness: &Harness, turn: &ManagedTurnKey) {
 }
 
 async fn script_producer(harness: &Harness) -> ManagedTurnKey {
+    running_producer(harness, SIGNAL_FAN_OUT).await
+}
+
+async fn running_producer(harness: &Harness, source: &str) -> ManagedTurnKey {
     harness.managed.signal_scripts.enabled.set(true);
-    harness.start(SIGNAL_FAN_OUT, 1).await;
+    harness.start(source, 1).await;
     harness.driver.wake(RUN);
     harness.until_dispatched(1).await;
     let dispatched = harness.managed.dispatched(0);
@@ -158,6 +186,141 @@ fn signal_source_errors_fail_intake_while_an_interrupted_step_leaves_a_gap() {
             assert_eq!(harness.operations().await.len(), 1);
             harness.close().await;
         }
+    });
+}
+
+#[test]
+fn a_block_beyond_the_attempt_signal_budget_fails_the_producer_with_that_limit() {
+    use garcon_stores::workflows::{
+        limits::MAX_ATTEMPT_SIGNAL_BYTES,
+        records::{SignalBatchItem, SignalBatchRequest},
+    };
+
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = running_producer(&harness, SIGNAL_COUNT).await;
+        let operation_id = harness.operations().await[0].id.clone();
+        let claim = largest_claim();
+        let items = (0..MAX_ATTEMPT_SIGNAL_BYTES / largest_claim_item_bytes())
+            .map(|index| SignalBatchItem {
+                signal_id: "finding".into(),
+                item_key: format!("K{index:03}"),
+                data: WorkflowData::from([("claim".into(), json!(largest_claim_text()))]),
+            })
+            .collect();
+        harness
+            .journal
+            .record_signal_batch(SignalBatchRequest {
+                run_id: RUN.into(),
+                producer_operation_id: operation_id,
+                attempt: 1,
+                items,
+            })
+            .await
+            .expect("the items within the budget are recorded");
+        harness.managed.signal(&producer, "K-last", &claim);
+        harness.managed.succeed(&producer, "Final answer");
+        let attempts = harness
+            .until_attempts("the refused producer", |attempts| {
+                attempts[0].status == AttemptStatus::Failed
+            })
+            .await;
+        assert_eq!(
+            attempts[0].reason.as_deref(),
+            Some(
+                format!("This producer attempt exhausted its signal budget of {MAX_ATTEMPT_SIGNAL_BYTES} bytes.")
+                    .as_str()
+            )
+        );
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_block_beyond_the_turn_signal_budget_leaves_the_producer_unknown_with_that_limit() {
+    use garcon_execution::managed_operation::observer::MAX_SIGNAL_BYTES_PER_TURN;
+
+    on_local(async {
+        let harness = Harness::open().await;
+        let producer = running_producer(&harness, SIGNAL_COUNT).await;
+        let claim = largest_claim();
+        let blocks = MAX_SIGNAL_BYTES_PER_TURN / largest_claim_item_bytes() + 1;
+        for index in 0..blocks {
+            harness
+                .managed
+                .signal(&producer, &format!("K{index:03}"), &claim);
+        }
+        harness.managed.succeed(&producer, "Final answer");
+        harness
+            .until_attempts("the stopped producer", |attempts| {
+                attempts[0].status == AttemptStatus::Unknown
+            })
+            .await;
+        let evidence = events(&harness).await;
+        assert_eq!(
+            evidence
+                .iter()
+                .filter(|entry| matches!(entry.event, JournalEventKind::Signal { .. }))
+                .count(),
+            blocks - 1
+        );
+        assert!(matches!(
+            evidence.last().map(|entry| &entry.event),
+            Some(JournalEventKind::Unknown { reason, .. })
+                if reason == &format!(
+                    "The producer's turn is limited to {MAX_SIGNAL_BYTES_PER_TURN} bytes of signal data, so a later block was not recorded."
+                )
+        ));
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn an_oversized_signal_block_fails_the_producer_with_the_block_limits() {
+    use garcon_contract::garcon_workflow_signal::WORKFLOW_SIGNALS_PER_MESSAGE_MAX;
+    use garcon_contract::script::{SCRIPT_MAX_EMITTED_BYTES, ScriptErrorCode};
+    use garcon_contract::script_result::ScriptResultStatus;
+
+    on_local(async {
+        let harness = Harness::open().await;
+        let turn = script_producer(&harness).await;
+        let steps = &harness.managed.signal_scripts;
+        steps
+            .replies
+            .borrow_mut()
+            .push_back(ScriptStepReply::Failed {
+                library_id: None,
+                code: ScriptErrorCode::ResultTooLarge,
+                line: Some(1),
+                message: "Emitted signals exceed the size or count limits.".into(),
+            });
+        queue_signal_script(&harness, &turn);
+        harness.managed.succeed(&turn, "Complete");
+        let attempts = harness
+            .until_attempts("the refused block", |attempts| {
+                attempts[0].status == AttemptStatus::Failed
+            })
+            .await;
+        assert_eq!(
+            attempts[0].reason.as_deref(),
+            Some(
+                format!("A signal block is limited to {WORKFLOW_SIGNALS_PER_MESSAGE_MAX} signals of at most {WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES} bytes each, within {SCRIPT_MAX_EMITTED_BYTES} bytes.")
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            *steps.recorded.borrow(),
+            [(
+                "00000000-0000-4000-8000-000000000004".into(),
+                ScriptResultStatus::Error,
+                Some("SIGNAL_LIMIT_EXCEEDED".to_owned()),
+            )]
+        );
+        assert!(!intake_closed(&events(&harness).await));
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
     });
 }
 
@@ -403,6 +566,125 @@ fn signal_script_uses_the_message_limit_not_the_interactive_call_limit() {
     });
 }
 
+const SIGNAL_BURST: &str = r#"
+async def run(wf, inputs):
+    async def verify(branch, item):
+        return (await branch.ask("Check.", name="check", choices=[{"id": "ok"}], data=item["data"]))["choice"]
+    return await wf.each("Find.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"alpha": verify, "beta": verify, "delta": verify, "gamma": verify})
+
+workflow(name="Signal burst", run=run)
+"#;
+
+async fn all_operations(harness: &Harness) -> Vec<OperationRecord> {
+    let mut operations = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = harness
+            .journal
+            .operations(RUN.into(), cursor)
+            .await
+            .expect("operations page");
+        cursor = page.next_cursor;
+        operations.extend(page.items);
+        if cursor.is_none() {
+            return operations;
+        }
+    }
+}
+
+#[test]
+fn a_full_signal_reply_reaches_four_subscribers_exactly_once() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(SIGNAL_BURST, 1).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let producer = harness.managed.dispatched(0).turn;
+        let items: Vec<_> = (0..64)
+            .map(|index| {
+                json!({
+                    "name":"finding", "key":format!("F-{index}"), "data":{"claim":format!("sample-{index}")},
+                })
+            })
+            .collect();
+        harness
+            .managed
+            .signal_scripts
+            .replies
+            .borrow_mut()
+            .push_back(serde_json::from_value(json!({"kind":"emitted", "items":items})).unwrap());
+        queue_signal_script(&harness, &producer);
+        harness.managed.succeed(&producer, "Finished.");
+        let burst = harness
+            .until_run("the complete signal burst or a refusal", |run| {
+                run.summary.attention.awaiting_decision == 256
+                    || run.summary.status == RunStatus::Blocked
+            })
+            .await;
+        assert_eq!(burst.summary.status, RunStatus::Active);
+        let operations = all_operations(&harness).await;
+        assert_eq!(operations.len(), 257);
+        let children: Vec<_> = operations
+            .iter()
+            .filter(|operation| operation.action_id == "check")
+            .collect();
+        assert_eq!(children.len(), 256);
+        assert_eq!(
+            children
+                .iter()
+                .map(|operation| operation.id.as_str())
+                .collect::<BTreeSet<_>>()
+                .len(),
+            256
+        );
+        for index in 0..64 {
+            let key = format!("F-{index}");
+            let deliveries: Vec<_> = children
+                .iter()
+                .filter(|operation| {
+                    matches!(operation.causes.as_slice(), [WorkflowCause::Signal { item_key, .. }] if item_key == &key)
+                })
+                .collect();
+            assert_eq!(deliveries.len(), 4, "signal {key}");
+        }
+        for operation in children.into_iter().rev() {
+            harness
+                .journal
+                .decide(DecideRequest {
+                    approve_bypass: false,
+                    selections: Vec::new(),
+                    bypass_settings: None,
+                    receipt: receipt(&format!("decide-{}", operation.id)),
+                    run_id: RUN.into(),
+                    operation_id: operation.id.clone(),
+                    choice_id: "ok".into(),
+                    fields: WorkflowData::new(),
+                })
+                .await
+                .expect("the burst decision is recorded");
+        }
+        harness.driver.wake(RUN);
+        let run = harness
+            .until_run("all burst callbacks complete", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        let Some(RunTerminal::Completed { result }) = run.terminal else {
+            panic!("expected the burst result");
+        };
+        assert_eq!(result.as_object().unwrap().len(), 4);
+        for subscriber in ["alpha", "beta", "delta", "gamma"] {
+            let values = result[subscriber].as_array().unwrap();
+            assert_eq!(values.len(), 64, "subscriber {subscriber}");
+            for (index, item) in values.iter().enumerate() {
+                assert_eq!(item, &json!({"key":format!("F-{index}"), "value":"ok"}));
+            }
+        }
+        assert_eq!(harness.managed.count(), 1);
+        harness.close().await;
+    });
+}
+
 #[test]
 fn an_oversized_emission_cannot_commit_an_earlier_valid_item_in_its_block() {
     on_local(async {
@@ -424,13 +706,14 @@ fn an_oversized_emission_cannot_commit_an_earlier_valid_item_in_its_block() {
             );
         queue_signal_script(&harness, &producer);
         harness.managed.succeed(&producer, "Finished.");
-        harness
+        let attempts = harness
             .until_attempts("oversized emission failure", |attempts| {
                 attempts
                     .first()
                     .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
             })
             .await;
+        assert!(attempts[0].reason.as_deref().unwrap().contains("16384"));
         assert!(!events(&harness).await.iter().any(|entry| matches!(
             entry.event,
             JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }

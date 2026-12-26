@@ -337,8 +337,9 @@ chat list (`GET /api/v1/chats`) and transcript page (`GET /api/v1/chats/messages
 are not CLI operations: the private controller listener answers 404 and the
 gateway refuses them with `CLI_ACCESS_DENIED` without forwarding. Browser search
 and history contracts remain unchanged. The browser chat list keeps its chat
-fields and adds the required `workflowRuns` summaries and `sidebarOrder`. Both
-are browser-only data that no CLI operation returns.
+fields and adds the required `workflowRuns` summaries, `sidebarOrder` and the
+`workflowRunsAvailable` flag. All three are browser-only data that no CLI
+operation returns.
 
 Ordinary workspace CLI access covers chat commands, catalogs, search, metadata,
 tickets, scheduled prompts, and redacted executor listing. Executor administration, connection

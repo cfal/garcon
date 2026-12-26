@@ -1,7 +1,7 @@
 use std::{cell::RefCell, time::Duration};
 
 use async_trait::async_trait;
-use garcon_chats::registry_contracts::WorkflowRunEntry;
+use garcon_chats::{registry_contracts::WorkflowRunEntry, store::ChatRemovalReason};
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
@@ -23,9 +23,11 @@ const RUN_GONE: &str = "1783725900000105";
 struct Summaries {
     calls: std::cell::Cell<usize>,
     batches: RefCell<Vec<Vec<WorkflowSidebarRun>>>,
+    failures: RefCell<Vec<Option<(ErrorCode, u16)>>>,
     entered: Notify,
     gate: RefCell<Option<Rc<Notify>>>,
     registration: RefCell<Option<(Rc<ChatRegistry>, String)>>,
+    chat_removal: RefCell<Option<(Rc<ChatRegistry>, String)>>,
 }
 
 #[async_trait(?Send)]
@@ -40,12 +42,23 @@ impl WorkflowSidebarSummaries for Summaries {
         if let Some((registry, id)) = registration {
             register_registry(&registry, &id).await;
         }
+        if self.calls.get() == 2 {
+            let chat_removal = self.chat_removal.borrow_mut().take();
+            if let Some((registry, id)) = chat_removal {
+                registry
+                    .remove_chat(&id, ChatRemovalReason::UserDeletion)
+                    .unwrap();
+            }
+        }
         let gate = self.gate.borrow().clone();
         if let Some(gate) = gate {
             gate.notified().await;
         }
-        let batches = self.batches.borrow();
         let index = self.calls.get() - 1;
+        if let Some(Some((code, status))) = self.failures.borrow().get(index) {
+            return Err(DomainError::new(*code, "Synthetic summary failure", *status, true).into());
+        }
+        let batches = self.batches.borrow();
         Ok(batches
             .get(index)
             .or_else(|| batches.last())
@@ -120,6 +133,38 @@ fn reader_registering(
     reader
 }
 
+fn storage_failure(code: ErrorCode) -> Option<(ErrorCode, u16)> {
+    Some((code, 503))
+}
+
+fn reader_failing(
+    routes: &ChatListRoutes,
+    failures: Vec<Option<(ErrorCode, u16)>>,
+) -> Rc<Summaries> {
+    let reader = reader(routes, Vec::new());
+    *reader.failures.borrow_mut() = failures;
+    reader
+}
+
+async fn grouped_routes(dir: &std::path::Path) -> ChatListRoutes {
+    let settings = Rc::new(Groups {
+        reads: Default::default(),
+        pinned: vec![A.into(), RUN_PINNED.into()],
+        normal: vec![RUN_NORMAL.into(), B.into()],
+        archived: vec![RUN_ARCHIVED.into(), C.into()],
+    });
+    configure(dir, settings, &[]).await
+}
+
+fn session_ids(reply: &Value) -> Vec<&str> {
+    reply["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect()
+}
+
 #[tokio::test]
 async fn combines_registered_runs_with_the_existing_chat_order() {
     tokio::task::LocalSet::new()
@@ -152,6 +197,7 @@ async fn combines_registered_runs_with_the_existing_chat_order() {
             let reply = request(routes).await;
             assert_eq!(summaries.calls.get(), 1);
             assert_eq!(reply["total"], 3);
+            assert_eq!(reply["workflowRunsAvailable"], true);
             assert_eq!(
                 reply["sidebarOrder"],
                 json!([A, RUN_PINNED, RUN_ORPHAN, RUN_NORMAL, B, RUN_ARCHIVED, C])
@@ -191,11 +237,147 @@ async fn combines_registered_runs_with_the_existing_chat_order() {
 async fn skips_the_summary_reader_when_no_runs_are_registered() {
     let dir = tempfile::tempdir().unwrap();
     let routes = test_routes(dir.path()).await;
-    let summaries = reader(&routes, vec![vec![summary(RUN_GONE)]]);
+    let summaries = reader_failing(
+        &routes,
+        vec![storage_failure(ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE)],
+    );
     let reply = request(routes).await;
     assert_eq!(summaries.calls.get(), 0);
     assert_eq!(reply["workflowRuns"], json!([]));
     assert_eq!(reply["sidebarOrder"], json!([A, B, C]));
+    assert_eq!(reply["workflowRunsAvailable"], true);
+}
+
+async fn assert_chats_without_runs(
+    failures: Vec<Option<(ErrorCode, u16)>>,
+    registering: Option<&str>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let routes = grouped_routes(dir.path()).await;
+    for id in [RUN_PINNED, RUN_ORPHAN, RUN_NORMAL, RUN_ARCHIVED] {
+        register(&routes, id).await;
+    }
+    let summaries = reader_failing(&routes, failures);
+    *summaries.registration.borrow_mut() =
+        registering.map(|id| (routes.registry.clone(), id.to_owned()));
+    let reply = request(routes).await;
+    assert_eq!(
+        summaries.calls.get(),
+        if registering.is_some() { 2 } else { 1 }
+    );
+    assert_eq!(reply["workflowRunsAvailable"], false);
+    assert_eq!(reply["workflowRuns"], json!([]));
+    assert_eq!(reply["sidebarOrder"], json!([A, B, C]));
+    assert_eq!(session_ids(&reply), [A, B, C]);
+    assert_eq!(reply["total"], 3);
+}
+
+#[tokio::test]
+async fn lists_chats_without_runs_when_workflow_storage_cannot_be_read() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for code in [
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+                ErrorCode::WORKFLOW_SCHEMA_INCOMPATIBLE,
+            ] {
+                assert_chats_without_runs(vec![storage_failure(code)], None).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn lists_chats_without_runs_when_storage_fails_during_the_recheck() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let unavailable = storage_failure(ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE);
+            let failed_recheck = vec![None, unavailable];
+            assert_chats_without_runs(failed_recheck, Some(RUN_GONE)).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refreshes_the_chat_registry_when_storage_fails_during_the_recheck() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let routes = test_routes(dir.path()).await;
+            register(&routes, RUN_PINNED).await;
+            let summaries = reader(&routes, vec![vec![summary(RUN_PINNED)]]);
+            *summaries.failures.borrow_mut() = vec![
+                None,
+                storage_failure(ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE),
+            ];
+            *summaries.registration.borrow_mut() =
+                Some((routes.registry.clone(), RUN_NORMAL.into()));
+            *summaries.chat_removal.borrow_mut() = Some((routes.registry.clone(), B.into()));
+            let reply = request(routes).await;
+            assert_eq!(summaries.calls.get(), 2);
+            assert_eq!(reply["workflowRunsAvailable"], false);
+            assert_eq!(reply["workflowRuns"], json!([]));
+            assert_eq!(reply["sidebarOrder"], json!([A, C]));
+            assert_eq!(session_ids(&reply), [A, C]);
+            assert_eq!(reply["total"], 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovers_availability_when_the_registration_recheck_succeeds() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let routes = test_routes(dir.path()).await;
+            register(&routes, RUN_PINNED).await;
+            let summaries = reader(
+                &routes,
+                vec![vec![], vec![summary(RUN_PINNED), summary(RUN_NORMAL)]],
+            );
+            *summaries.failures.borrow_mut() = vec![
+                storage_failure(ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE),
+                None,
+            ];
+            *summaries.registration.borrow_mut() =
+                Some((routes.registry.clone(), RUN_NORMAL.into()));
+            let reply = request(routes).await;
+            assert_eq!(summaries.calls.get(), 2);
+            assert_eq!(reply["workflowRunsAvailable"], true);
+            assert_eq!(
+                reply["workflowRuns"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|run| run["runId"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                [RUN_PINNED, RUN_NORMAL]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn other_summary_failures_still_fail_the_chat_list() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            for (code, status) in [
+                (ErrorCode::INTERNAL_ERROR, 500),
+                (ErrorCode::WORKFLOW_NOT_FOUND, 404),
+                (ErrorCode::WORKFLOW_CONFLICT, 409),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let routes = test_routes(dir.path()).await;
+                register(&routes, RUN_PINNED).await;
+                reader_failing(&routes, vec![Some((code, status))]);
+                let Err(error) = routes.list(&CancellationToken::new()).await else {
+                    panic!("{code:?} must fail the chat list");
+                };
+                let error = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!((error.code, error.status), (code, status));
+                assert!(error.retryable);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -215,6 +397,7 @@ async fn rechecks_once_when_a_run_is_registered_during_the_summary_read() {
             );
             let reply = request(routes).await;
             assert_eq!(summaries.calls.get(), 2);
+            assert_eq!(reply["workflowRunsAvailable"], true);
             assert_eq!(reply["workflowRuns"].as_array().unwrap().len(), 2);
             assert!(
                 reply["sidebarOrder"]

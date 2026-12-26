@@ -19,6 +19,9 @@ pub struct Limits {
 }
 
 impl Limits {
+    pub const MAX_EVALUATION_COMMIT_ENTRIES: usize =
+        Self::SERVER.max_operations as usize + 2 * Self::SERVER.max_branches;
+
     pub const SERVER: Limits = Limits {
         max_operations: 1_000,
         max_branches: 1_000,

@@ -5,6 +5,7 @@ import { getFileRevision, resolveFileIdentity, saveText } from '$lib/api/files.j
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import type { ChatSessionsStoreDeps } from '$lib/chat/sessions/chat-sessions-contract.js';
 import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 import {
 	createLocalSettingsStore,
@@ -1212,6 +1213,90 @@ describe('createWorkspaceServices', () => {
 			activeId: CANONICAL_FILES_SURFACE_ID,
 			mru: [CANONICAL_FILES_SURFACE_ID],
 		});
+	});
+
+	async function workspaceWithRuns(listChats: NonNullable<ChatSessionsStoreDeps['listChats']>) {
+		const chatSessions = createChatSessionsStore({ listChats });
+		rootLocalSettings = createLocalSettingsStore();
+		const assembled = assembleWorkspaceServices(rootLocalSettings, 'test-client', chatSessions);
+		services = assembled.services;
+		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
+			element: document.createElement('div'),
+			attachRetainedRenderer() {},
+			focusPrimary() {},
+		});
+		services.workflows.setOwner('test-user');
+		await chatSessions.refreshChats();
+		return { chatSessions, services: assembled.services };
+	}
+
+	const liveRuns = () =>
+		chatListResponse({
+			workflowRuns: [workflowSidebarRun('run-open'), workflowSidebarRun('run-moving')],
+		});
+	const runsWithoutOpen = () =>
+		chatListResponse({ workflowRuns: [workflowSidebarRun('run-moving')] });
+	const decision = { choice: 'approved', fields: {} };
+
+	it('keeps an open run tab and unsent decisions through a refresh that reports runs unavailable', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(liveRuns())
+			.mockResolvedValueOnce(chatListResponse({ workflowRunsAvailable: false }))
+			.mockResolvedValueOnce(liveRuns())
+			.mockResolvedValueOnce(runsWithoutOpen());
+		const { chatSessions, services: workspace } = await workspaceWithRuns(listChats);
+		workspace.workflows.reconcileRunSessions(new Set(['run-open']));
+		workspace.workflows.run('run-open')?.saveDecisionDraft('op-review-1', decision);
+		workspace.workflows.reconcileRunSessions(new Set(['run-moving']));
+		workspace.workflows.run('run-moving')?.saveDecisionDraft('op-review-1', decision);
+		workspace.workflows.reconcileRunSessions(new Set());
+		expect(workspace.workflows.retainedDecisionRunIds()).toEqual(new Set(['run-open', 'run-moving']));
+		const open = workflowRunSurface('run-open');
+		await workspace.coordinator.openWorkflowSurface(open, 'window-main');
+		expect(workspace.workflows.run('run-open')?.decisionDraft('op-review-1')).toEqual(decision);
+
+		await chatSessions.quietRefreshChats();
+		expect(chatSessions.workflowRunsAvailable).toBe(false);
+		expect(chatSessions.workflowRuns).toEqual([]);
+		expect(workspace.layout.snapshot.surfaces[open.id]).toBeDefined();
+		expect(workspace.workflows.run('run-open')?.decisionDraft('op-review-1')).toEqual(decision);
+		expect(workspace.workflows.retainedDecisionRunIds()).toEqual(new Set(['run-moving']));
+
+		await chatSessions.quietRefreshChats();
+		expect(chatSessions.workflowRunsAvailable).toBe(true);
+		expect(workspace.layout.snapshot.surfaces[open.id]).toBeDefined();
+		expect(workspace.workflows.retainedDecisionRunIds()).toEqual(new Set(['run-moving']));
+		workspace.workflows.reconcileRunSessions(new Set(['run-open', 'run-moving']));
+		expect(workspace.workflows.run('run-moving')?.decisionDraft('op-review-1')).toEqual(decision);
+
+		await chatSessions.quietRefreshChats();
+		await vi.waitFor(() => {
+			expect(workspace.layout.snapshot.surfaces[open.id]).toBeUndefined();
+		});
+	});
+
+	it('closes the tab and drops the unsent decisions of a run deleted while runs are available', async () => {
+		const listChats = vi.fn().mockResolvedValueOnce(liveRuns()).mockResolvedValueOnce(runsWithoutOpen());
+		const { chatSessions, services: workspace } = await workspaceWithRuns(listChats);
+		workspace.workflows.reconcileRunSessions(new Set(['run-open']));
+		workspace.workflows.run('run-open')?.saveDecisionDraft('op-review-1', decision);
+		workspace.workflows.reconcileRunSessions(new Set(['run-moving']));
+		workspace.workflows.run('run-moving')?.saveDecisionDraft('op-review-1', decision);
+		workspace.workflows.reconcileRunSessions(new Set());
+		const deleted = workflowRunSurface('run-open');
+		const kept = workflowRunSurface('run-moving');
+		await workspace.coordinator.openWorkflowSurface(deleted, 'window-main');
+		await workspace.coordinator.openWorkflowSurface(kept, 'window-files');
+
+		await chatSessions.quietRefreshChats();
+		expect(chatSessions.workflowRunsAvailable).toBe(true);
+		await vi.waitFor(() => {
+			expect(workspace.layout.snapshot.surfaces[deleted.id]).toBeUndefined();
+		});
+		expect(workspace.layout.snapshot.surfaces[kept.id]).toBeDefined();
+		expect(workspace.workflows.run('run-open')).toBeNull();
+		expect(workspace.workflows.run('run-moving')?.decisionDraft('op-review-1')).toEqual(decision);
 	});
 
 	it('resolves partition bounds from the shared host measurement', async () => {

@@ -13,7 +13,7 @@ interface RunsAtFetchStart {
 interface DeletedRunSurfaceCloserDeps {
 	chatSessions: Pick<
 		ChatSessionsStore,
-		'onChatListFetchStart' | 'onChatListRefresh' | 'workflowRuns'
+		'onChatListFetchStart' | 'onChatListRefresh' | 'workflowRuns' | 'workflowRunsAvailable'
 	>;
 	layout: Pick<WorkspaceLayoutReader, 'snapshot'>;
 	workflows: Pick<WorkflowWorkspace, 'retainedDecisionRunIds' | 'pruneRetainedDecisions'>;
@@ -50,6 +50,7 @@ export class DeletedRunSurfaceCloser {
 		const { open: openAtStart, retainedDecisions } = this.#runsAtFetchStart;
 		this.#runsAtFetchStart = null;
 		if (openAtStart.length === 0 && retainedDecisions.size === 0) return;
+		if (!this.deps.chatSessions.workflowRunsAvailable) return;
 		const statuses = new Map<string, WorkflowRunStatus>();
 		for (const run of this.deps.chatSessions.workflowRuns) {
 			statuses.set(run.runId, run.status);
