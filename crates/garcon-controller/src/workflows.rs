@@ -65,6 +65,7 @@ use evaluator::{MontyWorkflowEvaluator, WorkflowEvaluator};
 use invalidation::WorkflowInvalidation;
 use launch::{AdmissionChanges, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext};
 use program::ProgramValidator;
+pub(crate) use runs::saved::SavedChange;
 pub(crate) use runs::script::{child_details, child_summary};
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 

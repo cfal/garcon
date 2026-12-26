@@ -291,19 +291,25 @@ async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
 workflow(name="Fixed", inputs={"keep":"text","wrong":"text"}, run=run)"#
                     .into(),
             });
-            let change = harness
+            let (change, presentation) = harness
                 .service
                 .plan_saved_change(&update, &CancellationToken::new())
                 .await
                 .unwrap();
-            let defaults = change.bundle.unwrap().bundle.run_defaults.unwrap();
+            let saved::SavedChange::Save {
+                summary, bundle, ..
+            } = change
+            else {
+                panic!("expected update")
+            };
+            let defaults = bundle.bundle.run_defaults.unwrap();
             assert_eq!(
                 defaults.input_defaults,
                 WorkflowData::from([("keep".into(), json!("ok"))])
             );
-            assert_eq!(change.summary.dropped_defaults.len(), 211);
-            assert!(change.presentation.details[0].contains(" more"));
-            assert!(change.presentation.details[0].len() < 12 * 1024);
+            assert_eq!(summary.dropped_defaults.len(), 211);
+            assert!(presentation.details[0].contains(" more"));
+            assert!(presentation.details[0].len() < 12 * 1024);
             harness.close().await;
         })
         .await;

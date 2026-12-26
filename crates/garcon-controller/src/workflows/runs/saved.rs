@@ -11,12 +11,16 @@ const BROWSER: &str =
     "This workflow has helper files or is too large for a script. Change it in the browser.";
 const STALE: &str = "The saved workflow changed. Call get_workflow() for the current revision.";
 
-pub(crate) struct SavedChange {
-    pub summary: SavedWorkflow,
-    pub presentation: ScriptApprovalPresentation,
-    pub bundle: Option<PinnedBundle>,
-    pub head: Option<u32>,
-    pub paused: Option<usize>,
+pub(crate) enum SavedChange {
+    Save {
+        summary: SavedWorkflow,
+        bundle: Box<PinnedBundle>,
+        head: Option<u32>,
+    },
+    Delete {
+        summary: SavedWorkflow,
+        paused: usize,
+    },
 }
 
 fn default_names(names: &[String]) -> String {
@@ -109,7 +113,7 @@ impl WorkflowRunService {
         &self,
         call: &ScriptCall,
         signal: &CancellationToken,
-    ) -> Result<SavedChange, String> {
+    ) -> Result<(SavedChange, ScriptApprovalPresentation), String> {
         let mut suffix = String::new();
         let (source, mut bundle, previous, id) = match call {
             ScriptCall::DeleteWorkflow(r) => {
@@ -133,30 +137,31 @@ impl WorkflowRunService {
                     n => details.push(format!("{n} paused schedules use it.")),
                 }
                 details.push("Its runs stay. This can't be undone.".into());
-                return Ok(SavedChange {
-                    presentation: ScriptApprovalPresentation {
-                        summary: format!("Delete workflow '{}'{}?", def.name, suffix),
-                        details,
-                        workflow: Some(WorkflowApproval {
-                            version: Some(self.saved_version(&def.id, def.head_revision).await?),
-                            steps: Vec::new(),
-                            inputs: "{}".into(),
-                            source: None,
-                            previous_source: None,
-                        }),
+                let presentation = ScriptApprovalPresentation {
+                    summary: format!("Delete workflow '{}'{}?", def.name, suffix),
+                    details,
+                    workflow: Some(WorkflowApproval {
+                        version: Some(self.saved_version(&def.id, def.head_revision).await?),
+                        steps: Vec::new(),
+                        inputs: "{}".into(),
+                        source: None,
+                        previous_source: None,
+                    }),
+                };
+                return Ok((
+                    SavedChange::Delete {
+                        paused,
+                        summary: SavedWorkflow {
+                            workflow_id: def.id,
+                            name: def.name,
+                            revision: def.head_revision,
+                            inputs: script::input_types(schema),
+                            dropped_defaults: Vec::new(),
+                            error: None,
+                        },
                     },
-                    head: Some(def.head_revision),
-                    paused: Some(paused),
-                    bundle: None,
-                    summary: SavedWorkflow {
-                        workflow_id: def.id,
-                        name: def.name,
-                        revision: def.head_revision,
-                        inputs: script::input_types(schema),
-                        dropped_defaults: Vec::new(),
-                        error: None,
-                    },
-                });
+                    presentation,
+                ));
             }
             ScriptCall::UpdateWorkflow(r) => {
                 let (old, bundle, label) = self.read_saved(&r.workflow_id, signal).await?;
@@ -274,16 +279,17 @@ impl WorkflowRunService {
                 previous_source: previous.map(|old| old.source),
             }),
         };
-        Ok(SavedChange {
-            summary,
+        Ok((
+            SavedChange::Save {
+                summary,
+                bundle: Box::new(PinnedBundle {
+                    digest: bundle.digest(),
+                    bundle,
+                }),
+                head,
+            },
             presentation,
-            bundle: Some(PinnedBundle {
-                digest: bundle.digest(),
-                bundle,
-            }),
-            head,
-            paused: None,
-        })
+        ))
     }
 
     pub(crate) async fn prepare_saved_deletion(
