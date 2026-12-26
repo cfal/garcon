@@ -1,3 +1,4 @@
+import { clamp } from '$lib/utils/clamp';
 import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
@@ -8,7 +9,7 @@ export const SINGLE_LINE_CHAT_ROW_HEIGHT = 40;
 export const COMPACT_CHAT_ROW_HEIGHT = 62;
 export const DESKTOP_CHAT_ROW_HEIGHT = 76;
 const PROJECT_PATH_LINE_HEIGHT = 18;
-export const PROJECT_HEADER_ROW_HEIGHT = 32;
+const PROJECT_HEADER_ROW_HEIGHT = 32;
 const SECTION_HEADER_ROW_HEIGHT = 28;
 export const EXECUTOR_HEADER_ROW_HEIGHT = 36;
 export const DEFAULT_CHAT_ROW_OVERSCAN = 8;
@@ -202,10 +203,6 @@ export function estimateSidebarVirtualRowSize(
 		case 'detailed':
 			return Math.ceil((DESKTOP_CHAT_ROW_HEIGHT + pathHeight) * scale);
 	}
-}
-
-function clamp(value: number, min: number, max: number): number {
-	return Math.min(Math.max(value, min), max);
 }
 
 function snapCssPixel(value: number, pixelRatio: number): number {

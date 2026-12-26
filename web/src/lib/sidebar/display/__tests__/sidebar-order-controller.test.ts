@@ -43,13 +43,7 @@ function fixture() {
 		);
 		if (row?.type !== 'chat') throw new Error('Missing source');
 		controller.begin(row.list, source, { ids: row.reorderScopeIds });
-		controller.preview({
-			list: row.list,
-			sourceChatId: source,
-			targetChatId: target,
-			closestEdge: edge,
-		});
-		return controller.finish(row.list);
+		return controller.finish({ targetChatId: target, closestEdge: edge });
 	};
 	return {
 		controller,
@@ -72,23 +66,14 @@ describe('SidebarOrderController', () => {
 	it('shares input across drag frames and revalidates when a target disappears', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		const preview = () =>
-			f.controller.preview({
-				list: 'normal',
-				sourceChatId: 'c',
-				targetChatId: 'a',
-				closestEdge: 'top',
-			});
 		for (let frame = 0; frame < 5; frame++) {
-			expect(preview()).toBe(true);
 			expect(f.controller.dragPresentationChanged).toBe(false);
 			expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
 		}
 		expect(f.readInput).toHaveBeenCalledOnce();
 		f.input = { ...f.input, matchingChatIds: new Set(['b', 'c']) };
 		expect(f.controller.dragPresentationChanged).toBe(false);
-		expect(preview()).toBe(false);
-		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.controller.finish({ targetChatId: 'a', closestEdge: 'top' })).toBeNull();
 		expect(f.readInput).toHaveBeenCalledTimes(2);
 	});
 
@@ -128,16 +113,10 @@ describe('SidebarOrderController', () => {
 			const request = f.move('c', 'a')!;
 			expect(request).not.toBeNull();
 			f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-			f.controller.preview({
-				list: 'normal',
-				sourceChatId: 'c',
-				targetChatId: 'a',
-				closestEdge: 'top',
-			});
 			f.input = { ...f.input, separateArchivedBranches: !separateArchivedBranches };
 			expect(f.controller.dragPresentationChanged).toBe(true);
 			expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
-			expect(f.controller.finish('normal')).toBeNull();
+			expect(f.controller.finish({ targetChatId: 'a', closestEdge: 'top' })).toBeNull();
 			f.controller.submit(request);
 			expect(f.write).not.toHaveBeenCalled();
 		},
@@ -147,15 +126,9 @@ describe('SidebarOrderController', () => {
 		const f = fixture();
 		f.input = { ...f.input, nestDelegatedChats: false };
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'a',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, separateArchivedBranches: true };
 		expect(f.controller.dragPresentationChanged).toBe(false);
-		expect(f.controller.finish('normal')).not.toBeNull();
+		expect(f.controller.finish({ targetChatId: 'a', closestEdge: 'top' })).not.toBeNull();
 	});
 
 	it('moves a separated archived branch among archive roots without moving descendants', async () => {
@@ -314,14 +287,8 @@ describe('SidebarOrderController', () => {
 				);
 				expect(f.move(source, 'x')).toBeNull();
 				f.controller.begin('normal', source, { ids: ['a', 'c'] });
-				f.controller.preview({
-					list: 'normal',
-					sourceChatId: source,
-					targetChatId: target,
-					closestEdge: edge,
-				});
 				expect(f.controller.projection.rowModel.visibleChatIds).toEqual(['a', 'x', 'y', 'c']);
-				const request = f.controller.finish('normal');
+				const request = f.controller.finish({ targetChatId: target, closestEdge: edge });
 				expect(request).not.toBeNull();
 				f.refresh.mockResolvedValue(false);
 				f.controller.submit(request!);
@@ -338,43 +305,22 @@ describe('SidebarOrderController', () => {
 			}
 		},
 	);
-	it('previews a newly matching peer instead of retaining the previous target', () => {
+	it('accepts a newly matching peer at release', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'a',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, matchingChatIds: undefined };
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'hidden',
-			closestEdge: 'top',
-		});
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
-		expect(f.controller.finish('normal')?.placement.referenceChatId).toBe('hidden');
+		expect(
+			f.controller.finish({ targetChatId: 'hidden', closestEdge: 'top' })?.placement
+				.referenceChatId,
+		).toBe('hidden');
 	});
-	it('drops stale previews when a peer leaves the scope and accepts another live peer', () => {
+	it('rejects a peer that left the scope and accepts another live peer', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'a',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, matchingChatIds: new Set(['b', 'c']) };
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'a',
-			closestEdge: 'top',
-		});
-		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.controller.finish({ targetChatId: 'a', closestEdge: 'top' })).toBeNull();
 		const move = f.move('c', 'b');
 		expect(move?.placement.referenceChatId).toBe('b');
 	});
@@ -448,38 +394,24 @@ describe('SidebarOrderController', () => {
 			}
 		},
 	);
-	it('retains the projection for identical previews and clears only the placement', () => {
+	it('retains the projection until a finished move is submitted', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		const preview = {
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'b',
-			closestEdge: 'top',
-		} as const;
-		f.controller.preview(preview);
 		const projected = f.controller.projection;
-		f.controller.preview(preview);
-		expect(f.controller.projection).toBe(projected);
-		f.controller.clearPreview();
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
 		expect(f.controller.activeChatId).toBe('c');
-		f.controller.preview(preview);
-		expect(f.controller.finish('normal')?.placement.referenceChatId).toBe('b');
+		expect(
+			f.controller.finish({ targetChatId: 'b', closestEdge: 'top' })?.placement.referenceChatId,
+		).toBe('b');
+		expect(f.controller.projection).toBe(projected);
 	});
 	it('does not cancel a drag when optional presentation values are normalized', () => {
 		const f = fixture();
 		f.input = { ...f.input, groupingFields: [], groupNestedProjectPaths: undefined };
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'b',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, groupNestedProjectPaths: false };
 		expect(f.controller.dragPresentationChanged).toBe(false);
-		expect(f.controller.finish('normal')).not.toBeNull();
+		expect(f.controller.finish({ targetChatId: 'b', closestEdge: 'top' })).not.toBeNull();
 	});
 	it('allows the next project move after settlement changes path spelling order', async () => {
 		const f = fixture();
@@ -507,28 +439,16 @@ describe('SidebarOrderController', () => {
 	it('cancels a transient drag when presentation changes even if its leaf key is unchanged', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'b',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, groupNestedProjectPaths: true };
 		expect(f.controller.dragPresentationChanged).toBe(true);
-		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.controller.finish({ targetChatId: 'b', closestEdge: 'top' })).toBeNull();
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
 	});
 	it('does not submit an anchor that stopped matching during a drag', () => {
 		const f = fixture();
 		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
-		f.controller.preview({
-			list: 'normal',
-			sourceChatId: 'c',
-			targetChatId: 'b',
-			closestEdge: 'top',
-		});
 		f.input = { ...f.input, matchingChatIds: new Set(['a', 'c']) };
-		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.controller.finish({ targetChatId: 'b', closestEdge: 'top' })).toBeNull();
 	});
 	it('preserves the actual target edge across hidden peers', () => {
 		const f = fixture();
@@ -545,17 +465,10 @@ describe('SidebarOrderController', () => {
 		const f = fixture();
 		const original = f.controller.projection;
 		f.controller.begin('normal', 'a', { ids: ['a', 'b', 'c'] });
-		for (let index = 0; index < 3; index++)
-			f.controller.preview({
-				list: 'normal',
-				sourceChatId: 'a',
-				targetChatId: 'c',
-				closestEdge: 'bottom',
-			});
 		expect(f.controller.projection).toBe(original);
 		f.controller.cancel();
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
-		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.controller.finish({ targetChatId: 'c', closestEdge: 'bottom' })).toBeNull();
 	});
 	it('keeps an acknowledged move while refresh fails, including after filtering and collapse change', async () => {
 		const f = fixture();

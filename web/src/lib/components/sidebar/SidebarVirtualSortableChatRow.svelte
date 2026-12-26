@@ -1,25 +1,17 @@
 <script lang="ts">
+	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import { untrack } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { cn } from '$lib/utils/cn';
-	import {
-		draggable,
-		dropTargetForElements,
-	} from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
-	import { combine } from '@atlaskit/pragmatic-drag-and-drop/utils/combine';
-	import { attachClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge/attach-closest-edge';
+	import { draggable } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
+	import { attachSidebarNativeDragPreview } from './sidebar-drag-preview';
 	import type { SidebarVirtualWorkflowRunRow } from '../../sidebar/display/sidebar-virtual-chat-list';
 	import type { SidebarWorkflowControls } from '../../sidebar/display/sidebar-workflow-controls';
 	import SidebarWorkflowRunItem from './SidebarWorkflowRunItem.svelte';
 	import SidebarRunMenu from './SidebarRunMenu.svelte';
 	import SidebarChatItem from './SidebarChatItem.svelte';
-	import {
-		getSidebarChatDragData,
-		getSidebarChatDropTargetData,
-		isSidebarChatDragData,
-		sidebarDragCanReorder,
-	} from './sidebar-pragmatic-dnd';
+	import { getSidebarChatDragData } from './sidebar-pragmatic-dnd';
 	import {
 		CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
 		sidebarChatInset,
@@ -34,7 +26,6 @@
 		row: SidebarVirtualChatRow;
 		workflowRow?: SidebarVirtualWorkflowRunRow;
 		workflowControls?: SidebarWorkflowControls;
-		index: number;
 		instanceId: symbol;
 		selectedChatId: string | null;
 		isActiveChat: boolean;
@@ -47,7 +38,14 @@
 		dragEnabled?: boolean;
 		reorderEnabled?: boolean;
 		isDragging?: boolean;
-		onDragStart: (row: SidebarVirtualChatRow) => void;
+		dockSide: ChatListDock;
+		isReordering: boolean;
+		onDragStart: (input: {
+			row: SidebarVirtualChatRow;
+			clientX: number;
+			clientY: number;
+			rect: DOMRect;
+		}) => void;
 		onDragSourceUnmount: (chatId: string) => void;
 		onMoveAdjacent: (row: SidebarVirtualChatRow, offset: -1 | 1) => void;
 		moveBoundaryLabels?: { first: string; last: string };
@@ -61,7 +59,6 @@
 		row,
 		workflowRow,
 		workflowControls,
-		index,
 		instanceId,
 		selectedChatId,
 		isActiveChat,
@@ -74,6 +71,8 @@
 		dragEnabled = true,
 		reorderEnabled = true,
 		isDragging = false,
+		dockSide,
+		isReordering,
 		onDragStart,
 		onDragSourceUnmount,
 		onMoveAdjacent,
@@ -86,6 +85,9 @@
 	let workflowItemEl = $state<HTMLDivElement | null>(null);
 	let runMenu = $state<ReturnType<typeof SidebarRunMenu>>();
 	const contentInset = $derived(sidebarChatInset(row, displayOptions.chatItemLayout));
+	const dragMode = $derived(
+		!isDragging ? undefined : isReordering ? 'reorder' : isMobile ? undefined : 'workspace',
+	);
 	const reorderIndex = $derived(reorderEnabled ? row.reorderScopeIds.indexOf(row.chat.id) : -1);
 	const canMoveEarlier = $derived(reorderIndex > 0);
 	const canMoveLater = $derived(reorderIndex >= 0 && reorderIndex < row.reorderScopeIds.length - 1);
@@ -103,53 +105,34 @@
 	$effect(() => {
 		const element = rowEl;
 		if (isMobile || !element) return;
-		return combine(
-			draggable({
-				element,
-				canDrag: ({ input }) =>
-					dragEnabled &&
-					!document
-						.elementFromPoint(input.clientX, input.clientY)
-						?.closest('[data-sidebar-touch-drag-ignore]'),
-				getInitialData: () =>
-					getSidebarChatDragData({
-						chatId: row.chat.id,
-						list: row.list,
-						index,
-						instanceId,
-						reorderScopeKey: row.reorderScopeKey,
-					}),
-				getInitialDataForExternal: () => ({ 'text/plain': row.chat.id }),
-				onDragStart: () => onDragStart(row),
-			}),
-			dropTargetForElements({
-				element,
-				canDrop: ({ source }) => {
-					if (!reorderEnabled || !isSidebarChatDragData(source.data)) return false;
-					const target = getSidebarChatDropTargetData({
-						chatId: row.chat.id,
-						list: row.list,
-						index,
-						instanceId,
-						reorderScopeKey: row.reorderScopeKey,
-					});
-					return sidebarDragCanReorder(source.data, target);
-				},
-				getData: ({ input, element }) =>
-					attachClosestEdge(
-						getSidebarChatDropTargetData({
-							chatId: row.chat.id,
-							list: row.list,
-							index,
-							instanceId,
-							reorderScopeKey: row.reorderScopeKey,
-						}),
-						{ element, input, allowedEdges: ['top', 'bottom'] },
-					),
-				getDropEffect: () => 'move',
-				getIsSticky: () => true,
-			}),
-		);
+		return draggable({
+			element,
+			canDrag: ({ input }) =>
+				dragEnabled &&
+				!document
+					.elementFromPoint(input.clientX, input.clientY)
+					?.closest('[data-sidebar-touch-drag-ignore]'),
+			getInitialData: () =>
+				getSidebarChatDragData({
+					chatId: row.chat.id,
+					list: row.list,
+					instanceId,
+				}),
+			getInitialDataForExternal: () => ({ 'text/plain': row.chat.id }),
+			onGenerateDragPreview: ({ nativeSetDragImage }) =>
+				attachSidebarNativeDragPreview({
+					nativeSetDragImage,
+					title: row.chat.title || m.sidebar_chats_unnamed(),
+					dockSide,
+				}),
+			onDragStart: ({ location }) =>
+				onDragStart({
+					row,
+					clientX: location.initial.input.clientX,
+					clientY: location.initial.input.clientY,
+					rect: element.getBoundingClientRect(),
+				}),
+		});
 	});
 </script>
 
@@ -158,14 +141,14 @@
 	class={cn(
 		'relative h-full overflow-hidden transition-opacity',
 		isActiveChat && 'bg-sidebar-chat-item-selected-bg',
-		dragEnabled && 'cursor-grab active:cursor-grabbing',
+		(canMoveEarlier || canMoveLater) && 'cursor-grab active:cursor-grabbing',
 		isMobile && 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]',
-		isDragging && 'opacity-45',
+		dragMode === 'workspace' && 'opacity-65',
 	)}
+	data-sidebar-drag-mode={dragMode}
 	data-sidebar-virtual-row={row.chat.id}
 	data-sidebar-row-depth={row.depth}
 	data-sidebar-virtual-list-row={row.list}
-	data-sidebar-virtual-reorder-scope={row.reorderScopeKey}
 	data-sidebar-drag-disabled={!dragEnabled ? 'true' : undefined}
 >
 	<div

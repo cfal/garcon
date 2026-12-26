@@ -279,13 +279,7 @@ describe('ConversationSlashCommandService', () => {
 			onError: vi.fn(),
 		});
 		order.begin('normal', chat.id, { ids: [chat.id, peer.id] });
-		order.preview({
-			list: 'normal',
-			sourceChatId: chat.id,
-			targetChatId: peer.id,
-			closestEdge: 'bottom',
-		});
-		order.submit(order.finish('normal')!);
+		order.submit(order.finish({ targetChatId: peer.id, closestEdge: 'bottom' })!);
 		await vi.waitFor(() => expect(order.recoveryRequired).toBe(true));
 		deps.moveChatToBoundary.mockImplementation((id, boundary) =>
 			order.moveChatToBoundary(id, boundary),

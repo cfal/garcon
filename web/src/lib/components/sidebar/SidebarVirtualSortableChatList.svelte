@@ -5,7 +5,12 @@
 	import SidebarSectionHeaderRow from './SidebarSectionHeaderRow.svelte';
 	import SidebarVirtualSortableChatRow from './SidebarVirtualSortableChatRow.svelte';
 	import SidebarTreeGuides from './SidebarTreeGuides.svelte';
-	import { showsSidebarTreeGuides } from '../../sidebar/display/sidebar-virtual-chat-list';
+	import * as m from '$lib/paraglide/messages.js';
+	import {
+		sidebarChatInset,
+		CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
+		showsSidebarTreeGuides,
+	} from '../../sidebar/display/sidebar-virtual-chat-list';
 	import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
 	import {
 		SidebarVirtualSortableChatListState,
@@ -15,6 +20,7 @@
 	let props: SidebarVirtualSortableChatListProps = $props();
 	const {
 		actions,
+		dockSide = 'left',
 		selectedChatId,
 		currentTime,
 		isMobile,
@@ -48,14 +54,49 @@
 >
 	<div
 		class="absolute inset-x-0 top-0"
-		style={`height:${list.sizerSize}px;`}
+		style={`height:${list.virtualSnapshot.sizerSize}px;`}
 		data-sidebar-virtual-sizer
 		{@attach list.sizerAttachment}
 	>
+		{#if list.slot && list.sourceDisplayRow}
+			<div
+				data-sidebar-drop-slot={list.slot.state}
+				class={[
+					'pointer-events-none absolute flex items-center justify-end rounded-md border border-dashed px-2',
+					list.slot.state === 'target'
+						? 'border-primary/50 bg-primary/10'
+						: 'border-border/70 bg-muted/35',
+				]}
+				style={`top:${list.slot.top}px;height:${displayOptions.chatItemLayout === 'single-line' ? list.slot.height : Math.max(0, list.slot.height - CHAT_ROW_SEPARATOR_SLOT_HEIGHT)}px;left:${sidebarChatInset(list.sourceDisplayRow, displayOptions.chatItemLayout)}px;right:8px;`}
+			>
+				{#if list.folded?.foldedCount}<span
+						class="rounded-full bg-primary px-2 text-xs text-primary-foreground"
+						>{m.sidebar_drag_folded_children({ count: list.folded.foldedCount })}</span
+					>{/if}
+			</div>
+		{/if}
+		{#if list.cue}
+			{@const cueTitle = list.cue.targetTitle || m.sidebar_chats_unnamed()}
+			<div
+				data-sidebar-drop-offscreen-cue={list.cue.edge}
+				class="pointer-events-none absolute inset-x-2 z-30 truncate rounded-full bg-primary px-3 py-1 text-sm text-primary-foreground"
+				style:top={`${list.cue.edge === 'top' ? list.sample.viewportTop : list.sample.viewportBottom}px`}
+				class:-translate-y-full={list.cue.edge === 'bottom'}
+			>
+				{list.cue.position === 'before'
+					? m.sidebar_drop_before({ title: cueTitle })
+					: m.sidebar_drop_after({ title: cueTitle })}
+			</div>
+		{/if}
 		{#if list.selectedBackgroundItem}
 			<div
 				aria-hidden="true"
-				class="pointer-events-none absolute inset-x-0 bg-sidebar-chat-item-selected-bg"
+				class={[
+					'pointer-events-none absolute inset-x-0 bg-sidebar-chat-item-selected-bg',
+					list.animate && list.motion,
+				]}
+				data-sidebar-drag-animated={list.animate || undefined}
+				style:translate={`0 ${list.displacement(list.highlightedIndex ?? -1)}px`}
 				style={`top:${list.selectedBackgroundItem.top}px;height:${list.selectedBackgroundItem.height}px;`}
 				data-sidebar-virtual-list-selected-background={list.selectedBackgroundItem.key}
 			></div>
@@ -63,16 +104,30 @@
 		{#each list.separatorItems as separator (separator.key)}
 			<div
 				aria-hidden="true"
-				class="pointer-events-none absolute right-0 z-10 bg-border"
+				class={['pointer-events-none absolute right-0 z-10 bg-border', list.animate && list.motion]}
+				data-sidebar-drag-animated={list.animate || undefined}
+				style:translate={`0 ${list.displacement(list.renderedIndexes.get(separator.key) ?? -1)}px`}
 				style={`top:${separator.top}px;left:${separator.left}px;height:${separator.height}px;`}
 				data-sidebar-virtual-list-separator={separator.key}
 			></div>
 		{/each}
 		{#each list.renderedItems as { row, virtualItem } (row.key)}
+			{@const source = list.layout?.source.startIndex === virtualItem.index}
 			{@const highlighted = virtualItem.index === list.highlightedIndex}
 			<div
 				data-sidebar-virtual-item={row.type}
-				class="absolute left-0 right-0 top-0"
+				class={[
+					'absolute left-0 right-0 top-0',
+					list.animate && !source && list.motion,
+					source && !list.slot && 'opacity-65',
+					source &&
+						list.slot &&
+						(isMobile
+							? 'z-20 shadow-lg ring-1 ring-border opacity-90'
+							: 'pointer-events-none opacity-0'),
+				]}
+				data-sidebar-drag-animated={(list.animate && !source) || undefined}
+				style:translate={`0 ${list.displacement(virtualItem.index)}px`}
 				style={`height:${virtualItem.size}px; transform:translateY(${virtualItem.start}px);`}
 			>
 				{#if row.type === 'executor-header'}
@@ -102,7 +157,6 @@
 						row={sortable}
 						workflowRow={row.type === 'workflow-run' ? row : undefined}
 						{workflowControls}
-						index={virtualItem.index}
 						instanceId={list.instanceId}
 						selectedChatId={list.selectedRunIndex >= 0 ? null : selectedChatId}
 						isActiveChat={highlighted ||
@@ -113,9 +167,11 @@
 						isMultiSelected={isMultiSelected?.(sortable.chat.id) ?? false}
 						{displayOptions}
 						dragEnabled={list.dragEnabled}
-						reorderEnabled={list.reorderEnabled && sortable.reorderScopeIds.length > 1}
+						{dockSide}
+						isReordering={list.isReordering}
+						reorderEnabled={list.reorderEnabled}
 						onToggleBranch={onToggleProjectCollapsed}
-						isDragging={list.isDragging(sortable.chat.id)}
+						isDragging={list.draggingChatId === sortable.chat.id}
 						onDragStart={list.startSidebarDrag}
 						onDragSourceUnmount={list.cancelUnmountedDragSource}
 						{actions}
@@ -129,14 +185,6 @@
 				{/if}
 				{#if showsSidebarTreeGuides(row, displayOptions.chatItemLayout)}
 					<SidebarTreeGuides {row} contentHeight={virtualItem.size} width={listWidth} />
-				{/if}
-				{#if virtualItem.index === list.indicatorIndex}
-					<div
-						class="pointer-events-none absolute inset-x-2 z-20 h-0.5 bg-primary"
-						class:top-0={list.indicatorOnTop}
-						class:bottom-0={!list.indicatorOnTop}
-						data-sidebar-branch-drop-indicator
-					></div>
 				{/if}
 			</div>
 		{/each}

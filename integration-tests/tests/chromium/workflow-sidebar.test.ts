@@ -366,7 +366,9 @@ test('manual order survives chat refresh and a pending unified list refresh in a
       if (!box) throw new Error('Missing workflow row geometry');
       await page.mouse.down();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8, { steps: 12 });
-      await browserExpect(sidebar.locator('[data-sidebar-branch-drop-indicator]')).toBeVisible();
+      const slot = sidebar.locator('[data-sidebar-drop-slot="target"]');
+      await browserExpect(slot).toBeVisible();
+      await browserExpect(sidebar.locator('[data-sidebar-drop-slot]')).toHaveCount(1);
       const [write, refresh] = await Promise.all([
         page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/chats/reorder'),
         page.waitForRequest(request => isChatListRequest(request)),

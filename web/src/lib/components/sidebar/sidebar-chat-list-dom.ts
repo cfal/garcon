@@ -1,39 +1,4 @@
-import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
-
-export function pointIsInsideViewport(
-	viewport: HTMLElement,
-	clientX: number,
-	clientY: number,
-): boolean {
-	const rect = viewport.getBoundingClientRect();
-	return (
-		clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom
-	);
-}
-
-export function mountedRowAtPoint(clientX: number, clientY: number): HTMLElement | null {
-	const target = document.elementFromPoint(clientX, clientY);
-	if (!(target instanceof Element)) return null;
-	return target.closest<HTMLElement>('[data-sidebar-virtual-row]');
-}
-
-export function mountedVirtualItemAtPoint(clientX: number, clientY: number): HTMLElement | null {
-	const target = document.elementFromPoint(clientX, clientY);
-	if (!(target instanceof Element)) return null;
-	return target.closest<HTMLElement>('[data-sidebar-virtual-item]');
-}
-
-export function mountedWorkflowRowAtPoint(clientX: number, clientY: number): HTMLElement | null {
-	const target = document.elementFromPoint(clientX, clientY);
-	if (!(target instanceof Element)) return null;
-	return target.closest<HTMLElement>('[data-sidebar-workflow-key]');
-}
-
-export function closestEdgeForRow(rowEl: HTMLElement, clientY: number): Edge {
-	const rect = rowEl.getBoundingClientRect();
-	return clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
-}
 
 export interface SidebarScrollTarget {
 	index: number;
