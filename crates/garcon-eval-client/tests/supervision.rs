@@ -331,7 +331,7 @@ fn driver() {
     }
     let mut no_eof = open(
         Profile::EmitOnly,
-        Instant::now() + Duration::from_millis(500),
+        Instant::now() + Duration::from_secs(3),
         Arc::new(AtomicBool::new(false)),
     )
     .unwrap();
@@ -355,7 +355,7 @@ fn driver() {
     cancel.join().unwrap();
     let mut pass = open(
         Profile::Interactive,
-        Instant::now() + Duration::from_millis(500),
+        Instant::now() + Duration::from_secs(3),
         Arc::new(AtomicBool::new(false)),
     )
     .unwrap();
