@@ -933,7 +933,7 @@ describe('createWorkspaceServices', () => {
 		assembled.chatSessions.setSelectedChatId(entry.id);
 		await vi.waitFor(() => expect(projectResolutionApiMocks.resolveProject).toHaveBeenCalledOnce());
 		assembled.chatSessions.patchPreview(entry.id, 'Streaming preview');
-		assembled.chatSessions.patchActivity(entry.id, '2026-09-06T00:00:01.000Z');
+		assembled.chatSessions.patchActivity(entry.id, '2026-12-01T00:00:01.000Z');
 		assembled.chatSessions.applyProcessingEvent(entry.id, 'running');
 		await tick();
 
