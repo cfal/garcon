@@ -11,6 +11,14 @@ function isCoarsePrimaryPointer(): boolean {
 	);
 }
 
+function isDraggableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof Element)) return false;
+	return (
+		(target instanceof HTMLElement && target.draggable) ||
+		Boolean(target.closest('[draggable="true"]'))
+	);
+}
+
 export function clearPendingComposerFocus(): void {
 	pendingComposerFocusTarget = null;
 }
@@ -27,7 +35,7 @@ export function preserveComposerFocusOnMouseDown(event: MouseEvent): void {
 	if (!(active instanceof HTMLElement) || !active.closest(COMPOSER_INPUT_SELECTOR)) {
 		return;
 	}
-	if (event.currentTarget instanceof HTMLElement && event.currentTarget.draggable) {
+	if (isDraggableTarget(event.currentTarget)) {
 		pendingComposerFocusTarget = active;
 		return;
 	}

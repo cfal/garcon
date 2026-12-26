@@ -6,12 +6,10 @@ import {
 	UI_ZOOM_OPTIONS,
 	displayDensityScale,
 	observeDisplayMetrics,
-	observeDisplayScale,
 	observeUiZoomScale,
 	parseDisplayDensityPreference,
 	parseUiZoomPreference,
 	readDisplayDensityScale,
-	readDisplayScale,
 	readUiZoomScale,
 	uiZoomScale,
 } from '../display-scale.js';
@@ -46,32 +44,25 @@ describe('display scale preferences', () => {
 		expect(displayDensityScale(undefined)).toBe(1);
 	});
 
-	it('reads and observes zoom, density, and combined scale from root attributes', async () => {
+	it('reads and observes zoom and density scale from root attributes', async () => {
 		expect(readUiZoomScale(document)).toBe(1);
 		expect(readDisplayDensityScale(document)).toBe(1);
-		expect(readDisplayScale(document)).toBe(1);
-		const observed: number[] = [];
 		const observedZoom: number[] = [];
 		const observedMetrics: Array<{ uiScale: number; densityScale: number }> = [];
-		const stop = observeDisplayScale(document, (scale) => observed.push(scale));
 		const stopZoom = observeUiZoomScale(document, (scale) => observedZoom.push(scale));
 		const stopMetrics = observeDisplayMetrics(document, (metrics) => observedMetrics.push(metrics));
 		try {
-			expect(observed).toEqual([1]);
 			expect(observedZoom).toEqual([1]);
 			expect(observedMetrics).toEqual([{ uiScale: 1, densityScale: 1 }]);
 			document.documentElement.setAttribute('data-ui-zoom', '80');
 			await Promise.resolve();
-			expect(observed.at(-1)).toBeCloseTo(0.8);
 			expect(observedZoom.at(-1)).toBeCloseTo(0.8);
 			expect(observedMetrics.at(-1)).toEqual({ uiScale: 0.8, densityScale: 1 });
 			document.documentElement.setAttribute('data-display-density', 'compact');
 			await Promise.resolve();
-			expect(observed.at(-1)).toBeCloseTo(0.8 * 0.85);
 			expect(observedZoom.at(-1)).toBeCloseTo(0.8);
 			expect(observedMetrics.at(-1)).toEqual({ uiScale: 0.8, densityScale: 0.85 });
 		} finally {
-			stop();
 			stopZoom();
 			stopMetrics();
 		}

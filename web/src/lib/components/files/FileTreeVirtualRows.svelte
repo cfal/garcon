@@ -118,6 +118,7 @@
 	aria-busy={store.isRefreshing}
 	class="file-tree-virtual-grid min-h-0 flex-1 overflow-auto overscroll-none"
 	style:overflow-anchor="none"
+	style:--file-tree-header-height={`${controller.headerHeight}px`}
 	style:--file-tree-row-height={`${controller.rowHeight}px`}
 	style:--file-tree-disclosure-size={`${controller.disclosureSize}px`}
 	style:--file-tree-entry-icon-size={`${entryIconSizePx}px`}

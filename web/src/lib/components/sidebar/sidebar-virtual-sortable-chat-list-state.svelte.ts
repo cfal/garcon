@@ -44,6 +44,7 @@ import {
 	bindSidebarDesktopReorder,
 	type SidebarDragPointer,
 } from './sidebar-desktop-reorder-controller.js';
+import { clearPendingComposerFocus } from '$lib/components/layout/preserve-composer-focus.js';
 
 export interface SidebarVirtualSortableChatListProps {
 	actions: SidebarRowActions;
@@ -310,6 +311,7 @@ export class SidebarVirtualSortableChatListState {
 		};
 	};
 	#activateTouchDrag(source: SidebarTouchDragSource, x: number, y: number) {
+		clearPendingComposerFocus();
 		this.#clearDragPresentation();
 		this.draggingChatId = source.chatId;
 		this.#pointer = { x, y, live: true };
@@ -544,6 +546,7 @@ export class SidebarVirtualSortableChatListState {
 		rect: DOMRect;
 	}) => {
 		if (!this.dragEnabled) return;
+		clearPendingComposerFocus();
 		this.#touchPress.cancel();
 		this.#clearDragPresentation();
 		this.draggingChatId = row.chat.id;

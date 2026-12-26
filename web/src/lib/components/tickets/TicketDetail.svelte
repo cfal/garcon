@@ -146,7 +146,7 @@
 			class="ticket-text-button"
 			onclick={() => void copyLink()}
 			aria-label={m.tickets_copy_link()}
-			title={m.tickets_copy_link()}><Copy size={14} /></button
+			title={m.tickets_copy_link()}><Copy size="0.875rem" /></button
 		>
 		{#if copied}<span class="ticket-muted" role="status">{copied}</span>{/if}
 	</div>

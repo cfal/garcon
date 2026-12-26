@@ -42,7 +42,7 @@
 		aria-label={m.tickets_status_for({ id: ticket.id })}
 	>
 		<span class="ticket-status-dot" aria-hidden="true"></span>{statusLabel}
-		{#if variant === 'button'}<ChevronDown size={14} aria-hidden="true" />{/if}
+		{#if variant === 'button'}<ChevronDown size="0.875rem" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>
 	<DropdownMenuContent
 		align="end"

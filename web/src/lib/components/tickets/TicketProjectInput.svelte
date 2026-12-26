@@ -44,7 +44,7 @@
 <label class="ticket-field ticket-project-field" for={id}>
 	<span class="sr-only">{m.tickets_project()}</span>
 	<span class="ticket-project-control">
-		<Folder class="ticket-project-icon" size={15} aria-hidden="true" />
+		<Folder class="ticket-project-icon" size="0.9375rem" aria-hidden="true" />
 		<input
 			{id}
 			list={`${id}-projects`}

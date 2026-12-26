@@ -1157,7 +1157,7 @@ test('keeps sidebar and tab drags working under coarse pointers while composer i
       );
     });
 
-    const secondRow = page.locator(`[data-sidebar-virtual-row="${secondChatId}"] button[draggable="true"]`).first();
+    const secondRow = page.locator(`[data-sidebar-virtual-row="${secondChatId}"][draggable="true"]`).first();
     await secondRow.waitFor({ state: 'visible' });
     const rowBox = (await secondRow.boundingBox())!;
     await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);

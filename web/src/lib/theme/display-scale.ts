@@ -65,10 +65,6 @@ export function readDisplayDensityScale(root: Document): number {
 	return displayDensityScale(density);
 }
 
-export function readDisplayScale(root: Document): number {
-	return readUiZoomScale(root) * readDisplayDensityScale(root);
-}
-
 export function observeUiZoomScale(
 	root: Document,
 	onScale: (scale: number) => void,
@@ -101,13 +97,4 @@ export function observeDisplayMetrics(
 		attributeFilter: ['data-ui-zoom', 'data-display-density'],
 	});
 	return () => observer.disconnect();
-}
-
-export function observeDisplayScale(
-	root: Document,
-	onScale: (scale: number) => void,
-): () => void {
-	return observeDisplayMetrics(root, ({ uiScale, densityScale }) =>
-		onScale(uiScale * densityScale),
-	);
 }
