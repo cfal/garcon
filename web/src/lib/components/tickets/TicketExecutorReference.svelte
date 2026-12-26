@@ -6,6 +6,6 @@
 </script>
 
 <span class="inline-flex min-w-0 items-center gap-1" title={executorId}>
-	<Monitor size={12} class="shrink-0" />
+	<Monitor size="0.75rem" class="shrink-0" />
 	<span class="truncate">{executors?.get(executorId)?.label ?? executorId}</span>
 </span>

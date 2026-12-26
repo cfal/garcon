@@ -22,7 +22,7 @@
 	</Popover.Trigger>
 	<Popover.Content
 		align="start"
-		class="flex w-[32rem] max-w-[calc(100vw-1rem)] items-center gap-1.5 p-2"
+		class="flex w-[32rem] max-w-[calc(var(--app-width,100vw)-1rem)] items-center gap-1.5 p-2"
 	>
 		<input
 			readonly

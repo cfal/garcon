@@ -93,19 +93,19 @@
 			aria-label={messages.label}
 			title={selected ?? messages.all}
 		>
-			<Icon size={15} aria-hidden="true" />
+			<Icon size="0.9375rem" aria-hidden="true" />
 			<span
 				class="ticket-project"
 				data-path={field === 'project' && selected && isTicketProjectPath(selected)}
 			>
 				{selected ?? messages.all}
 			</span>
-			<ChevronDown size={14} aria-hidden="true" />
+			<ChevronDown size="0.875rem" aria-hidden="true" />
 		</PopoverTrigger>
 		<PopoverContent
 			role="dialog"
 			align="start"
-			class="w-80 max-w-[calc(100vw-24px)] p-2"
+			class="w-80 max-w-[calc(var(--app-width,100vw)-24px)] p-2"
 			aria-label={messages.label}
 			data-ticket-dialog-owner={trigger?.closest<HTMLElement>('[data-tickets-panel]')?.dataset
 				.ticketsPanel}
@@ -116,9 +116,9 @@
 				aria-pressed={!selected}
 				onclick={() => select(undefined)}
 			>
-				<Icon size={15} aria-hidden="true" />
+				<Icon size="0.9375rem" aria-hidden="true" />
 				<span>{messages.all}</span>
-				{#if !selected}<Check size={15} aria-hidden="true" />{/if}
+				{#if !selected}<Check size="0.9375rem" aria-hidden="true" />{/if}
 			</button>
 			<input
 				class="my-2 w-full rounded-lg border border-input bg-background px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring sm:pointer-fine:text-sm"
@@ -135,12 +135,12 @@
 						title={value}
 						onclick={() => select(value)}
 					>
-						<Icon size={15} aria-hidden="true" />
+						<Icon size="0.9375rem" aria-hidden="true" />
 						<span
 							class="ticket-project"
 							data-path={field === 'project' && isTicketProjectPath(value)}>{value}</span
 						>
-						{#if selected === value}<Check size={15} aria-hidden="true" />{/if}
+						{#if selected === value}<Check size="0.9375rem" aria-hidden="true" />{/if}
 					</button>
 				{/each}
 				{#if loading}<p class="p-2 text-sm text-muted-foreground" role="status">

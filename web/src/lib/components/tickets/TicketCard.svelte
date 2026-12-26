@@ -45,7 +45,7 @@
 			data-ticket-drag
 			aria-label={m.tickets_drag()}
 			title={m.tickets_drag()}
-			tabindex="-1"><GripVertical size={14} /></button
+			tabindex="-1"><GripVertical size="0.875rem" /></button
 		>{/if}
 	<button
 		type="button"
@@ -67,10 +67,10 @@
 		>
 		<TicketStatusMenu {ticket} disabled={pending} onStatus={(status) => onStatus(ticket, status)} />
 		{#if ticket.blockedByCount}<span class="ticket-indicator" title={m.tickets_blocked_by()}
-				><Link2 size={12} />{ticket.blockedByCount}</span
+				><Link2 size="0.75rem" />{ticket.blockedByCount}</span
 			>{/if}
 		{#if ticket.commentCount}<span class="ticket-indicator" title={m.tickets_comments()}
-				><MessageSquare size={12} />{ticket.commentCount}</span
+				><MessageSquare size="0.75rem" />{ticket.commentCount}</span
 			>{/if}
 		{#if ticket.assignee?.kind === 'executor'}
 			<span class="ticket-owner"

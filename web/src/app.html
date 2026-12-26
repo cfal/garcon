@@ -4,7 +4,7 @@
 		<meta charset="utf-8" />
 		<meta
 			name="viewport"
-			content="width=device-width, initial-scale=1, viewport-fit=auto, interactive-widget=resizes-content"
+			content="width=device-width, initial-scale=1, viewport-fit=auto, interactive-widget=resizes-visual"
 		/>
 		<meta name="color-scheme" content="light dark" />
 		<meta name="theme-color" content="#f4f6f9" />
@@ -131,6 +131,15 @@
 				const root = document.documentElement;
 				root.dataset.theme = themeId;
 				root.dataset.themeAppearance = terminalAppearance ? 'terminal' : 'standard';
+				const uiZooms = ['75', '80', '85', '90', '95', '100', '105', '110', '115', '125'];
+				const uiZoom = uiZooms.includes(typography.uiZoom) ? typography.uiZoom : '100';
+				root.setAttribute('data-ui-zoom', uiZoom);
+				root.style.setProperty('--ui-scale', String(Number(uiZoom) / 100));
+				const densities = ['compact', 'default', 'comfortable'];
+				const displayDensity = densities.includes(typography.displayDensity)
+					? typography.displayDensity
+					: 'default';
+				root.setAttribute('data-display-density', displayDensity);
 				const surfaces = [
 					['interface', 'interfaceFont', 'interfaceFontSize', 14],
 					['chat-list', 'chatListFont', 'chatListFontSize', 14],

@@ -1704,5 +1704,136 @@ describe('AppShell responsive workspace binding', () => {
 		await waitFor(() => expect(chatNavigation.gotoChat).toHaveBeenCalledWith('chat-test'));
 	});
 
+	it.each(['pageshow', 'visibilitychange', 'orientationchange', 'visualViewport'] as const)(
+		'switches from unfolded landscape to mobile front panel on %s',
+		async (trigger) => {
+			setViewportWidth(951, false);
+			vi.stubGlobal('innerHeight', 620);
+			const viewport = Object.assign(new EventTarget(), {
+				width: 951,
+				height: 620,
+				offsetTop: 0,
+				offsetLeft: 0,
+				scale: 1,
+			}) as VisualViewport;
+			vi.stubGlobal('visualViewport', viewport);
+			const workspace = installContext();
+			render(AppShell);
+			await waitFor(() => expect(workspace.exitCalls).toBe(1));
+			expect(screen.queryByTestId('bottom-tab-bar-stub')).toBeNull();
 
+			if (trigger !== 'visualViewport') setViewportWidth(382, false);
+			vi.stubGlobal('innerHeight', 618);
+			Object.assign(viewport, { width: 382, height: 618 });
+			if (trigger === 'visibilitychange') {
+				vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+				document.dispatchEvent(new Event('visibilitychange'));
+			} else if (trigger === 'visualViewport') {
+				viewport.dispatchEvent(new Event('resize'));
+			} else {
+				window.dispatchEvent(new Event(trigger));
+			}
+
+			await waitFor(() => expect(workspace.enterCalls).toBe(1));
+			await waitFor(() => expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy());
+		},
+	);
+
+	it('keeps BottomTabBar mounted and clears shell transform when folding from inner portrait to front panel', async () => {
+		setViewportWidth(669, false);
+		vi.stubGlobal('innerHeight', 902);
+		hoverMediaQuery.setMatches(false);
+		const viewport = Object.assign(new EventTarget(), {
+			width: 669,
+			height: 902,
+			offsetTop: 0,
+			offsetLeft: 0,
+			scale: 1,
+		}) as VisualViewport;
+		vi.stubGlobal('visualViewport', viewport);
+		const workspace = installContext();
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await waitFor(() => expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy());
+
+		setViewportWidth(382, false);
+		vi.stubGlobal('innerHeight', 618);
+		Object.assign(viewport, { width: 382, height: 618, offsetTop: 0 });
+		viewport.dispatchEvent(new Event('resize'));
+
+		await waitFor(() =>
+			expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(''),
+		);
+		expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
+		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
+	});
+
+	it('renders the standalone top inset strip outside the shell, reserves a coarse gutter when docked right, and subtracts left offset in the mobile drawer', async () => {
+		const workspace = installContext();
+		const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+		const { container } = render(AppShell);
+		const strip = container.querySelector('.app-standalone-top-inset');
+		const shell = container.querySelector('.app-shell')!;
+		const chatList = container.querySelector('[data-workspace-chat-list]')!;
+		const workspaceContent = container.querySelector('[data-workspace-content]')!;
+
+		expect(strip).not.toBeNull();
+		expect(shell.contains(strip)).toBe(false);
+		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+		expect(chatList.classList.contains('overflow-visible')).toBe(true);
+		expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(false);
+
+		settings.chatListDock = 'right';
+		await waitFor(() =>
+			expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(true),
+		);
+
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		const drawer = await screen.findByRole('dialog', { name: 'Chats' });
+		expect(drawer.classList).toContain('h-[var(--app-shell-height,100dvh)]');
+		expect(drawer.classList).toContain('pt-[var(--app-top-inset,0px)]');
+		expect(drawer.classList).toContain(
+			'pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))]',
+		);
+	});
+
+	it('fits the shell on focused accessory bar occlusion without adding desktop bottom safe-area padding', async () => {
+		setViewportWidth(1_024, false);
+		vi.stubGlobal('innerHeight', 1024);
+		const viewport = Object.assign(new EventTarget(), {
+			width: 1024,
+			height: 1024,
+			offsetTop: 0,
+			offsetLeft: 0,
+			scale: 1,
+		}) as VisualViewport;
+		vi.stubGlobal('visualViewport', viewport);
+		const textarea = document.createElement('textarea');
+		document.body.appendChild(textarea);
+		onTestFinished(() => {
+			textarea.blur();
+			textarea.remove();
+		});
+
+		installContext();
+		const { container } = render(AppShell);
+		const shell = container.querySelector('.app-shell')!;
+		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+
+		textarea.focus();
+		Object.assign(viewport, { height: 969, offsetTop: 55 });
+		viewport.dispatchEvent(new Event('resize'));
+
+		await waitFor(() =>
+			expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('969px'),
+		);
+		expect(document.documentElement.style.getPropertyValue('--app-shell-height')).toBe('969px');
+		expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(
+			'translate3d(0px, 55px, 0)',
+		);
+		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+	});
 });

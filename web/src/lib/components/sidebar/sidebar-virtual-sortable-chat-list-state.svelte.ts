@@ -50,6 +50,7 @@ import {
 } from './sidebar-touch-press-controller.js';
 import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
 import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
+import { clearPendingComposerFocus } from '$lib/components/layout/preserve-composer-focus.js';
 
 export interface SidebarVirtualSortableChatListProps {
 	actions: SidebarRowActions;
@@ -288,6 +289,8 @@ export class SidebarVirtualSortableChatListState {
 				chatItemLayout: this.props.displayOptions.chatItemLayout,
 				showProjectPath: this.props.displayOptions.showProjectPath,
 				chatFontScale: this.props.displayOptions.chatFontScale,
+				uiScale: this.props.displayOptions.uiScale ?? 1,
+				densityScale: this.props.displayOptions.densityScale ?? 1,
 				preserveScrollOffset: this.#hadPendingMove !== hasPendingMove,
 			};
 			this.#hadPendingMove = hasPendingMove;
@@ -428,6 +431,7 @@ export class SidebarVirtualSortableChatListState {
 	}
 
 	#beginDrag(chatId: string): void {
+		clearPendingComposerFocus();
 		this.#activeDrop = null;
 		this.#drag = { chatId, presentation: captureDragPresentation(this.#sortableRows) };
 	}

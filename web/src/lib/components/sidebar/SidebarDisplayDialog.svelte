@@ -56,7 +56,7 @@
 	}}
 >
 	<Dialog.Content
-		class="flex max-h-[92dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl [&_[data-slot=dialog-close]]:inset-e-1 [&_[data-slot=dialog-close]]:top-0 [&_[data-slot=dialog-close]]:p-3.5"
+		class="flex max-h-[calc(var(--app-height,100dvh)*0.92)] w-[calc(var(--app-width,100%)-1rem)] max-w-[calc(var(--app-width,100%)-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl [&_[data-slot=dialog-close]]:inset-e-1 [&_[data-slot=dialog-close]]:top-0 [&_[data-slot=dialog-close]]:p-3.5"
 		aria-describedby={undefined}
 		onOpenAutoFocus={focusSection}
 	>

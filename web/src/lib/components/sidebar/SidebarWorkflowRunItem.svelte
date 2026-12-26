@@ -493,7 +493,7 @@
 						{#if isMobile || jumpMenuOpen || retainMenuContent}
 							<DropdownMenuContent
 								align="end"
-								class="max-h-80 max-w-[min(20rem,calc(100vw-1rem))]"
+								class="max-h-80 max-w-[min(20rem,calc(var(--app-width,100vw)-1rem))]"
 								aria-label={m.sidebar_workflow_item_linked_chats()}
 								getFocusReturnTarget={() => jumpMenuTrigger}
 							>

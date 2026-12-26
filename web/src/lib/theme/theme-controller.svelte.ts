@@ -1,5 +1,12 @@
 import { untrack } from 'svelte';
 import {
+	DEFAULT_DISPLAY_DENSITY,
+	DEFAULT_UI_ZOOM,
+	uiZoomScale,
+	type DisplayDensityPreference,
+	type UiZoomPreference,
+} from './display-scale.js';
+import {
 	TYPOGRAPHY_SURFACES,
 	typographyScale,
 	typographyFontOverride,
@@ -24,6 +31,8 @@ const SYSTEM_DARK_MODE_QUERY = '(prefers-color-scheme: dark)';
 export interface ThemeControllerDeps {
 	readonly getPreference: () => ThemePreference;
 	readonly getTerminalAppearance: () => boolean;
+	readonly getUiZoom?: () => UiZoomPreference;
+	readonly getDisplayDensity?: () => DisplayDensityPreference;
 	readonly typography: TypographyPreferences;
 	readonly setTerminalPresentation: (
 		presentation: ThemeRendererPresentation & TerminalThemeColors,
@@ -75,6 +84,18 @@ export class ThemeController {
 			document.documentElement.dataset.themeAppearance = this.deps.getTerminalAppearance()
 				? 'terminal'
 				: 'standard';
+		});
+
+		$effect(() => {
+			const root = document.documentElement;
+			const zoom = this.deps.getUiZoom?.() ?? DEFAULT_UI_ZOOM;
+			root.setAttribute('data-ui-zoom', zoom);
+			root.style.setProperty('--ui-scale', String(uiZoomScale(zoom)));
+		});
+
+		$effect(() => {
+			const density = this.deps.getDisplayDensity?.() ?? DEFAULT_DISPLAY_DENSITY;
+			document.documentElement.setAttribute('data-display-density', density);
 		});
 
 		$effect(() => {

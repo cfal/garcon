@@ -201,7 +201,7 @@
 		if (!session.publishing) onclose();
 	}}
 >
-	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-2xl">
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] overflow-auto sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>{actionLabel ?? m.workflow_save_dialog_title()}</Dialog.Title>
 			<Dialog.Description

@@ -802,6 +802,12 @@ describe('WorkspaceRoot', () => {
 			expect(element.classList.contains('mr-3')).toBe(false);
 			expect(element.classList.contains('any-pointer-coarse:ml-3')).toBe(expected.left);
 			expect(element.classList.contains('any-pointer-coarse:mr-3')).toBe(expected.right);
+			expect(element.getAttribute('data-workspace-left-separator')).toBe(
+				expected.left ? 'true' : null,
+			);
+			expect(element.getAttribute('data-workspace-right-separator')).toBe(
+				expected.right ? 'true' : null,
+			);
 		}
 
 		expectGutters(chatContent, { left: false, right: true });

@@ -21,7 +21,7 @@
 	aria-busy={pending}
 	onclick={onOpen}
 >
-	{#if pending}<LoaderCircle size={15} class="animate-spin" aria-hidden="true" />
-	{:else}<MessageSquarePlus size={15} aria-hidden="true" />{/if}
+	{#if pending}<LoaderCircle size="0.9375rem" class="animate-spin" aria-hidden="true" />
+	{:else}<MessageSquarePlus size="0.9375rem" aria-hidden="true" />{/if}
 	{label}
 </button>

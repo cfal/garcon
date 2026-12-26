@@ -47,8 +47,8 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
-	<Dialog.Content class="max-h-[85vh] overflow-hidden sm:max-w-2xl">
-		<Dialog.Header>
+	<Dialog.Content class="flex max-h-[calc(var(--app-height,100dvh)*0.85)] flex-col overflow-hidden sm:max-w-2xl">
+		<Dialog.Header class="shrink-0">
 			<Dialog.Title>{m.chat_message_select_text_dialog_title()}</Dialog.Title>
 			<Dialog.Description class="sr-only">
 				{m.chat_message_select_text_dialog_description()}
@@ -59,9 +59,9 @@
 			bind:this={textSurfaceRef}
 			role="region"
 			aria-label={m.chat_message_select_text_dialog_title()}
-			class="typography-chat-source max-h-[60vh] min-h-48 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-input bg-background p-3 font-mono text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</pre>
+			class="typography-chat-source min-h-0 flex-1 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-input bg-background p-3 font-mono text-sm leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{text}</pre>
 
-		<Dialog.Footer>
+		<Dialog.Footer class="shrink-0">
 			<Button variant="outline" onclick={onClose}>{m.sidebar_actions_cancel()}</Button>
 			<Button variant="outline" onclick={selectAllDialogText}>
 				<TextSelect class="size-4" />

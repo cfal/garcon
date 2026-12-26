@@ -1,6 +1,7 @@
 <script lang="ts">
 
 	import { observeTypographyScale } from '$lib/theme/typography.js';
+	import { observeUiZoomScale } from '$lib/theme/display-scale.js';
 	import { untrack } from 'svelte';
 	import Slash from '@lucide/svelte/icons/slash';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -13,7 +14,8 @@
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id';
 
 	let interfaceScale = $state(1);
-	const commandRowHeight = $derived(Math.ceil(48 * Math.max(1, interfaceScale)));
+	let uiScale = $state(1);
+	const commandRowHeight = $derived(Math.ceil(48 * Math.max(1, interfaceScale) * uiScale));
 	const COMMAND_OVERSCAN = 3;
 	const COMMAND_LIST_HEIGHT = 240;
 
@@ -59,9 +61,16 @@
 
 	$effect(() => {
 		if (!isVisible) return;
-		return observeTypographyScale(document, 'interface', (scale) => {
+		const stopTypography = observeTypographyScale(document, 'interface', (scale) => {
 			interfaceScale = scale;
 		});
+		const stopUiZoom = observeUiZoomScale(document, (scale) => {
+			uiScale = scale;
+		});
+		return () => {
+			stopTypography();
+			stopUiZoom();
+		};
 	});
 
 	let allCommands = $state.raw<SlashCommand[]>([]);

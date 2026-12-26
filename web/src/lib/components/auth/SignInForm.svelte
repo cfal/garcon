@@ -17,10 +17,46 @@
 	const id = $props.id();
 	let username = $state(untrack(() => initialUsername));
 	let password = $state('');
+	let usernameInput = $state<HTMLInputElement | null>(null);
+	let passwordInput = $state<HTMLInputElement | null>(null);
 	let pending = $state(false);
 	let error = $state('');
 	let reveal = $state(false);
 	const canSubmit = $derived(!!username && !!password && !pending);
+
+	function handleUsernameKeydown(event: KeyboardEvent): void {
+		if (
+			event.key !== 'Tab' ||
+			event.shiftKey ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.isComposing
+		) {
+			return;
+		}
+		if (!passwordInput || passwordInput.disabled) return;
+		event.preventDefault();
+		passwordInput.focus();
+		passwordInput.select();
+	}
+
+	function handlePasswordKeydown(event: KeyboardEvent): void {
+		if (
+			event.key !== 'Tab' ||
+			!event.shiftKey ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.isComposing
+		) {
+			return;
+		}
+		if (!usernameInput || usernameInput.disabled) return;
+		event.preventDefault();
+		usernameInput.focus();
+		usernameInput.select();
+	}
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!canSubmit) return;
@@ -44,9 +80,11 @@
 	<div class="space-y-1">
 		<label for={`${id}-username`} class="text-sm font-medium">{m.auth_login_username()}</label>
 		<Input
+			bind:ref={usernameInput}
 			id={`${id}-username`}
 			name="username"
 			bind:value={username}
+			onkeydown={handleUsernameKeydown}
 			autocomplete="username"
 			autocapitalize="none"
 			spellcheck="false"
@@ -58,10 +96,12 @@
 		<label for={`${id}-password`} class="text-sm font-medium">{m.auth_login_password()}</label>
 		<div class="relative">
 			<Input
+				bind:ref={passwordInput}
 				id={`${id}-password`}
 				name="password"
 				type={reveal ? 'text' : 'password'}
 				bind:value={password}
+				onkeydown={handlePasswordKeydown}
 				autocomplete="current-password"
 				required
 				disabled={pending}

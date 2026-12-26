@@ -237,17 +237,45 @@
 :root {
 	--sidebar-chat-error: 0 84% 50%;
 	--chat-board-shadow: 0 1px 2px color-mix(in oklab, hsl(var(--foreground)) 10%, transparent);
-	--safe-area-inset-top: env(safe-area-inset-top);
-	--safe-area-inset-right: env(safe-area-inset-right);
-	--safe-area-inset-bottom: env(safe-area-inset-bottom);
-	--safe-area-inset-left: env(safe-area-inset-left);
+	--safe-area-inset-top: env(safe-area-inset-top, 0px);
+	--safe-area-inset-right: env(safe-area-inset-right, 0px);
+	--safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-area-inset-left: env(safe-area-inset-left, 0px);
 	--mobile-nav-height: 60px;
 	--mobile-nav-total: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
+	--app-width: 100vw;
 	--app-height: 100dvh;
+	--app-shell-height: 100dvh;
+	--app-top-inset: env(safe-area-inset-top, 0px);
 	--app-viewport-offset-top: 0px;
+	--app-viewport-offset-left: 0px;
+	--app-viewport-inset-right: 0px;
 	--app-viewport-center-y: 50dvh;
+	--app-viewport-center-x: 50%;
+	--app-sheet-height: calc(var(--app-shell-height, 100dvh) - var(--app-top-inset, 0px));
+	--app-sheet-center-y: calc(var(--app-viewport-center-y, 50dvh) + var(--app-top-inset, 0px) / 2);
+	--app-shell-transform: none;
 	--processing-pulse-duration: 2.4s;
 	--processing-motion-timing: steps(12, end);
+}
+
+:root[data-display-density='compact'] {
+	--spacing: 0.2125rem;
+}
+
+:root[data-display-density='comfortable'] {
+	--spacing: 0.2875rem;
+}
+
+.app-standalone-top-inset {
+	display: none;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+	:root {
+		--app-shell-height: 100%;
+		--app-viewport-center-y: 50%;
+	}
 }
 
 .dark {
@@ -278,14 +306,73 @@
 	}
 }
 
-.mobile-shell {
-	height: var(--app-height, 100dvh);
-	transform: translateY(var(--app-viewport-offset-top, 0px));
+.app-shell {
+	width: var(--app-width, 100%);
+	max-width: 100%;
+	height: var(--app-shell-height, 100dvh);
+	transform: var(--app-shell-transform, none);
+	padding-top: var(--app-top-inset, 0px);
+	padding-right: max(0px, calc(env(safe-area-inset-right, 0px) - var(--app-viewport-inset-right, 0px)));
+	padding-left: max(0px, calc(env(safe-area-inset-left, 0px) - var(--app-viewport-offset-left, 0px)));
+}
+
+@supports (-webkit-touch-callout: none) {
+	@media (display-mode: standalone) and (min-width: 744px) and (min-height: 700px),
+		(display-mode: fullscreen) and (min-width: 744px) and (min-height: 700px) {
+		:root {
+			--app-top-inset: max(env(safe-area-inset-top, 0px), 4px);
+		}
+
+		.app-standalone-top-inset {
+			display: block;
+			position: fixed;
+			top: var(--app-viewport-offset-top, 0px);
+			left: 0;
+			right: 0;
+			height: var(--app-top-inset, 0px);
+			background-color: hsl(var(--background));
+			pointer-events: none;
+			z-index: 30;
+		}
+	}
+}
+
+.app-shell-pad-bottom {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.app-shell-content {
+	--safe-area-inset-top: 0px;
+	--safe-area-inset-right: 0px;
+	--safe-area-inset-bottom: 0px;
+	--safe-area-inset-left: 0px;
+}
+
+@media (any-pointer: coarse) {
+	[data-workspace-right-separator='true']
+		:is(
+			[data-composer-shell],
+			[data-conversation-panel-status-dock],
+			[data-conversation-panel-notice],
+			[data-conversation-panel-queue]
+		)[data-chat-max-width='none'] {
+		padding-right: 0;
+	}
+
+	[data-workspace-left-separator='true']
+		:is(
+			[data-composer-shell],
+			[data-conversation-panel-status-dock],
+			[data-conversation-panel-notice],
+			[data-conversation-panel-queue]
+		)[data-chat-max-width='none'] {
+		padding-left: 0;
+	}
 }
 
 .safe-viewport-dialog {
-	inset-inline-start: max(1rem, var(--safe-area-inset-left, 0px));
-	inset-inline-end: max(1rem, var(--safe-area-inset-right, 0px));
+	left: max(1rem, var(--safe-area-inset-left, 0px), calc(var(--app-viewport-offset-left, 0px) + 1rem));
+	right: max(1rem, var(--safe-area-inset-right, 0px), calc(var(--app-viewport-inset-right, 0px) + 1rem));
 	width: auto;
 	margin-inline: auto;
 	translate: 0 -50%;
@@ -300,6 +387,10 @@
 
 .dark .cli-presentation-custom {
 	--cli-presentation-accent: var(--cli-presentation-accent-dark);
+}
+
+@utility pb-safe {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @utility content-sized-textarea {
@@ -639,8 +730,14 @@
 		color: hsl(var(--foreground));
 	}
 
+	html {
+		font-size: calc(100% * var(--ui-scale, 1));
+	}
+
 	html,
 	body {
+		width: 100%;
+		max-width: 100%;
 		height: 100%;
 		margin: 0;
 		background-color: theme(--color-background);

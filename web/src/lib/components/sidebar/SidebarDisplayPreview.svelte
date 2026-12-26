@@ -59,6 +59,8 @@
 					options.chatItemLayout,
 					options.showProjectPath,
 					options.chatFontScale,
+					options.uiScale ?? 1,
+					options.densityScale ?? 1,
 				)}
 				<div class="relative" style={`height:${height}px`}>
 					{#if row.type === 'executor-header'}<SidebarExecutorHeaderRow {row} preview />

@@ -129,8 +129,9 @@
 	}
 </script>
 
-<section class="flex flex-col gap-4">
-	{#if editor.phase === 'conflict'}
+<section class="flex min-h-0 flex-1 flex-col">
+	<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+		{#if editor.phase === 'conflict'}
 		<div
 			id="queued-input-status"
 			data-slot="queue-status"
@@ -154,6 +155,7 @@
 	<label class="sr-only" for="queued-input-draft">{m.chat_queue_edit_message()}</label>
 	<PromptTextField
 		id="queued-input-draft"
+		class="shrink-0"
 		bind:ref={textarea}
 		bind:value={editor.draft}
 		onkeydown={handleEditorKeydown}
@@ -162,7 +164,7 @@
 		disabled={editor.mutation !== 'idle'}
 		{describedBy}
 		rows={8}
-		textareaClass="max-h-[50dvh] placeholder:text-muted-foreground"
+		textareaClass="max-h-[calc(var(--app-height,100dvh)*0.5)] placeholder:text-muted-foreground"
 		canExpand={editor.mutation === 'idle'}
 		expandLabel={m.chat_queue_open_expanded_editor()}
 		{canRefinePrompt}
@@ -186,8 +188,9 @@
 	{:else if editor.error}
 		<p id="queued-input-error" class="text-sm text-destructive" role="alert">{editor.error}</p>
 	{/if}
+	</div>
 
-	<div class="flex flex-wrap items-center gap-2">
+	<div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
 		<button
 			type="button"
 			onclick={onClose}

@@ -176,12 +176,12 @@
 {:else}
 	<Dialog.Root open={isOpen} onOpenChange={handleOpenChange}>
 		<Dialog.Content
-			class="h-dvh w-full max-w-full overflow-hidden rounded-none border-0 p-0 sm:h-auto sm:max-w-lg sm:rounded-lg sm:border"
+			class="flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-lg sm:rounded-lg sm:border"
 			onOpenAutoFocus={handleOpenAutoFocus}
 			onCloseAutoFocus={handleCloseAutoFocus}
 		>
-			<div class="flex h-full min-w-0 max-w-full flex-col sm:h-auto">
-				<Dialog.Header class="min-w-0 max-w-full overflow-hidden border-b border-border px-5 py-4">
+			<div class="flex min-h-0 flex-1 min-w-0 max-w-full flex-col">
+				<Dialog.Header class="shrink-0 min-w-0 max-w-full overflow-hidden border-b border-border px-5 py-4">
 					<Dialog.Title>{m.sidebar_project_path_title()}</Dialog.Title>
 					<Dialog.Description class="block w-full min-w-0 max-w-full truncate">
 						{projectPathDialog?.chatTitle || m.sidebar_chats_unnamed()}
@@ -281,7 +281,7 @@
 					</div>
 				</div>
 
-				<div class="flex justify-end gap-2 border-t border-border px-5 py-3">
+				<div class="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3">
 					<Button
 						variant="outline"
 						onclick={onClose}

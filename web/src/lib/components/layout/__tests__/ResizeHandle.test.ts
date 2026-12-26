@@ -100,4 +100,38 @@ describe('ResizeHandle', () => {
 		await fireEvent(separator, consumed);
 		expect(onCommit).not.toHaveBeenCalled();
 	});
+
+	it('tracks drags on document when pointer capture throws or drops and restores body styles', async () => {
+		const onPreview = vi.fn();
+		const onCommit = vi.fn();
+		render(ResizeHandle, { width: 400, edge: 'end', onPreview, onCommit });
+		const separator = screen.getByRole('separator') as HTMLElement;
+		separator.setPointerCapture = vi.fn(() => {
+			throw new DOMException('NotSupportedError');
+		});
+		expect(separator.parentElement?.classList).toContain('z-50');
+		expect(separator.classList).toContain('w-2');
+		expect(separator.classList).toContain('end-0');
+		expect(separator.classList).toContain('any-pointer-coarse:w-6');
+		expect(separator.classList).toContain('any-pointer-coarse:-end-3');
+		expect(separator.classList).toContain('any-pointer-coarse:top-10');
+		expect(separator.classList).not.toContain('-left-2');
+
+		document.body.style.userSelect = 'text';
+		document.body.style.cursor = 'default';
+
+		await fireEvent.pointerDown(separator, { pointerId: 11, clientX: 500, isPrimary: true });
+		expect(document.body.style.userSelect).toBe('none');
+		expect(document.body.style.cursor).toBe('col-resize');
+
+		await fireEvent(separator, new Event('lostpointercapture'));
+		await fireEvent.pointerMove(document, { pointerId: 11, clientX: 540 });
+		expect(onPreview).toHaveBeenCalledWith(440);
+
+		await fireEvent.pointerUp(document, { pointerId: 11 });
+		expect(onCommit).toHaveBeenCalledExactlyOnceWith(440);
+		expect(onPreview).toHaveBeenLastCalledWith(null);
+		expect(document.body.style.userSelect).toBe('text');
+		expect(document.body.style.cursor).toBe('default');
+	});
 });

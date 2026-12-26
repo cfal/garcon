@@ -20,7 +20,7 @@
 		onclick={onBack}
 		data-ticket-focus={JSON.stringify({ kind: 'toolbar', control: 'back' })}
 	>
-		<ArrowLeft size={15} />{m.tickets_back()}
+		<ArrowLeft size="0.9375rem" />{m.tickets_back()}
 	</button>
 	{#if onClose}<button
 			type="button"
@@ -28,6 +28,6 @@
 			onclick={onClose}
 			disabled={closeDisabled}
 			aria-label={m.tickets_close_view()}
-			title={m.tickets_close_view()}><X size={16} /></button
+			title={m.tickets_close_view()}><X size="1rem" /></button
 		>{/if}
 </div>

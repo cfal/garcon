@@ -122,10 +122,10 @@
 				data-active={hasFilters}
 				onclick={() => void toggleSearch()}
 			>
-				{#if searchBusy}<LoaderCircle size={16} class="animate-spin" />
-				{:else if saveFeedback === 'saved'}<Check size={16} />
-				{:else if searchOpen}<ChevronUp size={16} />
-				{:else}<Search size={16} />{/if}
+				{#if searchBusy}<LoaderCircle size="1rem" class="animate-spin" />
+				{:else if saveFeedback === 'saved'}<Check size="1rem" />
+				{:else if searchOpen}<ChevronUp size="1rem" />
+				{:else}<Search size="1rem" />{/if}
 			</button>
 			<button
 				type="button"
@@ -134,7 +134,7 @@
 				onclick={onCreate}
 				data-ticket-focus={JSON.stringify({ kind: 'toolbar', control: 'new' })}
 			>
-				<Plus size={15} />{m.tickets_new()}
+				<Plus size="0.9375rem" />{m.tickets_new()}
 			</button>
 			<TicketViewSettings {controller} />
 			{#if onClose}<button
@@ -143,7 +143,7 @@
 					aria-label={m.tickets_close_view()}
 					title={m.tickets_close_view()}
 					disabled={closeDisabled}
-					onclick={onClose}><X size={16} /></button
+					onclick={onClose}><X size="1rem" /></button
 				>{/if}
 		</div>
 		<div id={searchId} class="ticket-search-options" hidden={!searchOpen}>

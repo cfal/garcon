@@ -25,6 +25,11 @@
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { WORKSPACE_DRAG_MIME } from '$lib/workspace/window-dnd.svelte.js';
+	import {
+		clearPendingComposerFocus,
+		preserveComposerFocusOnMouseDown,
+		restorePendingComposerFocusOnClick,
+	} from '$lib/components/layout/preserve-composer-focus.js';
 	import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
 	interface SidebarChatItemProps {
@@ -134,10 +139,12 @@
 			return;
 		}
 		if ((e.metaKey || e.ctrlKey) && onEnterMultiSelect) {
+			clearPendingComposerFocus();
 			onEnterMultiSelect(session.id);
 			return;
 		}
 		onChatSelect(session.id);
+		restorePendingComposerFocusOnClick();
 	}
 
 	function requestDelete() {
@@ -209,6 +216,7 @@
 	);
 
 	function handleDragStart(e: DragEvent) {
+		clearPendingComposerFocus();
 		if (!e.dataTransfer) return;
 		e.dataTransfer.effectAllowed = 'move';
 		e.dataTransfer.setData(WORKSPACE_DRAG_MIME, '1');
@@ -326,10 +334,13 @@
 			<button
 				type="button"
 				class={cn(
-					'flex-1 min-w-0 text-left py-[5px] pr-2 mx-0 my-0 rounded-none hover:bg-sidebar-chat-item-hover-bg active:scale-[0.98] transition-[background-color,color,transform] duration-150 relative flex items-center',
-					isSingleLineLayout && 'py-[2px]',
+					'flex-1 min-w-0 text-left py-1.25 pr-2 mx-0 my-0 rounded-none hover:bg-sidebar-chat-item-hover-bg active:scale-[0.98] transition-[background-color,color,transform] duration-150 relative flex items-center',
+					isSingleLineLayout && 'py-0.5',
 				)}
 				style={`padding-left:${contentInset}px;`}
+				onmousedown={(event) => {
+					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
+				}}
 				onclick={handleItemClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}
@@ -364,13 +375,16 @@
 				class={cn(
 					'w-full h-full justify-start pr-2 font-normal text-left rounded-none bg-sidebar-chat-item-bg hover:bg-sidebar-chat-item-hover-bg transition-colors duration-200',
 					isMultiSelectMode && 'border-l-0',
-					isSingleLineLayout ? 'py-[2px]' : 'py-[5px]',
+					isSingleLineLayout ? 'py-0.5' : 'py-1.25',
 					!isMultiSelectMode &&
 						(isSelected || containsSelectedChat) &&
 						'bg-sidebar-chat-item-selected-bg text-sidebar-chat-item-selected-foreground',
 					isMultiSelectMode && isMultiSelected && 'bg-primary/8',
 				)}
 				style={`padding-left:${contentInset}px;`}
+				onmousedown={(event) => {
+					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
+				}}
 				onclick={handleItemClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}

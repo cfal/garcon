@@ -98,5 +98,19 @@ describe('file tree view profile', () => {
 			fineDisclosureSize: 28,
 			coarseDisclosureSize: 36,
 		});
+		expect(fileTreeViewGeometry('columns', 1.25)).toEqual({
+			headerHeight: 40,
+			fineRowHeight: 35,
+			coarseRowHeight: 45,
+			fineDisclosureSize: 35,
+			coarseDisclosureSize: 45,
+		});
+		expect(fileTreeViewGeometry('details', 1.25)).toEqual({
+			headerHeight: 0,
+			fineRowHeight: 55,
+			coarseRowHeight: 65,
+			fineDisclosureSize: 35,
+			coarseDisclosureSize: 45,
+		});
 	});
 });

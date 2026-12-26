@@ -62,7 +62,7 @@
 	<Dialog.Content
 		data-slot="chat-script-rule-dialog"
 		{onCloseAutoFocus}
-		class="top-[var(--app-viewport-center-y)] flex h-[var(--app-height)] max-h-[var(--app-height)] w-screen max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:pointer-fine:top-[50%] sm:pointer-fine:h-[min(42rem,calc(var(--app-height)-2rem))] sm:pointer-fine:max-h-[42rem] sm:pointer-fine:w-[calc(100vw-2rem)] sm:pointer-fine:max-w-4xl sm:pointer-fine:rounded-lg sm:pointer-fine:border"
+		class="top-[var(--app-sheet-center-y,50%)] flex h-[var(--app-sheet-height,100dvh)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 sm:pointer-fine:top-[50%] sm:pointer-fine:h-[min(42rem,calc(var(--app-height)-2rem))] sm:pointer-fine:max-h-[42rem] sm:pointer-fine:w-[calc(var(--app-width,100vw)-2rem)] sm:pointer-fine:max-w-4xl sm:pointer-fine:rounded-lg sm:pointer-fine:border"
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 sm:px-6">
 			<Dialog.Title class="text-lg font-semibold">

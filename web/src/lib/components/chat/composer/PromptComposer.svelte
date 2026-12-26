@@ -487,8 +487,11 @@
 		updateDraft(replacement.text);
 		ui.closeSlashMenu();
 		await tick();
-		textarea?.focus();
+		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		if (textarea && replacement.caret === textarea.value.length) {
+			textarea.scrollTop = textarea.scrollHeight;
+		}
 	}
 
 	async function insertFileMention(path: string) {
@@ -508,8 +511,11 @@
 		updateDraft(replacement.text);
 		ui.closeFileMenu();
 		await tick();
-		textarea?.focus();
+		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		if (textarea && replacement.caret === textarea.value.length) {
+			textarea.scrollTop = textarea.scrollHeight;
+		}
 	}
 
 	function returnComposerFocus(): void {
@@ -910,7 +916,7 @@
 	</div>
 {/snippet}
 
-<div class={composerShellClass} data-composer-shell>
+<div class={composerShellClass} data-composer-shell data-chat-max-width={localSettings.chatMaxWidth}>
 	<div class={composerFrameWrapperClass}>
 		{@render composerFrame()}
 	</div>
