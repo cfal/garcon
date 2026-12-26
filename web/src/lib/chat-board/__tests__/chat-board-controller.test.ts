@@ -25,16 +25,6 @@ const third: ChatBoard = {
 	columns: [],
 };
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function catalog(
 	revision: number,
 	boards: readonly ChatBoard[] = [first, second],
@@ -210,8 +200,8 @@ describe('ChatBoardController', () => {
 	});
 
 	it('keeps initial loading truthful when a rejected catalog follow-up fails', async () => {
-		const staleResponse = deferred<ChatBoardCatalog>();
-		const currentResponse = deferred<ChatBoardCatalog>();
+		const staleResponse = Promise.withResolvers<ChatBoardCatalog>();
+		const currentResponse = Promise.withResolvers<ChatBoardCatalog>();
 		const test = harness();
 		test.api.load
 			.mockImplementationOnce(() => staleResponse.promise)
@@ -238,7 +228,7 @@ describe('ChatBoardController', () => {
 			tags: ['review'],
 		};
 		const updatedFirst = { ...first, columns: [...first.columns, addedColumn] };
-		const staleResponse = deferred<ChatBoardCatalog>();
+		const staleResponse = Promise.withResolvers<ChatBoardCatalog>();
 		const test = harness();
 		test.api.load
 			.mockImplementationOnce(() => staleResponse.promise)
@@ -255,8 +245,8 @@ describe('ChatBoardController', () => {
 	});
 
 	it('repairs a deleted selection from the catalog before coalesced stale responses', async () => {
-		const staleResponse = deferred<ChatBoardCatalog>();
-		const currentResponse = deferred<ChatBoardCatalog>();
+		const staleResponse = Promise.withResolvers<ChatBoardCatalog>();
+		const currentResponse = Promise.withResolvers<ChatBoardCatalog>();
 		const test = harness(catalog(1, [first, second, third]));
 		await test.controller.refresh(true);
 		test.controller.selectBoard(second.id);

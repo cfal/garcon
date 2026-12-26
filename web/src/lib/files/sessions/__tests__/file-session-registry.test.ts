@@ -53,16 +53,6 @@ function request(path: string, origin: PresentationHostId = 'window-main'): File
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function editorRuntime(): Promise<FileEditorRuntimeModule> {
 	return Promise.resolve(testEditorRuntime);
 }
@@ -281,8 +271,8 @@ describe('FileSessionRegistry', () => {
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		session.content = 'local';
 		session.isExternallyStale = true;
-		const revision = deferred<FileRevisionResponse>();
-		const disk = deferred<Awaited<ReturnType<typeof harness.readText>>>();
+		const revision = Promise.withResolvers<FileRevisionResponse>();
+		const disk = Promise.withResolvers<Awaited<ReturnType<typeof harness.readText>>>();
 		harness.getFileRevision.mockReturnValueOnce(revision.promise);
 		const polling = harness.registry.checkFreshness(session.id);
 		harness.readText.mockReturnValueOnce(disk.promise);
@@ -303,7 +293,7 @@ describe('FileSessionRegistry', () => {
 		'ignores editor-loader completion after source view %s',
 		async (action) => {
 			for (const fails of [false, true]) {
-				const runtime = deferred<FileEditorRuntimeModule>();
+				const runtime = Promise.withResolvers<FileEditorRuntimeModule>();
 				const harness = createHarness({ loadEditorRuntime: () => runtime.promise });
 				const first = (await harness.registry.open(request('README.md')))!;
 				await vi.waitFor(() => expect(first.loading).toBe(false));
@@ -325,8 +315,8 @@ describe('FileSessionRegistry', () => {
 	it.each([false, true])(
 		'rejects placement completing after teardown (published: %s)',
 		async (published) => {
-			const started = deferred<void>();
-			const placed = deferred<void>();
+			const started = Promise.withResolvers<void>();
+			const placed = Promise.withResolvers<void>();
 			const harness = createHarness({
 				placement: {
 					async placeFileSession(_id, _target, publication) {
@@ -373,8 +363,8 @@ describe('FileSessionRegistry', () => {
 	] as const)(
 		'tears down the last pending placement on $outcome (published: $published)',
 		async ({ outcome, published }) => {
-			const started = deferred<void>();
-			const finish = deferred<void>();
+			const started = Promise.withResolvers<void>();
+			const finish = Promise.withResolvers<void>();
 			let placements = 0;
 			const repository = createMemoryFileDraftRepository();
 			const harness = createHarness({
@@ -444,7 +434,7 @@ describe('FileSessionRegistry', () => {
 		const first = (await harness.registry.open(request('file.txt')))!;
 		await vi.waitFor(() => expect(first.loadError).toBe('Read failed'));
 		await harness.registry.retryRecoveryDiscovery();
-		const body = deferred<FileDraft | null>();
+		const body = Promise.withResolvers<FileDraft | null>();
 		let pendingAtDisposal: string | null = null;
 		const dispose = first.document.dispose.bind(first.document);
 		vi.spyOn(first.document, 'dispose').mockImplementation(() => {
@@ -480,8 +470,8 @@ describe('FileSessionRegistry', () => {
 		async ({ content, dirty }) => {
 			const repository = createMemoryFileDraftRepository();
 			await repository.putDraft(storedDraft(content));
-			const joined = deferred<void>();
-			const finishJoin = deferred<void>();
+			const joined = Promise.withResolvers<void>();
+			const finishJoin = Promise.withResolvers<void>();
 			const join = vi
 				.spyOn(FileDocumentIoCoordinator.prototype, 'ensureEditorForView')
 				.mockImplementationOnce(async () => {
@@ -576,7 +566,7 @@ describe('FileSessionRegistry', () => {
 		const session = (await harness.registry.open(request('file.txt')))!;
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		session.content = 'local';
-		const old = deferred<Awaited<ReturnType<typeof harness.readText>>>();
+		const old = Promise.withResolvers<Awaited<ReturnType<typeof harness.readText>>>();
 		harness.readText.mockReturnValueOnce(old.promise);
 		const first = harness.registry.showConflict(session.id);
 		harness.readText.mockResolvedValueOnce({
@@ -627,7 +617,7 @@ describe('FileSessionRegistry', () => {
 			if (!opened) throw new Error('Expected file');
 			await vi.waitFor(() => expect(opened.loading).toBe(false));
 			opened.content = 'local';
-			const pending = deferred<Awaited<ReturnType<typeof harness.saveText>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof harness.saveText>>>();
 			harness.saveText.mockReturnValueOnce(pending.promise);
 			const save = harness.registry.save(opened.id);
 			await vi.waitFor(() => expect(harness.saveText).toHaveBeenCalledOnce());
@@ -878,8 +868,8 @@ describe('FileSessionRegistry', () => {
 	});
 
 	it('settles a loading code frame before attaching its editor after the read', async () => {
-		const read = deferred<{ content: string; path: string; revision: string }>();
-		const runtime = deferred<FileEditorRuntimeModule>();
+		const read = Promise.withResolvers<{ content: string; path: string; revision: string }>();
+		const runtime = Promise.withResolvers<FileEditorRuntimeModule>();
 		const bridge = new SurfaceFrameBridge();
 		const attach = vi.fn();
 		const harness = createHarness({
@@ -1030,7 +1020,7 @@ describe('FileSessionRegistry', () => {
 	});
 
 	it('does not create an editor after destruction during runtime loading', async () => {
-		const runtime = deferred<FileEditorRuntimeModule>();
+		const runtime = Promise.withResolvers<FileEditorRuntimeModule>();
 		const harness = createHarness({ loadEditorRuntime: () => runtime.promise });
 		const opened = await harness.registry.open(request('src/disposed.ts'));
 		if (!opened) throw new Error('Expected file session');
@@ -1046,7 +1036,7 @@ describe('FileSessionRegistry', () => {
 
 	it('reopens without waiting for last-view backup cleanup and orders the next checkpoint', async () => {
 		const repository = createMemoryFileDraftRepository();
-		const allowDelete = deferred<void>();
+		const allowDelete = Promise.withResolvers<void>();
 		const deleteDraft = repository.deleteDraft.bind(repository);
 		repository.deleteDraft = vi.fn(async (documentId) => {
 			await allowDelete.promise;
@@ -1071,8 +1061,8 @@ describe('FileSessionRegistry', () => {
 
 	it('rechecks teardown after a same-identity side open waits in the creation queue', async () => {
 		const repository = createMemoryFileDraftRepository();
-		const allowPlacement = deferred<void>();
-		const allowDelete = deferred<void>();
+		const allowPlacement = Promise.withResolvers<void>();
+		const allowDelete = Promise.withResolvers<void>();
 		const deleteDraft = repository.deleteDraft.bind(repository);
 		repository.deleteDraft = vi.fn(async (documentId) => {
 			await allowDelete.promise;
@@ -1225,7 +1215,7 @@ describe('FileSessionRegistry', () => {
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
 		opened.content = 'old edit';
 		await harness.registry.flushRecovery();
-		const deletion = deferred<void>();
+		const deletion = Promise.withResolvers<void>();
 		const deleteDraft = repository.deleteDraft.bind(repository);
 		vi.spyOn(repository, 'deleteDraft').mockImplementation(async (...args) => {
 			await deletion.promise;
@@ -1325,7 +1315,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const pending = deferred<{
+		const pending = Promise.withResolvers<{
 			success: true;
 			path: string;
 			message: string;
@@ -1376,7 +1366,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const freshness = deferred<{ status: 'ready'; revision: string }>();
+		const freshness = Promise.withResolvers<{ status: 'ready'; revision: string }>();
 		harness.getFileRevision.mockReturnValueOnce(freshness.promise);
 		const check = harness.registry.checkFreshness(opened.id);
 		await vi.waitFor(() => expect(opened.isCheckingFreshness).toBe(true));
@@ -1406,7 +1396,7 @@ describe('FileSessionRegistry', () => {
 		if (!editor) throw new Error('Expected CodeMirror view');
 		try {
 			editor.dispatch({ changes: { from: 0, insert: 'saved edit ' }, userEvent: 'input.type' });
-			const saveResponse = deferred<{
+			const saveResponse = Promise.withResolvers<{
 				success: true;
 				path: string;
 				message: string;
@@ -1415,7 +1405,7 @@ describe('FileSessionRegistry', () => {
 			harness.saveText.mockReturnValueOnce(saveResponse.promise);
 			const save = harness.registry.save(opened.id);
 			await vi.waitFor(() => expect(harness.saveText).toHaveBeenCalledOnce());
-			const freshness = deferred<FileRevisionResponse>();
+			const freshness = Promise.withResolvers<FileRevisionResponse>();
 			harness.getFileRevision.mockReturnValueOnce(freshness.promise);
 			const check = harness.registry.checkFreshness(opened.id);
 			saveResponse.resolve({
@@ -1446,7 +1436,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const pending = deferred<{
+		const pending = Promise.withResolvers<{
 			success: true;
 			path: string;
 			message: string;
@@ -1537,7 +1527,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/poll-race.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const read = deferred<{ content: string; path: string; revision: string }>();
+		const read = Promise.withResolvers<{ content: string; path: string; revision: string }>();
 		harness.getFileRevision.mockResolvedValueOnce({ status: 'ready', revision: 'v1:external' });
 		harness.readText.mockReturnValueOnce(read.promise);
 
@@ -1584,7 +1574,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const refreshed = deferred<{ content: string; path: string; revision: string }>();
+		const refreshed = Promise.withResolvers<{ content: string; path: string; revision: string }>();
 		harness.readText.mockReturnValueOnce(refreshed.promise);
 		opened.isExternallyStale = true;
 
@@ -1610,7 +1600,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const refreshed = deferred<{ content: string; path: string; revision: string }>();
+		const refreshed = Promise.withResolvers<{ content: string; path: string; revision: string }>();
 		harness.readText.mockReturnValueOnce(refreshed.promise);
 
 		const refresh = harness.registry.refresh(opened.id);
@@ -1783,7 +1773,7 @@ describe('FileSessionRegistry', () => {
 
 	it('applies a merge to the buffer version shown after a Save conflict', async () => {
 		const harness = createHarness();
-		const firstSave = deferred<{
+		const firstSave = Promise.withResolvers<{
 			success: true;
 			path: string;
 			message: string;
@@ -1990,7 +1980,7 @@ describe('FileSessionRegistry', () => {
 		guarded.dirty = true;
 		saving.content = 'saving local';
 		saving.dirty = true;
-		const pendingSave = deferred<{
+		const pendingSave = Promise.withResolvers<{
 			success: true;
 			path: string;
 			message: string;
@@ -2041,7 +2031,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('assets/logo.png'));
 		if (!opened) throw new Error('Expected image session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const pending = deferred<{ blob: Blob; revision: string }>();
+		const pending = Promise.withResolvers<{ blob: Blob; revision: string }>();
 		harness.readContent.mockReturnValueOnce(pending.promise);
 		const createObjectUrl = vi.spyOn(URL, 'createObjectURL');
 		const callsBeforeRefresh = createObjectUrl.mock.calls.length;
@@ -2062,7 +2052,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const pending = deferred<{ content: string; path: string; revision: string }>();
+		const pending = Promise.withResolvers<{ content: string; path: string; revision: string }>();
 		harness.readText.mockReturnValueOnce(pending.promise);
 
 		const first = harness.registry.refresh(opened.id);
@@ -2082,7 +2072,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/file.ts'));
 		if (!opened) throw new Error('Expected file session');
 		await vi.waitFor(() => expect(opened.loading).toBe(false));
-		const freshness = deferred<{ status: 'ready'; revision: string }>();
+		const freshness = Promise.withResolvers<{ status: 'ready'; revision: string }>();
 		harness.getFileRevision.mockReturnValueOnce(freshness.promise);
 		const check = harness.registry.checkFreshness(opened.id);
 		await vi.waitFor(() => expect(opened.isCheckingFreshness).toBe(true));
@@ -2197,7 +2187,7 @@ describe('FileSessionRegistry', () => {
 	});
 
 	it('reuses a pending file view when another open joins its placement', async () => {
-		const placement = deferred<void>();
+		const placement = Promise.withResolvers<void>();
 		let publish: (() => void) | null = null;
 		const harness = createHarness({
 			placement: {
@@ -2336,7 +2326,7 @@ describe('best-effort file recovery', () => {
 			await peer.registry.flushRecovery();
 			await peer.registry.destroyAll();
 			opening.content = 'agreed edit';
-			const reply = deferred<Awaited<ReturnType<typeof current.saveText>>>();
+			const reply = Promise.withResolvers<Awaited<ReturnType<typeof current.saveText>>>();
 			current.saveText.mockReturnValueOnce(reply.promise);
 			const saving = current.registry.save(opening.id);
 			await vi.waitFor(() => expect(current.saveText).toHaveBeenCalledOnce());
@@ -2389,7 +2379,7 @@ describe('best-effort file recovery', () => {
 			const session = (await harness.registry.open(request('file.txt')))!;
 			await vi.waitFor(() => expect(session.loadError).toBe('Read failed'));
 			await harness.registry.retryRecoveryDiscovery();
-			const disk = deferred<Awaited<ReturnType<typeof harness.readText>>>();
+			const disk = Promise.withResolvers<Awaited<ReturnType<typeof harness.readText>>>();
 			harness.readText.mockReturnValueOnce(disk.promise);
 
 			const reopening = harness.registry.open(request('file.txt'));
@@ -2488,7 +2478,7 @@ describe('best-effort file recovery', () => {
 	it('opens a discarded backup without waiting for storage deletion', async () => {
 		const repository = createMemoryFileDraftRepository();
 		await repository.putDraft(storedDraft());
-		const deletion = deferred<void>();
+		const deletion = Promise.withResolvers<void>();
 		const remove = repository.deleteDraft.bind(repository);
 		vi.spyOn(repository, 'deleteDraft').mockImplementationOnce(async (id) => {
 			await deletion.promise;
@@ -2515,7 +2505,7 @@ describe('best-effort file recovery', () => {
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		session.content = 'local edit';
 		session.isExternallyStale = true;
-		const deletion = deferred<void>();
+		const deletion = Promise.withResolvers<void>();
 		vi.spyOn(repository, 'deleteDraft').mockReturnValueOnce(deletion.promise);
 		const save = harness.registry.save(session.id);
 		await vi.waitFor(() => expect(harness.registry.overwriteRequest).not.toBeNull());
@@ -2624,12 +2614,12 @@ describe('best-effort file recovery', () => {
 		const repository = createMemoryFileDraftRepository();
 		const draft = storedDraft();
 		await repository.putDraft(draft);
-		const discovery = deferred<FileDraftSummary[]>();
+		const discovery = Promise.withResolvers<FileDraftSummary[]>();
 		vi.spyOn(repository, 'getDrafts')
 			.mockRejectedValueOnce(new Error('Storage unavailable'))
 			.mockReturnValueOnce(discovery.promise);
-		const placementStarted = deferred<void>();
-		const placementReady = deferred<void>();
+		const placementStarted = Promise.withResolvers<void>();
+		const placementReady = Promise.withResolvers<void>();
 		const harness = createHarness({
 			draftRepository: repository,
 			placement: {
@@ -2731,7 +2721,7 @@ describe('best-effort file recovery', () => {
 	it('does not publish a recovery body returned after registry destruction', async () => {
 		const repository = createMemoryFileDraftRepository();
 		await repository.putDraft(storedDraft());
-		const body = deferred<FileDraft | null>();
+		const body = Promise.withResolvers<FileDraft | null>();
 		const readBody = vi.spyOn(repository, 'getDraft').mockReturnValueOnce(body.promise);
 		const harness = createHarness({ draftRepository: repository });
 		const opening = harness.registry.open(request('file.txt'));
@@ -2815,7 +2805,7 @@ describe('best-effort file recovery', () => {
 		const session = (await harness.registry.open(request('file.txt')))!;
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		session.content = 'submitted';
-		const pending = deferred<Awaited<ReturnType<typeof harness.saveText>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof harness.saveText>>>();
 		harness.saveText.mockReturnValueOnce(pending.promise);
 		await expect(harness.registry.save(session.id)).resolves.toBe(false);
 		expect(session.saving).toBe(false);
@@ -2858,7 +2848,7 @@ describe('best-effort file recovery', () => {
 		expect(harness.readText).toHaveBeenCalledOnce();
 
 		session.content = 'newer edit';
-		const snapshot = deferred<Awaited<ReturnType<typeof harness.readText>>>();
+		const snapshot = Promise.withResolvers<Awaited<ReturnType<typeof harness.readText>>>();
 		harness.readText.mockReturnValueOnce(snapshot.promise);
 		const retry = harness.registry.save(session.id);
 		await vi.waitFor(() => expect(harness.readText).toHaveBeenCalledTimes(2));

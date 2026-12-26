@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import { CanvasDocumentState } from '$lib/chat-canvas/canvas-document.svelte';
-import { canvasContent, deferred } from '$lib/chat-canvas/__tests__/canvas-fixtures';
+import { canvasContent } from '$lib/chat-canvas/__tests__/canvas-fixtures';
 import CanvasNameDialog from '../CanvasNameDialog.svelte';
 import CanvasConfirmDialog from '../CanvasConfirmDialog.svelte';
 import CanvasChatPicker from '../CanvasChatPicker.svelte';
@@ -108,7 +108,7 @@ describe('Canvas forms', () => {
 	});
 
 	it('gates name submission for empty names and in-flight saves, and keeps failures reviewable', async () => {
-		const response = deferred<boolean>();
+		const response = Promise.withResolvers<boolean>();
 		const submit = vi.fn(() => response.promise);
 		const close = vi.fn();
 		render(CanvasNameDialog, { title: 'Create canvas', onsubmit: submit, onclose: close });

@@ -55,13 +55,6 @@ function storage(): Storage {
 		clear: () => entries.clear(),
 	} satisfies Storage;
 }
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
 const controllers: TicketsController[] = [];
 function harness(items = [ticket()], savedPreferences?: ReturnType<TicketPreferencesPort['read']>) {
 	let revision = 1;
@@ -165,7 +158,7 @@ describe('Tickets controller', () => {
 			const { controller, api, preferences } = harness();
 			controller.setPresentationVisible(true);
 			await controller.refresh();
-			const barrier = deferred<void>();
+			const barrier = Promise.withResolvers<void>();
 			const counts = api.counts.getMockImplementation()!;
 			api.counts.mockImplementationOnce(async (...args) => {
 				await barrier.promise;
@@ -245,7 +238,7 @@ describe('Tickets controller', () => {
 		await controller.refresh();
 		await controller.page('list', 'next');
 		const previous = controller.collection;
-		const barrier = deferred<void>();
+		const barrier = Promise.withResolvers<void>();
 		const counts = api.counts.getMockImplementation()!;
 		api.counts.mockImplementationOnce(async (...args) => {
 			await barrier.promise;
@@ -283,7 +276,7 @@ describe('Tickets controller', () => {
 			controller.setPresentationVisible(true);
 			await controller.refresh();
 			const original = controller.collection;
-			const saved = deferred<TicketWriteResult>();
+			const saved = Promise.withResolvers<TicketWriteResult>();
 			api.mutate.mockReturnValueOnce(saved.promise);
 			const payload = {
 				action: 'update',
@@ -308,7 +301,7 @@ describe('Tickets controller', () => {
 			const updated = ticket(1, { revision: 2, status: 'in-review', title: 'New title' });
 			setItems([updated]);
 			setRevision(2);
-			const refresh = deferred<void>();
+			const refresh = Promise.withResolvers<void>();
 			const counts = api.counts.getMockImplementation()!;
 			api.counts.mockImplementationOnce(async (...args) => {
 				await refresh.promise;
@@ -345,7 +338,7 @@ describe('Tickets controller', () => {
 		expect(draft.canRetry).toBe(true);
 		expect(controller.displayedCollection?.windows.list?.items[0]?.title).toBe('Synthetic 1');
 		const request = draft.current.frozen!.request;
-		const retry = deferred<TicketWriteResult>();
+		const retry = Promise.withResolvers<TicketWriteResult>();
 		api.mutate.mockReturnValueOnce(retry.promise);
 		const sending = draft.retry();
 		expect(api.mutate.mock.lastCall![0]).toEqual(request);
@@ -365,7 +358,7 @@ describe('Tickets controller', () => {
 		const { controller, api } = harness();
 		controller.setPresentationVisible(true);
 		await controller.refresh();
-		const held = deferred<TicketDetail>();
+		const held = Promise.withResolvers<TicketDetail>();
 		const original = await api.read({ ticketId: 'G-1' });
 		api.read.mockClear();
 		api.read.mockReturnValueOnce(held.promise);
@@ -454,7 +447,7 @@ describe('Tickets controller', () => {
 
 	it('consumes reconnect during a held detail read before declaring the collection current', async () => {
 		const { controller, api, invalidations } = harness();
-		const held = deferred<TicketDetail>();
+		const held = Promise.withResolvers<TicketDetail>();
 		const original = await api.read({ ticketId: 'G-1' });
 		api.read.mockClear();
 		api.read.mockReturnValueOnce(held.promise);
@@ -475,7 +468,7 @@ describe('Tickets controller', () => {
 		controller.setPresentationVisible(true);
 		await controller.refresh();
 		controller.detail.tab = 'activity';
-		const held = deferred<Awaited<ReturnType<TicketsApi['history']>>>();
+		const held = Promise.withResolvers<Awaited<ReturnType<TicketsApi['history']>>>();
 		api.history.mockReturnValueOnce(held.promise);
 		const refresh = controller.refresh();
 		await vi.waitFor(() => expect(api.history).toHaveBeenCalledOnce());
@@ -513,8 +506,8 @@ describe('Tickets controller', () => {
 		controller.setPresentationVisible(true);
 		await controller.refresh();
 		controller.detail.tab = 'activity';
-		const old = deferred<Awaited<ReturnType<TicketsApi['history']>>>();
-		const replacement = deferred<Awaited<ReturnType<TicketsApi['history']>>>();
+		const old = Promise.withResolvers<Awaited<ReturnType<TicketsApi['history']>>>();
+		const replacement = Promise.withResolvers<Awaited<ReturnType<TicketsApi['history']>>>();
 		api.history.mockReturnValueOnce(old.promise).mockReturnValueOnce(replacement.promise);
 		const loading = controller.loadHistory();
 		setRevision(2);
@@ -656,7 +649,7 @@ describe('Tickets controller', () => {
 			controller.select('G-1');
 			controller.setPresentationVisible(true);
 			await controller.refresh();
-			const saved = deferred<TicketWriteResult>();
+			const saved = Promise.withResolvers<TicketWriteResult>();
 			api.mutate.mockReturnValueOnce(saved.promise);
 			const payload = {
 				action: 'update',
@@ -694,7 +687,7 @@ describe('Tickets controller', () => {
 			const { controller, api, setItems, setRevision } = harness();
 			controller.setPresentationVisible(true);
 			await controller.refresh();
-			const saved = deferred<TicketWriteResult>();
+			const saved = Promise.withResolvers<TicketWriteResult>();
 			api.mutate.mockReturnValueOnce(saved.promise);
 			const payload = {
 				action: 'update',
@@ -712,7 +705,7 @@ describe('Tickets controller', () => {
 			setRevision(2);
 			saved.resolve({ success: true, storeId: STORE, collectionRevision: 2, ticket: updated });
 			await pending;
-			const refresh = deferred<void>();
+			const refresh = Promise.withResolvers<void>();
 			const counts = api.counts.getMockImplementation()!;
 			api.counts.mockImplementationOnce(async (...args) => {
 				await refresh.promise;
@@ -766,8 +759,8 @@ describe('Tickets controller', () => {
 			controller.setPresentationVisible(true);
 			await controller.refresh();
 			controller.detail.tab = 'activity';
-			const historyStarted = deferred<void>();
-			const releaseHistory = deferred<void>();
+			const historyStarted = Promise.withResolvers<void>();
+			const releaseHistory = Promise.withResolvers<void>();
 			api.read.mockRejectedValueOnce(
 				new ApiError(413, 'Detail unavailable', 'TICKET_RESULT_TOO_LARGE'),
 			);
@@ -959,8 +952,8 @@ describe('Tickets controller', () => {
 
 	it('supersedes held refreshes with the latest query without installing obsolete responses', async () => {
 		const { controller, api } = harness();
-		const held = deferred<TicketPage>();
-		const started = deferred<void>();
+		const held = Promise.withResolvers<TicketPage>();
+		const started = Promise.withResolvers<void>();
 		api.list.mockImplementationOnce(() => {
 			started.resolve();
 			return held.promise;
@@ -1083,8 +1076,8 @@ describe('Tickets controller', () => {
 		setRevision(3);
 		setItems([ticket(1, { title: 'Later server title', revision: 2 })]);
 		api.mutate.mockResolvedValueOnce(receipt);
-		const detailRead = deferred<void>();
-		const heldRead = deferred<TicketDetail>();
+		const detailRead = Promise.withResolvers<void>();
+		const heldRead = Promise.withResolvers<TicketDetail>();
 		api.read.mockImplementationOnce(() => {
 			detailRead.resolve();
 			return heldRead.promise;
@@ -1117,7 +1110,7 @@ describe('Tickets controller', () => {
 			comments: { storeId: STORE, collectionRevision: 1, items: [], nextBeforeSequence: null },
 		})!;
 		draft.setField('body', 'Old store text');
-		const held = deferred<TicketWriteResult>();
+		const held = Promise.withResolvers<TicketWriteResult>();
 		api.mutate.mockImplementationOnce(() => held.promise);
 		const submitting = draft.submit({
 			action: 'comment',

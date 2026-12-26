@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import type { RefinePromptResponse } from '$shared/prompt-refinement';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 import * as refinementApi from '$lib/api/prompt-refinement';
 import * as settingsApi from '$lib/api/settings';
 import * as snippetsApi from '$lib/api/snippets';
@@ -62,62 +62,6 @@ vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
 	default: (await import('$lib/components/prompt-editor/__tests__/PromptEditorStub.svelte')).default,
 }));
 
-interface DeferredRefinement {
-	promise: Promise<RefinePromptResponse>;
-	resolve: (value: RefinePromptResponse) => void;
-}
-
-function deferredRefinement(): DeferredRefinement {
-	let resolve!: (value: RefinePromptResponse) => void;
-	const promise = new Promise<RefinePromptResponse>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
-function makeSnapshot(): RemoteSettingsSnapshot {
-	return {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: {
-			pinnedProjectPaths: [],
-			browseStartPath: '/workspace',
-			recentProjectPaths: ['/workspace'],
-		},
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-	};
-}
-
 describe('NewChatDialog', () => {
 	const scheduledSeed: NewChatDialogSeed = {
 		prefill: 'Review 1000000000000001', prospectiveChatId: parseChatId('1000000000000001'),
@@ -138,7 +82,7 @@ describe('NewChatDialog', () => {
 				removeListener: vi.fn(),
 			})),
 		);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(makeRemoteSettingsSnapshot({ paths: { browseStartPath: '/workspace', recentProjectPaths: ['/workspace'] } }));
 		vi.mocked(navigation.gotoChat).mockResolvedValue(undefined);
 	});
 
@@ -425,7 +369,7 @@ describe('NewChatDialog', () => {
 	});
 
 	it('gives the expanded child Escape priority before refinement and the parent', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(NewChatDialogTestHost);
 		await waitFor(() => {
@@ -463,7 +407,7 @@ describe('NewChatDialog', () => {
 	});
 
 	it('cancels refinement when the parent New Chat dialog closes', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(NewChatDialogTestHost);
 		await waitFor(() => {

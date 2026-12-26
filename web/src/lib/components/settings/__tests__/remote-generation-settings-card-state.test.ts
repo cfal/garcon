@@ -1,53 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import {
 	RemoteGenerationSettingsCardState,
 	type RemoteGenerationSettingsModelCatalog,
 	type RemoteGenerationSettingsStore,
 } from '../remote-generation-settings-card-state.svelte.ts';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
-
-function snapshot(): RemoteSettingsSnapshot {
-	const selection = {
-		agentId: 'codex',
-		model: 'gpt-stale',
-		apiProviderId: 'stale',
-		modelEndpointId: 'stale_openai',
-		modelProtocol: 'openai-compatible' as const,
-		thinkingMode: 'medium' as const,
-	};
-	return {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: { promptRefinement: { ...selection, customPrompt: 'Original' } },
-		uiEffective: { promptRefinement: selection },
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [],
-		executionDefaults: {
-			global: { permissionMode: 'default', thinkingMode: 'none', agentSettingsById: {} },
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-	};
-}
+const staleSelection = {
+	agentId: 'codex',
+	model: 'gpt-stale',
+	apiProviderId: 'stale',
+	modelEndpointId: 'stale_openai',
+	modelProtocol: 'openai-compatible' as const,
+	thinkingMode: 'medium' as const,
+};
 
 describe('RemoteGenerationSettingsCardState', () => {
 	it.each(['chatTitle', 'agentSwitchCompaction', 'commitMessage', 'promptRefinement'] as const)(
 		'never fills incomplete %s routing during unrelated saves',
 		async (settingsKey) => {
-			const current = snapshot();
+			const current = makeRemoteSettingsSnapshot({
+				ui: { promptRefinement: { ...staleSelection, customPrompt: 'Original' } },
+				uiEffective: { promptRefinement: staleSelection },
+				recentAgentSettings: [],
+			});
 			const saved = {
 				executorId: '22222222-2222-4222-8222-222222222222',
 				model: 'synthetic-model',
@@ -100,7 +75,11 @@ describe('RemoteGenerationSettingsCardState', () => {
 		'retains unavailable %s selections when the snapshot has no effective config',
 		(settingsKey) => {
 			for (const executorId of ['not-a-executor', '', '22222222-2222-4222-8222-222222222222']) {
-				const current = snapshot();
+				const current = makeRemoteSettingsSnapshot({
+					ui: { promptRefinement: { ...staleSelection, customPrompt: 'Original' } },
+					uiEffective: { promptRefinement: staleSelection },
+					recentAgentSettings: [],
+				});
 				current.ui[settingsKey] = { executorId, enabled: true, agentId: 'codex' };
 				current.uiEffective = {};
 				const cardState = new RemoteGenerationSettingsCardState({
@@ -124,7 +103,11 @@ describe('RemoteGenerationSettingsCardState', () => {
 	it.each(['chatTitle', 'agentSwitchCompaction', 'commitMessage', 'promptRefinement'] as const)(
 		'Auto clears the executor/model selection but preserves %s options',
 		async (settingsKey) => {
-			const current = snapshot();
+			const current = makeRemoteSettingsSnapshot({
+				ui: { promptRefinement: { ...staleSelection, customPrompt: 'Original' } },
+				uiEffective: { promptRefinement: staleSelection },
+				recentAgentSettings: [],
+			});
 			const preferences =
 				settingsKey === 'chatTitle'
 					? { enabled: false }
@@ -160,7 +143,11 @@ describe('RemoteGenerationSettingsCardState', () => {
 	);
 
 	it('preserves stale endpoint routing when saving unrelated settings', async () => {
-		const current = snapshot();
+		const current = makeRemoteSettingsSnapshot({
+			ui: { promptRefinement: { ...staleSelection, customPrompt: 'Original' } },
+			uiEffective: { promptRefinement: staleSelection },
+			recentAgentSettings: [],
+		});
 		const update = vi.fn().mockResolvedValue(current);
 		const remoteSettings = { snapshot: current, update } satisfies RemoteGenerationSettingsStore;
 		const modelCatalog = {

@@ -10,7 +10,7 @@ import {
 import { ApiError } from '$lib/api/client';
 import { CanvasController, type CanvasApiPort } from '../canvas-controller.svelte';
 import { CanvasExitGuard } from '../canvas-exit-guard';
-import { canvas, deferred, recoveryMemory } from './canvas-fixtures';
+import { canvas, recoveryMemory } from './canvas-fixtures';
 
 const controllers = new Set<CanvasController>();
 const guards = new Set<CanvasExitGuard>();
@@ -100,7 +100,7 @@ describe('CanvasController', () => {
 		await controller.activate();
 		const session = controller.session!;
 		session.document.rename('Pending deletion');
-		const response = deferred<void>();
+		const response = Promise.withResolvers<void>();
 		api.remove.mockImplementation(async ({ id, expectedRevision }) => {
 			await response.promise;
 			if (boards.get(id)?.revision !== expectedRevision) throw new ApiError(409, 'Conflict');
@@ -129,7 +129,7 @@ describe('CanvasController', () => {
 	it('waits for an in-flight save and deletes its resulting revision', async () => {
 		const { controller, api } = setup();
 		await controller.activate();
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		api.update.mockReturnValueOnce(response.promise);
 		const session = controller.session!;
 		session.document.rename('In-flight edit');
@@ -199,7 +199,7 @@ describe('CanvasController', () => {
 	it('does not publish or clear recovery after disposal while completing a save', async () => {
 		const { controller, api, memory } = setup();
 		await controller.activate();
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		api.update.mockReturnValue(response.promise);
 		controller.session!.document.rename('Final edit');
 		const content = controller.session!.document.content;
@@ -215,7 +215,7 @@ describe('CanvasController', () => {
 	it('holds close admission through a pending save and prevents new operations until released', async () => {
 		const { controller, api } = setup();
 		await controller.activate();
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		api.update.mockReturnValue(response.promise);
 		controller.session!.document.rename('Pending');
 		const closing = controller.prepareClose();
@@ -329,7 +329,7 @@ describe('CanvasController', () => {
 		controller.session!.document.rename('Local work');
 		api.update.mockRejectedValue(new ApiError(409, 'Changed elsewhere'));
 		await controller.session!.flush();
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		api.get.mockReturnValueOnce(response.promise);
 		const opening = controller.open('other');
 		expect(api.get).toHaveBeenLastCalledWith('other');
@@ -395,7 +395,7 @@ describe('CanvasController', () => {
 		boards.delete('other');
 		await controller.refresh();
 		expect(controller.viewport('other')).toBeUndefined();
-		const response = deferred<CanvasListResponse>();
+		const response = Promise.withResolvers<CanvasListResponse>();
 		api.list.mockReturnValue(response.promise);
 		const refresh = controller.activate();
 		controller.dispose();
@@ -433,7 +433,7 @@ describe('CanvasController', () => {
 	it('does not let an old catalog response hide a newly created board', async () => {
 		const { controller, api } = setup();
 		await controller.activate();
-		const response = deferred<CanvasListResponse>();
+		const response = Promise.withResolvers<CanvasListResponse>();
 		api.list.mockReturnValueOnce(response.promise);
 		const refresh = controller.refresh();
 		await controller.create('New board');

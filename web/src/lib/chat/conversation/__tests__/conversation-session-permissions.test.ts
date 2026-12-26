@@ -1,7 +1,6 @@
 import {
 	mockRunChat,
 	mockSendPermissionDecision,
-	deferred,
 	permissionDecisionAccepted,
 	flushPromises,
 	createRunningChat,
@@ -263,7 +262,7 @@ describe('ConversationSessionController', () => {
 			conversationUi.setTransientFeedFromSnapshot(transientFeed([row], 1));
 			expect(status()).toMatchObject({ ...base, text: chat_loading_waiting_for_permission() });
 
-			const response = deferred<CommandAcceptedResponse>();
+			const response = Promise.withResolvers<CommandAcceptedResponse>();
 			mockSendPermissionDecision.mockReturnValueOnce(response.promise);
 			controller.handlePermissionDecisionForChat(chatId, row.permissionOccurrenceId, {
 				allow: true,
@@ -289,8 +288,8 @@ describe('ConversationSessionController', () => {
 	);
 
 	it('routes reused permission ids to their exact controls and removes only completed occurrences', async () => {
-		const firstResponse = deferred<CommandAcceptedResponse>();
-		const secondResponse = deferred<CommandAcceptedResponse>();
+		const firstResponse = Promise.withResolvers<CommandAcceptedResponse>();
+		const secondResponse = Promise.withResolvers<CommandAcceptedResponse>();
 		const firstControl = {
 			serverInstanceId: 'server-1',
 			chatId: 'chat-1',
@@ -356,7 +355,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not recreate permission state when a decision settles after chat deletion', async () => {
-		const response = deferred<CommandAcceptedResponse>();
+		const response = Promise.withResolvers<CommandAcceptedResponse>();
 		const control = {
 			serverInstanceId: 'server-1',
 			chatId: 'chat-1',
@@ -494,7 +493,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not recreate lifecycle state when plan approval settles after chat deletion', async () => {
-		const response = deferred<Awaited<ReturnType<typeof runChat>>>();
+		const response = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
 		mockRunChat.mockReturnValue(response.promise);
 		const { deps } = createDeps();
 		const controller = new ConversationSessionController(deps);

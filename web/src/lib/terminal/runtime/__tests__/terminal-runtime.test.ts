@@ -89,16 +89,6 @@ import {
 	TerminalRuntime,
 } from '$lib/terminal/runtime/terminal-runtime.svelte.js';
 
-function deferred<T>() {
-	let resolve!: (value: T | PromiseLike<T>) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function createRuntime(
 	onInput = vi.fn(),
 	onResize = vi.fn(),
@@ -401,7 +391,7 @@ describe('TerminalRuntime', () => {
 	});
 
 	it('waits for the font before opening the renderer', async () => {
-		const font = deferred<typeof TERMINAL_FONT_FAMILY>();
+		const font = Promise.withResolvers<typeof TERMINAL_FONT_FAMILY>();
 		const resize = vi.fn();
 		const runtime = createRuntime(vi.fn(), resize, { load: () => font.promise });
 		const host = measurableHost();
@@ -445,8 +435,8 @@ describe('TerminalRuntime', () => {
 	});
 
 	it('attaches with the latest font when preference changes during the initial load', async () => {
-		const original = deferred<string>();
-		const selected = deferred<string>();
+		const original = Promise.withResolvers<string>();
+		const selected = Promise.withResolvers<string>();
 		const load = vi.fn<TerminalFontResolver['load']>((preference) =>
 			preference === 'default' ? original.promise : selected.promise,
 		);
@@ -468,7 +458,7 @@ describe('TerminalRuntime', () => {
 	});
 
 	it('ignores superseded font loads without replacing the renderer or resetting controls', async () => {
-		const selected = deferred<string>();
+		const selected = Promise.withResolvers<string>();
 		const runtime = createRuntime(vi.fn(), vi.fn(), {
 			load: (preference) =>
 				preference === 'default' ? Promise.resolve(TERMINAL_FONT_FAMILY) : selected.promise,
@@ -506,7 +496,7 @@ describe('TerminalRuntime', () => {
 	])(
 		'waits for connected DOM at the %s host when a font is selected %s',
 		async (target, timing) => {
-			const selected = deferred<string>();
+			const selected = Promise.withResolvers<string>();
 			const runtime = createRuntime(vi.fn(), vi.fn(), {
 				load: (preference) =>
 					preference === 'default' ? Promise.resolve(TERMINAL_FONT_FAMILY) : selected.promise,
@@ -546,7 +536,7 @@ describe('TerminalRuntime', () => {
 	);
 
 	it('settles attachment on disposal without waiting for the initial font load', async () => {
-		const font = deferred<string>();
+		const font = Promise.withResolvers<string>();
 		const runtime = createRuntime(vi.fn(), vi.fn(), { load: () => font.promise });
 		const host = measurableHost();
 		const attachment = runtime.attach(host);
@@ -564,7 +554,7 @@ describe('TerminalRuntime', () => {
 	});
 
 	it('does not apply a font after disposal', async () => {
-		const selected = deferred<string>();
+		const selected = Promise.withResolvers<string>();
 		const runtime = createRuntime(vi.fn(), vi.fn(), {
 			load: (preference) =>
 				preference === 'default' ? Promise.resolve(TERMINAL_FONT_FAMILY) : selected.promise,
@@ -591,7 +581,7 @@ describe('TerminalRuntime', () => {
 	});
 
 	it('does not open a stale host when the font resolves after parking', async () => {
-		const font = deferred<typeof TERMINAL_FONT_FAMILY>();
+		const font = Promise.withResolvers<typeof TERMINAL_FONT_FAMILY>();
 		const runtime = createRuntime(vi.fn(), vi.fn(), { load: () => font.promise });
 		const staleHost = measurableHost();
 		const attachment = runtime.attach(staleHost);

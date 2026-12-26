@@ -46,19 +46,9 @@ function response(...sessions: ChatListEntry[]): ChatListResponse {
 	};
 }
 
-function deferredList() {
-	let resolve!: (value: ChatListResponse) => void;
-	let reject!: (error: Error) => void;
-	const promise = new Promise<ChatListResponse>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	it('preserves a newer active input across a stale list and start receipt, then releases it on idle', async () => {
-		const pending = deferredList();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const store = new ChatSessionsStore({ listChats: () => pending.promise });
 		const running = runningEntry('a');
 		running.activity.activeOrderAt = '2026-02-01T09:00:00.000Z';
@@ -103,7 +93,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 		const store = new ChatSessionsStore({ listChats });
 
 		for (const [index, activityStatus] of (['working', 'pending-user-action', null] as const).entries()) {
-			const pending = deferredList();
+			const pending = Promise.withResolvers<ChatListResponse>();
 			listChats.mockReturnValueOnce(pending.promise);
 			const refreshing = store.refreshChats();
 			store.patchChat('first', { activityStatus });
@@ -156,7 +146,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	});
 
 	it('retains unchanged activity events without discarding unrelated fetched fields', async () => {
-		const pending = deferredList();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn<NonNullable<ChatSessionsStoreDeps['listChats']>>()
 			.mockReturnValueOnce(pending.promise);
 		const store = new ChatSessionsStore({ listChats });
@@ -176,7 +166,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	});
 
 	it('honors authoritative list deletion and expires events before a later reappearance', async () => {
-		const pending = deferredList();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn<NonNullable<ChatSessionsStoreDeps['listChats']>>()
 			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(response(entry('deleted', 'complete')));
@@ -195,7 +185,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	});
 
 	it('prevents an in-flight list from restoring a removed chat', async () => {
-		const pending = deferredList();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn<NonNullable<ChatSessionsStoreDeps['listChats']>>()
 			.mockReturnValueOnce(pending.promise);
 		const store = new ChatSessionsStore({ listChats });
@@ -212,7 +202,7 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 	});
 
 	it('expires activity received during a failed request before the retry', async () => {
-		const pending = deferredList();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn<NonNullable<ChatSessionsStoreDeps['listChats']>>()
 			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(response(entry('first', 'complete')));

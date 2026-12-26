@@ -8,21 +8,13 @@ vi.mock('$lib/api/files.js', () => ({
 	getFileList: vi.fn(),
 }));
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 describe('FileMentionMenu', () => {
 	beforeEach(() => {
 		vi.mocked(getFileList).mockReset();
 	});
 
 	it('refetches after a same-executor replacement and discards old-instance results', async () => {
-		const stale = deferred<Awaited<ReturnType<typeof getFileList>>>();
+		const stale = Promise.withResolvers<Awaited<ReturnType<typeof getFileList>>>();
 		vi.mocked(getFileList).mockReturnValueOnce(stale.promise).mockResolvedValueOnce([
 			{ name: 'current.txt', path: '/repo/current.txt', relativePath: 'current.txt' },
 		]);
@@ -89,7 +81,7 @@ describe('FileMentionMenu', () => {
 	});
 
 	it('restarts a file request aborted by a pending project transition', async () => {
-		const first = deferred<Awaited<ReturnType<typeof getFileList>>>();
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof getFileList>>>();
 		vi.mocked(getFileList)
 			.mockReturnValueOnce(first.promise)
 			.mockResolvedValueOnce([
@@ -138,7 +130,7 @@ describe('FileMentionMenu', () => {
 	});
 
 	it('reloads a same-path project on executor change and ignores old file results', async () => {
-		const local = deferred<Awaited<ReturnType<typeof getFileList>>>();
+		const local = Promise.withResolvers<Awaited<ReturnType<typeof getFileList>>>();
 		const executorId = '22222222-2222-4222-8222-222222222222';
 		vi.mocked(getFileList)
 			.mockReturnValueOnce(local.promise)
@@ -168,7 +160,7 @@ describe('FileMentionMenu', () => {
 	});
 
 	it('reloads the original executor after another executor clears its cached files', async () => {
-		const remote = deferred<Awaited<ReturnType<typeof getFileList>>>();
+		const remote = Promise.withResolvers<Awaited<ReturnType<typeof getFileList>>>();
 		vi.mocked(getFileList)
 			.mockResolvedValueOnce([{ name: 'local.ts', path: '/repo/local.ts' }])
 			.mockReturnValueOnce(remote.promise)

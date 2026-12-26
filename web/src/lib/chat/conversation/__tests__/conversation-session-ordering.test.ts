@@ -3,7 +3,6 @@ import {
 	controlWithQueue,
 	createDeps,
 	createRunningChat,
-	deferred,
 	emptyControl,
 	flushPromises,
 	mockCreateQueuedInput,
@@ -40,7 +39,7 @@ function queueResponse() {
 
 describe('ConversationSessionController submission ordering', () => {
 	it('claims admission before clearing the composer and preserves a refused later draft', async () => {
-		const firstRequest = deferred<Awaited<ReturnType<typeof runChat>>>();
+		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
 		mockRunChat.mockReturnValueOnce(firstRequest.promise);
 		const { deps } = createDeps();
 		const events: string[] = [];
@@ -72,7 +71,7 @@ describe('ConversationSessionController submission ordering', () => {
 	});
 
 	it('releases direct admission before a queued request so a second message can follow', async () => {
-		const firstRequest = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
 		const { deps } = createDeps(createRunningChat({ isProcessing: false }));
 		deps.conversationUi.getExecutionControl.mockReturnValue(
 			controlWithQueue({
@@ -117,7 +116,7 @@ describe('ConversationSessionController submission ordering', () => {
 		controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 		await flushPromises();
 		if (!controller.pendingAgentHandoff('chat-1')) throw new Error('Missing pending agent pick');
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		const events: string[] = [];
 		deps.composerState.clearAfterSubmit.mockImplementation(() => {
@@ -146,7 +145,7 @@ describe('ConversationSessionController submission ordering', () => {
 		controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 		await flushPromises();
 		expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
-		const settings = deferred<boolean>();
+		const settings = Promise.withResolvers<boolean>();
 		const pending = vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValue(settings.promise);
 		deps.composerState.inputText = 'Send to the new agent';
 		const submission = controller.submitForChat('chat-1');
@@ -159,7 +158,7 @@ describe('ConversationSessionController submission ordering', () => {
 	});
 
 	it('holds the settings admission lock before waiting and refuses a concurrent clear', async () => {
-		const settings = deferred<boolean>();
+		const settings = Promise.withResolvers<boolean>();
 		const { deps } = createDeps();
 		vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValue(settings.promise);
 		mockRunChat.mockResolvedValue(runResponse());
@@ -187,7 +186,7 @@ describe('ConversationSessionController submission ordering', () => {
 	});
 
 	it('uses the queue tail pinned at entry after the visible control changes', async () => {
-		const settings = deferred<boolean>();
+		const settings = Promise.withResolvers<boolean>();
 		const { deps } = createDeps(createRunningChat({ isProcessing: false }));
 		vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValue(settings.promise);
 		deps.conversationUi.getExecutionControl.mockReturnValue(
@@ -247,7 +246,7 @@ describe('ConversationSessionController submission ordering', () => {
 		});
 		deps.composerState.inputText = 'Keep this attachment draft';
 		deps.composerState.images = [new File(['attachment'], 'image.png', { type: 'image/png' })];
-		const reading = deferred<FileReader>();
+		const reading = Promise.withResolvers<FileReader>();
 		const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
 			reading.resolve(this);
 		});
@@ -267,7 +266,7 @@ describe('ConversationSessionController submission ordering', () => {
 
 	it('keeps the turn state captured at entry across the policy wait', async () => {
 		const { deps } = createDeps(createRunningChat({ isProcessing: false }));
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		const events: string[] = [];
 		mockRunChat.mockImplementation(async () => {

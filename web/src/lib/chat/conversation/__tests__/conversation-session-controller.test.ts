@@ -10,7 +10,6 @@ import {
 	mockStartChat,
 	mockSteerChat,
 	mockUpdateChatModel,
-	deferred,
 	flushPromises,
 	captureAnimationFrames,
 	createRunningChat,
@@ -70,9 +69,9 @@ describe('ConversationSessionController', () => {
 		deps.lifecycle.beginTurn.mockImplementation((chatId: string) =>
 			state.beginTurnFromReply(chatId),
 		);
-		const request = deferred<string>();
-		const release = deferred<void>();
-		const settled = deferred<void>();
+		const request = Promise.withResolvers<string>();
+		const release = Promise.withResolvers<void>();
+		const settled = Promise.withResolvers<void>();
 		const trackTurnReply = deps.trackTurnReply;
 		deps.trackTurnReply = (chatId) => {
 			const pending = trackTurnReply(chatId);
@@ -252,7 +251,7 @@ describe('ConversationSessionController', () => {
 
 	it('commits confirmed recovery once and reconciles the same chat without sending the draft', async () => {
 		const { deps, recovery } = createRecoveryFixture();
-		const pending = deferred<AgentHandoffCommandResponse>();
+		const pending = Promise.withResolvers<AgentHandoffCommandResponse>();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
 		mockFreshSession.mockReturnValueOnce(pending.promise);
 		deps.composerState.inputText = 'Synthetic unsent draft';
@@ -286,7 +285,7 @@ describe('ConversationSessionController', () => {
 	it('defers checks after a remount until the original recovery admission settles', async () => {
 		const { controller, recovery } = createRecoveryFixture();
 		const executors = new ExecutorsStore();
-		const pending = deferred<AgentHandoffCommandResponse>();
+		const pending = Promise.withResolvers<AgentHandoffCommandResponse>();
 		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockResolvedValueOnce({ availability: 'present', binding });
@@ -329,8 +328,8 @@ describe('ConversationSessionController', () => {
 
 	it('refreshes an uncertain manual recovery without retrying the mutation', async () => {
 		const { deps, recovery } = createRecoveryFixture();
-		const probe = deferred<NativeSessionStatus>();
-		const pending = deferred<AgentHandoffCommandResponse>();
+		const probe = Promise.withResolvers<NativeSessionStatus>();
+		const pending = Promise.withResolvers<AgentHandoffCommandResponse>();
 		mockNativeSessionStatus
 			.mockResolvedValueOnce({ availability: 'present', binding })
 			.mockReturnValueOnce(probe.promise)
@@ -388,7 +387,7 @@ describe('ConversationSessionController', () => {
 
 	it('cancels and discards a late session result when leaving the chat', async () => {
 		const { recovery } = createRecoveryFixture();
-		const response = deferred<NativeSessionStatus>();
+		const response = Promise.withResolvers<NativeSessionStatus>();
 		mockNativeSessionStatus.mockReturnValueOnce(response.promise);
 		const pending = recovery.check('chat-1', 'view');
 		recovery.clear();
@@ -823,8 +822,8 @@ describe('ConversationSessionController', () => {
 			limit: 50,
 			resendCandidates: [],
 		});
-		const snapshot = deferred<CompleteChatHistoryResponse>();
-		const refresh = deferred<CompleteChatHistoryResponse>();
+		const snapshot = Promise.withResolvers<CompleteChatHistoryResponse>();
+		const refresh = Promise.withResolvers<CompleteChatHistoryResponse>();
 		vi.mocked(getChatMessages)
 			.mockReset()
 			.mockResolvedValue(page(3))
@@ -929,7 +928,7 @@ describe('ConversationSessionController', () => {
 	it('does not let a delayed initial snapshot overwrite a newer live transient mutation', async () => {
 		const initialPermission = transientPermission('permission-initial', 'run-live', 28);
 		const newerPermission = transientPermission('permission-newer', 'run-live', 29);
-		const delayedSnapshot = deferred<ChatSnapshotResponse>();
+		const delayedSnapshot = Promise.withResolvers<ChatSnapshotResponse>();
 		mockGetChatSnapshot.mockReturnValue(delayedSnapshot.promise);
 		const conversationUi = new ConversationUiState();
 		conversationUi.activateTransientFeed('chat-1');
@@ -1044,8 +1043,8 @@ describe('ConversationSessionController', () => {
 			limit: 50,
 			resendCandidates: [],
 		});
-		const activation = deferred<ChatSnapshotResponse>();
-		const history = deferred<CompleteChatHistoryResponse>();
+		const activation = Promise.withResolvers<ChatSnapshotResponse>();
+		const history = Promise.withResolvers<CompleteChatHistoryResponse>();
 		mockGetChatSnapshot.mockReturnValueOnce(activation.promise).mockResolvedValue(current);
 		vi.mocked(getChatMessages)
 			.mockReset()
@@ -1117,8 +1116,8 @@ describe('ConversationSessionController', () => {
 			chatState: selected,
 			conversationUi: ui,
 		});
-		const activation = deferred<ChatSnapshotResponse>();
-		const history = deferred<CompleteChatHistoryResponse>();
+		const activation = Promise.withResolvers<ChatSnapshotResponse>();
+		const history = Promise.withResolvers<CompleteChatHistoryResponse>();
 		const old = chatSnapshot(transientFeed([transientPermission('permission-old', 'run', 1)], 1), [
 			output(1),
 		]);
@@ -1182,7 +1181,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not restore the bottom after the user navigates during transcript revalidation', async () => {
-		const snapshot = deferred<ChatMessage[]>();
+		const snapshot = Promise.withResolvers<ChatMessage[]>();
 		const { deps } = createDeps();
 		deps.chatState.loadMessages = vi.fn(() => snapshot.promise);
 		const frames = captureAnimationFrames();
@@ -1330,7 +1329,7 @@ describe('ConversationSessionController', () => {
 				const { deps } = createDeps(createRunningChat({ model: 'sonnet' }));
 				const controller = new ConversationSessionController(deps);
 				deps.composerState.inputText = 'Synthetic prompt';
-				const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 				mockUpdateChatModel.mockReturnValueOnce(pending.promise);
 				mockRunChat.mockResolvedValueOnce({
 					success: true,
@@ -1377,7 +1376,7 @@ describe('ConversationSessionController', () => {
 			const attachment = new File(['Synthetic attachment'], 'context.txt');
 			deps.composerState.inputText = 'Keep this editable draft';
 			deps.composerState.images = [attachment];
-			const pending = deferred<Awaited<ReturnType<typeof handoffChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof handoffChat>>>();
 			mockHandoffChat.mockReturnValueOnce(pending.promise);
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 			expect(mockHandoffChat).toHaveBeenCalledOnce();
@@ -1404,7 +1403,7 @@ describe('ConversationSessionController', () => {
 		it('keeps a late handoff response out of another active composer', async () => {
 			const { deps } = createDeps(createRunningChat({ model: 'sonnet' }));
 			const controller = new ConversationSessionController(deps);
-			const pending = deferred<Awaited<ReturnType<typeof handoffChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof handoffChat>>>();
 			mockHandoffChat.mockReturnValueOnce(pending.promise);
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 			const other = createRunningChat({ id: 'chat-2', agentId: 'claude', model: 'opus' });
@@ -1433,7 +1432,7 @@ describe('ConversationSessionController', () => {
 		it('does not apply a late handoff response over a newer ownership projection', async () => {
 			const { deps } = createDeps(createRunningChat({ model: 'sonnet' }));
 			const controller = new ConversationSessionController(deps);
-			const pending = deferred<Awaited<ReturnType<typeof handoffChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof handoffChat>>>();
 			mockHandoffChat.mockReturnValueOnce(pending.promise);
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
 			const newer = createRunningChat({

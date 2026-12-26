@@ -45,17 +45,6 @@ function metadata(
 		...overrides,
 	};
 }
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 class FakeTransport implements TerminalTransportPort {
 	status: TerminalTransportStatus = 'idle';
 	error: string | null = null;
@@ -329,7 +318,7 @@ describe('TerminalRegistry', () => {
 			success: true,
 			terminals: [metadata(firstId, 1)],
 		});
-		const runtimeCreation = deferred<TerminalSessionRuntime>();
+		const runtimeCreation = Promise.withResolvers<TerminalSessionRuntime>();
 		let runtimeOptions: TerminalRuntimeOptions | null = null;
 		const createRuntime = vi.fn((options: TerminalRuntimeOptions) => {
 			runtimeOptions = options;
@@ -375,14 +364,14 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('waits for concurrent List reconciliation before attaching a loaded runtime', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,
 				terminals: [metadata(firstId, 1)],
 			})
 			.mockImplementationOnce(() => pendingList.promise);
-		const runtimeCreation = deferred<void>();
+		const runtimeCreation = Promise.withResolvers<void>();
 		const registry = createRegistry({
 			createRuntime: async (options) => {
 				await runtimeCreation.promise;
@@ -419,7 +408,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('leaves attachment retryable when concurrent List reconciliation fails', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,
@@ -430,7 +419,7 @@ describe('TerminalRegistry', () => {
 				success: true,
 				terminals: [metadata(firstId, 1)],
 			});
-		const runtimeCreation = deferred<void>();
+		const runtimeCreation = Promise.withResolvers<void>();
 		const registry = createRegistry({
 			createRuntime: async (options) => {
 				await runtimeCreation.promise;
@@ -518,7 +507,7 @@ describe('TerminalRegistry', () => {
 			success: true,
 			terminals: [metadata(firstId, 1)],
 		});
-		const runtimeCreation = deferred<TerminalSessionRuntime>();
+		const runtimeCreation = Promise.withResolvers<TerminalSessionRuntime>();
 		let runtimeOptions: TerminalRuntimeOptions | null = null;
 		const registry = createRegistry({
 			createRuntime: (options) => {
@@ -546,8 +535,8 @@ describe('TerminalRegistry', () => {
 			success: true,
 			terminals: [metadata(firstId, 1)],
 		});
-		const firstCreation = deferred<TerminalSessionRuntime>();
-		const secondCreation = deferred<TerminalSessionRuntime>();
+		const firstCreation = Promise.withResolvers<TerminalSessionRuntime>();
+		const secondCreation = Promise.withResolvers<TerminalSessionRuntime>();
 		const runtimeOptions: TerminalRuntimeOptions[] = [];
 		const createRuntime = vi.fn((options: TerminalRuntimeOptions) => {
 			runtimeOptions.push(options);
@@ -612,7 +601,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('keeps a delayed initialization failure suspended after logout', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockImplementationOnce(() => pendingList.promise)
 			.mockResolvedValue({
@@ -661,7 +650,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('keeps a delayed Reattach reconciliation suspended after logout', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,
@@ -714,7 +703,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('preserves stream updates and creates that arrive after a List snapshot starts', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,
@@ -726,7 +715,7 @@ describe('TerminalRegistry', () => {
 		transport.status = 'connected';
 		await registry.attach(firstId, 'restore');
 
-		const pendingCreate = deferred<{ success: true; terminal: TerminalMetadata }>();
+		const pendingCreate = Promise.withResolvers<{ success: true; terminal: TerminalMetadata }>();
 		createTerminal.mockImplementationOnce(() => pendingCreate.promise);
 		const creating = registry.create('/workspace/2', 'create-2');
 		const reconciliation = registry.list();
@@ -753,7 +742,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('does not resurrect a locally removed session from an older List snapshot', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,
@@ -810,7 +799,7 @@ describe('TerminalRegistry', () => {
 	});
 
 	it('protects a rename from an older List snapshot', async () => {
-		const pendingList = deferred<{ success: true; terminals: TerminalMetadata[] }>();
+		const pendingList = Promise.withResolvers<{ success: true; terminals: TerminalMetadata[] }>();
 		listTerminals
 			.mockResolvedValueOnce({
 				success: true,

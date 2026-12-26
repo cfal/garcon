@@ -55,18 +55,8 @@ async function placeWithDraft(context: ReturnType<typeof runHarness>, runId: str
 	return session;
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((done, fail) => {
-		resolve = done;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
-
 function deferNextLoad(context: ReturnType<typeof runHarness>, runId: string) {
-	const load = deferred<WorkflowRunDetail>();
+	const load = Promise.withResolvers<WorkflowRunDetail>();
 	const getRun = context.deps.runApi.getRun;
 	let pending = true;
 	context.deps.runApi.getRun = (id, cursor, signal) => {

@@ -2021,7 +2021,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('keeps submission controls gated during expansion and Escape preserves the invocation', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();
@@ -2138,7 +2138,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('lets another composer control cancel a pending expansion with Escape', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {
@@ -2224,7 +2224,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('keeps focus and accepts user edits while a menu expansion is pending', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-edit-during-expansion',
@@ -2261,7 +2261,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('accepts a dropped attachment and cancels a pending menu expansion', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-attachment-during-expansion',
@@ -2870,7 +2870,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('does not apply an expansion after switching chats', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-switch-one',
@@ -2902,7 +2902,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it('does not apply an expansion after the selected chat project path changes', async () => {
-		const pending = deferredSnippetExpansion();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-path-change',
@@ -2936,11 +2936,3 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('/snippet review old path');
 	});
 });
-
-function deferredSnippetExpansion() {
-	let resolve!: (value: Awaited<ReturnType<typeof snippetsApi.expandSnippet>>) => void;
-	const promise = new Promise<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}

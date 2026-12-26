@@ -1,7 +1,6 @@
 import {
 	mockRunChat,
 	mockUpdateChatModel,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	createDeps,
@@ -189,7 +188,7 @@ describe('ConversationSessionController', () => {
 
 		it('repairs B and consumes it when mode is chosen before a deferred 409 settles', async () => {
 			const { deps, controller } = setup();
-			const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 			mockUpdateChatModel.mockReturnValueOnce(pending.promise);
 			mockRunChat.mockResolvedValue({
 				success: true,
@@ -241,7 +240,7 @@ describe('ConversationSessionController', () => {
 				deps.modelCatalog.isLocalModel.mockImplementation(
 					(_agentId?: string, model?: string) => model === 'local-c',
 				);
-				const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 				if (stage === 'held')
 					mockUpdateChatModel.mockRejectedValueOnce(
 						new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
@@ -279,7 +278,7 @@ describe('ConversationSessionController', () => {
 			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
 			await settle(deps);
 
-			const busy = deferred<Awaited<ReturnType<typeof updateExecutionSettings>>>();
+			const busy = Promise.withResolvers<Awaited<ReturnType<typeof updateExecutionSettings>>>();
 			mockUpdateExecutionSettings.mockReturnValueOnce(busy.promise);
 			controller.handleThinkingModeChange('high');
 			mockUpdateChatModel
@@ -335,7 +334,7 @@ describe('ConversationSessionController', () => {
 		it('sends delayed Default against confirmed B so a queued send never runs in saved bypass', async () => {
 			const { deps, controller } = setup();
 			deps.sessions.byId['chat-1'].permissionMode = 'bypassPermissions';
-			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			const delayedB = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 			mockUpdateChatModel
 				.mockReturnValueOnce(delayedB.promise)
 				.mockResolvedValueOnce({ success: true, chatId: 'chat-1', ...routeC });
@@ -375,7 +374,7 @@ describe('ConversationSessionController', () => {
 		it('blocks a waiting send when the mode write fails even though superseding C succeeds', async () => {
 			const { deps, controller } = setup();
 			deps.sessions.byId['chat-1'].permissionMode = 'bypassPermissions';
-			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			const delayedB = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 			mockUpdateChatModel
 				.mockReturnValueOnce(delayedB.promise)
 				.mockResolvedValueOnce({ success: true, chatId: 'chat-1', ...routeC });
@@ -412,7 +411,7 @@ describe('ConversationSessionController', () => {
 
 		it('keeps chat 1 delayed recovery when chat 2 picks a model before the refusal arrives', async () => {
 			const { deps, controller } = setup();
-			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			const delayedB = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 			mockUpdateChatModel
 				.mockReturnValueOnce(delayedB.promise)
 				.mockResolvedValueOnce({ success: true, chatId: 'chat-2', ...routeC });
@@ -450,8 +449,8 @@ describe('ConversationSessionController', () => {
 
 		it('applies queued Bypass then Default after a delayed recovery refusal repairs to B', async () => {
 			const { deps, controller } = setup();
-			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
-			const delayedList = deferred<void>();
+			const delayedB = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
+			const delayedList = Promise.withResolvers<void>();
 			mockUpdateChatModel.mockReturnValueOnce(delayedB.promise);
 			deps.sessions.quietRefreshChats.mockImplementationOnce(() =>
 				delayedList.promise.then(() => undefined),
@@ -495,8 +494,8 @@ describe('ConversationSessionController', () => {
 			expect(deps.sessions.settingsMutations.pendingFor('chat-1')).toBeNull();
 			expect(deps.sessions.byId['chat-1'].model).toBe('sonnet');
 
-			const refreshStarted = deferred<void>();
-			const refresh = deferred<void>();
+			const refreshStarted = Promise.withResolvers<void>();
+			const refresh = Promise.withResolvers<void>();
 			deps.sessions.quietRefreshChats.mockImplementationOnce(async () => {
 				refreshStarted.resolve();
 				await refresh.promise;

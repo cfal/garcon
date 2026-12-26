@@ -51,16 +51,6 @@ function archiveState(chatId: string): SetChatOrderStateResponse {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 async function flushMicrotasks(): Promise<void> {
 	for (let index = 0; index < 20; index += 1) await Promise.resolve();
 }
@@ -189,8 +179,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it('does not fetch on first owner initialization and fences a late previous-owner reply', async () => {
-		const first = deferred<ChatListResponse>();
-		const replacement = deferred<ChatListResponse>();
+		const first = Promise.withResolvers<ChatListResponse>();
+		const replacement = Promise.withResolvers<ChatListResponse>();
 		const calls: { signal: AbortSignal | null | undefined }[] = [];
 		const listChats = vi.fn<typeof listChatsApi>((options) => {
 			calls.push({ signal: options?.signal });
@@ -232,8 +222,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it('retains the last good roster across transient owner suspension without accepting its stale read', async () => {
-		const pending = deferred<ChatListResponse>();
-		const recovered = deferred<ChatListResponse>();
+		const pending = Promise.withResolvers<ChatListResponse>();
+		const recovered = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(
@@ -283,8 +273,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	it.each(['success', 'failure'] as const)(
 		'ignores a late reconnect %s and refreshes the current connection',
 		async (outcome) => {
-			const pending = deferred<ChatListResponse>();
-			const recovered = deferred<ChatListResponse>();
+			const pending = Promise.withResolvers<ChatListResponse>();
+			const recovered = Promise.withResolvers<ChatListResponse>();
 			const listChats = vi
 				.fn()
 				.mockResolvedValueOnce(
@@ -334,8 +324,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	);
 
 	it('clears and shows loading for a confirmed controller replacement while fencing the old reply', async () => {
-		const pending = deferred<ChatListResponse>();
-		const replacement = deferred<ChatListResponse>();
+		const pending = Promise.withResolvers<ChatListResponse>();
+		const replacement = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-a')] }))
@@ -441,8 +431,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 	it('retains presentation through consecutive replacements until the last one fails', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const replacementB = deferred<ChatListResponse>();
-		const replacementC = deferred<ChatListResponse>();
+		const replacementB = Promise.withResolvers<ChatListResponse>();
+		const replacementC = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
@@ -475,8 +465,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 	it('keeps a fresh server entry when an older replacement catalog fails', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const replacement = deferred<ChatListResponse>();
-		const followUp = deferred<ChatListResponse>();
+		const replacement = Promise.withResolvers<ChatListResponse>();
+		const followUp = Promise.withResolvers<ChatListResponse>();
 		const fresh = chat('chat-a', { agentOwnershipEpoch: 'epoch-2', projectPath: '/fresh' });
 		const listChats = vi
 			.fn()
@@ -568,8 +558,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it('settles order confirmation after its own read while a trailing read is pending', async () => {
-		const first = deferred<ChatListResponse>();
-		const trailing = deferred<ChatListResponse>();
+		const first = Promise.withResolvers<ChatListResponse>();
+		const trailing = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockReturnValueOnce(first.promise)
@@ -593,8 +583,8 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		];
 		const initialOrder = ['target', 'run-active', 'other', 'run-archived', 'archived-chat'];
 		const archivedOrder = ['run-active', 'other', 'target', 'run-archived', 'archived-chat'];
-		const postMutation = deferred<ChatListResponse>();
-		const trailing = deferred<ChatListResponse>();
+		const postMutation = Promise.withResolvers<ChatListResponse>();
+		const trailing = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(
@@ -680,7 +670,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 	it('cancels backoff for an immediate manual retry without a later duplicate read', async () => {
 		vi.useFakeTimers();
-		const recovered = deferred<ChatListResponse>();
+		const recovered = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockRejectedValueOnce(new ApiError(500, 'List unavailable', 'INTERNAL_ERROR'))
 			.mockReturnValueOnce(recovered.promise);
@@ -706,7 +696,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it.each(['ready', 'in-flight'] as const)('dedupes the first confirmed connection for an initial %s read', async (scenario) => {
-		const pending = deferred<ChatListResponse>();
+		const pending = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(scenario === 'ready'
 				? Promise.resolve(chatListResponse({ workflowRuns: [workflowSidebarRun('run-a')] }))
@@ -729,7 +719,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it('reconciles a retained list after disconnect before applying first-connection deduplication', async () => {
-		const quietRead = deferred<ChatListResponse>();
+		const quietRead = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
@@ -785,7 +775,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 	it('disables retry only during an active quiet recovery request and keeps stale rows', async () => {
 		vi.useFakeTimers();
-		const recovered = deferred<ChatListResponse>();
+		const recovered = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockResolvedValueOnce(chatListResponse({
 				sessions: [chat('chat-a')],
@@ -816,7 +806,7 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 	it('starts a cold disconnected read on socket open without a second covered read', async () => {
 		vi.useFakeTimers();
-		const response = deferred<ChatListResponse>();
+		const response = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn(() => response.promise);
 		const store = new ChatSessionsStore({ listChats });
 		store.setConnected(false);

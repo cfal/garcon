@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import { NewChatPinnedPathsController } from '../new-chat-pinned-paths-controller';
 import { NewChatFormState } from '../new-chat-form-state.svelte';
 import { NewChatPromptDraft, NewChatPromptDraftStore } from '../new-chat-prompt-draft';
@@ -41,73 +42,6 @@ vi.mock('$lib/api/git', () => ({
 	gitCreateWorktree: vi.fn(),
 }));
 
-type SnapshotOverrides = Partial<Omit<RemoteSettingsSnapshot, 'paths' | 'executionDefaults'>> & {
-	paths?: Partial<RemoteSettingsSnapshot['paths']>;
-	executionDefaults?: {
-		global?: Partial<RemoteSettingsSnapshot['executionDefaults']['global']>;
-		byAgent?: RemoteSettingsSnapshot['executionDefaults']['byAgent'];
-	};
-};
-
-function makeSnapshot(overrides: SnapshotOverrides = {}): RemoteSettingsSnapshot {
-	const snapshot: RemoteSettingsSnapshot = {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-	};
-	return {
-		...snapshot,
-		...overrides,
-		paths: {
-			...snapshot.paths,
-			...(overrides.paths ?? {}),
-		},
-		executionDefaults: {
-			global: {
-				...snapshot.executionDefaults.global,
-				...(overrides.executionDefaults?.global ?? {}),
-			},
-			byAgent: {
-				...snapshot.executionDefaults.byAgent,
-				...(overrides.executionDefaults?.byAgent ?? {}),
-			},
-		},
-	};
-}
-
 function makeMockRemoteSettings(snap?: RemoteSettingsSnapshot) {
 	const store = {
 		status: snap ? 'ready' : 'idle',
@@ -118,9 +52,9 @@ function makeMockRemoteSettings(snap?: RemoteSettingsSnapshot) {
 		get hasSnapshot() {
 			return this.snapshot !== null;
 		},
-		refreshLatest: vi.fn().mockResolvedValue(snap ?? makeSnapshot()),
-		refresh: vi.fn().mockResolvedValue(snap ?? makeSnapshot()),
-		update: vi.fn().mockResolvedValue(snap ?? makeSnapshot()),
+		refreshLatest: vi.fn().mockResolvedValue(snap ?? makeRemoteSettingsSnapshot()),
+		refresh: vi.fn().mockResolvedValue(snap ?? makeRemoteSettingsSnapshot()),
+		update: vi.fn().mockResolvedValue(snap ?? makeRemoteSettingsSnapshot()),
 		applySnapshot: vi.fn(),
 		applyOptimisticSnapshot: vi.fn(),
 	};
@@ -132,14 +66,6 @@ function makeMockRemoteSettings(snap?: RemoteSettingsSnapshot) {
 		};
 	});
 	return store;
-}
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((res) => {
-		resolve = res;
-	});
-	return { promise, resolve };
 }
 
 function modelsForAgent(agentId: string): ModelOption[] {
@@ -372,7 +298,7 @@ describe('NewChatFormState', () => {
 		async (executorId) => {
 			const recent = { apiProviderId: null, modelEndpointId: null, modelProtocol: null };
 			mockRemoteSettings.refreshLatest.mockResolvedValue(
-				makeSnapshot({
+				makeRemoteSettingsSnapshot({
 					recentAgentSettings: [
 						{
 							...recent,
@@ -465,7 +391,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('selects the saved pin with its owner while preserving prompt and attachments', () => {
-		mockRemoteSettings.snapshot = makeSnapshot({
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				pinnedProjectPaths: ['/same'],
 				byExecutor: {
@@ -489,7 +415,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('rejects stale pin selection after removal, disconnection or a pending pin write', () => {
-		mockRemoteSettings.snapshot = makeSnapshot({
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				byExecutor: {
 					[remoteExecutor.id]: { recentPaths: [], pinnedPaths: ['/worker/pin'] },
@@ -513,7 +439,7 @@ describe('NewChatFormState', () => {
 		expect(formState.projectPath).toBe('/local');
 	});
 	it('preserves compatible models, prompt and attachments while adopting destination path preferences', async () => {
-		mockRemoteSettings.snapshot = makeSnapshot({
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				byExecutor: {
 					[remoteExecutor.id]: {
@@ -558,7 +484,7 @@ describe('NewChatFormState', () => {
 		);
 		formState.selectModel('kept');
 		mockModelCatalog.isValidated = false;
-		const remoteRefresh = deferred<void>();
+		const remoteRefresh = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(remoteRefresh.promise);
 		formState.selectExecutor(remoteExecutor.id);
 		expect(formState.resolvedModelSelection).toBeNull();
@@ -608,7 +534,7 @@ describe('NewChatFormState', () => {
 		preparePersistentDraft();
 		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
 		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 		mockModelCatalog.isValidated = false;
 
@@ -710,7 +636,7 @@ describe('NewChatFormState', () => {
 			return populated ? [{ value: 'gpt-5.4', label: 'GPT-5.4' }] : [];
 		});
 		preparePersistentDraft();
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 
 		formState.selectExecutor(remoteExecutor.id);
@@ -787,8 +713,8 @@ describe('NewChatFormState', () => {
 		const forExecutor = mockModelCatalog.forExecutor;
 		const remoteCatalog = { ...mockModelCatalog };
 		mockModelCatalog.forExecutor = () => remoteCatalog;
-		const first = deferred<void>();
-		const second = deferred<void>();
+		const first = Promise.withResolvers<void>();
+		const second = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
@@ -867,7 +793,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('validates a pinned path immediately without repeating it in the path effect', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
 		vi.mocked(chatsApi.validateStart).mockReturnValueOnce(pending.promise);
 		formState.pinnedProjectPaths = ['/workspace/pinned'];
 		const pins = new NewChatPinnedPathsController(() => formState, executors, mockRemoteSettings);
@@ -899,7 +825,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('does not apply a selected-path response after typing another path before the effect runs', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
 		vi.mocked(chatsApi.validateStart).mockReturnValueOnce(pending.promise);
 		formState.selectProjectPath('/workspace/selected');
 		formState.projectPath = '/workspace/typed';
@@ -921,7 +847,7 @@ describe('NewChatFormState', () => {
 		formState.projectPath = '/worker/typed';
 		formState.firstMessage = 'Synthetic preserved prompt';
 		const previous = formState.pathContextKey;
-		const old = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const old = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
 		vi.mocked(chatsApi.validateStart)
 			.mockReturnValueOnce(old.promise)
 			.mockResolvedValueOnce({ valid: false, errorCode: 'outside_base_dir' });
@@ -946,7 +872,7 @@ describe('NewChatFormState', () => {
 
 	it('uses remote project preferences without invoking local browse or worktree IO', async () => {
 		const executorId = '22222222-2222-4222-8222-222222222222';
-		mockRemoteSettings.snapshot = makeSnapshot({
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				byExecutor: {
 					[executorId]: { defaultPath: '/remote', pinnedPaths: ['/remote'], recentPaths: [] },
@@ -973,11 +899,11 @@ describe('NewChatFormState', () => {
 
 	it('discards Local path validation after switching executors with the same path text', async () => {
 		const executorId = '22222222-2222-4222-8222-222222222222';
-		const oldResponse = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const oldResponse = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
 		vi.mocked(chatsApi.validateStart)
 			.mockReturnValueOnce(oldResponse.promise)
 			.mockResolvedValueOnce({ valid: false, errorCode: 'path_not_found' });
-		mockRemoteSettings.snapshot = makeSnapshot({
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				byExecutor: {
 					[executorId]: { defaultPath: '/same', pinnedPaths: [], recentPaths: [] },
@@ -1014,7 +940,7 @@ describe('NewChatFormState', () => {
 				},
 			},
 		]);
-		const local = deferred<Awaited<ReturnType<typeof browseDirectory>>>();
+		const local = Promise.withResolvers<Awaited<ReturnType<typeof browseDirectory>>>();
 		vi.mocked(browseDirectory)
 			.mockReset()
 			.mockReturnValueOnce(local.promise)
@@ -1046,7 +972,7 @@ describe('NewChatFormState', () => {
 		executors.applySnapshot([localExecutor, remote]);
 		formState.selectExecutor(remote.id);
 		formState.projectPath = '/worker/project';
-		const listing = deferred<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
+		const listing = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
 		vi.mocked(gitApi.getGitWorktrees).mockReturnValueOnce(listing.promise);
 		const loading = formState.worktreePicker.open();
 		expect(gitApi.getGitWorktrees).toHaveBeenLastCalledWith(
@@ -1071,7 +997,7 @@ describe('NewChatFormState', () => {
 		await loading;
 		expect(formState.worktreePicker.worktrees).toEqual([]);
 
-		const creation = deferred<Awaited<ReturnType<typeof gitApi.gitCreateWorktree>>>();
+		const creation = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.gitCreateWorktree>>>();
 		vi.mocked(gitApi.gitCreateWorktree).mockReturnValueOnce(creation.promise);
 		const replacement = { ...remoteScope, instanceId: 'replacement' };
 		vi.mocked(gitApi.getGitWorktrees).mockResolvedValueOnce({ ...replacement, worktrees: [] });
@@ -1092,8 +1018,8 @@ describe('NewChatFormState', () => {
 	});
 
 	it('ignores a worktree load superseded after the modal closes', async () => {
-		const first = deferred<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
-		const second = deferred<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
+		const second = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitWorktrees>>>();
 		let firstSignal: AbortSignal | null | undefined;
 		vi.mocked(gitApi.getGitWorktrees)
 			.mockImplementationOnce((_project, options) => {
@@ -1148,7 +1074,7 @@ describe('NewChatFormState', () => {
 
 	it('loads startup defaults from server settings', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1189,8 +1115,8 @@ describe('NewChatFormState', () => {
 	});
 
 	it.each([false, true])('preserves explicit edits (%s) while fresh startup defaults load', async (edited) => {
-		const pending = deferred<RemoteSettingsSnapshot>();
-		mockRemoteSettings.snapshot = makeSnapshot({ version: 1 });
+		const pending = Promise.withResolvers<RemoteSettingsSnapshot>();
+		mockRemoteSettings.snapshot = makeRemoteSettingsSnapshot({ version: 1 });
 		mockRemoteSettings.refreshLatest.mockReturnValueOnce(pending.promise);
 		const loading = formState.loadSettingsAndModels();
 		expect(formState.settingsLoaded).toBe(false);
@@ -1199,7 +1125,7 @@ describe('NewChatFormState', () => {
 			formState.selectAgent('codex');
 			formState.projectPath = '/workspace/typed';
 		}
-		pending.resolve(makeSnapshot({
+		pending.resolve(makeRemoteSettingsSnapshot({
 			version: 2,
 			recentAgentSettings: [{
 				executorId: remoteExecutor.id,
@@ -1238,7 +1164,7 @@ describe('NewChatFormState', () => {
 
 	it('loads API provider startup defaults from server settings', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1261,7 +1187,7 @@ describe('NewChatFormState', () => {
 	it('skips a direct startup recent when direct chats are unavailable', async () => {
 		selectableAgentIds = ['claude', 'codex'];
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1289,7 +1215,7 @@ describe('NewChatFormState', () => {
 
 	it('skips a startup recent whose endpoint no longer exposes the model', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'claude',
@@ -1316,7 +1242,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('reselects the next valid recent after a cached endpoint model disappears', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
 			if (agentId !== 'codex' || catalogFresh) return modelsForAgent(agentId);
@@ -1336,7 +1262,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1370,10 +1296,10 @@ describe('NewChatFormState', () => {
 	});
 
 	it('preserves a user model selection while the catalog refreshes', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1398,7 +1324,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('skips a stale native recent when refresh leaves only an endpoint with the same model', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
 			if (agentId !== 'codex') return modelsForAgent(agentId);
@@ -1419,7 +1345,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1453,7 +1379,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('blocks a user-touched endpoint selection that disappears during catalog refresh', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
 			if (agentId !== 'codex' || catalogFresh) return modelsForAgent(agentId);
@@ -1473,7 +1399,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1510,7 +1436,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('blocks a touched direct selection when its sole endpoint disappears', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		selectableAgentIds = ['direct-openai-compatible'];
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
@@ -1522,7 +1448,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1563,7 +1489,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('blocks a displayed automatic selection when its recent disappears after refresh', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		selectableAgentIds = ['codex'];
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
@@ -1584,7 +1510,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1616,13 +1542,13 @@ describe('NewChatFormState', () => {
 	});
 
 	it('adopts the default agent when discovery finds no usable recent', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		selectableAgentIds = [];
 		mockModelCatalog.refreshIfStale.mockImplementationOnce(async () => {
 			await refresh.promise;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1683,11 +1609,11 @@ describe('NewChatFormState', () => {
 	);
 
 	it('applies eligible startup recents after background catalog discovery', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		selectableAgentIds = [];
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1718,11 +1644,11 @@ describe('NewChatFormState', () => {
 	});
 
 	it('applies a discovered recent even when the prompt was typed first', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		selectableAgentIds = [];
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1752,7 +1678,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('adopts a live model after discovery when the empty default was stored', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		selectableAgentIds = ['opencode'];
 		mockModelCatalog.getModels.mockImplementation(() =>
@@ -1763,7 +1689,7 @@ describe('NewChatFormState', () => {
 			await refresh.promise;
 			catalogFresh = true;
 		});
-		mockRemoteSettings.refreshLatest.mockResolvedValue(makeSnapshot({ recentAgentSettings: [] }));
+		mockRemoteSettings.refreshLatest.mockResolvedValue(makeRemoteSettingsSnapshot({ recentAgentSettings: [] }));
 
 		await formState.loadSettingsAndModels();
 		expect(formState.modelValue).toBe('');
@@ -1779,7 +1705,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('blocks a preserved native selection when only an endpoint exposes the same model', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		let catalogFresh = false;
 		selectableAgentIds = ['codex'];
 		mockModelCatalog.getModels.mockImplementation((agentId: string) => {
@@ -1802,7 +1728,7 @@ describe('NewChatFormState', () => {
 			catalogFresh = true;
 		});
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -1831,7 +1757,7 @@ describe('NewChatFormState', () => {
 
 	it('loads Direct Anthropic startup defaults from server settings', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1855,7 +1781,7 @@ describe('NewChatFormState', () => {
 		mockModelCatalog.getSelectableAgents.mockReturnValue(['claude', 'codex']);
 		selectableAgentIds = ['claude', 'codex'];
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1885,7 +1811,7 @@ describe('NewChatFormState', () => {
 
 	it('reconciles a direct selection to the first available recent', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1915,10 +1841,10 @@ describe('NewChatFormState', () => {
 	});
 
 	it('preserves a user-touched selection when its agent becomes unavailable', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1951,7 +1877,7 @@ describe('NewChatFormState', () => {
 
 	it('falls back when startup defaults reference a non-agent API provider id', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1973,7 +1899,7 @@ describe('NewChatFormState', () => {
 
 	it('normalizes invalid startup defaults from server settings', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				executionDefaults: {
 					global: {
@@ -1993,7 +1919,7 @@ describe('NewChatFormState', () => {
 
 	it('does not replace manually touched execution modes when changing agent', async () => {
 		mockRemoteSettings.refreshLatest.mockResolvedValue(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'codex',
@@ -2156,7 +2082,7 @@ describe('NewChatFormState', () => {
 	});
 
 	it('tracks pending pinned path persistence', async () => {
-		const pending = deferred<RemoteSettingsSnapshot>();
+		const pending = Promise.withResolvers<RemoteSettingsSnapshot>();
 		mockRemoteSettings.update.mockReturnValueOnce(pending.promise);
 		formState.projectPath = '/workspace/repo';
 
@@ -2166,7 +2092,7 @@ describe('NewChatFormState', () => {
 		expect(formState.pinnedProjectPaths).toEqual(['/workspace/repo']);
 
 		pending.resolve(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { pinnedProjectPaths: ['/workspace/repo'] },
 			}),
 		);
@@ -2358,7 +2284,7 @@ describe('NewChatFormState preamble selection', () => {
 	});
 
 	it('ignores a preview response from an older agent and tag context', async () => {
-		const first = deferred<ReturnType<typeof previewResponse>>();
+		const first = Promise.withResolvers<ReturnType<typeof previewResponse>>();
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockReturnValueOnce(first.promise)
 			.mockResolvedValueOnce(previewResponse([ID_B]));

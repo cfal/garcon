@@ -7,7 +7,6 @@ import {
 	mockSteerChat,
 	mockUpdateChatModel,
 	mockScheduleChatPrompt,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -265,7 +264,7 @@ describe('ConversationSessionController', () => {
 			const attachment = new File(['test'], 'test.png', { type: 'image/png' });
 			composer.inputText = 'original';
 			composer.images = [attachment];
-			const reading = deferred<FileReader>();
+			const reading = Promise.withResolvers<FileReader>();
 			const read = FileReader.prototype.readAsDataURL;
 			const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
 				reading.resolve(this);
@@ -779,7 +778,7 @@ describe('ConversationSessionController', () => {
 						Object.assign(deps.sessions.byId[chatId], patch);
 					},
 				);
-				const response = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+				const response = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 				mockUpdateChatModel.mockReturnValueOnce(response.promise);
 				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 				await flushPromises();
@@ -947,7 +946,7 @@ describe('ConversationSessionController', () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
 			await flushPromises();
-			const queued = deferred<ReturnType<typeof queuedResponse>>();
+			const queued = Promise.withResolvers<ReturnType<typeof queuedResponse>>();
 			mockCreateQueuedInput.mockReturnValueOnce(queued.promise);
 			deps.composerState.inputText = 'Carry the pick';
 			const submission = controller.submitForChat('chat-1');
@@ -998,7 +997,7 @@ describe('ConversationSessionController', () => {
 				modelValue: 'sonnet',
 			});
 			expect(controller.executorHandoff.target?.executorId).toBe(remoteExecutorId);
-			const run = deferred<Awaited<ReturnType<typeof runChat>>>();
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
 			mockRunChat.mockReturnValueOnce(run.promise);
 			deps.composerState.inputText = 'Direct send';
 			const submission = controller.submitForChat('chat-1');
@@ -1113,7 +1112,7 @@ describe('ConversationSessionController', () => {
 			const { deps, controller } = busyController();
 			const tail = switchingEntry('claude');
 			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [tail] }));
-			const write = deferred<void>();
+			const write = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('chat-1', write.promise);
 			deps.composerState.inputText = 'next';
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
@@ -1128,7 +1127,7 @@ describe('ConversationSessionController', () => {
 		it.each(['run', 'queue'])('uses a transcript that loads during the settings wait for %s', async route => {
 			const { deps } = createDeps(createRunningChat({ isProcessing: route === 'queue' }));
 			const controller = new ConversationSessionController(deps);
-			const settings = deferred<boolean>();
+			const settings = Promise.withResolvers<boolean>();
 			vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
 			deps.chatState.getCursorForChat.mockReturnValue({ transcriptViewId: '', lastOrdinal: 0 });
 			deps.composerState.inputText = 'submit';
@@ -1155,7 +1154,7 @@ describe('ConversationSessionController', () => {
 			deps.chatState.getCursorForChat.mockReturnValue({ transcriptViewId: '', lastOrdinal: 0 });
 			const text = route === 'steer' ? '/steer next' : 'submit';
 			deps.composerState.inputText = text;
-			const settings = deferred<boolean>();
+			const settings = Promise.withResolvers<boolean>();
 			if (wait) vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
 			const submission = controller.submitForChat('chat-1');
 			settings.resolve(true);
@@ -1198,7 +1197,7 @@ describe('ConversationSessionController', () => {
 			});
 			try {
 				const controller = new ConversationSessionController({ ...deps, chatState });
-				const settings = deferred<boolean>();
+				const settings = Promise.withResolvers<boolean>();
 				vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
 				for (const [id, ordinal] of [[chatId, 2], ['other', 7]] as const) {
 					registry.replaceResendCandidates(id, [ordinal, 9].map(n => ({

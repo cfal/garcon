@@ -3,7 +3,6 @@ import {
 	mockStartChat,
 	mockCreateQueuedInput,
 	mockScheduleChatPrompt,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	createDraftStartup,
@@ -153,13 +152,13 @@ describe('ConversationSessionController', () => {
 				deps.sessions.selectedChat = deps.sessions.byId[draft.id];
 				deps.sessions.startupByChatId = {};
 			});
-			const request = deferred<Awaited<ReturnType<typeof startChat>>>();
-			const requested = deferred<void>();
+			const request = Promise.withResolvers<Awaited<ReturnType<typeof startChat>>>();
+			const requested = Promise.withResolvers<void>();
 			mockStartChat.mockImplementationOnce(() => {
 				requested.resolve();
 				return request.promise;
 			});
-			const reading = deferred<FileReader>();
+			const reading = Promise.withResolvers<FileReader>();
 			const readAsDataURL = FileReader.prototype.readAsDataURL;
 			const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
 				this: FileReader,
@@ -382,9 +381,9 @@ describe('ConversationSessionController', () => {
 				initialImages: [attachment],
 			}),
 		};
-		const request = deferred<Awaited<ReturnType<typeof startChat>>>();
+		const request = Promise.withResolvers<Awaited<ReturnType<typeof startChat>>>();
 		mockStartChat.mockImplementation(() => request.promise);
-		const reading = deferred<FileReader>();
+		const reading = Promise.withResolvers<FileReader>();
 		const originalRead = FileReader.prototype.readAsDataURL;
 		const read = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (
 			this: FileReader,

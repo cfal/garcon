@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatCanvas, UpdateCanvasRequest } from '$shared/chat-canvas';
 import { ApiError } from '$lib/api/client';
 import { CanvasSession, type CanvasSessionPort } from '../canvas-session.svelte';
-import { canvas, deferred, recoveryMemory } from './canvas-fixtures';
+import { canvas, recoveryMemory } from './canvas-fixtures';
 
 afterEach(() => vi.useRealTimers());
 
@@ -47,7 +47,7 @@ describe('canvas autosave', () => {
 	);
 
 	it('rearms a newer edit whose debounce expired before the pending save failed', async () => {
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		const update = vi
 			.fn<CanvasSessionPort['update']>()
 			.mockImplementationOnce(() => response.promise)
@@ -100,7 +100,7 @@ describe('canvas autosave', () => {
 	it.each(['save', 'reload'] as const)(
 		'fences a disposed %s completion from a reopened draft',
 		async (operation) => {
-			const response = deferred<ChatCanvas>();
+			const response = Promise.withResolvers<ChatCanvas>();
 			const { session, memory, api } = setup({
 				update: () => response.promise,
 				get: () => response.promise,
@@ -119,7 +119,7 @@ describe('canvas autosave', () => {
 	);
 
 	it('defers refresh during gestures and ignores responses spanning a gesture', async () => {
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		const get = vi.fn(() => response.promise);
 		const { session } = setup({ get });
 		const refresh = session.refresh();
@@ -136,7 +136,7 @@ describe('canvas autosave', () => {
 	});
 
 	it('backs up edits immediately and clears the backup only after confirmation', async () => {
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		const { session, memory } = setup({ update: () => response.promise });
 		session.document.rename('Edited');
 		expect(memory.drafts.get('board')?.content.title).toBe('Edited');
@@ -151,7 +151,7 @@ describe('canvas autosave', () => {
 	});
 
 	it('serializes edits made during a save with the returned revision', async () => {
-		const first = deferred<ChatCanvas>();
+		const first = Promise.withResolvers<ChatCanvas>();
 		const update = vi
 			.fn<(request: UpdateCanvasRequest) => Promise<ChatCanvas>>()
 			.mockImplementationOnce(() => first.promise)
@@ -226,7 +226,7 @@ describe('canvas autosave', () => {
 	});
 
 	it('does not replace newer local saves with a delayed refresh response', async () => {
-		const response = deferred<ChatCanvas>();
+		const response = Promise.withResolvers<ChatCanvas>();
 		const { session } = setup({ get: () => response.promise });
 		const refresh = session.refresh();
 		session.document.rename('Local');

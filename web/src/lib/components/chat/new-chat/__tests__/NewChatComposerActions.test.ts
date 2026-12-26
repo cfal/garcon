@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import type { RefinePromptResponse } from '$shared/prompt-refinement';
 import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH } from '$shared/prompt-refinement';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 import * as refinementApi from '$lib/api/prompt-refinement';
 import * as settingsApi from '$lib/api/settings';
 import NewChatFormTestHost from './NewChatFormTestHost.svelte';
@@ -42,62 +42,6 @@ vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
 	default: (await import('$lib/components/prompt-editor/__tests__/PromptEditorStub.svelte'))
 		.default,
 }));
-
-interface DeferredRefinement {
-	promise: Promise<RefinePromptResponse>;
-	resolve: (value: RefinePromptResponse) => void;
-}
-
-function deferredRefinement(): DeferredRefinement {
-	let resolve!: (value: RefinePromptResponse) => void;
-	const promise = new Promise<RefinePromptResponse>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
-function makeSnapshot(): RemoteSettingsSnapshot {
-	return {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: {
-			pinnedProjectPaths: [],
-			browseStartPath: '/workspace',
-			recentProjectPaths: ['/workspace/project'],
-		},
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-	};
-}
 
 async function renderReady(onStartChat = vi.fn()): Promise<{
 	container: HTMLElement;
@@ -146,7 +90,7 @@ describe('NewChatForm composer actions', () => {
 				removeListener: vi.fn(),
 			})),
 		);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(makeRemoteSettingsSnapshot({ paths: { browseStartPath: '/workspace', recentProjectPaths: ['/workspace/project'] } }));
 	});
 
 	afterEach(() => {
@@ -159,7 +103,7 @@ describe('NewChatForm composer actions', () => {
 	});
 
 	it('cancels pending refinement when the selection becomes literal without replacing the draft', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(NewChatFormTestHost);
 		await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull());
@@ -260,7 +204,7 @@ describe('NewChatForm composer actions', () => {
 	});
 
 	it('locks every draft mutation while refining and preserves attachments on success', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { container, messageInput, onStartChat } = await renderReady();
 		await fireEvent.input(messageInput, { target: { value: 'Keep this draft' } });
@@ -312,7 +256,7 @@ describe('NewChatForm composer actions', () => {
 	});
 
 	it('keeps refinement running when the expanded editor closes', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { messageInput } = await renderReady();
 		await fireEvent.input(messageInput, { target: { value: 'Expanded source' } });

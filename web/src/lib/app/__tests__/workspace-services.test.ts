@@ -17,7 +17,7 @@ import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection-types.js';
-import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
+import type { ChatListResponse } from '$shared/chat-list';
 import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
 import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import type { ProjectTarget } from '$shared/project-resolution';
@@ -49,6 +49,7 @@ import {
 	resolveConfiguredFilePlacement,
 	type WorkspaceServices,
 } from '../workspace-services.js';
+import { chatEntry } from './fixtures';
 
 vi.mock('$lib/api/files.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/api/files.js')>();
@@ -97,39 +98,6 @@ vi.mock('$lib/api/project-resolution.js', () => ({
 
 const DEFAULT_WINDOW: WorkspaceWindowId = 'window-main';
 const OTHER_WINDOW: WorkspaceWindowId = 'window-2';
-
-function makeChatEntry(overrides: Partial<ChatListEntry> = {}): ChatListEntry {
-	return {
-		id: '1788698026082000',
-		parentChatId: null,
-		lineage: null,
-		agentId: 'codex',
-		agentOwnershipEpoch: 'epoch-1',
-		model: 'default',
-		permissionMode: 'default',
-		thinkingMode: 'none',
-		agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
-		title: 'Project chat',
-		projectPath: '/workspace/project',
-		orderGroup: 'normal',
-		tags: [],
-		activity: {
-			createdAt: '2026-09-06T00:00:00.000Z',
-			lastActivityAt: '2026-09-06T00:00:00.000Z',
-			lastReadAt: '2026-09-06T00:00:00.000Z',
-		},
-		preview: { lastMessage: 'Initial preview' },
-		isPinned: false,
-		isArchived: false,
-		isActive: false,
-		isProcessing: false,
-		processingPhase: null,
-		activityStatus: null,
-		canReloadFromNativeHistory: false,
-		isUnread: false,
-		...overrides,
-	};
-}
 
 function assembleWorkspaceServices(
 	localSettings: LocalSettingsStore,
@@ -960,7 +928,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings.composerStatusBarCommit = false;
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		const entry = makeChatEntry();
+		const entry = chatEntry('1788698026082000', { projectPath: '/workspace/project' });
 		assembled.chatSessions.upsertServerChat(entry);
 		assembled.chatSessions.setSelectedChatId(entry.id);
 		await vi.waitFor(() => expect(projectResolutionApiMocks.resolveProject).toHaveBeenCalledOnce());
@@ -989,7 +957,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		const entry = makeChatEntry();
+		const entry = chatEntry('1788698026082000', { projectPath: '/workspace/project' });
 		assembled.chatSessions.upsertServerChat(entry);
 		const lease = services.projectResolution.retain({
 			kind: 'chat',
@@ -1015,7 +983,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		const entry = makeChatEntry({ projectPath: '/workspace/a' });
+		const entry = chatEntry('1788698026082000', { projectPath: '/workspace/a' });
 		assembled.chatSessions.upsertServerChat(entry);
 		assembled.chatSessions.setSelectedChatId(entry.id);
 		await vi.waitFor(() => expect(projectResolutionApiMocks.resolveProject).toHaveBeenCalledOnce());
@@ -1056,7 +1024,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		assembled.chatSessions.upsertServerChat(makeChatEntry({ projectPath: oldTarget.projectPath }));
+		assembled.chatSessions.upsertServerChat(chatEntry('1788698026082000', { projectPath: oldTarget.projectPath }));
 		const refresh = vi
 			.spyOn(assembled.chatSessions, 'quietRefreshChats')
 			.mockResolvedValue(undefined);
@@ -1085,7 +1053,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		assembled.chatSessions.upsertServerChat(makeChatEntry({ projectPath: '/workspace/new' }));
+		assembled.chatSessions.upsertServerChat(chatEntry('1788698026082000', { projectPath: '/workspace/new' }));
 		const refresh = vi.spyOn(assembled.chatSessions, 'quietRefreshChats');
 		const lease = services.projectResolution.retain({
 			kind: 'chat',
@@ -1106,7 +1074,7 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
-		assembled.chatSessions.upsertServerChat(makeChatEntry({ projectPath: '/workspace/project' }));
+		assembled.chatSessions.upsertServerChat(chatEntry('1788698026082000', { projectPath: '/workspace/project' }));
 		const pendingRefresh = Promise.withResolvers<void>();
 		const refresh = vi
 			.spyOn(assembled.chatSessions, 'quietRefreshChats')

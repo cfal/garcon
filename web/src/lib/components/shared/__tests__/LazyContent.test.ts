@@ -3,19 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import LazyContentTestHost from './LazyContentTestHost.svelte';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('LazyContent', () => {
 	it('renders custom loading content and then the loaded value', async () => {
-		const pending = deferred<string>();
+		const pending = Promise.withResolvers<string>();
 		render(LazyContentTestHost, { load: () => pending.promise });
 
 		expect(screen.getByText('Loading fixture')).toBeTruthy();

@@ -9,45 +9,9 @@ import type { ExecutorSnapshot } from '$shared/executors';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
 import { ProjectBindingRefresh } from '../project-binding-refresh.js';
+import { chatEntry, remoteFilesExecutor } from './fixtures';
 
 const REMOTE = remoteExecutor.id;
-const remoteFilesExecutor = {
-	...remoteExecutor,
-	executorServices: { ...remoteExecutor.executorServices, files: true },
-};
-
-function chatEntry(id: string, overrides: Partial<ChatListEntry> = {}): ChatListEntry {
-	return {
-		id,
-		parentChatId: null,
-		lineage: null,
-		agentId: 'codex',
-		agentOwnershipEpoch: 'epoch-1',
-		model: 'default',
-		permissionMode: 'default',
-		thinkingMode: 'none',
-		agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
-		title: `Chat ${id}`,
-		projectPath: '/project',
-		orderGroup: 'normal',
-		tags: [],
-		activity: {
-			createdAt: '2026-12-01T00:00:00.000Z',
-			lastActivityAt: '2026-12-01T00:00:00.000Z',
-			lastReadAt: '2026-12-01T00:00:00.000Z',
-		},
-		preview: { lastMessage: 'Preview' },
-		isPinned: false,
-		isArchived: false,
-		isActive: false,
-		isProcessing: false,
-		processingPhase: null,
-		activityStatus: null,
-		canReloadFromNativeHistory: false,
-		isUnread: false,
-		...overrides,
-	};
-}
 
 function chatTarget(chatId: string, projectPath: string, executorId: string = 'local') {
 	return { kind: 'chat', chatId, projectPath, executorId } as const;

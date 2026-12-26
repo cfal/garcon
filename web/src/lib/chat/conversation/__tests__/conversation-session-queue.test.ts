@@ -7,7 +7,6 @@ import {
 	mockDeleteQueuedInput,
 	mockReplaceQueuedInput,
 	mockSteerQueuedEntry,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -324,7 +323,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('waits for chat-switch queue reconciliation before choosing run or queue', async () => {
-		const queueRefresh = deferred<Awaited<ReturnType<typeof getChatExecutionControl>>>();
+		const queueRefresh =
+			Promise.withResolvers<Awaited<ReturnType<typeof getChatExecutionControl>>>();
 		mockGetChatExecutionControl.mockReturnValueOnce(queueRefresh.promise);
 		const { deps } = createDeps(createRunningChat({ isProcessing: false, status: 'running' }));
 		const controller = new ConversationSessionController(deps);
@@ -359,7 +359,7 @@ describe('ConversationSessionController', () => {
 		);
 		queueRefresh.resolve({ success: true, chatId: 'chat-1', control: pausedControl });
 		deps.conversationUi.getExecutionControl.mockReturnValue(pausedControl);
-		const queueReply = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const queueReply = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
 		mockCreateQueuedInput.mockReturnValueOnce(queueReply.promise);
 		await vi.waitFor(() => {
 			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
@@ -383,8 +383,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not let out-of-order queue failures overwrite newer composer text', async () => {
-		const firstRequest = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
-		const secondRequest = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const secondRequest = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
 		mockCreateQueuedInput
 			.mockReturnValueOnce(firstRequest.promise)
 			.mockReturnValueOnce(secondRequest.promise);
@@ -414,8 +414,8 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('restores an earlier failed rapid submission after a later submission succeeds', async () => {
-		const firstRequest = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
-		const secondRequest = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const secondRequest = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
 		mockCreateQueuedInput
 			.mockReturnValueOnce(firstRequest.promise)
 			.mockReturnValueOnce(secondRequest.promise);

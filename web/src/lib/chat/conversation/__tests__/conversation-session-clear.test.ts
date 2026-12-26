@@ -3,7 +3,6 @@ import {
 	mockRunChat,
 	mockCreateQueuedInput,
 	mockSteerChat,
-	deferred,
 	createRunningChat,
 	transientFeed,
 	chatSnapshot,
@@ -135,7 +134,7 @@ describe('ConversationSessionController', () => {
 
 		deps.sessions.byId['chat-1'] = chat;
 		controller.clearHistory.requestBeforeMessage('chat-1', head, 7);
-		const pending = deferred<Awaited<ReturnType<typeof clearChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof clearChat>>>();
 		vi.mocked(clearChat).mockReturnValue(pending.promise);
 		const confirmation = controller.clearHistory.confirm();
 		delete deps.sessions.byId['chat-1'];
@@ -277,7 +276,7 @@ describe('ConversationSessionController', () => {
 	it('keeps uncertain Clear recovery attached to its originating chat after a switch', async () => {
 		const { deps } = createClearDeps();
 		deps.composerState.inputText = '/clear';
-		const pending = deferred<Awaited<ReturnType<typeof clearChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof clearChat>>>();
 		vi.mocked(clearChat).mockReturnValue(pending.promise);
 		mockGetChatSnapshot.mockResolvedValue(chatSnapshot(transientFeed([], 0, 'replacement-view')));
 		const controller = new ConversationSessionController(deps);
@@ -297,7 +296,7 @@ describe('ConversationSessionController', () => {
 	it('keeps Clear closed while a literal send holds admission', async () => {
 		const { deps } = createClearDeps();
 		const controller = new ConversationSessionController(deps);
-		const pending = deferred<Awaited<ReturnType<typeof runChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
 		mockRunChat.mockReturnValueOnce(pending.promise);
 		deps.composerState.inputText = 'first';
 		const sending = controller.submitForChat('chat-1');

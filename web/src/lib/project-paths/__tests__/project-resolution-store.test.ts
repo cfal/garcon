@@ -12,16 +12,6 @@ const target = {
 	projectPath: '/workspace/project',
 } as const;
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('ProjectResolutionStore', () => {
 	it('does not dispatch path inspection while the selected executor is offline', async () => {
 		const executors = new ExecutorsStore();
@@ -49,7 +39,7 @@ describe('ProjectResolutionStore', () => {
 	it('fences retained and pending resolutions when only the accepted executor instance changes', async () => {
 		const executors = new ExecutorsStore();
 		executors.applySnapshot([localExecutor, remoteExecutor]);
-		const pending = deferred<Awaited<ReturnType<typeof import('$lib/api/project-resolution').resolveProject>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof import('$lib/api/project-resolution').resolveProject>>>();
 		const fetchResolution = vi.fn<typeof import('$lib/api/project-resolution').resolveProject>()
 			.mockResolvedValueOnce({ target, resolution: { kind: 'available', effectiveProjectKey: '/local' } })
 			.mockReturnValueOnce(pending.promise)
@@ -88,7 +78,7 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('coalesces retained demand and prunes after the final release', async () => {
-		const result = deferred<{
+		const result = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
@@ -118,7 +108,7 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('fences a released record from a later lease for the same target', async () => {
-		const stale = deferred<{
+		const stale = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
@@ -153,7 +143,7 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('preserves an available observation while a fresh resolution is pending', async () => {
-		const refresh = deferred<{
+		const refresh = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
@@ -187,7 +177,7 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('aborts and ignores a late result after the target becomes obsolete', async () => {
-		const result = deferred<{
+		const result = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
@@ -212,7 +202,7 @@ describe('ProjectResolutionStore', () => {
 
 	it('preserves a matching destination while a relocation echo is pending', async () => {
 		const destination = { ...target, projectPath: '/workspace/replacement' } as const;
-		const result = deferred<{
+		const result = Promise.withResolvers<{
 			target: typeof destination;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
@@ -269,7 +259,7 @@ describe('ProjectResolutionStore', () => {
 
 	it('keeps the current destination resolved when an old binding reports a change', async () => {
 		const destination = { ...target, projectPath: '/workspace/replacement' } as const;
-		const oldResult = deferred<never>();
+		const oldResult = Promise.withResolvers<never>();
 		const onBindingChanged = vi.fn();
 		const store = new ProjectResolutionStore(async (requested) => {
 			if (requested.projectPath === target.projectPath) return oldResult.promise;
@@ -300,11 +290,11 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('supersedes a pending request when Retry starts a fresh inspection', async () => {
-		const first = deferred<{
+		const first = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();
-		const second = deferred<{
+		const second = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'unavailable'; reason: 'not-found' };
 		}>();
@@ -333,8 +323,8 @@ describe('ProjectResolutionStore', () => {
 	});
 
 	it('ignores an obsolete binding rejection after same-target retry', async () => {
-		const first = deferred<never>();
-		const second = deferred<{
+		const first = Promise.withResolvers<never>();
+		const second = Promise.withResolvers<{
 			target: typeof target;
 			resolution: { kind: 'available'; effectiveProjectKey: string };
 		}>();

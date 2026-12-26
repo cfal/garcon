@@ -39,16 +39,6 @@ const mockForkRunChat = vi.mocked(forkRunChat);
 const mockSelfHandoffRunChat = vi.mocked(selfHandoffRunChat);
 const mockScheduleChatPrompt = vi.mocked(scheduleChatPrompt);
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function createChat(overrides: Partial<ChatSessionRecord> = {}): ChatSessionRecord {
 	return {
 		id: 'chat-1',
@@ -343,7 +333,7 @@ describe('ConversationSlashCommandService', () => {
 		async (text) => {
 			const { deps } = createDeps();
 			deps.modelCatalog.supportsFork.mockReturnValue(true);
-			const gate = deferred<boolean>();
+			const gate = Promise.withResolvers<boolean>();
 			deps.pendingSettings.mockReturnValue(gate.promise);
 			const chat = deps.sessions.byId['chat-1'];
 			const result = new ConversationSlashCommandService(deps).dispatchSubmission({
@@ -388,7 +378,7 @@ describe('ConversationSlashCommandService', () => {
 			if (immediate.kind !== 'handled') throw new Error('Expected an execution command');
 			expect(await immediate.outcome).toBe('accepted');
 			submit.mockClear();
-			const gate = deferred<boolean>();
+			const gate = Promise.withResolvers<boolean>();
 			deps.pendingSettings.mockReturnValue(gate.promise);
 			const waiting = service.dispatchSubmission(input);
 			expect(submit).not.toHaveBeenCalled();
@@ -412,7 +402,7 @@ describe('ConversationSlashCommandService', () => {
 				createChat({ agentOwnershipEpoch: 'epoch-1', executorId: 'local' }),
 			);
 			deps.modelCatalog.supportsFork.mockReturnValue(true);
-			const gate = deferred<boolean>();
+			const gate = Promise.withResolvers<boolean>();
 			deps.pendingSettings.mockReturnValue(gate.promise);
 			const chat = deps.sessions.byId['chat-1'];
 			const result = new ConversationSlashCommandService(deps).dispatchSubmission({
@@ -446,7 +436,7 @@ describe('ConversationSlashCommandService', () => {
 	it('preserves new attachments while a fork is waiting for settings', async () => {
 		const { deps } = createDeps();
 		deps.modelCatalog.supportsFork.mockReturnValue(true);
-		const gate = deferred<boolean>();
+		const gate = Promise.withResolvers<boolean>();
 		deps.pendingSettings.mockReturnValue(gate.promise);
 		const chat = deps.sessions.byId['chat-1'];
 		const text = '/fork Continue';
@@ -509,7 +499,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('does not overwrite text entered while a failed rename is pending', async () => {
 		const { deps, composerState } = createDeps();
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
 		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		composerState.inputText = 'replacement draft';
@@ -523,7 +513,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('does not restore a failed rename after a type-delete cycle', async () => {
 		const { deps, composerState } = createDeps();
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
 		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		composerState.inputText = 'temporary draft';
@@ -538,7 +528,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('restores a failed rename to its source draft after switching chats', async () => {
 		const { deps, composerState } = createDeps();
-		const pending = deferred<boolean>();
+		const pending = Promise.withResolvers<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
 		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		deps.sessions.selectedChatId = 'chat-2';
@@ -571,7 +561,7 @@ describe('ConversationSlashCommandService', () => {
 		const chat = createChat({ isProcessing: true, processingPhase: 'running' });
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
 		composerState.inputText = '/move top';
-		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 
 		const dispatch = new ConversationSlashCommandService(deps).dispatchSubmission({
@@ -669,7 +659,7 @@ describe('ConversationSlashCommandService', () => {
 	it('does not restore a failed move over newly entered text', async () => {
 		const { deps, composerState } = createDeps();
 		composerState.inputText = '/move top';
-		const pending = deferred<null>();
+		const pending = Promise.withResolvers<null>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/move top');
 		composerState.inputText = 'new draft';
@@ -683,8 +673,8 @@ describe('ConversationSlashCommandService', () => {
 
 	it('does not restore an older failed command after a newer submission clears the composer', async () => {
 		const { deps, composerState } = createDeps();
-		const first = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
-		const second = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		const second = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 		const service = new ConversationSlashCommandService(deps);
 
@@ -706,7 +696,7 @@ describe('ConversationSlashCommandService', () => {
 	it('appends a successful move notice to the source chat without scrolling after switching away', async () => {
 		const { deps, composerState, noticesByChatId } = createDeps();
 		composerState.inputText = '/move bottom';
-		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
 		const submission = submitCommand(service, deps.sessions.byId['chat-1'], '/move bottom');
@@ -731,7 +721,7 @@ describe('ConversationSlashCommandService', () => {
 	it('restores a failed move to the source draft without scrolling after switching away', async () => {
 		const { deps, composerState, noticesByChatId } = createDeps();
 		composerState.inputText = '/move top';
-		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
 		const submission = submitCommand(service, deps.sessions.byId['chat-1'], '/move top');
@@ -813,7 +803,7 @@ describe('ConversationSlashCommandService', () => {
 			const chat = createChat({ tags: ['existing'] });
 			const { deps, composerState, noticesByChatId } = createDeps(chat);
 			composerState.inputText = '/tag add urgent';
-			const pending = deferred<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
 			deps.sessions.applyChatTagDelta.mockReturnValueOnce(pending.promise);
 
 			const submission = submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add urgent');
@@ -866,7 +856,7 @@ describe('ConversationSlashCommandService', () => {
 	it('serializes overlapping tag additions and rebases the second mutation', async () => {
 		const chat = createChat();
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
-		const first = deferred<void>();
+		const first = Promise.withResolvers<void>();
 		deps.sessions.applyChatTagDelta
 			.mockImplementationOnce(async (request) => {
 				await first.promise;
@@ -919,7 +909,7 @@ describe('ConversationSlashCommandService', () => {
 	it('rebases a queued tag removal after an overlapping addition', async () => {
 		const chat = createChat({ tags: ['existing'] });
 		const { deps } = createDeps(chat);
-		const first = deferred<void>();
+		const first = Promise.withResolvers<void>();
 		deps.sessions.applyChatTagDelta
 			.mockImplementationOnce(async (request) => {
 				await first.promise;
@@ -965,7 +955,7 @@ describe('ConversationSlashCommandService', () => {
 	it('continues a queued tag mutation after the preceding mutation fails', async () => {
 		const chat = createChat();
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
-		const first = deferred<void>();
+		const first = Promise.withResolvers<void>();
 		deps.sessions.applyChatTagDelta.mockImplementationOnce(async () => {
 			await first.promise;
 			throw new Error('save failed');
@@ -1122,7 +1112,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('deduplicates an in-flight schedule and restores a failed command', async () => {
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
-		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
 
@@ -1162,7 +1152,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('keeps an unconfirmed schedule command as a notice, not a resubmittable draft, across chat switches', async () => {
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
-		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
 		const submitted = submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue');
@@ -1210,7 +1200,7 @@ describe('ConversationSlashCommandService', () => {
 		for (const outcome of ['success', 'failure'] as const) {
 			const { deps, composerState, noticesByChatId } = createDeps();
 			composerState.inputText = '/in 1m Continue';
-			const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 			mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 
 			const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/in 1m Continue');
@@ -1264,7 +1254,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('restores the compact draft and reports a late failure to the source chat', async () => {
 		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
-		const pending = deferred<Awaited<ReturnType<typeof compactChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof compactChat>>>();
 		mockCompactChat.mockReturnValueOnce(pending.promise);
 
 		const outcome = new ConversationSlashCommandService(deps).submitCompactCommand(
@@ -1294,7 +1284,7 @@ describe('ConversationSlashCommandService', () => {
 		});
 		const { deps } = createDeps(chat);
 		deps.modelCatalog.supportsFork.mockReturnValue(true);
-		const gate = deferred<boolean>();
+		const gate = Promise.withResolvers<boolean>();
 		deps.pendingSettings.mockReturnValue(gate.promise);
 		const forked = createServerEntry('chat-2');
 		mockForkRunChat.mockResolvedValueOnce({
@@ -1800,7 +1790,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it.each([true, false])('settles pending settings before a point fork: %s', async (accepted) => {
 		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
-		const gate = deferred<boolean>();
+		const gate = Promise.withResolvers<boolean>();
 		deps.pendingSettings.mockReturnValue(gate.promise);
 		if (accepted)
 			mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('chat-2') });
@@ -2169,11 +2159,11 @@ describe('slash command behavior table', () => {
 
 		if (testCase.api) {
 			if (testCase.command === 'rename') {
-				const pending = deferred<boolean>();
+				const pending = Promise.withResolvers<boolean>();
 				deps.sessions.renameChat.mockReturnValue(pending.promise);
 				settle = () => pending.resolve(testCase.result !== 'failure');
 			} else if (testCase.command === 'move') {
-				const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 				deps.moveChatToBoundary.mockReturnValue(pending.promise);
 				settle = () => pending.resolve(testCase.result === 'failure' ? null : {
 					success: true,
@@ -2182,7 +2172,7 @@ describe('slash command behavior table', () => {
 					changed: true,
 				});
 			} else if (testCase.command === 'tag') {
-				const pending = deferred<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
 				deps.sessions.applyChatTagDelta.mockReturnValue(pending.promise);
 				if (testCase.result === 'unknown') deps.sessions.tagReconciliationKind.mockReturnValue('durability');
 				settle = () => {
@@ -2197,7 +2187,7 @@ describe('slash command behavior table', () => {
 					});
 				};
 			} else if (testCase.command === 'in') {
-				const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 				mockScheduleChatPrompt.mockReturnValue(pending.promise);
 				settle = () => {
 					if (testCase.result === 'failure') pending.reject(new Error('save failed'));
@@ -2217,7 +2207,7 @@ describe('slash command behavior table', () => {
 					});
 				};
 			} else if (testCase.command === 'fork') {
-				const pending = deferred<Awaited<ReturnType<typeof forkRunChat>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof forkRunChat>>>();
 				mockForkRunChat.mockReturnValue(pending.promise);
 				settle = () => {
 					if (testCase.result === 'failure') pending.reject(new ApiError(400, 'save failed'));
@@ -2234,7 +2224,7 @@ describe('slash command behavior table', () => {
 					});
 				};
 			} else if (testCase.command === 'handoff') {
-				const pending = deferred<Awaited<ReturnType<typeof selfHandoffRunChat>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof selfHandoffRunChat>>>();
 				mockSelfHandoffRunChat.mockReturnValue(pending.promise);
 				settle = () => {
 					if (testCase.result === 'failure') pending.reject(new ApiError(400, 'save failed'));
@@ -2251,7 +2241,7 @@ describe('slash command behavior table', () => {
 					});
 				};
 			} else if (testCase.command === 'compact') {
-				const pending = deferred<Awaited<ReturnType<typeof compactChat>>>();
+				const pending = Promise.withResolvers<Awaited<ReturnType<typeof compactChat>>>();
 				mockCompactChat.mockReturnValue(pending.promise);
 				settle = () => {
 					if (testCase.result === 'failure') pending.reject(new Error('save failed'));

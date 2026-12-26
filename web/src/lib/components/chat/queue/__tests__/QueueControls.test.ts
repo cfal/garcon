@@ -7,16 +7,6 @@ import { QueuedInputListController } from '../queued-input-list-controller.svelt
 import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 import * as m from '$lib/paraglide/messages.js';
 
-function deferred() {
-	let resolve!: () => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<void>((yes, no) => {
-		resolve = yes;
-		reject = no;
-	});
-	return { promise, resolve, reject };
-}
-
 function makeQueue(ids = ['q0', 'q1', 'q2']): ChatQueueState {
 	return {
 		entries: ids.map((id) => ({
@@ -181,7 +171,7 @@ describe('inline queue', () => {
 	});
 
 	it('reorders through the focused grip without adding menu ordering actions', async () => {
-		const pending = deferred();
+		const pending = Promise.withResolvers<void>();
 		const onMove = vi.fn(() => pending.promise);
 		const queue = makeQueue();
 		const view = renderControls(queue, { onMove });
@@ -461,7 +451,7 @@ describe('inline queue', () => {
 	});
 
 	it('keeps pending operations scoped to their chat and prevents duplicate delivery', async () => {
-		const pending = deferred();
+		const pending = Promise.withResolvers<void>();
 		const onSteer = vi.fn((entry: QueueEntry) =>
 			entry.id === 'q0' ? pending.promise : Promise.resolve(),
 		);
@@ -487,7 +477,7 @@ describe('inline queue', () => {
 	});
 
 	it('guards deletion until it settles', async () => {
-		const pending = deferred();
+		const pending = Promise.withResolvers<void>();
 		const onDelete = vi.fn(() => pending.promise);
 		renderControls(makeQueue(), { onDelete });
 		await openMenu('q1');
@@ -507,7 +497,7 @@ describe('inline queue', () => {
 	});
 
 	it('reports a late pause failure to the originating chat', async () => {
-		const pending = deferred();
+		const pending = Promise.withResolvers<void>();
 		const onQueueControlError = vi.fn();
 		const view = renderControls(makeQueue(), {
 			onPause: () => pending.promise,

@@ -42,13 +42,6 @@ function queue(entries: QueueEntry[], overrides: Partial<ChatQueueState> = {}): 
 		...overrides,
 	};
 }
-
-function deferredRefinement() {
-	let resolve!: (value: RefinePromptResponse) => void;
-	const promise = new Promise<RefinePromptResponse>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
 const noopAction = () => Promise.resolve();
 
 function renderHost(initialQueue: ChatQueueState) {
@@ -85,7 +78,7 @@ afterEach(() => {
 
 describe('QueuedInputEditor composer affordances', () => {
 	it('discards pending refinement when execution switches to literal', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { rerender } = renderHost(queue([entry(0)]));
 		const textarea = await beginEditing();
@@ -103,7 +96,7 @@ describe('QueuedInputEditor composer affordances', () => {
 	it.each(['apply', 'cancel', 'close'] as const)(
 		'preserves pending refinement when the queued message departs (%s)',
 		async (action) => {
-			const pending = deferredRefinement();
+			const pending = Promise.withResolvers<RefinePromptResponse>();
 			vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 			const { component, actions } = renderHost(queue([entry(0), entry(1)]));
 			const original = await beginEditing(0);
@@ -170,7 +163,7 @@ describe('QueuedInputEditor composer affordances', () => {
 	});
 
 	it('locks draft mutations while refinement is pending and cancels on Escape first', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		renderHost(queue([entry(0)]));
 		const textarea = await beginEditing(0);
@@ -206,7 +199,7 @@ describe('QueuedInputEditor composer affordances', () => {
 	});
 
 	it('discards an editor with pending refinement by aborting the request', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		renderHost(queue([entry(0)]));
 		await beginEditing(0);
@@ -222,7 +215,7 @@ describe('QueuedInputEditor composer affordances', () => {
 	});
 
 	it('ignores a refinement result after a newer editor session begins', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { component } = renderHost(queue([entry(0), entry(1)]));
 		await beginEditing(0);

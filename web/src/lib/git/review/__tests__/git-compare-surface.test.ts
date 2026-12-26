@@ -65,14 +65,6 @@ function comparisonSnapshot(fromRevision: string): GitComparisonSnapshotReady {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function candidate(
 	projectPath = '/project',
 	overrides: Partial<GitTargetCandidate> = {},
@@ -272,7 +264,7 @@ describe('GitCompareSurfaceController', () => {
 				});
 				if (choice === 'folder') await controller.target.selectTarget(candidate());
 				else {
-					const pendingTargets = deferred<{ targets: GitTargetCandidate[] }>();
+					const pendingTargets = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 					api.getGitTargetCandidates.mockReturnValueOnce(pendingTargets.promise);
 					await controller.target.selectExecutor('local');
 					expect(readSnapshot).toHaveBeenCalledOnce();
@@ -661,7 +653,7 @@ describe('GitCompareSurfaceController', () => {
 	});
 
 	it('keeps a cancelled repair without a snapshot retryable', async () => {
-		const cancelled = deferred<boolean>();
+		const cancelled = Promise.withResolvers<boolean>();
 		const controller = new GitCompareSurfaceController(createGitSurfaceTestDeps());
 		const compare = vi
 			.spyOn(controller.comparison, 'compare')
@@ -700,7 +692,7 @@ describe('GitCompareSurfaceController', () => {
 		const deps = createGitSurfaceTestDeps();
 		const rememberUserSelection = vi.spyOn(deps.comparisonPreferences, 'rememberUserSelection');
 		const controller = new GitCompareSurfaceController(deps);
-		const pendingSubmission = deferred<boolean>();
+		const pendingSubmission = Promise.withResolvers<boolean>();
 		const compare = vi
 			.spyOn(controller.comparison, 'compare')
 			.mockResolvedValueOnce(true)
@@ -742,8 +734,8 @@ describe('GitCompareSurfaceController', () => {
 			chatBComparison,
 		);
 		const controller = new GitCompareSurfaceController(deps);
-		const first = deferred<boolean>();
-		const second = deferred<boolean>();
+		const first = Promise.withResolvers<boolean>();
+		const second = Promise.withResolvers<boolean>();
 		const compare = vi
 			.spyOn(controller.comparison, 'compare')
 			.mockReturnValueOnce(first.promise)
@@ -790,9 +782,9 @@ describe('GitCompareSurfaceController', () => {
 			chatBComparison,
 		);
 		const controller = new GitCompareSurfaceController(deps);
-		const firstA = deferred<boolean>();
-		const pendingB = deferred<boolean>();
-		const finalA = deferred<boolean>();
+		const firstA = Promise.withResolvers<boolean>();
+		const pendingB = Promise.withResolvers<boolean>();
+		const finalA = Promise.withResolvers<boolean>();
 		const compare = vi
 			.spyOn(controller.comparison, 'compare')
 			.mockReturnValueOnce(firstA.promise)
@@ -829,7 +821,7 @@ describe('GitCompareSurfaceController', () => {
 	});
 
 	it('reports loading while target discovery delays the initial comparison', async () => {
-		const targets = deferred<{ targets: GitTargetCandidate[] }>();
+		const targets = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		api.getGitTargetCandidates.mockReturnValueOnce(targets.promise);
 		const controller = new GitCompareSurfaceController(createGitSurfaceTestDeps());
 		const compare = vi.spyOn(controller.comparison, 'compare').mockResolvedValue(true);
@@ -910,7 +902,7 @@ describe('GitCompareSurfaceController', () => {
 			await vi.waitFor(() => expect(controller.comparison.snapshot).not.toBeNull());
 			expect(readSnapshot).toHaveBeenCalledOnce();
 
-			const pendingTargets = deferred<{ targets: GitTargetCandidate[] }>();
+			const pendingTargets = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 			api.getGitTargetCandidates.mockReturnValueOnce(pendingTargets.promise);
 			const invalidation = controller.refreshForInvalidation('/canonical/project', 1);
 			pendingTargets.resolve({ targets: [candidate()] });

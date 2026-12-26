@@ -1,7 +1,6 @@
 import {
 	mockInterruptAndSendChat,
 	mockStopChat,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -103,8 +102,9 @@ describe('ConversationSessionController', () => {
 			const capture = vi
 				.spyOn(deps.conversationUi, 'captureExecutionResponse')
 				.mockReturnValue(receiver);
-			const stopReply = deferred<Awaited<ReturnType<typeof stopChat>>>();
-			const interruptReply = deferred<Awaited<ReturnType<typeof interruptAndSendChat>>>();
+			const stopReply = Promise.withResolvers<Awaited<ReturnType<typeof stopChat>>>();
+			const interruptReply =
+				Promise.withResolvers<Awaited<ReturnType<typeof interruptAndSendChat>>>();
 			mockStopChat.mockImplementationOnce(() => {
 				expect(capture).toHaveBeenCalledOnce();
 				return stopReply.promise;
@@ -188,7 +188,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not issue a second Stop while the first request owns noninterruptible Stopping', async () => {
-		const result = deferred<Awaited<ReturnType<typeof stopChat>>>();
+		const result = Promise.withResolvers<Awaited<ReturnType<typeof stopChat>>>();
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 		const lifecycle = new ConversationLifecycleState();
 		lifecycle.beginTurn('chat-1');
@@ -279,7 +279,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not let a failed Stop restore over a newer processing phase', async () => {
-		const result = deferred<Awaited<ReturnType<typeof stopChat>>>();
+		const result = Promise.withResolvers<Awaited<ReturnType<typeof stopChat>>>();
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 		const lifecycle = new ConversationLifecycleState();
 		lifecycle.beginTurn('chat-1');
@@ -309,7 +309,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('does not let a delayed failed Stop mutate the newly selected chat', async () => {
-		const result = deferred<Awaited<ReturnType<typeof stopChat>>>();
+		const result = Promise.withResolvers<Awaited<ReturnType<typeof stopChat>>>();
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 		const targetLifecycle = new ConversationLifecycleState();
 		const selectedLifecycle = new ConversationLifecycleState();

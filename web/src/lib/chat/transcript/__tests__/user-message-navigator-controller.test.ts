@@ -27,14 +27,6 @@ function assistant(content: string) {
 	return new AssistantMessage(TS, content);
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function setup(messages: TranscriptMessage[] = [entry(1, user('first'))]) {
 	const transcript = new ActiveTranscriptState();
 	seedTranscript(transcript, 'chat-1', 'generation-1', messages, {
@@ -95,7 +87,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('restores the latest bounded suffix before opening from the detached initial window', async () => {
-		const pendingRestore = deferred<boolean>();
+		const pendingRestore = Promise.withResolvers<boolean>();
 		const { controller, transcript, restoreLatestTranscript } = setup([
 			entry(1, user('early prompt')),
 		]);
@@ -162,7 +154,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('coalesces concurrent load requests and exposes a typed retryable failure', async () => {
-		const pendingLoad = deferred<'failed'>();
+		const pendingLoad = Promise.withResolvers<'failed'>();
 		const { controller, transcript, loadOlderMessages } = setup();
 		transcript.hasEarlierMessages = true;
 		loadOlderMessages.mockReturnValueOnce(pendingLoad.promise).mockResolvedValueOnce('loaded');
@@ -193,7 +185,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('ignores a late page result after the active chat changes', async () => {
-		const pendingLoad = deferred<'invalidated'>();
+		const pendingLoad = Promise.withResolvers<'invalidated'>();
 		const { controller, transcript, loadOlderMessages, selectChat } = setup();
 		transcript.hasEarlierMessages = true;
 		loadOlderMessages.mockReturnValueOnce(pendingLoad.promise);
@@ -364,7 +356,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('does not let a stale selection result overwrite a newly opened lifecycle', async () => {
-		const pendingJump = deferred<'completed'>();
+		const pendingJump = Promise.withResolvers<'completed'>();
 		const { controller, jumpToRow } = setup();
 		jumpToRow.mockReturnValueOnce(pendingJump.promise);
 		controller.openForActiveChat();
@@ -379,7 +371,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('does not retain an older-page loading state when a failed jump reopens', async () => {
-		const pendingLoad = deferred<'invalidated'>();
+		const pendingLoad = Promise.withResolvers<'invalidated'>();
 		const { controller, transcript, loadOlderMessages, jumpToRow } = setup();
 		transcript.hasEarlierMessages = true;
 		loadOlderMessages.mockReturnValueOnce(pendingLoad.promise).mockResolvedValueOnce('loaded');

@@ -99,17 +99,6 @@ function makeServerChat(overrides: Partial<ChatListEntry> = {}): ChatListEntry {
 			overrides.agentOwnershipEpoch === undefined ? 'epoch-1' : overrides.agentOwnershipEpoch,
 	};
 }
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 it('resolves draft folder changes without rewriting filesystem identity', async () => {
 	const draft = makeChat({ status: 'draft', projectPath: '/previous ' });
 	const target = { kind: 'path' as const, executorId: 'local', projectPath: '/next ' };
@@ -280,7 +269,7 @@ describe('ChatActionController', () => {
 			makeChat({ id: 'selected' }),
 			makeChat({ id: 'next' }),
 		];
-		const archive = deferred<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
+		const archive = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
 		vi.mocked(chatsApi.setChatArchived).mockReturnValueOnce(archive.promise);
 		const { controller, callbacks, setSelectedChatId } = createHarness({
 			chats,
@@ -327,7 +316,7 @@ describe('ChatActionController', () => {
 	});
 
 	it('creates a new chat when archiving the only selected chat', async () => {
-		const archive = deferred<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
+		const archive = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
 		vi.mocked(chatsApi.setChatArchived).mockReturnValueOnce(archive.promise);
 		const { controller, callbacks } = createHarness();
 
@@ -349,7 +338,7 @@ describe('ChatActionController', () => {
 	});
 
 	it('ignores a duplicate archive while the first mutation is pending', async () => {
-		const archive = deferred<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
+		const archive = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
 		vi.mocked(chatsApi.setChatArchived).mockReturnValueOnce(archive.promise);
 		const { controller, callbacks } = createHarness({
 			chats: [makeChat({ id: 'selected' }), makeChat({ id: 'next' })],
@@ -385,7 +374,7 @@ describe('ChatActionController', () => {
 	});
 
 	it('does not recenter after unarchive when the user selects another chat', async () => {
-		const archive = deferred<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
+		const archive = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
 		vi.mocked(chatsApi.setChatArchived).mockReturnValueOnce(archive.promise);
 		const { controller, callbacks, setSelectedChatId } = createHarness({
 			chats: [makeChat({ isArchived: true })],
@@ -551,7 +540,8 @@ describe('ChatActionController', () => {
 	it('keeps a broadcast permission mode that precedes the move reply', async () => {
 		const chat = makeChat({ permissionMode: 'bypassPermissions' });
 		const projectPath = '/workspace/next';
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
 		const { controller, callbacks, chats } = createHarness({ chats: [chat] });
 		const result = controller.updateProjectPath(projectDialog(chat), projectPath);
@@ -604,7 +594,8 @@ describe('ChatActionController', () => {
 	});
 
 	it('does not apply a PATCH result after a newer WebSocket path', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
 		const { controller, callbacks, chats } = createHarness();
 		const update = controller.updateProjectPath(projectDialog(), '/workspace/requested');
@@ -623,7 +614,8 @@ describe('ChatActionController', () => {
 	});
 
 	it('applies a PATCH result idempotently after the same WebSocket path', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
 		const { controller, callbacks, chats } = createHarness();
 		const update = controller.updateProjectPath(projectDialog(), '/workspace/requested');
@@ -644,7 +636,8 @@ describe('ChatActionController', () => {
 	});
 
 	it('does not apply a PATCH result after an observed A/B/A binding sequence', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
 		const { controller, callbacks, chats } = createHarness();
 		const update = controller.updateProjectPath(projectDialog(), '/workspace/requested');
@@ -666,8 +659,10 @@ describe('ChatActionController', () => {
 	});
 
 	it('lets a second project-path request supersede the first', async () => {
-		const first = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
-		const second = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const first =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const second =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath)
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
@@ -725,7 +720,8 @@ describe('ChatActionController', () => {
 	});
 
 	it('does not publish an old owner response even when the new owner uses the returned path', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		const pending =
+			Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
 		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
 		const { controller, callbacks, chats } = createHarness();
 		const updating = controller.updateProjectPath(projectDialog(chats[0]), '/chosen');
@@ -766,7 +762,7 @@ describe('ChatActionController', () => {
 		'does not apply draft validation after %s',
 		async (change) => {
 			const draft = makeChat({ status: 'draft' });
-			const pending = deferred<Awaited<ReturnType<typeof resolveProject>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof resolveProject>>>();
 			vi.mocked(resolveProject).mockReturnValueOnce(pending.promise);
 			const { controller, callbacks, chats } = createHarness({ chats: [draft] });
 			const updating = controller.updateProjectPath(projectDialog(draft), '/chosen');
@@ -810,8 +806,8 @@ describe('ChatActionController', () => {
 			const { controller, settings, chats, setSelectedChatId } = createHarness();
 			const source = chats[0];
 			const sessions = { byId: { [source.id]: source }, quietRefreshChats: async () => {} };
-			const first = deferred<void>();
-			const second = deferred<void>();
+			const first = Promise.withResolvers<void>();
+			const second = Promise.withResolvers<void>();
 			const save = (wait: Promise<void>, speed: string) => {
 				const patch = { agentSettings: { ...source.agentSettings, values: { speed } } };
 				settings.change(source.id, 'agentSettings', patch, {
@@ -844,7 +840,7 @@ describe('ChatActionController', () => {
 		'waits for a source Script write before a non-selected sidebar fork: %s',
 		async (outcome) => {
 			const { controller } = createHarness({ selectedChatId: 'other' });
-			const policyWrite = deferred<void>();
+			const policyWrite = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('chat-1', policyWrite.promise);
 			vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
 			const fork = controller.forkChat('chat-1');
@@ -859,7 +855,7 @@ describe('ChatActionController', () => {
 
 	it('shows fork progress until the fork settles and ignores a repeated fork meanwhile', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const response = deferred<Awaited<ReturnType<typeof chatsApi.forkChat>>>();
+		const response = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.forkChat>>>();
 		vi.mocked(chatsApi.forkChat).mockReturnValueOnce(response.promise);
 		const { controller, callbacks } = createHarness();
 
