@@ -3,6 +3,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
+    chat_id::ChatId,
     chat_message_coercion::{ChatImage, ChatMessageMetadata},
     chat_types::UserMessage,
     ws_requests::AgentCommandImage,
@@ -190,8 +191,35 @@ impl AcceptedInputTranscript {
                 metadata.question_reply = Some(reply.clone());
                 metadata
             }),
-            presentation: options.user_message_presentation.clone(),
+            presentation: resolve_reply_from(content, options.user_message_presentation.clone()),
         })
+    }
+}
+
+fn resolve_reply_from(
+    content: &str,
+    presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
+) -> Option<garcon_contract::user_message_presentation::UserMessagePresentation> {
+    use garcon_contract::user_message_presentation::UserMessagePresentation;
+
+    match presentation {
+        Some(UserMessagePresentation::ReplyFrom {
+            presentation,
+            title,
+            collapsed,
+            ..
+        }) => {
+            let suffix = content.strip_prefix("Reply from child chat ")?;
+            let (id, _) = suffix.split_once(":\n")?;
+            let from_chat_id = ChatId::parse_str(id).ok()?;
+            Some(UserMessagePresentation::ReplyFrom {
+                from_chat_id: Some(from_chat_id),
+                presentation,
+                title,
+                collapsed,
+            })
+        }
+        other => other,
     }
 }
 

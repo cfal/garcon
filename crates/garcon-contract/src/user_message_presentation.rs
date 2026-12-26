@@ -2,6 +2,7 @@ use garcon_js::array_index;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::chat_id::{ChatId, parse_chat_id};
 use crate::chat_row_contracts::parse_chat_row_title;
 use crate::cli_presentation::{
     CliBodyDisclosure, CliPresentation, is_cli_body_disclosure, is_cli_presentation,
@@ -16,6 +17,12 @@ pub enum UserMessagePresentation {
         collapsed: bool,
     },
     Collapsed,
+    ReplyFrom {
+        from_chat_id: Option<ChatId>,
+        presentation: Option<CliPresentation>,
+        title: Option<String>,
+        collapsed: bool,
+    },
 }
 
 impl Serialize for UserMessagePresentation {
@@ -29,20 +36,34 @@ impl Serialize for UserMessagePresentation {
             title: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             disclosure: Option<CliBodyDisclosure>,
+            #[serde(rename = "replyFrom", skip_serializing_if = "Option::is_none")]
+            reply_from: Option<&'a ChatId>,
         }
-        let (presentation, title, collapsed) = match self {
+        let (presentation, title, collapsed, reply_from) = match self {
             Self::Styled {
                 presentation,
                 title,
                 collapsed,
-            } => (Some(presentation), title.as_deref(), *collapsed),
-            Self::Collapsed => (None, None, true),
+            } => (Some(presentation), title.as_deref(), *collapsed, None),
+            Self::Collapsed => (None, None, true, None),
+            Self::ReplyFrom {
+                from_chat_id,
+                presentation,
+                title,
+                collapsed,
+            } => (
+                presentation.as_ref(),
+                title.as_deref(),
+                *collapsed,
+                from_chat_id.as_ref(),
+            ),
         };
         WirePresentation {
             origin: "cli",
             presentation,
             title,
             disclosure: collapsed.then_some(CliBodyDisclosure::Collapsed),
+            reply_from,
         }
         .serialize(serializer)
     }
@@ -64,6 +85,8 @@ pub enum UserMessagePresentationError {
     StyledFieldsWithoutStyle,
     #[error("user message presentation is invalid")]
     Style,
+    #[error("user message presentation replyFrom is invalid")]
+    ReplyFrom,
     #[error(transparent)]
     Title(#[from] CommandRequestValidationError),
 }
@@ -80,6 +103,19 @@ impl UserMessagePresentationError {
 pub fn parse_user_message_presentation(
     value: Option<&Value>,
 ) -> Result<Option<UserMessagePresentation>, UserMessagePresentationError> {
+    parse(value, false)
+}
+
+pub fn parse_stored_user_message_presentation(
+    value: Option<&Value>,
+) -> Result<Option<UserMessagePresentation>, UserMessagePresentationError> {
+    parse(value, true)
+}
+
+fn parse(
+    value: Option<&Value>,
+    allow_reply_from: bool,
+) -> Result<Option<UserMessagePresentation>, UserMessagePresentationError> {
     use UserMessagePresentationError as Error;
     let Some(value) = value else { return Ok(None) };
     let body = value.as_object().ok_or(Error::NotObject)?;
@@ -89,7 +125,7 @@ pub fn parse_user_message_presentation(
             !matches!(
                 key.as_str(),
                 "origin" | "style" | "customStyle" | "title" | "disclosure"
-            )
+            ) && !(allow_reply_from && key.as_str() == "replyFrom")
         })
         .min_by_key(|key| array_index(key).unwrap_or(u64::MAX))
     {
@@ -104,12 +140,24 @@ pub fn parse_user_message_presentation(
         .transpose()?;
     let title = parse_chat_row_title(&value["title"])?;
     let collapsed = disclosure == Some(CliBodyDisclosure::Collapsed);
+    let reply_from = body
+        .get("replyFrom")
+        .map(|value| parse_chat_id(value).map_err(|_| Error::ReplyFrom))
+        .transpose()?;
     let Some(style) = body.get("style") else {
-        if !collapsed {
-            return Err(Error::ExpandedStyleless);
-        }
         if body.contains_key("customStyle") || title.is_some() {
             return Err(Error::StyledFieldsWithoutStyle);
+        }
+        if let Some(from_chat_id) = reply_from {
+            return Ok(Some(UserMessagePresentation::ReplyFrom {
+                from_chat_id: Some(from_chat_id),
+                presentation: None,
+                title: None,
+                collapsed,
+            }));
+        }
+        if !collapsed {
+            return Err(Error::ExpandedStyleless);
         }
         return Ok(Some(UserMessagePresentation::Collapsed));
     };
@@ -119,6 +167,14 @@ pub fn parse_user_message_presentation(
         presentation.insert("customStyle".into(), custom.clone());
     }
     let presentation = is_cli_presentation(&Value::Object(presentation)).ok_or(Error::Style)?;
+    if let Some(from_chat_id) = reply_from {
+        return Ok(Some(UserMessagePresentation::ReplyFrom {
+            from_chat_id: Some(from_chat_id),
+            presentation: Some(presentation),
+            title: title.map(str::to_owned),
+            collapsed,
+        }));
+    }
     Ok(Some(UserMessagePresentation::Styled {
         presentation,
         title: title.map(str::to_owned),
@@ -127,6 +183,7 @@ pub fn parse_user_message_presentation(
 }
 #[cfg(test)]
 mod tests {
+    use super::{UserMessagePresentationError, parse_user_message_presentation};
     use crate::{chat_types::parse_chat_message, chat_view::parse_transcript_message};
     use serde_json::json;
 
@@ -141,10 +198,27 @@ mod tests {
                 "Collapsed body",
                 json!({"origin": "cli", "disclosure": "collapsed"}),
             ),
+            (
+                "Reply from child chat 1787974832309199:\nBody",
+                json!({"origin": "cli", "replyFrom": "1787974832309199"}),
+            ),
+            (
+                "Reply from child chat 1787974832309199:\nStyled body",
+                json!({"origin": "cli", "style": "notice", "title": "Reply", "replyFrom": "1787974832309199"}),
+            ),
         ] {
             let message = json!({"type": "user-message", "timestamp": "2026-08-22T00:00:00.000Z", "content": content, "presentation": presentation});
             assert_eq!(json!(parse_chat_message(&message).unwrap()), message);
         }
+    }
+
+    #[test]
+    fn refuses_reply_from_in_external_presentation() {
+        let value = json!({"origin": "cli", "replyFrom": "1787974832309199"});
+        assert!(matches!(
+            parse_user_message_presentation(Some(&value)),
+            Err(UserMessagePresentationError::UnsupportedField(key)) if key == "replyFrom"
+        ));
     }
 
     #[test]

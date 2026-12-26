@@ -15,6 +15,7 @@ import {
 	isHiddenBashToolUse,
 	type BashCommandMatcher,
 } from '$lib/chat/transcript/hidden-bash-commands.js';
+import { stripReplyParentPrefix } from '$shared/user-message-presentation';
 import { cliPresentationLabel } from '$lib/chat/transcript/cli-presentation-style';
 import {
 	conversationFeedMutationKindsSince,
@@ -150,6 +151,12 @@ export function announcementForAppendedRow(
 	if (message.type === 'command-output' || message.type === 'command-result'
 		|| (message.type === 'user-message' && message.metadata?.contentMode === 'literal')) {
 		return message.content.length <= 4096 ? message.content : `${message.content.slice(0, 4096)}...`;
+	}
+	if (message instanceof UserMessage && message.presentation?.replyFrom) {
+		const body = plainAnnouncementText(
+			stripReplyParentPrefix(String(message.content ?? ''), message.presentation.replyFrom),
+		);
+		return `${m.chat_message_inter_agent_received_title()}. ${m.chat_message_inter_agent_from()} ${message.presentation.replyFrom}.${body ? ` ${body}` : ''}`;
 	}
 	if (message instanceof UserMessage && message.presentation?.style) {
 		const label = cliPresentationLabel(message.presentation.style);

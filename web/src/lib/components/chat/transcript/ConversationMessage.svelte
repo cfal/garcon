@@ -50,6 +50,7 @@
 	import CollapsibleBody from './rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from './UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from './rows/TranscriptNoticeRow.svelte';
+	import InterAgentMessageRow from './rows/InterAgentMessageRow.svelte';
 	import GarconScriptResultRow from './rows/GarconScriptResultRow.svelte';
 	import GarconScriptUpdateRow from './rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
@@ -250,7 +251,7 @@
 		cn(
 			'chat-message',
 			cssType,
-			asUser
+			asUser && !userMessagePresentation?.replyFrom
 				? [
 						'flex min-w-0',
 						localSettings.userMessageAlignment === 'right' ? 'justify-end' : 'justify-start',
@@ -287,7 +288,21 @@
 		data-chat-anchor-id={anchorId}
 		data-chat-message-type={message.type}
 	>
-		{#if asUser}
+		{#if asUser && userMessagePresentation?.replyFrom}
+			<InterAgentMessageRow
+				message={asUser}
+				detail={{
+					type: 'inter-agent-message-received',
+					fromChatId: userMessagePresentation.replyFrom,
+				}}
+				{resolveChatReference}
+				{resolveImageFile}
+				fileLinkBasePath={projectBasePath}
+				onLinkNavigate={handleLinkNavigate}
+				{acquireTransientActivity}
+				{disclosureState}
+			/>
+		{:else if asUser}
 			<MessageContextMenuShell
 				{isVisible}
 				{forkUpToSeq}

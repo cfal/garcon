@@ -29,7 +29,9 @@ use crate::script_result::{
 };
 use crate::tool_result_message::ToolResultMessage;
 use crate::transcript_notice_details::{TranscriptNoticeDetail, parse_transcript_notice_detail};
-use crate::user_message_presentation::{UserMessagePresentation, parse_user_message_presentation};
+use crate::user_message_presentation::{
+    UserMessagePresentation, parse_stored_user_message_presentation,
+};
 
 use super::{ToolUseChatMessage, parse_tool_use_message};
 
@@ -303,7 +305,7 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
     let permission_occurrence_id = || nonempty_string(&data["permissionOccurrenceId"]);
     Ok(Some(match data["type"].as_str() {
         Some(UserMessage::TYPE) => {
-            let presentation = parse_user_message_presentation(raw.get("presentation"))
+            let presentation = parse_stored_user_message_presentation(raw.get("presentation"))
                 .ok()
                 .flatten();
             Message::User(UserMessage {

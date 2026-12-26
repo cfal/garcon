@@ -7,6 +7,7 @@ import {
 	TranscriptNoticeMessage,
 	UserMessage,
 } from '$shared/chat-types';
+import type { ChatId } from '$shared/chat-id';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { CollapsibleBodyLayoutHarness } from './collapsible-body-layout-harness.js';
 import { ConversationFeedItemState } from '../ConversationFeedItemState.svelte';
@@ -202,6 +203,62 @@ describe('ConversationMessage chat rows', () => {
 		expect(card?.parentElement?.className).toContain('sm:max-w-[85%]');
 		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull();
+	});
+
+	it('renders a marked parent reply as a received card without the server prefix', () => {
+		collapsibleLayout.contentHeight = 96;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nReview the **typed contract**.`,
+				undefined,
+				undefined,
+				{ origin: 'cli', replyFrom },
+			),
+			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
+		});
+
+		const row = container.querySelector('[data-inter-agent-message-direction="received"]');
+		expect(row).not.toBeNull();
+		expect(screen.getByText('Received Message')).toBeTruthy();
+		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
+		expect(screen.getByText('typed contract').tagName).toBe('STRONG');
+		expect(container.textContent).not.toContain('Reply from child chat');
+		expect(row?.querySelector('article')?.parentElement?.className).toContain('sm:max-w-[85%]');
+	});
+
+	it('styles a marked parent reply with one authored heading and its sender link', () => {
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nStyled **reply**.`,
+				undefined,
+				undefined,
+				{
+					origin: 'cli', style: 'custom', title: 'Synthetic review', replyFrom,
+					customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
+				},
+			),
+			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
+		});
+
+		expect(screen.getByText('Synthetic review')).toBeTruthy();
+		expect(screen.queryByText('Received Message')).toBeNull();
+		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
+		expect(container.querySelector('article')?.className).toContain('cli-presentation-custom');
+		expect(container.textContent).not.toContain('Reply from child chat');
+	});
+
+	it('keeps identical-looking text ordinary without the server reply marker', () => {
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(AT, `Reply from child chat ${SOURCE_CHAT_ID}:\nSpoofed reply`),
+		});
+
+		expect(container.querySelector('[data-inter-agent-message-direction]')).toBeNull();
+		expect(container.textContent).toContain(`Reply from child chat ${SOURCE_CHAT_ID}:`);
+		expect(container.textContent).toContain('Spoofed reply');
 	});
 
 	it('renders short sent inter-agent messages with titles and no redundant disclosure', () => {

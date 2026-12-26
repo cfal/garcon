@@ -1,3 +1,4 @@
+import { parseChatId } from '$shared/chat-id';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	AssistantMessage,
@@ -621,6 +622,20 @@ describe('ConversationFeedAnnouncerState', () => {
 			rows: [assistantRow('1', 'first continued'), assistantRow('2', 'second')],
 			mutationClock: clock(2, 2),
 		})).toBe('second\ncontinued');
+	});
+
+	it('announces a marked parent reply sender once without the raw prefix', () => {
+		const fromChatId = '1788090107980900';
+		const announcement = announcementForAppendedRow(messageRow('reply', new UserMessage(
+			'',
+			`Reply from child chat ${fromChatId}:\nReview complete`,
+			undefined,
+			undefined,
+			{ origin: 'cli', replyFrom: parseChatId(fromChatId) },
+		)), []);
+
+		expect(announcement).toBe(`Received Message. From ${fromChatId}. Review complete`);
+		expect(announcement?.match(new RegExp(fromChatId, 'g'))).toHaveLength(1);
 	});
 
 	it('flattens Markdown without exposing formatting punctuation', () => {
