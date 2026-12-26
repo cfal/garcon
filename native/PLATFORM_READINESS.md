@@ -99,6 +99,57 @@ copies tracked instrumentation sources. No manual edit under ignored `gen/` is
 required. Production manifests, activities, Wry clients, and network policy are
 unchanged. Rerun preparation after any `android init` regeneration.
 
+## iPadOS Public API Qualification
+
+The iOS host uses the exact dependencies in `src-tauri/Cargo.lock`: Tauri 2.12.5,
+Wry 0.57.1, `objc2` 0.6.5, `objc2-foundation` 0.3.2, `objc2-ui-kit` 0.3.2, and
+`objc2-web-kit` 0.3.2 through Wry. Tauri's
+`WebviewWindowBuilder.with_input_accessory_view_builder` returns no accessory
+view. `PlatformWebview.inner()` and `view_controller()` provide the native
+handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
+handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
+the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
+
+The host clears the public input assistant's leading and trailing
+`UIBarButtonItemGroup` arrays. A Control+Return `UIKeyCommand` uses
+`wantsPriorityOverSystemBehavior` and `UIViewController.addKeyCommand`. Its
+uniquely named action is added once with the public Objective-C
+`class_addMethod` runtime API and a matching method signature. No existing
+method is replaced or swizzled, no private selector or `WKContentView` lookup is
+used, and no Wry delegate is replaced. `UIMenuBuilder` and `canPerformAction`
+are deliberately not overridden in this milestone.
+
+Chooser, reload, and external-link requests revalidate active deployment
+identity and generation before main-thread navigation or Safari dispatch.
+External opening uses `UIApplication.openURL:options:completionHandler:` only
+for validated HTTP(S) URLs. Launcher origins, missing active deployments,
+credentials, and other schemes fail closed. New windows remain denied.
+`UIRequiresFullScreen` is false and all four iPad orientation declarations are
+present. These source and host-policy checks do not establish App Store
+acceptance.
+
+Before release, a physical iPad with a hardware keyboard must verify all of the
+following in both source and formatted composer modes:
+
+- Control+Enter follows the steering preference and existing submission gate,
+  does not submit during IME composition or an open completion menu, and does
+  not steal focus from another control.
+- The form accessory and shortcut bars stay suppressed with hardware and
+  software keyboards, across chat switches, reloads, and background/resume.
+- Native selection, Copy, Paste, Cut, Undo, Redo, and context menus still work in
+  the composer and terminal. Menu behavior remains unmodified and unqualified
+  until this check passes.
+- HTTP and HTTPS links open Safari without losing the active deployment;
+  non-web schemes and popups remain blocked. External authentication and return
+  callbacks need separate end-to-end verification.
+- Split View, Stage Manager, all orientations, software/hardware keyboard
+  transitions, and window resizing preserve composer layout and focus.
+
+The macOS CI simulator build and launch gate must also compile and launch these
+paths. Signing, a device archive, TestFlight, physical-device testing, App Store
+metadata review, and minimum-functionality review remain mandatory release
+qualification. Public-API source usage alone is not an App Store approval claim.
+
 ## Platform Matrix
 
 | Platform | Automated gate | Remaining qualification |
@@ -107,7 +158,7 @@ unchanged. Rerun preparation after any `android init` regeneration.
 | Windows x64 | Host tests; unsigned NSIS build/container check | All interaction; Authenticode/update policy |
 | macOS arm64/x64 | Host tests; unsigned DMG build/container check | All interaction; Developer ID/notarization/update policy |
 | Android | Debug APK signature/identity/ABI check; CI emulator host-denial and callback-gap tests | Complete loading guard; device/process-death/workflow coverage; stable signing |
-| iOS | Simulator metadata/binary checks; CI isolated launch/relaunch with screenshots | Actual interactions, device signing, device testing, TestFlight/App Store |
+| iOS | Host navigation-policy tests; simulator metadata/binary checks; CI isolated launch/relaunch with screenshots | Public-API interaction checks, device signing, physical-iPad testing, TestFlight/App Store |
 
 Android instrumentation and iOS native gates are configured for CI but unrun on this Linux VM. Java/Android
 SDK/emulator and Xcode/macOS are absent. Their success must not be inferred from

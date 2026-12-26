@@ -76,6 +76,10 @@
 	import { PromptComposerProjectState } from './prompt-composer-project-state.svelte.js';
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
+	import {
+		nativeSteerOrSubmitAllowed,
+		subscribeNativeKeyboard,
+	} from '$lib/native/native-keyboard.js';
 
 	let {
 		onsubmit,
@@ -238,6 +242,7 @@
 	let textarea: HTMLTextAreaElement | undefined = $state();
 	let expandedEditor: { open: () => boolean } | undefined = $state();
 	let destroyed = false;
+	let composerIsComposing = false;
 	let fileMentionMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let slashCommandMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let handledDraftAppendRequestId = 0;
@@ -327,6 +332,7 @@
 
 	onMount(() => {
 		tick().then(() => focusDelivery.requestCurrentChat());
+		return subscribeNativeKeyboard(window, handleNativeSteerOrSubmit);
 	});
 
 	const promptRefinement = createPromptComposerRefinementController({
@@ -596,6 +602,22 @@
 		else onsubmit();
 	}
 
+	function handleNativeSteerOrSubmit(): void {
+		const target = formattedDraft ? ui.formattedTarget : textarea;
+		if (
+			!nativeSteerOrSubmitAllowed({
+				presented: isVisible && isPresented && !ui.composerEditorOpen,
+				focused: target !== undefined && document.activeElement === target,
+				composing: composerIsComposing,
+				readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
+				completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
+				steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
+			})
+		)
+			return;
+		handleFormSubmit('steer-preferred');
+	}
+
 	function updateTriggers(value: string, caret: number, composing = false): void {
 		const mode = conversationInput ? 'conversation' : 'literal';
 		ui.updateTriggers(value, caret, localSettings.snippetTrigger, composing, mode);
@@ -708,6 +730,12 @@
 		ondragover={(event) => attachmentController.handleDragOver(event)}
 		ondragleave={(event) => attachmentController.handleDragLeave(event)}
 		ondrop={(event) => attachmentController.handleDrop(event)}
+		oncompositionstart={() => {
+			composerIsComposing = true;
+		}}
+		oncompositionend={() => {
+			composerIsComposing = false;
+		}}
 		onpaste={(event) => {
 			attachmentController.handlePaste(event);
 		}}

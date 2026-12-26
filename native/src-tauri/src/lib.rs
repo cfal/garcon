@@ -3,6 +3,8 @@ mod connection;
 mod deployment;
 mod external_links;
 mod host;
+#[cfg(target_os = "ios")]
+mod ios_webview;
 #[cfg(desktop)]
 mod loading;
 mod platform;
@@ -45,26 +47,51 @@ pub fn run() {
             host::install_menu(app.handle())?;
             let dev_url = app.config().build.dev_url.clone();
             let navigation_app = app.handle().clone();
+            #[cfg(target_os = "ios")]
+            let new_window_app = app.handle().clone();
+            #[cfg(target_os = "ios")]
+            let new_window_dev_url = dev_url.clone();
             let chooser =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Garcon")
                     .inner_size(520.0, 720.0)
                     .visible(cfg!(mobile))
-                    .disable_drag_drop_handler()
-                    .on_navigation(move |url| {
-                        let host = navigation_app.state::<host::Host>();
-                        let Ok(host) = host.lock() else {
-                            return false;
-                        };
-                        let active = host
-                            .windows
-                            .values()
-                            .next_back()
-                            .map(|window| &window.deployment);
-                        platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
-                    })
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                    .build()?;
+                    .disable_drag_drop_handler();
+            #[cfg(target_os = "ios")]
+            let chooser = chooser
+                .with_input_accessory_view_builder(|_| None)
+                .initialization_script(ios_webview::bridge_script(dev_url.as_ref()));
+            let chooser = chooser
+                .on_navigation(move |url| {
+                    #[cfg(target_os = "ios")]
+                    if mode == platform::ConnectionMode::SingleWebview {
+                        return ios_webview::handle_navigation(
+                            &navigation_app,
+                            url,
+                            dev_url.as_ref(),
+                        );
+                    }
+                    let host = navigation_app.state::<host::Host>();
+                    let Ok(host) = host.lock() else {
+                        return false;
+                    };
+                    let active = host.active_deployment();
+                    platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
+                })
+                .on_new_window(move |url, _| {
+                    #[cfg(target_os = "ios")]
+                    ios_webview::handle_new_window(
+                        &new_window_app,
+                        &url,
+                        new_window_dev_url.as_ref(),
+                    );
+                    #[cfg(not(target_os = "ios"))]
+                    let _ = url;
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
+            #[cfg(target_os = "ios")]
+            ios_webview::install(&chooser)?;
             let handle = app.handle().clone();
             chooser.on_window_event(move |event| {
                 #[cfg(desktop)]

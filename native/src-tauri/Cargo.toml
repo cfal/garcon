@@ -38,6 +38,11 @@ tokio = { version = "1", features = ["time"] }
 gtk = "=0.18.2"
 webkit2gtk = { version = "=2.0.2", features = ["v2_20"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL"] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UIApplication", "UIResponder", "UIView", "UIViewController", "UICommand", "UIKeyCommand", "UIMenuElement", "UIBarButtonItemGroup"] }
+
 [package.metadata.cargo-machete]
 # build.rs calls it.
 ignored = ["tauri-build"]

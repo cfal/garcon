@@ -22,11 +22,25 @@ test('Apple HTTP allowance is limited to WebView content', async () => {
   try {
     const plist = new window.DOMParser().parseFromString(read('../src-tauri/Info.plist'), 'application/xml');
     const entries = [...plist.querySelector('plist > dict').children];
-    expect(entries.map(entry => entry.tagName)).toEqual(['key', 'dict']);
+    expect(entries.slice(0, 2).map(entry => entry.tagName)).toEqual(['key', 'dict']);
     expect(entries[0].textContent).toBe('NSAppTransportSecurity');
     const transport = [...entries[1].children];
     expect(transport.map(entry => entry.tagName)).toEqual(['key', 'true']);
     expect(transport[0].textContent).toBe('NSAllowsArbitraryLoadsInWebContent');
+  } finally { await window.happyDOM.close(); }
+});
+
+test('iPad metadata permits multitasking and all interface orientations', async () => {
+  const window = new Window();
+  try {
+    const plist = new window.DOMParser().parseFromString(read('../src-tauri/Info.plist'), 'application/xml');
+    const entries = [...plist.querySelector('plist > dict').children];
+    const following = key => entries[entries.findIndex(entry => entry.tagName === 'key' && entry.textContent === key) + 1];
+    expect(following('UIRequiresFullScreen')?.tagName).toBe('false');
+    expect([...following('UISupportedInterfaceOrientations~ipad').querySelectorAll('string')].map(entry => entry.textContent)).toEqual([
+      'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
+      'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
+    ]);
   } finally { await window.happyDOM.close(); }
 });
 
@@ -50,6 +64,24 @@ test('remote bridge uses host navigation requests, without native command permis
   expect(bridge).not.toContain('invoke');
   expect(bridge).not.toContain('connect_server');
   expect(read('../src-tauri/src/host.rs')).toContain('host.request_chooser(Some(id)');
+});
+
+test('iOS webview enhancements use public extension points without private API swizzling', () => {
+  const lib = read('../src-tauri/src/lib.rs');
+  const ios = read('../src-tauri/src/ios_webview.rs');
+  expect(lib).toContain('.with_input_accessory_view_builder(|_| None)');
+  expect(lib).toContain('.initialization_script(ios_webview::bridge_script(');
+  expect(lib).toContain('ios_webview::install(&chooser)?');
+  expect(ios).toContain('setLeadingBarButtonGroups');
+  expect(ios).toContain('setTrailingBarButtonGroups');
+  expect(ios).toContain('UIKeyCommand::keyCommandWithInput_modifierFlags_action');
+  expect(ios).toContain('setWantsPriorityOverSystemBehavior(true)');
+  expect(ios).toContain('openURL_options_completionHandler');
+  for (const source of [lib, ios]) {
+    for (const forbidden of ['WKContentView', 'method_exchangeImplementations', 'valueForKey:', 'setValue:forKey:']) {
+      expect(source).not.toContain(forbidden);
+    }
+  }
 });
 
 test('server pages retain browser file drag and drop instead of native path events', () => {

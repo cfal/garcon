@@ -76,6 +76,28 @@ impl Switcher {
         }
     }
 
+    pub(crate) fn active_deployment(&self) -> Option<&Deployment> {
+        self.windows
+            .values()
+            .next_back()
+            .map(|window| &window.deployment)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn clear_active_deployment(&mut self) -> Option<u64> {
+        if self.windows.is_empty() {
+            return None;
+        }
+        self.windows.clear();
+        self.attempt = None;
+        self.chooser_source = None;
+        self.focused_window = None;
+        self.chooser_open = true;
+        self.chooser_focused = false;
+        self.generation += 1;
+        Some(self.generation)
+    }
+
     pub(crate) fn choices(&self) -> Result<ServerChoices, String> {
         let selection = self.selection.as_ref().map_err(Clone::clone)?;
         let current = self.chooser_source.and_then(|id| self.windows.get(&id));
@@ -572,6 +594,59 @@ mod tests {
         assert_eq!(host.windows.len(), 1);
         assert!(host.windows.contains_key(&a));
         assert!(host.attempt.is_none());
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_chooser_return_clears_only_active_state_and_fences_old_generations() {
+        let (mut host, directory) = fixture("ios-chooser-return");
+        let id = open(&mut host, "https://a.test/mount/", Some("Work"));
+        let recents = host.choices().unwrap().recents;
+        let saved = std::fs::read(directory.join("servers.json")).unwrap();
+        let generation = host.generation;
+        assert_eq!(
+            host.active_deployment()
+                .map(Deployment::url)
+                .map(|url| url.as_str()),
+            Some("https://a.test/mount/")
+        );
+        assert_eq!(host.clear_active_deployment(), Some(generation + 1));
+        assert!(host.windows.is_empty());
+        assert!(host.attempt.is_none());
+        assert!(host.chooser_open);
+        assert_eq!(host.chooser_source, None);
+        assert_eq!(host.focused_window, None);
+        assert!(!host.chooser_focused);
+        assert!(
+            host.begin(
+                generation,
+                Deployment::parse("https://stale.test/").unwrap(),
+                None
+            )
+            .is_err()
+        );
+        let choices = host.choices().unwrap();
+        assert_eq!(choices.recents.len(), recents.len());
+        assert_eq!(choices.recents[0].url, recents[0].url);
+        assert_eq!(choices.recents[0].name, recents[0].name);
+        assert_eq!(choices.current_url, None);
+        assert!(!choices.can_cancel);
+        assert_eq!(
+            std::fs::read(directory.join("servers.json")).unwrap(),
+            saved
+        );
+        assert_eq!(host.clear_active_deployment(), None);
+        assert_eq!(host.generation, generation + 1);
+        assert!(
+            host.begin(
+                host.generation,
+                Deployment::parse("https://b.test/").unwrap(),
+                None
+            )
+            .is_ok()
+        );
+        assert!(!host.windows.contains_key(&id));
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }
