@@ -152,14 +152,7 @@ pub(super) async fn start_with_admission(
 ) -> (Harness, String) {
     let (harness, request) = prepare_with_admission(context, source, launches, inputs).await;
     let digest = request.snapshot.consent.preview_digest.clone();
-    harness
-        .journal
-        .start_run(
-            garcon_contract::workflows::WorkflowRunOrigin::Manual,
-            request,
-        )
-        .await
-        .unwrap();
+    harness.start_run(request).await;
     (harness, digest)
 }
 
@@ -892,14 +885,8 @@ workflow(name="Start", inputs={"folder":"project"}, run=run)
             parent.entry.permission_mode = mode;
             let chat_id = parent.id.clone();
             h.driver.deps.registry.add_chat(parent).unwrap();
-            request.snapshot.chat_rights = Some(h.driver.capture_rights(&chat_id).unwrap());
-            h.journal
-                .start_run(
-                    garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id },
-                    request,
-                )
-                .await
-                .unwrap();
+            request.snapshot.chat_rights = Some(h.driver.workflow_ceiling(&chat_id).unwrap());
+            h.start_run(request).await;
             h.driver.wake(RUN);
             if mode == PermissionMode::Default {
                 h.until_attempts("mode refused", |a| {

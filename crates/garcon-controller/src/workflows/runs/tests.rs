@@ -185,13 +185,10 @@ fn source() -> WorkflowLaunchSource {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
-        permission_mode: None,
-        script_permissions: None,
-        model_spec: None,
-        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
+        ..Default::default()
     }
 }
 
@@ -385,8 +382,12 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                     service,
                 )
                 .unwrap();
+            let from_chat = |mut request: StartRunRequest, id: &ChatId| {
+                request.snapshot.chat_rights = Some(service.driver.workflow_ceiling(id).unwrap());
+                request
+            };
             let saved = service
-                .start_registered(start.clone(), Some(parent.clone()))
+                .start_registered(from_chat(start.clone(), &parent))
                 .await
                 .unwrap();
             assert!(saved.published.is_some());
@@ -458,14 +459,14 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             for owner in [child, descendant] {
                 assert!(
                     service
-                        .start_registered(start.clone(), Some(owner))
+                        .start_registered(from_chat(start.clone(), &owner))
                         .await
                         .is_err()
                 );
             }
             assert_eq!(run_count(service).await, 1);
             let run = service
-                .start_registered(start.clone(), Some(parent.clone()))
+                .start_registered(from_chat(start.clone(), &parent))
                 .await
                 .unwrap();
             assert!(run.is_unsaved && run.published.is_none());
@@ -547,10 +548,8 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             let runs = sidebar(service, &request).await.unwrap();
             assert_eq!(runs.len(), 2);
             service.registry.remove_workflow_run(&id).await.unwrap();
-            let replay = service
-                .start_registered(start, Some(parent.clone()))
-                .await
-                .unwrap();
+            start.snapshot.chat_rights = Some(service.driver.workflow_ceiling(&parent).unwrap());
+            let replay = service.start_registered(start).await.unwrap();
             assert_eq!(replay.run_id, run.run_id);
             assert!(service.journal.pending_reports().await.unwrap().is_empty());
             assert_eq!(
@@ -3367,10 +3366,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 },
             )
             .unwrap();
-        let run = service
-            .start_registered(request, Some(chat.clone()))
-            .await
-            .unwrap();
+        let run = service.start_registered(request).await.unwrap();
         let runs = service.list_for_chat(&chat, |_| true, 50, 0).await.unwrap();
         assert_eq!(runs.total, 1);
         assert_eq!(runs.items[0].reference.as_deref(), Some("test"));

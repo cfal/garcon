@@ -306,14 +306,11 @@ impl Operations {
                         let run_id =
                             ChatId::parse_str(&start.run_id).map_err(|_| fail(UNAVAILABLE))?;
                         self.check_request(request)?;
-                        let result = service
-                            .start_registered(start, Some(chat.clone()))
-                            .await
-                            .map(|_| {
-                                Answer::StartChildWorkflow(WorkflowReceipt {
-                                    run_id: run_id.clone(),
-                                })
-                            });
+                        let result = service.start_registered(start).await.map(|_| {
+                            Answer::StartChildWorkflow(WorkflowReceipt {
+                                run_id: run_id.clone(),
+                            })
+                        });
                         (run_id, result)
                     }
                     Call::StopChildWorkflow { run_id } => {

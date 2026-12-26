@@ -620,41 +620,29 @@ impl WorkflowRunService {
 
     pub(crate) async fn start_registered(
         &self,
-        mut start: StartRunRequest,
-        parent: Option<garcon_contract::chat_id::ChatId>,
+        start: StartRunRequest,
     ) -> ExecutorResult<WorkflowRun> {
-        let origin = match parent {
-            Some(chat_id) => {
-                if !self.registry.snapshot().can_start_workflow(&chat_id) {
-                    return Err(invalid(
-                        "A workflow requires an existing chat outside a workflow run.",
-                    )
-                    .into());
-                }
-                if let Some(rights) = &start.snapshot.chat_rights {
-                    let mut current = self.driver.workflow_ceiling(&chat_id).map_err(invalid)?;
-                    current.approved = rights.approved.clone();
-                    current.approved_launches = rights.approved_launches.clone();
-                    current.reference = rights.reference.clone();
-                    if current != *rights {
-                        return Err(preview_changed().into());
-                    }
-                    self.driver.rights(rights).map_err(invalid)?;
-                } else {
-                    start.snapshot.chat_rights =
-                        Some(self.driver.capture_rights(&chat_id).map_err(invalid)?);
-                }
-                WorkflowRunOrigin::Chat { chat_id }
+        let group = if let Some(rights) = &start.snapshot.chat_rights {
+            let chat_id = &rights.chat_id;
+            if !self.registry.snapshot().can_start_workflow(chat_id) {
+                return Err(invalid(
+                    "A workflow requires an existing chat outside a workflow run.",
+                )
+                .into());
             }
-            None => WorkflowRunOrigin::Manual,
+            let mut current = self.driver.workflow_ceiling(chat_id).map_err(invalid)?;
+            current.approved = rights.approved.clone();
+            current.approved_launches = rights.approved_launches.clone();
+            current.reference = rights.reference.clone();
+            if current != *rights {
+                return Err(preview_changed().into());
+            }
+            self.driver.rights(rights).map_err(invalid)?;
+            None
+        } else {
+            Some(SidebarGroup::from_launch(&start.snapshot))
         };
-        let group = (origin == WorkflowRunOrigin::Manual)
-            .then(|| SidebarGroup::from_launch(&start.snapshot));
-        let started = self
-            .journal
-            .start_run(origin, start)
-            .await
-            .map_err(store_error)?;
+        let started = self.journal.start_run(start).await.map_err(store_error)?;
         self.ensure_registered(&started.run, group).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
@@ -1086,7 +1074,7 @@ impl WorkflowRuns for WorkflowRunService {
             consent,
             self,
         )?;
-        self.start_registered(start, None).await
+        self.start_registered(start).await
     }
 
     async fn runs(

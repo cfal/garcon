@@ -73,13 +73,10 @@ fn snapshot(launches: u32) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: pinned_bundle().digest,
         target: WorkflowTarget {
-            permission_mode: None,
-            script_permissions: None,
-            model_spec: None,
-            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -148,17 +145,14 @@ fn reservation(chat: &str) -> AttemptReservation {
 async fn start(harness: &Harness, run_id: &str, launches: u32) {
     harness
         .journal
-        .start_run(
-            WorkflowRunOrigin::Manual,
-            StartRunRequest {
-                receipt: receipt(&format!("start-{run_id}")),
-                run_id: run_id.into(),
-                source: RunSource::Unsaved {
-                    bundle: Box::new(pinned_bundle()),
-                },
-                snapshot: snapshot(launches),
+        .start_run(StartRunRequest {
+            receipt: receipt(&format!("start-{run_id}")),
+            run_id: run_id.into(),
+            source: RunSource::Unsaved {
+                bundle: Box::new(pinned_bundle()),
             },
-        )
+            snapshot: snapshot(launches),
+        })
         .await
         .unwrap();
 }
@@ -753,17 +747,14 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
             BTreeMap::from([("text".into(), WorkflowFieldType::Text)]),
         );
         journal
-            .start_run(
-                WorkflowRunOrigin::Manual,
-                StartRunRequest {
-                    receipt: receipt("start-producer"),
-                    run_id: RUN_A.into(),
-                    source: RunSource::Unsaved {
-                        bundle: Box::new(pinned_bundle()),
-                    },
-                    snapshot: producer,
+            .start_run(StartRunRequest {
+                receipt: receipt("start-producer"),
+                run_id: RUN_A.into(),
+                source: RunSource::Unsaved {
+                    bundle: Box::new(pinned_bundle()),
                 },
-            )
+                snapshot: producer,
+            })
             .await
             .unwrap();
         start(&harness, RUN_B, 1).await;
@@ -942,7 +933,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
         };
         assert_eq!(
             journal
-                .start_run(WorkflowRunOrigin::Manual, retry.clone())
+                .start_run(retry.clone())
                 .await
                 .unwrap()
                 .result
@@ -964,11 +955,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
         assert!(!dir.exists());
         assert!(journal.run(id.into()).await.unwrap().is_none());
         assert_eq!(
-            journal
-                .start_run(WorkflowRunOrigin::Manual, retry)
-                .await
-                .unwrap_err()
-                .kind,
+            journal.start_run(retry).await.unwrap_err().kind,
             WorkflowStoreErrorKind::NotFound
         );
         assert!(

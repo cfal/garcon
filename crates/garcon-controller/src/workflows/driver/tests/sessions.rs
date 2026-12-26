@@ -108,12 +108,7 @@ fn another_run_gets_a_turn_before_a_wide_run_drains() -> TestResult {
         let mut request = h.start_request(&ONE_AGENT.replace("Draft.", "Other."), 1);
         request.run_id = other.into();
         request.receipt = receipt("other");
-        h.journal
-            .start_run(
-                garcon_contract::workflows::WorkflowRunOrigin::Manual,
-                request,
-            )
-            .await?;
+        h.start_run(request).await;
         h.driver.wake(other);
         until("another waiting run", || {
             h.driver.deps.sessions.waiting() == 4

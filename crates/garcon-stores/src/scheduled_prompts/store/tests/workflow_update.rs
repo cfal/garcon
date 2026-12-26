@@ -69,13 +69,10 @@ fn inputs(text: &str) -> WorkflowData {
 
 fn target(executor_id: &str, agent_id: &str, project_path: &str) -> WorkflowTarget {
     WorkflowTarget {
-        permission_mode: None,
-        script_permissions: None,
-        model_spec: None,
-        project_spec: None,
         executor_id: executor_id.into(),
         project_path: project_path.into(),
         agent_id: agent_id.into(),
+        ..Default::default()
     }
 }
 

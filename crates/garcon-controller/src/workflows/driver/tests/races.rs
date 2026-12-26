@@ -917,14 +917,7 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
                 spec: project,
             },
         );
-        harness
-            .journal
-            .start_run(
-                garcon_contract::workflows::WorkflowRunOrigin::Manual,
-                request,
-            )
-            .await
-            .unwrap();
+        harness.start_run(request).await;
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         harness.managed.emit(

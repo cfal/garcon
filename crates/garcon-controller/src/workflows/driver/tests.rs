@@ -1146,11 +1146,12 @@ impl Harness {
 
     async fn start(&self, source: &str, launches: u32) {
         let request = self.start_request(source, launches);
+        self.start_run(request).await;
+    }
+
+    async fn start_run(&self, request: StartRunRequest) {
         self.journal
-            .start_run(
-                garcon_contract::workflows::WorkflowRunOrigin::Manual,
-                request,
-            )
+            .start_run(request)
             .await
             .expect("the run starts");
     }

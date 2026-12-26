@@ -92,13 +92,10 @@ fn snapshot() -> RunSnapshot {
             .into(),
         bundle_digest: unsaved_bundle().digest(),
         target: WorkflowTarget {
-            permission_mode: None,
-            script_permissions: None,
-            model_spec: None,
-            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -1283,24 +1280,21 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     let workspace = tempfile::tempdir().unwrap();
     let live = Live::open(workspace.path());
     let bundle = unsaved_bundle();
-    live.block(live.journal.start_run(
-        WorkflowRunOrigin::Manual,
-        StartRunRequest {
-            receipt: Receipt {
-                actor: "user-a".into(),
-                operation_id: "start".into(),
-                intent_digest: format!("intent-{}", "start"),
-            },
-            run_id: RUN.into(),
-            source: RunSource::Unsaved {
-                bundle: Box::new(PinnedBundle {
-                    digest: bundle.digest(),
-                    bundle,
-                }),
-            },
-            snapshot: snapshot(),
+    live.block(live.journal.start_run(StartRunRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "start".into(),
+            intent_digest: format!("intent-{}", "start"),
         },
-    ))
+        run_id: RUN.into(),
+        source: RunSource::Unsaved {
+            bundle: Box::new(PinnedBundle {
+                digest: bundle.digest(),
+                bundle,
+            }),
+        },
+        snapshot: snapshot(),
+    }))
     .unwrap();
 
     let write = new_operation(0, "write", WorkflowOperationKind::Agent, None);
@@ -1533,24 +1527,21 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
         source: None,
     }];
     let bundle = unsaved_bundle();
-    live.block(live.journal.start_run(
-        WorkflowRunOrigin::Manual,
-        StartRunRequest {
-            receipt: Receipt {
-                actor: "user-a".into(),
-                operation_id: "start".into(),
-                intent_digest: "intent-start".into(),
-            },
-            run_id: RUN.into(),
-            source: RunSource::Unsaved {
-                bundle: Box::new(PinnedBundle {
-                    digest: bundle.digest(),
-                    bundle,
-                }),
-            },
-            snapshot: launch,
+    live.block(live.journal.start_run(StartRunRequest {
+        receipt: Receipt {
+            actor: "user-a".into(),
+            operation_id: "start".into(),
+            intent_digest: "intent-start".into(),
         },
-    ))
+        run_id: RUN.into(),
+        source: RunSource::Unsaved {
+            bundle: Box::new(PinnedBundle {
+                digest: bundle.digest(),
+                bundle,
+            }),
+        },
+        snapshot: launch,
+    }))
     .unwrap();
     live.commit(
         (0..30)

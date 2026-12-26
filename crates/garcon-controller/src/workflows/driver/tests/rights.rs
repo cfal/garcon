@@ -49,16 +49,8 @@ async fn start_chat_workflow(h: &Harness, source: &str) -> ChatId {
     let chat_id = parent.id.clone();
     h.driver.deps.registry.add_chat(parent).unwrap();
     let mut request = h.start_request(source, 2);
-    request.snapshot.chat_rights = Some(h.driver.capture_rights(&chat_id).unwrap());
-    h.journal
-        .start_run(
-            garcon_contract::workflows::WorkflowRunOrigin::Chat {
-                chat_id: chat_id.clone(),
-            },
-            request,
-        )
-        .await
-        .unwrap();
+    request.snapshot.chat_rights = Some(h.driver.workflow_ceiling(&chat_id).unwrap());
+    h.start_run(request).await;
     chat_id
 }
 
@@ -291,7 +283,7 @@ fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
             let chat_id = parent.id.clone();
             h.driver.deps.registry.add_chat(parent).unwrap();
             let mut request = h.start_request(SHELL, 1);
-            request.snapshot.chat_rights = Some(h.driver.capture_rights(&chat_id).unwrap());
+            request.snapshot.chat_rights = Some(h.driver.workflow_ceiling(&chat_id).unwrap());
             if revoke {
                 h.driver
                     .deps
@@ -305,13 +297,7 @@ fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
                     )
                     .unwrap();
             }
-            h.journal
-                .start_run(
-                    garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id },
-                    request,
-                )
-                .await
-                .unwrap();
+            h.start_run(request).await;
             h.admission
                 .for_action("print", agent_launch(executor, "shell", "shell"));
             h.driver.wake(RUN);
@@ -419,13 +405,7 @@ fn chat_workflow_start_and_fork_keep_the_original_limits_after_reopening() -> Te
                 ));
         }
         request.snapshot.chat_rights = Some(rights);
-        h.journal
-            .start_run(
-                garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id },
-                request,
-            )
-            .await
-            .unwrap();
+        h.start_run(request).await;
         let limits = h.run().await.snapshot.chat_rights.unwrap().permissions;
         h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
         h.driver.wake(RUN);

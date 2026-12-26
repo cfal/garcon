@@ -1282,7 +1282,7 @@ async fn workflow_report_does_not_wait_for_other_executors_to_accept() {
 }
 
 async fn check_report_delivery(case: &str) {
-    use garcon_contract::{chat_id::ChatId, workflows::WorkflowRunOrigin};
+    use garcon_contract::chat_id::ChatId;
     use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
     let busy = case == "busy";
     let provider = Rc::new(Provider::default());
@@ -1340,7 +1340,7 @@ async fn check_report_delivery(case: &str) {
             assert!(serde_json::to_string(&rows).unwrap().contains("fromRunId"));
         })));
     }
-    let mut rights = service.driver.capture_rights(&parent).unwrap();
+    let mut rights = service.driver.workflow_ceiling(&parent).unwrap();
     if case == "model-removed" {
         use garcon_contract::trimmed_string::NonEmptyTrimmedString;
         service
@@ -1367,16 +1367,7 @@ async fn check_report_delivery(case: &str) {
         let mut policy = rights.clone();
         policy.chat_id = parent.clone();
         request.snapshot.chat_rights = Some(policy);
-        let started = service
-            .journal
-            .start_run(
-                WorkflowRunOrigin::Chat {
-                    chat_id: parent.clone(),
-                },
-                request,
-            )
-            .await
-            .unwrap();
+        let started = service.journal.start_run(request).await.unwrap();
         service
             .registry
             .register_workflow_run(

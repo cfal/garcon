@@ -113,11 +113,16 @@ pub(crate) fn start_run(
     db: &Connection,
     changes: &mut Changes,
     request: &StartRunRequest,
-    origin: &WorkflowRunOrigin,
     now: &str,
 ) -> FaultResult<StartedRun> {
     with_receipt(db, &request.receipt, || {
-        insert_run(db, changes, request, origin, now)
+        let origin = match &request.snapshot.chat_rights {
+            Some(rights) => WorkflowRunOrigin::Chat {
+                chat_id: rights.chat_id.clone(),
+            },
+            None => WorkflowRunOrigin::Manual,
+        };
+        insert_run(db, changes, request, &origin, now)
     })
 }
 

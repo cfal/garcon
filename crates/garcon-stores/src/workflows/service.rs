@@ -430,24 +430,22 @@ impl WorkflowJournal {
 
     pub async fn start_run(
         &self,
-        origin: WorkflowRunOrigin,
         request: StartRunRequest,
     ) -> WorkflowResult<Acknowledged<StartedRun>> {
         let leases = self.retain_run_targets(&request)?;
-        self.start(request, origin, None, leases).await
+        self.start(request, None, leases).await
     }
 
     async fn start(
         &self,
         request: StartRunRequest,
-        origin: WorkflowRunOrigin,
-        trigger: Option<CancellationToken>,
+        trigger: Option<(WorkflowRunOrigin, CancellationToken)>,
         leases: Vec<ReferenceLease>,
     ) -> WorkflowResult<Acknowledged<StartedRun>> {
         self.call(Class::Normal, leases, move |store, now| {
             let prior = store.read(|db| match (&trigger, &request.source) {
                 (
-                    Some(_),
+                    Some((origin, _)),
                     super::records::RunSource::Published {
                         definition_id,
                         revision,
@@ -467,19 +465,16 @@ impl WorkflowJournal {
                 Ok(Some(result)) => (
                     store.read(|db| {
                         let run = indexed_summary(db, &result.run_id)?;
-                        if trigger.is_none() && run.origin != origin {
-                            return Err(super::errors::idempotency_conflict());
-                        }
                         Ok(Acknowledged { run, result })
                     }),
                     None,
                 ),
                 Ok(None) => store.write_run(&request.run_id, true, |db, changes| {
                     let result = match trigger {
-                        Some(signal) => {
+                        Some((origin, signal)) => {
                             triggered_starts::start(db, changes, &request, origin, signal, now)?
                         }
-                        None => runs::start_run(db, changes, &request, &origin, now)?,
+                        None => runs::start_run(db, changes, &request, now)?,
                     };
                     changes.mark_run(&result.run_id);
                     Ok(Acknowledged {
@@ -542,7 +537,7 @@ impl WorkflowJournal {
             return Ok(Acknowledged { result, run });
         }
         let leases = self.retain_run_targets(&request)?;
-        self.start(request, origin, Some(signal.clone()), leases)
+        self.start(request, Some((origin, signal.clone())), leases)
             .await
     }
 

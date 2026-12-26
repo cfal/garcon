@@ -60,13 +60,10 @@ fn program() -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
-        permission_mode: None,
-        script_permissions: None,
-        model_spec: None,
-        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
+        ..Default::default()
     }
 }
 
@@ -1057,11 +1054,9 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
         assert!(!resume_bypass_allowed(true, Some(&approved), &current));
     }
     use garcon_contract::workflows::WorkflowRunOriginKind;
-    for origin in [WorkflowRunOriginKind::Schedule, WorkflowRunOriginKind::Chat] {
-        check.origin = origin;
-        assert!(admission.recheck(&mut batch, &check).await.is_err());
-        assert!(batch.pending_bypass.is_none());
-    }
+    check.origin = WorkflowRunOriginKind::Schedule;
+    assert!(admission.recheck(&mut batch, &check).await.is_err());
+    assert!(batch.pending_bypass.is_none());
     check.origin = WorkflowRunOriginKind::Manual;
     *context.provider_revision.borrow_mut() = 2;
     assert!(admission.recheck(&mut batch, &check).await.is_err());

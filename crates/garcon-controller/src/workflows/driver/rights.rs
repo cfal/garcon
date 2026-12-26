@@ -58,15 +58,6 @@ impl WorkflowDriver {
         self.deps.workspace.rules(id).ok_or(UNAVAILABLE)
     }
 
-    pub(crate) fn capture_rights(
-        &self,
-        chat_id: &ChatId,
-    ) -> Result<WorkflowChatRights, &'static str> {
-        let stored = self.workflow_ceiling(chat_id)?;
-        self.rights(&stored)?;
-        Ok(stored)
-    }
-
     pub(crate) fn workflow_ceiling(
         &self,
         chat_id: &ChatId,

@@ -213,14 +213,7 @@ async fn start_sidebar_run(service: &WorkflowRunService) -> String {
 }
 
 async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> String {
-    service
-        .journal
-        .start_run(
-            garcon_contract::workflows::WorkflowRunOrigin::Manual,
-            sidebar_start(id),
-        )
-        .await
-        .unwrap();
+    service.journal.start_run(sidebar_start(id)).await.unwrap();
     id.to_owned()
 }
 
@@ -252,13 +245,10 @@ pub(super) fn sidebar_start(id: &str) -> StartRunRequest {
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: digest,
             target: WorkflowTarget {
-                permission_mode: None,
-                script_permissions: None,
-                model_spec: None,
-                project_spec: None,
                 executor_id: "local".into(),
                 project_path: "/projects/synthetic".into(),
                 agent_id: "agent-a".into(),
+                ..Default::default()
             },
             name: "Synthetic sidebar".into(),
             inputs: BTreeMap::new(),
@@ -302,10 +292,9 @@ async fn deleting_a_starting_chat_keeps_the_run_and_its_historical_origin() {
                 .run_service()
                 .unwrap();
             let parent = garcon_contract::chat_id::ChatId::parse_str(FIRST_CHAT).unwrap();
-            service
-                .start_registered(sidebar_start(SECOND_RUN), Some(parent))
-                .await
-                .unwrap();
+            let mut start = sidebar_start(SECOND_RUN);
+            start.snapshot.chat_rights = Some(service.driver.workflow_ceiling(&parent).unwrap());
+            service.start_registered(start).await.unwrap();
             let origin = json!({"kind":"chat","chatId":FIRST_CHAT});
             let (status, list) = exchange_path(address, "GET", CHATS_PATH, None).await;
             assert_eq!(status, 200, "{list}");

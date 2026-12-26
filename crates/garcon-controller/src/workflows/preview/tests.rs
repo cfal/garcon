@@ -60,13 +60,10 @@ fn program(actions: Vec<WorkflowAction>) -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
-        permission_mode: None,
-        script_permissions: None,
-        model_spec: None,
-        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
+        ..Default::default()
     }
 }
 

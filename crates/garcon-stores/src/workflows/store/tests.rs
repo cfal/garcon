@@ -593,13 +593,10 @@ fn lock_snapshot(bundle_digest: String, name: &str) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest,
         target: WorkflowTarget {
-            permission_mode: None,
-            script_permissions: None,
-            model_spec: None,
-            project_spec: None,
             executor_id: "executor-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: name.into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -650,13 +647,7 @@ fn start_lock_run(store: &WorkflowStore, run_id: &str) {
     };
     store
         .write_run(run_id, true, |db, changes| {
-            runs::start_run(
-                db,
-                changes,
-                &request,
-                &WorkflowRunOrigin::Manual,
-                LOCK_TEST_NOW,
-            )
+            runs::start_run(db, changes, &request, LOCK_TEST_NOW)
         })
         .0
         .unwrap();

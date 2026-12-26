@@ -905,15 +905,8 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             .approved_launch(self.launch.generation())
             .ok_or_else(|| conflict("A user decision is not a launchable workflow action."))?;
         if approved.selection.permission_mode.is_bypass() {
-            match check.origin {
-                WorkflowRunOriginKind::Manual => {}
-                WorkflowRunOriginKind::Schedule => {
-                    return Err(conflict("Scheduled workflows cannot use bypass."));
-                }
-                WorkflowRunOriginKind::Chat if batch.snapshot.chat_rights.is_some() => {}
-                WorkflowRunOriginKind::Chat => {
-                    return Err(conflict("Workflows started by chats cannot use bypass."));
-                }
+            if check.origin == WorkflowRunOriginKind::Schedule {
+                return Err(conflict("Scheduled workflows cannot use bypass."));
             }
             if dynamic && check.origin == WorkflowRunOriginKind::Manual {
                 let settings = approved_settings(&approved);
