@@ -31,7 +31,6 @@ pub(super) struct SignalIntake {
 }
 
 pub(super) struct Watched {
-    pub(super) rights: Option<garcon_stores::workflows::records::WorkflowChatRights>,
     pub(super) run_id: String,
     pub(super) operation_id: String,
     pub(super) number: u32,
@@ -117,13 +116,14 @@ impl WorkflowDriver {
                     }
             };
         let admitted = admitted
-            && self
-                .authorize_child(
+            && watched.intake.as_ref().is_some_and(|signal| {
+                self.authorize_child(
                     &watched.run_id,
-                    watched.rights.as_ref(),
+                    signal.run.snapshot.chat_rights.as_ref(),
                     &watched.turn.chat_id,
                 )
-                .is_ok();
+                .is_ok()
+            });
         intake.gap |= !admitted;
         admitted
     }

@@ -348,25 +348,15 @@ impl WorkflowDriver {
                 .await,
             );
         };
-        if let Err(reason) = self.authorize_child(run_id, rights, &chat) {
-            return Some(
-                match self
-                    .deps
-                    .journal
-                    .refuse_operation(run_id.into(), id.into(), reason.into())
-                    .await
-                {
-                    Ok(()) => PassEnd::Again,
-                    Err(error) => self.commit_refused(run_id, version, &error).await,
-                },
-            );
-        }
-        match self
-            .deps
-            .journal
-            .record_get_turn(run_id.to_owned(), id.to_owned())
-            .await
-        {
+        let journal = &self.deps.journal;
+        let result = match self.authorize_child(run_id, rights, &chat) {
+            Ok(()) => journal.record_get_turn(run_id.into(), id.into()).await,
+            Err(reason) => journal
+                .refuse_operation(run_id.into(), id.into(), reason.into())
+                .await
+                .map(|()| true),
+        };
+        match result {
             Ok(true) => Some(PassEnd::Again),
             Ok(false) => None,
             Err(error) => Some(self.commit_refused(run_id, version, &error).await),

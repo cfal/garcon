@@ -589,7 +589,7 @@ impl WorkflowDriver {
                 return PassEnd::Again;
             }
             match result {
-                Ok(Some(ready)) => prepared.push(Submission::Launch(Box::new(ready))),
+                Ok(Some(ready)) => prepared.push(Submission::Launch(Rc::new(ready))),
                 Ok(None) => return PassEnd::Done,
                 Err(PrepareError::PlanUnavailable) => {
                     plan_unavailable = true;

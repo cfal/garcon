@@ -69,10 +69,9 @@ impl LiveAttempt {
 }
 
 pub(super) enum Submission {
-    Launch(Box<Prepared>),
+    Launch(Rc<Prepared>),
     Resume(super::pass::Candidate),
 }
-#[derive(Clone)]
 pub(super) struct Prepared {
     pub(super) run_only: bool,
     pub(super) operation_id: String,
@@ -116,7 +115,7 @@ impl WorkflowDriver {
         drop(previous);
         self.tasks.spawn_local(async move {
             match submission {
-                Submission::Launch(prepared) => driver.drive_attempt(run, *prepared, &live).await,
+                Submission::Launch(prepared) => driver.drive_attempt(run, prepared, &live).await,
                 Submission::Resume(candidate) => driver.resume_turn(run, candidate, &live).await,
             }
             live.session.take();
@@ -364,7 +363,12 @@ impl WorkflowDriver {
         Ok(())
     }
 
-    async fn drive_attempt(&self, run: Rc<RunContext>, prepared: Prepared, live: &Rc<LiveAttempt>) {
+    async fn drive_attempt(
+        &self,
+        run: Rc<RunContext>,
+        prepared: Rc<Prepared>,
+        live: &Rc<LiveAttempt>,
+    ) {
         if self.sealed() || live.cancelling.is_cancelled() {
             return;
         }
@@ -383,7 +387,6 @@ impl WorkflowDriver {
         };
         live.number.set(Some(attempt.number));
         let mut watched = Watched {
-            rights: run.snapshot.chat_rights.clone(),
             run_id: run.run_id.clone(),
             operation_id: prepared.operation_id.clone(),
             number: attempt.number,
@@ -510,7 +513,7 @@ impl WorkflowDriver {
     async fn ready_to_dispatch(
         &self,
         run: &Rc<RunContext>,
-        prepared: &Prepared,
+        prepared: &Rc<Prepared>,
         watched: &mut Watched,
         reservation: &Reservation,
     ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
