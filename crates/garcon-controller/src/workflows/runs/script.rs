@@ -916,7 +916,6 @@ impl WorkflowRunService {
             };
             if step.resume {
                 if rights.permission(&[Key::RunChildChats])? == Rule::Ask {
-                    approvals.insert(action.id.clone());
                     approvals.insert(super::super::driver::rights::resume_key(
                         &action.id, prompt, data,
                     ));
@@ -925,12 +924,7 @@ impl WorkflowRunService {
                 continue;
             }
             let fork = site(action).is_some_and(|s| s.method == "fork");
-            let keys = if fork {
-                &[Key::RunChildChats, Key::ForkChat][..]
-            } else {
-                &[Key::RunChildChats][..]
-            };
-            let asks = rights.permission(keys)? == Rule::Ask;
+            let asks = rights.asks_for_launch(fork)?;
             let targets = plan
                 .action(&action.id)
                 .into_iter()
