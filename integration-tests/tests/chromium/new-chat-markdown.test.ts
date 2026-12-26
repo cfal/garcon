@@ -54,7 +54,7 @@ test('New Chat formats pasted Markdown, retains its source and draft, and submit
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await browserExpect(editor).toBeVisible();
-      expect(await composer.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await browserExpect.poll(() => composer.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect(await editor.evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(16);
       await page.screenshot({ path: join(artifacts, `new-chat-markdown-${width}.png`) });
     }
