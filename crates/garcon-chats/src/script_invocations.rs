@@ -327,6 +327,22 @@ struct ChatFifo {
     active: Option<ActiveInvocation>,
 }
 
+impl ChatFifo {
+    fn non_limit_len(&self) -> usize {
+        let pending = self
+            .pending
+            .iter()
+            .filter(|item| !matches!(item.input, InvocationInput::Limit { .. }))
+            .count();
+        pending
+            + usize::from(
+                self.active
+                    .as_ref()
+                    .is_some_and(|active| active.limit_generation.is_none()),
+            )
+    }
+}
+
 struct ActiveInvocation {
     run_id: String,
     tool_id: Option<String>,
@@ -476,7 +492,7 @@ impl ScriptInvocations {
             _ => None,
         };
         if self.closed.get()
-            || (limit_generation.is_none() && self.count.get() >= MAX_REQUESTS)
+            || (limit_generation.is_none() && self.non_limit_count() >= MAX_REQUESTS)
             || !self.ports.is_current(origin)
         {
             self.usage
@@ -501,7 +517,7 @@ impl ScriptInvocations {
                     .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
                 return false;
             }
-        } else if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+        } else if fifo.non_limit_len() >= MAX_CHAT_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -538,6 +554,14 @@ impl ScriptInvocations {
                 .spawn_local(async move { owner.run_chat(&chat).await });
         }
         true
+    }
+
+    fn non_limit_count(&self) -> usize {
+        self.chats
+            .borrow()
+            .values()
+            .map(ChatFifo::non_limit_len)
+            .sum()
     }
 
     pub fn has_scripts(&self, chat: &str) -> bool {

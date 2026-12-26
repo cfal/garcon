@@ -1857,3 +1857,115 @@ async fn limit_answer_exempt_from_both_caps_and_at_most_one_per_budget() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn limit_entries_do_not_count_toward_caps_for_later_blocks() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+
+            let ports_a = Rc::new(Fake::default());
+            ports_a.pause.set(true);
+            let scripts_a = ScriptInvocations::new(ports_a.clone());
+            let chain_a = exhausted_chain();
+            let mut chat_a = origin("synthetic-run");
+            chat_a.ledger_key = store.register_chat_key("1796000000000500").unwrap();
+            chat_a.reply_chain = chain_a.clone();
+
+            assert!(scripts_a.enqueue(&chat_a, 1, "", Ok("return 1")));
+            wait_for(&ports_a, || ports_a.requests.borrow().len() == 1).await;
+            for ordinal in 2..=7_u64 {
+                assert!(scripts_a.enqueue(&chat_a, ordinal, "", Ok("return 1")));
+            }
+            assert!(scripts_a.enqueue_limit_answer(
+                &chat_a,
+                "00000000-0000-4000-8000-000000000108",
+                8,
+                "",
+                chain_a.generation(),
+                None,
+            ));
+            assert_eq!(scripts_a.count.get(), 8);
+            chain_a.restart_budget();
+            assert!(
+                scripts_a.enqueue(&chat_a, 9, "", Ok("return 9")),
+                "seven normal blocks plus a waiting limit answer must accept the next block after new input"
+            );
+
+            for _ in 0..8 {
+                ports_a
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports_a.pause.set(false);
+            ports_a.gate.notify_waiters();
+            scripts_a.tasks.close();
+            scripts_a.drain().await;
+            assert_eq!(ports_a.requests.borrow().len(), 8);
+            assert_eq!(ports_a.results.borrow().len(), 8);
+
+            let ports_b = Rc::new(Fake::default());
+            ports_b.pause.set(true);
+            let scripts_b = ScriptInvocations::new(ports_b.clone());
+            let chain_b = exhausted_chain();
+            for chat_index in 0..16_usize {
+                let mut origin = origin("synthetic-run");
+                origin.ledger_key = store
+                    .register_chat_key(&format!("17960000000006{chat_index:02}"))
+                    .unwrap();
+                let base = (chat_index as u64) * 100;
+                assert!(scripts_b.enqueue(&origin, base + 1, "", Ok("return 1")));
+                let entered = chat_index + 1;
+                wait_for(&ports_b, || ports_b.requests.borrow().len() == entered).await;
+                let last = if chat_index == 15 { 7_u64 } else { 8_u64 };
+                for offset in 2..=last {
+                    assert!(scripts_b.enqueue(&origin, base + offset, "", Ok("return 1")));
+                }
+                if chat_index == 15 {
+                    origin.reply_chain = chain_b.clone();
+                    assert!(scripts_b.enqueue_limit_answer(
+                        &origin,
+                        "00000000-0000-4000-8000-000000000650",
+                        base + 50,
+                        "",
+                        chain_b.generation(),
+                        None,
+                    ));
+                }
+            }
+            assert_eq!(scripts_b.count.get(), MAX_REQUESTS);
+
+            let mut seventeenth = origin("synthetic-run");
+            seventeenth.ledger_key = store.register_chat_key("1796000000000799").unwrap();
+            assert!(
+                scripts_b.enqueue(&seventeenth, 1, "", Ok("return 1")),
+                "127 normal blocks plus one waiting limit answer must accept one more normal block"
+            );
+            let mut eighteenth = origin("synthetic-run");
+            eighteenth.ledger_key = store.register_chat_key("1796000000000899").unwrap();
+            assert!(
+                !scripts_b.enqueue(&eighteenth, 1, "", Ok("return 1")),
+                "128 normal blocks must still fill the overall request cap"
+            );
+
+            for _ in 0..128 {
+                ports_b
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports_b.pause.set(false);
+            ports_b.gate.notify_waiters();
+            scripts_b.tasks.close();
+            scripts_b.drain().await;
+            assert_eq!(ports_b.requests.borrow().len(), 128);
+            assert_eq!(ports_b.results.borrow().len(), 129);
+        })
+        .await;
+}
