@@ -255,6 +255,66 @@ test('opens a terminal from the mobile chat menu and keeps its tab while it is r
   });
 }, 120_000);
 
+test('finds terminals that another browser started', async () => {
+  await withChromiumFixture('mobile-terminal-discovery', async (fixture, markPhase) => {
+    const { page, context, integration } = fixture;
+    const chatId = integration.newChatId();
+    const started = await integration.client.startDirectChat({
+      chatId,
+      content: 'shared terminal',
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.openAi,
+    });
+    await integration.client.waitForTurnTerminal(chatId, started.turnId);
+    const other = await context.newPage();
+    const views = [page, other].map((target) => {
+      const navigation = target.getByRole('navigation', { name: 'Workspace navigation' });
+      return {
+        target,
+        chatTab: navigation.getByRole('button', { name: 'Chat', exact: true }),
+        terminalTab: navigation.getByRole('button', { name: 'Terminal', exact: true }),
+        terminal: target.locator('[data-workspace-surface-id^="terminal:"]').filter({ visible: true }),
+        async openFromMenu() {
+          await target.locator('[data-mobile-current-chat-menu]').getByRole('button').click();
+          await target.getByRole('menuitem', { name: 'Open Terminal', exact: true }).click();
+          await this.terminal.waitFor();
+          return this.terminal.getAttribute('data-workspace-surface-id');
+        },
+      };
+    });
+    const [phone, desktop] = views;
+    for (const { target, chatTab } of views) {
+      const listed = target.waitForResponse((response) =>
+        response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/terminals'));
+      await target.setViewportSize({ width: 390, height: 844 });
+      await target.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
+      await chatTab.waitFor();
+      await listed;
+    }
+
+    markPhase('reusing the terminal of the other browser from the chat menu');
+    const first = await desktop!.openFromMenu();
+    expect(await phone!.terminalTab.count()).toBe(0);
+    expect(await phone!.openFromMenu()).toBe(first);
+
+    markPhase('ending the shared terminal');
+    await phone!.terminal.getByRole('button', { name: 'View actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Terminate', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminate', exact: true }).click();
+    for (const { terminalTab, chatTab } of views) {
+      await terminalTab.waitFor({ state: 'detached' });
+      await chatTab.waitFor();
+    }
+
+    markPhase('showing the tab when the browser returns to the foreground');
+    await desktop!.openFromMenu();
+    expect(await phone!.terminalTab.count()).toBe(0);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await phone!.terminalTab.waitFor();
+    fixture.assertNoBrowserErrors();
+  });
+}, 120_000);
+
 test('keeps mobile workspace commands reachable before selecting a chat', async () => {
   await withChromiumFixture('mobile-workspace-navigation-empty', async ({ page, integration }) => {
     await page.setViewportSize({ width: 320, height: 844 });

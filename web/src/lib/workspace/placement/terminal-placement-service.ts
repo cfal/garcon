@@ -40,7 +40,7 @@ interface TerminalPlacementServiceDeps extends PlacementContext {
 	currentProjectExecutorId(): string;
 	windowOf(surfaceId: string): WorkspaceWindowId | null;
 	defaultActiveId(): string;
-	lastFocusedTerminalId(): string | null;
+	recentTerminalIds(): readonly string[];
 	resolveMobileReturn(
 		excluding: string | ReadonlySet<string>,
 		snapshot?: WorkspaceLayoutSnapshot,
@@ -408,7 +408,7 @@ export class TerminalPlacementService {
 		accepts: (session: PlacedTerminalSession) => boolean,
 	): Promise<boolean> {
 		let terminal = this.#mostRecentSession(accepts);
-		if (!terminal && this.deps.terminals.executorInventories[executorId]?.status !== 'ready') {
+		if (!terminal) {
 			await this.deps.terminals.list(executorId);
 			terminal = this.#mostRecentSession(accepts);
 		}
@@ -420,9 +420,10 @@ export class TerminalPlacementService {
 	#mostRecentSession(
 		accepts: (session: PlacedTerminalSession) => boolean,
 	): PlacedTerminalSession | undefined {
-		const lastFocusedId = this.deps.lastFocusedTerminalId();
-		const lastFocused = lastFocusedId ? this.deps.terminals.sessions[lastFocusedId] : undefined;
-		if (lastFocused && accepts(lastFocused)) return lastFocused;
+		for (const terminalId of this.deps.recentTerminalIds()) {
+			const session = this.deps.terminals.sessions[terminalId];
+			if (session && accepts(session)) return session;
+		}
 		return this.deps.terminals.orderedSessions.findLast(accepts);
 	}
 

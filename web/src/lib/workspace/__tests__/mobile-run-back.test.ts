@@ -64,7 +64,7 @@ function presentationHarness(
 	const singletons = { disposeSurface: vi.fn(), setPresentationVisible: vi.fn() };
 	const deps = {
 		arbiter: new WorkspaceTransitionArbiter(layout, layout),
-		terminals: { prepareRendererTransfer: vi.fn() },
+		terminals: { prepareRendererTransfer: vi.fn(), sessions: {} },
 		workspaceContext: { current: options.context ?? null },
 		appShell,
 		workspaceInteractionGate,

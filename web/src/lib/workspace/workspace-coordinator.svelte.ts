@@ -194,7 +194,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			currentProjectExecutorId: () => deps.workspaceContext.currentTarget?.executorId ?? 'local',
 			windowOf: (surfaceId) => this.#presentation.windowOf(surfaceId),
 			defaultActiveId: () => this.defaultActiveId,
-			lastFocusedTerminalId: () => this.#presentation.lastFocusedTerminalId,
+			recentTerminalIds: () => this.#presentation.recentTerminalIds,
 			resolveMobileReturn: (excluding, snapshot, sourceSnapshot) =>
 				this.#presentation.resolveMobileReturn(excluding, snapshot, sourceSnapshot),
 			confirmClose: (request) => this.#confirmClose(request),
