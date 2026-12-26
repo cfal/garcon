@@ -51,6 +51,7 @@ import { findWorkspaceChatPlacement } from '$lib/workspace/placement/conversatio
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
+import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 
 const loadSchedules = vi.fn(async () => {});
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -97,6 +98,7 @@ vi.mock('$lib/context', () => ({
 		>,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
 	getWorkspaceHostGeometry: () => testContext.current?.hostGeometry,
+	getConversationCommands: () => testContext.current?.conversationCommands,
 	getWorkspaceWindowDnd: () => testContext.current?.windowDnd,
 	getOptionalTransientLayers: () => null,
 	setConversationUi: (value: unknown) => {
@@ -427,6 +429,7 @@ function installContext({ combineToolUseMessages }: { combineToolUseMessages: bo
 		hostGeometry: { size: null, attach: () => undefined },
 		appShell: { isMobile: false, openNewChatDialog: vi.fn() },
 		workspace,
+		conversationCommands: new ConversationCommandsRegistry(),
 		windowDnd,
 		surfaceFrames: new SurfaceFrameRegistry(),
 		fileSessions: {
@@ -560,9 +563,45 @@ describe('WorkspaceRoot run replacement reading position', () => {
 		vi.unstubAllGlobals();
 	});
 
+	it('switches fullscreen and hidden panels on storage changes and drops parked chats', async () => {
+		const { publish, localSettings } = installContext({ combineToolUseMessages: true });
+		publish([{ type: 'set-window-chat', windowId: 'window-files', chatId: 'chat-b' }]);
+		render(WorkspaceRoot, { isMobile: false, chatActions });
+		const panels = registry();
+		const main = chatViewSurfaceId('window-main');
+		const files = chatViewSurfaceId('window-files');
+		const first = panels.panel(main);
+		const second = panels.panel(files);
+		if (!first || !second) throw new Error('Expected both panels');
+		await waitFor(() => expect(first.transcript.loadStatus).toBe('loaded'));
+		first.attachPresentation(panelPresentation({ kind: 'end' }));
+		second.attachPresentation(panelPresentation({ kind: 'end' }));
+		publish([{ type: 'set-fullscreen-window', windowId: 'window-main' }]);
+		await tick();
+		const key = LOCAL_STORAGE_KEYS.localSettings;
+		const newValue = JSON.stringify({ combineToolUseMessages: false });
+		localStorage.setItem(key, newValue);
+		window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+		await tick();
+		expect(panels.panel(main)).toBe(first);
+		expect(first.transcript.combineMessages).toBe(false);
+		expect(second.transcript.combineMessages).toBe(false);
+		publish([{ type: 'set-fullscreen-window', windowId: null }]);
+		localSettings.toggle('combineToolUseMessages');
+		await tick();
+		expect(panels.panel(files)).toBe(second);
+		expect(second.transcript.combineMessages).toBe(true);
+		replaceWindowChatWithRun(publish);
+		await tick();
+		expect(panels.hasInactiveWindow('chat-a')).toBe(true);
+		localSettings.toggle('combineToolUseMessages');
+		await tick();
+		expect(panels.hasInactiveWindow('chat-a')).toBe(false);
+	});
+
 	it('warm-restores the parked transcript and reading target for a surviving window without full panel mounts or extra fetches', async () => {
 		const { publish, localSettings } = installContext({ combineToolUseMessages: true });
-		expect(localSettings.activeCombineToolUseMessages).toBe(true);
+		expect(localSettings.combineToolUseMessages).toBe(true);
 		const { container } = render(WorkspaceRoot, { isMobile: false, chatActions });
 
 		const panels = registry();
@@ -625,7 +664,7 @@ describe('WorkspaceRoot run replacement reading position', () => {
 
 	it('restores the reading target from the bounded recent cache when combination is disabled', async () => {
 		const { publish, localSettings } = installContext({ combineToolUseMessages: false });
-		expect(localSettings.activeCombineToolUseMessages).toBe(false);
+		expect(localSettings.combineToolUseMessages).toBe(false);
 		render(WorkspaceRoot, { isMobile: false, chatActions });
 
 		const panels = registry();

@@ -1727,14 +1727,15 @@ derived search index, see no change.
   That cache persists the raw earlier-page continuation independently of its
   oldest visible ordinal, so an all-hidden page remains resumable. Evicting
   memory never truncates the ledger: older rows remain pageable.
-- An initially underfilled feed with collapsed tool groups starts measured
-  refill after its activation snapshot settles. Each combined logical demand
-  normally requests 100 anchors and completes in one response. There is no
-  automatic-demand counter. Measured coverage, user intent, native scrolling,
+- One browser loader plans pages for both display modes. With tool grouping
+  off, it normally follows raw history pages until it has 50 visible messages
+  or reaches the history edge. With grouping on, it normally requests 100
+  anchors in one response. An initially underfilled feed with collapsed tool
+  groups starts measured refill after its activation snapshot settles.
+  There is no automatic-demand counter. Measured coverage, user intent, native scrolling,
   visibility and operation ownership gate further demands and publication.
   Recent raw-cache restoration may seed an anchor top-up; that is separate from
-  an HTTP continuation. Non-combined visible demand and raw page sizes are
-  unchanged.
+  an HTTP continuation.
 
 ## 5. Producer Boundary
 

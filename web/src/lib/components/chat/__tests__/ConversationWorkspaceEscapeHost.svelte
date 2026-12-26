@@ -35,15 +35,19 @@
 		setConversationPanels,
 		setProjectResolution,
 		setSingletonSurfaces,
+		setConversationCommands,
 	} from '$lib/context';
 	import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
+	import {
+		ConversationCommandsRegistry,
+		type ConversationCommands,
+	} from '$lib/app/conversation-commands.svelte.js';
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-	import type { ConversationPanelActions } from '../conversation-panel-actions.js';
 	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
 	import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
@@ -70,7 +74,6 @@
 	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
-	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
 	import type { ScriptResultContent } from '$shared/chat-types';
 	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
@@ -81,7 +84,6 @@
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
-		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
 		onPatchActivity?: (chatId: string, timestamp: string) => void;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
 		commit?: CommitController;
@@ -110,7 +112,6 @@
 	let {
 		gitControls = false,
 		executionPolicy = 'conversation',
-		onRegisterAppendToDraft,
 		onPatchActivity,
 		fetchProjectResolution,
 		commit,
@@ -162,7 +163,10 @@
 		agentOwnershipEpoch: 'epoch-1',
 		tags: [],
 	});
-	setChatDrafts(new ChatDraftStore());
+	const chatDrafts = new ChatDraftStore();
+	setChatDrafts(chatDrafts);
+	const conversationCommands = new ConversationCommandsRegistry();
+	setConversationCommands(conversationCommands);
 	setAsyncQuestionController(new AsyncQuestionController());
 	const gitDeps = createGitSurfaceTestDeps();
 	const singletonSurfaces = new SingletonSurfaceRegistry({
@@ -283,6 +287,7 @@
 	} as never);
 	setRemoteSettings({} as never);
 	setModelCatalog({
+		isValidated: true,
 		getAgent: (id: string): AgentMetadata | null => executionPolicy === null ? null : ({
 			selectionLabel: 'Model',
 			inputFormatByModel: {},
@@ -430,7 +435,7 @@
 		});
 	});
 
-	let panelActions = $state.raw<ConversationPanelActions | null>(null);
+	const panelActions = $derived(conversationCommands.current?.panelActions ?? null);
 	let branchAction = Promise.resolve();
 	let showTestLayer = $state(false);
 	let testLayerIsComposerEditor = $state(false);
@@ -480,7 +485,30 @@
 	}
 
 	export function hasPanelActions(): boolean {
-		return panelActions !== null;
+		return conversationCommands.current !== null;
+	}
+
+	export function currentCommands(): ConversationCommands | null {
+		return conversationCommands.current;
+	}
+
+	export function draftText(chatId: string): string {
+		return chatDrafts.snapshot(chatId).text;
+	}
+
+	export function selectedAgentId(): string | null {
+		return selectedChat.agentId;
+	}
+
+	let conversationMounted = $state(true);
+	let conversationGeneration = $state(0);
+
+	export function removeConversation(): void {
+		conversationMounted = false;
+	}
+
+	export function replaceConversation(): void {
+		conversationGeneration += 1;
 	}
 </script>
 
@@ -561,12 +589,11 @@
 		{/if}
 	</div>
 {/if}
-<ConversationWorkspace
-	{onRegisterAppendToDraft}
-	isVisible={!showTestLayer}
-	isPresented={true}
-	onRegisterPanelActions={(actions) => (panelActions = actions)}
-/>
+{#if conversationMounted}
+	{#key conversationGeneration}
+		<ConversationWorkspace isVisible={!showTestLayer} isPresented={true} />
+	{/key}
+{/if}
 <ConversationPanel
 	surfaceId={CANONICAL_CHAT_SURFACE_ID}
 	chat={selectedChat}

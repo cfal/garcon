@@ -47,6 +47,7 @@ import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.sve
 import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
+import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 
 const loadSchedules = vi.fn(async () => {});
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -92,6 +93,7 @@ vi.mock('$lib/context', () => ({
 	>,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
 	getWorkspaceHostGeometry: () => testContext.current?.hostGeometry,
+	getConversationCommands: () => testContext.current?.conversationCommands,
 	getWorkspaceWindowDnd: () => testContext.current?.windowDnd,
 	getOptionalTransientLayers: () => null,
 	setConversationUi: (value: unknown) => {
@@ -529,6 +531,7 @@ function installContext({
 		hostGeometry,
 		appShell: { isMobile: false, openNewChatDialog: vi.fn() },
 		workspace,
+		conversationCommands: new ConversationCommandsRegistry(),
 		windowDnd,
 		surfaceFrames: new SurfaceFrameRegistry(),
 		fileSessions: {
@@ -634,6 +637,18 @@ function positionedDragEvent(type: string, clientX: number, clientY: number): Dr
 
 function dropResultText(scope: ParentNode): string | undefined {
 	return scope.querySelector('[data-workspace-window-drop-result]')?.textContent?.trim();
+}
+
+async function openWindowMenu(container: HTMLElement, windowId: WorkspaceWindowId) {
+	const trigger = container.querySelector(`[data-workspace-window-menu-trigger="${windowId}"]`);
+	if (!trigger) throw new Error(`Missing window menu trigger for ${windowId}`);
+	await fireEvent.click(trigger);
+	return screen.findByRole('menu');
+}
+
+async function closeOpenMenu(): Promise<void> {
+	await fireEvent.keyDown(document, { key: 'Escape' });
+	await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 }
 
 function panelPresentation(
@@ -933,6 +948,105 @@ describe('WorkspaceRoot', () => {
 			screen.getByRole('menuitem', { name: m.sidebar_tooltips_edit_chat_name() }),
 		).toBeTruthy();
 		expect(screen.getByRole('menuitem', { name: m.sidebar_tooltips_delete_chat() })).toBeTruthy();
+	});
+
+	it('reloads the selected chat from the window menu', async () => {
+		installContext();
+		useChatCatalog([chat('chat-a', 'Chat A', { canReloadFromNativeHistory: true })]);
+		const { container } = renderRoot();
+
+		await openWindowMenu(container, 'window-main');
+		await fireEvent.click(await screen.findByRole('menuitem', { name: m.sidebar_chats_reload() }));
+
+		expect(chatActions.reload).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ id: 'chat-a' }),
+		);
+	});
+
+	it('offers the user message navigator only for the selected chat, also while the conversation is hidden', async () => {
+		const { layout } = installContext();
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'open-chat-in-new-window',
+					chatId: 'chat-b',
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-other',
+					partitionId: 'partition-other',
+				},
+			]),
+		);
+		const { container } = renderRoot();
+		const conversation = screen.getByTestId('chat-surface-stub');
+
+		await openWindowMenu(container, 'window-main');
+		await fireEvent.click(
+			await screen.findByRole('menuitem', { name: m.chat_user_message_navigator_menu() }),
+		);
+		expect(conversation.dataset.navigatorOpenCount).toBe('1');
+
+		await openWindowMenu(container, 'window-other');
+		expect(await screen.findByRole('menuitem', { name: m.chat_parent_title() })).toBeTruthy();
+		expect(screen.queryByRole('menuitem', { name: m.chat_user_message_navigator_menu() })).toBeNull();
+		await closeOpenMenu();
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: portableSingletonDescriptor('chat-map'),
+					windowId: 'window-main',
+				},
+				{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: 'singleton:chat-map' },
+			]),
+		);
+		await waitFor(() => expect(conversation.dataset.visible).toBe('false'));
+
+		await fireEvent.contextMenu(screen.getByRole('tab', { name: 'Chat A' }));
+		await fireEvent.click(
+			await screen.findByRole('menuitem', { name: m.chat_user_message_navigator_menu() }),
+		);
+		expect(conversation.dataset.navigatorOpenCount).toBe('2');
+	});
+
+	it('appends the review comment of another surface to the conversation draft, also while the conversation is hidden', async () => {
+		const attach = vi.spyOn(ConversationCommandsRegistry.prototype, 'attach');
+		const { layout } = installContext();
+		const { container } = renderRoot();
+		const detachConversation = attach.mock.results[0]?.value;
+		if (typeof detachConversation !== 'function') throw new Error('Expected conversation commands');
+		const conversation = screen.getByTestId('chat-surface-stub');
+		const draft = () => conversation.querySelector('textarea')!.value;
+		const filesWindow = within(container.querySelector('[data-workspace-window-id="window-files"]')!);
+
+		await fireEvent.click(filesWindow.getByRole('button', { name: 'Append review comment' }));
+		expect(draft()).toBe('Git review comment');
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: portableSingletonDescriptor('chat-map'),
+					windowId: 'window-main',
+				},
+				{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: 'singleton:chat-map' },
+			]),
+		);
+		await waitFor(() => expect(conversation.dataset.visible).toBe('false'));
+
+		await fireEvent.click(filesWindow.getByRole('button', { name: 'Append review comment' }));
+		expect(draft()).toBe('Git review comment\n\nGit review comment');
+
+		detachConversation();
+		await tick();
+
+		await fireEvent.click(filesWindow.getByRole('button', { name: 'Append review comment' }));
+		expect(filesWindow.getByTestId('append-result').textContent).toBe('unavailable');
+		expect(draft()).toBe('Git review comment\n\nGit review comment');
 	});
 
 	it('archives the chat owned by the tab context menu', async () => {

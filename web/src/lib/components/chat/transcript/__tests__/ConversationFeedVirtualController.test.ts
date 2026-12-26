@@ -276,6 +276,41 @@ describe('ConversationFeedVirtualController', () => {
 		restoreResizeObserver();
 	});
 
+	it.each([390, 1280])('keeps the first member visible when a clipped summary dissolves at %i px', async width => {
+		const { exposure } = await renderController({ initialPinned: false });
+		await exposure.hide();
+		await exposure.showAtLayout(width, 35);
+		await settleController();
+		const { node } = observeReadingTarget(exposure, 3);
+		const target = { kind: 'presentation-row', id: 'row-3' } as const;
+		expect(await exposure.controller.scrollToTarget(target, { viewportOffset: -50 })).toBe('completed');
+		expect(node.getBoundingClientRect().top).toBe(0);
+		expect(node.getBoundingClientRect().bottom).toBeGreaterThan(0);
+	});
+
+	it('keeps the clipped offset of a row that stays individual after regrouping', async () => {
+		const { exposure } = await renderController({ initialPinned: false });
+		const { node } = observeReadingTarget(exposure, 3);
+		const target = { kind: 'presentation-row', id: 'row-3', fromRow: true } as const;
+		expect(await exposure.controller.scrollToTarget(target, { viewportOffset: -8.25 })).toBe('completed');
+		expect(node.getBoundingClientRect().top).toBe(-8.25);
+	});
+
+	it.each([390, 1280])('keeps the summary of a clipped tool on screen at %i px', async width => {
+		const { exposure } = await renderController({ initialPinned: false, groupFocusMode: true, groupTailCount: 25 });
+		await exposure.hide();
+		await exposure.showAtLayout(width, 40);
+		await settleController();
+		const { view, node } = observeReadingTarget(exposure, 0);
+		for (const viewportOffset of [-300, -8.25]) {
+			const target = { kind: 'presentation-row', id: 'b', fromRow: true } as const;
+			expect(await exposure.controller.scrollToTarget(target, { viewportOffset })).toBe('completed');
+			expect(node.getBoundingClientRect().top).toBe(0);
+		}
+		expect(node.getBoundingClientRect().bottom).toBeGreaterThan(0);
+		expect(node.getBoundingClientRect().top).toBeLessThan(view.clientHeight);
+	});
+
 	it.each([
 		{ kind: 'row', index: 3, ordinal: 4, target: { kind: 'row', id: 'row-3' } },
 		{ kind: 'group-summary', index: 0, ordinal: 1, target: { kind: 'presentation-row', id: 'b' } },

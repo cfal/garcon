@@ -16,7 +16,7 @@ import type {
 	ConversationPanelRegistration,
 } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
-import type { ConversationPanelActions } from '../conversation-panel-actions.js';
+import type { ConversationPanelActions } from '$lib/chat/conversation/conversation-panel-actions.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import type { ChatQueueState } from '$shared/queue-state';

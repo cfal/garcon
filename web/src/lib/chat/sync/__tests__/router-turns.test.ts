@@ -268,7 +268,7 @@ describe('ordered conversation socket pipeline', () => {
 		});
 		const lifecycle = new ConversationLifecycleRegistry({ sessions, processing, conversationUi });
 		const panels = new ConversationPanelRegistry({
-			cache, overlays: new ConversationTranscriptOverlayStore(), lifecycle, retainInactiveWindows: () => true,
+			cache, overlays: new ConversationTranscriptOverlayStore(), lifecycle, combineMessages: true,
 			getSelectedChatId: () => 'chat-a', getComposerAnchorSurfaceId: () => null,
 		});
 		const stores = createStores({ sessions, conversationUi, lifecycles: lifecycle, panels });

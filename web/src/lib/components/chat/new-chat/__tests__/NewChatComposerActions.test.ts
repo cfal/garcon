@@ -340,4 +340,37 @@ describe('NewChatForm composer actions', () => {
 		await waitFor(() => expect(messageInput.value).toBe('Refined after closing the editor'));
 		expect(document.activeElement).toBe(messageInput);
 	});
+
+	it('keeps the draft and returns focus to the prompt when refinement fails', async () => {
+		const pending = Promise.withResolvers<RefinePromptResponse>();
+		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
+		const { messageInput, onStartChat } = await renderReady();
+		await fireEvent.input(messageInput, { target: { value: 'Draft that stays' } });
+		const refine = screen.getByRole('button', { name: 'Refine prompt' }) as HTMLButtonElement;
+		refine.focus();
+		await fireEvent.click(refine);
+		await waitFor(() => expect(refinementApi.refinePrompt).toHaveBeenCalledOnce());
+		expect(messageInput.readOnly).toBe(true);
+
+		pending.reject(new Error('Synthetic refinement outage'));
+		await waitFor(() => expect(messageInput.readOnly).toBe(false));
+
+		expect(messageInput.value).toBe('Draft that stays');
+		expect(
+			screen.getByText(
+				'The prompt could not be refined. Check the refinement model in Settings and try again.',
+			),
+		).toBeTruthy();
+		expect(
+			(screen.getByRole('button', { name: 'Refine prompt' }) as HTMLButtonElement).disabled,
+		).toBe(false);
+		expect(document.activeElement).toBe(messageInput);
+		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
+		await waitFor(() => expect(start.disabled).toBe(false));
+		await fireEvent.click(start);
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ firstMessage: 'Draft that stays' }),
+			expect.any(String),
+		);
+	});
 });

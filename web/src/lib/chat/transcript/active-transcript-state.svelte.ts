@@ -8,17 +8,16 @@ import {
 } from '$shared/chat-view';
 import type { ChatMessage } from '$shared/chat-types';
 import {
-	TRANSCRIPT_ANCHOR_TARGET,
-} from '$shared/transcript-anchor-page';
-import {
-	countTranscriptAnchors,
 	loadScriptRequestPages,
-	loadTranscriptAnchorSnapshot,
 	type ScriptRequestLoadStatus,
 	type ScriptRequestPageCoordinator,
 	type ScriptRequestTarget,
-	type TranscriptAnchorSnapshot,
-} from './transcript-anchor-demand.js';
+} from './script-request-pages.js';
+import {
+	loadTranscriptPageDemand,
+	planTranscriptPage,
+	type DemandedTranscriptWindow,
+} from './transcript-page-demand.js';
 import {
 	ChatTranscriptCache,
 	type ChatTranscriptApplyResult,
@@ -47,11 +46,8 @@ import {
 	type TranscriptRowWindowResult,
 } from './transcript-row-navigation.js';
 import {
-	loadTranscriptWindowPage,
-	mergeCachedLatestAnchorWindow,
-	preferCachedLatestTranscriptPage,
+	mergeCachedLatestWindow,
 	transcriptSnapshotInstallMode,
-	type TranscriptSnapshotInstallMode,
 	type TranscriptWindowPage,
 } from './transcript-window-loader.js';
 import {
@@ -77,7 +73,6 @@ export type { ChatDisplayRow } from './transcript-row-projection.js';
 export { INITIAL_VISIBLE_MESSAGES } from './active-transcript-presentation-state.svelte.js';
 export type { ChatLoadStatus } from './active-transcript-presentation-state.svelte.js';
 
-const MESSAGES_PER_PAGE = 50;
 export type MessageApplyResult = TranscriptReplayApplyResult;
 type PageApplyResult = MessageApplyResult | 'stale';
 
@@ -125,7 +120,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		super(sharedOverlay, options.combineMessages);
 		this.transcriptCache = transcriptCache;
 		this.#pageLoader = new TranscriptPageLoader(this, {
-			pageSize: MESSAGES_PER_PAGE,
 			onDemandSeeded: () => { this.pagingRevision += 1; },
 			onHistoryUnavailable: (chatId, historyState) => {
 				this.#setUnavailableHistory(chatId, historyState);
@@ -148,10 +142,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			},
 		});
 		this.#snapshots = new TranscriptSnapshotLoader(this, {
-			pageSize: MESSAGES_PER_PAGE,
 			isCurrentLoad: epoch => epoch === this.#loadEpoch,
 			finishFailedLoad: (chatId, epoch) => this.#finishFailedSnapshotLoad(chatId, epoch),
-			installPage: (chatId, page, epoch, mode, snapshot) => this.#installSnapshotPage(chatId, page, epoch, mode, snapshot),
 			onHistoryUnavailable: (chatId, history) => this.#setUnavailableHistory(chatId, history),
 			onSnapshotResendCandidates: options.onSnapshotResendCandidates,
 			growVisibleWindow: () => this.growExpandedVisibleWindow(),
@@ -170,7 +162,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 
 	hasPendingAnchorDemand(direction: 'earlier' | 'later'): boolean {
 		void this.pagingRevision;
-		return this.combinedMode && this.#pageLoader.hasPending(direction);
+		return this.#pageLoader.hasPending(direction);
 	}
 
 	isPageLoading(direction: 'earlier' | 'later'): boolean {
@@ -371,7 +363,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			if (applied.messages !== this.entries) this.setAppendedEntries(applied.messages);
 			this.loadedThroughOrdinal = applied.lastOrdinal;
 			this.hasLaterMessages = this.loadedThroughOrdinal < this.lastOrdinal;
-			if (entriesChanged && this.isUserScrolledUp && !this.combinedMode) {
+			if (entriesChanged && this.isUserScrolledUp && !this.combineMessages) {
 				const appendedCount = Math.max(0, this.entries.length - previousEntryCount);
 				this.visibleMessageCount = Math.min(
 					this.displayMessageCount,
@@ -472,14 +464,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		return 'applied';
 	}
 
-	setFromPage(
-		chatId: string,
-		page: TranscriptWindowPage,
-		epoch: number,
-	): PageApplyResult {
-		return this.#installSnapshotPage(chatId, page, epoch);
-	}
-
 	installCachedSnapshot(chatId: string): PageApplyResult {
 		return this.#snapshots.installCachedSnapshot(chatId);
 	}
@@ -490,12 +474,12 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			&& this.#activeWindowNavigationEpoch !== this.#windowNavigationEpoch;
 	}
 
-	#installSnapshotPage(
+	setFromPage(
 		chatId: string,
 		page: TranscriptWindowPage,
 		epoch: number,
-		requiredInstallMode?: TranscriptSnapshotInstallMode,
-		anchorSnapshot?: TranscriptAnchorSnapshot,
+		requiredInstallMode?: 'replace',
+		demanded?: DemandedTranscriptWindow,
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
 
@@ -512,27 +496,17 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.#reconnectReplay.reset();
 		this.invalidatePendingHistoryLoad();
 		this.historyState = { kind: 'complete' };
-		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode({
-			activeChatId: this.activeChatId,
-			chatId,
-			transcriptViewId: this.transcriptViewId,
-			entryCount: this.entries.length,
-			loadedThroughOrdinal: this.loadedThroughOrdinal,
-			nextBeforeOrdinal: this.nextBeforeOrdinal,
-			page,
-		});
-		const olderAnchors = this.transcriptViewId === page.transcriptViewId
-			? countTranscriptAnchors(this.entries, page.nextBeforeOrdinal ?? 1) : 0;
+		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
 		if (installMode === 'replace') this.#invalidatePageLoad();
 		this.#snapshots.installWindow(chatId, page, installMode);
 		this.options.onRecoveredMessages?.(chatId, page.messages);
 		if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
 		if (page.resendCandidates !== undefined) {
-			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, anchorSnapshot?.page ?? page);
+			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
 		}
-		if (this.combinedMode) {
+		if (this.combineMessages) {
 			if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
-			else if (anchorSnapshot) this.#pageLoader.seedAnchorSnapshot(chatId, anchorSnapshot, olderAnchors);
+			else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
 			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		}
 		if (!this.usesSharedOverlay) this.clearLocalNotices(this.notices.revisionAtLoadStart);
@@ -608,8 +582,27 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		);
 	}
 
+	regroup(chatId: string, enabled: boolean): void {
+		this.combineMessages = enabled;
+		this.#loadEpoch += 1;
+		if (this.#commitBuffer?.owner === 'snapshot') {
+			this.isLoadingMessages = false;
+			this.loadStatus = this.transcriptViewId ? 'loaded' : 'idle';
+			if (this.#replayBufferedBatches(chatId, this.#takeBufferedBatches()) !== 'applied') {
+				this.transcriptCache.markStale(chatId);
+			}
+		}
+		this.#invalidatePageLoad();
+		this.invalidatePendingWindowNavigation();
+		this.windowRevision += 1;
+		this.expandedVisibleStartOrdinal = null;
+		this.revealAllLoadedMessages();
+		this.#pageLoader.seedRestoredAnchorTarget(chatId);
+		this.feedMutations.record('presentation-structure');
+	}
+
 	invalidatePendingHistoryLoad(): void {
-		if (this.combinedMode) this.#pageLoader.suspend();
+		if (this.combineMessages) this.#pageLoader.suspend();
 		else this.#pageLoader.invalidate();
 	}
 
@@ -710,88 +703,21 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		}
 
 		const transcriptViewId = this.transcriptViewId;
-		const latestLastOrdinal = this.lastOrdinal;
 		this.#activeWindowNavigationEpoch = windowNavigationEpoch;
-		try {
-			if (this.combinedMode) {
-				return await this.#navigateToAnchorWindow(chatId, target, transcriptViewId, loadEpoch, windowNavigationEpoch);
-			}
-			const isCurrent = () => (
-				windowNavigationEpoch === this.#windowNavigationEpoch
-				&& loadEpoch === this.#loadEpoch
-				&& this.activeChatId === chatId
-				&& this.transcriptViewId === transcriptViewId
-			);
-			const result = await loadTranscriptWindowPage({
-				chatId,
-				target,
-				transcriptViewId,
-				lastOrdinal: latestLastOrdinal,
-				visibleLimit: MESSAGES_PER_PAGE,
-				isCurrent,
-			});
-			if (result.kind === 'invalidated') return 'invalidated';
-			if (result.kind === 'unavailable') {
-				this.#setUnavailableHistory(chatId, result.response.historyState);
-				return 'loaded';
-			}
-			if (result.kind === 'view-changed') {
-				this.transcriptCache.markStale(chatId);
-				return 'invalidated';
-			}
-			const page = result.page;
-
-			if (target === 'latest') {
-				const latestPage = preferCachedLatestTranscriptPage(
-					page,
-					this.#snapshots.restoreCache(chatId),
-					this.resendCandidates,
-				);
-				return this.#installSnapshotPage(chatId, latestPage, loadEpoch, 'replace') === 'applied'
-					? 'loaded'
-					: 'invalidated';
-			}
-
-			this.#replaceWindowPage(page);
-			return 'loaded';
-		} catch (error) {
-			if (
-				windowNavigationEpoch !== this.#windowNavigationEpoch ||
-				loadEpoch !== this.#loadEpoch ||
-				this.activeChatId !== chatId ||
-				this.transcriptViewId !== transcriptViewId
-			) {
-				return 'invalidated';
-			}
-			console.error(`Error loading ${target} messages:`, error);
-			return 'failed';
-		} finally {
-			if (this.#activeWindowNavigationEpoch === windowNavigationEpoch) {
-				this.#activeWindowNavigationEpoch = null;
-			}
-		}
-	}
-
-	async #navigateToAnchorWindow(
-		chatId: string,
-		target: TranscriptWindowTarget,
-		transcriptViewId: string,
-		loadEpoch: number,
-		windowEpoch: number,
-	): Promise<TranscriptWindowLoadResult> {
-		this.#commitBuffer = { owner: windowEpoch, batches: [] };
 		const read = this.transcriptCache.trackSnapshotRead(chatId);
-		const isCurrent = () => windowEpoch === this.#windowNavigationEpoch && loadEpoch === this.#loadEpoch
+		this.#commitBuffer = { owner: windowNavigationEpoch, batches: [] };
+		const isCurrent = () => windowNavigationEpoch === this.#windowNavigationEpoch && loadEpoch === this.#loadEpoch
 			&& this.activeChatId === chatId && this.transcriptViewId === transcriptViewId && read.isCurrent();
-		const knownHeads = [{ transcriptViewId, lastOrdinal: this.lastOrdinal }];
-		const cachedCursor = this.transcriptCache.readAppliedCursor(chatId);
-		if (cachedCursor) knownHeads.push(cachedCursor);
 		try {
-			const result = await loadTranscriptAnchorSnapshot({
-				request: { chatId, transcriptViewId, direction: target === 'latest' ? 'backward' : 'forward',
-					anchorsRemaining: TRANSCRIPT_ANCHOR_TARGET },
-				isCurrent,
-				knownHeads,
+			const knownHeads = [{ transcriptViewId, lastOrdinal: this.lastOrdinal }];
+			const cachedCursor = this.transcriptCache.readAppliedCursor(chatId);
+			if (cachedCursor) knownHeads.push(cachedCursor);
+			const throughOrdinal = target === 'initial' ? this.lastOrdinal : undefined;
+			const result = await loadTranscriptPageDemand({
+				request: planTranscriptPage(this.combineMessages, {
+					chatId, transcriptViewId, direction: target === 'latest' ? 'backward' : 'forward', throughOrdinal,
+				}),
+				throughOrdinal, isCurrent, knownHeads,
 			});
 			if (result.kind === 'invalidated') return 'invalidated';
 			if (result.kind === 'view-changed' || result.kind === 'cursor-ahead') {
@@ -803,15 +729,16 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 				return 'loaded';
 			}
 			if (target === 'latest') {
-				const latest = mergeCachedLatestAnchorWindow(result.page, this.#snapshots.restoreCache(chatId));
-				const applied = this.#installSnapshotPage(chatId, latest, loadEpoch, 'replace', result);
+				const cached = this.#snapshots.restoreCache(chatId);
+				const latest = mergeCachedLatestWindow(result.page, cached);
+				const applied = this.setFromPage(chatId, latest, loadEpoch, 'replace', result);
 				if (applied === 'view-changed' || applied === 'gap-detected') {
 					void this.loadMessages(chatId).catch(error => console.error('Failed to reload the transcript', error));
 				}
 				return applied === 'applied' ? 'loaded' : 'invalidated';
 			}
 			this.#replaceWindowPage(result.page);
-			this.#pageLoader.seedAnchorSnapshot(chatId, result);
+			if (result.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, result.finalChunk);
 			return 'loaded';
 		} catch (error) {
 			if (!isCurrent()) return 'invalidated';
@@ -819,7 +746,10 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			return 'failed';
 		} finally {
 			read.release();
-			this.#drainNavigationBuffer(windowEpoch);
+			this.#drainNavigationBuffer(windowNavigationEpoch);
+			if (this.#activeWindowNavigationEpoch === windowNavigationEpoch) {
+				this.#activeWindowNavigationEpoch = null;
+			}
 		}
 	}
 
@@ -885,7 +815,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.loadedThroughOrdinal = page.pageNewestOrdinal;
 		this.hasEarlierMessages = nextBeforeOrdinal !== null;
 		this.hasLaterMessages = page.pageNewestOrdinal < page.lastOrdinal;
-		if (!this.combinedMode) this.visibleMessageCount = retainedMessages.length;
+		if (!this.combineMessages) this.visibleMessageCount = retainedMessages.length;
 		if (this.hasLaterMessages) this.isUserScrolledUp = true;
 		this.loadStatus = page.messages.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;

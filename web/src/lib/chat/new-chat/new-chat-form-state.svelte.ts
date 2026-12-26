@@ -25,7 +25,7 @@ import {
 	newChatExecutorPreferences,
 } from './new-chat-executor-preferences';
 import type { NewChatPromptDraft } from './new-chat-prompt-draft';
-import type { NewChatProjectTarget, NewChatStartupSeed } from './new-chat-seed';
+import type { NewChatDialogSeed, NewChatProjectTarget, NewChatStartupSeed } from './new-chat-seed';
 import { resolveNewChatModelSelection } from './new-chat-model-selection';
 import type { ChatId } from '$shared/chat-id';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
@@ -330,6 +330,17 @@ export class NewChatFormState {
 		return this.attachedImages.some((file) => !isSupportedChatAttachment(file, support))
 			? m.chat_composer_remove_attachments({ agent: agent.label })
 			: null;
+	}
+
+	get displayedError(): string | null {
+		return (
+			this.modelSelectionError ??
+			this.agentSelectionError ??
+			this.executionModeError ??
+			this.scriptPermissionError ??
+			this.attachmentError ??
+			this.error
+		);
 	}
 
 	get agentSettings(): AgentSettingsEnvelope {
@@ -716,6 +727,12 @@ export class NewChatFormState {
 		this.showTagInput = false;
 		this.preambles.restoreChoice(seed.preambleChoice);
 		this.validateChangedPath();
+	}
+
+	open(seed: NewChatDialogSeed | null): void {
+		this.reseed(seed?.prefill ?? '', seed?.prospectiveChatId);
+		if (seed?.startup) this.restoreStartup(seed.startup);
+		else if (seed?.project) this.seedProject(seed.project);
 	}
 
 	reseed(prefill: string, prospectiveChatId?: ChatId): void {

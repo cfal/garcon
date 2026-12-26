@@ -203,14 +203,10 @@ describe('ConversationFeed', () => {
 		}
 	});
 
-	it('keeps the raw feed unchanged until refresh, then combines rows behind an accessible disclosure', async () => {
-		const raw = render(ConversationFeedTestHost, { transcriptScenario: 'tool-run' });
-		await waitFor(() => expect(raw.container.querySelectorAll('[data-chat-row-id]')).toHaveLength(3));
-		await fireEvent.click(screen.getByRole('button', { name: 'Toggle combination' }));
-		expect(raw.container.querySelector('[data-chat-tool-group]')).toBeNull();
-		expect(raw.container.querySelectorAll('[data-chat-row-id]')).toHaveLength(3);
-		raw.unmount();
+	it('combines rows immediately behind an accessible disclosure', async () => {
 		const { container } = render(ConversationFeedTestHost, { transcriptScenario: 'tool-run' });
+		await waitFor(() => expect(container.querySelectorAll('[data-chat-row-id]')).toHaveLength(3));
+		await fireEvent.click(screen.getByRole('button', { name: 'Toggle combination' }));
 		const group = await screen.findByRole('button', { name: 'Execute 3 commands' });
 		expect(group.classList.contains('typography-chat-prose')).toBe(true);
 		expect(group.getAttribute('aria-expanded')).toBe('false');
@@ -259,7 +255,7 @@ describe('ConversationFeed', () => {
 		}
 	});
 
-	it('keeps grouping and focus unchanged when combination is disabled in another tab', async () => {
+	it('moves summary focus to the first member when combination is disabled in another tab', async () => {
 		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify({ combineToolUseMessages: true }));
 		const { container } = render(ConversationFeedTestHost, { transcriptScenario: 'tool-run' });
 		const group = await screen.findByRole('button', { name: 'Execute 3 commands' });
@@ -274,9 +270,9 @@ describe('ConversationFeed', () => {
 			storageArea: localStorage,
 		}));
 
-		await tick();
-		expect(container.querySelector('[data-chat-tool-group]')).not.toBeNull();
-		expect(document.activeElement).toBe(group);
+		await waitFor(() => expect(container.querySelectorAll('[data-chat-row-id]')).toHaveLength(3));
+		expect(container.querySelector('[data-chat-tool-group]')).toBeNull();
+		await waitFor(() => expect(document.activeElement).toBe(container.querySelector('[data-chat-row-id]')));
 	});
 
 	it('moves focus from a member to the summary before explicitly collapsing', async () => {

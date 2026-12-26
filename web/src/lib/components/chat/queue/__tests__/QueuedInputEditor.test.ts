@@ -11,6 +11,10 @@ vi.mock('$lib/api/prompt-refinement.js', () => ({
 	refinePrompt: vi.fn(),
 }));
 
+vi.mock('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element', () => ({
+	autoScrollForElements: vi.fn(() => () => {}),
+}));
+
 vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
 	default: (await import('$lib/components/prompt-editor/__tests__/PromptEditorStub.svelte'))
 		.default,

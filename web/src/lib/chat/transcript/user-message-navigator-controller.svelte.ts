@@ -23,7 +23,6 @@ export type UserMessageNavigatorInitialLoadError = 'initial-load-failed';
 export type UserMessageNavigatorSelectionError = 'target-unavailable';
 export type UserMessageNavigatorSelectionResult = 'completed' | 'cancelled' | 'unavailable';
 export type UserMessageNavigatorCommand = () => void;
-export type UserMessageNavigatorRegistration = UserMessageNavigatorCommand | null;
 
 interface UserMessageNavigatorTranscriptPort {
 	readonly activeChatId: string | null;

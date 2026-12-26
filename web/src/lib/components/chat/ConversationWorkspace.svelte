@@ -24,7 +24,6 @@
 	import ExecutorHandoffDialog from './ExecutorHandoffDialog.svelte';
 	import ReloadChatDialog from './ReloadChatDialog.svelte';
 	import UserMessageNavigatorDialog from './transcript/UserMessageNavigatorDialog.svelte';
-	import type { ConversationPanelActions } from './conversation-panel-actions.js';
 	import { ConversationBranchController } from './conversation-branch-controller.js';
 	import { createConversationPanelActions } from './conversation-panel-action-dispatcher.js';
 	import { owningWorkflowRun } from './owning-workflow-run.js';
@@ -34,7 +33,6 @@
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
-	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 	import {
 		reloadChatFromNative,
@@ -51,10 +49,7 @@
 	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CurrentConversationPanelTranscript } from '$lib/chat/conversation/current-conversation-panel-transcript.js';
 	import { CurrentConversationLifecycle } from '$lib/chat/conversation/current-conversation-lifecycle.js';
-	import {
-		UserMessageNavigatorController,
-		type UserMessageNavigatorRegistration,
-	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
+	import { UserMessageNavigatorController } from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$shared/queue-state';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
@@ -83,6 +78,7 @@
 		getConversationUi,
 		getConversationLifecycles,
 		getConversationPanels,
+		getConversationCommands,
 	} from '$lib/context';
 	import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 	import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
@@ -94,11 +90,7 @@
 	} from '$shared/execution-defaults';
 
 	interface ConversationWorkspaceProps {
-		onRegisterAppendToDraft?: (fn: ChatDraftAppend) => void;
-		onRegisterReload?: (fn: (chatId: string) => Promise<void>) => void;
-		onRegisterUserMessageNavigator?: (command: UserMessageNavigatorRegistration) => void;
 		onRegisterPrepareHide?: (prepare: (() => void) | null) => void;
-		onRegisterPanelActions?: (actions: ConversationPanelActions | null) => void;
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 		onChooseProjectFolder?: (chatId: string) => void;
@@ -109,11 +101,7 @@
 	}
 
 	let {
-		onRegisterAppendToDraft,
-		onRegisterReload,
-		onRegisterUserMessageNavigator,
 		onRegisterPrepareHide,
-		onRegisterPanelActions,
 		onComposerHeightChange,
 		onComposerNoticeChange,
 		onChooseProjectFolder,
@@ -145,6 +133,7 @@
 	const chatDrafts = getChatDrafts();
 	const conversationPanels = getConversationPanels();
 	const conversationLifecycles = getConversationLifecycles();
+	const conversationCommands = getConversationCommands();
 	const scriptPermissionDenialNavigation = hasScriptPermissionDenialNavigation()
 		? getScriptPermissionDenialNavigation()
 		: undefined;
@@ -434,18 +423,18 @@
 			Promise.resolve('unavailable'),
 	});
 
-	onMount(() => {
-		onRegisterAppendToDraft?.(appendToActiveDraft);
-		onRegisterReload?.(reloadSelectedChat);
-		onRegisterUserMessageNavigator?.(() => void userMessageNavigator.openForActiveChat());
-		onRegisterPanelActions?.(panelActions);
-		onRegisterPrepareHide?.(() => currentPanel()?.prepareForInteractionLoss());
+	onMount(() =>
+		conversationCommands.attach({
+			appendToDraft: appendToActiveDraft,
+			reload: reloadSelectedChat,
+			openUserMessageNavigator: () => void userMessageNavigator.openForActiveChat(),
+			panelActions,
+		}),
+	);
 
-		return () => {
-			onRegisterUserMessageNavigator?.(null);
-			onRegisterPanelActions?.(null);
-			onRegisterPrepareHide?.(null);
-		};
+	onMount(() => {
+		onRegisterPrepareHide?.(() => currentPanel()?.prepareForInteractionLoss());
+		return () => onRegisterPrepareHide?.(null);
 	});
 
 	$effect(() => {

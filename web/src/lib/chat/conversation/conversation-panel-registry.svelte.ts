@@ -73,6 +73,8 @@ interface PendingSurfaceTransfer extends StoredRestoreTarget {
 }
 
 interface SnapshotLoad {
+	readonly options: ChatLoadMessagesOptions;
+	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
 	readonly minimumLimit: number;
 	readonly purpose: ChatLoadMessagesOptions['purpose'];
 	readonly promise: Promise<boolean>;
@@ -107,6 +109,7 @@ function waitForSnapshot(snapshot: Promise<unknown>, signal: AbortSignal): Promi
 }
 
 export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
+	#combineMessages: boolean;
 	#panels = new Map<ChatViewSurfaceId, PanelRegistration>();
 	#inactiveWindows = new InactiveTranscriptWindowStore();
 	#restoreTargets = new Map<ChatViewSurfaceId, StoredRestoreTarget>();
@@ -144,7 +147,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			overlays: ConversationTranscriptOverlayStore;
 			getComposerAnchorSurfaceId(): ChatViewSurfaceId | null;
 			getSelectedChatId(): string | null;
-			retainInactiveWindows?: () => boolean;
 			combineMessages?: boolean;
 			loadTranscriptSnapshot?: (
 				transcript: ActiveTranscriptState,
@@ -152,7 +154,30 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				options: ChatLoadMessagesOptions,
 			) => Promise<void>;
 		},
-	) {}
+	) {
+		this.#combineMessages = options.combineMessages ?? false;
+	}
+
+	setCombineMessages(enabled: boolean): void {
+		if (this.#combineMessages === enabled) return;
+		const targets = [...this.#panels.values()].map(panel => ({
+			panel,
+			target: panel.captureRestoreTarget(),
+		}));
+		const pending = this.#snapshotLoads;
+		this.#snapshotLoads = new Map();
+		this.#combineMessages = enabled;
+		if (!enabled) this.#inactiveWindows.clear();
+		const restores = targets.map(({ panel, target }) =>
+			panel.prepareRegroup(enabled, target, pending.get(panel.chatId)?.options),
+		);
+		for (const restore of restores) restore();
+		for (const [chatId, read] of pending) {
+			const replacement = this.#snapshotLoads.get(chatId);
+			if (replacement && read.refreshRequired) replacement.refreshRequired = true;
+			read.resolve(replacement?.promise ?? false);
+		}
+	}
 
 	get transcriptCache(): ChatTranscriptCache {
 		return this.options.cache;
@@ -228,8 +253,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.options.cache.setMountedChatIds(mounted.map((item) => item.chatId));
 		const desired = new Map(mounted.map((item) => [item.surfaceId, item]));
 		const admittedChatIds = new Set<string>();
-		const retainInactive = this.options.retainInactiveWindows?.() ?? false;
-		if (!retainInactive) this.#inactiveWindows.clear();
+		const retainInactive = this.#combineMessages;
 		const retainedForIncoming = new Map<ChatViewSurfaceId, InactiveTranscriptWindow | null>();
 		if (retainInactive) {
 			for (const item of visible) {
@@ -287,7 +311,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				{
 					onSnapshotResendCandidates: this.#onSnapshotResendCandidates,
 					onRecoveredMessages: this.observeRecoveredMessages,
-					combineMessages: this.options.combineMessages,
+					combineMessages: this.#combineMessages,
 					recoverTranscript: this.#recoverTranscript,
 				},
 				{
@@ -363,22 +387,28 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	loadChatSnapshot(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<boolean> {
 		if (!this.#findAdmittedPanel(chatId)) return Promise.resolve(false);
-		const minimumLimit = this.options.combineMessages ? 0 : Math.max(0, Math.floor(options.minimumLimit ?? 0));
-		const pending = this.#snapshotLoads.get(chatId);
+		const minimumLimit = this.#combineMessages ? 0 : options.minimumLimit ?? 0;
+		const loads = this.#snapshotLoads;
+		const pending = loads.get(chatId);
 		if (pending) {
 			const purposeCovered = options.purpose === undefined || pending.purpose === options.purpose;
 			if (pending.minimumLimit >= minimumLimit && purposeCovered) return pending.promise;
 			return pending.promise.then(() => this.loadChatSnapshot(chatId, options));
 		}
+		const { promise, resolve, reject } = Promise.withResolvers<boolean>();
 		const operation: SnapshotLoad = {
+			options,
 			minimumLimit,
 			purpose: options.purpose,
 			refreshRequired: false,
-			promise: this.#performChatSnapshotLoad(chatId, options, () => this.#snapshotLoads.get(chatId) === operation).finally(() => {
-				if (this.#snapshotLoads.get(chatId) === operation) this.#snapshotLoads.delete(chatId);
-			}),
+			promise,
+			resolve,
 		};
-		this.#snapshotLoads.set(chatId, operation);
+		loads.set(chatId, operation);
+		const isCurrent = () => this.#snapshotLoads.get(chatId) === operation;
+		void this.#performChatSnapshotLoad(chatId, options, isCurrent).finally(() => {
+			if (loads.get(chatId) === operation) loads.delete(chatId);
+		}).then(resolve, reject);
 		return operation.promise;
 	}
 
@@ -421,7 +451,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 					await loader.transcript.loadMessages(chatId, readOptions);
 				}
 			} catch (error) {
-				if (!isCurrent()) throw error;
+				if (!isCurrent()) return false;
 				const canRetryRemovedLoader = retryAfterLoaderRemoval && this.#panels.get(loader.surfaceId) !== loader;
 				if (!this.#snapshotLoads.get(chatId)?.refreshRequired && !canRetryRemovedLoader) throw error;
 			}

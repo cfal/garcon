@@ -21,5 +21,6 @@
 	<div data-conversation-panel data-conversation-panel-chat-id={firstChat.id}>
 		<button data-chat-scroll-viewport>Transcript</button>
 		<button onclick={() => firstChat && chatActions.requestParent(firstChat)}>Open parent picker</button>
+		<button onclick={() => firstChat && chatActions.reload(firstChat)}>Reload first chat</button>
 	</div>
 {/if}

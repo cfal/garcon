@@ -1,171 +1,28 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
-	import { observeTypographyChanges } from '$lib/theme/typography.js';
-	import type {
-		GitVirtualFileHeaderRow,
-		GitVirtualReviewRow,
-	} from '$lib/git/review/git-virtual-review-document.svelte.js';
-	import type { GitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';
-	import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
+	import type { GitVirtualReviewRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 	import {
-		isGitReviewDemandTraceEnabled,
-		traceGitReviewDemand,
-	} from '$lib/git/review/git-review-demand-trace.js';
-	import {
-		markGitReviewFirstRow,
-		markGitReviewViewportReady,
-		pendingGitReviewViewportMilestones,
-	} from '$lib/git/review/git-review-performance.js';
-	import { indexesInRange, currentAnchor } from './git-virtual-list.js';
-	import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-	import {
-		virtualItems as selectVirtualItems,
-		type VirtualRange,
-	} from '$lib/virt/virtual-list-types.js';
-	import { measureVirtualRow } from './git-virtual-row-measurement.js';
-	import { managedWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
+		GitVirtualDiffViewportState,
+		type GitVirtualDiffViewportProps,
+	} from './git-virtual-diff-viewport-state.svelte.js';
 
-	interface GitVirtualDiffViewportProps {
-		layoutIdentity?: string | null;
-		reviewDocumentId?: string | null;
-		active?: boolean;
-		source: GitVirtualReviewRowSource;
-		pinFileHeaders: boolean;
-		fontSize: number;
-		scrollToRequest: { filePath: string; token: number } | null;
-		overscan?: number;
-		emptyMessage?: string;
-		onBodyDemand: (demand: GitReviewBodyDemand) => void;
-		rowSnippet: Snippet<[GitVirtualReviewRow]>;
-	}
-
-	let {
-		layoutIdentity = null,
-		reviewDocumentId = null,
-		active = true,
+	let props: GitVirtualDiffViewportProps = $props();
+	const {
 		source,
-		pinFileHeaders,
-		fontSize,
-		scrollToRequest,
-		overscan = 18,
 		emptyMessage = 'No files match the current filters.',
-		onBodyDemand,
 		rowSnippet,
-	}: GitVirtualDiffViewportProps = $props();
+	} = $derived(props);
 
 	let viewportRef = $state<HTMLDivElement | null>(null);
 	let focusedViewportElement = $state<Element | null>(null);
-	let lastScrollRequestKey = '';
-	let pendingScrollRequestKey = '';
-	let scrollRequestSequence = 0;
-	let servicedScrollRequestId = '';
-	let servicedScrollRequestState: 'pending' | 'resolved' | 'terminal' | null = null;
-	let servicedScrollTargetStart = Number.NaN;
-	let completedScrollRequestId = '';
-	let configuredLayoutIdentity: string | null | undefined;
-	let performanceRevision = $state(0);
-	let configuredMeasurementKey = '';
-	let configuredOverscan = Number.NaN;
-	let presentedSource: GitVirtualReviewRowSource | null = null;
-	let presentedMeasurementRevision = '';
-	let presentedSyntaxRevision: object | undefined;
-	let scrollIntentRevision = 0;
-	let demandEffectRuns = 0;
-	let demandPublications = 0;
-	let rowLineHeight = $derived(Math.max(18, Math.round(fontSize * 1.5)));
-	const fallbackViewportHeight = 360;
-	const scrollTargetTolerance = 0.5;
-	const scrollKeys = new Set(['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', ' ']);
-
-	const virtual = new VirtualListController({
-		initialViewportSize: fallbackViewportHeight,
-		get overscan() {
-			return overscan;
+	const diff = new GitVirtualDiffViewportState({
+		get props() {
+			return props;
 		},
-		get measurementAnchor() {
-			return 'geometric' as const;
+		get viewportRef() {
+			return viewportRef;
 		},
-		measureElement: measureVirtualRow,
 	});
-
-	let virtualSnapshot = $derived(virtual.snapshot);
-	let virtualItems = $derived(
-		selectVirtualItems(
-			virtualSnapshot,
-			indexesInRange(virtualSnapshot.overscanRange ?? fallbackRange(true)),
-		),
-	);
-	let totalHeight = $derived(virtualSnapshot.sizerSize);
-	let windowStart = $derived(virtualItems[0]?.start ?? 0);
-	let renderedVirtualItems = $derived.by(() =>
-		virtualItems.flatMap((virtualItem) => {
-			const row = source.rowAt(virtualItem.index);
-			return row ? [{ virtualItem, row }] : [];
-		}),
-	);
-	let pinnedFileHeader = $derived.by<GitVirtualFileHeaderRow | null>(() => {
-		if (!pinFileHeaders) return null;
-		const firstVisibleIndex = (virtualSnapshot.visibleRange ?? fallbackRange(false))?.startIndex;
-		if (firstVisibleIndex === undefined) return null;
-
-		const filePath = source.filePathAt(firstVisibleIndex);
-		if (!filePath) return null;
-
-		const headerIndex = source.fileStart(filePath);
-		if (headerIndex === undefined || firstVisibleIndex <= headerIndex) return null;
-
-		const row = source.rowAt(headerIndex);
-		return row?.kind === 'file-header' ? row : null;
-	});
-	let demandedFilePaths = $derived.by(() => {
-		const range = virtualSnapshot.visibleRange ?? fallbackRange(false);
-		return range ? source.filePathsInRange(range.startIndex, range.endIndex + 1) : [];
-	});
-	const primaryScrollRegion = managedWorkspaceScrollRegion('primary', (element, direction) => {
-		completeScrollRequest();
-		virtual.scrollBy((direction === 'later' ? 1 : -1) * (element.clientHeight / 2));
-	});
-
-	function fallbackRange(includeOverscan: boolean): VirtualRange | null {
-		if (source.rowCount === 0) return null;
-		const offset = Math.max(0, viewportRef?.scrollTop ?? 0);
-		const viewportHeight = fallbackViewportHeight;
-		const startIndex = virtualSnapshot.positions.itemAtOffset(offset)?.index ?? 0;
-		const endIndex =
-			virtualSnapshot.positions.itemAtOffset(offset + viewportHeight)?.index ?? source.rowCount - 1;
-		const extra = includeOverscan ? Math.max(0, Math.floor(overscan)) : 0;
-		return {
-			startIndex: Math.max(0, startIndex - extra),
-			endIndex: Math.min(source.rowCount - 1, endIndex + extra),
-		};
-	}
-
-	function restorePresentationOffset(
-		nextSource: GitVirtualReviewRowSource,
-		measurementRevision: string,
-		logicalOffset: number,
-		intentRevision: number,
-	): void {
-		void tick().then(() => {
-			if (
-				source !== nextSource ||
-				nextSource.measurementRevision !== measurementRevision ||
-				scrollIntentRevision !== intentRevision
-			) {
-				return;
-			}
-			const currentOffset = virtual.viewportPosition?.logicalOffset;
-			if (currentOffset === undefined || Math.abs(currentOffset - logicalOffset) <= 0.5) return;
-			virtual.scrollBy(logicalOffset - currentOffset);
-		});
-	}
-
-	function completeScrollRequest(): void {
-		scrollIntentRevision += 1;
-		if (servicedScrollRequestId) completedScrollRequestId = servicedScrollRequestId;
-		virtual.cancelOwnedScroll();
-	}
 
 	function handleViewportFocusIn(event: FocusEvent): void {
 		focusedViewportElement = event.target instanceof Element ? event.target : null;
@@ -185,266 +42,6 @@
 			rowId
 		);
 	}
-
-	$effect.pre(() => {
-		const nextSource = source;
-		const nextMeasurementRevision = nextSource.measurementRevision;
-		const nextSyntaxRevision = nextSource.syntaxRevision;
-		const nextLayoutIdentity = layoutIdentity;
-		const rowOverscan = overscan;
-		const lineHeight = rowLineHeight;
-		untrack(() => {
-			const layoutChanged = configuredLayoutIdentity !== nextLayoutIdentity;
-			const measurementKey = `${nextMeasurementRevision}\0${nextSource.rowCount}\0${lineHeight}`;
-			const presentationOnly =
-				!layoutChanged &&
-				presentedSource !== null &&
-				(presentedSource !== nextSource || presentedSyntaxRevision !== nextSyntaxRevision) &&
-				presentedMeasurementRevision === nextMeasurementRevision &&
-				measurementKey === configuredMeasurementKey;
-			const restoreOffset = presentationOnly ? virtual.viewportPosition?.logicalOffset : undefined;
-			const restoreIntentRevision = scrollIntentRevision;
-
-			if (layoutChanged) {
-				scrollIntentRevision += 1;
-				lastScrollRequestKey = '';
-				pendingScrollRequestKey = '';
-				scrollRequestSequence += 1;
-				servicedScrollRequestId = '';
-				servicedScrollRequestState = null;
-				servicedScrollTargetStart = Number.NaN;
-				completedScrollRequestId = '';
-			}
-
-			if (layoutChanged || measurementKey !== configuredMeasurementKey) {
-				const next = nextSource.buildVirtualMeasurements(lineHeight);
-				virtual.apply({
-					kind: layoutChanged ? 'reset-measurements' : 'update',
-					...next,
-					anchor: layoutChanged ? { kind: 'none' } : currentAnchor(virtual),
-				});
-				configuredMeasurementKey = measurementKey;
-			}
-
-			if (layoutChanged) virtual.scrollToStart();
-			else if (rowOverscan !== configuredOverscan) virtual.refreshLayout();
-			if (restoreOffset !== undefined) {
-				restorePresentationOffset(
-					nextSource,
-					nextMeasurementRevision,
-					restoreOffset,
-					restoreIntentRevision,
-				);
-			}
-
-			configuredLayoutIdentity = nextLayoutIdentity;
-			configuredOverscan = rowOverscan;
-			presentedSource = nextSource;
-			presentedMeasurementRevision = nextMeasurementRevision;
-			presentedSyntaxRevision = nextSyntaxRevision;
-		});
-	});
-
-	$effect(() =>
-		observeTypographyChanges(document, () => {
-			virtual.apply({
-				kind: 'reset-measurements',
-				...source.buildVirtualMeasurements(rowLineHeight),
-				anchor: currentAnchor(virtual),
-			});
-			virtual.remeasureAll();
-		}, ['code-diff', 'interface']),
-	);
-
-	$effect(() => {
-		const scrollElement = viewportRef;
-		if (!scrollElement) return;
-		const handleKeydown = (event: KeyboardEvent) => {
-			if (scrollKeys.has(event.key)) completeScrollRequest();
-		};
-		scrollElement.addEventListener('wheel', completeScrollRequest, { passive: true });
-		scrollElement.addEventListener('touchstart', completeScrollRequest, { passive: true });
-		scrollElement.addEventListener('pointerdown', completeScrollRequest, { passive: true });
-		scrollElement.addEventListener('keydown', handleKeydown);
-		return () => {
-			scrollElement.removeEventListener('wheel', completeScrollRequest);
-			scrollElement.removeEventListener('touchstart', completeScrollRequest);
-			scrollElement.removeEventListener('pointerdown', completeScrollRequest);
-			scrollElement.removeEventListener('keydown', handleKeydown);
-		};
-	});
-
-	$effect(() => {
-		demandEffectRuns += 1;
-		const isActive = active;
-		const documentId = reviewDocumentId;
-		const filePaths = isActive ? demandedFilePaths : [];
-		if (!documentId) return;
-		demandPublications += 1;
-		untrack(() => {
-			traceGitReviewDemand({
-				stage: 'viewport-demand',
-				documentId,
-				kind: 'viewport',
-				fileCount: filePaths.length,
-				firstFile: filePaths[0] ?? null,
-				lastFile: filePaths.at(-1) ?? null,
-			});
-			onBodyDemand({
-				kind: 'viewport',
-				documentId,
-				filePaths,
-			});
-		});
-	});
-
-	$effect(() => {
-		const documentId = reviewDocumentId;
-		if (!active || !documentId) return;
-		const revision = performanceRevision;
-		const pending = pendingGitReviewViewportMilestones(documentId);
-		if (!pending || source.rowCount === 0) return;
-		const range = virtualSnapshot.visibleRange ?? fallbackRange(false);
-		if (!range || range.startIndex >= source.rowCount) return;
-		const firstRow =
-			pending.firstRow &&
-			renderedVirtualItems.some(
-				({ virtualItem, row }) =>
-					virtualItem.index >= range.startIndex &&
-					virtualItem.index <= range.endIndex &&
-					(row.kind === 'unified-row' || row.kind === 'split-row'),
-			);
-		const viewportReady =
-			pending.viewportReady &&
-			!demandedFilePaths.some((filePath) => source.fileState(filePath) === 'pending');
-		if (!firstRow && !viewportReady) return;
-		const frame = requestAnimationFrame(() => {
-			if (reviewDocumentId !== documentId || !active) return;
-			if (firstRow) markGitReviewFirstRow(documentId);
-			if (viewportReady) markGitReviewViewportReady(documentId);
-			performanceRevision = revision + 1;
-		});
-		return () => cancelAnimationFrame(frame);
-	});
-
-	$effect(() => {
-		if (!scrollToRequest) {
-			pendingScrollRequestKey = '';
-			servicedScrollTargetStart = Number.NaN;
-			scrollRequestSequence += 1;
-			return;
-		}
-		const isActive = active;
-		if (!isActive) return;
-		const requestId = `${scrollToRequest.token}\0${scrollToRequest.filePath}`;
-		if (requestId === completedScrollRequestId) return;
-		const targetIndex = source.fileStart(scrollToRequest.filePath);
-		if (targetIndex === undefined) return;
-		const targetState = source.fileState(scrollToRequest.filePath);
-		if (
-			targetState === 'terminal' &&
-			servicedScrollRequestId === requestId &&
-			servicedScrollRequestState === 'pending'
-		) {
-			completedScrollRequestId = requestId;
-			return;
-		}
-		const requestKey = `${requestId}\0${targetIndex}\0${targetState}`;
-		if (requestKey === pendingScrollRequestKey) return;
-		const targetItem = virtualSnapshot.positions.itemAt(targetIndex);
-		const targetGeometryUnchanged =
-			targetItem !== undefined &&
-			Math.abs(targetItem.start - servicedScrollTargetStart) <= scrollTargetTolerance;
-		if (requestKey === lastScrollRequestKey && targetGeometryUnchanged) return;
-		scrollIntentRevision += 1;
-		pendingScrollRequestKey = requestKey;
-		const requestSequence = ++scrollRequestSequence;
-		const filePath = scrollToRequest.filePath;
-		const documentId = reviewDocumentId;
-		untrack(() => {
-			if (requestKey !== lastScrollRequestKey && documentId) {
-				traceGitReviewDemand({
-					stage: 'viewport-demand',
-					documentId,
-					kind: 'navigation',
-					fileCount: 1,
-					firstFile: filePath,
-					lastFile: filePath,
-				});
-				onBodyDemand({
-					kind: 'navigation',
-					documentId,
-					filePaths: [filePath],
-				});
-			}
-			void tick().then(() => {
-				if (requestSequence !== scrollRequestSequence || pendingScrollRequestKey !== requestKey) {
-					return;
-				}
-				if (!active) {
-					pendingScrollRequestKey = '';
-					return;
-				}
-				if (
-					!scrollToRequest ||
-					`${scrollToRequest.token}\0${scrollToRequest.filePath}` !== requestId
-				) {
-					pendingScrollRequestKey = '';
-					return;
-				}
-				const scrollElement = viewportRef;
-				if (!scrollElement) {
-					pendingScrollRequestKey = '';
-					return;
-				}
-				pendingScrollRequestKey = '';
-				lastScrollRequestKey = requestKey;
-				scrollIntentRevision += 1;
-				servicedScrollTargetStart =
-					virtualSnapshot.positions.itemAt(targetIndex)?.start ?? Number.NaN;
-				virtual.scrollToIndex(targetIndex, { align: 'start' });
-				servicedScrollRequestId = requestId;
-				servicedScrollRequestState = targetState;
-			});
-		});
-	});
-
-	$effect(() => {
-		const isActive = active;
-		const scrollElement = viewportRef;
-		if (!scrollElement || !isGitReviewDemandTraceEnabled()) return;
-		let rangeFrame: number | null = null;
-		const emitRange = () => {
-			const items = virtualItems;
-			traceGitReviewDemand({
-				stage: 'viewport-range',
-				layoutIdentity,
-				documentId: reviewDocumentId,
-				active: isActive,
-				startIndex: items[0]?.index ?? null,
-				endIndex: items.at(-1)?.index ?? null,
-				rowCount: source.rowCount,
-				scrollTop: scrollElement.scrollTop,
-				demandEffectRuns,
-				publications: demandPublications,
-			});
-		};
-		const handleScroll = () => {
-			if (rangeFrame !== null) return;
-			rangeFrame = requestAnimationFrame(() => {
-				rangeFrame = null;
-				emitRange();
-			});
-		};
-		if (isActive) untrack(emitRange);
-		scrollElement.addEventListener('scroll', handleScroll, { passive: true });
-		return () => {
-			scrollElement.removeEventListener('scroll', handleScroll);
-			if (rangeFrame !== null) cancelAnimationFrame(rangeFrame);
-		};
-	});
-
-	onDestroy(() => virtual.destroy());
 </script>
 
 {#snippet renderRow(row: GitVirtualReviewRow)}
@@ -462,8 +59,8 @@
 
 <div
 	bind:this={viewportRef}
-	{@attach virtual.viewport}
-	{@attach primaryScrollRegion}
+	{@attach diff.viewportAttachment}
+	{@attach diff.scrollRegionAttachment}
 	class="min-h-0 flex-1 overflow-auto bg-muted/15"
 	style:overflow-anchor="none"
 	data-git-virtual-diff-root
@@ -477,25 +74,29 @@
 	{:else}
 		<div
 			class="relative w-full"
-			style:height={`${totalHeight}px`}
+			style:height={`${diff.totalHeight}px`}
 			data-git-virtual-diff-sizer
-			{@attach virtual.sizer}
+			{@attach diff.sizerAttachment}
 		>
-			{#if pinnedFileHeader}
+			{#if diff.pinnedFileHeader}
 				<div class="sticky top-0 z-20 h-0" data-git-pinned-file-header-host>
 					<div
 						class="absolute inset-x-0 top-0"
 						data-git-pinned-file-header
-						data-file-path={pinnedFileHeader.filePath}
+						data-file-path={diff.pinnedFileHeader.filePath}
 					>
-						{@render renderRow(pinnedFileHeader)}
+						{@render renderRow(diff.pinnedFileHeader)}
 					</div>
 				</div>
 			{/if}
 
-			<div class="absolute inset-x-0" style:top={`${windowStart}px`} data-git-virtual-row-window>
-				{#each renderedVirtualItems as rendered (rendered.virtualItem.key)}
-					{@const isPinnedOriginal = pinnedFileHeader?.id === rendered.row.id}
+			<div
+				class="absolute inset-x-0"
+				style:top={`${diff.windowStart}px`}
+				data-git-virtual-row-window
+			>
+				{#each diff.renderedVirtualItems as rendered (rendered.virtualItem.key)}
+					{@const isPinnedOriginal = diff.pinnedFileHeader?.id === rendered.row.id}
 					{@const hidePinnedOriginal = isPinnedOriginal && !rowOwnsViewportFocus(rendered.row.id)}
 					<div
 						data-index={rendered.virtualItem.index}
@@ -503,7 +104,7 @@
 						data-git-virtual-row-id={rendered.row.id}
 						aria-hidden={hidePinnedOriginal}
 						inert={hidePinnedOriginal}
-						{@attach virtual.item(rendered.virtualItem.key)}
+						{@attach diff.rowAttachment(rendered.virtualItem.key)}
 					>
 						{@render renderRow(rendered.row)}
 					</div>

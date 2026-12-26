@@ -120,20 +120,17 @@ for (const viewport of [{ name: 'wide', width: 1280, height: 900 }, { name: 'com
         const input = page.getByPlaceholder('Reply...', { exact: true });
         await input.fill('Synthetic retained draft');
         const before = await composer.boundingBox();
-        phase('saving a deferred preference while continuation transport is held');
+        phase('regrouping from another tab while a continuation is held');
         const heldReads = requests.length;
-        await page.evaluate(() => {
-          const key = 'pref_local_settings';
-          const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), combineToolUseMessages: false });
-          localStorage.setItem(key, newValue);
-          window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
-        });
-        const refresh = page.getByRole('dialog', { name: 'Refresh required', exact: true });
-        await browserExpect(refresh).toBeVisible();
-        await refresh.getByRole('button', { name: 'Later', exact: true }).click();
-        await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(1);
+        await browserExpect(input).toBeFocused();
+        await page.evaluate(changeGrouping, false);
+        await browserExpect(page.getByRole('dialog', { name: 'Refresh required' })).toHaveCount(0);
+        await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(0);
         expect(requests.length).toBe(heldReads);
-        await input.focus();
+        await browserExpect(input).toBeFocused();
+        await page.evaluate(changeGrouping, true);
+        await browserExpect.poll(() => requests.length).toBe(heldReads + 1);
+        await browserExpect(feed.locator('[data-chat-tool-group-count="585"]')).toBeVisible();
         await browserExpect(input).toBeFocused();
         release();
         phase('completion without first-paint or composer disruption');
@@ -177,11 +174,19 @@ for (const viewport of [{ name: 'wide', width: 1280, height: 900 }, { name: 'com
   }, 150_000);
 }
 
-for (const combined of [true, false]) {
-  test(`combination preference waits for an explicit refresh (initially ${combined})`, async () => {
-    await withChromiumFixture(`combined-refresh-${combined}`, async ({ integration, page }, phase) => {
+function changeGrouping(combineToolUseMessages: boolean): void {
+  const key = 'pref_local_settings';
+  const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), combineToolUseMessages });
+  localStorage.setItem(key, newValue);
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+}
+
+for (const { combined, width } of [{ combined: true, width: 1280 }, { combined: false, width: 390 }]) {
+  test(`combination preference regroups without reloading (initially ${combined})`, async () => {
+    await withChromiumFixture(`combined-switch-${combined}`, async ({ integration, page }, phase) => {
       const { chatId } = await seedCombinedAnchorHistory(integration);
       await page.goto(integration.garcon.baseUrl);
+      await page.setViewportSize({ width, height: 900 });
       await page.evaluate(seedLocalSettings, { combineToolUseMessages: combined });
       const reads: string[] = [];
       page.on('request', request => {
@@ -198,52 +203,72 @@ for (const combined of [true, false]) {
       if (!combined) expect(reads.every(path => path === oldEndpoint)).toBe(true);
       const loadedReads = [...reads];
       const composer = page.getByPlaceholder('Reply...', { exact: true });
-      await composer.fill('Synthetic refresh draft');
+      await composer.fill('Synthetic grouping draft');
       const openSettings = async () => {
+        if (width === 390) await page.getByRole('button', { name: 'Menu', exact: true }).click();
         await page.getByRole('button', { name: 'More actions', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
         const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
         await settings.getByRole('tab', { name: 'Behavior', exact: true }).click();
         return settings;
       };
-      phase('saving a preference without changing the active feed');
-      const settings = await openSettings();
-      const toggle = settings.getByRole('switch', { name: 'Combine tool use messages', exact: true });
-      await toggle.click();
-      const refresh = page.getByRole('dialog', { name: 'Refresh required', exact: true });
-      await browserExpect(refresh).toBeVisible();
-      const artifacts = join(import.meta.dir, '../../artifacts/chromium');
-      await mkdir(artifacts, { recursive: true });
-      for (const width of [1280, 390]) {
-        await page.setViewportSize({ width, height: 900 });
-        expect(await refresh.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-        await page.screenshot({ path: join(artifacts, `combination-refresh-${combined}-${width}.png`) });
+      for (const enabled of [!combined, combined]) {
+        phase(`switching grouping to ${enabled} at ${width}px`);
+        const node = await composer.elementHandle();
+        const settings = await openSettings();
+        await settings.getByRole('switch', { name: 'Combine tool use messages', exact: true }).click();
+        await browserExpect(page.getByRole('dialog', { name: 'Refresh required' })).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await settings.waitFor({ state: 'detached' });
+        if (width === 390) {
+          const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
+          await drawer.waitFor({ state: 'visible' });
+          await page.keyboard.press('Escape');
+          await drawer.waitFor({ state: 'detached' });
+        }
+        await browserExpect(feed.getByText(COMBINED_RESPONSE, { exact: true })).toBeVisible();
+        await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(enabled ? 1 : 0);
+        if (enabled) await browserExpect(feed.locator('[data-chat-tool-group-count="585"]')).toBeVisible();
+        await browserExpect(composer).toHaveValue('Synthetic grouping draft');
+        expect(await composer.evaluate((element, original) => element === original, node)).toBe(true);
       }
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await refresh.getByRole('button', { name: 'Later', exact: true }).click();
-      await settings.getByRole('button', { name: 'Close', exact: true }).click();
-      await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(combined ? 1 : 0);
-      await browserExpect(composer).toHaveValue('Synthetic refresh draft');
-      expect(reads).toEqual(loadedReads);
-
-      phase('refreshing into the saved mode');
-      await openSettings();
-      await toggle.click();
-      await browserExpect(refresh).toHaveCount(0);
-      await toggle.click();
-      await browserExpect(refresh).toBeVisible();
-      reads.length = 0;
-      await refresh.getByRole('button', { name: 'Refresh', exact: true }).click();
-      await browserExpect(feed.getByText(COMBINED_RESPONSE, { exact: true })).toBeVisible();
-      await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(combined ? 0 : 1);
-      if (!combined) await browserExpect(feed.locator('[data-chat-tool-group-count="585"]')).toBeVisible();
-      await browserExpect(refresh).toHaveCount(0);
-      const newEndpoint = combined ? '/api/v1/chats/messages' : '/api/v1/chats/combined-messages';
-      await browserExpect.poll(() => reads).toContain(newEndpoint);
-      if (combined) expect(reads.every(path => path === newEndpoint)).toBe(true);
+      expect(reads).toEqual(combined ? loadedReads : [...loadedReads, '/api/v1/chats/combined-messages']);
     });
   }, 150_000);
 }
+
+test('regrouping keeps an attached draft during a running turn', async () => {
+  await withChromiumFixture('combined-running-draft', async ({ integration, page }) => {
+    const { client, directAgents, fakeProviders, dirs } = integration;
+    const agent = directAgents.openAi;
+    await client.put(`/api/v1/api-providers?id=${agent.provider.providerId}`, {
+      endpoint: { id: agent.provider.endpointId, supportsImages: true },
+    });
+    const chatId = integration.newChatId();
+    const content = 'Synthetic running turn';
+    const held = fakeProviders.openAi.holdNext({ lastUserText: content });
+    try {
+      await client.startDirectChat({ chatId, content, projectPath: dirs.project, agent });
+      await held.received;
+      await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+      const composer = page.locator('[data-composer]');
+      const editor = composer.locator('textarea');
+      await editor.fill('Unsent draft');
+      const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+      await composer.locator('input[type="file"]').setInputFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: image });
+      const attachment = page.getByRole('button', { name: 'Remove attachment synthetic.png', exact: true });
+      await browserExpect(attachment).toBeVisible();
+      for (const enabled of [false, true]) {
+        await page.evaluate(changeGrouping, enabled);
+        await browserExpect(editor).toHaveValue('Unsent draft');
+        await browserExpect(attachment).toBeVisible();
+        await client.waitForProcessing(chatId, true);
+      }
+    } finally {
+      held.releaseText('Synthetic completed turn');
+    }
+  });
+}, 150_000);
 
 test('pinned combined coverage remains at the end with rows taller than their estimates', async () => {
   await withChromiumFixture('combined-anchor-tall', async ({ integration, page, context }, phase) => {

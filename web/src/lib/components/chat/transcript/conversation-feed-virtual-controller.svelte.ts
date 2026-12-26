@@ -606,7 +606,11 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 			if (!key) return 'target-missing';
 			const releaseTarget = this.options.retention.acquire(key, 'target');
 			try {
-				const { viewportOffset } = options;
+				const isSummary = model.items[resolved.index]?.kind === 'tool-group';
+				const changedKind = target.kind === 'presentation-row' && Boolean(target.fromRow) === isSummary;
+				const viewportOffset = changedKind && options.viewportOffset !== undefined
+					? Math.max(0, options.viewportOffset)
+					: options.viewportOffset;
 				const align = viewportOffset === undefined ? (options.align ?? 'center') : 'start';
 				if (viewportOffset !== undefined && target.kind !== 'dom-anchor') {
 					this.#readingRestore = { kind: 'item', token, key, viewportOffset };

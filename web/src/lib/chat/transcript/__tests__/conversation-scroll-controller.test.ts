@@ -39,7 +39,7 @@ function scrollState(
 	overrides: Partial<ConversationScrollState> = {},
 ): MutableConversationScrollState {
 	return {
-		combinedMode: false,
+		combineMessages: false,
 		nextBeforeOrdinal: 100,
 		loadedThroughOrdinal: 200,
 		hasPendingAnchorDemand: vi.fn(() => false),
@@ -1183,7 +1183,7 @@ describe('ConversationScrollController', () => {
 		});
 		const fixture = controllerFixture({
 			viewport,
-			state: { combinedMode, canLoadEarlier: true, loadEarlierPage },
+			state: { combineMessages: combinedMode, canLoadEarlier: true, loadEarlierPage },
 		});
 		await fixture.controller.fillUnderfilledViewport();
 		expect(loadEarlierPage).toHaveBeenCalledTimes(75);
@@ -1267,7 +1267,7 @@ describe('ConversationScrollController', () => {
 		});
 		const { controller } = controllerFixture({
 			viewport,
-			state: { combinedMode: true, canLoadEarlier: true, loadEarlierPage },
+			state: { combineMessages: true, canLoadEarlier: true, loadEarlierPage },
 		});
 		await controller.fillUnderfilledViewport();
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
@@ -1675,7 +1675,7 @@ describe('ConversationScrollController', () => {
 		});
 		const { controller, state } = controllerFixture({
 			viewport,
-			state: { combinedMode: true, isLoadingMessages: true, canLoadEarlier: true, loadEarlierPage },
+			state: { combineMessages: true, isLoadingMessages: true, canLoadEarlier: true, loadEarlierPage },
 		});
 		controller.prepareInitialBottomRestore('chat-1');
 		expect(viewport.cancelPendingLayoutMutation).toHaveBeenCalledOnce();
@@ -1709,7 +1709,7 @@ describe('ConversationScrollController', () => {
 				return 'cancelled';
 			}),
 		});
-		const fixture = controllerFixture({ viewport, state: { combinedMode: true } });
+		const fixture = controllerFixture({ viewport, state: { combineMessages: true } });
 		const fill = vi.spyOn(fixture.controller, 'fillUnderfilledViewport').mockResolvedValue();
 		fixture.controller.prepareInitialBottomRestore('chat-1');
 		fixture.controller.noteUserScrollIntent();
@@ -1720,7 +1720,7 @@ describe('ConversationScrollController', () => {
 
 	it('does not start a completed restore for a chat that was switched away', async () => {
 		const fixture = controllerFixture({
-			state: { combinedMode: true },
+			state: { combineMessages: true },
 		});
 		const fill = vi.spyOn(fixture.controller, 'fillUnderfilledViewport').mockResolvedValue();
 		fixture.controller.prepareInitialBottomRestore('chat-1');
@@ -2064,7 +2064,7 @@ describe('ConversationScrollController', () => {
 		let pending = true;
 		const loadEarlierPage = vi.fn(async () => { pending = false; return 'loaded' as const; });
 		const { controller } = controllerFixture({ state: {
-			combinedMode: true, canLoadEarlier: true, hasPendingAnchorDemand: () => pending, loadEarlierPage,
+			combineMessages: true, canLoadEarlier: true, hasPendingAnchorDemand: () => pending, loadEarlierPage,
 		} });
 		await controller.fillUnderfilledViewport();
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
@@ -2075,7 +2075,7 @@ describe('ConversationScrollController', () => {
 		let pages = 0;
 		const viewport = fakeViewport({ readViewportFill: vi.fn(() => pages < 2 ? 'underfilled' : 'overflow') });
 		const { controller, state } = controllerFixture({ viewport, state: {
-			combinedMode: true, canLoadEarlier: true,
+			combineMessages: true, canLoadEarlier: true,
 			loadEarlierPage: vi.fn(async () => { pages += 1; return 'loaded' as const; }),
 		} });
 		controller.setPinnedToBottom(false);
@@ -2098,7 +2098,7 @@ describe('ConversationScrollController', () => {
 			onNextMeasurement: callback => { wake = callback; return () => {}; },
 		});
 		const loadEarlierPage = vi.fn(async () => { loaded = true; return 'loaded' as const; });
-		const { controller } = controllerFixture({ viewport, state: { combinedMode: true, canLoadEarlier: true, loadEarlierPage } });
+		const { controller } = controllerFixture({ viewport, state: { combineMessages: true, canLoadEarlier: true, loadEarlierPage } });
 		controller.setPinnedToBottom(false);
 		await controller.fillUnderfilledViewport();
 		expect(loadEarlierPage).not.toHaveBeenCalled();
@@ -2116,7 +2116,7 @@ describe('ConversationScrollController', () => {
 		const loadEarlierPage = vi.fn<ConversationScrollState['loadEarlierPage']>()
 			.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
 			.mockImplementation(async () => { pending = false; return 'loaded'; });
-		const { controller } = controllerFixture({ state: { combinedMode: true, canLoadEarlier: true,
+		const { controller } = controllerFixture({ state: { combineMessages: true, canLoadEarlier: true,
 			hasPendingAnchorDemand: () => pending, loadEarlierPage } });
 		const fill = controller.fillUnderfilledViewport();
 		await vi.waitFor(() => expect(loadEarlierPage).toHaveBeenCalledOnce());
@@ -2130,7 +2130,7 @@ describe('ConversationScrollController', () => {
 	it('does not hold first paint while a combined coverage fetch is awaiting transport', async () => {
 		let release!: (result: 'invalidated') => void;
 		const loadEarlierPage = vi.fn<ConversationScrollState['loadEarlierPage']>(() => new Promise(resolve => { release = resolve; }));
-		const { controller, viewport } = controllerFixture({ state: { combinedMode: true, canLoadEarlier: true,
+		const { controller, viewport } = controllerFixture({ state: { combineMessages: true, canLoadEarlier: true,
 			hasPendingAnchorDemand: () => true, loadEarlierPage } });
 		const fill = controller.fillUnderfilledViewport();
 		await vi.waitFor(() => expect(loadEarlierPage).toHaveBeenCalledOnce());
@@ -2150,7 +2150,7 @@ describe('ConversationScrollController', () => {
 			expect(await options?.applicationGate?.()).toBe('apply');
 			return 'loaded';
 		});
-		const { controller } = controllerFixture({ viewport, state: { combinedMode: true, canLoadEarlier: true, loadEarlierPage } });
+		const { controller } = controllerFixture({ viewport, state: { combineMessages: true, canLoadEarlier: true, loadEarlierPage } });
 		expect(await controller.requestPage('earlier', 'button')).toBe('loaded');
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
 		expect(viewport.waitForLayout.mock.calls.length).toBeGreaterThanOrEqual(4);
@@ -2163,7 +2163,7 @@ describe('ConversationScrollController', () => {
 		const loadEarlierPage = vi.fn(async () => { underfilled = false; return 'loaded' as const; });
 		const { controller } = controllerFixture({ viewport,
 			scroller: { clientHeight: 400, clientWidth: 600 },
-			state: { combinedMode: true, canLoadEarlier: true, loadEarlierPage },
+			state: { combineMessages: true, canLoadEarlier: true, loadEarlierPage },
 		});
 		controller.setPinnedToBottom(false);
 		const dispose = controller.observeScrollContainerResize();
@@ -2181,7 +2181,7 @@ describe('ConversationScrollController', () => {
 		const viewport = fakeViewport({ waitForLayout: vi.fn<ConversationViewportPort['waitForLayout']>()
 			.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
 			.mockResolvedValue('settled') });
-		const { controller } = controllerFixture({ viewport, state: { combinedMode: true } });
+		const { controller } = controllerFixture({ viewport, state: { combineMessages: true } });
 		const fill = controller.fillUnderfilledViewport();
 		controller.prepareInitialBottomRestore('chat-1');
 		const unmount = mountInitialBottomRestoreEffect(controller);
@@ -2197,7 +2197,7 @@ describe('ConversationScrollController', () => {
 
 	it('does not automatically retry a combined page error after hiding and showing', async () => {
 		const loadEarlierPage = vi.fn(async () => 'loaded' as const);
-		const { controller } = controllerFixture({ state: { combinedMode: true, canLoadEarlier: true, loadEarlierPage,
+		const { controller } = controllerFixture({ state: { combineMessages: true, canLoadEarlier: true, loadEarlierPage,
 			hasPendingAnchorDemand: () => true,
 			pageStates: { earlier: { status: 'error', error: 'Synthetic failure' }, later: { status: 'idle', error: null } },
 		} });

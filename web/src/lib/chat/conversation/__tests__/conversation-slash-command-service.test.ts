@@ -315,7 +315,7 @@ describe('ConversationSlashCommandService', () => {
 		expect(composerState.inputText).toBe('/move bottom');
 	});
 	beforeEach(() => {
-		vi.clearAllMocks();
+		vi.resetAllMocks();
 	});
 
 	it('routes supported steering before queue policy despite a stale processing projection', () => {
@@ -2112,6 +2112,8 @@ const commandBehaviorCases: readonly CommandBehaviorCase[] = [
 	{ name: 'fork with message and file', command: 'fork', text: '/fork Continue', attachments: true, api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
 	{ name: 'fork draft', command: 'fork', text: '/fork Continue', status: 'draft', notice: 'Cannot fork a draft chat. Select an existing chat first.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'fork while running unsupported', command: 'fork', text: '/fork Continue', isProcessing: true, notice: 'Cannot fork while chat is processing', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'bare fork attachments', command: 'fork', text: '/fork', executionPolicy: 'conversation', attachments: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'bare fork attachments while running', command: 'fork', text: '/fork', executionPolicy: 'conversation', attachments: true, isProcessing: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'literal bare fork attachments', command: 'fork', text: '/fork', executionPolicy: 'literal', attachments: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'literal bare fork attachments take precedence', command: 'fork', text: '/fork', executionPolicy: 'literal', attachments: true, isProcessing: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'unsupported fork continues', command: 'fork', text: '/fork Continue', supportsFork: false, expected: { kind: 'continue', content: '/fork Continue' } },
@@ -2119,6 +2121,8 @@ const commandBehaviorCases: readonly CommandBehaviorCase[] = [
 	{ name: 'handoff draft', command: 'handoff', text: '/handoff Continue', status: 'draft', notice: 'Start the chat before handing it off.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'handoff message required', command: 'handoff', text: '/handoff', notice: '/handoff needs a message for the new chat.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'compact success', command: 'compact', text: '/compact keep decisions', api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'compact attachments', command: 'compact', text: '/compact', executionPolicy: 'conversation', attachments: true, notice: 'Compact commands are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'compact attachments while running', command: 'compact', text: '/compact', executionPolicy: 'conversation', attachments: true, isProcessing: true, notice: 'Compact commands are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'compact draft', command: 'compact', text: '/compact', status: 'draft', notice: 'Cannot compact a draft chat. Send a message first.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'rename failure restores', command: 'rename', text: '/rename Synthetic title', result: 'failure', api: true, clear: true, restore: 'restored', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'move failure restores', command: 'move', text: '/move top', result: 'failure', api: true, clear: true, restore: 'restored', expected: { kind: 'handled', outcome: 'rejected' } },
@@ -2141,7 +2145,7 @@ const commandBehaviorCases: readonly CommandBehaviorCase[] = [
 
 describe('slash command behavior table', () => {
 	beforeEach(() => {
-		vi.clearAllMocks();
+		vi.resetAllMocks();
 	});
 
 	it.each(commandBehaviorCases)('$name', async (testCase) => {
@@ -2294,6 +2298,10 @@ describe('slash command behavior table', () => {
 		} else {
 			expect(composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
 			expect(composerState.inputText).toBe(testCase.clear ? '' : testCase.text);
+			if (!testCase.clear) {
+				expect(composerState.images).toHaveLength(attachment ? 1 : 0);
+				if (attachment) expect(composerState.images[0]).toBe(attachment);
+			}
 		}
 		if (testCase.notice) {
 			const content = noticesByChatId[chat.id]?.at(-1)?.content;
@@ -2317,6 +2325,12 @@ describe('slash command behavior table', () => {
 			}
 			if (testCase.command === 'handoff') expect(mockSelfHandoffRunChat).toHaveBeenCalledTimes(attempts);
 			if (testCase.command === 'compact') expect(mockCompactChat).toHaveBeenCalledTimes(attempts);
+		} else {
+			expect(mockCompactChat).not.toHaveBeenCalled();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+			expect(mockScheduleChatPrompt).not.toHaveBeenCalled();
 		}
 	});
 });

@@ -7,7 +7,7 @@ import type {
 	getChatSessions, getConversationPanels, getModelCatalog, getGitBranchActions,
 	getWorkspaceCoordinator, getAppShell,
 } from '$lib/context';
-import { StaleConversationSurfaceError, type ConversationPanelActions } from './conversation-panel-actions.js';
+import { StaleConversationSurfaceError, type ConversationPanelActions } from '$lib/chat/conversation/conversation-panel-actions.js';
 
 interface PanelActionOptions {
 	conversationPanels: Pick<ReturnType<typeof getConversationPanels>, 'panel' | 'loadChatSnapshot'>;

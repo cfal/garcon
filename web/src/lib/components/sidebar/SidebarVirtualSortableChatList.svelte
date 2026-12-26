@@ -1,569 +1,66 @@
 <script lang="ts">
-	import type { SidebarRowActions } from './sidebar-row-actions.js';
-	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
-	import { onDestroy, onMount, untrack } from 'svelte';
-	import * as m from '$lib/paraglide/messages.js';
-	import type { DropTargetRecord, Input } from '@atlaskit/pragmatic-drag-and-drop/types';
 	import { getAppShell, getWorkspaceWindowDnd } from '$lib/context';
 	import SidebarProjectHeaderRow from './SidebarProjectHeaderRow.svelte';
 	import SidebarExecutorHeaderRow from './SidebarExecutorHeaderRow.svelte';
 	import SidebarSectionHeaderRow from './SidebarSectionHeaderRow.svelte';
 	import SidebarVirtualSortableChatRow from './SidebarVirtualSortableChatRow.svelte';
 	import SidebarTreeGuides from './SidebarTreeGuides.svelte';
-	import {
-		CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
-		computeSidebarSeparatorItems,
-		showsSidebarTreeGuides,
-		sidebarDisplayRows,
-		SIDEBAR_WORKFLOW_RUN_KEY_PREFIX,
-		type SidebarVirtualChatRow,
-		type SidebarVirtualRow,
-	} from '../../sidebar/display/sidebar-virtual-chat-list';
-	import {
-		mountedElementForScrollTarget as domMountedElementForScrollTarget,
-		pointIsInsideViewport,
-		sidebarScrollTargetForChat,
-	} from './sidebar-chat-list-dom';
-	import {
-		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		type SidebarDisplayOptions,
-	} from '../../sidebar/display/sidebar-display-options';
-	import type { SidebarWorkflowControls } from '../../sidebar/display/sidebar-workflow-controls';
-	import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
-	import {
-		SidebarOrderController,
-		type SidebarChatReorderRequest,
-	} from '$lib/sidebar/display/sidebar-order-controller.svelte';
-	import {
-		getSidebarChatDragData,
-		isSidebarChatDragData,
-		resolveSidebarDropInstruction,
-		type SidebarChatDragData,
-		type SidebarDropInstruction,
-	} from './sidebar-pragmatic-dnd';
-	import { sidebarPointDropContext, sidebarFallbackDropInstruction } from './sidebar-drop-targets';
-	import {
-		captureDragPresentation,
-		dragPresentationMatches,
-		type DragPresentationSnapshot,
-	} from './sidebar-drag-presentation.js';
-	import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
-	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import { SidebarVirtualChatListController } from './SidebarVirtualChatListController.js';
+	import { showsSidebarTreeGuides } from '../../sidebar/display/sidebar-virtual-chat-list';
 	import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
-	import { SidebarTouchPressController } from './sidebar-touch-press-controller.js';
 	import {
-		bindSidebarAutoScroll,
-		bindSidebarDesktopReorder,
-	} from './sidebar-desktop-reorder-controller.js';
+		SidebarVirtualSortableChatListState,
+		type SidebarVirtualSortableChatListProps,
+	} from './sidebar-virtual-sortable-chat-list-state.svelte.js';
 
-	interface SidebarVirtualSortableChatListProps {
-		actions: SidebarRowActions;
-		rows: SidebarVirtualRow[];
-		viewportRef: HTMLElement | null;
-		viewportHeight: number;
-		selectedChatId: string | null;
-		currentTime: Date;
-		isMobile: boolean;
-		isFiltered: boolean;
-		isMultiSelectMode?: boolean;
-		isMultiSelected?: (chatId: string) => boolean;
-		displayOptions?: SidebarDisplayOptions;
-		reorder: SidebarOrderController;
-		onPersistReorder: (request: SidebarChatReorderRequest) => void;
-		newWindowEdges: WorkspaceSplitAdmissions;
-		onToggleProjectCollapsed?: (projectKey: string) => void;
-		onNewProjectChat?: (project: NewChatProjectTarget) => void;
-		workflowControls?: SidebarWorkflowControls;
-	}
-
-	let {
+	let props: SidebarVirtualSortableChatListProps = $props();
+	const {
 		actions,
-		rows,
-		viewportRef,
-		viewportHeight,
 		selectedChatId,
 		currentTime,
 		isMobile,
 		isFiltered,
-		isMultiSelectMode = false,
+		isMultiSelectMode,
 		isMultiSelected,
-		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		reorder,
-		onPersistReorder,
+		displayOptions,
 		newWindowEdges,
 		onToggleProjectCollapsed,
 		onNewProjectChat,
 		workflowControls,
-	}: SidebarVirtualSortableChatListProps = $props();
+	} = $derived(props);
 
-	const appShell = getAppShell();
-	const workspaceChatDrag = new SidebarWorkspaceChatDragBridge(getWorkspaceWindowDnd());
-	const instanceId = Symbol('sidebar-chat-list');
-	const desktopBottomPadding = 16;
-	const mobileBottomPadding = 112;
-
-	let activeDrop = $state.raw<SidebarDropInstruction | null>(null);
-	let draggingChatId = $state<string | null>(null);
-	let dragScopeKey: string | null = null;
-	let dragPresentation: DragPresentationSnapshot | null = null;
 	let listWidth = $state(0);
-	let separatorPixelRatio = $state(1);
-	let pendingRecenter = $state<string | null>(null);
-	let bottomPadding = $derived(isMobile ? mobileBottomPadding : desktopBottomPadding);
-	let dragEnabled = $derived(!isMultiSelectMode);
-	let reorderEnabled = $derived(
-		dragEnabled && displayOptions.sortMode === 'manual' && !reorder.busy,
-	);
-	function filteredMoveBoundaryLabels() {
-		return { first: m.sidebar_move_first_filtered(), last: m.sidebar_move_last_filtered() };
-	}
-	const moveBoundaryLabels = $derived.by(() => {
-		if (isFiltered) return filteredMoveBoundaryLabels();
-		if (
-			displayOptions.nestDelegatedChats ||
-			displayOptions.groupingFields.some((field) => field.enabled)
-		) {
-			return { first: m.sidebar_move_first_group(), last: m.sidebar_move_last_group() };
-		}
-		return undefined;
-	});
-	const delegatedMoveBoundaryLabels = $derived(
-		hidesIdleDelegatedChats(displayOptions) ? filteredMoveBoundaryLabels() : moveBoundaryLabels,
-	);
-	const sortableRows = $derived(
-		rows.map((row) => (row.type === 'workflow-run' ? row.sortable : row)),
-	);
-	const indicatorIndex = $derived.by(() => {
-		const drop = activeDrop;
-		if (!drop) return -1;
-		let index = sortableRows.findIndex(
-			(row) => row.type === 'chat' && row.chat.id === drop.targetChatId,
-		);
-		if (index < 0 || drop.closestEdge === 'top') return index;
-		const depth = rows[index].depth;
-		while (index + 1 < rows.length && rows[index + 1].depth > depth) index++;
-		return index;
-	});
-	$effect(() => {
-		const chatId = draggingChatId;
-		if (!chatId) return;
-		const source = chatRowForId(chatId);
-		if (!source) {
-			untrack(() => {
-				workspaceChatDrag.endIfOwned(chatId);
-				reorder.cancel();
-				touchPress.cancel();
-				clearDragPresentation();
-			});
-			return;
-		}
-		if (!reorder.activeList) return;
-		if (
-			!reorderEnabled ||
-			reorder.dragPresentationChanged ||
-			!dragPresentation ||
-			!dragPresentationMatches(dragPresentation, sortableRows) ||
-			source.reorderScopeKey !== dragScopeKey ||
-			!source.reorderScopeIds.includes(source.chat.id)
-		) {
-			untrack(() => {
-				reorder.cancel();
-				touchPress.cancel();
-				activeDrop = null;
-			});
-			return;
-		}
-		untrack(() => {
-			if (activeDrop) applySidebarDropInstruction(activeDrop);
-		});
-	});
-	let separatorLineHeight = $derived(1 / Math.max(separatorPixelRatio, 1));
-
-	function syncSeparatorPixelRatio(): void {
-		separatorPixelRatio = window.devicePixelRatio || 1;
-	}
-
-	const virtual = new SidebarVirtualChatListController();
-	let virtualSnapshot = $derived(virtual.snapshot);
-	let virtualItems = $derived(virtual.items(virtualSnapshot, rows));
-	const displayRows = $derived(sidebarDisplayRows(rows, displayOptions.chatItemLayout));
-	const renderedItems = $derived.by(() => {
-		let indexesByKey: Map<string, number> | undefined;
-		return virtualItems.flatMap((virtualItem) => {
-			const row = displayRows[virtualItem.index];
-			if (row?.key === virtualItem.key) return [{ row, virtualItem }];
-			indexesByKey ??= new Map(displayRows.map((item, index) => [item.key, index]));
-			const index = indexesByKey.get(virtualItem.key);
-			if (index === undefined) return [];
-			return [{ row: displayRows[index], virtualItem: { ...virtualItem, index } }];
-		});
-	});
-	let totalHeight = $derived(virtualSnapshot.sizerSize + bottomPadding);
-	let separatorItems = $derived(
-		displayOptions.chatItemLayout === 'single-line'
-			? []
-			: computeSidebarSeparatorItems(
-					renderedItems.map(({ virtualItem }) => virtualItem),
-					displayRows,
-					separatorLineHeight,
-					separatorPixelRatio,
-				),
-	);
-	const selectedRunIndex = $derived(
-		rows.findIndex((row) => row.type === 'workflow-run' && row.selected),
-	);
-	const selectedTarget = $derived(
-		selectedRunIndex >= 0
-			? { index: selectedRunIndex, workflowKey: rows[selectedRunIndex].key }
-			: selectedChatId
-				? sidebarScrollTargetForChat(rows, selectedChatId, 'nearest')
-				: null,
-	);
-	const highlightedIndex = $derived(isMultiSelectMode ? undefined : selectedTarget?.index);
-	let selectedBackgroundItem = $derived.by(() => {
-		if (highlightedIndex === undefined) return null;
-		const separatorSlot =
-			displayOptions.chatItemLayout === 'single-line' ? 0 : CHAT_ROW_SEPARATOR_SLOT_HEIGHT;
-
-		for (const { row, virtualItem } of renderedItems) {
-			if (virtualItem.index !== highlightedIndex) continue;
-			if (row.type !== 'chat' && !(row.type === 'workflow-run' && workflowControls)) continue;
-
-			const top = virtualItem.start > 0 ? virtualItem.start - separatorSlot : virtualItem.start;
-			return {
-				key: row.key ?? virtualItem.key,
-				top,
-				height: virtualItem.start + virtualItem.size - top,
-			};
-		}
-
-		return null;
-	});
-
-	let hadPendingMove = false;
-	$effect.pre(() => {
-		const hasPendingMove = reorder.hasPendingMove;
-		const geometry = {
-			rows,
-			chatItemLayout: displayOptions.chatItemLayout,
-			showProjectPath: displayOptions.showProjectPath,
-			chatFontScale: displayOptions.chatFontScale,
-			preserveScrollOffset: hadPendingMove !== hasPendingMove,
-		};
-		hadPendingMove = hasPendingMove;
-		untrack(() => virtual.update(geometry));
-	});
-	$effect(() => {
-		const element = viewportRef;
-		if (!element) return;
-		const cleanup = virtual.viewport(element);
-		return cleanup;
-	});
-	$effect(() => {
-		if (!pendingRecenter) return;
-		if (pendingRecenter !== selectedChatId || (viewportRef && scrollSelectionIntoView()))
-			pendingRecenter = null;
-	});
-	const desktopViewport = $derived(isMobile ? null : viewportRef);
-	const autoScrollViewport = $derived(
-		viewportHeight > 0 && totalHeight > viewportHeight && rows.length > 0 ? desktopViewport : null,
-	);
-	$effect(() => {
-		const element = autoScrollViewport;
-		if (!element) return;
-		return bindSidebarAutoScroll(element, instanceId, () => reorderEnabled);
-	});
-	$effect(() => {
-		const viewport = desktopViewport;
-		if (!viewport) return;
-		return bindSidebarDesktopReorder(viewport, {
-			instanceId,
-			canReorder: () => reorderEnabled,
-			preview: previewSidebarDrop,
-			finish: finishSidebarDrop,
-		});
-	});
-
-	function clearDragPresentation(): void {
-		activeDrop = null;
-		draggingChatId = null;
-		dragScopeKey = null;
-		dragPresentation = null;
-	}
-
-	function startSidebarDrag(row: SidebarVirtualChatRow): void {
-		if (!dragEnabled) return;
-		touchPress.cancel();
-		clearDragPresentation();
-		draggingChatId = row.chat.id;
-		dragScopeKey = row.reorderScopeKey;
-		dragPresentation = captureDragPresentation(sortableRows);
-		if (reorderEnabled) {
-			reorder.begin(row.list, row.chat.id, { ids: row.reorderScopeIds });
-		}
-		if ('run' in row.chat) workspaceChatDrag.beginRun(row.chat.run.runId);
-		else workspaceChatDrag.begin(row.chat.id);
-	}
-
-	function cancelUnmountedDragSource(chatId: string): void {
-		touchPress.sourceUnmounted(chatId);
-		if (draggingChatId !== chatId || chatRowForId(chatId)) return;
-		if (!reorderEnabled) return;
-		if (reorder.activeList) reorder.cancel();
-		clearDragPresentation();
-		workspaceChatDrag.endIfOwned(chatId);
-	}
-
-	function pointDropInstruction(
-		source: SidebarChatDragData,
-		clientX: number,
-		clientY: number,
-	): SidebarDropInstruction | null {
-		const context = sidebarPointDropContext(
-			viewportRef,
-			instanceId,
-			source,
-			clientX,
-			clientY,
-			sortableRows,
-		);
-		return sidebarFallbackDropInstruction(source, context, activeDrop);
-	}
-
-	function desktopDropInstruction(
-		source: SidebarChatDragData,
-		dropTargets: DropTargetRecord[],
-		input: Input,
-	): SidebarDropInstruction | null {
-		if (!viewportRef || !pointIsInsideViewport(viewportRef, input.clientX, input.clientY))
-			return null;
-		return (
-			resolveSidebarDropInstruction(source, dropTargets) ??
-			pointDropInstruction(source, input.clientX, input.clientY)
-		);
-	}
-
-	function isCurrentDrop(instruction: SidebarDropInstruction): boolean {
-		const source = chatRowForId(instruction.sourceChatId);
-		const target = chatRowForId(instruction.targetChatId);
-		return (
-			source?.reorderScopeKey === instruction.sourceScopeKey &&
-			target?.reorderScopeKey === instruction.sourceScopeKey &&
-			source.reorderScopeIds.includes(target.chat.id)
-		);
-	}
-
-	function applySidebarDropInstruction(instruction: SidebarDropInstruction | null): void {
-		if (!instruction || !isCurrentDrop(instruction)) {
-			reorder.clearPreview();
-			activeDrop = null;
-			return;
-		}
-		const valid = reorder.preview({
-			list: instruction.sourceList,
-			sourceChatId: instruction.sourceChatId,
-			targetChatId: instruction.targetChatId,
-			closestEdge: instruction.closestEdge,
-		});
-		activeDrop = valid ? instruction : null;
-	}
-
-	function persistReorderRequest(request: SidebarChatReorderRequest | null): void {
-		if (!request) return;
-		onPersistReorder(request);
-	}
-
-	function finishReorder(
-		list: PersistedChatOrderGroup,
-		instruction: SidebarDropInstruction | null,
-	): void {
-		if (!instruction) {
-			reorder.cancel();
-			return;
-		}
-		applySidebarDropInstruction(instruction);
-		persistReorderRequest(reorder.finish(list));
-	}
-
-	function previewSidebarDrop(
-		sourceData: unknown,
-		dropTargets: DropTargetRecord[],
-		input: Input,
-	): void {
-		if (!isSidebarChatDragData(sourceData) || sourceData.instanceId !== instanceId) return;
-		if (draggingChatId !== sourceData.chatId) return;
-		if (!reorderEnabled || reorder.activeChatId !== sourceData.chatId) return;
-		applySidebarDropInstruction(desktopDropInstruction(sourceData, dropTargets, input));
-	}
-
-	function finishSidebarDrop(
-		sourceData: unknown,
-		dropTargets: DropTargetRecord[],
-		input: Input,
-	): void {
-		if (!isSidebarChatDragData(sourceData) || sourceData.instanceId !== instanceId) return;
-		if (draggingChatId !== sourceData.chatId) return;
-		if (reorderEnabled && reorder.activeChatId === sourceData.chatId) {
-			const accepted = dropTargets.some(
-				({ element, isActiveDueToStickiness }) =>
-					element === viewportRef && !isActiveDueToStickiness,
-			);
-			const instruction = accepted ? desktopDropInstruction(sourceData, dropTargets, input) : null;
-			finishReorder(sourceData.list, instruction);
-		}
-
-		clearDragPresentation();
-		setTimeout(() => {
-			workspaceChatDrag.endIfOwned(sourceData.chatId);
-		}, 0);
-	}
-
-	function rowElementFromTarget(target: EventTarget | null): HTMLElement | null {
-		if (!(target instanceof Element)) return null;
-		if (target.closest('[data-sidebar-touch-drag-ignore]')) return null;
-		return target.closest<HTMLElement>('[data-sidebar-virtual-row]');
-	}
-
-	function rowListFromElement(element: HTMLElement): PersistedChatOrderGroup | null {
-		const list = element.dataset.sidebarVirtualListRow;
-		if (list === 'pinned' || list === 'normal' || list === 'archived') return list;
-		return null;
-	}
-
-	function rowScopeFromElement(element: HTMLElement): string | null {
-		return element.dataset.sidebarVirtualReorderScope || null;
-	}
-
-	function chatRowForId(chatId: string): SidebarVirtualChatRow | null {
-		for (const row of sortableRows) {
-			if (row.type === 'chat' && row.chat.id === chatId) return row;
-		}
-		return null;
-	}
-
-	function touchReorderSource(element: HTMLElement, row: SidebarVirtualChatRow) {
-		const list = rowListFromElement(element);
-		const reorderScopeKey = rowScopeFromElement(element);
-		if (!list || !reorderScopeKey || !row.reorderScopeIds.includes(row.chat.id)) return null;
-		return getSidebarChatDragData({
-			chatId: row.chat.id,
-			list,
-			reorderScopeKey,
-			index: -1,
-			instanceId,
-		});
-	}
-
-	const touchPress = new SidebarTouchPressController({
-		canReorder: () => reorderEnabled && draggingChatId === null,
-		canSelect: (chatId) =>
-			isMobile &&
-			!isMultiSelectMode &&
-			draggingChatId === null &&
-			actions.onEnterMultiSelect !== undefined &&
-			!chatRowForId(chatId)?.key.startsWith(SIDEBAR_WORKFLOW_RUN_KEY_PREFIX) &&
-			chatRowForId(chatId)?.contextOnly !== true,
-		onSelect: (chatId) => actions.onEnterMultiSelect?.(chatId),
-		viewport: () => viewportRef,
-		scrollBy: (delta) => virtual.scrollBy(delta),
-		resolveSource(target) {
-			const element = rowElementFromTarget(target);
-			const chatId = element?.dataset.sidebarVirtualRow;
-			const row = chatId ? chatRowForId(chatId) : null;
-			if (!element || !row) return null;
-			return { chatId: row.chat.id, reorder: touchReorderSource(element, row) };
+	const list = new SidebarVirtualSortableChatListState({
+		appShell: getAppShell(),
+		workspaceChatDrag: new SidebarWorkspaceChatDragBridge(getWorkspaceWindowDnd()),
+		get props() {
+			return props;
 		},
-		onActivate(source) {
-			clearDragPresentation();
-			draggingChatId = source.chatId;
-			dragScopeKey = source.reorderScopeKey;
-			dragPresentation = captureDragPresentation(sortableRows);
-			reorder.begin(source.list, source.chatId, {
-				ids: chatRowForId(source.chatId)?.reorderScopeIds ?? [source.chatId],
-			});
-		},
-		onMove(source, x, y) {
-			applySidebarDropInstruction(pointDropInstruction(source, x, y));
-		},
-		onFinish(source, x, y) {
-			finishReorder(source.list, pointDropInstruction(source, x, y));
-			clearDragPresentation();
-		},
-		onCancel() {
-			reorder.cancel();
-			clearDragPresentation();
-		},
-	});
-
-	function scrollSelectionIntoView(): boolean {
-		const target = selectedTarget;
-		if (!target) return false;
-		if (viewportRef) {
-			const targetEl = domMountedElementForScrollTarget(viewportRef, target);
-			if (targetEl) {
-				const viewportBox = viewportRef.getBoundingClientRect();
-				const targetBox = targetEl.getBoundingClientRect();
-				if (targetBox.top >= viewportBox.top && targetBox.bottom <= viewportBox.bottom) return true;
-			}
-		}
-		return untrack(() => virtual.scrollToIndex(target.index)).kind === 'scheduled';
-	}
-	function moveToBoundary(row: SidebarVirtualChatRow, boundary: 'start' | 'end'): void {
-		if (!reorderEnabled) return;
-		persistReorderRequest(
-			reorder.moveToBoundary({ list: row.list, chatId: row.chat.id, boundary }),
-		);
-	}
-
-	function moveAdjacent(row: SidebarVirtualChatRow, offset: -1 | 1): void {
-		if (!reorderEnabled) return;
-		persistReorderRequest(reorder.moveAdjacent({ list: row.list, chatId: row.chat.id, offset }));
-	}
-
-	onMount(() =>
-		appShell.onSidebarRecenterRequested(() => {
-			const chatId = selectedChatId;
-			pendingRecenter = chatId && !scrollSelectionIntoView() ? chatId : null;
-		}),
-	);
-
-	onMount(() => {
-		syncSeparatorPixelRatio();
-		window.addEventListener('resize', syncSeparatorPixelRatio);
-		return () => window.removeEventListener('resize', syncSeparatorPixelRatio);
-	});
-
-	onDestroy(() => {
-		reorder.cancel();
-		workspaceChatDrag.endIfOwned(draggingChatId);
-		virtual.destroy();
 	});
 </script>
 
 <div
-	{@attach touchPress.attach}
+	{@attach list.touchAttachment}
 	bind:clientWidth={listWidth}
 	class="relative min-h-full"
-	style={`height:${totalHeight}px;`}
+	style={`height:${list.totalHeight}px;`}
 	data-sidebar-virtual-list
 	data-sidebar-filtered={isFiltered ? 'true' : 'false'}
 >
 	<div
 		class="absolute inset-x-0 top-0"
-		style={`height:${virtualSnapshot.sizerSize}px;`}
+		style={`height:${list.sizerSize}px;`}
 		data-sidebar-virtual-sizer
-		{@attach virtual.sizer}
+		{@attach list.sizerAttachment}
 	>
-		{#if selectedBackgroundItem}
+		{#if list.selectedBackgroundItem}
 			<div
 				aria-hidden="true"
 				class="pointer-events-none absolute inset-x-0 bg-sidebar-chat-item-selected-bg"
-				style={`top:${selectedBackgroundItem.top}px;height:${selectedBackgroundItem.height}px;`}
-				data-sidebar-virtual-list-selected-background={selectedBackgroundItem.key}
+				style={`top:${list.selectedBackgroundItem.top}px;height:${list.selectedBackgroundItem.height}px;`}
+				data-sidebar-virtual-list-selected-background={list.selectedBackgroundItem.key}
 			></div>
 		{/if}
-		{#each separatorItems as separator (separator.key)}
+		{#each list.separatorItems as separator (separator.key)}
 			<div
 				aria-hidden="true"
 				class="pointer-events-none absolute right-0 z-10 bg-border"
@@ -571,8 +68,8 @@
 				data-sidebar-virtual-list-separator={separator.key}
 			></div>
 		{/each}
-		{#each renderedItems as { row, virtualItem } (row.key)}
-			{@const highlighted = virtualItem.index === highlightedIndex}
+		{#each list.renderedItems as { row, virtualItem } (row.key)}
+			{@const highlighted = virtualItem.index === list.highlightedIndex}
 			<div
 				data-sidebar-virtual-item={row.type}
 				class="absolute left-0 right-0 top-0"
@@ -606,8 +103,8 @@
 						workflowRow={row.type === 'workflow-run' ? row : undefined}
 						{workflowControls}
 						index={virtualItem.index}
-						{instanceId}
-						selectedChatId={selectedRunIndex >= 0 ? null : selectedChatId}
+						instanceId={list.instanceId}
+						selectedChatId={list.selectedRunIndex >= 0 ? null : selectedChatId}
 						isActiveChat={highlighted ||
 							(sortable.contextOnly === true && sortable.chat.id === selectedChatId)}
 						{currentTime}
@@ -615,27 +112,29 @@
 						isMultiSelectMode={isMultiSelectMode && !sortable.contextOnly}
 						isMultiSelected={isMultiSelected?.(sortable.chat.id) ?? false}
 						{displayOptions}
-						{dragEnabled}
-						reorderEnabled={reorderEnabled && sortable.reorderScopeIds.length > 1}
+						dragEnabled={list.dragEnabled}
+						reorderEnabled={list.reorderEnabled && sortable.reorderScopeIds.length > 1}
 						onToggleBranch={onToggleProjectCollapsed}
-						isDragging={draggingChatId === sortable.chat.id}
-						onDragStart={startSidebarDrag}
-						onDragSourceUnmount={cancelUnmountedDragSource}
+						isDragging={list.isDragging(sortable.chat.id)}
+						onDragStart={list.startSidebarDrag}
+						onDragSourceUnmount={list.cancelUnmountedDragSource}
 						{actions}
 						{newWindowEdges}
-						onMoveToBoundary={moveToBoundary}
-						onMoveAdjacent={moveAdjacent}
-						moveBoundaryLabels={row.tree ? delegatedMoveBoundaryLabels : moveBoundaryLabels}
+						onMoveToBoundary={list.moveToBoundary}
+						onMoveAdjacent={list.moveAdjacent}
+						moveBoundaryLabels={row.tree
+							? list.delegatedMoveBoundaryLabels
+							: list.moveBoundaryLabels}
 					/>
 				{/if}
 				{#if showsSidebarTreeGuides(row, displayOptions.chatItemLayout)}
 					<SidebarTreeGuides {row} contentHeight={virtualItem.size} width={listWidth} />
 				{/if}
-				{#if virtualItem.index === indicatorIndex}
+				{#if virtualItem.index === list.indicatorIndex}
 					<div
 						class="pointer-events-none absolute inset-x-2 z-20 h-0.5 bg-primary"
-						class:top-0={activeDrop?.closestEdge === 'top'}
-						class:bottom-0={activeDrop?.closestEdge !== 'top'}
+						class:top-0={list.indicatorOnTop}
+						class:bottom-0={!list.indicatorOnTop}
 						data-sidebar-branch-drop-indicator
 					></div>
 				{/if}

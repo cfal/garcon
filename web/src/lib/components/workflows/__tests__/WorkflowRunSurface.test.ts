@@ -1258,3 +1258,34 @@ describe('WorkflowRunSurface occlusion', () => {
 		session.dispose();
 	});
 });
+
+describe('WorkflowRunSurface confirmations', () => {
+	async function expectPageNotBlocked(): Promise<void> {
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(document.body.style.pointerEvents).not.toBe('none');
+			expect(document.body.style.overflow).not.toBe('hidden');
+		});
+	}
+
+	it('closes an open archive confirmation when the surface is hidden and does not resume it on return', async () => {
+		const archive = vi.fn<WorkflowRunApi['archive']>();
+		const { rendered } = mount(
+			detail({
+				run: { ...detail().run, status: 'stopped' },
+				outstanding: outstanding({ canArchive: true }),
+			}),
+			{ archive },
+		);
+		await fireEvent.click(await within(rendered.container).findByRole('button', { name: 'Archive' }));
+		await screen.findByRole('dialog', { name: 'Archive this run?' });
+
+		await rendered.rerender({ visible: false });
+		await expectPageNotBlocked();
+
+		await rendered.rerender({ visible: true });
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(within(rendered.container).getByRole('button', { name: 'Archive' })).toBeTruthy();
+		expect(archive).not.toHaveBeenCalled();
+	});
+});

@@ -1,13 +1,5 @@
 import type { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-import type { VirtualMutationAnchor, VirtualRange } from '$lib/virt/virtual-list-types.js';
-
-export function indexesInRange(range: VirtualRange | null): number[] {
-	if (!range) return [];
-	return Array.from(
-		{ length: range.endIndex - range.startIndex + 1 },
-		(_, offset) => range.startIndex + offset,
-	);
-}
+import type { VirtualMutationAnchor } from '$lib/virt/virtual-list-types.js';
 
 export function currentAnchor(
 	virtual: Pick<VirtualListController, 'viewportPosition' | 'snapshot'>,

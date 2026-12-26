@@ -96,11 +96,15 @@ function auditDialogControls(path: string, source: string): string[] {
 }
 
 let componentSources = new Map<string, string>();
+let dialogFailures: string[] = [];
 
 beforeAll(() => {
 	componentSources = new Map(
 		collectSvelteFiles(componentsRoot).map((path) => [path, readFileSync(path, 'utf8')]),
 	);
+	dialogFailures = [...componentSources]
+		.filter(([, source]) => isDialogSource(source))
+		.flatMap(([path, source]) => auditDialogControls(path, source));
 }, 30_000);
 
 function componentSource(path: string): string {
@@ -111,11 +115,7 @@ function componentSource(path: string): string {
 
 describe('dialog input zoom protection', () => {
 	it('requires dialog controls to own their iOS-safe font size', () => {
-		const failures = [...componentSources]
-			.filter(([, source]) => isDialogSource(source))
-			.flatMap(([path, source]) => auditDialogControls(path, source));
-
-		expect(failures).toEqual([]);
+		expect(dialogFailures).toEqual([]);
 	});
 
 	it('keeps shared and extracted dialog controls safe without global CSS', () => {

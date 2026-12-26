@@ -1,22 +1,5 @@
-import type {
-	ResendCandidate,
-	TranscriptMessage,
-	TranscriptPage,
-	UnavailableChatHistoryResponse,
-} from '$shared/chat-view';
-import {
-	isCompleteTranscriptAnchorResponse,
-	isTranscriptAnchor,
-	transcriptAnchorContinuation,
-	transcriptAnchorWindow,
-	type TranscriptAnchorPage,
-	type TranscriptAnchorRequest,
-	type TranscriptAnchorResponse,
-} from '$shared/transcript-anchor-page';
-import { getCombinedChatMessages } from '$lib/api/chats.js';
-import { ApiError } from '$lib/api/client.js';
+import type { TranscriptMessage } from '$shared/chat-view';
 import { ToolResultMessage, parseGarconScriptResultContent } from '$shared/chat-types';
-import type { ChatCursor } from './active-transcript-port.js';
 import type {
 	TranscriptPageApplicationGate,
 	TranscriptPageLoadResult,
@@ -167,71 +150,6 @@ async function awaitApplicationGate(
 	return (await applicationGate()) === 'apply' ? null : 'cancelled';
 }
 
-function validTranscriptOrdinal(entry: TranscriptMessage | undefined): entry is TranscriptMessage {
-	return Boolean(
-		entry
-		&& Number.isSafeInteger(entry.ordinal)
-		&& entry.ordinal >= 1,
-	);
-}
-
-function contiguousEarlierPrepend(
-	before: readonly TranscriptMessage[],
-	after: readonly TranscriptMessage[],
-	beforeOrdinal: number,
-): boolean {
-	if (after === before) return true;
-	if (before.length === 0) {
-		let previousOrdinal = 0;
-		for (const entry of after) {
-			if (
-				!validTranscriptOrdinal(entry)
-				|| entry.ordinal >= beforeOrdinal
-				|| entry.ordinal <= previousOrdinal
-			) {
-				return false;
-			}
-			previousOrdinal = entry.ordinal;
-		}
-		return true;
-	}
-	const firstOriginal = before[0];
-	if (!firstOriginal) return false;
-	const spanStart = after.findIndex((entry) => entry.ordinal === firstOriginal.ordinal);
-	if (spanStart === -1) return false;
-	const spanEnd = spanStart + before.length;
-	if (spanEnd > after.length) return false;
-	for (let index = 0; index < before.length; index += 1) {
-		if (after[spanStart + index] !== before[index]) return false;
-	}
-	let previousOrdinal = 0;
-	for (let index = 0; index < spanStart; index += 1) {
-		const entry = after[index];
-		if (
-			!validTranscriptOrdinal(entry)
-			|| entry.ordinal >= beforeOrdinal
-			|| entry.ordinal <= previousOrdinal
-		) {
-			return false;
-		}
-		previousOrdinal = entry.ordinal;
-	}
-	if (spanStart > 0 && previousOrdinal >= firstOriginal.ordinal) return false;
-	const lastOriginal = before[before.length - 1];
-	let previousTailOrdinal = lastOriginal?.ordinal ?? firstOriginal.ordinal;
-	for (let index = spanEnd; index < after.length; index += 1) {
-		const entry = after[index];
-		if (
-			!validTranscriptOrdinal(entry)
-			|| entry.ordinal <= previousTailOrdinal
-		) {
-			return false;
-		}
-		previousTailOrdinal = entry.ordinal;
-	}
-	return true;
-}
-
 export async function loadScriptRequestPages(
 	target: ScriptRequestTarget,
 	host: ScriptRequestLoadHost,
@@ -280,119 +198,8 @@ export async function loadScriptRequestPages(
 		if (afterStatus) return afterStatus;
 		if (result === 'failed') return 'failed';
 		if (result === 'invalidated') return 'cancelled';
-		const afterEntries = host.entries();
-		const afterOrdinal = host.nextBeforeOrdinal();
-		if (!contiguousEarlierPrepend(beforeEntries, afterEntries, beforeOrdinal)) {
-			return 'unavailable';
-		}
-		if (afterEntries === beforeEntries && afterOrdinal === beforeOrdinal) {
+		if (host.entries() === beforeEntries && host.nextBeforeOrdinal() === beforeOrdinal) {
 			return rawFetchBudget.remaining <= 0 ? 'cap-reached' : 'unavailable';
 		}
-		if (afterOrdinal !== null && afterOrdinal >= beforeOrdinal) return 'unavailable';
-		if (afterOrdinal === null || !host.hasEarlierMessages()) return 'unavailable';
-		if (afterOrdinal <= target.requestOrdinal) return 'unavailable';
 	}
-}
-
-const DISJOINT_SNAPSHOT_RAW_SPAN_TARGET = 200;
-
-interface TranscriptAnchorReadOptions {
-	loadPage?: typeof getCombinedChatMessages;
-	knownHeads?: readonly ChatCursor[];
-}
-
-export type TranscriptAnchorChunkResult =
-	| { kind: 'complete'; page: TranscriptAnchorPage }
-	| { kind: 'unavailable'; response: UnavailableChatHistoryResponse }
-	| { kind: 'view-changed'; transcriptViewId?: string }
-	| { kind: 'cursor-ahead'; transcriptViewId?: string }
-	| { kind: 'invalidated' };
-
-export async function loadTranscriptAnchorChunk(
-	request: TranscriptAnchorRequest,
-	isCurrent: () => boolean,
-	options: TranscriptAnchorReadOptions = {},
-): Promise<TranscriptAnchorChunkResult> {
-	let response: TranscriptAnchorResponse;
-	try {
-		response = await (options.loadPage ?? getCombinedChatMessages)(request);
-	} catch (error) {
-		if (!isCurrent()) return { kind: 'invalidated' };
-		if (error instanceof ApiError) {
-			if (error.errorCode === 'STALE_TRANSCRIPT_VIEW')
-				return { kind: 'view-changed', transcriptViewId: request.transcriptViewId };
-			if (error.errorCode === 'TRANSCRIPT_CURSOR_AHEAD')
-				return { kind: 'cursor-ahead', transcriptViewId: request.transcriptViewId };
-		}
-		throw error;
-	}
-	if (!isCurrent()) return { kind: 'invalidated' };
-	if (!isCompleteTranscriptAnchorResponse(response)) return { kind: 'unavailable', response };
-	if (options.knownHeads?.some(head => head.transcriptViewId === response.transcriptViewId
-		&& response.lastOrdinal < head.lastOrdinal)) {
-		return { kind: 'cursor-ahead', transcriptViewId: response.transcriptViewId };
-	}
-	return { kind: 'complete', page: response };
-}
-
-export interface TranscriptAnchorSnapshot {
-	page: TranscriptPage & { resendCandidates: ResendCandidate[] };
-	finalChunk: TranscriptAnchorPage;
-}
-
-export type TranscriptAnchorSnapshotResult =
-	| ({ kind: 'complete' } & TranscriptAnchorSnapshot)
-	| Exclude<TranscriptAnchorChunkResult, { kind: 'complete' }>;
-
-export async function loadTranscriptAnchorSnapshot(options: TranscriptAnchorReadOptions & {
-	request: TranscriptAnchorRequest;
-	isCurrent: () => boolean;
-	isDisjoint?: (page: TranscriptPage) => boolean;
-}): Promise<TranscriptAnchorSnapshotResult> {
-	let request = options.request;
-	let accumulated: TranscriptAnchorSnapshot['page'] | undefined;
-	while (options.isCurrent()) {
-		const result = await loadTranscriptAnchorChunk(request, options.isCurrent, options);
-		if (result.kind !== 'complete') return result;
-		const chunk = result.page;
-		if (!accumulated) {
-			accumulated = { ...transcriptAnchorWindow(chunk), resendCandidates: chunk.resendCandidates };
-		} else if (chunk.startOrdinal < chunk.endOrdinal) {
-			const backward = chunk.direction === 'backward';
-			const messages = backward
-				? [...chunk.messages, ...accumulated.messages]
-				: [...accumulated.messages, ...chunk.messages];
-			let nextBeforeOrdinal = accumulated.nextBeforeOrdinal;
-			if (backward) nextBeforeOrdinal = chunk.startOrdinal > 1 ? chunk.startOrdinal : null;
-			accumulated = {
-				...accumulated,
-				messages,
-				nextBeforeOrdinal,
-				hasMore: nextBeforeOrdinal !== null,
-				pageNewestOrdinal: backward ? accumulated.pageNewestOrdinal : chunk.endOrdinal - 1,
-				pageOldestOrdinal: messages[0]?.ordinal ?? 0,
-			};
-		}
-		const rawCount = accumulated.pageNewestOrdinal + 1 - (accumulated.nextBeforeOrdinal ?? 1);
-		const continuation = transcriptAnchorContinuation(chunk);
-		const shouldAccumulate = continuation && (
-			accumulated.messages.length === 0 ||
-			(rawCount < DISJOINT_SNAPSHOT_RAW_SPAN_TARGET && options.isDisjoint?.(accumulated))
-		);
-		if (!shouldAccumulate) return { kind: 'complete', page: accumulated, finalChunk: chunk };
-		request = continuation;
-	}
-	return { kind: 'invalidated' };
-}
-
-export function countTranscriptAnchors(
-	entries: readonly TranscriptMessage[],
-	before = Infinity,
-): number {
-	let anchors = 0;
-	for (const entry of entries) {
-		if (entry.ordinal >= before) break;
-		if (isTranscriptAnchor(entry.message)) anchors += 1;
-	}
-	return anchors;
 }

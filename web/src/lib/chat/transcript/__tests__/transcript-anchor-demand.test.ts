@@ -15,14 +15,18 @@ import {
 	type TranscriptAnchorPage,
 	type TranscriptAnchorRequest,
 } from '$shared/transcript-anchor-page';
+import { getCombinedChatMessages } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
+import { loadScriptRequestPages } from '../script-request-pages.js';
 import {
 	countTranscriptAnchors,
-	loadScriptRequestPages,
-	loadTranscriptAnchorChunk,
-	loadTranscriptAnchorSnapshot,
-} from '../transcript-anchor-demand.js';
+	loadTranscriptPageDemand,
+	planTranscriptPage,
+} from '../transcript-page-demand.js';
 
+vi.mock('$lib/api/chats.js', () => ({ getCombinedChatMessages: vi.fn() }));
+
+const loadPage = vi.mocked(getCombinedChatMessages);
 const time = '2026-01-01T00:00:00.000Z';
 const request: TranscriptAnchorRequest = {
 	chatId: 'synthetic-chat',
@@ -48,7 +52,7 @@ function chunk(overrides: Partial<TranscriptAnchorPage> = {}): TranscriptAnchorP
 }
 
 function pages(...responses: TranscriptAnchorPage[]) {
-	return vi.fn(async (input: TranscriptAnchorRequest) => {
+	loadPage.mockReset().mockImplementation(async input => {
 		const response = responses.shift();
 		if (!response) throw new Error('Unexpected combined-history request');
 		return parseTranscriptAnchorResponse(input, JSON.parse(JSON.stringify(response)));
@@ -56,29 +60,48 @@ function pages(...responses: TranscriptAnchorPage[]) {
 }
 
 describe('anchor first-install demand', () => {
+	it('returns a hidden edge chunk to the loader before spending another response', async () => {
+		pages(chunk({ messages: [], anchorsRemaining: 100 }));
+		const result = await loadTranscriptPageDemand({
+			request: planTranscriptPage(true, {
+				chatId: request.chatId,
+				direction: 'backward',
+				transcriptViewId: 'synthetic-view',
+				cursorOrdinal: 1001,
+			}),
+			isCurrent: () => true,
+		});
+		expect(result).toMatchObject({
+			kind: 'complete',
+			page: { messages: [], nextBeforeOrdinal: 801 },
+			finalChunk: { pageStatus: 'partial', anchorsRemaining: 100 },
+		});
+		expect(loadPage).toHaveBeenCalledTimes(1);
+	});
+
 	it('installs a wide terminal response whole without coalescing another request', async () => {
 		const page = chunk({ startOrdinal: 1, pageStatus: 'exhausted', messages: [
 			...Array.from({ length: 999 }, (_, i) => ({ ordinal: i + 1, message: new BashToolUseMessage(time, `tool-${i}`, 'true') })),
 			{ ordinal: 1000, message: new AssistantMessage(time, 'answer') },
 		] });
-		const loadPage = vi.fn(async () => page);
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
+		loadPage.mockReset().mockResolvedValue(page);
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true, isDisjoint: () => true });
 		expect(result).toMatchObject({ kind: 'complete', page: { messages: page.messages }, finalChunk: { pageStatus: 'exhausted' } });
 		expect(loadPage).toHaveBeenCalledTimes(1);
 	});
 
 	it('counts the entire hidden prefix for disjoint coalescing without stopping hidden-only progress', async () => {
-		const loadPage = vi.fn()
+		loadPage.mockReset()
 			.mockResolvedValueOnce(chunk({ startOrdinal: 400, messages: [], anchorsRemaining: 100 }))
 			.mockResolvedValueOnce(chunk({ startOrdinal: 399, endOrdinal: 400,
 				messages: [{ ordinal: 399, message: new AssistantMessage(time, 'answer') }] }));
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage, isDisjoint: () => true });
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true, isDisjoint: () => true });
 		expect(result).toMatchObject({ kind: 'complete', page: { nextBeforeOrdinal: 399, lastOrdinal: 1000 } });
 		expect(loadPage).toHaveBeenCalledTimes(2);
 	});
 	it('resolves after first public chunk rather than accumulating the logical demand', async () => {
-		const loadPage = pages(chunk());
-		const result = await loadTranscriptAnchorSnapshot({ request, isCurrent: () => true, loadPage });
+		pages(chunk());
+		const result = await loadTranscriptPageDemand({ request, isCurrent: () => true });
 		expect(result.kind).toBe('complete');
 		expect(loadPage).toHaveBeenCalledTimes(1);
 	});
@@ -107,11 +130,10 @@ describe('anchor first-install demand', () => {
 					},
 				],
 			});
-			const loadPage = pages(first, second);
-			const result = await loadTranscriptAnchorSnapshot({
+			pages(first, second);
+			const result = await loadTranscriptPageDemand({
 				request: { ...request, direction },
 				isCurrent: () => true,
-				loadPage,
 			});
 			expect(result).toMatchObject({
 				kind: 'complete',
@@ -131,14 +153,13 @@ describe('anchor first-install demand', () => {
 	);
 
 	it('bridges a small public disjoint chunk before installing', async () => {
-		const loadPage = pages(
+		pages(
 			chunk({ startOrdinal: 1000 }),
 			chunk({ startOrdinal: 800, endOrdinal: 1000, messages: [], lastOrdinal: 1005 }),
 		);
-		const result = await loadTranscriptAnchorSnapshot({
+		const result = await loadTranscriptPageDemand({
 			request,
 			isCurrent: () => true,
-			loadPage,
 			isDisjoint: (page) => (page.nextBeforeOrdinal ?? 1) > 900,
 		});
 		expect(result).toMatchObject({
@@ -149,11 +170,10 @@ describe('anchor first-install demand', () => {
 	});
 
 	it('stops disjoint coalescing at its local span target and installs all-hidden terminal history', async () => {
-		const loadPage = pages(chunk());
-		await loadTranscriptAnchorSnapshot({
+		pages(chunk());
+		await loadTranscriptPageDemand({
 			request,
 			isCurrent: () => true,
-			loadPage,
 			isDisjoint: () => true,
 		});
 		expect(loadPage).toHaveBeenCalledTimes(1);
@@ -166,11 +186,11 @@ describe('anchor first-install demand', () => {
 			pageStatus: 'exhausted',
 			anchorsRemaining: 100,
 		});
+		pages(empty);
 		expect(
-			await loadTranscriptAnchorSnapshot({
+			await loadTranscriptPageDemand({
 				request,
 				isCurrent: () => true,
-				loadPage: pages(empty),
 			}),
 		).toMatchObject({
 			kind: 'complete',
@@ -181,9 +201,9 @@ describe('anchor first-install demand', () => {
 	it.each(['success', 'TRANSCRIPT_CURSOR_AHEAD', 'STALE_TRANSCRIPT_VIEW', 'network'] as const)(
 		'discards a %s response when superseded during transport', async outcome => {
 			const response = Promise.withResolvers<TranscriptAnchorPage>();
-			const loadPage = vi.fn(() => response.promise);
+			loadPage.mockReset().mockReturnValue(response.promise);
 			let current = true;
-			const pending = loadTranscriptAnchorChunk(request, () => current, { loadPage });
+			const pending = loadTranscriptPageDemand({ request, isCurrent: () => current });
 			expect(loadPage).toHaveBeenCalledExactlyOnceWith(request);
 			current = false;
 			if (outcome === 'success') response.resolve(chunk());

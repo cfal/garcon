@@ -81,7 +81,7 @@ export class ActiveTranscriptPresentationState {
 		optimisticAfterOrdinals: this.optimisticAfterOrdinals,
 		notices: this.#displayLocalNotices,
 	}));
-	#visibleRows = $derived.by(() => this.combinedMode ? this.#displayRows : visibleTranscriptRows({
+	#visibleRows = $derived.by(() => this.combineMessages ? this.#displayRows : visibleTranscriptRows({
 		entries: this.entries,
 		transcriptViewId: this.transcriptViewId,
 		optimisticInputs: this.visibleOptimisticInputs,
@@ -91,10 +91,10 @@ export class ActiveTranscriptPresentationState {
 	}));
 	#displayMessages = $derived(messagesFromDisplayRows(this.#displayRows));
 
-	constructor(
-		sharedOverlay: ConversationTranscriptOverlayView | null,
-		readonly combinedMode = false,
-	) {
+	combineMessages = $state(false);
+
+	constructor(sharedOverlay: ConversationTranscriptOverlayView | null, combineMessages = false) {
+		this.combineMessages = combineMessages;
 		this.#sharedOverlay = sharedOverlay;
 	}
 
@@ -238,7 +238,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	revealEarlierLoadedRows(): boolean {
-		if (this.combinedMode) return false;
+		if (this.combineMessages) return false;
 		const previousCount = this.visibleMessageCount;
 		const nextCount = Math.min(this.displayMessageCount, previousCount + 100);
 		if (nextCount <= previousCount) return false;
@@ -250,7 +250,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	revealAllLoadedMessages(): void {
-		if (this.combinedMode) return;
+		if (this.combineMessages) return;
 		const changed = this.visibleMessageCount < this.displayMessageCount;
 		this.visibleMessageCount = Math.max(this.visibleMessageCount, this.displayMessageCount);
 		this.rememberExpandedVisibleWindow();
@@ -258,7 +258,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	protected rememberExpandedVisibleWindow(): void {
-		if (this.combinedMode) return;
+		if (this.combineMessages) return;
 		if (this.entries.length <= INITIAL_VISIBLE_MESSAGES) return;
 		let firstVisibleOrdinal: number | undefined;
 		for (const row of this.#visibleRows) {
@@ -272,7 +272,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	protected growExpandedVisibleWindow(): void {
-		if (this.combinedMode) return;
+		if (this.combineMessages) return;
 		if (this.expandedVisibleStartOrdinal === null) return;
 		const firstVisibleIndex = this.#displayRows.findIndex(
 			(row) => row.kind === 'message' && row.ordinal === this.expandedVisibleStartOrdinal,

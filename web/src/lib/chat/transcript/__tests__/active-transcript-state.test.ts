@@ -729,6 +729,26 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.visibleMessageCount).toBe(total);
 	});
 
+	it('does not publish an earlier page to the cache if hidden after transport completes', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(51, 100), {
+			lastOrdinal: 100, pageOldestOrdinal: 51, nextBeforeOrdinal: 51, hasMore: true,
+		});
+		const before = chat.transcriptCache.get('chat-1');
+		expect(before?.oldestOrdinal).toBe(51);
+		const held = Promise.withResolvers<Awaited<ReturnType<typeof getChatMessages>>>();
+		vi.mocked(getChatMessages).mockReturnValueOnce(held.promise);
+		const load = chat.loadEarlierPage('chat-1');
+		held.resolve({
+			chatId: 'chat-1', limit: 50,
+			...page({ messages: assistantEntries(1, 50), lastOrdinal: 100, pageNewestOrdinal: 50 }),
+		});
+		await Promise.resolve();
+		chat.invalidatePendingHistoryLoad();
+		await expect(load).resolves.toBe('invalidated');
+		expect(chat.transcriptCache.get('chat-1')).toEqual(before);
+	});
+
 	it('stages a fetched earlier page until its application gate opens', async () => {
 		const chat = new ActiveTranscriptState();
 		const current = assistantEntries(51, 100);

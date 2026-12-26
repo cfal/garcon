@@ -221,7 +221,7 @@ describe('reloadChatFromNative', () => {
 				await expect(reloading).resolves.toBe('reloaded');
 			} else if (completion === 'snapshot-failure') {
 				history.reject(new Error('Obsolete snapshot failed'));
-				await expect(loading).rejects.toThrow('Obsolete snapshot failed');
+				await expect(loading).resolves.toBe(false);
 			} else {
 				history.resolve(page);
 				await expect(loading).resolves.toBe(false);

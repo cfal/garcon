@@ -6,9 +6,10 @@ import {
 	gitWorkbenchTreeRowKey,
 	type GitWorkbenchTreeRow,
 } from '$lib/git/workbench/git-workbench-tree-rows.js';
-import { indexesInRange, currentAnchor } from './git-virtual-list.js';
+import { currentAnchor } from './git-virtual-list.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
+	indexesInRange,
 	virtualItems as selectVirtualItems,
 	type VirtualItem,
 	type VirtualListSnapshot,

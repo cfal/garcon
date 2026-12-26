@@ -20,8 +20,10 @@ import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-short
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
+import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { searchNavigationPort } from './app-shell-search-navigation-test-port.js';
+import { testConversationCommands } from '$lib/app/__tests__/conversation-commands-fixture.js';
 import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -30,6 +32,7 @@ import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-stor
 import type { TranscriptSearchController } from '$lib/sidebar/search/transcript-search-controller.svelte.js';
 import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import * as sidebarRows from '$lib/sidebar/display/sidebar-row-model';
+import * as m from '$lib/paraglide/messages.js';
 import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 import ChatSummary from '../../chat/ChatSummary.svelte';
@@ -85,6 +88,7 @@ vi.mock('$lib/context', () => ({
 	getWorkflowWorkspace: () => testContext.current?.workflows,
 	getWorkspaceShortcuts: () => shortcuts,
 	getWorkbenchCommands: () => testContext.current?.commands,
+	getConversationCommands: () => testContext.current?.conversationCommands,
 	getSingletonSurfaces: () => testContext.current?.singletons,
 	getTransientLayers: () => testContext.current?.transientLayers,
 	getOptionalTransientLayers: () => testContext.current?.transientLayers,
@@ -112,9 +116,6 @@ vi.mock('../../chat/new-chat/NewChatDialog.svelte', async () => ({
 	default: (await import('./AppShellGenericStub.svelte')).default,
 }));
 vi.mock('../../files/FileDirtyUnloadGuard.svelte', async () => ({
-	default: (await import('./AppShellGenericStub.svelte')).default,
-}));
-vi.mock('../../settings/CombinationRefreshDialog.svelte', async () => ({
 	default: (await import('./AppShellGenericStub.svelte')).default,
 }));
 vi.mock('$lib/components/workspace/WorkspaceCloseGuard.svelte', async () => ({
@@ -328,6 +329,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 				() => () => undefined,
 			),
 		} satisfies Pick<WorkbenchCommandRegistry, 'registerChatNavigation'>,
+		conversationCommands: new ConversationCommandsRegistry(),
 		transientLayers,
 		navigation: new NavigationStore(),
 		sessions,
@@ -481,6 +483,37 @@ describe('AppShell responsive workspace binding', () => {
 		trigger.remove();
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await waitFor(() => expect(document.activeElement).toBe(viewport));
+	});
+
+	it('reloads a chat through the attached conversation and then refreshes the list', async () => {
+		installContext([chat('chat-a')]);
+		const reload = vi.fn(async (_chatId: string) => {});
+		(testContext.current!.conversationCommands as ConversationCommandsRegistry).attach(
+			testConversationCommands({ reload }),
+		);
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload first chat' }));
+
+		await waitFor(() => expect(unifiedSessions().quietRefreshChats).toHaveBeenCalledOnce());
+		expect(reload).toHaveBeenCalledExactlyOnceWith('chat-a');
+		expect((testContext.current!.notifications as NotificationsStore).items).toEqual([]);
+	});
+
+	it('reports a failed reload while no conversation is attached', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		installContext([chat('chat-a')]);
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload first chat' }));
+
+		const notifications = testContext.current!.notifications as NotificationsStore;
+		await waitFor(() =>
+			expect(notifications.items.map((item) => item.message)).toContain(
+				m.sidebar_chats_reload_failed({ detail: m.sidebar_chats_reload_view_unavailable() }),
+			),
+		);
+		expect(unifiedSessions().quietRefreshChats).not.toHaveBeenCalled();
 	});
 
 	it('waits for the dialog close update and only opens the newest selection', async () => {

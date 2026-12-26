@@ -159,7 +159,7 @@ function scrolling(transcript: ActiveTranscriptState, scrollContainer: HTMLDivEl
 	return { controller, viewport };
 }
 
-function panelFixture(options: { maxHiddenEntries?: number; retainInactive?: boolean } = {}) {
+function panelFixture(options: { maxHiddenEntries?: number } = {}) {
 	const cache = new ChatTranscriptCache({ limit: 100, maxHiddenEntries: options.maxHiddenEntries });
 	caches.add(cache);
 	const overlays = new ConversationTranscriptOverlayStore();
@@ -172,7 +172,6 @@ function panelFixture(options: { maxHiddenEntries?: number; retainInactive?: boo
 		getSelectedChatId: () => chatId,
 		getComposerAnchorSurfaceId: () => 'chat-view:window-left',
 		combineMessages: true,
-		retainInactiveWindows: () => options.retainInactive ?? false,
 	});
 	cleanups.push(() => registry.destroy());
 	const descriptor = (name: string, id = chatId): ConversationPanelDescriptor => ({
@@ -944,6 +943,38 @@ describe('combined transcript intervals', () => {
 		}
 	});
 
+	it.each([false, true])('switches both panels before restarting a shared snapshot (first hidden %s)', async hidden => {
+		const { registry, cache, mount } = panelFixture();
+		registry.setCombineMessages(false);
+		cache.replace(chatId, viewId, [assistant(1)], 1, null);
+		mount('left', 'right');
+		const first = registry.panel('chat-view:window-left')!;
+		const second = registry.panel('chat-view:window-right')!;
+		if (hidden) first.prepareForHide();
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
+		vi.mocked(getChatMessages).mockImplementation(() => held.promise);
+		const pending = registry.loadChatSnapshot(chatId);
+		const independent = hidden ? undefined : second.transcript.loadMessages(chatId);
+		const modes: boolean[][] = [];
+		vi.mocked(getCombinedChatMessages).mockImplementation(async request => {
+			modes.push(registry.panelsForChat(chatId).map(panel => panel.transcript.combineMessages));
+			return history([assistant(1)], 200, 1)(request);
+		});
+		registry.setCombineMessages(true);
+		await registry.loadChatSnapshot(chatId);
+		expect(modes).toEqual([[true, true]]);
+		held.resolve({ chatId, transcriptViewId: viewId, messages: [assistant(1)], lastOrdinal: 1,
+			pageOldestOrdinal: 1, pageNewestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+			historyState: { kind: 'complete' }, limit: 50, resendCandidates: [] });
+		await Promise.all([pending, independent]);
+		registry.applyCommittedBatch({ chatId, transcriptViewId: viewId, messages: [assistant(2)],
+			firstOrdinal: 2, lastOrdinal: 2, resendCandidates: [], noticeRevision: 0 });
+		for (const panel of [first, second]) {
+			expect(panel.transcript.isLoadingMessages).toBe(false);
+			expect(panel.transcript.entries).toEqual([assistant(1), assistant(2)]);
+		}
+	});
+
 	it.each([false, true])('keeps the broadest equal-head snapshot through fallback handoff (broad first %s)', async broadFirst => {
 		const { registry, cache, mount } = panelFixture();
 		const entries = Array.from({ length: 100 }, (_, index) => assistant(index + 1));
@@ -1486,7 +1517,7 @@ describe('combined transcript intervals', () => {
 	});
 
 	it.each(['held', 'error'] as const)('preserves combined demand through parking and background commits (%s)', async interruption => {
-		const { cache, registry, mount, switchChat } = panelFixture({ retainInactive: true });
+		const { cache, registry, mount, switchChat } = panelFixture();
 		const entries = [input(1), ...Array.from({ length: 599 }, (_, index) => tool(index + 2)), assistant(601)];
 		const read = installHistory(entries, 200);
 		mount('left');
@@ -1795,7 +1826,7 @@ describe('combined transcript intervals', () => {
 	);
 
 	it('replaces same-view lost tails in every mounted panel and the shared cache', async () => {
-		const { cache, overlays, registry, mount } = panelFixture({ maxHiddenEntries: 1, retainInactive: true });
+		const { cache, overlays, registry, mount } = panelFixture({ maxHiddenEntries: 1 });
 		const original = Array.from({ length: 100 }, (_, index) => index === 79 ? input(80) : assistant(index + 1));
 		const retained = original.slice(0, 80);
 		const candidates = [{ ordinal: 80, content: 'Synthetic input 80', attachmentNames: [] }];
@@ -1877,7 +1908,7 @@ describe('combined transcript intervals', () => {
 	});
 
 	it.each(['cold', 'same-view recovery'] as const)('preserves a live commit arriving during a held snapshot (%s)', async origin => {
-		const { cache, registry, mount } = panelFixture({ retainInactive: true });
+		const { cache, registry, mount } = panelFixture();
 		if (origin === 'same-view recovery') {
 			installHistory(Array.from({ length: 100 }, (_, index) => assistant(index + 1)));
 			mount('left', 'right', 'parked');
@@ -1926,7 +1957,7 @@ describe('combined transcript intervals', () => {
 	});
 
 	it.each(['no-peer', 'peer', 'second-removal'] as const)('keeps refresh responsibility when the loader is hidden (%s)', async outcome => {
-		const { cache, registry, mount } = panelFixture({ retainInactive: true });
+		const { cache, registry, mount } = panelFixture();
 		const entries = Array.from({ length: 81 }, (_, index) => assistant(index + 1));
 		const snapshot = Promise.withResolvers<TranscriptAnchorPage>();
 		const refresh = Promise.withResolvers<TranscriptAnchorPage>();
@@ -2013,7 +2044,7 @@ describe('combined transcript intervals', () => {
 	});
 
 	it.each(['failure', 'unavailable', 'replacement', 'removal', 'another-gap'] as const)('fences a required snapshot refresh across %s', async interruption => {
-		const { cache, registry, mount } = panelFixture({ retainInactive: true });
+		const { cache, registry, mount } = panelFixture();
 		const entries = Array.from({ length: 83 }, (_, index) => assistant(index + 1));
 		const snapshot = Promise.withResolvers<TranscriptAnchorPage>();
 		const refresh = Promise.withResolvers<Awaited<ReturnType<typeof getCombinedChatMessages>>>();

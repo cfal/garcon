@@ -8,6 +8,7 @@ export type ConversationPanelRestoreTarget =
 	  }
 	| {
 			readonly kind: 'group-summary';
+			readonly fromRow?: true;
 			readonly transcriptViewId: string;
 			readonly ordinal: number;
 			readonly viewportOffset: number;

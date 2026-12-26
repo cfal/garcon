@@ -1,7 +1,11 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
-import { browserSurfaceDescriptor, TERMINAL_LAUNCHER_ID } from '$lib/workspace/surface-types';
+import {
+	browserSurfaceDescriptor,
+	TERMINAL_LAUNCHER_ID,
+} from '$lib/workspace/surface-types';
+import * as m from '$lib/paraglide/messages.js';
 import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte';
 import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures';
@@ -11,7 +15,7 @@ import Host from './WorkspaceWindowTabStripHost.svelte';
 
 afterEach(cleanup);
 
-function setup() {
+function setup(pageUrl?: string) {
 	const layout = createWorkspaceLayoutStore();
 	const browsers = ['local', 'remote'].map((executorId) =>
 		browserSurfaceDescriptor({ executorId, runtimeId: 'runtime', tabId: 'same' }),
@@ -43,7 +47,7 @@ function setup() {
 		isCurrent: true,
 		readControlsWidth: () => 0,
 	};
-	const { rerender } = render(Host, { workspace, notifications, strip });
+	const { rerender } = render(Host, { workspace, notifications, strip, pageUrl });
 	Object.defineProperty(screen.getByRole('tablist', { name: 'Window views' }), 'clientWidth', {
 		value: 800,
 	});
@@ -81,6 +85,11 @@ it('distinguishes hosts for matching browser identities without a page URL', () 
 	expect(tab('local').title).toBe('local\nHost local');
 });
 
+it('shows the page URL of a browser tab in its tooltip', () => {
+	const { tab } = setup('https://example.test/docs');
+	expect(tab('local').title).toBe('local\nhttps://example.test/docs\nHost local');
+});
+
 it('ignores Delete for a blocked tab and the launcher', async () => {
 	const { tab, workspace } = setup();
 	await fireEvent.keyDown(tab('local'), { key: 'Delete' });
@@ -107,4 +116,146 @@ it('reports a late close failure without stealing focus from a different tab', a
 	await vi.waitFor(() => expect(notifications.error).toHaveBeenCalledWith('Cannot close'));
 	await tick();
 	expect(document.activeElement).toBe(tab('Launcher'));
+});
+
+function closeControlOf(tab: HTMLElement): HTMLElement {
+	const control = tab.querySelector<HTMLElement>('[data-workspace-window-tab-close]');
+	if (!control) throw new Error('The tab has no close control');
+	return control;
+}
+
+function holdClose(setupResult: ReturnType<typeof setup>) {
+	const pending = Promise.withResolvers<boolean>();
+	setupResult.workspace.closeSurface.mockReturnValueOnce(pending.promise);
+	return pending;
+}
+
+async function dropClosedTab(setupResult: ReturnType<typeof setup>) {
+	const { rerender, order, strip } = setupResult;
+	const remaining = order.filter((id) => id !== order[1]);
+	await rerender({
+		strip: { ...strip, tabs: { order: remaining, activeId: order[0], mru: remaining } },
+	});
+}
+
+async function settleClose(pending: PromiseWithResolvers<boolean>) {
+	pending.resolve(true);
+	await tick();
+	await tick();
+}
+
+it('reports focus on pointer down and selects only on click', async () => {
+	const { tab, onSelect, onFocus, order } = setup();
+	await fireEvent.pointerDown(tab('remote'));
+	expect(onFocus).toHaveBeenCalledExactlyOnceWith(order[1]);
+	expect(onSelect).not.toHaveBeenCalled();
+
+	await fireEvent.click(tab('remote'));
+	expect(onSelect).toHaveBeenCalledExactlyOnceWith(order[1]);
+	expect(onFocus).toHaveBeenCalledExactlyOnceWith(order[1]);
+});
+
+it('neither selects nor closes a tab on a middle click', async () => {
+	const { tab, onSelect, onFocus, workspace, order } = setup();
+	const remote = tab('remote');
+	const close = closeControlOf(remote);
+
+	await fireEvent.pointerDown(remote, { button: 1 });
+	await fireEvent.pointerUp(remote, { button: 1 });
+	await fireEvent(remote, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+	await fireEvent.pointerDown(close, { button: 1 });
+	await fireEvent.pointerUp(close, { button: 1 });
+	await fireEvent(close, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+
+	expect(workspace.closeSurface).not.toHaveBeenCalled();
+	expect(onSelect).not.toHaveBeenCalled();
+	expect(onFocus).toHaveBeenCalledExactlyOnceWith(order[1]);
+});
+
+it('keeps the arrow keys in tab order for a right-to-left document', async () => {
+	const { tab, onSelect } = setup();
+	document.documentElement.dir = 'rtl';
+	try {
+		tab('remote').focus();
+		await fireEvent.keyDown(tab('remote'), { key: 'ArrowLeft' });
+		expect(document.activeElement).toBe(tab('local'));
+
+		await fireEvent.keyDown(tab('local'), { key: 'ArrowRight' });
+		expect(document.activeElement).toBe(tab('remote'));
+		expect(onSelect).not.toHaveBeenCalled();
+	} finally {
+		document.documentElement.dir = 'ltr';
+	}
+});
+
+it.each([
+	{ trigger: 'Delete', isCurrent: true, focused: 'local' },
+	{ trigger: 'Delete', isCurrent: false, focused: 'local' },
+	{ trigger: 'the close control', isCurrent: true, focused: 'local' },
+	{ trigger: 'the close control', isCurrent: false, focused: null },
+] as const)(
+	'moves focus to $focused after closing a tab with $trigger, in the current window: $isCurrent',
+	async ({ trigger, isCurrent, focused }) => {
+		const result = setup();
+		const { tab, workspace, order, rerender } = result;
+		const strip = { ...result.strip, isCurrent };
+		await rerender({ strip });
+		const pending = holdClose(result);
+
+		if (trigger === 'Delete') {
+			tab('remote').focus();
+			await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
+		} else await fireEvent.click(closeControlOf(tab('remote')));
+		expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
+		await dropClosedTab({ ...result, strip });
+		await settleClose(pending);
+
+		expect(document.activeElement).toBe(focused ? tab(focused) : document.body);
+	},
+);
+
+it('returns focus to the element focused before the tab when focus is lost while the tab closes', async () => {
+	const setupResult = setup();
+	const { tab } = setupResult;
+	const earlier = document.createElement('button');
+	document.body.append(earlier);
+	try {
+		const pending = holdClose(setupResult);
+		earlier.focus();
+		const remote = tab('remote');
+		remote.focus();
+		await fireEvent.keyDown(remote, { key: 'Delete' });
+		remote.blur();
+		expect(document.activeElement).toBe(document.body);
+		await dropClosedTab(setupResult);
+		await settleClose(pending);
+
+		expect(document.activeElement).toBe(earlier);
+	} finally {
+		earlier.remove();
+	}
+});
+
+it('leaves focus on a tab whose close is refused', async () => {
+	const { tab, workspace, order } = setup();
+	workspace.closeSurface.mockResolvedValueOnce(false);
+
+	tab('remote').focus();
+	await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
+	await tick();
+
+	expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
+	expect(document.activeElement).toBe(tab('remote'));
+});
+
+it('reports a close that fails without an Error with the generic message', async () => {
+	const { tab, workspace, notifications } = setup();
+	workspace.closeSurface.mockRejectedValueOnce('offline');
+
+	tab('remote').focus();
+	await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
+
+	await vi.waitFor(() =>
+		expect(notifications.error).toHaveBeenCalledWith(m.workspace_open_failed()),
+	);
 });

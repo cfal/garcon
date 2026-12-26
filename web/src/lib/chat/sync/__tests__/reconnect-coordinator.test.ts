@@ -2412,7 +2412,7 @@ describe('ChatReconnectCoordinator', () => {
 			},
 			getComposerAnchorSurfaceId: () => null,
 			getSelectedChatId: () => null,
-			retainInactiveWindows: () => true,
+			combineMessages: true,
 		});
 		panels.reconcile([{
 			surfaceId: 'chat-view:window-background', chatId: 'chat-background',

@@ -17,7 +17,7 @@
 	import QueueControls from './queue/QueueControls.svelte';
 	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
 	import type { QueueEntryOwner } from '$shared/queue-state';
-	import type { ConversationPanelActions } from './conversation-panel-actions.js';
+	import type { ConversationPanelActions } from '$lib/chat/conversation/conversation-panel-actions.js';
 	import type { ConversationPanelRegistration } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import type { ConversationFeedPresentationPort } from '$lib/chat/transcript/conversation-feed-presentation-port.js';
 	import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
