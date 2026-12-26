@@ -93,7 +93,7 @@
 									</div>
 									{#if step.alternatives?.length}
 										<p class="text-xs font-medium">Uses one of</p>
-										{#each step.alternatives as option}
+										{#each step.alternatives as option, optionIndex (optionIndex)}
 											<p class="text-xs">{option}</p>
 										{/each}
 									{:else if !step.executor && !step.resume}

@@ -120,6 +120,7 @@ impl LaunchContext for FakeLaunchContext {
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
         self.catalog_lookups.borrow_mut().push(executor_id.into());
+        tokio::task::yield_now().await;
         if executor_id == "local" && agent_id == "shell" {
             return Some(json!({"catalog": {
                 "agents": [{
