@@ -22,6 +22,14 @@
 	} from '$lib/workspace/preference-definitions.js';
 	import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation';
 	import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs';
+	import {
+		DEFAULT_UI_ZOOM,
+		DISPLAY_DENSITY_OPTIONS,
+		UI_ZOOM_OPTIONS,
+		isDisplayDensityPreference,
+		isUiZoomPreference,
+		type DisplayDensityPreference,
+	} from '$lib/theme/display-scale.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
@@ -51,6 +59,19 @@
 		large: m.settings_inline_mermaid_thumbnail_size_large,
 		full: m.settings_inline_mermaid_thumbnail_size_full,
 	};
+	const displayDensityLabels: Record<DisplayDensityPreference, () => string> = {
+		compact: m.settings_display_density_compact,
+		default: m.settings_display_density_default,
+		comfortable: m.settings_display_density_comfortable,
+	};
+
+	function setUiZoom(value: string): void {
+		if (isUiZoomPreference(value)) ls.set('uiZoom', value);
+	}
+
+	function setDisplayDensity(value: string): void {
+		if (isDisplayDensityPreference(value)) ls.set('displayDensity', value);
+	}
 
 	function setChatMaxWidth(value: string) {
 		if (isChatMaxWidth(value)) {
@@ -99,6 +120,54 @@
 				>
 					<option value="default">{m.settings_appearance_default()}</option>
 					<option value="terminal">{m.settings_appearance_terminal()}</option>
+				</select>
+			</div>
+			<div
+				class="flex flex-col gap-2 border-t border-border py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
+				<div class="min-w-0">
+					<label class="text-sm font-medium text-foreground" for="local-ui-zoom">
+						{m.settings_ui_zoom()}
+					</label>
+					<p class="mt-0.5 text-xs text-muted-foreground">
+						{m.settings_ui_zoom_description()}
+					</p>
+				</div>
+				<select
+					id="local-ui-zoom"
+					class="select-native w-full sm:w-52 sm:shrink-0"
+					value={ls.uiZoom}
+					onchange={(event) => setUiZoom(event.currentTarget.value)}
+				>
+					{#each UI_ZOOM_OPTIONS as option (option)}
+						<option value={option}
+							>{option === DEFAULT_UI_ZOOM
+								? `${option}% (${m.settings_appearance_default()})`
+								: `${option}%`}</option
+						>
+					{/each}
+				</select>
+			</div>
+			<div
+				class="flex flex-col gap-2 border-t border-border py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+			>
+				<div class="min-w-0">
+					<label class="text-sm font-medium text-foreground" for="local-display-density">
+						{m.settings_display_density()}
+					</label>
+					<p class="mt-0.5 text-xs text-muted-foreground">
+						{m.settings_display_density_description()}
+					</p>
+				</div>
+				<select
+					id="local-display-density"
+					class="select-native w-full sm:w-52 sm:shrink-0"
+					value={ls.displayDensity}
+					onchange={(event) => setDisplayDensity(event.currentTarget.value)}
+				>
+					{#each DISPLAY_DENSITY_OPTIONS as option (option)}
+						<option value={option}>{displayDensityLabels[option]()}</option>
+					{/each}
 				</select>
 			</div>
 			<TypographySettings />

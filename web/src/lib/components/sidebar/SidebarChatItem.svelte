@@ -25,6 +25,7 @@
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { WORKSPACE_DRAG_MIME } from '$lib/workspace/window-dnd.svelte.js';
+	import { preserveComposerFocusOnMouseDown } from '$lib/components/layout/preserve-composer-focus.js';
 	import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
 	interface SidebarChatItemProps {
@@ -330,6 +331,9 @@
 					isSingleLineLayout && 'py-[2px]',
 				)}
 				style={`padding-left:${contentInset}px;`}
+				onmousedown={(event) => {
+					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
+				}}
 				onclick={handleItemClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}
@@ -371,6 +375,9 @@
 					isMultiSelectMode && isMultiSelected && 'bg-primary/8',
 				)}
 				style={`padding-left:${contentInset}px;`}
+				onmousedown={(event) => {
+					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
+				}}
 				onclick={handleItemClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}

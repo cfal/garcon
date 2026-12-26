@@ -1,5 +1,11 @@
 import type { FontPreference } from './fonts.js';
 import {
+	parseDisplayDensityPreference,
+	parseUiZoomPreference,
+	type DisplayDensityPreference,
+	type UiZoomPreference,
+} from './display-scale.js';
+import {
 	TYPOGRAPHY_SURFACES,
 	parseFontSizePreference,
 	parseSurfaceFont,
@@ -31,5 +37,13 @@ export const THEME_PREFERENCE_DEFINITIONS = [
 		parse: parseThemePreference,
 	} satisfies PreferenceDefinition<'themePreference', ThemePreference>,
 	booleanPreference('terminalAppearance', false),
+	{
+		key: 'uiZoom',
+		parse: parseUiZoomPreference,
+	} satisfies PreferenceDefinition<'uiZoom', UiZoomPreference>,
+	{
+		key: 'displayDensity',
+		parse: parseDisplayDensityPreference,
+	} satisfies PreferenceDefinition<'displayDensity', DisplayDensityPreference>,
 	...TYPOGRAPHY_PREFERENCE_DEFINITIONS,
 ] as const satisfies readonly PreferenceDefinition[];

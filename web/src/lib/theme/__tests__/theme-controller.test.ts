@@ -329,4 +329,30 @@ describe('ThemeController', () => {
 		expect(rendered.setTerminalPresentation).not.toHaveBeenCalled();
 		expect(rendered.reportError).not.toHaveBeenCalled();
 	});
+
+	it('projects UI zoom and display density attributes and scale token onto root', async () => {
+		installMatchMedia();
+		const rendered = renderController({ mode: 'fixed', themeId: 'phosphor-light' });
+		await waitFor(() => expect(rendered.setEditorPresentation).toHaveBeenCalledOnce());
+		const root = document.documentElement;
+		expect(root.getAttribute('data-ui-zoom')).toBe('100');
+		expect(root.style.getPropertyValue('--ui-scale')).toBe('1');
+		expect(root.getAttribute('data-display-density')).toBe('default');
+
+		flushSync(() => {
+			rendered.component.setUiZoom('85');
+			rendered.component.setDisplayDensity('compact');
+		});
+		expect(root.getAttribute('data-ui-zoom')).toBe('85');
+		expect(root.style.getPropertyValue('--ui-scale')).toBe('0.85');
+		expect(root.getAttribute('data-display-density')).toBe('compact');
+
+		flushSync(() => {
+			rendered.component.setUiZoom('125');
+			rendered.component.setDisplayDensity('comfortable');
+		});
+		expect(root.getAttribute('data-ui-zoom')).toBe('125');
+		expect(root.style.getPropertyValue('--ui-scale')).toBe('1.25');
+		expect(root.getAttribute('data-display-density')).toBe('comfortable');
+	});
 });

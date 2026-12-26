@@ -48,28 +48,28 @@ body {
 }
 
 [class~='text-[9px]'] {
-	font-size: calc(9px * var(--text-scale, 1));
+	font-size: calc(9px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[10px]'] {
-	font-size: calc(10px * var(--text-scale, 1));
+	font-size: calc(10px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[10.5px]'] {
-	font-size: calc(10.5px * var(--text-scale, 1));
+	font-size: calc(10.5px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[11px]'] {
-	font-size: calc(11px * var(--text-scale, 1));
+	font-size: calc(11px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[12px]'] {
-	font-size: calc(12px * var(--text-scale, 1));
+	font-size: calc(12px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[13px]'] {
-	font-size: calc(13px * var(--text-scale, 1));
+	font-size: calc(13px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[14px]'] {
-	font-size: calc(14px * var(--text-scale, 1));
+	font-size: calc(14px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 [class~='text-[16px]'] {
-	font-size: calc(16px * var(--text-scale, 1));
+	font-size: calc(16px * var(--text-scale, 1) * var(--ui-scale, 1));
 }
 
 [data-typography-chat-list] {
@@ -77,8 +77,8 @@ body {
 	--font-sans: var(--chat-list-font-family);
 	--font-mono: var(--system-code-font);
 	font-family: var(--chat-list-font-family);
-	font-size: calc(14px * var(--text-scale));
-	line-height: calc(20px * var(--text-scale));
+	font-size: calc(14px * var(--text-scale) * var(--ui-scale, 1));
+	line-height: calc(20px * var(--text-scale) * var(--ui-scale, 1));
 }
 
 [data-chat-feed-content] .markdown-body,
@@ -87,7 +87,7 @@ body {
 	--font-sans: var(--chat-feed-font-family);
 	--font-mono: var(--chat-code-font-family);
 	font-family: var(--chat-feed-font-family);
-	font-size: var(--chat-feed-font-size, 14px);
+	font-size: calc(var(--chat-feed-font-size, 14px) * var(--ui-scale, 1));
 	line-height: 1.4285714;
 }
 
@@ -97,7 +97,7 @@ body {
 
 [data-chat-feed-content] .markdown-body th,
 [data-chat-feed-content] .markdown-body td {
-	font-size: var(--chat-feed-font-size, 14px);
+	font-size: calc(var(--chat-feed-font-size, 14px) * var(--ui-scale, 1));
 }
 
 [data-chat-feed-content] .markdown-body :not(pre) > code,
@@ -113,7 +113,7 @@ body {
 .typography-chat-source {
 	--text-scale: var(--chat-feed-font-scale, 1);
 	font-family: var(--chat-code-font-family);
-	font-size: var(--chat-feed-font-size, var(--chat-source-default-size, 14px));
+	font-size: calc(var(--chat-feed-font-size, var(--chat-source-default-size, 14px)) * var(--ui-scale, 1));
 }
 
 [data-chat-feed-content] .markdown-code-block pre,
@@ -121,7 +121,7 @@ body {
 	--text-scale: var(--chat-code-font-scale, 1);
 	--font-mono: var(--chat-code-font-family);
 	font-family: var(--chat-code-font-family);
-	font-size: var(--chat-code-font-size, var(--chat-code-default-size, 12px));
+	font-size: calc(var(--chat-code-font-size, var(--chat-code-default-size, 12px)) * var(--ui-scale, 1));
 }
 
 [data-chat-feed-content] .markdown-code-block pre > code {
@@ -131,7 +131,7 @@ body {
 .typography-chat-output {
 	--text-scale: var(--chat-output-font-scale, 1);
 	font-family: var(--chat-output-font-family);
-	font-size: var(--chat-output-font-size, 14px);
+	font-size: calc(var(--chat-output-font-size, 14px) * var(--ui-scale, 1));
 	line-height: 1.4285714;
 }
 
@@ -153,8 +153,11 @@ body {
 }
 
 .typography-inline-diff {
-	font-size: var(--code-diff-font-size, 11px);
-	line-height: max(18px, calc(var(--code-diff-font-size, 11px) * 1.5));
+	font-size: calc(var(--code-diff-font-size, 11px) * var(--ui-scale, 1));
+	line-height: max(
+		calc(18px * var(--ui-scale, 1)),
+		calc(var(--code-diff-font-size, 11px) * 1.5 * var(--ui-scale, 1))
+	);
 }
 
 [data-chat-feed-content] .markdown-code-block > div {
@@ -163,24 +166,24 @@ body {
 }
 
 [data-typography-chat-list] .leading-4 {
-	line-height: calc(16px * var(--text-scale));
+	line-height: calc(16px * var(--text-scale) * var(--ui-scale, 1));
 }
 
 [data-typography-conflict] .cm-scroller {
-	font-size: var(--code-diff-font-size, 13px);
+	font-size: calc(var(--code-diff-font-size, 13px) * var(--ui-scale, 1));
 }
 
 @media (pointer: coarse) {
 	[data-typography-conflict] .cm-scroller {
-		font-size: max(16px, var(--code-diff-font-size, 13px));
+		font-size: max(16px, calc(var(--code-diff-font-size, 13px) * var(--ui-scale, 1)));
 	}
 
 	:where(input, textarea, select):not([type='checkbox'], [type='radio'], [type='range']) {
-		font-size: max(16px, calc(14px * var(--interface-font-scale, 1)));
+		font-size: max(16px, calc(14px * var(--interface-font-scale, 1) * var(--ui-scale, 1)));
 	}
 
 	[data-composer-plain-input],
 	[data-composer-markdown-editor] {
-		font-size: max(16px, calc(16px * var(--interface-font-scale, 1)));
+		font-size: max(16px, calc(16px * var(--interface-font-scale, 1) * var(--ui-scale, 1)));
 	}
 }

@@ -86,6 +86,12 @@ describe('workflow sidebar row estimates', () => {
 		expect(estimateSidebarVirtualRowSize(row, 'detailed', true, 1)).toBe(
 			DESKTOP_CHAT_ROW_HEIGHT + 18,
 		);
+		expect(estimateSidebarVirtualRowSize(row, 'single-line', false, 1, 0.85)).toBe(
+			Math.ceil(SINGLE_LINE_CHAT_ROW_HEIGHT * 0.85),
+		);
+		expect(estimateSidebarVirtualRowSize(row, 'detailed', false, 1, 1.25)).toBe(
+			Math.ceil(DESKTOP_CHAT_ROW_HEIGHT * 1.25),
+		);
 	});
 });
 

@@ -259,6 +259,14 @@
 	--processing-motion-timing: steps(12, end);
 }
 
+:root[data-display-density='compact'] {
+	--spacing: 0.2125rem;
+}
+
+:root[data-display-density='comfortable'] {
+	--spacing: 0.2875rem;
+}
+
 .app-standalone-top-inset {
 	display: none;
 }
@@ -312,7 +320,7 @@
 	@media (display-mode: standalone) and (min-width: 744px) and (min-height: 700px),
 		(display-mode: fullscreen) and (min-width: 744px) and (min-height: 700px) {
 		:root {
-			--app-top-inset: max(env(safe-area-inset-top, 0px), 24px);
+			--app-top-inset: max(env(safe-area-inset-top, 0px), 4px);
 		}
 
 		.app-standalone-top-inset {
@@ -720,6 +728,10 @@
 	.cm-line ::selection {
 		background-color: var(--editor-selection-background);
 		color: hsl(var(--foreground));
+	}
+
+	html {
+		font-size: calc(100% * var(--ui-scale, 1));
 	}
 
 	html,

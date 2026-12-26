@@ -5,6 +5,7 @@ import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
+import { preserveComposerFocusOnMouseDown } from '$lib/components/layout/preserve-composer-focus.js';
 import {
 	surfaceKind,
 	type ActiveSurfaceKind,
@@ -338,6 +339,12 @@ export class WorkspaceWindowTabStripState {
 		const target = this.props.dnd.activeTarget;
 		if (target?.kind !== 'tab' || target.windowId !== this.props.windowId) return null;
 		return target.referenceSurfaceId === surfaceId ? target.position : null;
+	}
+
+	mouseDownTab(event: MouseEvent, surfaceId: string): void {
+		if (!this.isInlineCloseTarget(event.target, surfaceId) && this.kindForSurface(surfaceId) === 'chat') {
+			preserveComposerFocusOnMouseDown(event);
+		}
 	}
 
 	pressTab(event: PointerEvent, surfaceId: string): void {

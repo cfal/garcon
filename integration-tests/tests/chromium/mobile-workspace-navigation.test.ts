@@ -949,32 +949,87 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     await titlebar.waitFor({ state: 'visible' });
     expect(rewrittenStylesheets).toBeGreaterThan(0);
 
-    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('4px');
     const stripBox = await strip.boundingBox();
     expect(stripBox).not.toBeNull();
     expect(stripBox!.y).toBe(0);
-    expect(stripBox!.height).toBe(24);
+    expect(stripBox!.height).toBe(4);
     const titlebarBox = await titlebar.boundingBox();
-    expect(titlebarBox!.y).toBeGreaterThanOrEqual(24);
+    expect(titlebarBox!.y).toBeGreaterThanOrEqual(4);
     const sidebarBox = await desktopSidebar.boundingBox();
-    expect(sidebarBox!.y).toBeGreaterThanOrEqual(24);
+    expect(sidebarBox!.y).toBeGreaterThanOrEqual(4);
+
+    const defaultRootFontSize = await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    );
+    expect(defaultRootFontSize).toBeCloseTo(16, 1);
+    const defaultTitlebarHeight = titlebarBox!.height;
+
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const appearanceDialog = page.getByRole('dialog', { name: 'Settings' });
+    await appearanceDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    await appearanceDialog.getByRole('combobox', { name: 'UI zoom', exact: true }).selectOption('85');
+    await appearanceDialog
+      .getByRole('combobox', { name: 'Display density', exact: true })
+      .selectOption('compact');
+    await appearanceDialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await appearanceDialog.waitFor({ state: 'detached' });
+
+    const zoomedRootFontSize = await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+    );
+    expect(zoomedRootFontSize).toBeCloseTo(13.6, 1);
+    expect(
+      await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--spacing').trim(),
+      ),
+    ).toBe('0.2125rem');
+    const scaledTitlebarBox = await titlebar.boundingBox();
+    expect(scaledTitlebarBox!.height).toBeLessThan(defaultTitlebarHeight);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await titlebar.waitFor({ state: 'visible' });
+    expect(await page.evaluate(() => document.documentElement.getAttribute('data-ui-zoom'))).toBe(
+      '85',
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.getAttribute('data-display-density')),
+    ).toBe('compact');
+    expect(
+      await page.evaluate(() =>
+        Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      ),
+    ).toBeCloseTo(13.6, 1);
+
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    await appearanceDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+    await appearanceDialog
+      .getByRole('combobox', { name: 'UI zoom', exact: true })
+      .selectOption('100');
+    await appearanceDialog
+      .getByRole('combobox', { name: 'Display density', exact: true })
+      .selectOption('default');
+    await appearanceDialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await appearanceDialog.waitFor({ state: 'detached' });
 
     await page.setViewportSize({ width: 744, height: 1133 });
     const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
     await navigation.waitFor({ state: 'visible' });
-    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('4px');
     const miniStripBox = await strip.boundingBox();
     expect(miniStripBox).not.toBeNull();
-    expect(miniStripBox!.height).toBe(24);
+    expect(miniStripBox!.height).toBe(4);
     const mobileMenuBox = await page.locator('[data-mobile-current-chat-menu]').boundingBox();
-    expect(mobileMenuBox!.y).toBeGreaterThanOrEqual(24);
+    expect(mobileMenuBox!.y).toBeGreaterThanOrEqual(4);
 
     await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
     const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
     await drawer.waitFor({ state: 'visible' });
-    expect(await drawer.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    expect(await drawer.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('4px');
     const drawerFirstButtonBox = await drawer.getByRole('button').first().boundingBox();
-    expect(drawerFirstButtonBox!.y).toBeGreaterThanOrEqual(24);
+    expect(drawerFirstButtonBox!.y).toBeGreaterThanOrEqual(4);
 
     await drawer.getByRole('button', { name: 'Search chats...', exact: true }).click();
     const searchDialog = page.locator('[data-search-dialog-content]');
@@ -986,14 +1041,14 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     });
     const searchBox = await searchDialog.boundingBox();
     expect(searchBox).not.toBeNull();
-    expect(searchBox!.y).toBeGreaterThanOrEqual(23.5);
+    expect(searchBox!.y).toBeGreaterThanOrEqual(3.5);
     expect(searchBox!.y + searchBox!.height).toBeLessThanOrEqual(1134);
     const searchInput = searchDialog.getByRole('textbox');
     const searchInputBox = await searchInput.boundingBox();
-    expect(searchInputBox!.y).toBeGreaterThanOrEqual(24);
+    expect(searchInputBox!.y).toBeGreaterThanOrEqual(4);
     const searchCloseButton = searchDialog.getByRole('button', { name: 'Close search', exact: true });
     const searchCloseBox = await searchCloseButton.boundingBox();
-    expect(searchCloseBox!.y).toBeGreaterThanOrEqual(24);
+    expect(searchCloseBox!.y).toBeGreaterThanOrEqual(4);
 
     await searchInput.focus();
     await page.evaluate(() => {
@@ -1006,7 +1061,7 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     });
     await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '1078px');
     const searchShortcutsBox = await searchDialog.boundingBox();
-    expect(searchShortcutsBox!.y).toBeGreaterThanOrEqual(78.5);
+    expect(searchShortcutsBox!.y).toBeGreaterThanOrEqual(58.5);
     expect(searchShortcutsBox!.y + searchShortcutsBox!.height).toBeLessThanOrEqual(1134);
     await page.evaluate(() => {
       const vv = window.visualViewport as unknown as Record<string, unknown>;

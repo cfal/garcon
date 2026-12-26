@@ -288,6 +288,7 @@ export class SidebarVirtualSortableChatListState {
 				chatItemLayout: this.props.displayOptions.chatItemLayout,
 				showProjectPath: this.props.displayOptions.showProjectPath,
 				chatFontScale: this.props.displayOptions.chatFontScale,
+				rowScale: this.props.displayOptions.rowScale ?? 1,
 				preserveScrollOffset: this.#hadPendingMove !== hasPendingMove,
 			};
 			this.#hadPendingMove = hasPendingMove;

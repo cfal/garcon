@@ -179,17 +179,18 @@ export function estimateSidebarVirtualRowSize(
 	chatItemLayout: ChatItemLayout,
 	showProjectPath = false,
 	chatFontScale: number,
+	rowScale = 1,
 ): number {
 	if (row?.type === 'executor-header') {
-		return EXECUTOR_HEADER_ROW_HEIGHT;
+		return Math.ceil(EXECUTOR_HEADER_ROW_HEIGHT * rowScale);
 	}
 	if (row?.type === 'project-header') {
-		return PROJECT_HEADER_ROW_HEIGHT;
+		return Math.ceil(PROJECT_HEADER_ROW_HEIGHT * rowScale);
 	}
 	if (row?.type === 'section-header') {
-		return SECTION_HEADER_ROW_HEIGHT;
+		return Math.ceil(SECTION_HEADER_ROW_HEIGHT * rowScale);
 	}
-	const scale = Math.max(1, chatFontScale);
+	const scale = Math.max(1, chatFontScale) * rowScale;
 	const pathHeight =
 		showProjectPath && (row?.type === 'workflow-run' ? row.run : row?.chat)?.projectPath?.trim()
 			? PROJECT_PATH_LINE_HEIGHT

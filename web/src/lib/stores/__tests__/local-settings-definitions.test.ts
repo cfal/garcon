@@ -27,6 +27,8 @@ const SAMPLES = {
 		invalid: { mode: 'fixed', themeId: 'unknown' },
 	},
 	terminalAppearance: { default: false, valid: true, invalid: 'true' },
+	uiZoom: { default: '100', valid: '85', invalid: '100%' },
+	displayDensity: { default: 'default', valid: 'compact', invalid: 'dense' },
 	interfaceFont: { default: 'default', valid: 'inter', invalid: 'serif' },
 	interfaceFontSize: { default: 'default', valid: '16', invalid: 16 },
 	chatListFont: { default: 'default', valid: 'inter', invalid: 'serif' },

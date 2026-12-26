@@ -33,4 +33,20 @@ describe('workspaceWindowTitlebarMetrics', () => {
 	it('falls back to the default metrics outside the persisted setting contract', () => {
 		expect(workspaceWindowTitlebarMetrics(7)).toBe(DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS);
 	});
+
+	it('scales titlebar metrics with UI zoom and display density', () => {
+		expect(workspaceWindowTitlebarMetrics(0, 1, 1)).toBe(DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS);
+		const compact = workspaceWindowTitlebarMetrics(0, 1, 0.85);
+		expect(compact.heightPx).toBe(34);
+		expect(compact.labelFontSizePx).toBe(12);
+		expect(compact.iconSizePx).toBe(14);
+		const zoomedOut = workspaceWindowTitlebarMetrics(0, 0.85, 1);
+		expect(zoomedOut.heightPx).toBe(34);
+		expect(zoomedOut.labelFontSizePx).toBe(10);
+		expect(zoomedOut.iconSizePx).toBe(12);
+		const zoomedIn = workspaceWindowTitlebarMetrics(0, 1.25, 1);
+		expect(zoomedIn.heightPx).toBe(50);
+		expect(zoomedIn.labelFontSizePx).toBe(15);
+		expect(zoomedIn.iconSizePx).toBe(18);
+	});
 });
