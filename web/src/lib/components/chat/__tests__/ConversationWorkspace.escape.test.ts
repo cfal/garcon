@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 
 import { answerConversationRequests } from './conversation-workspace-fixture.js';
 import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.svelte';
-import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/chats.js';
+import { stopChat } from '$lib/api/chats.js';
 import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { scriptPolicyFixture } from '../../../../test/script-policy';

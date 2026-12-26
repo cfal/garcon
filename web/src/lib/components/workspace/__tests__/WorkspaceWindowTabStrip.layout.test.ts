@@ -1,5 +1,4 @@
 import { cleanup } from '@testing-library/svelte';
-import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	installResizeObserverHarness,

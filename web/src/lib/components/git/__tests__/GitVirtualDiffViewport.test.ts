@@ -4,10 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
 import { makeLineSelectionKey } from '$lib/git/review/git-line-selection.svelte.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-import {
-	installResizeObserverHarness,
-	ResizeObserverHarness,
-} from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import type {
 	GitVirtualFileHeaderRow,
 	GitVirtualFileLimitRow,
@@ -176,22 +172,12 @@ function diffViewport(container: HTMLElement): HTMLElement {
 	return element;
 }
 
-function mountedRowIndexes(container: HTMLElement): number[] {
-	return Array.from(container.querySelectorAll<HTMLElement>('[data-git-virtual-row]'), (row) =>
-		Number(row.dataset.index),
-	);
-}
-
-let restoreResizeObserver: (() => void) | undefined;
-
 describe('GitVirtualDiffViewport', () => {
 	beforeEach(() => {
-		restoreResizeObserver = undefined;
 		installGitVirtualDiffTestLayout({ viewportHeight: 84, width: 800 });
 	});
 
 	afterEach(() => {
-		restoreResizeObserver?.();
 		vi.restoreAllMocks();
 	});
 

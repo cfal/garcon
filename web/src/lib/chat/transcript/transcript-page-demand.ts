@@ -21,7 +21,7 @@ import { ApiError } from '$lib/api/client.js';
 import type { ChatCursor } from './active-transcript-port.js';
 import { consumeTranscriptRawFetch, type TranscriptRawFetchBudget } from './transcript-page-progress.js';
 
-export const VISIBLE_PAGE_SIZE = 50;
+const VISIBLE_PAGE_SIZE = 50;
 
 type CompletePage = CompleteChatHistoryResponse;
 type PageRequest = ChatMessagesRequest | TranscriptAnchorRequest;

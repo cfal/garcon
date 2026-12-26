@@ -50,7 +50,6 @@ import { createWorkspaceServices } from '$lib/app/workspace-services.js';
 import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
 import { TicketChatController } from '$lib/tickets/chat/ticket-chat-controller.svelte.js';
-import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { DisposalStack } from './disposal-stack.js';
 import { ConversationCommandsRegistry } from './conversation-commands.svelte.js';
@@ -240,7 +239,6 @@ export function createWorkspaceRuntime(
 	browserNotificationsRouter.start();
 	transcriptSearchStatus.start();
 
-
 	$effect(() => fileImages.setIdleBudget(localSettings.imageCacheSizeMiB * 1024 * 1024));
 	const executorInventory = new ExecutorInventoryChanges();
 	$effect(() => {
@@ -393,14 +391,6 @@ export function createWorkspaceRuntime(
 	onMount(() => {
 		const listeners = new AbortController();
 		const { signal } = listeners;
-		const onRestore = (restore: () => void) =>
-			window.addEventListener(
-				'pageshow',
-				(event) => {
-					if (event.persisted) restore();
-				},
-				{ signal },
-			);
 		const suspendWorkflows = () => {
 			workflowWorkspace.persistAll();
 			workflowWorkspace.suspendRequests();
@@ -409,15 +399,18 @@ export function createWorkspaceRuntime(
 			terminals.authChanged(false);
 			terminalIdentity.destroy();
 		};
-		window.addEventListener('pagehide', suspendWorkflows, { signal });
-		window.addEventListener('pagehide', releaseTerminals, { signal });
-		onRestore(() => {
+		const resumeWorkflows = (event: PageTransitionEvent) => {
+			if (!event.persisted) return;
 			workflowWorkspace.resumeRequests();
 			refreshVisibleChats();
-		});
-		onRestore(() => {
-			terminalIdentity = new TerminalClientIdentity();
-		});
+		};
+		const renewTerminals = (event: PageTransitionEvent) => {
+			if (event.persisted) terminalIdentity = new TerminalClientIdentity();
+		};
+		window.addEventListener('pagehide', suspendWorkflows, { signal });
+		window.addEventListener('pagehide', releaseTerminals, { signal });
+		window.addEventListener('pageshow', resumeWorkflows, { signal });
+		window.addEventListener('pageshow', renewTerminals, { signal });
 		const showDocument = () => {
 			if (document.visibilityState !== 'visible') return;
 			workflowWorkspace.invalidateDefinitionCatalog();
