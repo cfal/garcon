@@ -1,4 +1,4 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,6 @@ import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
-import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '$shared/chat-types';
@@ -167,7 +166,7 @@ describe('ConversationFeed', () => {
 		[640, 'group'], [3000, 'group'], [3000, 'thinking'], [3000, 'default'],
 	] as const)('does not read unrelated row IDs on append (%i rows, %s)', async (size, mode) => {
 		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify({ combineToolUseMessages: true }));
-		const transcript = new ActiveTranscriptState(undefined, null, { combineMessages: true });
+		const transcript = new OverlayBackedTranscript(undefined, { combineMessages: true });
 		const entry = (ordinal: number) => ({ ordinal, message: new AssistantMessage(disclosureTimestamp, 'Synthetic answer ' + ordinal) });
 		seedTranscript(transcript, 'chat-1', 'generation-1', disclosureRows(1), {
 			lastOrdinal: 3, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
@@ -224,7 +223,7 @@ describe('ConversationFeed', () => {
 
 	it('keeps moved disclosures but prunes evicted ones when a hidden pane is revealed', async () => {
 		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify({ combineToolUseMessages: true }));
-		const transcript = new ActiveTranscriptState(undefined, null, { combineMessages: true });
+		const transcript = new OverlayBackedTranscript(undefined, { combineMessages: true });
 		const original = disclosureRows(10);
 		const replace = (rows: Parameters<typeof seedTranscript>[3]) =>
 			seedTranscript(transcript, 'chat-1', 'generation-1', rows, {
@@ -467,7 +466,7 @@ describe('ConversationFeed', () => {
 	});
 
 	it('keeps the viewport busy without showing a loading or empty message during initial load', () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		transcript.beginSnapshotLoad();
 		const { container } = render(ConversationFeedTestHost, { transcript });
 		const viewport = container.querySelector('[data-chat-scroll-viewport]');
@@ -478,7 +477,7 @@ describe('ConversationFeed', () => {
 	it('delays the initial loading overlay across fetch and positioning without moving the viewport', async () => {
 		vi.useFakeTimers();
 		try {
-			const transcript = new ActiveTranscriptState();
+			const transcript = new OverlayBackedTranscript();
 			const epoch = transcript.beginSnapshotLoad();
 			const { container, rerender } = render(ConversationFeedTestHost, { transcript });
 			const viewport = screen.getByRole('region', { name: 'Chat messages' });
@@ -767,7 +766,7 @@ describe('ConversationFeed', () => {
 	});
 
 	it('suspends hidden feed projection and coverage until committed rows are revealed', async () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		const messages = [1, 2, 3].map(ordinal => ({
 			ordinal, message: new AssistantMessage('2026-01-01T00:00:00.000Z', `Synthetic row ${ordinal}`),
 		}));
@@ -1031,7 +1030,7 @@ describe('ConversationFeed', () => {
 	});
 
 	it('renders assistant-progress with Markdown when Show thinking is off and keeps both identical rows', async () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		const ts = '2026-01-01T00:00:00.000Z';
 		seedTranscript(transcript, 'chat-1', 'generation-1', [
 			{ ordinal: 1, message: new UserMessage(ts, 'User prompt') },
@@ -1083,7 +1082,7 @@ describe('ConversationFeed', () => {
 
 	it('announces a live assistant-progress update once and still announces following identical assistant text', async () => {
 		vi.useFakeTimers();
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		const ts = '2026-01-01T00:00:00.000Z';
 		const settings = createLocalSettingsStore();
 		settings.showThinking = false;

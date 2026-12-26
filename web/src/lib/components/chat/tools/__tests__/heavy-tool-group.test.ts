@@ -7,8 +7,10 @@ import {
 	ReadToolUseMessage,
 	ToolResultMessage,
 } from '$shared/chat-types';
-import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte';
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture';
+import {
+	OverlayBackedTranscript,
+	seedTranscript,
+} from '$lib/chat/transcript/__tests__/transcript-fixture';
 import { installResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import ConversationFeedTestHost from '../../transcript/__tests__/ConversationFeedTestHost.svelte';
@@ -43,7 +45,7 @@ it('keeps grouped code and result payloads out of the collapsed DOM and disclose
 			new ExecToolUseMessage(at, 'run-code', oldCode, 'javascript'),
 			new EditToolUseMessage(at, 'edit', '/project/example.ts', oldCode, newCode),
 		];
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		const entries = rows.map((message, index) => ({ ordinal: index + 1, message }));
 		seedTranscript(transcript, 'chat-1', 'generation-1', entries, {
 			lastOrdinal: rows.length,

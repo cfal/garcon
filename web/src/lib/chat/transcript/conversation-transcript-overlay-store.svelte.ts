@@ -32,6 +32,16 @@ export interface ConversationTranscriptOverlayView {
 	readonly excludedResendOrdinals: readonly number[];
 }
 
+export const EMPTY_TRANSCRIPT_OVERLAY: ConversationTranscriptOverlayView = {
+	notices: [],
+	noticeRevision: 0,
+	optimisticInputs: [],
+	optimisticAfterOrdinals: new Map(),
+	resendCandidates: [],
+	includedResendCandidates: [],
+	excludedResendOrdinals: [],
+};
+
 export interface CommittedOverlayBatch {
 	readonly chatId: string;
 	readonly transcriptViewId: string;

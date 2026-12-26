@@ -27,7 +27,6 @@ import type {
 	ConversationTranscriptOverlayView,
 } from './conversation-transcript-overlay-store.svelte.js';
 import type {
-	ActiveTranscriptPort,
 	ChatCursor,
 	ChatLoadMessagesOptions,
 	ChatRestoreResult,
@@ -50,13 +49,8 @@ import {
 	transcriptSnapshotInstallMode,
 	type TranscriptWindowPage,
 } from './transcript-window-loader.js';
+import type { TranscriptAppendBatch, TranscriptReplayApplyResult } from './transcript-reconnect-replay.js';
 import {
-	TranscriptReconnectReplayState,
-	type TranscriptBufferedBatch,
-	type TranscriptReplayApplyResult,
-} from './transcript-reconnect-replay.js';
-import {
-	echoedClientMessageOrdinals,
 	responseMessageTypesAfter,
 } from './transcript-row-projection.js';
 import {
@@ -93,17 +87,13 @@ export interface SharedTranscriptCommit {
 	readonly messages: TranscriptMessage[];
 	readonly firstOrdinal: number;
 	readonly lastOrdinal: number;
-	readonly resendCandidates: ResendCandidate[];
-	readonly noticeRevision: number;
 	readonly outcome: Extract<ChatTranscriptApplyResult, { status: 'applied' }>;
-	readonly overlayMutation: ConversationTranscriptOverlayMutation;
 }
 
-export class ActiveTranscriptState extends ActiveTranscriptPresentationState implements ActiveTranscriptPort {
+export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	readonly transcriptCache: ChatTranscriptCache;
 	pagingRevision = $state(0);
-	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptBufferedBatch[] } | null = null;
-	#reconnectReplay = new TranscriptReconnectReplayState((chatId, batch) => this.#replayBatch(chatId, batch));
+	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptAppendBatch[] } | null = null;
 	#loadEpoch = 0;
 	#windowNavigationEpoch = 0;
 	#activeWindowNavigationEpoch: number | null = null;
@@ -113,11 +103,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	#scriptRequestCoordinator: ScriptRequestPageCoordinator | null = null;
 
 	constructor(
-		transcriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES }),
-		sharedOverlay: ConversationTranscriptOverlayView | null = null,
+		transcriptCache: ChatTranscriptCache,
+		overlay: ConversationTranscriptOverlayView,
 		private readonly options: ActiveTranscriptStateOptions = {},
 	) {
-		super(sharedOverlay, options.combineMessages);
+		super(overlay, options.combineMessages);
 		this.transcriptCache = transcriptCache;
 		this.#pageLoader = new TranscriptPageLoader(this, {
 			onDemandSeeded: () => { this.pagingRevision += 1; },
@@ -125,7 +115,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 				this.#setUnavailableHistory(chatId, historyState);
 			},
 			onPageApplied: (direction, messages) => {
-				if (!this.usesSharedOverlay) this.optimisticInputs.clearEchoed(echoedClientMessageOrdinals(messages));
 				if (this.activeChatId) this.options.onRecoveredMessages?.(this.activeChatId, messages);
 				this.rememberExpandedVisibleWindow();
 				this.feedMutations.record(
@@ -150,11 +139,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			resetVisibleWindow: () => {
 				this.expandedVisibleStartOrdinal = null;
 				this.visibleMessageCount = Math.min(this.visibleMessageCount, INITIAL_VISIBLE_MESSAGES);
-			},
-			clearOptimisticInputs: messages => {
-				if (this.usesSharedOverlay) return;
-				if (messages) this.optimisticInputs.clearEchoed(echoedClientMessageOrdinals(messages));
-				else this.optimisticInputs.clearAll();
 			},
 			onApplied: (kind, types) => this.feedMutations.record(kind, types),
 		});
@@ -192,58 +176,22 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		return { transcriptViewId: this.transcriptViewId, lastOrdinal };
 	}
 
-	beginReconnectReplay(chatId: string, transcriptViewId: string): number {
-		return this.#reconnectReplay.begin(chatId, transcriptViewId);
-	}
-
-	applyReconnectReplayPage(
-		token: number,
-		chatId: string,
-		transcriptViewId: string,
-		messages: TranscriptMessage[],
-		firstOrdinal: number,
-		lastOrdinal: number,
-		resendCandidates: ResendCandidate[],
-	): MessageApplyResult | 'stale' {
-		return this.#reconnectReplay.applyPage(token, chatId, {
-			transcriptViewId,
-			messages,
-			firstOrdinal,
-			lastOrdinal,
-			resendCandidates,
-			noticeRevision: this.noticeRevision,
-		});
-	}
-
-	finishReconnectReplay(token: number, chatId: string): MessageApplyResult | 'stale' {
-		return this.#reconnectReplay.finish(token, chatId);
-	}
-
-	abortReconnectReplay(token: number): void {
-		this.#reconnectReplay.abort(token);
-	}
-
 	applyMessages(
 		chatId: string,
 		transcriptViewId: string,
 		messages: TranscriptMessage[],
 		firstOrdinal: number,
 		lastOrdinal: number,
-		resendCandidates: ResendCandidate[] = [...this.resendCandidates],
-		noticeRevision = this.noticeRevision,
 	): MessageApplyResult {
 		if (this.historyState.kind !== 'complete') {
 			this.transcriptCache.markStale(chatId);
 			return 'gap-detected';
 		}
 		const append = { firstOrdinal, lastOrdinal, messages };
-		const bufferedBatch = { transcriptViewId, ...append, noticeRevision, resendCandidates };
+		const bufferedBatch = { transcriptViewId, ...append };
 		if (this.#commitBuffer) {
 			this.transcriptCache.applyMessages(chatId, transcriptViewId, append);
 			this.#commitBuffer.batches.push(bufferedBatch);
-			return 'applied';
-		}
-		if (this.#reconnectReplay.buffer(chatId, bufferedBatch)) {
 			return 'applied';
 		}
 		if (this.transcriptViewId && transcriptViewId !== this.transcriptViewId) {
@@ -258,8 +206,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			messages,
 			firstOrdinal,
 			lastOrdinal,
-			resendCandidates,
-			noticeRevision,
 			result,
 		);
 	}
@@ -271,8 +217,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			messages,
 			firstOrdinal,
 			lastOrdinal,
-			resendCandidates,
-			noticeRevision,
 			outcome,
 		} = commit;
 		if (this.historyState.kind !== 'complete') return 'gap-detected';
@@ -281,14 +225,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			messages,
 			firstOrdinal,
 			lastOrdinal,
-			noticeRevision,
-			resendCandidates,
 		};
 		if (this.#commitBuffer) {
 			this.#commitBuffer.batches.push(bufferedBatch);
 			return 'applied';
 		}
-		if (this.#reconnectReplay.buffer(chatId, bufferedBatch)) return 'applied';
 		if (this.transcriptViewId && transcriptViewId !== this.transcriptViewId) {
 			this.#invalidatePageLoad();
 			return 'view-changed';
@@ -299,8 +240,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			messages,
 			firstOrdinal,
 			lastOrdinal,
-			resendCandidates,
-			noticeRevision,
 			outcome,
 		);
 	}
@@ -317,8 +256,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		messages: TranscriptMessage[],
 		firstOrdinal: number,
 		lastOrdinal: number,
-		resendCandidates: ResendCandidate[],
-		noticeRevision: number,
 		result: ChatTranscriptApplyResult,
 	): MessageApplyResult {
 		if (result.status === 'view-changed') {
@@ -344,16 +281,13 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		if (this.hasLaterMessages && firstOrdinal > appliedFrontierOrdinal + 1) {
 			const cacheStateChanged = result.changed || observedHeadAdvanced;
 			this.transcriptViewId = transcriptViewId;
-			if (cacheStateChanged) {
-				this.clearLocalNotices(noticeRevision);
-			}
 			if (this.entries.length > 0 && this.loadStatus !== 'error') {
 				this.loadStatus = 'loaded';
 			}
 			if (cacheStateChanged) {
 				this.feedMutations.record('live-append', responseMessageTypes);
 			}
-			return this.#finishAppliedAppend(chatId, messages, resendCandidates);
+			return this.#finishAppliedAppend(chatId, messages);
 		}
 		const previousEntryCount = this.entries.length;
 		const applied = applyTranscriptAppend(this.entries, append, appliedFrontierOrdinal);
@@ -384,9 +318,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			this.hasLaterMessages = false;
 			this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		}
-		if (entriesChanged) {
-			this.clearLocalNotices(noticeRevision);
-		}
 		if (entriesChanged) this.growExpandedVisibleWindow();
 		if (this.entries.length > 0 && this.loadStatus !== 'error') {
 			this.loadStatus = 'loaded';
@@ -394,18 +325,10 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		if (entriesChanged) {
 			this.feedMutations.record('live-append', responseMessageTypes);
 		}
-		return this.#finishAppliedAppend(chatId, messages, resendCandidates);
+		return this.#finishAppliedAppend(chatId, messages);
 	}
 
-	#finishAppliedAppend(
-		chatId: string,
-		messages: TranscriptMessage[],
-		resendCandidates: ResendCandidate[],
-	): 'applied' {
-		if (!this.usesSharedOverlay) {
-			this.optimisticInputs.clearEchoed(echoedClientMessageOrdinals(messages));
-		}
-		this.setResendCandidates(resendCandidates);
+	#finishAppliedAppend(chatId: string, messages: TranscriptMessage[]): 'applied' {
 		this.options.onRecoveredMessages?.(chatId, messages);
 		return 'applied';
 	}
@@ -438,25 +361,23 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		return true;
 	}
 
-	#takeBufferedBatches(): TranscriptBufferedBatch[] {
+	#takeBufferedBatches(): TranscriptAppendBatch[] {
 		const buffered = this.#commitBuffer?.batches ?? [];
 		this.#commitBuffer = null;
 		return buffered;
 	}
 
-	#replayBatch(chatId: string, batch: TranscriptBufferedBatch): MessageApplyResult {
+	#replayBatch(chatId: string, batch: TranscriptAppendBatch): MessageApplyResult {
 		return this.applyMessages(
 			chatId,
 			batch.transcriptViewId,
 			batch.messages,
 			batch.firstOrdinal,
 			batch.lastOrdinal,
-			batch.resendCandidates,
-			batch.noticeRevision,
 		);
 	}
 
-	#replayBufferedBatches(chatId: string, buffered: readonly TranscriptBufferedBatch[]): MessageApplyResult {
+	#replayBufferedBatches(chatId: string, buffered: readonly TranscriptAppendBatch[]): MessageApplyResult {
 		for (const batch of buffered) {
 			const result = this.#replayBatch(chatId, batch);
 			if (result !== 'applied') return result;
@@ -493,7 +414,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			return 'view-changed';
 		}
 
-		this.#reconnectReplay.reset();
 		this.invalidatePendingHistoryLoad();
 		this.historyState = { kind: 'complete' };
 		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
@@ -509,7 +429,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
 			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		}
-		if (!this.usesSharedOverlay) this.clearLocalNotices(this.notices.revisionAtLoadStart);
 		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
 		this.isLoadingMessages = false;
@@ -632,8 +551,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 				batch.messages,
 				batch.firstOrdinal,
 				batch.lastOrdinal,
-				batch.resendCandidates,
-				batch.noticeRevision,
 				{ status: 'applied', changed: true, lastOrdinal: batch.lastOrdinal },
 			);
 			if (result !== 'applied') return false;
@@ -658,7 +575,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.#loadEpoch += 1;
 		this.#windowNavigationEpoch += 1;
 		this.#commitBuffer = null;
-		this.#reconnectReplay.reset();
 		this.isLoadingMessages = false;
 	}
 
@@ -672,11 +588,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.lastOrdinal = 0;
 		this.nextBeforeOrdinal = null;
 		this.loadedThroughOrdinal = 0;
-		if (!this.usesSharedOverlay) {
-			this.optimisticInputs.clearAll();
-			this.resend.clear();
-			this.notices.reset();
-		}
 		this.hasEarlierMessages = false;
 		this.hasLaterMessages = false;
 		this.loadError = null;
@@ -819,13 +730,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		if (this.hasLaterMessages) this.isUserScrolledUp = true;
 		this.loadStatus = page.messages.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
-		if (!this.usesSharedOverlay) this.optimisticInputs.clearEchoed(echoedClientMessageOrdinals(page.messages));
 		if (this.activeChatId) this.options.onRecoveredMessages?.(this.activeChatId, page.messages);
 		this.feedMutations.record('replacement');
 	}
 
 	#beginLoadEpoch(): number {
-		if (!this.usesSharedOverlay) this.notices.markLoadStart();
 		return ++this.#loadEpoch;
 	}
 
@@ -852,7 +761,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.activeChatId = chatId;
 		this.resetForNewChat();
 		if (!chatId) return null;
-		this.drainServerNotices(chatId);
 		const restored = this.#snapshots.restoreCache(chatId);
 		if (!restored) return null;
 		const retainedMessages = retainTranscriptEntries(restored.messages, 'later');

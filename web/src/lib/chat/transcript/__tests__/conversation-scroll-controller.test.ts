@@ -1,4 +1,4 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { ConversationScrollState } from '../conversation-scroll-controller-contract.js';
@@ -70,7 +70,7 @@ function scrollState(
 }
 
 function expandedTranscriptState(): ActiveTranscriptState {
-	const chat = new ActiveTranscriptState();
+	const chat = new OverlayBackedTranscript();
 	const messages = (firstOrdinal: number, lastOrdinal: number): TranscriptMessage[] =>
 		Array.from({ length: lastOrdinal - firstOrdinal + 1 }, (_, index) => {
 			const ordinal = firstOrdinal + index;

@@ -5,11 +5,14 @@ import type {
 
 export type TranscriptReplayApplyResult = 'applied' | 'view-changed' | 'gap-detected';
 
-export type TranscriptBufferedBatch = Pick<
+export type TranscriptAppendBatch = Pick<
 	TranscriptAppend,
 	'firstOrdinal' | 'lastOrdinal' | 'messages'
 > & {
 	transcriptViewId: string;
+};
+
+export type TranscriptBufferedBatch = TranscriptAppendBatch & {
 	noticeRevision: number;
 	resendCandidates: ResendCandidate[];
 };

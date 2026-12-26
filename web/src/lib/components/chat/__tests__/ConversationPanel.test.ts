@@ -1,11 +1,10 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { AsyncQuestionController, asyncQuestionDraftKey } from '$lib/chat/conversation/async-question-controller.svelte.js';
@@ -194,7 +193,7 @@ function gitSummary(): GitQuickSummaryReady {
 }
 
 function makePanel() {
-	const transcript = new ActiveTranscriptState(new ChatTranscriptCache({ limit: 50 }));
+	const transcript = new OverlayBackedTranscript(new ChatTranscriptCache({ limit: 50 }));
 	transcript.activateChat('chat-1');
 	const lifecycle = new ConversationLifecycleState();
 	lifecycle.beginTurn('chat-1');

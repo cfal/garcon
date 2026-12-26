@@ -6,7 +6,6 @@ import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 import type { ChatSyncPorts } from '../ports.js';
 import type { ActiveTranscriptPort } from '../../transcript/active-transcript-port.js';
 import { handlePlanModeMessages } from '../handlers/plan-mode.js';
-import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { AgentState } from '../../conversation/agent-state.svelte';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
@@ -17,6 +16,7 @@ import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { getChatMessages, getCombinedChatMessages } from '$lib/api/chats.js';
 import { CurrentConversationPanelTranscript } from '../../conversation/current-conversation-panel-transcript.js';
+import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 vi.mock('$lib/api/chats.js', () => ({ getChatMessages: vi.fn(), getCombinedChatMessages: vi.fn() }));
 
@@ -76,7 +76,7 @@ function depsFor(
 		lifecycleByChatId.set(chatId, created);
 		return created;
 	};
-	const chatState = Object.assign(new ActiveTranscriptState(), {
+	const chatState = Object.assign(new OverlayBackedTranscript(), {
 		discardChat: vi.fn(),
 	});
 	const panels = new ConversationPanelRegistry({

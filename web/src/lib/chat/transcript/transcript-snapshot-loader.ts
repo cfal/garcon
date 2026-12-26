@@ -25,7 +25,6 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'nextBeforeOrdinal'
 	| 'recoverTranscriptCursorAhead'
 	| 'setFromPage'
-	| 'setResendCandidates'
 	| 'transcriptCache'
 	| 'transcriptViewId'
 	| 'windowRevision'
@@ -38,7 +37,6 @@ interface TranscriptSnapshotLoaderOptions {
 	onSnapshotResendCandidates?: ActiveTranscriptStateOptions['onSnapshotResendCandidates'];
 	growVisibleWindow(): void;
 	resetVisibleWindow(): void;
-	clearOptimisticInputs(messages?: TranscriptMessage[]): void;
 	onApplied(kind: ConversationFeedMutationKind, responseMessageTypes?: readonly string[]): void;
 }
 
@@ -94,14 +92,10 @@ export class TranscriptSnapshotLoader {
 		candidates: readonly ResendCandidate[],
 		frontier: { transcriptViewId: string; lastOrdinal: number },
 	): void {
-		if (this.options.onSnapshotResendCandidates) {
-			this.options.onSnapshotResendCandidates(chatId, candidates, {
-				transcriptViewId: frontier.transcriptViewId,
-				lastOrdinal: frontier.lastOrdinal,
-			});
-			return;
-		}
-		this.host.setResendCandidates(candidates);
+		this.options.onSnapshotResendCandidates?.(chatId, candidates, {
+			transcriptViewId: frontier.transcriptViewId,
+			lastOrdinal: frontier.lastOrdinal,
+		});
 	}
 
 	#mergeSnapshot(chatId: string, page: TranscriptWindowPage): void {
@@ -138,7 +132,6 @@ export class TranscriptSnapshotLoader {
 		this.host.hasEarlierMessages = nextBeforeOrdinal !== null;
 		this.host.hasLaterMessages = mergedLoadedThroughOrdinal < mergedLastOrdinal;
 		this.options.growVisibleWindow();
-		this.options.clearOptimisticInputs(page.messages);
 
 		const cursorAdvanced = mergedLastOrdinal > previousLastOrdinal;
 		if (mergedEntries === previousEntries && !cursorAdvanced) return;
@@ -160,7 +153,6 @@ export class TranscriptSnapshotLoader {
 		this.#publishSnapshotCache(chatId, page);
 		this.host.lastOrdinal = Math.max(this.host.lastOrdinal, page.lastOrdinal);
 		this.host.hasLaterMessages = this.host.loadedThroughOrdinal < this.host.lastOrdinal;
-		this.options.clearOptimisticInputs(page.messages);
 		this.options.growVisibleWindow();
 		if (this.host.hasLaterMessages !== previouslyHadLaterMessages) {
 			this.options.onApplied('presentation-structure');
@@ -187,7 +179,6 @@ export class TranscriptSnapshotLoader {
 		this.host.nextBeforeOrdinal = nextBeforeOrdinal;
 		this.host.hasEarlierMessages = nextBeforeOrdinal !== null;
 		this.host.hasLaterMessages = page.pageNewestOrdinal < page.lastOrdinal;
-		this.options.clearOptimisticInputs(replacesTranscriptView ? undefined : page.messages);
 		this.options.onApplied('replacement');
 	}
 

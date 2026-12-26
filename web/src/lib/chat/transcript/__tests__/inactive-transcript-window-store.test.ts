@@ -1,4 +1,4 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, CodexSubagentToolUseMessage, ToolResultMessage } from '$shared/chat-types';
 import type { TranscriptMessage } from '$shared/chat-view';
@@ -8,7 +8,7 @@ import { InactiveTranscriptWindowStore } from '../inactive-transcript-window-sto
 
 function transcript(chatId: string, content = 'message'): ActiveTranscriptState {
 	const cache = new ChatTranscriptCache({ limit: 2, persistenceDelayMs: 60_000 });
-	const window = new ActiveTranscriptState(cache);
+	const window = new OverlayBackedTranscript(cache);
 	const messages: TranscriptMessage[] = [
 		{ ordinal: 1, message: new AssistantMessage('2026-08-30T00:00:00.000Z', content) },
 		{ ordinal: 2, message: new AssistantMessage('2026-08-30T00:00:00.000Z', content) },
@@ -56,7 +56,7 @@ describe('InactiveTranscriptWindowStore', () => {
 	it.each([650, 8001])('admits or rejects a %s-message combined window whole', count => {
 		const store = new InactiveTranscriptWindowStore();
 		const cache = new ChatTranscriptCache({ limit: 50 });
-		const window = new ActiveTranscriptState(cache, null, { combineMessages: true });
+		const window = new OverlayBackedTranscript(cache, { combineMessages: true });
 		const messages = Array.from({ length: count }, (_, i) => ({ ordinal: i + 1,
 			message: new AssistantMessage('2026-01-01T00:00:00.000Z', 'synthetic') }));
 		seedTranscript(window, 'wide', 'view', messages, {
@@ -118,10 +118,7 @@ describe('InactiveTranscriptWindowStore', () => {
 			messages: [incoming],
 			firstOrdinal: 3,
 			lastOrdinal: 3,
-			resendCandidates: [],
-			noticeRevision: 0,
 			outcome,
-			overlayMutation: { feedStructureChanged: false },
 		}, { feedStructureChanged: false });
 		expect(store.size).toBe(0);
 	});
@@ -129,7 +126,7 @@ describe('InactiveTranscriptWindowStore', () => {
 	it('does not reread parked transcript rows for successive new subagent calls', () => {
 		const store = new InactiveTranscriptWindowStore();
 		const cache = new ChatTranscriptCache({ limit: 2, persistenceDelayMs: 60_000 });
-		const window = new ActiveTranscriptState(cache, null, { combineMessages: true });
+		const window = new OverlayBackedTranscript(cache, { combineMessages: true });
 		const time = '2026-08-30T00:00:00.000Z';
 		const firstResult = new ToolResultMessage(time, 'retained', { content: 'First result' }, false);
 		const latestResult = new ToolResultMessage(time, 'retained', { content: 'Latest result' }, false);
@@ -156,8 +153,7 @@ describe('InactiveTranscriptWindowStore', () => {
 			const outcome = cache.applyMessages('chat-1', 'view-1', append);
 			if (outcome.status !== 'applied') throw new Error('Expected a committed append');
 			store.applySharedCommit({
-				...append, chatId: 'chat-1', transcriptViewId: 'view-1', resendCandidates: [],
-				noticeRevision: 0, outcome, overlayMutation: { feedStructureChanged: false },
+				...append, chatId: 'chat-1', transcriptViewId: 'view-1', outcome,
 			}, { feedStructureChanged: false });
 		}
 		expect(readRetainedMessage.mock.calls.length).toBe(0);
@@ -192,10 +188,7 @@ describe('InactiveTranscriptWindowStore', () => {
 			messages: [incoming],
 			firstOrdinal: 4,
 			lastOrdinal: 4,
-			resendCandidates: [],
-			noticeRevision: 0,
 			outcome,
-			overlayMutation: { feedStructureChanged: false },
 		}, { feedStructureChanged: false });
 
 		expect(window.loadedThroughOrdinal).toBe(4);
@@ -220,8 +213,7 @@ describe('InactiveTranscriptWindowStore', () => {
 			if (outcome.status !== 'applied') throw new Error('Expected a committed append');
 			store.applySharedCommit({
 				chatId: 'chat-1', transcriptViewId: 'view-1', messages: [incoming],
-				firstOrdinal: ordinal, lastOrdinal: ordinal, resendCandidates: [], noticeRevision: 0,
-				outcome, overlayMutation: { feedStructureChanged: false },
+				firstOrdinal: ordinal, lastOrdinal: ordinal, outcome,
 			}, { feedStructureChanged: false });
 			expect(store.size).toBe(ordinal === 3 ? 1 : 0);
 			expect(window.entries).toHaveLength(ordinal);

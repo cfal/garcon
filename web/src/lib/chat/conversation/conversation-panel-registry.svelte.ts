@@ -570,7 +570,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			return { kind: 'chat-recovery-required', outcome };
 		}
 		const overlayMutation = this.options.overlays.applyCommittedBatch(batch);
-		const commit: SharedTranscriptCommit = { ...batch, outcome, overlayMutation };
+		const commit: SharedTranscriptCommit = { ...batch, outcome };
 		const localRecoverySurfaceIds: ChatViewSurfaceId[] = [];
 		for (const panel of this.#panels.values()) {
 			if (panel.chatId !== batch.chatId) continue;

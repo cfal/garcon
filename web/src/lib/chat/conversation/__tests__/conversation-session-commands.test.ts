@@ -15,8 +15,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { startChat } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
-import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { AssistantMessage } from '$shared/chat-types';
+import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 describe('ConversationSessionController', () => {
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
@@ -527,7 +527,7 @@ describe('ConversationSessionController', () => {
 				message: new AssistantMessage('2026-07-17T00:00:00.000Z', 'Selected panel'),
 			},
 		];
-		const panelTranscript = new ActiveTranscriptState();
+		const panelTranscript = new OverlayBackedTranscript();
 		panelTranscript.activeChatId = '123';
 		panelTranscript.transcriptViewId = 'generation-panel';
 		panelTranscript.lastOrdinal = 4;
