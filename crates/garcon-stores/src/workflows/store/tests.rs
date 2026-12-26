@@ -89,6 +89,9 @@ fn generated_workspace() -> (tempfile::TempDir, PathBuf) {
 
 fn older_workspace() -> (tempfile::TempDir, Vec<u8>) {
     let (workspace, path) = generated_workspace();
+    Connection::open(&path).unwrap().execute_batch(
+        "DROP INDEX workflow_runs_reports; ALTER TABLE workflow_runs DROP COLUMN report_claimed;"
+    ).unwrap();
     let database = relabel(&path);
     for suffix in SIDECARS {
         fs::write(sidecar(&path, suffix), []).unwrap();
