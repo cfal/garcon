@@ -186,7 +186,7 @@ impl WorkflowDriver {
             return PassEnd::Done;
         };
         let LoadedRun {
-            detail,
+            mut detail,
             bundle,
             operations,
             events,
@@ -216,7 +216,29 @@ impl WorkflowDriver {
             .budget
             .launch_limit
             .saturating_sub(detail.summary.budget.launches_used);
-        let allowed = || self.may_run(detail.snapshot.chat_rights.as_ref());
+        let retry_only = !self.may_run(detail.snapshot.chat_rights.as_ref());
+        if retry_only
+            && !events.iter().any(|entry| {
+                matches!(
+                    entry.event,
+                    garcon_stores::workflows::records::JournalEventKind::RetryAdmitted {
+                        approved_command_attempt: Some(_),
+                        ..
+                    }
+                )
+            })
+        {
+            return self.defer(run_id, version, Retry::Rights);
+        }
+        let allowed = || {
+            detail.snapshot.chat_rights.as_ref().is_none_or(|stored| {
+                if retry_only {
+                    self.command_rights(stored).is_ok()
+                } else {
+                    self.rights(stored).is_ok()
+                }
+            })
+        };
         if !allowed() {
             return self.defer(run_id, version, Retry::Rights);
         }
@@ -250,12 +272,12 @@ impl WorkflowDriver {
             return self.defer(run_id, version, Retry::Rights);
         }
         let Frontier {
-            commit,
-            pending,
+            mut commit,
+            mut pending,
             pending_with_receipt,
             approved_commands,
             signals,
-            closable,
+            mut closable,
         } = match reply {
             Ok(LiveReply::Frontier(frontier)) => frontier,
             Ok(LiveReply::Blocked(diagnostic)) => {
@@ -284,6 +306,25 @@ impl WorkflowDriver {
                 return self.defer(run_id, version, retry);
             }
         };
+        if retry_only {
+            pending.retain(|op| approved_commands.contains(&op.id));
+            if pending.is_empty() {
+                if !commit
+                    .as_ref()
+                    .is_some_and(|c| c.terminal.is_some() && c.operations.is_empty())
+                {
+                    return self.defer(run_id, version, Retry::Rights);
+                }
+            } else {
+                if let Some(stored) = detail.snapshot.chat_rights.as_mut() {
+                    stored.approved.insert(
+                        garcon_contract::script_permissions::ScriptPermissionKey::RunChildChats,
+                    );
+                }
+                commit = None;
+                closable.clear();
+            }
+        }
         self.clear_deferred(run_id);
         let mut version = version;
         let mut admitted = Vec::new();

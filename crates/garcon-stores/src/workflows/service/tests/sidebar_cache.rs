@@ -1233,3 +1233,99 @@ fn rejected_journal_does_not_block_the_next_run_switch() {
         harness.journal.close().await;
     });
 }
+
+#[test]
+fn stop_cancels_a_queued_workflow_answer_and_retry_before_commit() {
+    use super::support::pending;
+    use crate::workflows::records::{DecideRequest, RetryRequest};
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.block(async {
+        let mut run = snapshot(3);
+        let mut review = agent_action("review");
+        review.kind = WorkflowActionKind::UserDecision;
+        review
+            .choices
+            .push(garcon_contract::workflows::WorkflowChoice {
+                id: "yes".into(),
+                fields: Default::default(),
+            });
+        run.program.actions.push(review);
+        h.journal
+            .start_run(StartRunRequest {
+                receipt: receipt("start"),
+                run_id: RUN_A.into(),
+                source: RunSource::Unsaved {
+                    bundle: Box::new(pinned_bundle()),
+                },
+                snapshot: run,
+            })
+            .await
+            .unwrap();
+        let decision = operation(RUN_A, 0, "review", WorkflowOperationKind::UserDecision);
+        let agent = operation(RUN_A, 1, "research", WorkflowOperationKind::Agent);
+        commit(&h, RUN_A, vec![decision.clone(), agent.clone()]).await;
+        let attempt = claim(&h, RUN_A, &agent.id, "chat-a").await;
+        h.journal
+            .settle(SettleRequest {
+                run_id: RUN_A.into(),
+                operation_id: agent.id.clone(),
+                attempt,
+                outcome: AttemptOutcome::Settled {
+                    settlement: Settlement::Failed {
+                        reason: "Failed".into(),
+                    },
+                },
+            })
+            .await
+            .unwrap();
+        let before = version(&h, RUN_A).await;
+        let (enter, entered) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::sync_channel(1);
+        let held = h
+            .journal
+            .worker
+            .reserve(Class::Normal, &CancellationToken::new())
+            .await
+            .unwrap()
+            .submit(
+                move |_| {
+                    enter.send(()).unwrap();
+                    wait.recv().unwrap();
+                    ((), None::<crate::workflows::store::WorkflowCommit>)
+                },
+                None::<()>,
+            )
+            .unwrap();
+        entered.await.unwrap();
+        let signal = CancellationToken::new();
+        let answer = DecideRequest {
+            receipt: receipt("answer"),
+            run_id: RUN_A.into(),
+            operation_id: decision.id,
+            choice_id: "yes".into(),
+            fields: Default::default(),
+            selections: vec![],
+            bypass_settings: None,
+            approve_bypass: false,
+        };
+        let retry = RetryRequest {
+            receipt: receipt("retry"),
+            run_id: RUN_A.into(),
+            operation_id: agent.id,
+            attempt,
+        };
+        let mut deciding = Box::pin(h.journal.decide_with_signal(answer.clone(), &signal));
+        let mut retrying = Box::pin(h.journal.retry_with_signal(retry.clone(), false, &signal));
+        pending(deciding.as_mut()).await;
+        pending(retrying.as_mut()).await;
+        signal.cancel();
+        release.send(()).unwrap();
+        held.await.unwrap();
+        assert!(deciding.await.is_err());
+        assert!(retrying.await.is_err());
+        assert_eq!(version(&h, RUN_A).await, before);
+        h.journal.decide(answer).await.unwrap();
+        h.journal.retry(retry).await.unwrap();
+    });
+}

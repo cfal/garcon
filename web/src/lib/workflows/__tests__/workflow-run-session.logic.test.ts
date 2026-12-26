@@ -447,7 +447,7 @@ describe('workflow run session', () => {
 		expect(session.actionsLocked).toBe(false);
 	});
 
-	it('polls a stopped receipt with no claims until delayed cancellation enables Archive', async () => {
+	it.each(['stopped', 'failed'] as const)('polls a %s receipt until delayed cancellation enables Archive', async (status) => {
 		const identity = {
 			kind: 'chat',
 			chatId: '1700000000000001',
@@ -460,13 +460,13 @@ describe('workflow run session', () => {
 			receipt: { ...identity, receiptId: 'submission' },
 			attempts: [{ number: 1, status: 'completed', chatId: identity.chatId }],
 		};
-		const stopped = detail({ run: run({ status: 'stopped' }), trace: [submission], pending: [] });
+		const stopped = detail({ run: run({ status }), trace: [submission], pending: [] });
 		const getRun = vi
 			.fn<WorkflowRunApi['getRun']>()
 			.mockResolvedValueOnce(stopped)
 			.mockResolvedValue({
 				...stopped,
-				run: run({ status: 'stopped', journalVersion: 4 }),
+				run: run({ status, journalVersion: 4 }),
 				trace: [
 					{
 						...submission,

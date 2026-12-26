@@ -1036,6 +1036,15 @@ impl WorkflowJournal {
     }
 
     pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
+        self.decide_with_signal(request, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn decide_with_signal(
+        &self,
+        request: DecideRequest,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<Decided>> {
         let leases = self.retain(Retained {
             executors: request
                 .selections
@@ -1050,15 +1059,9 @@ impl WorkflowJournal {
             chats: Vec::new(),
         })?;
         let run_id = request.run_id.clone();
-        self.write_run(
-            run_id.clone(),
-            Class::Normal,
-            leases,
-            acknowledged(
-                move |_| run_id,
-                move |db, changes, now| journal::decide(db, changes, &request, now),
-            ),
-        )
+        self.write_help(run_id, leases, signal, move |db, changes, now| {
+            journal::decide(db, changes, &request, now)
+        })
         .await
     }
 
@@ -1086,18 +1089,48 @@ impl WorkflowJournal {
         &self,
         request: RetryRequest,
     ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
-        self.update_run(request.run_id.clone(), move |db, _, now| {
-            journal::retry(db, &request, false, now)
-        })
-        .await
+        self.retry_with_signal(request, false, &CancellationToken::new())
+            .await
     }
 
     pub async fn retry_approved_command(
         &self,
         request: RetryRequest,
     ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
-        self.update_run(request.run_id.clone(), move |db, _, now| {
-            journal::retry(db, &request, true, now)
+        self.retry_with_signal(request, true, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn retry_with_signal(
+        &self,
+        request: RetryRequest,
+        approved_command: bool,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        self.write_help(
+            request.run_id.clone(),
+            Vec::new(),
+            signal,
+            move |db, _, now| journal::retry(db, &request, approved_command, now),
+        )
+        .await
+    }
+
+    async fn write_help<T: Send + 'static>(
+        &self,
+        run_id: String,
+        leases: Vec<ReferenceLease>,
+        signal: &CancellationToken,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<Acknowledged<T>> {
+        let admission = signal.clone();
+        let id = run_id.clone();
+        let apply = acknowledged(move |_| id, write);
+        self.call_with_signal(Class::Normal, leases, signal, move |store, now| {
+            store.write_run(&run_id, false, |db, changes| {
+                changes.require_trigger_admission(admission);
+                apply(db, changes, now)
+            })
         })
         .await
     }
@@ -1358,12 +1391,25 @@ impl WorkflowJournal {
         + Send
         + 'static,
     ) -> WorkflowResult<T> {
+        self.call_with_signal(class, leases, &CancellationToken::new(), job)
+            .await
+    }
+
+    async fn call_with_signal<T: Send + 'static>(
+        &self,
+        class: Class,
+        leases: Vec<ReferenceLease>,
+        signal: &CancellationToken,
+        job: impl FnOnce(&WorkflowStore, &str) -> (WorkflowResult<T>, Option<WorkflowCommit>)
+        + Send
+        + 'static,
+    ) -> WorkflowResult<T> {
         let now = timestamp(self.clock.as_ref())?;
         let permit = self
             .worker
-            .reserve(class, &CancellationToken::new())
+            .reserve(class, signal)
             .await
-            .map_err(|_| WorkflowStoreError::unavailable())?;
+            .map_err(refused_error)?;
         let reply = permit
             .submit(move |store| job(store, &now), None::<()>)
             .map_err(|_| WorkflowStoreError::unavailable())?;

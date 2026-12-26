@@ -273,7 +273,7 @@ fn summary(db: &Connection, row: &Row<'_>) -> rusqlite::Result<(u64, RunSummary)
             attention: super::sidebar::attention::run_attention(db, &id)?,
             pending_dispatch: db.prepare_cached(
                 "SELECT 1 FROM workflow_operations WHERE run_id=? AND status='pending'
-                 AND kind<>'user_decision' AND id NOT IN (SELECT operation_id FROM bypass_scopes WHERE approved=0) LIMIT 1"
+                 AND kind NOT IN ('user_decision','timer') AND id NOT IN (SELECT operation_id FROM bypass_scopes WHERE approved=0) LIMIT 1"
             )?.exists([&id])?,
             budget: budget_usage(db, &id)?,
             created_at: row.get(8)?,

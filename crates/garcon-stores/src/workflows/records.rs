@@ -348,7 +348,7 @@ pub struct RunSummary {
     pub bundle_digest: String,
     pub journal_version: u64,
     pub attention: RunAttention,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending_dispatch: bool,
     pub budget: BudgetUsage,
     pub created_at: String,

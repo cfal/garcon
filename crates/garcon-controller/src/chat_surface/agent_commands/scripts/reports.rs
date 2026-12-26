@@ -299,16 +299,14 @@ impl Ports {
         }
         let stalled = run.summary.stalled();
         let version = run.summary.journal_version;
-        let fresh = Rc::new(std::cell::Cell::new(true));
+        let active_run = Rc::new(std::cell::Cell::new(true));
         let subscription = stalled.then(|| {
             journal.subscribe_run_summary(Rc::new({
-                let fresh = fresh.clone();
+                let active_run = active_run.clone();
                 let target = id.to_string();
                 move |summary| {
-                    if summary.id == target
-                        && (!summary.stalled() || summary.journal_version != version)
-                    {
-                        fresh.set(false);
+                    if summary.id == target && summary.status != RunStatus::Active {
+                        active_run.set(false);
                     }
                 }
             }))
@@ -365,7 +363,7 @@ impl Ports {
                 return None;
             }
             claimed = true;
-            if !self.can_receive_report(chat).await || !valid() || !fresh.get() {
+            if !self.can_receive_report(chat).await || !valid() || !active_run.get() {
                 return None;
             }
             let show = self.scope.disclose(&rights);
@@ -384,14 +382,14 @@ impl Ports {
             let scope = self.scope.clone();
             let sender = id.clone();
             let rights = rights.clone();
-            let fresh = fresh.clone();
+            let active_run = active_run.clone();
             let guard = ScriptControlCheck::for_reply(
                 ScriptTurnProfile::Unattended,
                 false,
                 chain,
                 move || {
                     let _subscription = &subscription;
-                    fresh.get()
+                    active_run.get()
                         && scope.receives(&sender, &rights.chat_id)
                         && (!show || scope.disclose(&rights))
                 },
@@ -419,7 +417,6 @@ impl Ports {
         match result {
             Ok(true) => {
                 if let Some(content) = row
-                    && fresh.get()
                     && let Err(error) =
                         append(visible_row(&header, &content, self.scope.disclose(&rights)))
                 {

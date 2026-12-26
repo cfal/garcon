@@ -4483,3 +4483,21 @@ fn sibling_dispatch_and_retry_do_not_repeat_a_stall() {
     assert!(pending().is_empty());
     h.close();
 }
+
+#[test]
+fn a_command_refused_before_settings_are_saved_requires_a_person() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start_with(chat_snapshot());
+    let op = operation(&[], 0, "command", WorkflowOperationKind::Shell);
+    h.commit(vec![op.clone()]);
+    h.claim_confirmed(&op.id, "shell");
+    h.settle(&op.id, 1, failed());
+    assert!(h.block(h.journal.attempts(RUN.into(), None)).unwrap().items[0].can_retry);
+    assert!(!h.block(h.journal.attention_steps(RUN.into())).unwrap()[0].can_retry);
+    assert!(
+        h.block(h.journal.check_chat_retry(RUN.into(), op.id))
+            .is_err()
+    );
+    h.close();
+}

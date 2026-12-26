@@ -82,6 +82,15 @@ impl WorkflowDriver {
         &'a self,
         stored: &'a WorkflowChatRights,
     ) -> Result<Rights<'a>, &'static str> {
+        let rights = self.command_rights(stored)?;
+        rights.require(Key::RunChildChats)?;
+        Ok(rights)
+    }
+
+    pub(crate) fn command_rights<'a>(
+        &'a self,
+        stored: &'a WorkflowChatRights,
+    ) -> Result<Rights<'a>, &'static str> {
         let registry = &self.deps.registry;
         let source = &stored.source.executor_id;
         let mut rules = self.executor_rules(source)?;
@@ -107,7 +116,7 @@ impl WorkflowDriver {
             stored_scope,
             current_scope,
         };
-        rights.require(Key::RunChildChats)?;
+        rights.permission(&[Key::RunChildChats])?;
         Ok(rights)
     }
 
@@ -371,8 +380,10 @@ impl Rights<'_> {
     }
 
     pub(crate) fn command_needs_approval(&self, executor: &str) -> bool {
-        self.sources()
-            .any(|(source, _)| !Self::unrestricted(source, executor))
+        self.asks_for_launch(false).unwrap_or(true)
+            || self
+                .sources()
+                .any(|(source, _)| !Self::unrestricted(source, executor))
     }
 
     pub(crate) fn needs_approval(

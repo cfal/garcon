@@ -1,11 +1,14 @@
 import { Database } from 'bun:sqlite';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
-import { withTimeout } from '../../support/deferred.js';
-import { resultFromModelInput, directScriptRunner, prepareScriptWorkspace, workflowDecision, publishWorkflow } from '../../support/garcon-script.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
+import { liveCodexStartRequest } from '../../support/live-codex.js';
+import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
+import { resultFromModelInput, directScriptRunner, prepareScriptWorkspace, workflowDecision, publishWorkflow, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const source = `async def run(wf, inputs):
@@ -142,12 +145,25 @@ test('workflow reports continue the same 25-command allowance', async () => {
     const command = `<garcon-script>\nreturn start_child_workflow(source=r"""${source}""")\n</garcon-script>`;
     for (let i = 1; i <= 25; i++) {
       const answer = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-      expect(turn.releaseText(command)).toBe(true);
+      const withFailure = command.replace('    return "done"', '    await wf.start_chat_blocking("Fail after the decision")');
+      expect(turn.releaseText(i === 1 ? withFailure : command)).toBe(true);
       const input = await withTimeout(answer.received, 10000, () => `Missing result ${i}`);
       const { run_id } = resultFromModelInput(input.lastUserText).value as { run_id: string };
       const cursor = client.markEvents();
       expect(answer.releaseText('Waiting for the report.')).toBe(true);
       await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      if (i === 1) {
+        const view = await waitForRunDetail(fixture, run_id, d => d.pending.length === 1);
+        openAi.failNextStream({ lastUserText: 'Fail after the decision' }, 'Synthetic failure');
+        const notice = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
+        await client.post('/api/v1/workflows/runs/decide', {
+          requestId: crypto.randomUUID(), runId: run_id, operationId: view.pending[0].operationId, choice: 'yes', fields: {},
+        });
+        await withTimeout(notice.received, 10000, () => 'Missing stall notice');
+        const end = client.markEvents();
+        expect(notice.releaseText('Waiting for a person.')).toBe(true);
+        await client.waitForTurnTerminal(chatId, undefined, { afterIndex: end });
+      }
       turn = openAi.holdNext({ matchesLastUserText: text => text.startsWith(`<garcon-message from="${run_id}">\nWorkflow stopped.`) });
       await client.post('/api/v1/workflows/runs/stop', { requestId: crypto.randomUUID(), runId: run_id });
       await withTimeout(turn.received, 10000, () => `Missing report ${i}`);
@@ -298,7 +314,11 @@ test('a retry that fails again sends a second notice and preserves the final rep
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'stall');
     const program = `async def run(wf, inputs):
-    return await wf.start_chat_blocking("Probe the build", name="probe")
+    async def probe(branch):
+        return await branch.start_chat_blocking("Probe the build", name="probe")
+    async def later(branch):
+        await branch.sleep_until("2099-01-01T00:00:00.000Z")
+    return await wf.parallel({"probe":probe,"later":later})
 workflow(name="Probe", run=run)`;
     const notice = () => openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
     const receive = async (held: ReturnType<typeof notice>) => {
@@ -315,11 +335,11 @@ workflow(name="Probe", run=run)`;
     const { run_id } = started.value as { run_id: string };
     const message = await receive(first);
     expect(message).toContain('Workflow needs attention. "Probe"');
-    const view = await waitForRunDetail(fixture, run_id, d => d.trace[0]?.status === 'failed');
-    const step = view.trace[0].id;
+    const view = await waitForRunDetail(fixture, run_id, d => d.trace.some(t => t.status === 'failed'));
+    const step = view.trace.find(t => t.status === 'failed')!.id;
     expect(message).toContain(`retry_child_workflow("${run_id}", "${step}", 1)`);
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({
-      value: { steps: [{ step_id: step, line: 2, can_retry: true, attempt: 1 }] },
+      value: { steps: [{ step_id: step, line: 3, can_retry: true, attempt: 1 }] },
     });
     failProbe();
     const second = notice();
@@ -365,5 +385,126 @@ workflow(name="Command", run=run)`;
       expect(approval.operation.details.join(' ')).toContain('earlier steps');
     }, 'deny');
     expect(await run(retry, deny)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    const next = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
+    await client.post('/api/v1/workflows/runs/retry', {
+      requestId: crypto.randomUUID(), runId: run_id, operationId: view.trace[1].id, attempt: 1,
+    });
+    const retried = await withTimeout(next.received, 10000, () => 'Missing notice for the manual command retry');
+    const afterIndex = client.markEvents();
+    expect(next.releaseText('Received.')).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex });
+    expect(retried.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 2)`);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });
 }, 60000);
+
+test('revoking launch rights during an answer approval leaves the question open', async () => {
+  await withIntegrationFixture('workflow-answer-rights', async fixture => {
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'rights');
+    const started = await run(`return start_child_workflow(source=r"""${source}""")`);
+    const { run_id } = started.value as { run_id: string };
+    const view = await waitForRunDetail(fixture, run_id, d => d.pending.length === 1);
+    const question = view.pending[0].operationId;
+    const route = '/api/v1/chats/script-permissions';
+    const read = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const content = 'Answer the workflow';
+    const turn = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+    const startedTurn = await fixture.client.runDirectChat({
+      chatId, content, agent: fixture.directAgents.openAi,
+    });
+    await withTimeout(turn.received, 10000, () => 'Missing answer request');
+    expect(turn.releaseText(`<garcon-script>\nreturn answer_child_workflow("${run_id}", "${question}", choice="yes")\n</garcon-script>`)).toBe(true);
+    await fixture.client.waitForTurnTerminal(chatId, startedTurn.turnId);
+    const approval = await waitForApproval(read);
+    await setExecutorScriptRules(fixture, { run_child_chats: 'deny', answer_requests: 'ask' });
+    if ((await read()).approval) {
+      await fixture.client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    }
+    await fixture.client.waitForProcessing(chatId, false);
+    expect((await read()).approval).toBeFalsy();
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { questions: [{ question_id: question }] } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ answer_requests: 'ask' }) });
+}, 60000);
+
+test('a stall steered to a busy chat keeps its row and the final report when the run ends during delivery', async () => {
+  const environment = await startScriptedCodexTestEnvironment();
+  const { model } = environment;
+  const entered = new Deferred<void>();
+  const release = new Deferred<void>();
+  const gate = Bun.serve({
+    hostname: '0.0.0.0', port: 0,
+    async fetch() {
+      entered.resolve(undefined);
+      await release.promise;
+      return new Response('released');
+    },
+  });
+  let binary = '';
+  const program = source.replace('    return "done"', '    await wf.run_shell_blocking("exit 7")');
+  model.scriptTurn([codexAssistantMessage(`<garcon-script>\nreturn start_child_workflow(source=r"""${program}""")\n</garcon-script>`)]);
+  const receipt = model.scriptHeldStreamTurn([codexAssistantMessage('Waiting for the workflow.')]);
+  const steered = model.scriptHeldTurn([codexAssistantMessage('Received the notice.')]);
+  model.scriptTurn([codexAssistantMessage('Received the report.')]);
+  try {
+    await withIntegrationFixture('workflow-steering', async fixture => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      await client.startChat(liveCodexStartRequest({
+        chatId, projectPath: fixture.executionDirs.project,
+        command: 'Start the review', permissionMode: 'bypassPermissions',
+      }));
+      const launch = await withTimeout(receipt.requested, 15000, () => 'Missing workflow receipt');
+      const { run_id } = resultFromModelInput(launch.lastUserText).value as { run_id: string };
+      const view = await waitForRunDetail(fixture, run_id, d => d.pending.length === 1);
+      await client.post('/api/v1/workflows/runs/decide', {
+        requestId: crypto.randomUUID(), runId: run_id, operationId: view.pending[0].operationId, choice: 'yes', fields: {},
+      });
+      await withTimeout(entered.promise, 15000, () => 'Missing steer');
+      await client.post('/api/v1/workflows/runs/stop', { requestId: crypto.randomUUID(), runId: run_id });
+      release.resolve(undefined);
+      receipt.release();
+      await withTimeout(steered.requested, 15000, () => 'Missing steered message');
+      steered.release();
+      const rows = async () => (await client.getMessages(chatId)).messages
+        .map(({ message }) => message)
+        .filter(message => message.type === 'transcript-notice' && message.title === 'Workflow report');
+      const end = Date.now() + 15000;
+      while (Date.now() < end && (await rows()).length < 2) await Bun.sleep(20);
+      expect(await rows()).toMatchObject([
+        { content: expect.stringContaining('Workflow needs attention.') },
+        { content: expect.stringContaining('Workflow stopped.') },
+      ]);
+    }, {
+      serverEnvironment: environment.serverEnvironment,
+      resolveServerEnvironment(dirs) {
+        binary = join(dirs.root, 'workflow-codex');
+        return { GARCON_CODEX_CLI: binary };
+      },
+      async prepareWorkspace(dirs) {
+        await environment.prepareWorkspace(dirs);
+        await writeFile(binary, `#!${process.execPath}
+import { createInterface } from 'node:readline';
+const child = Bun.spawn([${JSON.stringify(environment.serverEnvironment.GARCON_CODEX_CLI)}, ...process.argv.slice(2)], { stdin:'pipe', stdout:'inherit', stderr:'inherit' });
+process.on('SIGTERM', () => child.kill());
+async function relay() {
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (line.includes('turn/steer') && line.includes('Workflow needs attention')) await fetch('http://127.0.0.1:${gate.port}');
+    child.stdin.write(line + '\\n');
+    await child.stdin.flush();
+  }
+  child.stdin.end();
+}
+void relay();
+process.exit(await child.exited);
+`, { mode: 0o700 });
+      },
+      prepareControllerWorkspace: prepareScriptWorkspace(),
+    });
+  } finally {
+    release.resolve(undefined);
+    receipt.release();
+    steered.release();
+    gate.stop(true);
+    await environment.dispose();
+  }
+}, 90000);

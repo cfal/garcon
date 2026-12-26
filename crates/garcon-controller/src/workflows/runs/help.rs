@@ -117,7 +117,9 @@ impl WorkflowRunService {
         if !disclose(stored) {
             return Err("This chat no longer has access to the workflow details.".into());
         }
-        self.driver.rights(stored)?;
+        if !matches!(help, WorkflowHelp::Retry { exact: true, .. }) {
+            self.driver.rights(stored)?;
+        }
         Ok((
             help,
             ScriptApprovalPresentation {
@@ -181,7 +183,7 @@ impl WorkflowRunService {
             details.push(format!("Executor: {executor}"));
             details.push(format!("Folder: {folder}"));
             let stored = run.snapshot.chat_rights.as_ref().ok_or(missing)?;
-            let rights = self.driver.rights(stored)?;
+            let rights = self.driver.command_rights(stored)?;
             rights.target(executor)?;
             return Ok(rights.command_needs_approval(executor));
         }
@@ -244,6 +246,7 @@ impl WorkflowRunService {
         run_id: &garcon_contract::chat_id::ChatId,
         help: WorkflowHelp,
         receipt: Receipt,
+        signal: &tokio_util::sync::CancellationToken,
     ) -> garcon_stores::workflows::errors::WorkflowResult<garcon_contract::script::ScriptCallResult>
     {
         use garcon_contract::script::{ScriptCallResult as Answer, WorkflowReceipt};
@@ -258,16 +261,19 @@ impl WorkflowRunService {
                 selections,
             } => self
                 .journal
-                .decide(DecideRequest {
-                    receipt,
-                    run_id: run_id.to_string(),
-                    operation_id: question,
-                    choice_id: choice,
-                    fields,
-                    selections,
-                    approve_bypass: false,
-                    bypass_settings: None,
-                })
+                .decide_with_signal(
+                    DecideRequest {
+                        receipt,
+                        run_id: run_id.to_string(),
+                        operation_id: question,
+                        choice_id: choice,
+                        fields,
+                        selections,
+                        approve_bypass: false,
+                        bypass_settings: None,
+                    },
+                    signal,
+                )
                 .await
                 .map(|_| Answer::AnswerChildWorkflow(confirmation)),
             WorkflowHelp::Retry {
@@ -281,12 +287,10 @@ impl WorkflowRunService {
                     operation_id: step,
                     attempt,
                 };
-                if exact {
-                    self.journal.retry_approved_command(request).await
-                } else {
-                    self.journal.retry(request).await
-                }
-                .map(|_| Answer::RetryChildWorkflow(confirmation))
+                self.journal
+                    .retry_with_signal(request, exact, signal)
+                    .await
+                    .map(|_| Answer::RetryChildWorkflow(confirmation))
             }
         };
         if result.is_ok() {

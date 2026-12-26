@@ -1324,7 +1324,7 @@ impl WorkflowRuns for WorkflowRunService {
         let receipt = receipt(request, &body.request_id, digest);
         let retried = self
             .journal
-            .retry(RetryRequest {
+            .retry_approved_command(RetryRequest {
                 receipt,
                 run_id: body.run_id.clone(),
                 operation_id: body.operation_id,

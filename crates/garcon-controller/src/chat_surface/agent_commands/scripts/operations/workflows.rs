@@ -359,7 +359,9 @@ impl Operations {
                 guard = recheck()?;
                 linked(run_id)?;
                 self.check_request(request)?;
-                let result = service.apply_help(run_id, help, receipt).await;
+                let result = service
+                    .apply_help(run_id, help, receipt, request.signal)
+                    .await;
                 (
                     Some(run_id.clone()),
                     result.map_err(|e| match e.kind {
