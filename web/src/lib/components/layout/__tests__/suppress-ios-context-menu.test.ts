@@ -604,4 +604,65 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(document.activeElement).not.toBe(composer);
 		expect(selection.rangeCount).toBe(0);
 	});
+
+	it('blurs a focused input on secondary pointerdown when selection rangeCount is already zero', () => {
+		bind();
+		const input = attach('<input type="text" />');
+		const chrome = attach('<button type="button">Chrome tab</button>');
+
+		input.focus();
+		expect(document.activeElement).toBe(input);
+		window.getSelection()?.removeAllRanges();
+		expect(window.getSelection()?.rangeCount).toBe(0);
+
+		pointerDown(chrome, 2);
+		expect(document.activeElement).not.toBe(input);
+	});
+
+	it('keeps focus on a textarea for [data-owns-pointer-focus] on secondary, Ctrl+Click, and contextmenu', () => {
+		bind();
+		const textarea = attach('<textarea></textarea>');
+		const owner = attach(
+			'<div data-owns-pointer-focus><canvas></canvas><button type="button">Modifier</button></div>',
+		);
+		const canvas = owner.querySelector('canvas')!;
+		const modifier = owner.querySelector('button')!;
+		const selection = window.getSelection()!;
+		const removeAllRanges = vi.spyOn(selection, 'removeAllRanges');
+
+		textarea.focus();
+		expect(document.activeElement).toBe(textarea);
+
+		pointerDown(canvas, 2);
+		expect(document.activeElement).toBe(textarea);
+		pointerDown(modifier, 0, true);
+		expect(document.activeElement).toBe(textarea);
+		pointerDown(modifier, 0, false);
+		expect(document.activeElement).toBe(textarea);
+
+		const unconsumed = new MouseEvent('contextmenu', {
+			bubbles: true,
+			cancelable: true,
+			button: 2,
+		});
+		expect(canvas.dispatchEvent(unconsumed)).toBe(false);
+		expect(unconsumed.defaultPrevented).toBe(true);
+		expect(document.activeElement).toBe(textarea);
+
+		const targetPrevent = vi.fn((event: Event) => event.preventDefault());
+		owner.addEventListener('contextmenu', targetPrevent);
+		const alreadyPrevented = new MouseEvent('contextmenu', {
+			bubbles: true,
+			cancelable: true,
+			button: 2,
+		});
+		const preventSpy = vi.spyOn(alreadyPrevented, 'preventDefault');
+		expect(modifier.dispatchEvent(alreadyPrevented)).toBe(false);
+		expect(alreadyPrevented.defaultPrevented).toBe(true);
+		expect(targetPrevent).toHaveBeenCalledTimes(1);
+		expect(preventSpy).toHaveBeenCalledTimes(1);
+
+		expect(document.activeElement).toBe(textarea);
+		expect(removeAllRanges).not.toHaveBeenCalled();
+	});
 });

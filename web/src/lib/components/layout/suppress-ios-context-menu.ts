@@ -14,6 +14,7 @@ const NATIVE_CONTEXT_MENU_SELECTOR = [
 const ACTIVE_EDITABLE_SELECTOR =
 	'input, textarea, [contenteditable]:not([contenteditable="false"]), .cm-content';
 const FOCUS_PRESERVING_OPTION_SELECTOR = '[role="listbox"], [role="option"]';
+const POINTER_FOCUS_OWNER_SELECTOR = '[data-owns-pointer-focus]';
 
 function targetElement(target: EventTarget | null): Element | null {
 	if (target instanceof Element) return target;
@@ -88,6 +89,7 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 		if (!isSecondaryPointerDown(event)) return;
 		const target = targetElement(event.target);
 		if (target?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
+		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) return;
 		if (isComboboxOptionForFocusedInput(target)) return;
 
 		const selection = window.getSelection();
@@ -107,6 +109,10 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	function handleContextMenu(event: MouseEvent): void {
 		const target = targetElement(event.target);
 		if (target?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
+		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) {
+			if (!event.defaultPrevented) event.preventDefault();
+			return;
+		}
 		if (!event.defaultPrevented && hasSelectionAtTarget(event.target)) return;
 		if (isComboboxOptionForFocusedInput(target)) {
 			if (!event.defaultPrevented) event.preventDefault();
