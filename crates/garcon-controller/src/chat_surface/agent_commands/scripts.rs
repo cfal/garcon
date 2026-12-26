@@ -5,7 +5,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
+use garcon_base::{
+    keyed_lock::LockAborted,
+    log::{Logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_chats::{
     agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
@@ -27,7 +31,8 @@ use garcon_contract::{
         resolve_script_policy, script_policy_permission,
     },
     script_result::{
-        ScriptOutcomeStored, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind,
+        ScriptErrorPhase, ScriptOutcomeStored, ScriptPersistStatus, ScriptResultEnvelope,
+        ScriptResultError, ScriptResultStatus, ScriptReturnKind,
     },
 };
 use garcon_execution::{
@@ -46,7 +51,7 @@ use garcon_ledger::{
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::execution::ExecutionHandles;
 use crate::script_permissions::broker::ScriptApprovalBroker;
@@ -60,10 +65,17 @@ use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;
 const COMMAND_LIMIT_NOTICE_TITLE: &str = "Agent commands";
+const COMMAND_LIMIT_ERROR_CODE: &str = "COMMAND_LIMIT_REACHED";
 
 fn command_limit_notice() -> String {
     format!(
         "Garcon did not run this agent command. An agent can run {MAX_COMMANDS_PER_INPUT} commands before the chat receives a new message."
+    )
+}
+
+fn command_limit_message() -> String {
+    format!(
+        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive."
     )
 }
 
@@ -338,6 +350,7 @@ struct Ports {
     coordinator: Rc<ChatExecutionCoordinator>,
     chains: ReplyChains,
     operations: Operations,
+    tasks: TaskTracker,
 }
 
 enum OriginRefusal {
@@ -494,25 +507,70 @@ impl Ports {
         Ok(origin)
     }
 
-    fn admit_command(&self, chain: &ScriptReplyChain, chat: &str, view: &TranscriptViewId) -> bool {
-        match chain.admit() {
-            ScriptAdmission::Run => true,
-            ScriptAdmission::LimitReached => {
-                let content = command_limit_notice();
-                let _ = self.ledger.append_notice(
-                    chat,
-                    view,
-                    TranscriptNoticeInput {
-                        title: Some(COMMAND_LIMIT_NOTICE_TITLE),
-                        content: &content,
-                        detail: None,
-                        at: None,
-                    },
-                );
-                false
-            }
-            ScriptAdmission::Refused => false,
+    fn admit_command(
+        &self,
+        chain: &ScriptReplyChain,
+        chat: &str,
+        view: &TranscriptViewId,
+    ) -> ScriptAdmission {
+        let admission = chain.admit();
+        if let ScriptAdmission::LimitReached = admission {
+            let content = command_limit_notice();
+            let _ = self.ledger.append_notice(
+                chat,
+                view,
+                TranscriptNoticeInput {
+                    title: Some(COMMAND_LIMIT_NOTICE_TITLE),
+                    content: &content,
+                    detail: None,
+                    at: None,
+                },
+            );
         }
+        admission
+    }
+
+    fn answer_command_limit(
+        self: &Rc<Self>,
+        origin: &mut ScriptInvocationOrigin,
+        script: &CommittedScript<'_>,
+    ) {
+        let observation = self.observe_script(origin, script.request_ordinal);
+        let invocation = ScriptInvocation {
+            origin: origin.clone(),
+            invocation_id: script.invocation_id.to_owned(),
+            ordinal: script.request_ordinal,
+            at: script.at.to_owned(),
+        };
+        let signal = invocation.origin.reply_chain.lifetime().child_token();
+        if signal.is_cancelled() {
+            return;
+        }
+        let result = ScriptResultEnvelope::failure(
+            invocation.origin.view_id.to_string(),
+            invocation.ordinal,
+            ScriptResultError {
+                phase: ScriptErrorPhase::Limit,
+                code: COMMAND_LIMIT_ERROR_CODE.to_owned(),
+                message: command_limit_message(),
+                line: None,
+                call_index: None,
+                function: None,
+            },
+            ScriptPersistStatus::Unchanged,
+        );
+        let ports = self.clone();
+        self.tasks.spawn_local(async move {
+            let _observation = observation;
+            if ports
+                .finish(&invocation, result, None, Vec::new(), &signal)
+                .await
+                .is_err()
+            {
+                create_logger("chat:script")
+                    .warn("Command limit result could not be recorded or delivered.");
+            }
+        });
     }
 
     fn commit_policy_denials(
@@ -811,6 +869,7 @@ impl ChatScripts {
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
+            tasks: TaskTracker::new(),
             operations: Operations {
                 workflows: Default::default(),
                 feeds: services.feeds,
@@ -882,41 +941,54 @@ impl ChatScripts {
                         is_legacy,
                     ) {
                         Ok(mut origin) => {
-                            if !ports.admit_command(
+                            match ports.admit_command(
                                 &origin.reply_chain,
                                 event.chat_id,
                                 event.view_id,
                             ) {
-                                break;
-                            }
-                            let queued = match operation {
-                                CommittedOperation::Script(script) => {
-                                    let observation =
-                                        ports.observe_script(&mut origin, script.request_ordinal);
-                                    driver.enqueue_script(
-                                        &origin,
-                                        script.invocation_id,
-                                        script.request_ordinal,
-                                        script.at,
-                                        script.source,
-                                        observation,
-                                    )
+                                ScriptAdmission::Run => {
+                                    let queued = match operation {
+                                        CommittedOperation::Script(script) => {
+                                            let observation = ports.observe_script(
+                                                &mut origin,
+                                                script.request_ordinal,
+                                            );
+                                            driver.enqueue_script(
+                                                &origin,
+                                                script.invocation_id,
+                                                script.request_ordinal,
+                                                script.at,
+                                                script.source,
+                                                observation,
+                                            )
+                                        }
+                                        CommittedOperation::Legacy(command) => driver
+                                            .enqueue_legacy(
+                                                &origin,
+                                                command.request_ordinal,
+                                                command.at,
+                                                command.command.clone(),
+                                            ),
+                                    };
+                                    if !queued {
+                                        break;
+                                    }
                                 }
-                                CommittedOperation::Legacy(command) => driver.enqueue_legacy(
-                                    &origin,
-                                    command.request_ordinal,
-                                    command.at,
-                                    command.command.clone(),
-                                ),
-                            };
-                            if !queued {
-                                break;
+                                ScriptAdmission::LimitReached => {
+                                    if let CommittedOperation::Script(script) = operation {
+                                        ports.answer_command_limit(&mut origin, script);
+                                    }
+                                    break;
+                                }
+                                ScriptAdmission::Refused => break,
                             }
                         }
                         Err(OriginRefusal::PolicyDenied { cause, reply_chain }) => {
                             if let CommittedOperation::Script(script) = operation {
-                                if !ports.admit_command(&reply_chain, event.chat_id, event.view_id)
-                                {
+                                if !matches!(
+                                    ports.admit_command(&reply_chain, event.chat_id, event.view_id),
+                                    ScriptAdmission::Run
+                                ) {
                                     break;
                                 }
                                 if script.source.is_ok() {
@@ -1047,11 +1119,13 @@ impl ChatScripts {
         self.driver.shutdown();
         self.ports.operations.children.shutdown();
         self.ports.chains.cancel_all();
+        self.ports.tasks.close();
     }
 
     pub(super) async fn drain(&self) {
         self.driver.drain().await;
         self.ports.operations.children.drain().await;
+        self.ports.tasks.wait().await;
     }
 }
 
