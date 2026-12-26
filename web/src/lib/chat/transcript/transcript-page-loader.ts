@@ -9,7 +9,7 @@ import {
 	type TranscriptAnchorRequest,
 	type TranscriptAnchorPage,
 } from '$shared/transcript-anchor-page';
-import { countTranscriptAnchors, loadTranscriptPageDemand, planTranscriptPage, type TranscriptAnchorSnapshot } from './transcript-page-demand.js';
+import { countTranscriptAnchors, loadTranscriptPageDemand, planTranscriptPage } from './transcript-page-demand.js';
 import {
 	consumeTranscriptRawFetch,
 	idlePageState,
@@ -56,9 +56,11 @@ export interface TranscriptPageLoadOptions {
 }
 
 export class TranscriptPageLoader {
-	#loadPromise: Promise<TranscriptPageLoadResult> | null = null;
-	#loadingChatId: string | null = null;
-	#loadingDirection: TranscriptPageDirection | null = null;
+	#active: {
+		readonly promise: Promise<TranscriptPageLoadResult>;
+		readonly chatId: string;
+		readonly direction: TranscriptPageDirection;
+	} | null = null;
 	#operationEpoch = 0;
 	#pending: Record<TranscriptPageDirection, TranscriptAnchorRequest | null> = {
 		earlier: null,
@@ -75,7 +77,7 @@ export class TranscriptPageLoader {
 	}
 
 	isLoading(direction: TranscriptPageDirection): boolean {
-		return this.#loadingDirection === direction && this.#loadPromise !== null;
+		return this.#active?.direction === direction;
 	}
 
 	seed(direction: TranscriptPageDirection, request: TranscriptAnchorRequest | null): void {
@@ -95,8 +97,7 @@ export class TranscriptPageLoader {
 		} : null);
 	}
 
-	seedAnchorSnapshot(chatId: string, snapshot: TranscriptAnchorSnapshot): void {
-		const chunk = snapshot.finalChunk;
+	seedAnchorSnapshot(chatId: string, chunk: TranscriptAnchorPage): void {
 		if (chunk.direction === 'forward') {
 			this.seed('later', chunk.endOrdinal - 1 === this.host.loadedThroughOrdinal
 				? transcriptAnchorContinuation(chunk) : null);
@@ -112,9 +113,9 @@ export class TranscriptPageLoader {
 		chatId: string,
 		options: TranscriptPageLoadOptions = {},
 	): Promise<TranscriptPageLoadResult> {
-		if (this.#loadPromise) {
-			if (this.#loadingDirection === direction && this.#loadingChatId === chatId) {
-				return this.#loadPromise;
+		if (this.#active) {
+			if (this.#active.direction === direction && this.#active.chatId === chatId) {
+				return this.#active.promise;
 			}
 			if (!options.preempt) return Promise.resolve('invalidated');
 			this.suspend();
@@ -126,18 +127,20 @@ export class TranscriptPageLoader {
 				? this.host.pageStates[direction].error
 				: null;
 		this.host.pageStates[direction] = { status: 'loading', error: retryError };
-		const loadPromise = this.#performLoad(direction, chatId, options);
-		this.#loadPromise = loadPromise;
-		this.#loadingChatId = chatId;
-		this.#loadingDirection = direction;
-		return loadPromise.finally(() => this.#finish(loadPromise, direction));
+		const active = { promise: this.#performLoad(direction, chatId, options), chatId, direction };
+		this.#active = active;
+		return active.promise.finally(() => {
+			if (this.#active !== active) return;
+			this.#active = null;
+			if (this.host.pageStates[direction].status === 'loading') {
+				this.host.pageStates[direction] = idlePageState();
+			}
+		});
 	}
 
 	suspend(): void {
 		this.#operationEpoch += 1;
-		this.#loadPromise = null;
-		this.#loadingChatId = null;
-		this.#loadingDirection = null;
+		this.#active = null;
 		for (const direction of ['earlier', 'later'] as const) {
 			const pageState = this.host.pageStates[direction];
 			if (pageState.status === 'loading') {
@@ -202,7 +205,6 @@ export class TranscriptPageLoader {
 						: undefined,
 				});
 				if (result.kind === 'invalidated' || !isCurrent()) return 'invalidated';
-				if (!anchored && !(await canApply())) return 'invalidated';
 				if (result.kind === 'cursor-ahead' || result.kind === 'view-changed') {
 					if (!anchored) await this.host.loadMessages(chatId);
 					else await this.host.recoverTranscriptCursorAhead(chatId, transcriptViewId);
@@ -213,7 +215,7 @@ export class TranscriptPageLoader {
 					return 'invalidated';
 				}
 				const { page, finalChunk } = result;
-				if (anchored && (!(await canApply()) || boundary() !== cursorOrdinal)) return 'invalidated';
+				if (!(await canApply()) || boundary() !== cursorOrdinal) return 'invalidated';
 				const status = this.#publishPage(direction, cursorOrdinal, page, finalChunk, options.targetOrdinal);
 				if (status) return status;
 				progressed = true;
@@ -277,19 +279,6 @@ export class TranscriptPageLoader {
 		this.host.visibleMessageCount += page.messages.length;
 		if (!earlier && !this.host.hasLaterMessages) {
 			this.host.visibleMessageCount = Math.min(this.host.visibleMessageCount, this.host.displayMessageCount);
-		}
-	}
-
-	#finish(
-		loadPromise: Promise<TranscriptPageLoadResult>,
-		direction: TranscriptPageDirection,
-	): void {
-		if (this.#loadPromise !== loadPromise) return;
-		this.#loadPromise = null;
-		this.#loadingChatId = null;
-		this.#loadingDirection = null;
-		if (this.host.pageStates[direction].status === 'loading') {
-			this.host.pageStates[direction] = idlePageState();
 		}
 	}
 }

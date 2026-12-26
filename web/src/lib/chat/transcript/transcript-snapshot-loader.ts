@@ -245,9 +245,7 @@ export class TranscriptSnapshotLoader {
 					}
 					return this.host.chatMessages;
 				}
-				const result = this.host.setFromPage(
-					chatId, demand.page, epoch, undefined, demand.finalChunk ? demand : undefined,
-				);
+				const result = this.host.setFromPage(chatId, demand.page, epoch, undefined, demand);
 
 				if (result === 'applied' || result === 'stale') return this.host.chatMessages;
 

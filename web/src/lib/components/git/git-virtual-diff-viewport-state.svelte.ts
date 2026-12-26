@@ -29,12 +29,12 @@ import { observeTypographyChanges } from '$lib/theme/typography.js';
 export interface GitVirtualDiffViewportProps {
 	layoutIdentity?: string | null;
 	reviewDocumentId?: string | null;
-	active?: boolean;
+	active: boolean;
 	source: GitVirtualReviewRowSource;
 	pinFileHeaders: boolean;
 	fontSize: number;
 	scrollToRequest: ScrollRequest | null;
-	overscan?: number;
+	overscan: number;
 	emptyMessage?: string;
 	onBodyDemand: (demand: GitReviewBodyDemand) => void;
 	rowSnippet: Snippet<[GitVirtualReviewRow]>;
@@ -67,11 +67,13 @@ export class GitVirtualDiffViewportState {
 	#pendingScroll: { readonly key: string } | null = null;
 	#servicedScroll: ServicedScroll | null = null;
 	#completedScrollRequestId = '';
-	#configuredLayoutIdentity: string | null | undefined;
-	#configuredMeasurementKey = '';
-	#configuredOverscan = Number.NaN;
-	#presentedSource: GitVirtualReviewRowSource | null = null;
-	#presentedSyntaxRevision: object | undefined;
+	#applied: {
+		readonly layoutIdentity: string | null;
+		readonly measurementKey: string;
+		readonly overscan: number;
+		readonly source: GitVirtualReviewRowSource;
+		readonly syntaxRevision: object | undefined;
+	} | null = null;
 	#scrollIntentRevision = 0;
 	#demandEffectRuns = 0;
 	#demandPublications = 0;
@@ -127,11 +129,10 @@ export class GitVirtualDiffViewportState {
 			get viewportRef(): HTMLDivElement | null;
 		},
 	) {
-		const overscan = () => this.#overscan;
 		this.#virtual = new VirtualListController({
 			initialViewportSize: fallbackViewportHeight,
 			get overscan() {
-				return overscan();
+				return options.props.overscan;
 			},
 			get measurementAnchor() {
 				return 'geometric' as const;
@@ -158,35 +159,23 @@ export class GitVirtualDiffViewportState {
 		return this.options.props;
 	}
 
-	get #active(): boolean {
-		return this.props.active ?? true;
-	}
-
-	get #overscan(): number {
-		return this.props.overscan ?? 18;
-	}
-
 	rowAttachment(key: string): Attachment<HTMLElement> {
 		return this.#virtual.item(key);
 	}
 
 	#syncMeasurements(): void {
 		$effect.pre(() => {
-			const nextSource = this.props.source;
-			const nextMeasurementRevision = nextSource.measurementRevision;
-			const nextSyntaxRevision = nextSource.syntaxRevision;
-			const nextLayoutIdentity = this.props.layoutIdentity ?? null;
-			const rowOverscan = this.#overscan;
+			const { source, overscan, layoutIdentity = null } = this.props;
+			const { measurementRevision, syntaxRevision } = source;
 			const lineHeight = this.#rowLineHeight;
 			untrack(() => {
-				const layoutChanged = this.#configuredLayoutIdentity !== nextLayoutIdentity;
-				const measurementKey = `${nextMeasurementRevision}\0${nextSource.rowCount}\0${lineHeight}`;
+				const applied = this.#applied;
+				const layoutChanged = applied?.layoutIdentity !== layoutIdentity;
+				const measurementKey = `${measurementRevision}\0${source.rowCount}\0${lineHeight}`;
+				const measurementsChanged = layoutChanged || applied.measurementKey !== measurementKey;
 				const presentationOnly =
-					!layoutChanged &&
-					this.#presentedSource !== null &&
-					(this.#presentedSource !== nextSource ||
-						this.#presentedSyntaxRevision !== nextSyntaxRevision) &&
-					measurementKey === this.#configuredMeasurementKey;
+					!measurementsChanged &&
+					(applied.source !== source || applied.syntaxRevision !== syntaxRevision);
 				const restoreOffset = presentationOnly
 					? this.#virtual.viewportPosition?.logicalOffset
 					: undefined;
@@ -198,32 +187,24 @@ export class GitVirtualDiffViewportState {
 					this.#servicedScroll = null;
 					this.#completedScrollRequestId = '';
 				}
-
-				if (layoutChanged || measurementKey !== this.#configuredMeasurementKey) {
-					const next = nextSource.buildVirtualMeasurements(lineHeight);
+				if (measurementsChanged) {
 					this.#virtual.apply({
 						kind: layoutChanged ? 'reset-measurements' : 'update',
-						...next,
+						...source.buildVirtualMeasurements(lineHeight),
 						anchor: layoutChanged ? { kind: 'none' } : currentAnchor(this.#virtual),
 					});
-					this.#configuredMeasurementKey = measurementKey;
 				}
-
 				if (layoutChanged) this.#virtual.scrollToStart();
-				else if (rowOverscan !== this.#configuredOverscan) this.#virtual.refreshLayout();
+				else if (applied.overscan !== overscan) this.#virtual.refreshLayout();
 				if (restoreOffset !== undefined) {
 					this.#restorePresentationOffset(
-						nextSource,
-						nextMeasurementRevision,
+						source,
+						measurementRevision,
 						restoreOffset,
 						restoreIntentRevision,
 					);
 				}
-
-				this.#configuredLayoutIdentity = nextLayoutIdentity;
-				this.#configuredOverscan = rowOverscan;
-				this.#presentedSource = nextSource;
-				this.#presentedSyntaxRevision = nextSyntaxRevision;
+				this.#applied = { layoutIdentity, measurementKey, overscan, source, syntaxRevision };
 			});
 		});
 	}
@@ -264,7 +245,7 @@ export class GitVirtualDiffViewportState {
 	#publishViewportDemand(): void {
 		$effect(() => {
 			this.#demandEffectRuns += 1;
-			const isActive = this.#active;
+			const isActive = this.props.active;
 			const documentId = this.props.reviewDocumentId;
 			const filePaths = isActive ? this.#demandedFilePaths : [];
 			if (!documentId) return;
@@ -288,7 +269,7 @@ export class GitVirtualDiffViewportState {
 	#reportViewportMilestones(): void {
 		$effect(() => {
 			const documentId = this.props.reviewDocumentId;
-			if (!this.#active || !documentId) return;
+			if (!this.props.active || !documentId) return;
 			const revision = this.#performanceRevision;
 			const pending = pendingGitReviewViewportMilestones(documentId);
 			if (!pending || this.props.source.rowCount === 0) return;
@@ -309,7 +290,7 @@ export class GitVirtualDiffViewportState {
 				);
 			if (!firstRow && !viewportReady) return;
 			const frame = requestAnimationFrame(() => {
-				if (this.props.reviewDocumentId !== documentId || !this.#active) return;
+				if (this.props.reviewDocumentId !== documentId || !this.props.active) return;
 				if (firstRow) markGitReviewFirstRow(documentId);
 				if (viewportReady) markGitReviewViewportReady(documentId);
 				this.#performanceRevision = revision + 1;
@@ -328,7 +309,7 @@ export class GitVirtualDiffViewportState {
 				}
 				return;
 			}
-			if (!this.#active) return;
+			if (!this.props.active) return;
 			const id = scrollRequestId(request);
 			if (id === this.#completedScrollRequestId) return;
 			const { filePath } = request;
@@ -360,7 +341,7 @@ export class GitVirtualDiffViewportState {
 					if (this.#pendingScroll !== pending) return;
 					this.#pendingScroll = null;
 					const current = this.props.scrollToRequest;
-					if (!this.#active || !this.options.viewportRef) return;
+					if (!this.props.active || !this.options.viewportRef) return;
 					if (!current || scrollRequestId(current) !== id) return;
 					this.#scrollIntentRevision += 1;
 					const start = this.#virtualSnapshot.positions.itemAt(targetIndex)?.start ?? Number.NaN;
@@ -373,7 +354,7 @@ export class GitVirtualDiffViewportState {
 
 	#traceVisibleRange(): void {
 		$effect(() => {
-			const isActive = this.#active;
+			const isActive = this.props.active;
 			const scrollElement = this.options.viewportRef;
 			if (!scrollElement || !isGitReviewDemandTraceEnabled()) return;
 			let rangeFrame: number | null = null;
@@ -416,7 +397,7 @@ export class GitVirtualDiffViewportState {
 		const endIndex =
 			this.#virtualSnapshot.positions.itemAtOffset(offset + viewportHeight)?.index ??
 			this.props.source.rowCount - 1;
-		const extra = includeOverscan ? Math.max(0, Math.floor(this.#overscan)) : 0;
+		const extra = includeOverscan ? Math.max(0, Math.floor(this.props.overscan)) : 0;
 		return {
 			startIndex: Math.max(0, startIndex - extra),
 			endIndex: Math.min(this.props.source.rowCount - 1, endIndex + extra),

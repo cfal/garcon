@@ -16,7 +16,7 @@ import {
 import {
 	loadTranscriptPageDemand,
 	planTranscriptPage,
-	type TranscriptAnchorSnapshot,
+	type DemandedTranscriptWindow,
 } from './transcript-page-demand.js';
 import {
 	ChatTranscriptCache,
@@ -46,8 +46,7 @@ import {
 	type TranscriptRowWindowResult,
 } from './transcript-row-navigation.js';
 import {
-	mergeCachedLatestAnchorWindow,
-	preferCachedLatestTranscriptPage,
+	mergeCachedLatestWindow,
 	transcriptSnapshotInstallMode,
 	type TranscriptWindowPage,
 } from './transcript-window-loader.js';
@@ -480,7 +479,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		page: TranscriptWindowPage,
 		epoch: number,
 		requiredInstallMode?: 'replace',
-		anchorSnapshot?: TranscriptAnchorSnapshot,
+		demanded?: DemandedTranscriptWindow,
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
 
@@ -503,11 +502,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.options.onRecoveredMessages?.(chatId, page.messages);
 		if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
 		if (page.resendCandidates !== undefined) {
-			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, anchorSnapshot?.page ?? page);
+			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
 		}
 		if (this.combineMessages) {
 			if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
-			else if (anchorSnapshot) this.#pageLoader.seedAnchorSnapshot(chatId, anchorSnapshot);
+			else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
 			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		}
 		if (!this.usesSharedOverlay) this.clearLocalNotices(this.notices.revisionAtLoadStart);
@@ -705,10 +704,10 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 
 		const transcriptViewId = this.transcriptViewId;
 		this.#activeWindowNavigationEpoch = windowNavigationEpoch;
-		const read = this.combineMessages ? this.transcriptCache.trackSnapshotRead(chatId) : null;
-		if (read) this.#commitBuffer = { owner: windowNavigationEpoch, batches: [] };
+		const read = this.transcriptCache.trackSnapshotRead(chatId);
+		this.#commitBuffer = { owner: windowNavigationEpoch, batches: [] };
 		const isCurrent = () => windowNavigationEpoch === this.#windowNavigationEpoch && loadEpoch === this.#loadEpoch
-			&& this.activeChatId === chatId && this.transcriptViewId === transcriptViewId && (!read || read.isCurrent());
+			&& this.activeChatId === chatId && this.transcriptViewId === transcriptViewId && read.isCurrent();
 		try {
 			const knownHeads = [{ transcriptViewId, lastOrdinal: this.lastOrdinal }];
 			const cachedCursor = this.transcriptCache.readAppliedCursor(chatId);
@@ -722,8 +721,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			});
 			if (result.kind === 'invalidated') return 'invalidated';
 			if (result.kind === 'view-changed' || result.kind === 'cursor-ahead') {
-				if (read) await this.recoverTranscriptCursorAhead(chatId, transcriptViewId);
-				else this.transcriptCache.markStale(chatId);
+				await this.recoverTranscriptCursorAhead(chatId, transcriptViewId);
 				return 'invalidated';
 			}
 			if (result.kind === 'unavailable') {
@@ -732,25 +730,23 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			}
 			if (target === 'latest') {
 				const cached = this.#snapshots.restoreCache(chatId);
-				const latest = result.finalChunk
-					? mergeCachedLatestAnchorWindow(result.page, cached)
-					: preferCachedLatestTranscriptPage(result.page, cached, this.resendCandidates);
-				const applied = this.setFromPage(chatId, latest, loadEpoch, 'replace', result.finalChunk ? result : undefined);
-				if (read && (applied === 'view-changed' || applied === 'gap-detected')) {
+				const latest = mergeCachedLatestWindow(result.page, cached);
+				const applied = this.setFromPage(chatId, latest, loadEpoch, 'replace', result);
+				if (applied === 'view-changed' || applied === 'gap-detected') {
 					void this.loadMessages(chatId).catch(error => console.error('Failed to reload the transcript', error));
 				}
 				return applied === 'applied' ? 'loaded' : 'invalidated';
 			}
 			this.#replaceWindowPage(result.page);
-			if (result.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, result);
+			if (result.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, result.finalChunk);
 			return 'loaded';
 		} catch (error) {
 			if (!isCurrent()) return 'invalidated';
 			console.error(`Error loading ${target} messages:`, error);
 			return 'failed';
 		} finally {
-			read?.release();
-			if (read) this.#drainNavigationBuffer(windowNavigationEpoch);
+			read.release();
+			this.#drainNavigationBuffer(windowNavigationEpoch);
 			if (this.#activeWindowNavigationEpoch === windowNavigationEpoch) {
 				this.#activeWindowNavigationEpoch = null;
 			}

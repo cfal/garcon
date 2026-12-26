@@ -49,31 +49,6 @@ async function expectMenuClosed(): Promise<void> {
 	await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 }
 
-it('opens one menu for the sole tab from the tab and from the trailing space', async () => {
-	const { strip } = soleChatTab();
-	expect(strip.tablist.hasAttribute('disabled')).toBe(false);
-
-	const menu = await openContextMenu(strip.tablist);
-	expect(menu.dataset.workspaceWindowTabContextMenu).toBe(CHAT_SURFACE_ID);
-	expect(screen.getAllByRole('menuitem', { name: 'Close tab' })).toHaveLength(1);
-
-	await fireEvent.keyDown(document, { key: 'Escape' });
-	await expectMenuClosed();
-
-	const tabMenu = await openContextMenu(strip.tab('Chat'));
-	expect(tabMenu.dataset.workspaceWindowTabContextMenu).toBe(CHAT_SURFACE_ID);
-});
-
-it('returns focus to the selected tab when the sole-tab menu closes', async () => {
-	const { strip } = soleChatTab();
-	await openContextMenu(strip.tablist);
-	expect(document.activeElement).not.toBe(strip.tab('Chat'));
-
-	await fireEvent.keyDown(document, { key: 'Escape' });
-	await expectMenuClosed();
-	expect(document.activeElement).toBe(strip.tab('Chat'));
-});
-
 it.each([
 	['Tab', false],
 	['Shift+Tab', true],

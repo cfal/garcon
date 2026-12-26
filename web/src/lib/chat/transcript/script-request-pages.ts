@@ -150,71 +150,6 @@ async function awaitApplicationGate(
 	return (await applicationGate()) === 'apply' ? null : 'cancelled';
 }
 
-function validTranscriptOrdinal(entry: TranscriptMessage | undefined): entry is TranscriptMessage {
-	return Boolean(
-		entry
-		&& Number.isSafeInteger(entry.ordinal)
-		&& entry.ordinal >= 1,
-	);
-}
-
-function contiguousEarlierPrepend(
-	before: readonly TranscriptMessage[],
-	after: readonly TranscriptMessage[],
-	beforeOrdinal: number,
-): boolean {
-	if (after === before) return true;
-	if (before.length === 0) {
-		let previousOrdinal = 0;
-		for (const entry of after) {
-			if (
-				!validTranscriptOrdinal(entry)
-				|| entry.ordinal >= beforeOrdinal
-				|| entry.ordinal <= previousOrdinal
-			) {
-				return false;
-			}
-			previousOrdinal = entry.ordinal;
-		}
-		return true;
-	}
-	const firstOriginal = before[0];
-	if (!firstOriginal) return false;
-	const spanStart = after.findIndex((entry) => entry.ordinal === firstOriginal.ordinal);
-	if (spanStart === -1) return false;
-	const spanEnd = spanStart + before.length;
-	if (spanEnd > after.length) return false;
-	for (let index = 0; index < before.length; index += 1) {
-		if (after[spanStart + index] !== before[index]) return false;
-	}
-	let previousOrdinal = 0;
-	for (let index = 0; index < spanStart; index += 1) {
-		const entry = after[index];
-		if (
-			!validTranscriptOrdinal(entry)
-			|| entry.ordinal >= beforeOrdinal
-			|| entry.ordinal <= previousOrdinal
-		) {
-			return false;
-		}
-		previousOrdinal = entry.ordinal;
-	}
-	if (spanStart > 0 && previousOrdinal >= firstOriginal.ordinal) return false;
-	const lastOriginal = before[before.length - 1];
-	let previousTailOrdinal = lastOriginal?.ordinal ?? firstOriginal.ordinal;
-	for (let index = spanEnd; index < after.length; index += 1) {
-		const entry = after[index];
-		if (
-			!validTranscriptOrdinal(entry)
-			|| entry.ordinal <= previousTailOrdinal
-		) {
-			return false;
-		}
-		previousTailOrdinal = entry.ordinal;
-	}
-	return true;
-}
-
 export async function loadScriptRequestPages(
 	target: ScriptRequestTarget,
 	host: ScriptRequestLoadHost,
@@ -263,16 +198,8 @@ export async function loadScriptRequestPages(
 		if (afterStatus) return afterStatus;
 		if (result === 'failed') return 'failed';
 		if (result === 'invalidated') return 'cancelled';
-		const afterEntries = host.entries();
-		const afterOrdinal = host.nextBeforeOrdinal();
-		if (!contiguousEarlierPrepend(beforeEntries, afterEntries, beforeOrdinal)) {
-			return 'unavailable';
-		}
-		if (afterEntries === beforeEntries && afterOrdinal === beforeOrdinal) {
+		if (host.entries() === beforeEntries && host.nextBeforeOrdinal() === beforeOrdinal) {
 			return rawFetchBudget.remaining <= 0 ? 'cap-reached' : 'unavailable';
 		}
-		if (afterOrdinal !== null && afterOrdinal >= beforeOrdinal) return 'unavailable';
-		if (afterOrdinal === null || !host.hasEarlierMessages()) return 'unavailable';
-		if (afterOrdinal <= target.requestOrdinal) return 'unavailable';
 	}
 }

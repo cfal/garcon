@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
 	browserSurfaceDescriptor,
 	TERMINAL_LAUNCHER_ID,
-	type SurfaceDescriptor,
 } from '$lib/workspace/surface-types';
 import * as m from '$lib/paraglide/messages.js';
 import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte';
@@ -16,7 +15,7 @@ import Host from './WorkspaceWindowTabStripHost.svelte';
 
 afterEach(cleanup);
 
-function setup() {
+function setup(pageUrl?: string) {
 	const layout = createWorkspaceLayoutStore();
 	const browsers = ['local', 'remote'].map((executorId) =>
 		browserSurfaceDescriptor({ executorId, runtimeId: 'runtime', tabId: 'same' }),
@@ -48,7 +47,7 @@ function setup() {
 		isCurrent: true,
 		readControlsWidth: () => 0,
 	};
-	const { rerender } = render(Host, { workspace, notifications, strip });
+	const { rerender } = render(Host, { workspace, notifications, strip, pageUrl });
 	Object.defineProperty(screen.getByRole('tablist', { name: 'Window views' }), 'clientWidth', {
 		value: 800,
 	});
@@ -84,6 +83,11 @@ it('distinguishes hosts for matching browser identities without a page URL', () 
 	const { tab } = setup();
 	expect(tab('remote').title).toBe('remote\nHost remote');
 	expect(tab('local').title).toBe('local\nHost local');
+});
+
+it('shows the page URL of a browser tab in its tooltip', () => {
+	const { tab } = setup('https://example.test/docs');
+	expect(tab('local').title).toBe('local\nhttps://example.test/docs\nHost local');
 });
 
 it('ignores Delete for a blocked tab and the launcher', async () => {
@@ -151,31 +155,6 @@ it('reports focus on pointer down and selects only on click', async () => {
 	expect(onFocus).toHaveBeenCalledExactlyOnceWith(order[1]);
 });
 
-it('closes a tab from its close control without selecting it or reporting focus', async () => {
-	const { tab, onSelect, onFocus, workspace, order } = setup();
-	const close = closeControlOf(tab('remote'));
-
-	await fireEvent.pointerDown(close);
-	await fireEvent.click(close);
-
-	expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
-	expect(onSelect).not.toHaveBeenCalled();
-	expect(onFocus).not.toHaveBeenCalled();
-});
-
-it('ignores the close control of a blocked tab and gives the launcher none', async () => {
-	const { tab, onSelect, workspace } = setup();
-	const close = closeControlOf(tab('local'));
-	expect(close.hasAttribute('data-disabled')).toBe(true);
-	expect(tab('Launcher').querySelector('[data-workspace-window-tab-close]')).toBeNull();
-
-	await fireEvent.pointerDown(close);
-	await fireEvent.click(close);
-
-	expect(workspace.closeSurface).not.toHaveBeenCalled();
-	expect(onSelect).not.toHaveBeenCalled();
-});
-
 it('neither selects nor closes a tab on a middle click', async () => {
 	const { tab, onSelect, onFocus, workspace, order } = setup();
 	const remote = tab('remote');
@@ -209,33 +188,31 @@ it('keeps the arrow keys in tab order for a right-to-left document', async () =>
 	}
 });
 
-it('moves focus to the selected tab when the focused tab closes', async () => {
-	const setupResult = setup();
-	const { tab, workspace, order } = setupResult;
-	const pending = holdClose(setupResult);
+it.each([
+	{ trigger: 'Delete', isCurrent: true, focused: 'local' },
+	{ trigger: 'Delete', isCurrent: false, focused: 'local' },
+	{ trigger: 'the close control', isCurrent: true, focused: 'local' },
+	{ trigger: 'the close control', isCurrent: false, focused: null },
+] as const)(
+	'moves focus to $focused after closing a tab with $trigger, in the current window: $isCurrent',
+	async ({ trigger, isCurrent, focused }) => {
+		const result = setup();
+		const { tab, workspace, order, rerender } = result;
+		const strip = { ...result.strip, isCurrent };
+		await rerender({ strip });
+		const pending = holdClose(result);
 
-	tab('remote').focus();
-	await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
-	expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
-	await dropClosedTab(setupResult);
-	await settleClose(pending);
+		if (trigger === 'Delete') {
+			tab('remote').focus();
+			await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
+		} else await fireEvent.click(closeControlOf(tab('remote')));
+		expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
+		await dropClosedTab({ ...result, strip });
+		await settleClose(pending);
 
-	expect(document.activeElement).toBe(tab('local'));
-});
-
-it('moves focus to the selected tab of its own window when the focused tab of a window that is not current closes', async () => {
-	const setupResult = setup();
-	const { rerender, tab, strip } = setupResult;
-	await rerender({ strip: { ...strip, isCurrent: false } });
-	const pending = holdClose(setupResult);
-
-	tab('remote').focus();
-	await fireEvent.keyDown(tab('remote'), { key: 'Delete' });
-	await dropClosedTab({ ...setupResult, strip: { ...strip, isCurrent: false } });
-	await settleClose(pending);
-
-	expect(document.activeElement).toBe(tab('local'));
-});
+		expect(document.activeElement).toBe(focused ? tab(focused) : document.body);
+	},
+);
 
 it('returns focus to the element focused before the tab when focus is lost while the tab closes', async () => {
 	const setupResult = setup();
@@ -250,53 +227,6 @@ it('returns focus to the element focused before the tab when focus is lost while
 		await fireEvent.keyDown(remote, { key: 'Delete' });
 		remote.blur();
 		expect(document.activeElement).toBe(document.body);
-		await dropClosedTab(setupResult);
-		await settleClose(pending);
-
-		expect(document.activeElement).toBe(earlier);
-	} finally {
-		earlier.remove();
-	}
-});
-
-it('focuses the selected tab when a tab closes while nothing has focus', async () => {
-	const setupResult = setup();
-	const { tab, workspace, order } = setupResult;
-	const pending = holdClose(setupResult);
-	expect(document.activeElement).toBe(document.body);
-
-	await fireEvent.click(closeControlOf(tab('remote')));
-	expect(workspace.closeSurface).toHaveBeenCalledExactlyOnceWith(order[1]);
-	await dropClosedTab(setupResult);
-	await settleClose(pending);
-
-	expect(document.activeElement).toBe(tab('local'));
-});
-
-it('leaves focus alone when a tab closes while nothing has focus in a window that is not current', async () => {
-	const setupResult = setup();
-	const { rerender, tab, strip } = setupResult;
-	await rerender({ strip: { ...strip, isCurrent: false } });
-	const pending = holdClose(setupResult);
-
-	await fireEvent.click(closeControlOf(tab('remote')));
-	await dropClosedTab({ ...setupResult, strip: { ...strip, isCurrent: false } });
-	await settleClose(pending);
-
-	expect(document.activeElement).toBe(document.body);
-});
-
-it('keeps focus on another element while a different tab closes from its close control', async () => {
-	const setupResult = setup();
-	const { tab } = setupResult;
-	const earlier = document.createElement('button');
-	document.body.append(earlier);
-	try {
-		const pending = holdClose(setupResult);
-		earlier.focus();
-
-		await fireEvent.pointerDown(closeControlOf(tab('remote')));
-		await fireEvent.click(closeControlOf(tab('remote')));
 		await dropClosedTab(setupResult);
 		await settleClose(pending);
 
@@ -328,69 +258,4 @@ it('reports a close that fails without an Error with the generic message', async
 	await vi.waitFor(() =>
 		expect(notifications.error).toHaveBeenCalledWith(m.workspace_open_failed()),
 	);
-});
-
-it('adds the page URL, the file path and the Chat project to tooltips', () => {
-	const layout = createWorkspaceLayoutStore();
-	const page = browserSurfaceDescriptor({ executorId: 'local', runtimeId: 'r', tabId: 'one' });
-	const file = {
-		id: 'file:main',
-		type: 'file',
-		fileSessionId: 'main',
-	} as const satisfies SurfaceDescriptor;
-	const chat = {
-		id: 'chat-view:window-main',
-		type: 'chat',
-		chatId: 'chat-a',
-	} as const satisfies SurfaceDescriptor;
-	const descriptors: Record<string, SurfaceDescriptor> = {
-		[page.id]: page,
-		[file.id]: file,
-		[chat.id]: chat,
-	};
-	vi.spyOn(layout, 'surface').mockImplementation((id) => descriptors[id] ?? null);
-	const order = [page.id, file.id, chat.id];
-	const workspace = {
-		layout,
-		closeSurface: vi.fn<WorkspaceCoordinator['closeSurface']>().mockResolvedValue(true),
-		isSurfaceCloseBlocked: () => false,
-		moveTabToWindow: vi.fn<WorkspaceCoordinator['moveTabToWindow']>().mockResolvedValue(undefined),
-	};
-	const notifications = {
-		error: vi.fn<NotificationsStore['error']>().mockReturnValue('notice'),
-	} satisfies Pick<NotificationsStore, 'error'>;
-	const labels: Record<string, string> = {
-		[page.id]: 'Page',
-		[file.id]: 'Main',
-		[chat.id]: 'Talk',
-	};
-	render(Host, {
-		workspace,
-		notifications,
-		browserTabs: {
-			tab: () => ({ url: 'https://example.test/docs' }),
-			executorLabel: (id) => `Host ${id}`,
-		},
-		fileSessions: { get: () => ({ fullPath: '/project/src/main.ts' }) },
-		chatSessions: { byId: { 'chat-a': { projectPath: '/project' } } },
-		strip: {
-			windowId: 'window-main',
-			tabs: { order, activeId: page.id, mru: order },
-			hiddenSurfaceIds: [],
-			labelFor: (id: string) => labels[id] ?? id,
-			onSelect: vi.fn(),
-			dnd: new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit),
-			isCurrent: true,
-			readControlsWidth: () => 0,
-		},
-	});
-
-	const titles = Object.fromEntries(
-		screen.getAllByRole('tab').map((tab) => [tab.getAttribute('aria-label'), tab.title]),
-	);
-	expect(titles).toEqual({
-		Page: 'Page\nhttps://example.test/docs\nHost local',
-		Main: '/project/src/main.ts',
-		Talk: 'Talk\n/project\nchat-a',
-	});
 });

@@ -257,6 +257,21 @@ describe('a view replaced during a load', () => {
 	);
 });
 
+describe('a view replaced before a jump to the end', () => {
+	it.each(MODES)('shows the new view instead of the old rows, combining $mode', async ({ mode }) => {
+		const { harness, view } = await opened(mode);
+		await view.scroll.scrollToTop();
+		await harness.settle();
+
+		harness.server.replaceView(CHAT_A, VIEW_B, ordinalRange(1, 120).map(assistantReply));
+		await view.scroll.scrollToLatest();
+		await harness.settle();
+
+		expect(view.transcript.transcriptViewId).toBe(VIEW_B);
+		expect(view.shownOrdinals()).toEqual(ordinalRange(mode === 'combined' ? 21 : 71, 120));
+	});
+});
+
 describe('an obsolete page after switching away and back to the same view', () => {
 	function holdRepliesFor(
 		harness: TranscriptPagingHarness,

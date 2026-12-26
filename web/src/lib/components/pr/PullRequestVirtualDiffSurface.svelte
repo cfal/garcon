@@ -72,8 +72,10 @@
 <GitVirtualDiffViewport
 	layoutIdentity={documentId}
 	reviewDocumentId={documentId}
+	active={true}
 	{source}
 	pinFileHeaders={false}
+	overscan={18}
 	{fontSize}
 	scrollToRequest={null}
 	{onBodyDemand}

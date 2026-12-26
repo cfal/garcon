@@ -5,7 +5,7 @@ import type {
 import type { ActiveTranscriptState } from './active-transcript-state.svelte.js';
 import type { ChatTranscriptSnapshot } from './chat-transcript-cache.svelte.js';
 
-export function mergeCachedLatestAnchorWindow(
+export function mergeCachedLatestWindow(
 	page: TranscriptWindowPage,
 	cached: ChatTranscriptSnapshot | null,
 ): TranscriptWindowPage {
@@ -25,30 +25,6 @@ export type TranscriptWindowPage = TranscriptPage & {
 };
 
 export type TranscriptSnapshotInstallMode = 'merge' | 'preserve-window' | 'replace';
-
-export function preferCachedLatestTranscriptPage(
-	page: TranscriptWindowPage,
-	cached: ChatTranscriptSnapshot | null,
-	resendCandidates: readonly ResendCandidate[],
-): TranscriptWindowPage {
-	if (
-		!cached
-		|| cached.stale
-		|| cached.transcriptViewId !== page.transcriptViewId
-		|| cached.lastOrdinal <= page.lastOrdinal
-	) return page;
-
-	return {
-		...page,
-		messages: cached.messages,
-		lastOrdinal: cached.lastOrdinal,
-		pageOldestOrdinal: cached.oldestOrdinal,
-		pageNewestOrdinal: cached.lastOrdinal,
-		nextBeforeOrdinal: cached.nextBeforeOrdinal,
-		hasMore: cached.nextBeforeOrdinal !== null,
-		resendCandidates: [...resendCandidates],
-	};
-}
 
 export function transcriptSnapshotInstallMode(
 	current: Pick<ActiveTranscriptState,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AssistantMessage } from '$shared/chat-types';
 import type { ChatTranscriptSnapshot } from '../chat-transcript-cache.svelte.js';
-import { mergeCachedLatestAnchorWindow, type TranscriptWindowPage } from '../transcript-window-loader.js';
+import { mergeCachedLatestWindow, type TranscriptWindowPage } from '../transcript-window-loader.js';
 
 const rows = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => ({
 	ordinal: first + index,
@@ -29,7 +29,7 @@ const cache = (first: number, last = 110): ChatTranscriptSnapshot => ({
 
 describe('combined Latest cache merge', () => {
 	it.each([90, 101])('merges a contiguous tail starting at %i without dropping or duplicating fetched rows', first => {
-		const result = mergeCachedLatestAnchorWindow(page, cache(first));
+		const result = mergeCachedLatestWindow(page, cache(first));
 		expect(result.messages).toEqual(rows(50, 110));
 		expect(result).toMatchObject({ lastOrdinal: 110, pageNewestOrdinal: 110, pageOldestOrdinal: 50, nextBeforeOrdinal: 50 });
 		expect(result.resendCandidates).toBe(page.resendCandidates);
@@ -43,6 +43,6 @@ describe('combined Latest cache merge', () => {
 		['same frontier', cache(90, 100)],
 		['missing cache', null],
 	] as const)('preserves the fetched interval with %s', (_label, cached) => {
-		expect(mergeCachedLatestAnchorWindow(page, cached)).toBe(page);
+		expect(mergeCachedLatestWindow(page, cached)).toBe(page);
 	});
 });

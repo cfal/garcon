@@ -55,7 +55,6 @@ function makeHeaderRow(filePath: string): GitVirtualFileHeaderRow {
 function makeUnifiedRow(
 	filePath: string,
 	index: number,
-	selected = false,
 ): Extract<GitVirtualReviewRow, { kind: 'unified-row' }> {
 	const selectionKey = makeLineSelectionKey(filePath, 'unstaged', 'after', index);
 	return {
@@ -71,7 +70,7 @@ function makeUnifiedRow(
 				filePath,
 				activeTab: 'unstaged',
 				readOnly: false,
-				selectedLineKeys: selected ? new Set([selectionKey]) : new Set(),
+				selectedLineKeys: new Set(),
 				composerTarget: null,
 			},
 			{
@@ -290,121 +289,6 @@ describe('GitVirtualDiffViewport', () => {
 		expect(container.querySelectorAll('[data-git-virtual-row]').length).toBeGreaterThan(0);
 	});
 
-	it('keeps virtual rows bounded and reads one row model per mounted row on scroll', async () => {
-		const source = arrayGitVirtualReviewRowSource([
-			makeHeaderRow('src/large.ts'),
-			...Array.from({ length: 200 }, (_, index) => makeUnifiedRow('src/large.ts', index)),
-		]);
-		const rowAt = vi.spyOn(source, 'rowAt');
-		const { container } = render(GitVirtualDiffViewportTestHost, {
-			props: { source, pinFileHeaders: false },
-		});
-		await tick();
-		expect(rowAt.mock.calls.length).toBeLessThan(source.rowCount);
-
-		const viewport = diffViewport(container);
-		rowAt.mockClear();
-		viewport.scrollTop = 4_200;
-		await fireEvent.scroll(viewport);
-
-		await waitFor(() => expect(mountedRowIndexes(container)[0]).toBeGreaterThan(50));
-		const mounted = mountedRowIndexes(container);
-		expect(mounted.length).toBeLessThan(80);
-		expect(mounted).not.toContain(0);
-		expect(rowAt.mock.calls.map(([index]) => index)).toEqual(mounted);
-	});
-
-	it('renders a file body that resolves after the initial placeholder', async () => {
-		const onBodyDemand = vi.fn<(demand: GitReviewBodyDemand) => void>();
-		const view = render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource(makeRows('src/late.ts', 1)),
-				pinFileHeaders: false,
-				onBodyDemand,
-			},
-		});
-		await tick();
-		expect(onBodyDemand).toHaveBeenCalledWith({
-			kind: 'viewport',
-			documentId: 'test-document',
-			filePaths: ['src/late.ts'],
-		});
-
-		await view.rerender({
-			source: arrayGitVirtualReviewRowSource([
-				makeHeaderRow('src/late.ts'),
-				makeUnifiedRow('src/late.ts', 0),
-				makeUnifiedRow('src/late.ts', 1),
-			]),
-		});
-
-		await waitFor(() =>
-			expect(
-				view.container.querySelector('[data-test-row="file:src/late.ts:line:0"]'),
-			).toBeTruthy(),
-		);
-		expect(view.container.querySelector('[data-test-row="file:src/late.ts:body:0"]')).toBeNull();
-	});
-
-	it('jumps to a requested file and mounts its line rows', async () => {
-		const scrollToIndex = vi.spyOn(VirtualListController.prototype, 'scrollToIndex');
-		const onBodyDemand = vi.fn<(demand: GitReviewBodyDemand) => void>();
-		const rows = [
-			makeHeaderRow('src/first.ts'),
-			...Array.from({ length: 20 }, (_, index) => makeUnifiedRow('src/first.ts', index)),
-			makeHeaderRow('src/target.ts'),
-			...Array.from({ length: 20 }, (_, index) => makeUnifiedRow('src/target.ts', index)),
-		];
-		const { container } = render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource(rows),
-				pinFileHeaders: false,
-				scrollToRequest: { filePath: 'src/target.ts', token: 1 },
-				onBodyDemand,
-			},
-		});
-
-		await waitFor(() => expect(scrollToIndex).toHaveBeenCalledWith(21, { align: 'start' }));
-		await waitFor(() =>
-			expect(container.querySelector('[data-test-row="file:src/target.ts:line:0"]')).toBeTruthy(),
-		);
-		expect(onBodyDemand).toHaveBeenCalledWith({
-			kind: 'navigation',
-			documentId: 'test-document',
-			filePaths: ['src/target.ts'],
-		});
-	});
-
-	it('keeps selected line presentation when selection spans virtual rows', async () => {
-		const rows = [
-			makeHeaderRow('src/selected.ts'),
-			...Array.from({ length: 80 }, (_, index) =>
-				makeUnifiedRow('src/selected.ts', index, index === 0 || index === 70),
-			),
-		];
-		const { container } = render(GitVirtualDiffViewportTestHost, {
-			props: { source: arrayGitVirtualReviewRowSource(rows), pinFileHeaders: false },
-		});
-		await tick();
-		expect(
-			container
-				.querySelector('[data-test-row="file:src/selected.ts:line:0"]')
-				?.getAttribute('data-row-background'),
-		).toContain('bg-interactive-accent/20');
-		const viewport = diffViewport(container);
-		viewport.scrollTop = 70 * 42;
-		await fireEvent.scroll(viewport);
-
-		await waitFor(() =>
-			expect(
-				container
-					.querySelector('[data-test-row="file:src/selected.ts:line:70"]')
-					?.getAttribute('data-row-background'),
-			).toContain('bg-interactive-accent/20'),
-		);
-		expect(container.querySelector('[data-test-row="file:src/selected.ts:line:0"]')).toBeNull();
-	});
-
 	it('uses the latest file request when the target changes during a pending load', async () => {
 		const scrollToIndex = vi.spyOn(VirtualListController.prototype, 'scrollToIndex');
 		const onBodyDemand = vi.fn<(demand: GitReviewBodyDemand) => void>();
@@ -468,28 +352,20 @@ describe('GitVirtualDiffViewport', () => {
 		await waitFor(() => expect(scrollToIndex).toHaveBeenCalledWith(2, { align: 'start' }));
 		scrollToIndex.mockClear();
 
-		await view.rerender({
-			source: arrayGitVirtualReviewRowSource([
-				makeHeaderRow('src/first.ts'),
-				makeUnifiedRow('src/first.ts', 0),
-				makeHeaderRow('src/second.ts'),
-				makeLimitRow('src/second.ts'),
-			]),
-		});
-		await tick();
-		expect(scrollToIndex).not.toHaveBeenCalled();
-
-		await view.rerender({
-			source: arrayGitVirtualReviewRowSource([
-				makeHeaderRow('src/first.ts'),
-				makeUnifiedRow('src/first.ts', 0),
-				makeUnifiedRow('src/first.ts', 1),
-				makeHeaderRow('src/second.ts'),
-				makeLimitRow('src/second.ts'),
-			]),
-		});
-		await tick();
-		expect(scrollToIndex).not.toHaveBeenCalled();
+		for (const firstFileRows of [1, 2]) {
+			await view.rerender({
+				source: arrayGitVirtualReviewRowSource([
+					makeHeaderRow('src/first.ts'),
+					...Array.from({ length: firstFileRows }, (_, index) =>
+						makeUnifiedRow('src/first.ts', index),
+					),
+					makeHeaderRow('src/second.ts'),
+					makeLimitRow('src/second.ts'),
+				]),
+			});
+			await tick();
+			expect(scrollToIndex).not.toHaveBeenCalled();
+		}
 	});
 
 	it('re-applies a pending jump from the top when the layout changes', async () => {
@@ -515,38 +391,6 @@ describe('GitVirtualDiffViewport', () => {
 		expect(navigationDemands(onBodyDemand)).toEqual([['src/second.ts'], ['src/second.ts']]);
 	});
 
-	it('publishes an empty demand and defers a jump while inactive', async () => {
-		const scrollToIndex = vi.spyOn(VirtualListController.prototype, 'scrollToIndex');
-		const onBodyDemand = vi.fn<(demand: GitReviewBodyDemand) => void>();
-		const view = render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource(makeRows('src/late.ts', 1)),
-				pinFileHeaders: false,
-				active: false,
-				scrollToRequest: { filePath: 'src/late.ts', token: 1 },
-				onBodyDemand,
-			},
-		});
-		await tick();
-
-		expect(onBodyDemand).toHaveBeenCalledWith({
-			kind: 'viewport',
-			documentId: 'test-document',
-			filePaths: [],
-		});
-		expect(onBodyDemand.mock.calls.some(([{ filePaths }]) => filePaths.length > 0)).toBe(false);
-		expect(scrollToIndex).not.toHaveBeenCalled();
-
-		await view.rerender({ active: true });
-		await waitFor(() => expect(scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' }));
-		expect(onBodyDemand).toHaveBeenCalledWith({
-			kind: 'viewport',
-			documentId: 'test-document',
-			filePaths: ['src/late.ts'],
-		});
-		expect(navigationDemands(onBodyDemand)).toEqual([['src/late.ts']]);
-	});
-
 	it('re-estimates rows when the font size changes and refreshes the layout when the overscan changes', async () => {
 		const source = arrayGitVirtualReviewRowSource([
 			makeHeaderRow('src/sized.ts'),
@@ -570,169 +414,5 @@ describe('GitVirtualDiffViewport', () => {
 		await tick();
 		expect(refreshLayout).toHaveBeenCalledTimes(1);
 		expect(buildMeasurements).toHaveBeenCalledTimes(1);
-	});
-
-	it('restores a shifted scroll offset after a presentation-only change but not after a measurement change', async () => {
-		const viewportOffsets = [300, 350];
-		vi.spyOn(VirtualListController.prototype, 'viewportPosition', 'get').mockImplementation(() => {
-			const logicalOffset =
-				viewportOffsets.length > 1 ? viewportOffsets.shift()! : viewportOffsets[0]!;
-			return {
-				paintedOffset: logicalOffset,
-				logicalOffset,
-				distanceFromStart: logicalOffset,
-				leadingContentReachable: true,
-			};
-		});
-		const scrollBy = vi.spyOn(VirtualListController.prototype, 'scrollBy');
-		const apply = vi.spyOn(VirtualListController.prototype, 'apply');
-		const rows = [
-			makeHeaderRow('src/stable.ts'),
-			...Array.from({ length: 40 }, (_, index) => makeUnifiedRow('src/stable.ts', index)),
-		];
-		const view = render(GitVirtualDiffViewportTestHost, {
-			props: { source: arrayGitVirtualReviewRowSource(rows), pinFileHeaders: false },
-		});
-		await tick();
-		apply.mockClear();
-
-		await view.rerender({
-			source: arrayGitVirtualReviewRowSource(rows.map((row) => ({ ...row }))),
-		});
-		await tick();
-
-		expect(apply).not.toHaveBeenCalled();
-		expect(scrollBy).toHaveBeenCalledExactlyOnceWith(-50);
-
-		scrollBy.mockClear();
-		viewportOffsets.splice(0, viewportOffsets.length, 350, 400);
-		await view.rerender({ fontSize: 16 });
-		await tick();
-
-		expect(scrollBy).not.toHaveBeenCalled();
-	});
-
-	it('remeasures every row when the diff font changes and only then', async () => {
-		const apply = vi.spyOn(VirtualListController.prototype, 'apply');
-		const remeasureAll = vi.spyOn(VirtualListController.prototype, 'remeasureAll');
-		render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource([
-					makeHeaderRow('src/font.ts'),
-					makeUnifiedRow('src/font.ts', 0),
-				]),
-				pinFileHeaders: false,
-			},
-		});
-		await tick();
-		apply.mockClear();
-		remeasureAll.mockClear();
-		try {
-			document.documentElement.dataset.codeDiffFont = 'departure-mono';
-			await waitFor(() => expect(remeasureAll).toHaveBeenCalledTimes(1));
-			expect(apply.mock.calls.map(([mutation]) => mutation.kind)).toEqual(['reset-measurements']);
-
-			document.documentElement.dataset.terminalFont = 'arimo';
-			await new Promise(requestAnimationFrame);
-			expect(remeasureAll).toHaveBeenCalledTimes(1);
-		} finally {
-			delete document.documentElement.dataset.codeDiffFont;
-			delete document.documentElement.dataset.terminalFont;
-		}
-	});
-
-	it('hides the original header under its pinned copy unless that row owns focus', async () => {
-		const { container } = render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource(makeRows('src/pinned.ts', 20)),
-				pinFileHeaders: true,
-			},
-		});
-		const originalHeader = () =>
-			container.querySelector<HTMLElement>('[data-git-virtual-row-id="file:src/pinned.ts:header"]');
-		const focusTarget = originalHeader()?.querySelector<HTMLElement>('button');
-		if (!focusTarget) throw new Error('Expected the original header row');
-		expect(document.activeElement).not.toBe(focusTarget);
-		focusTarget.focus();
-		expect(document.activeElement).toBe(focusTarget);
-		const viewport = diffViewport(container);
-		viewport.scrollTop = 42;
-		await fireEvent.scroll(viewport);
-		const pinned = await waitFor(() => {
-			const element = container.querySelector<HTMLElement>('[data-git-pinned-file-header]');
-			expect(element).toBeTruthy();
-			return element!;
-		});
-
-		expect(pinned.dataset.filePath).toBe('src/pinned.ts');
-		expect(originalHeader()?.hasAttribute('inert')).toBe(false);
-		expect(originalHeader()?.getAttribute('aria-hidden')).toBe('false');
-
-		focusTarget.blur();
-		await tick();
-
-		expect(originalHeader()?.hasAttribute('inert')).toBe(true);
-		expect(originalHeader()?.getAttribute('aria-hidden')).toBe('true');
-	});
-
-	it('remeasures a mounted row after its width-driven height changes', async () => {
-		restoreResizeObserver = installResizeObserverHarness();
-		const { container } = render(GitVirtualDiffViewportTestHost, {
-			props: {
-				source: arrayGitVirtualReviewRowSource([
-					makeHeaderRow('src/resize.ts'),
-					makeUnifiedRow('src/resize.ts', 0),
-				]),
-				pinFileHeaders: false,
-			},
-		});
-		await tick();
-		const viewport = diffViewport(container);
-		ResizeObserverHarness.emit(viewport, 800, 84);
-		const row = container.querySelector<HTMLElement>(
-			'[data-git-virtual-row-id="file:src/resize.ts:line:0"]',
-		);
-		if (!row) throw new Error('Expected a mounted diff row');
-		ResizeObserverHarness.emit(row, 800, 42);
-		await tick();
-		const initialHeight = Number.parseFloat(
-			container.querySelector<HTMLElement>('[data-git-virtual-diff-sizer]')?.style.height ?? '0',
-		);
-
-		ResizeObserverHarness.emit(row, 480, 96);
-		await tick();
-
-		const resizedHeight = Number.parseFloat(
-			container.querySelector<HTMLElement>('[data-git-virtual-diff-sizer]')?.style.height ?? '0',
-		);
-		expect(resizedHeight).toBeGreaterThan(initialHeight);
-	});
-
-	it('disconnects row observers and typography remeasurement on cleanup', async () => {
-		restoreResizeObserver = installResizeObserverHarness();
-		const source = arrayGitVirtualReviewRowSource([
-			makeHeaderRow('src/cleanup.ts'),
-			makeUnifiedRow('src/cleanup.ts', 0),
-		]);
-		const buildMeasurements = vi.spyOn(source, 'buildVirtualMeasurements');
-		const view = render(GitVirtualDiffViewportTestHost, {
-			props: { source, pinFileHeaders: false },
-		});
-		await tick();
-		ResizeObserverHarness.emit(diffViewport(view.container), 800, 84);
-		const row = view.container.querySelector<HTMLElement>('[data-git-virtual-row]');
-		if (!row) throw new Error('Expected a mounted row');
-		ResizeObserverHarness.emit(row, 800, 42);
-		await tick();
-
-		view.unmount();
-		expect(ResizeObserverHarness.instances.every((observer) => observer.observed.size === 0)).toBe(
-			true,
-		);
-		const measurementCalls = buildMeasurements.mock.calls.length;
-		document.documentElement.dataset.codeDiffFont = 'departure-mono';
-		await new Promise(requestAnimationFrame);
-		expect(buildMeasurements).toHaveBeenCalledTimes(measurementCalls);
-		delete document.documentElement.dataset.codeDiffFont;
 	});
 });

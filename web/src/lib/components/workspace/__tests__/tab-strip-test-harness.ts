@@ -59,25 +59,6 @@ export const EVEN_WIDTHS: ReadonlyMap<string, number> = new Map(
 	Object.values(surfaces).map((surface) => [surface.id, 100] as const),
 );
 
-type TabMenuCoordinator = Pick<
-	WorkspaceCoordinator,
-	| 'moveTabToWindow'
-	| 'moveTabToNewWindow'
-	| 'resolveSplitAdmission'
-	| 'isOtherTabsCloseBlocked'
-	| 'isOtherWindowsCloseBlocked'
-	| 'closeOtherTabs'
-	| 'closeOtherWindows'
-	| 'currentWindowId'
->;
-
-interface StripCoordinator
-	extends
-		Pick<WorkspaceCoordinator, 'layout' | 'closeSurface' | 'isSurfaceCloseBlocked'>,
-		Partial<Pick<WorkspaceCoordinator, 'moveTabToWindow'>> {}
-
-type WorkspaceDouble = TabMenuCoordinator & StripCoordinator;
-
 interface StripWindow {
 	readonly id: WorkspaceWindowId;
 	readonly order: readonly string[];
@@ -95,38 +76,6 @@ interface MountOptions {
 	readonly hiddenSurfaceIds?: readonly string[];
 	readonly readControlsWidth?: () => number;
 	readonly titlebarMetrics?: WorkspaceWindowTitlebarMetrics;
-}
-
-interface MountedStrip {
-	readonly windowId: WorkspaceWindowId;
-	readonly container: HTMLElement;
-	tab(label: string): HTMLElement;
-	tabs(): HTMLElement[];
-	get tablist(): HTMLElement;
-	resize(viewportWidth: number): Promise<void>;
-}
-
-interface TabStripHarness {
-	readonly layout: ReturnType<typeof createWorkspaceLayoutStore>;
-	readonly workspace: WorkspaceDouble;
-	readonly notifications: Pick<NotificationsStore, 'error'>;
-	readonly dnd: WorkspaceWindowDndController;
-	readonly onSelect: ReturnType<typeof vi.fn<(surfaceId: string) => void>>;
-	readonly onFocus: ReturnType<typeof vi.fn<(surfaceId: string) => void>>;
-	readonly onVisibleChange: ReturnType<typeof vi.fn<(ids: readonly string[]) => void>>;
-	readonly onMeasureChange: ReturnType<
-		typeof vi.fn<(measure: WorkspaceWindowTabMeasure | null) => void>
-	>;
-	readonly blocked: Set<string>;
-	setTabWidths(widths: ReadonlyMap<string, number>): void;
-	setViewportWidth(width: number): void;
-	mount(windowId: WorkspaceWindowId, options?: MountOptions): MountedStrip;
-	rename(surfaceId: string, label: string): Promise<void>;
-	relayout(...mutations: WorkspaceLayoutMutation[]): Promise<void>;
-	setTitlebarMetrics(
-		windowId: WorkspaceWindowId,
-		titlebarMetrics: WorkspaceWindowTitlebarMetrics,
-	): Promise<void>;
 }
 
 type StripWindows = readonly [StripWindow] | readonly [StripWindow, StripWindow];
@@ -181,8 +130,7 @@ function snapshotFor(
 function coordinatorDouble(
 	layout: ReturnType<typeof createWorkspaceLayoutStore>,
 	currentWindowId: WorkspaceWindowId,
-	blocked: Set<string>,
-): WorkspaceDouble {
+) {
 	return {
 		layout,
 		closeOtherTabs: vi.fn<WorkspaceCoordinator['closeOtherTabs']>().mockResolvedValue(true),
@@ -190,17 +138,15 @@ function coordinatorDouble(
 		closeSurface: vi.fn<WorkspaceCoordinator['closeSurface']>().mockResolvedValue(true),
 		isOtherTabsCloseBlocked: () => false,
 		isOtherWindowsCloseBlocked: () => false,
-		isSurfaceCloseBlocked: (surfaceId: string) => blocked.has(surfaceId),
+		isSurfaceCloseBlocked: () => false,
 		moveTabToNewWindow: vi
 			.fn<WorkspaceCoordinator['moveTabToNewWindow']>()
 			.mockResolvedValue(undefined),
 		moveTabToWindow: vi.fn<WorkspaceCoordinator['moveTabToWindow']>().mockResolvedValue(undefined),
 		resolveSplitAdmission: (targetWindowId, edge, movingSurfaceId) =>
 			resolveUnmeasuredWorkspaceSplit(layout.snapshot, { targetWindowId, edge, movingSurfaceId }),
-		get currentWindowId(): WorkspaceWindowId {
-			return currentWindowId;
-		},
-	};
+		currentWindowId,
+	} satisfies Partial<WorkspaceCoordinator>;
 }
 
 async function nextFrame(): Promise<void> {
@@ -208,11 +154,11 @@ async function nextFrame(): Promise<void> {
 }
 
 function renderHost(
-	workspace: StripCoordinator,
+	workspace: ReturnType<typeof coordinatorDouble>,
 	notifications: Pick<NotificationsStore, 'error'>,
-	stripProps: ComponentProps<typeof Host>['strip'],
+	strip: ComponentProps<typeof Host>['strip'],
 ) {
-	return render(Host, { workspace, notifications, strip: stripProps });
+	return render(Host, { workspace, notifications, strip });
 }
 
 type HostRender = ReturnType<typeof renderHost>;
@@ -220,12 +166,11 @@ type HostRender = ReturnType<typeof renderHost>;
 export function createTabStripHarness(
 	windows: StripWindows,
 	options: HarnessOptions = {},
-): TabStripHarness {
+) {
 	const layout = createWorkspaceLayoutStore(
 		snapshotFor(windows, options.catalog ?? Object.values(surfaces)),
 	);
-	const blocked = new Set<string>();
-	const workspace = coordinatorDouble(layout, windows[0].id, blocked);
+	const workspace = coordinatorDouble(layout, windows[0].id);
 	const notifications = {
 		error: vi.fn<NotificationsStore['error']>().mockReturnValue('notice'),
 	} satisfies Pick<NotificationsStore, 'error'>;
@@ -235,7 +180,7 @@ export function createTabStripHarness(
 	const onVisibleChange = vi.fn<(ids: readonly string[]) => void>();
 	const onMeasureChange = vi.fn<(measure: WorkspaceWindowTabMeasure | null) => void>();
 	const labels = new Map(defaultLabels);
-	const mounted: Array<{ strip: MountedStrip; options: MountOptions; view: HostRender }> = [];
+	const mounted: Array<{ windowId: WorkspaceWindowId; options: MountOptions; view: HostRender }> = [];
 
 	let viewportWidth = options.viewportWidth ?? 0;
 	let tabWidths: ReadonlyMap<string, number> = options.tabWidths ?? new Map();
@@ -276,11 +221,11 @@ export function createTabStripHarness(
 
 	async function refresh(): Promise<void> {
 		for (const entry of mounted) {
-			if (!windowNodeById(layout.snapshot.desktopRoot, entry.strip.windowId)) continue;
+			if (!windowNodeById(layout.snapshot.desktopRoot, entry.windowId)) continue;
 			await entry.view.rerender({
 				workspace,
 				notifications,
-				strip: stripProps(entry.strip.windowId, entry.options),
+				strip: stripProps(entry.windowId, entry.options),
 			});
 		}
 		await tick();
@@ -295,14 +240,13 @@ export function createTabStripHarness(
 		onFocus,
 		onVisibleChange,
 		onMeasureChange,
-		blocked,
-		setTabWidths(widths) {
+		setTabWidths(widths: ReadonlyMap<string, number>) {
 			tabWidths = widths;
 		},
-		setViewportWidth(width) {
+		setViewportWidth(width: number) {
 			viewportWidth = width;
 		},
-		mount(windowId, options = {}) {
+		mount(windowId: WorkspaceWindowId, options: MountOptions = {}) {
 			const view = renderHost(workspace, notifications, stripProps(windowId, options));
 			const { container } = view;
 			const tabs = () => Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]'));
@@ -311,36 +255,40 @@ export function createTabStripHarness(
 				if (!match) throw new Error(`No tab labelled ${label} in ${windowId}`);
 				return match;
 			};
-			const strip: MountedStrip = {
-				windowId,
+			const tablist = (): HTMLElement => {
+				const element = container.querySelector<HTMLElement>('[role="tablist"]');
+				if (!element) throw new Error('No tablist');
+				return element;
+			};
+			mounted.push({ windowId, options, view });
+			return {
 				container,
 				tab,
 				tabs,
 				get tablist() {
-					const tablist = container.querySelector<HTMLElement>('[role="tablist"]');
-					if (!tablist) throw new Error('No tablist');
-					return tablist;
+					return tablist();
 				},
-				async resize(width) {
+				async resize(width: number) {
 					viewportWidth = width;
-					ResizeObserverHarness.emit(strip.tablist, width);
+					ResizeObserverHarness.emit(tablist(), width);
 					await nextFrame();
 					await nextFrame();
 				},
 			};
-			mounted.push({ strip, options, view });
-			return strip;
 		},
-		async rename(surfaceId, label) {
+		async rename(surfaceId: string, label: string) {
 			labels.set(surfaceId, label);
 			await refresh();
 		},
-		async relayout(...mutations) {
+		async relayout(...mutations: WorkspaceLayoutMutation[]) {
 			layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, mutations));
 			await refresh();
 		},
-		async setTitlebarMetrics(windowId, titlebarMetrics) {
-			const entry = mounted.find((candidate) => candidate.strip.windowId === windowId);
+		async setTitlebarMetrics(
+			windowId: WorkspaceWindowId,
+			titlebarMetrics: WorkspaceWindowTitlebarMetrics,
+		) {
+			const entry = mounted.find((candidate) => candidate.windowId === windowId);
 			if (!entry) throw new Error(`No mounted strip for ${windowId}`);
 			entry.options = { ...entry.options, titlebarMetrics };
 			await refresh();

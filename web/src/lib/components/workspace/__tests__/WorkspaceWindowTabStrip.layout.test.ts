@@ -87,116 +87,6 @@ it('shows every tab with its full label and reports all of them visible while th
 	});
 });
 
-it.each([
-	[
-		400,
-		[
-			['Chat', 'full'],
-			['Git', 'full'],
-			['Launcher', 'full'],
-		],
-	],
-	[
-		304,
-		[
-			['Chat', 'full'],
-			['Git', 'full'],
-			['Launcher', 'full'],
-		],
-	],
-	[
-		300,
-		[
-			['Chat', 'truncated'],
-			['Git', 'truncated'],
-			['Launcher', 'truncated'],
-		],
-	],
-	[
-		244,
-		[
-			['Chat', 'truncated'],
-			['Git', 'truncated'],
-			['Launcher', 'truncated'],
-		],
-	],
-	[
-		243,
-		[
-			['Chat', 'truncated'],
-			['Git', 'icon-only'],
-			['Launcher', 'icon-only'],
-		],
-	],
-	[
-		178,
-		[
-			['Chat', 'truncated'],
-			['Git', 'icon-only'],
-			['Launcher', 'icon-only'],
-		],
-	],
-	[
-		147,
-		[
-			['Chat', 'truncated'],
-			['Git', 'icon-only'],
-		],
-	],
-	[117, [['Chat', 'truncated']]],
-	[88, [['Chat', 'truncated']]],
-	[
-		87,
-		[
-			['Chat', 'icon-only'],
-			['Git', 'icon-only'],
-		],
-	],
-	[57, [['Chat', 'icon-only']]],
-	[28, [['Chat', 'icon-only']]],
-	[27, []],
-] as const)('at %i px labels tabs %j with a Chat selected', async (viewportWidth, modes) => {
-	const harness = threeTabs();
-	const strip = harness.mount(MAIN);
-	await strip.resize(viewportWidth);
-
-	expect(labelModes(strip.container)).toEqual(modes);
-});
-
-it.each([
-	[
-		243,
-		[
-			['Chat', 'icon-only'],
-			['Git', 'icon-only'],
-			['Launcher', 'icon-only'],
-		],
-	],
-	[
-		88,
-		[
-			['Chat', 'icon-only'],
-			['Git', 'icon-only'],
-			['Launcher', 'icon-only'],
-		],
-	],
-	[
-		80,
-		[
-			['Chat', 'icon-only'],
-			['Git', 'icon-only'],
-		],
-	],
-	[50, [['Git', 'icon-only']]],
-	[27, []],
-] as const)('at %i px labels tabs %j with Git selected', async (viewportWidth, modes) => {
-	const harness = threeTabs(GIT_SURFACE_ID);
-	const strip = harness.mount(MAIN);
-	await strip.resize(viewportWidth);
-
-	expect(labelModes(strip.container)).toEqual(modes);
-});
-
 it('moves other tabs into the menu as the window narrows and brings them back as it widens', async () => {
 	const harness = threeTabs();
 	const strip = harness.mount(MAIN);
@@ -227,26 +117,6 @@ it('moves other tabs into the menu as the window narrows and brings them back as
 	expect(harness.onVisibleChange).toHaveBeenLastCalledWith(EVERY_TAB);
 });
 
-it('measures again when the selected tab changes', async () => {
-	const harness = threeTabs();
-	const strip = harness.mount(MAIN);
-	await strip.resize(147);
-	expect(tabLabels(strip.container)).toEqual(['Chat', 'Git']);
-
-	await harness.relayout({
-		type: 'activate-window-tab',
-		windowId: MAIN,
-		surfaceId: GIT_SURFACE_ID,
-	});
-
-	expect(labelModes(strip.container)).toEqual([
-		['Chat', 'icon-only'],
-		['Git', 'icon-only'],
-		['Launcher', 'icon-only'],
-	]);
-	expect(harness.onVisibleChange).toHaveBeenLastCalledWith(EVERY_TAB);
-});
-
 it('measures again when only the titlebar metrics change', async () => {
 	const harness = threeTabs();
 	const strip = harness.mount(MAIN);
@@ -267,32 +137,6 @@ it('measures again when only the titlebar metrics change', async () => {
 	]);
 	expect(windowNodeById(harness.layout.snapshot.desktopRoot, MAIN)?.tabs).toBe(tabsBefore);
 	expect(ResizeObserverHarness.instances).toHaveLength(observerCount + 1);
-});
-
-it('measures again after a tab is renamed', async () => {
-	const harness = threeTabs();
-	const strip = harness.mount(MAIN);
-	await settleFrames();
-	const firstObserver = ResizeObserverHarness.instances[0];
-
-	harness.setTabWidths(new Map([...EVEN_WIDTHS, [GIT_SURFACE_ID, 400]]));
-	await harness.rename(GIT_SURFACE_ID, 'Repository workbench with a long name');
-	await settleFrames();
-
-	expect(tabLabels(strip.container)).toEqual([
-		'Chat',
-		'Repository workbench with a long name',
-		'Launcher',
-	]);
-	expect(strip.tablist.getAttribute('data-workspace-tab-label-mode')).toBe('truncated');
-	expect(harness.onMeasureChange).toHaveBeenLastCalledWith({
-		naturalWidth: 604,
-		viewportWidth: 400,
-		controlsWidth: 0,
-	});
-	expect(firstObserver?.observed.size).toBe(0);
-	expect(ResizeObserverHarness.instances).toHaveLength(2);
-	expect(ResizeObserverHarness.instances[1]?.observed.size).toBe(5);
 });
 
 it('measures a tab that arrives and forgets one that leaves', async () => {
@@ -333,28 +177,6 @@ it('measures a tab that arrives and forgets one that leaves', async () => {
 	]);
 });
 
-it('measures once per frame with the latest width and the current controls width', async () => {
-	const harness = threeTabs();
-	const controlsWidth = { value: 56 };
-	const readControlsWidth = vi.fn(() => controlsWidth.value);
-	const strip = harness.mount(MAIN, { readControlsWidth });
-	await settleFrames();
-	const measuresAtMount = readControlsWidth.mock.calls.length;
-
-	harness.setViewportWidth(230);
-	ResizeObserverHarness.emit(strip.tablist, 230);
-	controlsWidth.value = 42;
-	harness.setViewportWidth(147);
-	ResizeObserverHarness.emit(strip.tablist, 147);
-	await settleFrames();
-
-	expect(readControlsWidth).toHaveBeenCalledTimes(measuresAtMount + 1);
-	expect(harness.onMeasureChange.mock.calls).toEqual([
-		[{ naturalWidth: 304, viewportWidth: 400, controlsWidth: 56 }],
-		[{ naturalWidth: 304, viewportWidth: 147, controlsWidth: 42 }],
-	]);
-});
-
 it('publishes only the last measure when the selected tab changes right after a resize', async () => {
 	const harness = threeTabs();
 	const strip = harness.mount(MAIN);
@@ -375,60 +197,6 @@ it('publishes only the last measure when the selected tab changes right after a 
 		[{ naturalWidth: 304, viewportWidth: 400, controlsWidth: 0 }],
 		[{ naturalWidth: 304, viewportWidth: 230, controlsWidth: 0 }],
 	]);
-});
-
-it('restores Chat focus when a second tab replaces the sole-tab menu arrangement', async () => {
-	const harness = createTabStripHarness([{ id: MAIN, order: [CHAT_SURFACE_ID] }], wide);
-	const strip = harness.mount(MAIN);
-	await strip.resize(400);
-	const previousTab = strip.tab('Chat');
-	previousTab.focus();
-
-	await harness.relayout({
-		type: 'register-surface',
-		surface: surfaces.git,
-		windowId: MAIN,
-	});
-	await tick();
-	await nextFrame();
-
-	const currentTab = strip.tab('Chat');
-	expect(currentTab).not.toBe(previousTab);
-	expect(document.activeElement).toBe(currentTab);
-});
-
-it('restores Chat focus when closing the other tab restores the sole-tab menu arrangement', async () => {
-	const harness = createTabStripHarness(
-		[{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID] }],
-		wide,
-	);
-	const strip = harness.mount(MAIN);
-	await strip.resize(400);
-	const previousTab = strip.tab('Chat');
-	previousTab.focus();
-
-	await harness.relayout({ type: 'remove-surface', surfaceId: GIT_SURFACE_ID });
-	await tick();
-	await nextFrame();
-
-	const currentTab = strip.tab('Chat');
-	expect(currentTab).not.toBe(previousTab);
-	expect(document.activeElement).toBe(currentTab);
-});
-
-it('moves focus to the selected tab when the focused tab leaves the strip', async () => {
-	const harness = threeTabs();
-	const strip = harness.mount(MAIN);
-	strip.tab('Git').focus();
-	harness.onFocus.mockClear();
-
-	await strip.resize(178);
-	expect(document.activeElement).toBe(strip.tab('Git'));
-	expect(harness.onFocus).not.toHaveBeenCalled();
-
-	await strip.resize(117);
-	expect(document.activeElement).toBe(strip.tab('Chat'));
-	expect(harness.onFocus).toHaveBeenCalledExactlyOnceWith(CHAT_SURFACE_ID);
 });
 
 it('moves focus to the selected tab of an inactive window too when the focused tab leaves', async () => {

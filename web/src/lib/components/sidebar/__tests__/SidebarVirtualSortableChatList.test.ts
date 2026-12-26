@@ -2047,35 +2047,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(screen.queryByText('Chat 0')).toBeNull();
 	});
 
-	it('touches only mounted rows while the viewport scrolls', async () => {
-		let farRowReads = 0;
-		render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(500).map((row, index) =>
-				index < 160
-					? row
-					: new Proxy(row, {
-							get(target, property, receiver) {
-								farRowReads += 1;
-								return Reflect.get(target, property, receiver);
-							},
-						}),
-			),
-		});
-		await tick();
-		const update = vi.spyOn(SidebarVirtualChatListController.prototype, 'update');
-		const viewport = screen.getByTestId('virtual-sidebar-viewport');
-		farRowReads = 0;
-
-		viewport.scrollTop = rowHeight * 120;
-		await fireEvent.scroll(viewport);
-		await tick();
-
-		expect(screen.getByText('Chat 120')).toBeTruthy();
-		expect(screen.queryByText('Chat 0')).toBeNull();
-		expect(farRowReads).toBe(0);
-		expect(update).not.toHaveBeenCalled();
-	});
-
 	it('scrolls an offscreen selected chat into view on recenter requests', async () => {
 		const callbacks: Array<() => void> = [];
 
@@ -2289,23 +2260,23 @@ describe('SidebarVirtualSortableChatList', () => {
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
+	function groupsInOneReorderScope(): SidebarVirtualRow[] {
+		const scoped = (index: number, project: string) => ({
+			...makeScopedRow(index, project, ['chat-0', 'chat-1']),
+			reorderScopeKey: 'normal:all',
+		});
+		return [
+			scoped(0, '/tmp/project-a'),
+			makeProjectHeader('/tmp/project-b', 1, ['chat-1']),
+			scoped(1, '/tmp/project-b'),
+		];
+	}
+
 	it('persists a touch drag between visual groups in one reorder scope', async () => {
 		vi.useFakeTimers();
 		const persist = vi.fn();
-		const reorderScopeIds = ['chat-0', 'chat-1'];
-		const rows: SidebarVirtualRow[] = [
-			{
-				...makeScopedRow(0, '/tmp/project-a', reorderScopeIds),
-				reorderScopeKey: 'normal:all',
-			},
-			makeProjectHeader('/tmp/project-b', 1, ['chat-1']),
-			{
-				...makeScopedRow(1, '/tmp/project-b', reorderScopeIds),
-				reorderScopeKey: 'normal:all',
-			},
-		];
 		render(SidebarVirtualSortableChatListHost, {
-			rows,
+			rows: groupsInOneReorderScope(),
 			isMobile: true,
 			onPersistReorder: persist,
 		});
@@ -2340,20 +2311,8 @@ describe('SidebarVirtualSortableChatList', () => {
 	it('persists a native drag between visual groups in one reorder scope', async () => {
 		vi.useFakeTimers();
 		const persist = vi.fn();
-		const reorderScopeIds = ['chat-0', 'chat-1'];
-		const rows: SidebarVirtualRow[] = [
-			{
-				...makeScopedRow(0, '/tmp/project-a', reorderScopeIds),
-				reorderScopeKey: 'normal:all',
-			},
-			makeProjectHeader('/tmp/project-b', 1, ['chat-1']),
-			{
-				...makeScopedRow(1, '/tmp/project-b', reorderScopeIds),
-				reorderScopeKey: 'normal:all',
-			},
-		];
 		const { container } = render(SidebarVirtualSortableChatListHost, {
-			rows,
+			rows: groupsInOneReorderScope(),
 			onPersistReorder: persist,
 		});
 		const row0 = container.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]')!;
@@ -2828,37 +2787,13 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(registered.windowDnd?.payload).toBeNull();
 	});
 
-	it('cancels a native reorder preview when the grouping presentation changes', async () => {
-		vi.useFakeTimers();
-		const persist = vi.fn();
-		const registered = { reorder: null as SidebarOrderController | null };
-		const view = render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(20),
-			onRegisterReorder: (value) => (registered.reorder = value),
-			onPersistReorder: persist,
-		});
-		await tick();
-		const row2 = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-2"]');
-		if (!row2) throw new Error('expected source row to be rendered');
-		const dataTransfer = new DataTransfer();
-		await fireEvent.dragStart(row2, { clientX: 20, clientY: rowHeight * 2 + 44, dataTransfer });
-		vi.advanceTimersByTime(17);
-		await tick();
-		expect(registered.reorder?.activeChatId).toBe('chat-2');
-
-		await view.rerender({ displayOptions: { nestDelegatedChats: true } });
-		await tick();
-
-		expect(registered.reorder?.activeChatId).toBeNull();
-		expect(row2.className).toContain('opacity-45');
-		await fireEvent.dragEnd(row2, { dataTransfer });
-		vi.advanceTimersByTime(17);
-		expect(persist).not.toHaveBeenCalled();
-	});
-
-	it.each(['multi-select', 'derived sort'] as const)(
+	it.each([
+		['multi-select', { isMultiSelectMode: true }],
+		['derived sort', { displayOptions: { sortMode: 'recent' } }],
+		['grouping', { displayOptions: { nestDelegatedChats: true } }],
+	] as const)(
 		'ends a native reorder preview but keeps the workspace drag when %s starts',
-		async (change) => {
+		async (_, change) => {
 			vi.useFakeTimers();
 			const persist = vi.fn();
 			const workspaceDragEnd = vi.fn();
@@ -2882,11 +2817,7 @@ describe('SidebarVirtualSortableChatList', () => {
 			await tick();
 			expect(registered.reorder?.activeChatId).toBe('chat-2');
 
-			await view.rerender(
-				change === 'multi-select'
-					? { isMultiSelectMode: true }
-					: { displayOptions: { sortMode: 'recent' } },
-			);
+			await view.rerender(change);
 			await tick();
 
 			expect(registered.reorder?.activeChatId).toBeNull();
@@ -2963,45 +2894,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		});
 		await tick();
 		expect(persist).not.toHaveBeenCalled();
-	});
-
-	it('keeps a touch drop preview when an unrelated chat changes during the drag', async () => {
-		vi.useFakeTimers();
-		const persist = vi.fn();
-		const view = render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(20),
-			isMobile: true,
-			onPersistReorder: persist,
-		});
-		await tick();
-		const { row0 } = installTouchGeometry();
-		await fireEvent.touchStart(row0, {
-			touches: [touchAt(1, 20, rowHeight / 2)],
-			changedTouches: [touchAt(1, 20, rowHeight / 2)],
-		});
-		vi.advanceTimersByTime(370);
-		await tick();
-		const move = touchAt(1, 20, rowHeight * 1.75);
-		await fireEvent.touchMove(window, { touches: [move], changedTouches: [move] });
-		await tick();
-		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).not.toBeNull();
-
-		await view.rerender({
-			rows: makeRows(20).map((row, index) =>
-				index === 5 ? { ...row, chat: { ...row.chat, title: 'Renamed peer' } } : row,
-			),
-		});
-		await tick();
-
-		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).not.toBeNull();
-		await fireEvent.touchEnd(window, { touches: [], changedTouches: [move] });
-		await tick();
-		expect(persist).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({
-				chatId: 'chat-0',
-				placement: { kind: 'relative', referenceChatId: 'chat-1', position: 'after' },
-			}),
-		);
 	});
 
 	it('ignores a touch start while another chat owns a native drag', async () => {

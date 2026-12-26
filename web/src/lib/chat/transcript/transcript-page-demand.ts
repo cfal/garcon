@@ -27,9 +27,9 @@ type CompletePage = CompleteChatHistoryResponse;
 type PageRequest = ChatMessagesRequest | TranscriptAnchorRequest;
 type WindowPage = TranscriptPage & { resendCandidates: ResendCandidate[] };
 
-export interface TranscriptAnchorSnapshot {
+export interface DemandedTranscriptWindow {
 	page: WindowPage;
-	finalChunk: TranscriptAnchorPage;
+	finalChunk?: TranscriptAnchorPage;
 }
 
 type Failure =
@@ -51,7 +51,7 @@ interface Demand {
 
 type DemandResult =
 	| Failure
-	| ({ kind: 'complete' } & (TranscriptAnchorSnapshot | { page: WindowPage; finalChunk?: undefined }));
+	| ({ kind: 'complete' } & DemandedTranscriptWindow);
 
 export function planTranscriptPage(combineMessages: boolean, options: {
 	chatId: string;

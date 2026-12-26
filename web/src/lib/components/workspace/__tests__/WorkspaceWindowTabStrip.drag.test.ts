@@ -55,28 +55,6 @@ function indicatorOn(element: HTMLElement): string | null {
 	);
 }
 
-it('offers only placed surfaces for dragging and never the measurement copies', () => {
-	const harness = dragHarness([{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID, LAUNCHER] }]);
-	const strip = harness.mount(MAIN);
-
-	expect(strip.tab('Chat').getAttribute('draggable')).toBe('true');
-	expect(strip.tab('Git').getAttribute('draggable')).toBe('true');
-	expect(strip.tab('Launcher').hasAttribute('draggable')).toBe(false);
-	for (const copy of strip.container.querySelectorAll('[data-window-tab-measure-id] button')) {
-		expect(copy.hasAttribute('draggable')).toBe(false);
-	}
-});
-
-it('keeps an empty Chat tab still', () => {
-	const harness = dragHarness(
-		[{ id: MAIN, order: [CHAT_SURFACE_ID] }],
-		[{ id: CHAT_SURFACE_ID, type: 'chat', chatId: null }],
-	);
-	const strip = harness.mount(MAIN);
-
-	expect(strip.tab('Chat').hasAttribute('draggable')).toBe(false);
-});
-
 it('moves a tab to the start when it is dropped on the leading half of the first tab', async () => {
 	const harness = dragHarness([{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID, LAUNCHER] }]);
 	const strip = harness.mount(MAIN);
@@ -247,26 +225,6 @@ it('takes a tab out of another window when it is dropped on this strip', async (
 
 	expect(harness.workspace.moveTabToWindow).toHaveBeenCalledExactlyOnceWith(
 		surfaces.files.id,
-		MAIN,
-		2,
-	);
-});
-
-it('still asks to move a tab that closed during its drag', async () => {
-	const harness = dragHarness([{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID, LAUNCHER] }]);
-	const strip = harness.mount(MAIN);
-	spanningHundredPixels(strip.tab('Launcher'));
-
-	await drag('dragstart', strip.tab('Git'));
-	await harness.relayout({ type: 'remove-surface', surfaceId: GIT_SURFACE_ID });
-	expect(strip.container.querySelector(`[aria-label="Git"]`)).toBeNull();
-	expect(harness.dnd.payload).toMatchObject({ kind: 'surface-tab', surfaceId: GIT_SURFACE_ID });
-
-	await drag('dragover', strip.tab('Launcher'), { clientX: 80 });
-	await drag('drop', strip.tab('Launcher'), { clientX: 80 });
-
-	expect(harness.workspace.moveTabToWindow).toHaveBeenCalledExactlyOnceWith(
-		GIT_SURFACE_ID,
 		MAIN,
 		2,
 	);

@@ -26,7 +26,7 @@
 		active = true,
 		fontSize = 12,
 		scrollToRequest = null,
-		overscan,
+		overscan = 18,
 		onBodyDemand = () => undefined,
 	}: GitVirtualDiffViewportTestHostProps = $props();
 
@@ -37,11 +37,7 @@
 </script>
 
 {#snippet renderTestRow(row: GitVirtualReviewRow)}
-	<div
-		data-test-row={row.id}
-		data-row-background={row.kind === 'unified-row' ? row.view.bgClass : undefined}
-		data-after-line={row.kind === 'unified-row' ? row.view.row.afterLine : undefined}
-	>
+	<div data-test-row={row.id}>
 		{#if row.kind === 'file-header'}
 			<button type="button">{rowLabel(row)}</button>
 		{:else}
