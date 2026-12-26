@@ -9,6 +9,7 @@ export type ConversationNativeTouchPhase = 'start' | 'move' | 'end';
 type ConversationScrollContactPhase = 'start' | 'end';
 
 interface ConversationScrollIntent {
+	nativeWheel?: boolean;
 	direction: TranscriptPageDirection | null;
 	touch: ConversationNativeTouchPhase | null;
 	contact: ConversationScrollContactPhase | null;
@@ -79,6 +80,19 @@ export function conversationWheelScrollDirection(deltaY: number): TranscriptPage
 	return deltaY < 0 ? 'earlier' : 'later';
 }
 
+function isNativeFeedWheel(event: WheelEvent, viewport: HTMLElement): boolean {
+	if (event.ctrlKey || event.deltaMode !== 0) return false;
+	if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function' ||
+		!CSS.supports('-webkit-touch-callout', 'none')) return false;
+	for (const target of event.composedPath()) {
+		if (target === viewport) return true;
+		if (!(target instanceof Element) || target.scrollHeight <= target.clientHeight) continue;
+		const overflow = getComputedStyle(target).overflowY;
+		if (overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay') return false;
+	}
+	return false;
+}
+
 export function observeConversationViewportScrollGestures(
 	node: HTMLElement,
 	report: ConversationScrollIntentReporter,
@@ -92,7 +106,8 @@ export function observeConversationViewportScrollGestures(
 		}));
 	const handleWheel = (event: WheelEvent) => {
 		const direction = conversationWheelScrollDirection(event.deltaY);
-		if (direction) report({ direction, touch: null, contact: null });
+		if (!direction) return;
+		report({ direction, touch: null, contact: null, nativeWheel: isNativeFeedWheel(event, node) });
 	};
 	const handleTouchStart = (event: TouchEvent) => {
 		if (touchGesture.begin(touchPoints(event))) {

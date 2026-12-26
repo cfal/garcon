@@ -30,6 +30,41 @@ function dispatchPointer(
 }
 
 describe('conversation viewport scroll gestures', () => {
+	it('marks only vertical feed pixel wheels on touch WebKit for coasting', () => {
+		const node = document.createElement('div');
+		document.body.append(node);
+		const pre = node.appendChild(document.createElement('pre'));
+		const code = pre.appendChild(document.createElement('code'));
+		pre.style.overflowY = 'auto';
+		Object.defineProperties(pre, { clientHeight: { value: 40 }, scrollHeight: { value: 100 } });
+		const supports = vi.fn().mockReturnValue(false);
+		vi.stubGlobal('CSS', { supports });
+		const report = vi.fn();
+		const cleanup = observeConversationViewportScrollGestures(node, report);
+		const wheel = (target: HTMLElement, options: WheelEventInit = {}) => {
+			const event = new WheelEvent('wheel', { bubbles: true, deltaY: -10, ...options });
+			Object.defineProperty(event, 'ctrlKey', { value: options.ctrlKey ?? false });
+			target.dispatchEvent(event);
+		};
+		try {
+			wheel(node);
+			supports.mockReturnValue(true);
+			wheel(node, { ctrlKey: true });
+			wheel(node, { deltaMode: 1 });
+			wheel(code);
+			wheel(node, { deltaY: 0, deltaX: 10 });
+			wheel(node);
+			expect(supports).toHaveBeenCalledWith('-webkit-touch-callout', 'none');
+			expect(report.mock.calls.map(([intent]) => intent.nativeWheel)).toEqual([
+				false, false, false, false, true,
+			]);
+		} finally {
+			cleanup();
+			node.remove();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('continues with the remaining finger after the tracked touch ends', () => {
 		const node = document.createElement('div');
 		const report = vi.fn();

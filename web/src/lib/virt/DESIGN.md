@@ -1152,9 +1152,11 @@ consumer target and never defers, even though the browser subsequently emits
 through `ConversationViewportPort.setNativeScrollActivity`; the Chat adapter
 forwards it to Virt.
 
-Only touch gestures produce `dragging` or `coasting`; wheel, keyboard, and
-scrollbar activity leave this input `idle`. No platform dimension or iPadOS
-user-agent heuristic is required. The transcript adapter reuses the tested
+Touch gestures produce `dragging` followed by `coasting`. On iOS and iPadOS
+WebKit, vertical pixel-mode wheel input on the feed enters `coasting` directly.
+Further wheel and scroll events extend the quiet interval. Pinch zoom and
+nested vertical scrollers are excluded. Desktop wheel, keyboard, and scrollbar
+input leave activity `idle`. The transcript adapter reuses the tested
 Chat gesture and settlement owner rather than introducing a second classifier.
 Virt consumes activity; it does not publish or infer `isScrolling`.
 

@@ -623,6 +623,19 @@ describe('ConversationScrollController', () => {
 		expect(loadEarlierPage).not.toHaveBeenCalled();
 	});
 
+	it('cancels navigation immediately while native wheel momentum continues', () => {
+		vi.useFakeTimers();
+		const { controller, viewport } = controllerFixture();
+		controller.noteNativeWheelScroll();
+		controller.noteUserScrollIntent('earlier', 'native-wheel');
+		expect(viewport.cancelForUserIntent).toHaveBeenCalledWith('earlier');
+		expect(viewport.setNativeScrollActivity.mock.calls).toEqual([['coasting']]);
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS);
+		expect(viewport.setNativeScrollActivity).toHaveBeenLastCalledWith('idle');
+		controller.noteUserScrollIntent('later', 'other');
+		expect(viewport.setNativeScrollActivity).toHaveBeenLastCalledWith('idle');
+	});
+
 	it('fetches immediately but defers page application through post-touch momentum', async () => {
 		vi.useFakeTimers();
 		let applied = false;

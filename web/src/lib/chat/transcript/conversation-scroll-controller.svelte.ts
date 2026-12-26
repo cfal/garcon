@@ -43,7 +43,7 @@ const LIVE_END_REPIN_THRESHOLD_PX = 50;
 const FEED_START_THRESHOLD_PX = 1;
 
 type PageRequestReason = 'scroll' | 'button';
-type UserScrollIntentSource = 'native-touch' | 'other';
+type UserScrollIntentSource = 'native-touch' | 'native-wheel' | 'other';
 type WindowNavigationResult = 'settled' | 'committed-unsettled' | 'invalidated';
 interface UserScrollIntent {
 	epoch: number;
@@ -224,9 +224,8 @@ export class ConversationScrollController {
 		}
 	}
 
-	noteNativeTouchLifecycle(phase: ConversationNativeTouchPhase): void {
-		this.#nativeScrollSettlement.noteTouch(phase);
-	}
+	noteNativeWheelScroll(): void { this.#nativeScrollSettlement.noteWheel(); }
+	noteNativeTouchLifecycle(phase: ConversationNativeTouchPhase): void { this.#nativeScrollSettlement.noteTouch(phase); }
 
 	finishDirectionlessUserScrollIntent(): void {
 		if (this.#userScrollIntent.direction !== null) return;

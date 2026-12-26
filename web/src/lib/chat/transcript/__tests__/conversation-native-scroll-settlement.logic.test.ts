@@ -9,6 +9,31 @@ afterEach(() => {
 });
 
 describe('ConversationNativeScrollSettlement', () => {
+	it('extends wheel coasting on wheels and scrolls without interrupting touch', () => {
+		vi.useFakeTimers();
+		const settlement = new ConversationNativeScrollSettlement(vi.fn());
+		settlement.noteWheel();
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
+		settlement.noteWheel();
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
+		expect(settlement.activity).toBe('coasting');
+		settlement.noteScroll();
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
+		expect(settlement.activity).toBe('coasting');
+		vi.advanceTimersByTime(1);
+		expect(settlement.activity).toBe('idle');
+
+		settlement.noteTouch('start');
+		settlement.noteTouch('move');
+		settlement.noteWheel();
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS);
+		expect(settlement.activity).toBe('dragging');
+		settlement.noteTouch('end');
+		expect(settlement.activity).toBe('coasting');
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS);
+		expect(settlement.activity).toBe('idle');
+	});
+
 	it('keeps a directionless touch stateless', async () => {
 		const onActivityChange = vi.fn();
 		const settlement = new ConversationNativeScrollSettlement(onActivityChange);
