@@ -399,6 +399,21 @@ impl SignalScriptExecutor for Rc<TestSignalScripts> {
 }
 
 impl FakeManaged {
+    fn register_child(
+        &self,
+        turn: &ManagedTurnKey,
+        fence: &ManagedAttemptFence,
+        permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
+    ) {
+        if let Some(reservation) = fence.child().filter(|r| r.bind_owner) {
+            let mut child = rights::workflow_chat(&turn.chat_id);
+            child.entry.script_permissions = permissions.unwrap();
+            self.registry
+                .register_chat(child, Some(reservation))
+                .unwrap();
+        }
+    }
+
     fn reply(&self, reply: Reply) {
         self.replies.borrow_mut().push_back(reply);
     }
@@ -665,13 +680,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
-            let mut child = rights::workflow_chat(&turn.chat_id);
-            child.entry.script_permissions = request.script_permissions.unwrap();
-            self.registry
-                .register_chat(child, Some(reservation))
-                .unwrap();
-        }
+        self.register_child(&turn, &request.fence, request.script_permissions);
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.input.command,
@@ -701,13 +710,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
-            let mut child = rights::workflow_chat(&turn.chat_id);
-            child.entry.script_permissions = request.script_permissions.unwrap();
-            self.registry
-                .register_chat(child, Some(reservation))
-                .unwrap();
-        }
+        self.register_child(&turn, &request.fence, request.script_permissions);
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.command,
