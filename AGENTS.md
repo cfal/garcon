@@ -299,7 +299,7 @@ Rules:
 - Tests live in the nearest owning `__tests__` directory.
 - Test doubles use `satisfies` against the production port, or a deliberate `Pick` of that port. Do not hide an incomplete double with `as never` or a double assertion. Deliberately malformed parser inputs are not test doubles.
 - `bun run lint` enforces that production domain/store modules do not import the component layer, including type-only imports, and that utilities remain independent of higher layers.
-- `bun run lint` also limits production code to 30 branches and 150 lines per function and 300 lines per component script. `web/eslint-suppressions.json` lists the functions and components that were already larger; do not add to it. After shrinking one of them, run `bun x eslint . --prune-suppressions` in `web`.
+- `bun run lint` also limits production code to a cyclomatic complexity of 30 and 150 lines per function, and to 300 lines per component script. `web/eslint-suppressions.json` counts the older exceptions per file and rule; do not raise a count. After shrinking one of them, run `bun x eslint . --prune-suppressions` in `web`.
 - Public methods should be intention-revealing (`setProvider`, `clearAfterSubmit`, etc.).
 - Hide implementation details (private fields, narrow APIs).
 - Keep IO coordination out of stores unless that store explicitly owns the IO lifecycle.
