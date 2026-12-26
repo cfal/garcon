@@ -4,12 +4,9 @@
 	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
-		type WorkflowAction,
 		type WorkflowBudget,
 		type WorkflowLaunchSource,
 		type WorkflowRun,
-		type WorkflowRunDefaults,
-		type WorkflowSchema,
 		type WorkflowTarget,
 	} from '$shared/workflow-types';
 	import { roleModelAvailable } from './workflow-role-model.js';
@@ -33,12 +30,9 @@
 		prepared,
 		title,
 		source,
-		inputSchema,
-		actions,
 		previousInputs,
 		previousTarget,
 		previousBudget,
-		defaults,
 		earlier = false,
 		receipt,
 		onstarted,
@@ -50,14 +44,14 @@
 		prepared: WorkflowPreparedRevision;
 		title: string;
 		source: () => WorkflowLaunchSource;
-		inputSchema: WorkflowSchema;
-		actions: WorkflowAction[];
-		defaults?: WorkflowRunDefaults;
 		earlier?: boolean;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
+	const inputSchema = $derived(prepared.program?.inputs ?? {});
+	const actions = $derived(prepared.program?.actions ?? []);
+	const defaults = $derived(prepared.bundle.runDefaults);
 	const executors = getExecutors();
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();

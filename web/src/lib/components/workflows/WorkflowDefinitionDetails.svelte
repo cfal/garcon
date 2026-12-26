@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import WorkflowSavingChat from './WorkflowSavingChat.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -236,9 +236,7 @@
 
 {#snippet author(save: WorkflowDefinition)}
 	{#if save.savedByChatId}
-		<a class="block break-all underline" href={resolve('/chat/[id]', { id: save.savedByChatId })}>
-			{m.workflow_saved_by_chat({ id: save.savedByChatId })}
-		</a>
+		<p>Saved by <WorkflowSavingChat id={save.savedByChatId} /></p>
 	{/if}
 {/snippet}
 

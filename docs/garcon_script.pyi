@@ -907,10 +907,6 @@ def start_child_workflow(
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
 ) -> WorkflowReceipt:
-    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
-    Settings apply only to steps that leave a choice open.
-    The entire script block, including inline workflow source, must fit in 64 KiB.
-    """
     ...
 @overload
 def start_child_workflow(
@@ -927,10 +923,6 @@ def start_child_workflow(
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
 ) -> WorkflowReceipt:
-    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
-    Settings apply only to steps that leave a choice open.
-    The entire script block, including inline workflow source, must fit in 64 KiB.
-    """
     ...
 @overload
 def start_child_workflow(
@@ -950,10 +942,6 @@ def start_child_workflow(
     permission_mode: PermissionMode = ...,
     script_permissions: ScriptPermissions = ...,
 ) -> WorkflowReceipt:
-    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
-    Settings apply only to steps that leave a choice open.
-    The entire script block, including inline workflow source, must fit in 64 KiB.
-    """
     ...
 def get_workflow(workflow_id: str) -> WorkflowSource: ...
 def create_workflow(source: str) -> SavedWorkflow: ...
