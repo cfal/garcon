@@ -372,7 +372,7 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                     (&launch.inputs, &workflow_data_digest(&launch.inputs)),
                     &launch.budget,
                     request.signal(),
-                    None,
+                    false,
                 )
                 .await
                 .unwrap();

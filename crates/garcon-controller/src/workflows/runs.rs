@@ -173,6 +173,7 @@ struct PreparedStart {
     semantics: WorkflowSemanticsVersion,
     bundle_digest: String,
     plan: LaunchPlan,
+    inspection: Inspection,
 }
 
 impl PreparedStart {
@@ -367,17 +368,14 @@ impl WorkflowRunService {
         (inputs, inputs_digest): (&WorkflowData, &str),
         budget: &WorkflowBudget,
         signal: &CancellationToken,
-        inspection: Option<&mut Inspection>,
+        inspect: bool,
     ) -> ExecutorResult<PreparedStart> {
         check_budget(budget)?;
         let (source, bundle) = self.source(source).await?;
-        let (program, bundle, calls) = self
+        let (program, bundle, inspection) = self
             .programs
-            .validate(bundle, Some((target, inputs)), signal, inspection.is_some())
+            .validate(bundle, Some((target, inputs)), signal, inspect)
             .await?;
-        if let Some(out) = inspection {
-            *out = calls;
-        }
         let semantics = bundle.semantics_version;
         let source_program = program.program.ok_or_else(preview_changed)?;
         let plan = plan_launch(
@@ -402,6 +400,7 @@ impl WorkflowRunService {
             semantics,
             bundle_digest: program.bundle_digest,
             plan,
+            inspection,
         })
     }
 
@@ -436,7 +435,7 @@ impl WorkflowRunService {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
         let (prepared, digest) = self
-            .prepare_automatic(&request.launch, signal, None)
+            .prepare_automatic(&request.launch, signal, false)
             .await?;
         if digest != request.preview_digest {
             return Err(preview_changed().into());
@@ -538,21 +537,18 @@ impl WorkflowRunService {
         request: TriggeredWorkflowPreview,
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
-        let mut inspection = Vec::new();
-        let (prepared, digest) = self
-            .prepare_automatic(&request, signal, Some(&mut inspection))
-            .await?;
+        let (prepared, digest) = self.prepare_automatic(&request, signal, true).await?;
         let response = prepared
             .plan
             .response(digest, &prepared.bundle_digest, &request.budget);
-        Ok(with_operations(response, inspection))
+        Ok(with_operations(response, prepared.inspection))
     }
 
     async fn prepare_automatic(
         &self,
         request: &TriggeredWorkflowPreview,
         signal: &CancellationToken,
-        inspection: Option<&mut Inspection>,
+        inspect: bool,
     ) -> ExecutorResult<(PreparedStart, String)> {
         let prepared = self
             .prepare_start(
@@ -564,7 +560,7 @@ impl WorkflowRunService {
                 (&request.inputs, &workflow_data_digest(&request.inputs)),
                 &request.budget,
                 signal,
-                inspection,
+                inspect,
             )
             .await?;
         self.check_automatic(&prepared, signal)?;
@@ -1048,7 +1044,7 @@ impl WorkflowRuns for WorkflowRunService {
                 (&body.inputs, &inputs_digest),
                 &body.budget,
                 request.signal(),
-                None,
+                false,
             )
             .await?;
         if request.signal().is_cancelled() {

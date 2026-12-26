@@ -3,6 +3,7 @@ use garcon_contract::chat_id::ChatId;
 use garcon_contract::script::{SavedWorkflow, ScriptWorkflowRun, WorkflowPage, WorkflowSummary};
 use garcon_contract::script_permissions::WorkflowApprovalStep;
 use garcon_stores::workflows::records::{DefinitionSummary, RunSummary};
+use std::collections::BTreeMap;
 
 use super::super::driver::rights::approval_key;
 use garcon_contract::{
@@ -465,6 +466,98 @@ impl WorkflowRunService {
     }
 }
 
+fn expand_destinations<'a>(
+    program: &WorkflowProgram,
+    inputs: &WorkflowData,
+    site: impl Fn(&WorkflowAction) -> Option<&'a garcon_contract::workflows::calls::WorkflowCall>,
+    entry: Option<&str>,
+) -> Result<(WorkflowProgram, BTreeMap<String, Vec<String>>), String> {
+    let mut choices = BTreeMap::new();
+    let mut expanded = WorkflowProgram {
+        name: program.name.clone(),
+        actions: vec![],
+        inputs: Default::default(),
+    };
+    for action in &program.actions {
+        if !super::super::preview::deferred(action) {
+            continue;
+        }
+        for data in target_choices(action, site(action), inputs, &program.inputs)? {
+            let mut resolved = super::super::launch::invocation(action, &data).map_err(|e| {
+                format!("{}: {}", location(action.source.as_ref(), entry), e.message)
+            })?;
+            resolved.id = format!("choice_{}", expanded.actions.len());
+            choices
+                .entry(action.id.clone())
+                .or_insert_with(Vec::new)
+                .push(resolved.id.clone());
+            expanded.actions.push(resolved);
+            if expanded.actions.len() > 1024 {
+                return Err(
+                    "The workflow approval plan is too large. Use fewer destinations.".into(),
+                );
+            }
+        }
+    }
+    Ok((expanded, choices))
+}
+
+fn show_destination(
+    step: &mut WorkflowApprovalStep,
+    launch: super::super::driver::ports::ApprovedLaunch,
+    parent: &DelegatingChat,
+    multiple: bool,
+    different_scripts: bool,
+) {
+    step.outside |= garcon_execution::agent_start_selection_service::outside_project(
+        &parent.executor_id,
+        &parent.project_path,
+        &launch.executor_id,
+        &launch.project_path,
+    );
+    let model = &launch.selection.model_selection;
+    let source = &parent.route;
+    let route = [
+        (&model.api_provider_id, &source.api_provider_id),
+        (&model.model_endpoint_id, &source.model_endpoint_id),
+    ]
+    .into_iter()
+    .filter(|(target, current)| target != current)
+    .map(|(target, _)| target.as_deref().unwrap_or("Default"))
+    .collect::<Vec<_>>()
+    .join(" / ");
+    if multiple {
+        let label = if step.command {
+            String::new()
+        } else {
+            format!("{} {} {} · ", launch.agent_id, model.model, route)
+        };
+        step.alternatives.push(format!(
+            "{label}{} · {}",
+            launch.executor_id, launch.project_path
+        ));
+    } else {
+        if !step.command && !route.is_empty() {
+            step.route = Some(route)
+        }
+        step.executor = Some(launch.executor_id);
+        step.folder = Some(launch.project_path);
+    }
+    if !step.command {
+        if different_scripts {
+            step.scripts = launch
+                .script_permissions
+                .as_ref()
+                .map(|s| serde_json::json!(s).to_string());
+        }
+        step.mode = Some(launch.selection.permission_mode);
+        if !multiple {
+            step.agent = Some(launch.agent_id);
+            step.model = Some(launch.selection.model_selection.model);
+        }
+    }
+}
+
 fn target_choices(
     action: &WorkflowAction,
     site: Option<&garcon_contract::workflows::calls::WorkflowCall>,
@@ -655,7 +748,7 @@ impl WorkflowRunService {
         let saved_entry = input.source.is_none().then_some(entry.as_str());
         let diagnostic = |d: &WorkflowDiagnostic| diagnostic(d, saved_entry);
         let mut rules = vec![Key::RunChildChats];
-        let mut sites = std::collections::BTreeMap::new();
+        let mut sites = BTreeMap::new();
 
         let registration = bundle.files[&bundle.entry]
             .lines()
@@ -768,32 +861,7 @@ impl WorkflowRunService {
             let src = action.source.as_ref()?;
             sites.get(&(src.relative_file.clone(), src.range.as_ref()?.start))
         };
-        let mut choices = std::collections::BTreeMap::new();
-        let mut expanded = WorkflowProgram {
-            name: program.name.clone(),
-            actions: vec![],
-            inputs: Default::default(),
-        };
-        for action in &program.actions {
-            if !super::super::preview::deferred(action) {
-                continue;
-            }
-            for data in target_choices(action, site(action), &inputs, &program.inputs)? {
-                let mut resolved = super::super::launch::invocation(action, &data)
-                    .map_err(|e| format!("{}: {}", location(action), e.message))?;
-                resolved.id = format!("choice_{}", expanded.actions.len());
-                choices
-                    .entry(action.id.clone())
-                    .or_insert_with(Vec::new)
-                    .push(resolved.id.clone());
-                expanded.actions.push(resolved);
-                if expanded.actions.len() > 1024 {
-                    return Err(
-                        "The workflow approval plan is too large. Use fewer destinations.".into(),
-                    );
-                }
-            }
-        }
+        let (expanded, choices) = expand_destinations(&program, &inputs, site, saved_entry)?;
         let alternatives = if expanded.actions.is_empty() {
             None
         } else {
@@ -926,53 +994,13 @@ impl WorkflowRunService {
                         permission_mode: launch.selection.permission_mode
                     })));
                 }
-                step.outside |= garcon_execution::agent_start_selection_service::outside_project(
-                    &stored.source.executor_id,
-                    &stored.source.project_path,
-                    &launch.executor_id,
-                    &launch.project_path,
+                show_destination(
+                    &mut step,
+                    launch,
+                    &stored.source,
+                    multiple,
+                    &child != rights.permissions(),
                 );
-                let model = &launch.selection.model_selection;
-                let source = &stored.source.route;
-                let route = [
-                    (&model.api_provider_id, &source.api_provider_id),
-                    (&model.model_endpoint_id, &source.model_endpoint_id),
-                ]
-                .into_iter()
-                .filter(|(target, current)| target != current)
-                .map(|(target, _)| target.as_deref().unwrap_or("Default"))
-                .collect::<Vec<_>>()
-                .join(" / ");
-                if multiple {
-                    let label = if step.command {
-                        String::new()
-                    } else {
-                        format!("{} {} {} · ", launch.agent_id, model.model, route)
-                    };
-                    step.alternatives.push(format!(
-                        "{label}{} · {}",
-                        launch.executor_id, launch.project_path
-                    ));
-                } else {
-                    if !step.command && !route.is_empty() {
-                        step.route = Some(route)
-                    }
-                    step.executor = Some(launch.executor_id);
-                    step.folder = Some(launch.project_path);
-                }
-                if !step.command {
-                    if &child != rights.permissions() {
-                        step.scripts = launch
-                            .script_permissions
-                            .as_ref()
-                            .map(|s| serde_json::json!(s).to_string());
-                    }
-                    step.mode = Some(launch.selection.permission_mode);
-                    if !multiple {
-                        step.agent = Some(launch.agent_id);
-                        step.model = Some(launch.selection.model_selection.model);
-                    }
-                }
             }
             steps.push(step);
         }
@@ -1042,6 +1070,7 @@ impl WorkflowRunService {
                 semantics,
                 bundle_digest,
                 plan,
+                inspection: Vec::new(),
             },
             target,
             inputs,
@@ -1085,7 +1114,7 @@ impl WorkflowRunService {
 
 pub(super) fn input_types(
     schema: garcon_contract::workflows::WorkflowSchema,
-) -> std::collections::BTreeMap<String, String> {
+) -> BTreeMap<String, String> {
     schema
         .into_iter()
         .map(|(name, ty)| {
