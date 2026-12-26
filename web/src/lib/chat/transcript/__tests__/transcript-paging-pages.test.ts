@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	CHAT_A,
 	MODES,
+	activationRead,
 	anchorsRead,
 	assistantProgress,
 	assistantReply,
@@ -9,24 +10,13 @@ import {
 	newestRead,
 	ordinalRange,
 	pagingTestSetup,
-	presentedOrdinals,
 	replyChat,
 	rowsPerReply,
 	rowsRead,
 	userInput,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
-const ACTIVATION = {
-	uncombined: 'GET messages?chat=chat-a&limit=50&purpose=activation',
-	combined: 'POST combined-messages?chat=chat-a&backward&anchorsRemaining=100&purpose=activation',
-} as const;
-
+const { paging, opened } = pagingTestSetup();
 const SHAPES = [
 	{ shape: 'without tool calls', toolCalls: 0, anchorsPerPage: 100 },
 	{ shape: 'with 3 tool calls per reply', toolCalls: 3, anchorsPerPage: 400 },
@@ -84,71 +74,15 @@ describe('assistant progress anchors', () => {
 	});
 });
 
-describe('rows the server leaves out of a page', () => {
-	it.each(MODES)(
-		'cost bounded requests until 50 rows are visible, combining $mode',
-		async ({ mode }) => {
-			const harness = paging(mode);
-			const chat = harness.server.add(replyChat({ replies: 130, toolCalls: 3, hiddenRows: 2 }));
-			const onOpenSize = mode === 'combined' ? 400 : 50;
-
-			const view = harness.show(CHAT_A);
-			await harness.settle();
-
-			if (mode === 'combined') {
-				expect(harness.server.trail()).toEqual([newestRead(mode)]);
-			} else {
-				const requests = harness.server.requests();
-				expect(requests[0]).toMatchObject({ endpoint: 'rows', limit: 50 });
-				expect(requests.length).toBeLessThanOrEqual(10);
-				expect(
-					requests.every((note) => note.endpoint === 'rows' && note.limit > 0 && note.limit <= 50),
-				).toBe(true);
-			}
-			expect(view.shownOrdinals()).toEqual(
-				presentedOrdinals(chat, mode === 'combined' ? 801 : 1237),
-			);
-			expect(view.shownOrdinals()).toHaveLength(onOpenSize);
-			expect(new Set(view.shownOrdinals()).size).toBe(onOpenSize);
-
-			const openRequestCount = harness.server.requests().length;
-			await expect(view.scroll.requestPage('earlier', 'button')).resolves.toBe('loaded');
-
-			if (mode === 'combined') {
-				expect(harness.server.trail()).toEqual([newestRead(mode), anchorsRead(799)]);
-			} else {
-				const requests = harness.server.requests().slice(openRequestCount);
-				expect(requests[0]).toMatchObject({
-					endpoint: 'rows',
-					limit: 50,
-					beforeOrdinal: 1237,
-				});
-				expect(requests.length).toBeLessThanOrEqual(10);
-				expect(
-					requests.every((note) => note.endpoint === 'rows' && note.limit > 0 && note.limit <= 50),
-				).toBe(true);
-			}
-			expect(view.shownOrdinals()).toEqual(
-				presentedOrdinals(chat, mode === 'combined' ? 301 : 1175),
-			);
-			expect(view.shownOrdinals()).toHaveLength(2 * onOpenSize);
-			expect(new Set(view.shownOrdinals()).size).toBe(2 * onOpenSize);
-		},
-	);
-});
-
 describe('the activation read that follows opening a chat', () => {
 	it.each(MODES)('adds one request and no rows, combining $mode', async ({ mode }) => {
-		const harness = paging(mode);
-		harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
-		const view = harness.show(CHAT_A);
-		await harness.settle();
+		const { harness, view } = await opened(mode);
 		const shown = view.shownOrdinals();
 
 		await harness.registry.loadChatSnapshot(CHAT_A, { minimumLimit: 50, purpose: 'activation' });
 		await harness.settle();
 
-		expect(harness.server.trail()).toEqual([newestRead(mode), ACTIVATION[mode]]);
+		expect(harness.server.trail()).toEqual([newestRead(mode), activationRead(mode)]);
 		expect(view.shownOrdinals()).toEqual(shown);
 		expect(view.readingPosition()).toEqual({ top: 1031, bottom: 1040, atEnd: true });
 	});

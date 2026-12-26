@@ -115,7 +115,7 @@ export class ConversationScrollController {
 
 	get #isPageMutationInProgress(): boolean {
 		return this.#pageMutationOwner !== null
-			&& (this.#pageMutationOwner.manual || this.deps.chatState.pagingPolicy.preemptPages);
+			&& (this.#pageMutationOwner.manual || this.deps.chatState.combineMessages);
 	}
 
 	destroy(): void {
@@ -170,7 +170,7 @@ export class ConversationScrollController {
 		this.isScrollingToBottom = true;
 		try {
 			await this.scrollToLatest();
-			if (this.deps.chatState.pagingPolicy.measureCoverage) this.wakeCoverage();
+			if (this.deps.chatState.combineMessages) this.wakeCoverage();
 			else await this.fillUnderfilledViewport();
 		} finally {
 			this.isScrollingToBottom = false;
@@ -304,7 +304,7 @@ export class ConversationScrollController {
 			if (
 				this.deps.getChatId() === chatId && this.#isViewportVisible &&
 				this.isPinnedToBottom && !this.deps.chatState.isUserScrolledUp &&
-				this.#userScrollIntent.epoch === intentEpoch && this.deps.chatState.pagingPolicy.measureCoverage
+				this.#userScrollIntent.epoch === intentEpoch && this.deps.chatState.combineMessages
 			) void this.fillUnderfilledViewport();
 		});
 	}
@@ -344,7 +344,7 @@ export class ConversationScrollController {
 			this.noteUserScrollIntent('earlier');
 			this.deps.getViewport()?.scrollToStart();
 			this.#isViewportAtStart = true;
-			if (this.deps.chatState.pagingPolicy.measureCoverage) this.#expireUserScrollIntent();
+			if (this.deps.chatState.combineMessages) this.#expireUserScrollIntent();
 			else await this.fillUnderfilledViewport();
 		} finally {
 			this.isScrollingToTop = false;
@@ -428,7 +428,7 @@ export class ConversationScrollController {
 		reason: PageRequestReason,
 	): Promise<TranscriptPageLoadResult> {
 		const chatId = this.deps.getChatId();
-		if (this.deps.chatState.pagingPolicy.preemptPages && chatId && this.deps.chatState.isPageLoading(direction)) {
+		if (this.deps.chatState.combineMessages && chatId && this.deps.chatState.isPageLoading(direction)) {
 			if (reason === 'button' && this.#pageMutationOwner?.direction === direction) this.#pageMutationOwner.manual = true;
 			return direction === 'earlier' ? this.deps.chatState.loadEarlierPage(chatId) : this.deps.chatState.loadLaterPage(chatId);
 		}
@@ -456,7 +456,7 @@ export class ConversationScrollController {
 						if (applicationGate && (await applicationGate()) !== 'apply') return 'invalidated';
 						if (this.deps.chatState.revealEarlierLoadedRows()) return 'loaded';
 					}
-					const options = { applicationGate, ...(reason === 'button' && this.deps.chatState.pagingPolicy.preemptPages ? { preempt: true } : {}) };
+					const options = { applicationGate, ...(reason === 'button' && this.deps.chatState.combineMessages ? { preempt: true } : {}) };
 					return direction === 'earlier'
 						? this.deps.chatState.loadEarlierPage(chatId, options)
 						: this.deps.chatState.loadLaterPage(chatId, options);
@@ -504,7 +504,7 @@ export class ConversationScrollController {
 	async loadEarlierPageForNavigator(chatId: string): Promise<TranscriptPageLoadResult> {
 		const viewport = this.deps.getViewport();
 		if (!viewport || this.deps.getChatId() !== chatId) return 'invalidated';
-		if (this.deps.chatState.pagingPolicy.preemptPages && this.deps.chatState.isPageLoading('earlier')) {
+		if (this.deps.chatState.combineMessages && this.deps.chatState.isPageLoading('earlier')) {
 			if (this.#pageMutationOwner?.direction === 'earlier') this.#pageMutationOwner.manual = true;
 			return this.deps.chatState.loadEarlierPage(chatId);
 		}
@@ -512,7 +512,7 @@ export class ConversationScrollController {
 		const shouldRemainPinned = this.isPinnedToBottom || !this.deps.chatState.isUserScrolledUp;
 		const intentEpoch = this.#userScrollIntent.epoch;
 		const applicationGate = this.#coverage.applicationGate(chatId, operationEpoch, 'after-native-scroll');
-		const owner = this.deps.chatState.pagingPolicy.preemptPages ? { direction: 'earlier' as const, manual: true } : null;
+		const owner = this.deps.chatState.combineMessages ? { direction: 'earlier' as const, manual: true } : null;
 		if (owner) this.#pageMutationOwner = owner;
 		try {
 			const result = owner
@@ -789,7 +789,7 @@ export class ConversationScrollController {
 		if (!this.#isViewportVisible) return false;
 		if (this.#activeTargetNavigations > 0) return false;
 		if (this.#isPageMutationInProgress) {
-			const canPreempt = this.deps.chatState.pagingPolicy.preemptPages && explicitRequest
+			const canPreempt = this.deps.chatState.combineMessages && explicitRequest
 				&& this.#pageMutationOwner?.direction !== direction;
 			if (!canPreempt) return false;
 		}
@@ -843,7 +843,7 @@ export class ConversationScrollController {
 	}
 
 	#cancelViewportOperations(): void {
-		if (this.deps.chatState.pagingPolicy.preemptPages) this.#pageMutationOwner = null;
+		if (this.deps.chatState.combineMessages) this.#pageMutationOwner = null;
 		this.#deferredLiveEdgeIntent = null;
 		this.#nativeScrollHandoff = null;
 		this.deps.chatState.invalidatePendingWindowNavigation();
@@ -872,7 +872,7 @@ export class ConversationScrollController {
 			this.#releaseWindowNavigation = null;
 			this.#finishTargetNavigation(false);
 		};
-		if (this.deps.chatState.pagingPolicy.preemptPages) {
+		if (this.deps.chatState.combineMessages) {
 			this.#activeTargetNavigations += 1;
 			this.#releaseWindowNavigation = release;
 		}
@@ -966,7 +966,7 @@ export class ConversationScrollController {
 		}
 		const viewport = this.deps.getViewport();
 		if (!viewport?.isReady()) {
-			if (viewport && this.deps.chatState.pagingPolicy.measureCoverage) this.#coverage.armMeasurementWake(viewport);
+			if (viewport && this.deps.chatState.combineMessages) this.#coverage.armMeasurementWake(viewport);
 			return;
 		}
 		if (this.isPinnedToBottom) {

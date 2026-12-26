@@ -2,6 +2,7 @@ import type {
 	ResendCandidate,
 	TranscriptPage,
 } from '$shared/chat-view';
+import type { ActiveTranscriptState } from './active-transcript-state.svelte.js';
 import type { ChatTranscriptSnapshot } from './chat-transcript-cache.svelte.js';
 
 export function mergeCachedLatestAnchorWindow(
@@ -49,32 +50,29 @@ export function preferCachedLatestTranscriptPage(
 	};
 }
 
-export function transcriptSnapshotInstallMode(options: {
-	activeChatId: string | null;
-	chatId: string;
-	transcriptViewId: string;
-	entryCount: number;
-	loadedThroughOrdinal: number;
-	nextBeforeOrdinal: number | null;
-	page: TranscriptPage;
-}): TranscriptSnapshotInstallMode {
+export function transcriptSnapshotInstallMode(
+	current: Pick<ActiveTranscriptState,
+		'activeChatId' | 'transcriptViewId' | 'entries' | 'loadedThroughOrdinal' | 'nextBeforeOrdinal'>,
+	chatId: string,
+	page: TranscriptPage,
+): TranscriptSnapshotInstallMode {
 	if (
-		options.activeChatId !== options.chatId
-		|| options.transcriptViewId === ''
-		|| options.transcriptViewId !== options.page.transcriptViewId
-		|| options.entryCount === 0
+		current.activeChatId !== chatId
+		|| current.transcriptViewId === ''
+		|| current.transcriptViewId !== page.transcriptViewId
+		|| current.entries.length === 0
 	) {
 		return 'replace';
 	}
-	const pageRawStartOrdinal = options.page.pageNewestOrdinal === 0
+	const pageRawStartOrdinal = page.pageNewestOrdinal === 0
 		? 0
-		: options.page.nextBeforeOrdinal ?? 1;
-	const currentRawStartOrdinal = options.loadedThroughOrdinal === 0
+		: page.nextBeforeOrdinal ?? 1;
+	const currentRawStartOrdinal = current.loadedThroughOrdinal === 0
 		? 0
-		: options.nextBeforeOrdinal ?? 1;
-	const intervalsTouch = options.page.pageNewestOrdinal === 0 || options.loadedThroughOrdinal === 0
-		? options.page.pageNewestOrdinal === options.loadedThroughOrdinal
-		: pageRawStartOrdinal <= options.loadedThroughOrdinal + 1
-			&& currentRawStartOrdinal <= options.page.pageNewestOrdinal + 1;
+		: current.nextBeforeOrdinal ?? 1;
+	const intervalsTouch = page.pageNewestOrdinal === 0 || current.loadedThroughOrdinal === 0
+		? page.pageNewestOrdinal === current.loadedThroughOrdinal
+		: pageRawStartOrdinal <= current.loadedThroughOrdinal + 1
+			&& currentRawStartOrdinal <= page.pageNewestOrdinal + 1;
 	return intervalsTouch ? 'merge' : 'preserve-window';
 }

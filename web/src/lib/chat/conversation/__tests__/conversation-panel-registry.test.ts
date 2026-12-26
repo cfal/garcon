@@ -90,7 +90,7 @@ function fixture(
 		lifecycle,
 		getComposerAnchorSurfaceId: options.getComposerAnchorSurfaceId ?? (() => null),
 		getSelectedChatId: options.getSelectedChatId ?? (() => null),
-		get combineMessages() { return options.combineMessages; },
+		combineMessages: options.combineMessages,
 		loadTranscriptSnapshot: options.loadTranscriptSnapshot,
 	});
 	return { cache, overlays, lifecycles, registry };
@@ -273,27 +273,6 @@ describe('ConversationPanelRegistry', () => {
 			registry.destroy();
 			cache.flush();
 			api.mockRestore();
-		}
-	});
-
-	it('reads a parked transcript policy without calling back into its former panel registration', () => {
-		const readPreference = vi.fn(() => true);
-		const { cache, registry } = fixture({
-			get combineMessages() { return readPreference(); },
-		});
-		try {
-			seed(cache, 'first');
-			seed(cache, 'second');
-			switchPanel(registry, 'first');
-			const parked = registry.panel('chat-view:window-left')?.transcript;
-			switchPanel(registry, 'second');
-			expect(registry.hasInactiveWindow('first')).toBe(true);
-			readPreference.mockClear();
-			expect(parked?.pagingPolicy.anchorTarget).toBe(100);
-			expect(readPreference).not.toHaveBeenCalled();
-		} finally {
-			registry.destroy();
-			cache.flush();
 		}
 	});
 

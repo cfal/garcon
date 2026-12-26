@@ -9,6 +9,7 @@ import {
 	type UnavailableChatHistoryResponse,
 } from '$shared/chat-view';
 import {
+	TRANSCRIPT_ANCHOR_TARGET,
 	isTranscriptAnchor,
 	transcriptAnchorContinuation,
 	transcriptAnchorWindow,
@@ -19,7 +20,8 @@ import { getChatMessages, getCombinedChatMessages, type ChatMessagesRequest } fr
 import { ApiError } from '$lib/api/client.js';
 import type { ChatCursor } from './active-transcript-port.js';
 import { consumeTranscriptRawFetch, type TranscriptRawFetchBudget } from './transcript-page-progress.js';
-import { VISIBLE_PAGE_SIZE, type TranscriptPagingPolicy } from './transcript-paging-policy.js';
+
+export const VISIBLE_PAGE_SIZE = 50;
 
 type CompletePage = CompleteChatHistoryResponse;
 type PageRequest = ChatMessagesRequest | TranscriptAnchorRequest;
@@ -32,7 +34,7 @@ export interface TranscriptAnchorSnapshot {
 
 type Failure =
 	| { kind: 'unavailable'; response: UnavailableChatHistoryResponse }
-	| { kind: 'view-changed'; transcriptViewId?: string }
+	| { kind: 'view-changed' }
 	| { kind: 'cursor-ahead'; transcriptViewId?: string }
 	| { kind: 'invalidated' };
 
@@ -51,7 +53,7 @@ type DemandResult =
 	| Failure
 	| ({ kind: 'complete' } & (TranscriptAnchorSnapshot | { page: WindowPage; finalChunk?: undefined }));
 
-export function planTranscriptPage(policy: TranscriptPagingPolicy, options: {
+export function planTranscriptPage(combineMessages: boolean, options: {
 	chatId: string;
 	transcriptViewId?: string;
 	direction: 'backward' | 'forward';
@@ -66,13 +68,13 @@ export function planTranscriptPage(policy: TranscriptPagingPolicy, options: {
 		...(transcriptViewId ? { transcriptViewId } : {}),
 		...(purpose ? { purpose } : {}),
 	};
-	if (policy.anchorTarget !== null) {
+	if (combineMessages) {
 		return {
-			...identity, direction, anchorsRemaining: policy.anchorTarget,
+			...identity, direction, anchorsRemaining: TRANSCRIPT_ANCHOR_TARGET,
 			...(cursorOrdinal === undefined ? {} : { cursorOrdinal }),
 		};
 	}
-	const limit = Math.max(VISIBLE_PAGE_SIZE, policy.restoreLimit(options.minimumLimit));
+	const limit = Math.max(VISIBLE_PAGE_SIZE, options.minimumLimit ?? 0);
 	if (!Number.isSafeInteger(limit) || limit > CHAT_MESSAGES_MAX_LIMIT) {
 		throw new TypeError('Transcript visible limit is invalid');
 	}

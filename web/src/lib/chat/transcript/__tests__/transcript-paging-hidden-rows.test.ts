@@ -19,12 +19,7 @@ import {
 	type PagingMode,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
+const { paging } = pagingTestSetup();
 const TALL_WINDOW = { viewportHeightPx: 110 * ROW_HEIGHT_PX };
 
 interface ViewportOptions {
@@ -142,53 +137,41 @@ describe('pages that hold only rows the server leaves out', () => {
 		expect(view.shownOrdinals()).toEqual(presentedOrdinals(chat, mode === 'combined' ? 251 : 401));
 	});
 
-	it.each(MODES)(
-		'are crossed with bounded requests for only the rows still missing, combining $mode',
-		async ({ mode }) => {
-			const { harness, view, chat } = await openRows(mode, [
-				...ordinalRange(1, 520).map(assistantReply),
-				...Array.from({ length: 35 }, () => hiddenRow),
-				...ordinalRange(556, 600).map(userInput),
-			]);
-			const first = mode === 'combined' ? 466 : 516;
-			const onOpenSize = mode === 'combined' ? 100 : 50;
+	const scattered = replyChat({ replies: 130, toolCalls: 3, hiddenRows: 2 }).rows;
+	const inOneBlock = [
+		...ordinalRange(1, 520).map(assistantReply),
+		...Array.from({ length: 35 }, () => hiddenRow),
+		...ordinalRange(556, 600).map(userInput),
+	];
 
-			if (mode === 'combined') {
-				expect(harness.server.trail()).toEqual([newestRead(mode)]);
-			} else {
-				const requests = harness.server.requests();
-				expect(requests[0]).toMatchObject({ endpoint: 'rows', limit: 50 });
-				expect(requests.length).toBeLessThanOrEqual(10);
-				expect(
-					requests.every((note) => note.endpoint === 'rows' && note.limit > 0 && note.limit <= 50),
-				).toBe(true);
-			}
+	it.each([
+		{ layout: 'scattered', rows: scattered, mode: 'uncombined', size: 50, first: 1237, cursor: 1237, next: 1175 },
+		{ layout: 'scattered', rows: scattered, mode: 'combined', size: 400, first: 801, cursor: 799, next: 301 },
+		{ layout: 'in one block', rows: inOneBlock, mode: 'uncombined', size: 50, first: 516, cursor: 516, next: 466 },
+		{ layout: 'in one block', rows: inOneBlock, mode: 'combined', size: 100, first: 466, cursor: 466, next: 366 },
+	] as const)(
+		'are crossed with bounded requests when they are $layout, combining $mode',
+		async ({ rows, mode, size, first, cursor, next }) => {
+			const { harness, view, chat } = await openRows(mode, rows);
+			const expectBoundedReads = (from: number, newest: string) => {
+				const requests = harness.server.requests().slice(from);
+				expect(harness.server.trail()[from]).toBe(newest);
+				expect(requests.length).toBeLessThanOrEqual(mode === 'combined' ? 1 : 10);
+				if (mode === 'uncombined') {
+					expect(requests.every((note) => note.endpoint === 'rows' && note.limit <= 50)).toBe(true);
+				}
+			};
+
+			expectBoundedReads(0, newestRead(mode));
 			expect(view.shownOrdinals()).toEqual(presentedOrdinals(chat, first));
-			expect(view.shownOrdinals()).toHaveLength(onOpenSize);
-			expect(new Set(view.shownOrdinals()).size).toBe(onOpenSize);
+			expect(view.shownOrdinals()).toHaveLength(size);
 
-			const openRequestCount = harness.server.requests().length;
+			const opening = harness.server.requests().length;
 			await expect(view.scroll.requestPage('earlier', 'button')).resolves.toBe('loaded');
 
-			if (mode === 'combined') {
-				expect(harness.server.trail()).toEqual([newestRead(mode), anchorsRead(first)]);
-			} else {
-				const requests = harness.server.requests().slice(openRequestCount);
-				expect(requests[0]).toMatchObject({
-					endpoint: 'rows',
-					limit: 50,
-					beforeOrdinal: first,
-				});
-				expect(requests.length).toBeLessThanOrEqual(10);
-				expect(
-					requests.every((note) => note.endpoint === 'rows' && note.limit > 0 && note.limit <= 50),
-				).toBe(true);
-			}
-			expect(view.shownOrdinals()).toEqual(
-				presentedOrdinals(chat, first - (mode === 'combined' ? 100 : 50)),
-			);
-			expect(view.shownOrdinals()).toHaveLength(2 * onOpenSize);
-			expect(new Set(view.shownOrdinals()).size).toBe(2 * onOpenSize);
+			expectBoundedReads(opening, mode === 'combined' ? anchorsRead(cursor) : rowsRead(50, cursor));
+			expect(view.shownOrdinals()).toEqual(presentedOrdinals(chat, next));
+			expect(view.shownOrdinals()).toHaveLength(2 * size);
 		},
 	);
 

@@ -4,7 +4,7 @@ import type { ConversationViewportPort } from './conversation-viewport-port.js';
 export type ConversationScrollState = Pick<
 	ActiveTranscriptState,
 	| 'canLoadEarlier'
-	| 'pagingPolicy'
+	| 'combineMessages'
 	| 'nextBeforeOrdinal'
 	| 'loadedThroughOrdinal'
 	| 'hasPendingAnchorDemand'

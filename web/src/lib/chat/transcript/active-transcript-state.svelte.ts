@@ -1,4 +1,3 @@
-import { transcriptPagingPolicy } from './transcript-paging-policy.js';
 import { TranscriptSnapshotLoader } from './transcript-snapshot-loader.js';
 import {
 	applyTranscriptAppend,
@@ -15,7 +14,6 @@ import {
 	type ScriptRequestTarget,
 } from './script-request-pages.js';
 import {
-	countTranscriptAnchors,
 	loadTranscriptPageDemand,
 	planTranscriptPage,
 	type TranscriptAnchorSnapshot,
@@ -366,7 +364,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			if (applied.messages !== this.entries) this.setAppendedEntries(applied.messages);
 			this.loadedThroughOrdinal = applied.lastOrdinal;
 			this.hasLaterMessages = this.loadedThroughOrdinal < this.lastOrdinal;
-			if (entriesChanged && this.isUserScrolledUp && this.pagingPolicy.windowVisibleRows) {
+			if (entriesChanged && this.isUserScrolledUp && !this.combineMessages) {
 				const appendedCount = Math.max(0, this.entries.length - previousEntryCount);
 				this.visibleMessageCount = Math.min(
 					this.displayMessageCount,
@@ -499,17 +497,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.#reconnectReplay.reset();
 		this.invalidatePendingHistoryLoad();
 		this.historyState = { kind: 'complete' };
-		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode({
-			activeChatId: this.activeChatId,
-			chatId,
-			transcriptViewId: this.transcriptViewId,
-			entryCount: this.entries.length,
-			loadedThroughOrdinal: this.loadedThroughOrdinal,
-			nextBeforeOrdinal: this.nextBeforeOrdinal,
-			page,
-		});
-		const olderAnchors = this.transcriptViewId === page.transcriptViewId
-			? countTranscriptAnchors(this.entries, page.nextBeforeOrdinal ?? 1) : 0;
+		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
 		if (installMode === 'replace') this.#invalidatePageLoad();
 		this.#snapshots.installWindow(chatId, page, installMode);
 		this.options.onRecoveredMessages?.(chatId, page.messages);
@@ -517,9 +505,9 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		if (page.resendCandidates !== undefined) {
 			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, anchorSnapshot?.page ?? page);
 		}
-		if (this.pagingPolicy.anchorTarget !== null) {
+		if (this.combineMessages) {
 			if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
-			else if (anchorSnapshot) this.#pageLoader.seedAnchorSnapshot(chatId, anchorSnapshot, olderAnchors);
+			else if (anchorSnapshot) this.#pageLoader.seedAnchorSnapshot(chatId, anchorSnapshot);
 			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		}
 		if (!this.usesSharedOverlay) this.clearLocalNotices(this.notices.revisionAtLoadStart);
@@ -596,7 +584,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	}
 
 	regroup(chatId: string, enabled: boolean): void {
-		this.policy = transcriptPagingPolicy(enabled);
+		this.combineMessages = enabled;
 		this.#loadEpoch += 1;
 		if (this.#commitBuffer?.owner === 'snapshot') {
 			this.isLoadingMessages = false;
@@ -615,7 +603,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	}
 
 	invalidatePendingHistoryLoad(): void {
-		if (this.pagingPolicy.anchorTarget !== null) this.#pageLoader.suspend();
+		if (this.combineMessages) this.#pageLoader.suspend();
 		else this.#pageLoader.invalidate();
 	}
 
@@ -717,8 +705,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 
 		const transcriptViewId = this.transcriptViewId;
 		this.#activeWindowNavigationEpoch = windowNavigationEpoch;
-		const policy = this.pagingPolicy;
-		const read = policy.anchorTarget !== null ? this.transcriptCache.trackSnapshotRead(chatId) : null;
+		const read = this.combineMessages ? this.transcriptCache.trackSnapshotRead(chatId) : null;
 		if (read) this.#commitBuffer = { owner: windowNavigationEpoch, batches: [] };
 		const isCurrent = () => windowNavigationEpoch === this.#windowNavigationEpoch && loadEpoch === this.#loadEpoch
 			&& this.activeChatId === chatId && this.transcriptViewId === transcriptViewId && (!read || read.isCurrent());
@@ -728,7 +715,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			if (cachedCursor) knownHeads.push(cachedCursor);
 			const throughOrdinal = target === 'initial' ? this.lastOrdinal : undefined;
 			const result = await loadTranscriptPageDemand({
-				request: planTranscriptPage(policy, {
+				request: planTranscriptPage(this.combineMessages, {
 					chatId, transcriptViewId, direction: target === 'latest' ? 'backward' : 'forward', throughOrdinal,
 				}),
 				throughOrdinal, isCurrent, knownHeads,
@@ -832,7 +819,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.loadedThroughOrdinal = page.pageNewestOrdinal;
 		this.hasEarlierMessages = nextBeforeOrdinal !== null;
 		this.hasLaterMessages = page.pageNewestOrdinal < page.lastOrdinal;
-		if (this.pagingPolicy.windowVisibleRows) this.visibleMessageCount = retainedMessages.length;
+		if (!this.combineMessages) this.visibleMessageCount = retainedMessages.length;
 		if (this.hasLaterMessages) this.isUserScrolledUp = true;
 		this.loadStatus = page.messages.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;

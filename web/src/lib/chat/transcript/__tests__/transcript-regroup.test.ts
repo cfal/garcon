@@ -5,12 +5,7 @@ import {
 	ordinalRange, pagingTestSetup, replyChat,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
+const { paging } = pagingTestSetup();
 
 describe('regrouping a mounted transcript', () => {
 	it.each(['bottom', 'message'])('keeps the chosen %s after a delayed regroup restore', async destination => {

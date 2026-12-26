@@ -12,6 +12,7 @@ import {
 	hiddenRow,
 	newestRead,
 	ordinalRange,
+	pageSize,
 	pagingTestSetup,
 	replyChat,
 	rowsRead,
@@ -19,31 +20,11 @@ import {
 	toolResult,
 	userInput,
 	type OpenChat,
-	type PagingMode,
 	type TranscriptPagingHarness,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
+const { paging, opened } = pagingTestSetup();
 const AT_END = { top: 1031, bottom: 1040, atEnd: true } as const;
-
-function pageSize(mode: PagingMode): number {
-	return mode === 'combined' ? 400 : 50;
-}
-
-async function opened(
-	mode: PagingMode,
-): Promise<{ harness: TranscriptPagingHarness; view: OpenChat }> {
-	const harness = paging(mode);
-	harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
-	const view = harness.show(CHAT_A);
-	await harness.settle();
-	return { harness, view };
-}
 
 async function loadEarlierPages(
 	view: OpenChat,
@@ -76,11 +57,11 @@ describe('leaving a chat and returning', () => {
 	);
 
 	it.each(MODES)(
-		'restores more than 50 rows with the row being read, and pages on from where they end, combining $mode',
+		'restores more than 50 rows with the half-visible row being read, and pages on from where they end, combining $mode',
 		async ({ mode }) => {
 			const { harness, view } = await opened(mode);
 			await loadEarlierPages(view, harness, 1);
-			view.scrollUpBy(30);
+			view.scrollUpBy(30.5);
 			await harness.settle();
 			const loaded = view.shownOrdinals();
 			expect(loaded).toHaveLength(2 * pageSize(mode));
@@ -92,7 +73,8 @@ describe('leaving a chat and returning', () => {
 
 			expect(harness.server.trail()).toHaveLength(2);
 			expect(again.shownOrdinals()).toEqual(loaded);
-			expect(again.readingPosition()).toEqual({ top: 1001, bottom: 1010, atEnd: false });
+			expect(again.readingPosition()).toEqual({ top: 1000, bottom: 1010, atEnd: false });
+			expect(again.scrollCommands().at(-1)).toBe(`row ${VIEW_A}:1000 at -20px`);
 			expect(again.scroll.isPinnedToBottom).toBe(false);
 			expect(again.transcript.isUserScrolledUp).toBe(true);
 			expect(again.transcript.hasEarlierMessages).toBe(true);
@@ -106,27 +88,6 @@ describe('leaving a chat and returning', () => {
 			expect(again.shownOrdinals()).toEqual(
 				ordinalRange(Math.max(1, 1041 - 3 * pageSize(mode)), 1040),
 			);
-		},
-	);
-
-	it.each(MODES)(
-		'restores the same half-visible row after leaving, combining $mode',
-		async ({ mode }) => {
-			const { harness, view } = await opened(mode);
-			await loadEarlierPages(view, harness, 1);
-			view.scrollUpBy(30.5);
-			await harness.settle();
-			const loaded = view.shownOrdinals();
-
-			expect(view.readingPosition()).toEqual({ top: 1000, bottom: 1010, atEnd: false });
-
-			harness.hide();
-			const again = harness.show(CHAT_A);
-			await harness.settle();
-
-			expect(again.shownOrdinals()).toEqual(loaded);
-			expect(again.readingPosition()).toEqual({ top: 1000, bottom: 1010, atEnd: false });
-			expect(again.scrollCommands().at(-1)).toBe(`row ${VIEW_A}:1000 at -20px`);
 		},
 	);
 
@@ -175,59 +136,36 @@ describe('leaving a chat and returning', () => {
 	});
 
 	it.each([
-		{ mode: 'uncombined', oldest: 941 },
-		{ mode: 'combined', oldest: 1 },
+		{ mode: 'uncombined', oldest: 941, reading: 951, restored: 951 },
+		{ mode: 'combined', oldest: 1, reading: 951, restored: 951 },
+		{ mode: 'uncombined', oldest: 941, reading: 921, restored: null },
+		{ mode: 'combined', oldest: 1, reading: 921, restored: 921 },
 	] as const)(
-		'keeps a row that is still inside the restored rows, combining $mode',
-		async ({ mode, oldest }) => {
+		'restores row $reading if it is still among the last 100 or the chat was kept, else leaves the reader at the oldest row, combining $mode',
+		async ({ mode, oldest, reading, restored }) => {
 			const { harness, view } = await opened(mode);
 			await loadEarlierPages(view, harness, 2);
-			view.scrollUpBy(80);
+			view.scrollUpBy(1031 - reading);
 			await harness.settle();
+			expect(view.readingPosition().top).toBe(reading);
 
 			harness.hide();
 			const again = harness.show(CHAT_A);
 			await harness.settle();
 
+			const top = restored ?? oldest;
 			expect(harness.server.trail()).toHaveLength(3);
 			expect(again.shownOrdinals()).toEqual(ordinalRange(oldest, 1040));
-			expect(again.readingPosition()).toEqual({ top: 951, bottom: 960, atEnd: false });
-			expect(again.scrollCommands().at(-1)).toBe(`row ${VIEW_A}:951 at 0px`);
-		},
-	);
-
-	it.each([
-		{ mode: 'uncombined', oldest: 941, restoredRow: false },
-		{ mode: 'combined', oldest: 1, restoredRow: true },
-	] as const)(
-		'trims the older rows to the last 100 and leaves the reader at the oldest one when the row being read was trimmed, combining $mode',
-		async ({ mode, oldest, restoredRow }) => {
-			const { harness, view } = await opened(mode);
-			await loadEarlierPages(view, harness, 2);
-			view.scrollUpBy(110);
-			await harness.settle();
-			expect(view.readingPosition().top).toBe(921);
-
-			harness.hide();
-			const again = harness.show(CHAT_A);
-			await harness.settle();
-
-			expect(harness.server.trail()).toHaveLength(3);
-			expect(again.shownOrdinals()).toEqual(ordinalRange(oldest, 1040));
-			expect(again.readingPosition()).toEqual(
-				restoredRow
-					? { top: 921, bottom: 930, atEnd: false }
-					: { top: 941, bottom: 950, atEnd: false },
-			);
+			expect(again.readingPosition()).toEqual({ top, bottom: top + 9, atEnd: false });
 			expect(again.scrollCommands().at(-1)).toBe(
-				`row ${VIEW_A}:921 ${restoredRow ? 'at 0px' : 'missing'}`,
+				`row ${VIEW_A}:${reading} ${restored === null ? 'missing' : 'at 0px'}`,
 			);
 			expect(again.scroll.isPinnedToBottom).toBe(false);
 
 			await harness.arrive(CHAT_A, [assistantReply(131)]);
 
 			expect(again.shownOrdinals()).toEqual(ordinalRange(oldest, 1041));
-			expect(again.readingPosition().top).toBe(restoredRow ? 921 : 941);
+			expect(again.readingPosition().top).toBe(top);
 		},
 	);
 

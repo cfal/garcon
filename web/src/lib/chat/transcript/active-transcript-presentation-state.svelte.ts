@@ -1,4 +1,3 @@
-import { transcriptPagingPolicy, type TranscriptPagingPolicy } from '$lib/chat/transcript/transcript-paging-policy.js';
 import type { ChatMessage } from '$shared/chat-types';
 import type { ChatHistoryState, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import { ActiveTranscriptRowIndex } from './active-transcript-row-index.svelte.js';
@@ -82,7 +81,7 @@ export class ActiveTranscriptPresentationState {
 		optimisticAfterOrdinals: this.optimisticAfterOrdinals,
 		notices: this.#displayLocalNotices,
 	}));
-	#visibleRows = $derived.by(() => !this.pagingPolicy.windowVisibleRows ? this.#displayRows : visibleTranscriptRows({
+	#visibleRows = $derived.by(() => this.combineMessages ? this.#displayRows : visibleTranscriptRows({
 		entries: this.entries,
 		transcriptViewId: this.transcriptViewId,
 		optimisticInputs: this.visibleOptimisticInputs,
@@ -92,14 +91,10 @@ export class ActiveTranscriptPresentationState {
 	}));
 	#displayMessages = $derived(messagesFromDisplayRows(this.#displayRows));
 
-	protected policy: TranscriptPagingPolicy;
-
-	get pagingPolicy() {
-		return this.policy;
-	}
+	combineMessages = $state(false);
 
 	constructor(sharedOverlay: ConversationTranscriptOverlayView | null, combineMessages = false) {
-		this.policy = $state.raw(transcriptPagingPolicy(combineMessages));
+		this.combineMessages = combineMessages;
 		this.#sharedOverlay = sharedOverlay;
 	}
 
@@ -243,7 +238,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	revealEarlierLoadedRows(): boolean {
-		if (!this.pagingPolicy.windowVisibleRows) return false;
+		if (this.combineMessages) return false;
 		const previousCount = this.visibleMessageCount;
 		const nextCount = Math.min(this.displayMessageCount, previousCount + 100);
 		if (nextCount <= previousCount) return false;
@@ -255,7 +250,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	revealAllLoadedMessages(): void {
-		if (!this.pagingPolicy.windowVisibleRows) return;
+		if (this.combineMessages) return;
 		const changed = this.visibleMessageCount < this.displayMessageCount;
 		this.visibleMessageCount = Math.max(this.visibleMessageCount, this.displayMessageCount);
 		this.rememberExpandedVisibleWindow();
@@ -263,7 +258,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	protected rememberExpandedVisibleWindow(): void {
-		if (!this.pagingPolicy.windowVisibleRows) return;
+		if (this.combineMessages) return;
 		if (this.entries.length <= INITIAL_VISIBLE_MESSAGES) return;
 		let firstVisibleOrdinal: number | undefined;
 		for (const row of this.#visibleRows) {
@@ -277,7 +272,7 @@ export class ActiveTranscriptPresentationState {
 	}
 
 	protected growExpandedVisibleWindow(): void {
-		if (!this.pagingPolicy.windowVisibleRows) return;
+		if (this.combineMessages) return;
 		if (this.expandedVisibleStartOrdinal === null) return;
 		const firstVisibleIndex = this.#displayRows.findIndex(
 			(row) => row.kind === 'message' && row.ordinal === this.expandedVisibleStartOrdinal,

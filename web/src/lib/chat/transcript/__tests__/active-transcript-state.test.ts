@@ -1,4 +1,3 @@
-import { transcriptPagingPolicy } from '../transcript-paging-policy.js';
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -748,25 +747,6 @@ describe('ActiveTranscriptState', () => {
 		chat.invalidatePendingHistoryLoad();
 		await expect(load).resolves.toBe('invalidated');
 		expect(chat.transcriptCache.get('chat-1')).toEqual(before);
-	});
-
-	it('uses the starting policy instead of a pending anchor or the policy at publication', async () => {
-		const chat = new ActiveTranscriptState(undefined, null, { combineMessages: true });
-		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(51, 100), {
-			lastOrdinal: 100, pageOldestOrdinal: 51, nextBeforeOrdinal: 51, hasMore: true,
-		});
-		expect(chat.hasPendingAnchorDemand('earlier')).toBe(true);
-		const policy = vi.spyOn(chat, 'pagingPolicy', 'get').mockReturnValue(transcriptPagingPolicy(false));
-		chat.visibleMessageCount = 50;
-		vi.mocked(getChatMessages).mockResolvedValueOnce({
-			chatId: 'chat-1', limit: 50,
-			...page({ messages: assistantEntries(1, 50), lastOrdinal: 100, pageNewestOrdinal: 50 }),
-		});
-		const load = chat.loadEarlierPage('chat-1');
-		policy.mockReturnValue(transcriptPagingPolicy(true));
-		await expect(load).resolves.toBe('loaded');
-		expect(getChatMessages).toHaveBeenCalledOnce();
-		expect(chat.visibleMessageCount).toBe(100);
 	});
 
 	it('stages a fetched earlier page until its application gate opens', async () => {

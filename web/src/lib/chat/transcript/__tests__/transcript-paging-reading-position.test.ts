@@ -6,40 +6,19 @@ import {
 	anchorsRead,
 	newestRead,
 	ordinalRange,
+	pageSize,
 	pagingTestSetup,
 	replyChat,
 	rowsRead,
-	type OpenChat,
 	type PagingMode,
-	type TranscriptPagingHarness,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
+const { paging, opened } = pagingTestSetup();
 const AT_END = { top: 1031, bottom: 1040, atEnd: true } as const;
 const AT_START = { top: 1, bottom: 10, atEnd: false } as const;
 
-function pageSize(mode: PagingMode): number {
-	return mode === 'combined' ? 400 : 50;
-}
-
 function startRead(mode: PagingMode): string {
 	return mode === 'combined' ? anchorsRead(undefined, 'forward') : rowsRead(50, 51);
-}
-
-async function opened(
-	mode: PagingMode,
-	replies = 130,
-): Promise<{ harness: TranscriptPagingHarness; view: OpenChat }> {
-	const harness = paging(mode);
-	harness.server.add(replyChat({ replies, toolCalls: 3 }));
-	const view = harness.show(CHAT_A);
-	await harness.settle();
-	return { harness, view };
 }
 
 describe('the reading position while paging', () => {

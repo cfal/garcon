@@ -1,62 +1,37 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client.js';
-import type { ChatMessagesRequest } from '$shared/chat-view';
-import type { TranscriptAnchorRequest } from '$shared/transcript-anchor-page';
 import {
 	CHAT_A,
 	CHAT_B,
 	MODES,
 	VIEW_A,
 	VIEW_B,
+	activationRead,
 	anchorsRead,
 	assistantReply,
 	newestRead,
 	ordinalRange,
+	pageSize,
 	pagingTestSetup,
 	replyChat,
 	rowsRead,
 	shownOrdinalsOf,
-	type OpenChat,
 	type PagingMode,
 	type TranscriptPagingHarness,
 	type TranscriptRequestNote,
 } from './transcript-paging-fixture.js';
 
-vi.mock('$lib/api/chats.js', () => ({
-	getChatMessages: vi.fn(),
-	getCombinedChatMessages: vi.fn(),
-}));
-
-const paging = pagingTestSetup();
+const { paging, opened } = pagingTestSetup();
 const IDLE = { status: 'idle', error: null } as const;
 const LOADING = { status: 'loading', error: null } as const;
 const RETRYING = { status: 'loading', error: 'Synthetic server failure' } as const;
 const FAILED = { status: 'error', error: 'Synthetic server failure' } as const;
-const ACTIVATION = {
-	uncombined: 'GET messages?chat=chat-a&limit=50&purpose=activation',
-	combined: 'POST combined-messages?chat=chat-a&backward&anchorsRemaining=100&purpose=activation',
-} as const;
-
-function pageSize(mode: PagingMode): number {
-	return mode === 'combined' ? 400 : 50;
-}
-
 function earlierRead(mode: PagingMode): string {
 	return mode === 'combined' ? anchorsRead(641) : rowsRead(50, 991);
 }
 
 function silenceConsoleError() {
 	return vi.spyOn(console, 'error').mockImplementation(() => {});
-}
-
-async function opened(
-	mode: PagingMode,
-): Promise<{ harness: TranscriptPagingHarness; view: OpenChat }> {
-	const harness = paging(mode);
-	harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
-	const view = harness.show(CHAT_A);
-	await harness.settle();
-	return { harness, view };
 }
 
 function failWith(harness: TranscriptPagingHarness, ...messages: string[]): void {
@@ -160,7 +135,7 @@ describe('a page that fails to load', () => {
 		await harness.registry.loadChatSnapshot(CHAT_A, { minimumLimit: 0, purpose: 'activation' });
 		await harness.settle();
 
-		expect(harness.server.trail()).toEqual([newestRead(mode), ACTIVATION[mode]]);
+		expect(harness.server.trail()).toEqual([newestRead(mode), activationRead(mode)]);
 		expect(view.transcript.loadStatus).toBe('loaded');
 		expect(view.transcript.loadError).toBeNull();
 		expect(view.shownOrdinals()).toEqual(ordinalRange(1041 - pageSize(mode), 1040));
@@ -236,7 +211,7 @@ describe('a view replaced during a load', () => {
 			expect(view.shownOrdinals()).toEqual(ordinalRange(mode === 'combined' ? 21 : 71, 120));
 			expect(view.transcript.pageStates[direction]).toEqual(IDLE);
 			expect(harness.server.trail().at(-1)).toBe(
-				mode === 'combined' ? ACTIVATION.combined : newestRead(mode),
+				mode === 'combined' ? activationRead(mode) : newestRead(mode),
 			);
 		},
 	);
@@ -298,318 +273,78 @@ describe('an obsolete page after switching away and back to the same view', () =
 		return replies;
 	}
 
-	it.each(MODES)(
-		'is rejected without an error while the newer page is still loading, which then arrives once, combining $mode',
-		async ({ mode }) => {
+	async function openReader(mode: PagingMode, host: 'mounted' | 'standalone') {
+		if (host === 'mounted') {
 			const { harness, view } = await opened(mode);
 			harness.server.add(replyChat({ replies: 2, chatId: CHAT_B, transcriptViewId: VIEW_B }));
+			let current = view;
+			return {
+				harness,
+				transcript: () => current.transcript,
+				loadEarlier: () => current.scroll.requestPage('earlier', 'button'),
+				async switchAwayAndBack() {
+					harness.show(CHAT_B);
+					await harness.flush();
+					current = harness.show(CHAT_A);
+					await harness.flush();
+				},
+			};
+		}
+		const harness = paging(mode);
+		harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
+		const transcript = harness.standalone();
+		transcript.activateChat(CHAT_A);
+		await transcript.loadMessages(CHAT_A);
+		return {
+			harness,
+			transcript: () => transcript,
+			loadEarlier: () => transcript.loadEarlierPage(CHAT_A),
+			async switchAwayAndBack() {
+				transcript.activateChat(CHAT_B);
+				transcript.activateChat(CHAT_A);
+			},
+		};
+	}
+
+	const readers = [
+		{ host: 'mounted', mode: 'uncombined', newestFrom: 991, pagedFrom: 941 },
+		{ host: 'mounted', mode: 'combined', newestFrom: 641, pagedFrom: 241 },
+		{ host: 'standalone', mode: 'uncombined', newestFrom: 991, pagedFrom: 941 },
+		{ host: 'standalone', mode: 'combined', newestFrom: 941, pagedFrom: 641 },
+	] as const;
+
+	it.each(
+		readers.flatMap((reader) =>
+			(['reply', 'failure'] as const).map((outcome) => ({ ...reader, outcome })),
+		),
+	)(
+		'ignores its $outcome while the newer page loads on a $host transcript, combining $mode',
+		async ({ host, mode, newestFrom, pagedFrom, outcome }) => {
+			const { harness, transcript, loadEarlier, switchAwayAndBack } = await openReader(mode, host);
 			const error = silenceConsoleError();
 			const replies = holdRepliesFor(harness, CHAT_A);
-			const obsoletePage = view.scroll.requestPage('earlier', 'button');
+			const obsoletePage = loadEarlier();
 			await harness.flush();
-			harness.show(CHAT_B);
+			await switchAwayAndBack();
+			const currentPage = loadEarlier();
 			await harness.flush();
-			const again = harness.show(CHAT_A);
-			await harness.flush();
-			const currentPage = again.scroll.requestPage('earlier', 'button');
-			await harness.flush();
-			const newestOnly = ordinalRange(1041 - pageSize(mode), 1040);
-
 			expect(replies).toHaveLength(2);
-			expect(again.shownOrdinals()).toEqual(newestOnly);
-			expect(again.transcript.pageStates.earlier).toEqual(LOADING);
 
-			replies[0]?.resolve();
+			if (outcome === 'reply') replies[0]?.resolve();
+			else replies[0]?.reject(new ApiError(503, 'Synthetic outage', 'UNAVAILABLE'));
 			await harness.flush();
 			await expect(obsoletePage).resolves.toBe('invalidated');
 
-			expect(error).not.toHaveBeenCalled();
-			expect(again.shownOrdinals()).toEqual(newestOnly);
-			expect(again.transcript.pageStates.earlier).toEqual(LOADING);
+			expect(shownOrdinalsOf(transcript())).toEqual(ordinalRange(newestFrom, 1040));
+			expect(transcript().pageStates.earlier).toEqual(LOADING);
 
 			replies[1]?.resolve();
 			await expect(currentPage).resolves.toBe('loaded');
 
 			expect(error).not.toHaveBeenCalled();
-			expect(harness.server.trail()).toHaveLength(4);
-			expect(again.shownOrdinals()).toEqual(ordinalRange(1041 - 2 * pageSize(mode), 1040));
-			expect(again.transcript.pageStates.earlier).toEqual(IDLE);
+			expect(harness.server.requests(CHAT_A)).toHaveLength(3);
+			expect(shownOrdinalsOf(transcript())).toEqual(ordinalRange(pagedFrom, 1040));
+			expect(transcript().pageStates.earlier).toEqual(IDLE);
 		},
 	);
-
-	it.each(MODES)(
-		'is rejected without an error on a transcript that switches chats itself, combining $mode',
-		async ({ mode }) => {
-			const harness = paging(mode);
-			harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
-			const chat = harness.standalone();
-			const error = silenceConsoleError();
-			chat.activateChat(CHAT_A);
-			await chat.loadMessages(CHAT_A);
-			const replies = holdRepliesFor(harness, CHAT_A);
-			const shown = () => shownOrdinalsOf(chat);
-
-			const obsoletePage = chat.loadEarlierPage(CHAT_A);
-			await harness.flush();
-			chat.activateChat(CHAT_B);
-			chat.activateChat(CHAT_A);
-			const currentPage = chat.loadEarlierPage(CHAT_A);
-			await harness.flush();
-			const newestOnly = ordinalRange(1041 - Math.min(pageSize(mode), 100), 1040);
-
-			expect(replies).toHaveLength(2);
-			expect(shown()).toEqual(newestOnly);
-			expect(chat.pageStates.earlier).toEqual(LOADING);
-
-			replies[0]?.resolve();
-			await harness.flush();
-			await expect(obsoletePage).resolves.toBe('invalidated');
-
-			expect(error).not.toHaveBeenCalled();
-			expect(shown()).toEqual(newestOnly);
-			expect(chat.pageStates.earlier).toEqual(LOADING);
-
-			replies[1]?.resolve();
-			await expect(currentPage).resolves.toBe('loaded');
-
-			expect(error).not.toHaveBeenCalled();
-			expect(harness.server.trail()).toEqual(
-				mode === 'combined'
-					? [
-							newestRead(mode),
-							anchorsRead(641),
-							'POST combined-messages?chat=chat-a&backward&anchorsRemaining=75&cursorOrdinal=941&transcriptViewId=11111111-1111-4111-8111-111111111111',
-						]
-					: [newestRead(mode), rowsRead(50, 991), rowsRead(50, 991)],
-			);
-			expect(shown()).toEqual(ordinalRange(mode === 'combined' ? 641 : 941, 1040));
-			expect(chat.pageStates.earlier).toEqual(IDLE);
-		},
-	);
-
-	it.each(MODES)(
-		'ignores an obsolete failure while the newer page loads on mounted panels, combining $mode',
-		async ({ mode }) => {
-			const { harness, view } = await opened(mode);
-			harness.server.add(replyChat({ replies: 2, chatId: CHAT_B, transcriptViewId: VIEW_B }));
-			silenceConsoleError();
-			const replies = holdRepliesFor(harness, CHAT_A);
-			const obsoletePage = view.scroll.requestPage('earlier', 'button');
-			await harness.flush();
-			harness.show(CHAT_B);
-			await harness.flush();
-			const again = harness.show(CHAT_A);
-			await harness.flush();
-			const currentPage = again.scroll.requestPage('earlier', 'button');
-			await harness.flush();
-			const newestOnly = ordinalRange(1041 - pageSize(mode), 1040);
-
-			replies[0]?.reject(new ApiError(503, 'Synthetic outage', 'UNAVAILABLE'));
-			await harness.flush();
-			await obsoletePage;
-
-			expect(again.shownOrdinals()).toEqual(newestOnly);
-			expect(again.transcript.pageStates.earlier).toEqual(LOADING);
-
-			replies[1]?.resolve();
-			await currentPage;
-
-			expect(again.shownOrdinals()).toEqual(ordinalRange(1041 - 2 * pageSize(mode), 1040));
-			expect(again.transcript.pageStates.earlier).toEqual(IDLE);
-		},
-	);
-
-	it.each(MODES)(
-		'ignores an obsolete failure while the newer page loads on one transcript, combining $mode',
-		async ({ mode }) => {
-			const harness = paging(mode);
-			harness.server.add(replyChat({ replies: 130, toolCalls: 3 }));
-			const chat = harness.standalone();
-			silenceConsoleError();
-			chat.activateChat(CHAT_A);
-			await chat.loadMessages(CHAT_A);
-			const replies = holdRepliesFor(harness, CHAT_A);
-			const shown = () => shownOrdinalsOf(chat);
-
-			const obsoletePage = chat.loadEarlierPage(CHAT_A);
-			await harness.flush();
-			chat.activateChat(CHAT_B);
-			chat.activateChat(CHAT_A);
-			const currentPage = chat.loadEarlierPage(CHAT_A);
-			await harness.flush();
-			const newestOnly = ordinalRange(1041 - Math.min(pageSize(mode), 100), 1040);
-
-			replies[0]?.reject(new ApiError(503, 'Synthetic outage', 'UNAVAILABLE'));
-			await harness.flush();
-			await obsoletePage;
-
-			expect(shown()).toEqual(newestOnly);
-			expect(chat.pageStates.earlier).toEqual(LOADING);
-
-			replies[1]?.resolve();
-			await currentPage;
-
-			expect(shown()).toEqual(ordinalRange(mode === 'combined' ? 641 : 941, 1040));
-			expect(chat.pageStates.earlier).toEqual(IDLE);
-		},
-	);
-});
-
-describe('requests the transcript readers refuse', () => {
-	it.each([
-		{
-			name: 'a blank row view',
-			request: { chatId: CHAT_A, beforeOrdinal: 50, transcriptViewId: ' ' } satisfies ChatMessagesRequest,
-		},
-		{
-			name: 'a continuation without a view',
-			request: { chatId: CHAT_A, beforeOrdinal: 50 } as ChatMessagesRequest,
-		},
-		{
-			name: 'a zero limit',
-			request: { chatId: CHAT_A, limit: 0 } as ChatMessagesRequest,
-		},
-		{
-			name: 'a fractional limit',
-			request: { chatId: CHAT_A, limit: 1.5 } as ChatMessagesRequest,
-		},
-		{
-			name: 'a zero ordinal',
-			request: {
-				chatId: CHAT_A,
-				beforeOrdinal: 0,
-				transcriptViewId: VIEW_A,
-			} as ChatMessagesRequest,
-		},
-		{
-			name: 'a negative ordinal',
-			request: {
-				chatId: CHAT_A,
-				beforeOrdinal: -1,
-				transcriptViewId: VIEW_A,
-			} as ChatMessagesRequest,
-		},
-		{
-			name: 'activation on a continuation',
-			request: {
-				chatId: CHAT_A,
-				beforeOrdinal: 50,
-				transcriptViewId: VIEW_A,
-				purpose: 'activation',
-			} as unknown as ChatMessagesRequest,
-		},
-	])('rejects $name with 400', async ({ request }) => {
-		const harness = paging('uncombined');
-
-		harness.server.add(replyChat({ replies: 50 }));
-		await expect(harness.server.readRows(request)).rejects.toMatchObject({ status: 400 });
-	});
-
-	it.each([
-		{
-			name: 'a blank anchor view',
-			request: { chatId: CHAT_A, direction: 'backward', anchorsRemaining: 100, cursorOrdinal: 50, transcriptViewId: '' } satisfies TranscriptAnchorRequest,
-		},
-		{
-			name: 'a negative anchor budget',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: -1,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'an anchor budget above 200',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 201,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'a cursor without a view',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 100,
-				cursorOrdinal: 50,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'a zero backward cursor',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 100,
-				transcriptViewId: VIEW_A,
-				cursorOrdinal: 0,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'a negative cursor',
-			request: {
-				chatId: CHAT_A,
-				direction: 'forward',
-				anchorsRemaining: 100,
-				transcriptViewId: VIEW_A,
-				cursorOrdinal: -1,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'a watermark without a cursor',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 100,
-				transcriptViewId: VIEW_A,
-				watermarkOrdinal: 50,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'a watermark below its cursor',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 100,
-				transcriptViewId: VIEW_A,
-				cursorOrdinal: 52,
-				watermarkOrdinal: 50,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'zero anchors without a watermark',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 0,
-				transcriptViewId: VIEW_A,
-				cursorOrdinal: 50,
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'activation on a forward read',
-			request: {
-				chatId: CHAT_A,
-				direction: 'forward',
-				anchorsRemaining: 100,
-				purpose: 'activation',
-			} as TranscriptAnchorRequest,
-		},
-		{
-			name: 'activation on a backward continuation',
-			request: {
-				chatId: CHAT_A,
-				direction: 'backward',
-				anchorsRemaining: 100,
-				transcriptViewId: VIEW_A,
-				cursorOrdinal: 50,
-				purpose: 'activation',
-			} as TranscriptAnchorRequest,
-		},
-	])('rejects $name with 400', async ({ request }) => {
-		const harness = paging('combined');
-
-		harness.server.add(replyChat({ replies: 50 }));
-		await expect(harness.server.readAnchors(request)).rejects.toMatchObject({ status: 400 });
-	});
 });

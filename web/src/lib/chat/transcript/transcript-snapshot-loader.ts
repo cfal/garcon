@@ -14,7 +14,7 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'activeChatId'
 	| 'beginSnapshotLoad'
 	| 'chatMessages'
-	| 'pagingPolicy'
+	| 'combineMessages'
 	| 'entries'
 	| 'hasEarlierMessages'
 	| 'hasLaterMessages'
@@ -81,7 +81,7 @@ export class TranscriptSnapshotLoader {
 	}
 
 	retainWindow(messages: TranscriptMessage[], edge: 'earlier' | 'later', nextBeforeOrdinal: number | null) {
-		if (!this.host.pagingPolicy.windowVisibleRows) return { retainedMessages: messages, nextBeforeOrdinal };
+		if (this.host.combineMessages) return { retainedMessages: messages, nextBeforeOrdinal };
 		const retainedMessages = retainTranscriptEntries(messages, edge);
 		return {
 			retainedMessages,
@@ -210,20 +210,12 @@ export class TranscriptSnapshotLoader {
 				const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
 				if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
 				const demand = await loadTranscriptPageDemand({
-					request: planTranscriptPage(this.host.pagingPolicy, {
+					request: planTranscriptPage(this.host.combineMessages, {
 						chatId, direction: 'backward', purpose: options.purpose, minimumLimit: options.minimumLimit,
 					}),
 					knownHeads,
 					isCurrent,
-					isDisjoint: (page) => transcriptSnapshotInstallMode({
-						activeChatId: this.host.activeChatId,
-						chatId,
-						transcriptViewId: this.host.transcriptViewId,
-						entryCount: this.host.entries.length,
-						loadedThroughOrdinal: this.host.loadedThroughOrdinal,
-						nextBeforeOrdinal: this.host.nextBeforeOrdinal,
-						page,
-					}) === 'preserve-window',
+					isDisjoint: (page) => transcriptSnapshotInstallMode(this.host, chatId, page) === 'preserve-window',
 				});
 				if (demand.kind === 'invalidated' || !isCurrent()) {
 					this.host.abortSnapshotLoad(epoch);

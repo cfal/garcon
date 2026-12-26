@@ -18,7 +18,6 @@ import {
 import { getCombinedChatMessages } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { loadScriptRequestPages } from '../script-request-pages.js';
-import { transcriptPagingPolicy } from '../transcript-paging-policy.js';
 import {
 	countTranscriptAnchors,
 	loadTranscriptPageDemand,
@@ -64,7 +63,7 @@ describe('anchor first-install demand', () => {
 	it('returns a hidden edge chunk to the loader before spending another response', async () => {
 		pages(chunk({ messages: [], anchorsRemaining: 100 }));
 		const result = await loadTranscriptPageDemand({
-			request: planTranscriptPage(transcriptPagingPolicy(true), {
+			request: planTranscriptPage(true, {
 				chatId: request.chatId,
 				direction: 'backward',
 				transcriptViewId: 'synthetic-view',

@@ -584,13 +584,13 @@ describe('WorkspaceRoot run replacement reading position', () => {
 		window.dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
 		await tick();
 		expect(panels.panel(main)).toBe(first);
-		expect(first.transcript.pagingPolicy.windowVisibleRows).toBe(true);
-		expect(second.transcript.pagingPolicy.windowVisibleRows).toBe(true);
+		expect(first.transcript.combineMessages).toBe(false);
+		expect(second.transcript.combineMessages).toBe(false);
 		publish([{ type: 'set-fullscreen-window', windowId: null }]);
 		localSettings.toggle('combineToolUseMessages');
 		await tick();
 		expect(panels.panel(files)).toBe(second);
-		expect(second.transcript.pagingPolicy.windowVisibleRows).toBe(false);
+		expect(second.transcript.combineMessages).toBe(true);
 		replaceWindowChatWithRun(publish);
 		await tick();
 		expect(panels.hasInactiveWindow('chat-a')).toBe(true);

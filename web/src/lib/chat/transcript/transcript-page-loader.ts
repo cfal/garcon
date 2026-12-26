@@ -1,10 +1,10 @@
-import type { TranscriptPagingPolicy } from './transcript-paging-policy.js';
 import {
 	type ChatHistoryState,
 	type TranscriptMessage,
 	type TranscriptPage,
 } from '$shared/chat-view';
 import {
+	TRANSCRIPT_ANCHOR_TARGET,
 	transcriptAnchorContinuation,
 	type TranscriptAnchorRequest,
 	type TranscriptAnchorPage,
@@ -21,7 +21,7 @@ import {
 } from './transcript-page-progress.js';
 
 interface TranscriptPageHost {
-	readonly pagingPolicy: TranscriptPagingPolicy;
+	readonly combineMessages: boolean;
 	activeChatId: string | null;
 	transcriptViewId: string;
 	entries: TranscriptMessage[];
@@ -79,13 +79,13 @@ export class TranscriptPageLoader {
 	}
 
 	seed(direction: TranscriptPageDirection, request: TranscriptAnchorRequest | null): void {
-		this.#pending[direction] = this.host.pagingPolicy.anchorTarget !== null ? request : null;
+		this.#pending[direction] = request;
 		this.options.onDemandSeeded();
 	}
 
 	seedRestoredAnchorTarget(chatId: string): void {
-		if (this.host.pagingPolicy.anchorTarget === null) return;
-		this.#seedEarlierRemainder(chatId, this.host.pagingPolicy.anchorTarget - countTranscriptAnchors(this.host.entries));
+		if (!this.host.combineMessages) return;
+		this.#seedEarlierRemainder(chatId, TRANSCRIPT_ANCHOR_TARGET - countTranscriptAnchors(this.host.entries));
 	}
 
 	#seedEarlierRemainder(chatId: string, anchorsRemaining: number): void {
@@ -95,7 +95,7 @@ export class TranscriptPageLoader {
 		} : null);
 	}
 
-	seedAnchorSnapshot(chatId: string, snapshot: TranscriptAnchorSnapshot, olderAnchors = 0): void {
+	seedAnchorSnapshot(chatId: string, snapshot: TranscriptAnchorSnapshot): void {
 		const chunk = snapshot.finalChunk;
 		if (chunk.direction === 'forward') {
 			this.seed('later', chunk.endOrdinal - 1 === this.host.loadedThroughOrdinal
@@ -103,7 +103,7 @@ export class TranscriptPageLoader {
 		} else if (this.host.nextBeforeOrdinal === chunk.startOrdinal) {
 			this.seed('earlier', transcriptAnchorContinuation(chunk));
 		} else {
-			this.#seedEarlierRemainder(chatId, chunk.anchorsRemaining - olderAnchors);
+			this.#seedEarlierRemainder(chatId, chunk.anchorsRemaining - countTranscriptAnchors(this.host.entries, chunk.startOrdinal));
 		}
 	}
 
@@ -121,22 +121,12 @@ export class TranscriptPageLoader {
 		}
 		if (!chatId || !this.#canLoad(direction)) return Promise.resolve('exhausted');
 
-		const transcriptViewId = this.host.transcriptViewId;
-		const operationEpoch = this.#operationEpoch;
-		const lastOrdinal = this.host.lastOrdinal;
 		const retryError =
 			this.host.pageStates[direction].status === 'error'
 				? this.host.pageStates[direction].error
 				: null;
 		this.host.pageStates[direction] = { status: 'loading', error: retryError };
-		const loadPromise = this.#performLoad(
-			direction,
-			chatId,
-			transcriptViewId,
-			operationEpoch,
-			lastOrdinal,
-			options,
-		);
+		const loadPromise = this.#performLoad(direction, chatId, options);
 		this.#loadPromise = loadPromise;
 		this.#loadingChatId = chatId;
 		this.#loadingDirection = direction;
@@ -172,16 +162,18 @@ export class TranscriptPageLoader {
 	async #performLoad(
 		direction: TranscriptPageDirection,
 		chatId: string,
-		transcriptViewId: string,
-		operationEpoch: number,
-		lastOrdinal: number,
 		options: TranscriptPageLoadOptions,
 	): Promise<TranscriptPageLoadResult> {
-		const policy = this.host.pagingPolicy;
+		const { transcriptViewId, lastOrdinal } = this.host;
+		const operationEpoch = this.#operationEpoch;
 		const earlier = direction === 'earlier';
 		const boundary = () => earlier ? this.host.nextBeforeOrdinal : this.host.loadedThroughOrdinal;
-		const isCurrent = () => this.#isCurrent(chatId, transcriptViewId, operationEpoch);
-		const canApply = () => this.#canApply(chatId, transcriptViewId, operationEpoch, options.applicationGate);
+		const isCurrent = () => this.#operationEpoch === operationEpoch
+			&& this.host.activeChatId === chatId
+			&& this.host.transcriptViewId === transcriptViewId;
+		const canApply = async () => isCurrent()
+			&& (!options.applicationGate || (await options.applicationGate()) === 'apply')
+			&& isCurrent();
 		const throughOrdinal = earlier ? undefined : lastOrdinal;
 		let progressed = false;
 		try {
@@ -190,9 +182,9 @@ export class TranscriptPageLoader {
 				if (cursorOrdinal === null || !consumeTranscriptRawFetch(options.rawFetchBudget)) {
 					return progressed ? 'loaded' : 'exhausted';
 				}
-				const pending = policy.anchorTarget === null ? null : this.#pending[direction];
+				const pending = this.#pending[direction];
 				const request = pending?.transcriptViewId === transcriptViewId && pending.cursorOrdinal === cursorOrdinal
-					? pending : planTranscriptPage(policy, {
+					? pending : planTranscriptPage(this.host.combineMessages, {
 						chatId, transcriptViewId, cursorOrdinal, throughOrdinal, direction: earlier ? 'backward' : 'forward',
 					});
 				const anchored = 'anchorsRemaining' in request;
@@ -222,15 +214,14 @@ export class TranscriptPageLoader {
 				}
 				const { page, finalChunk } = result;
 				if (anchored && (!(await canApply()) || boundary() !== cursorOrdinal)) return 'invalidated';
-				const status = this.#publishPage(direction, cursorOrdinal, page, finalChunk, options.targetOrdinal, policy);
+				const status = this.#publishPage(direction, cursorOrdinal, page, finalChunk, options.targetOrdinal);
 				if (status) return status;
 				progressed = true;
 			} while (isCurrent());
 			return 'invalidated';
 		} catch (error) {
 			if (!isCurrent()) return 'invalidated';
-			const canPublish = policy.anchorTarget === null ? await canApply() : isCurrent();
-			if (canPublish) {
+			if (this.host.combineMessages || await canApply()) {
 				this.host.pageStates[direction] = {
 					status: 'error',
 					error: error instanceof Error ? error.message : 'Page load failed',
@@ -247,11 +238,10 @@ export class TranscriptPageLoader {
 		page: TranscriptPage,
 		chunk: TranscriptAnchorPage | undefined,
 		targetOrdinal: number | undefined,
-		policy: TranscriptPagingPolicy,
 	): TranscriptPageLoadResult | null {
 		const earlier = direction === 'earlier';
 		const advanced = chunk ? chunk.startOrdinal < chunk.endOrdinal : page.messages.length > 0;
-		this.#applyPage(direction, page, advanced, policy);
+		this.#applyPage(direction, page, advanced, !chunk);
 		if (chunk && earlier && advanced) {
 			this.options.onEarlierPageProgress(chunk.chatId, cursorOrdinal, page);
 		}
@@ -268,10 +258,9 @@ export class TranscriptPageLoader {
 		direction: TranscriptPageDirection,
 		page: TranscriptPage,
 		advanced: boolean,
-		policy: TranscriptPagingPolicy,
+		raw: boolean,
 	): void {
 		const earlier = direction === 'earlier';
-		const raw = policy.anchorTarget === null;
 		if (earlier) {
 			this.host.nextBeforeOrdinal = page.nextBeforeOrdinal;
 			this.host.hasEarlierMessages = page.nextBeforeOrdinal !== null;
@@ -284,30 +273,11 @@ export class TranscriptPageLoader {
 		}
 		if (!advanced) return;
 		this.host.entries = earlier ? [...page.messages, ...this.host.entries] : [...this.host.entries, ...page.messages];
-		if (!policy.windowVisibleRows) return;
+		if (!raw) return;
 		this.host.visibleMessageCount += page.messages.length;
 		if (!earlier && !this.host.hasLaterMessages) {
 			this.host.visibleMessageCount = Math.min(this.host.visibleMessageCount, this.host.displayMessageCount);
 		}
-	}
-
-	#isCurrent(chatId: string, transcriptViewId: string, operationEpoch: number): boolean {
-		return (
-			this.#operationEpoch === operationEpoch &&
-			this.host.activeChatId === chatId &&
-			this.host.transcriptViewId === transcriptViewId
-		);
-	}
-
-	async #canApply(
-		chatId: string,
-		transcriptViewId: string,
-		operationEpoch: number,
-		applicationGate: TranscriptPageApplicationGate | undefined,
-	): Promise<boolean> {
-		if (!this.#isCurrent(chatId, transcriptViewId, operationEpoch)) return false;
-		if (applicationGate && (await applicationGate()) !== 'apply') return false;
-		return this.#isCurrent(chatId, transcriptViewId, operationEpoch);
 	}
 
 	#finish(

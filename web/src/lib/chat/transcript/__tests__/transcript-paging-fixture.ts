@@ -6,7 +6,6 @@ import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-
 import {
 	ConversationPanelRegistry,
 	type ConversationPanelDescriptor,
-	type ConversationPanelPresentationPort,
 	type ConversationPanelRegistration,
 } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import {
@@ -53,6 +52,11 @@ import {
 	type TranscriptAnchorResponse,
 } from '$shared/transcript-anchor-page';
 
+vi.mock('$lib/api/chats.js', () => ({
+	getChatMessages: vi.fn(),
+	getCombinedChatMessages: vi.fn(),
+}));
+
 const TIME = '2026-01-01T00:00:00.000Z';
 const MAIN_SURFACE: ChatViewSurfaceId = 'chat-view:window-main';
 const MAIN_WINDOW: WorkspaceWindowId = 'window-main';
@@ -72,7 +76,7 @@ export const CHAT_B = 'chat-b';
 export const VIEW_A = '11111111-1111-4111-8111-111111111111';
 export const VIEW_B = '22222222-2222-4222-8222-222222222222';
 
-export interface SyntheticChat {
+interface SyntheticChat {
 	readonly chatId: string;
 	transcriptViewId: string;
 	rows: (ChatMessage | null)[];
@@ -98,6 +102,10 @@ export const toolResult = (index: number): ChatMessage =>
 
 export function rowsPerReply(toolCalls: number): number {
 	return 2 + 2 * toolCalls;
+}
+
+export function pageSize(mode: PagingMode): number {
+	return mode === 'combined' ? 400 : 50;
 }
 
 export function ordinalRange(first: number, last: number): number[] {
@@ -159,6 +167,10 @@ export function newestRead(mode: PagingMode, transcriptViewId?: string): string 
 				limit: 50,
 				...(transcriptViewId === undefined ? {} : { transcriptViewId }),
 			});
+}
+
+export function activationRead(mode: PagingMode): string {
+	return `${newestRead(mode)}&purpose=activation`;
 }
 
 function requestLine(note: TranscriptRequestNote): string {
@@ -268,23 +280,10 @@ class SyntheticTranscriptServer {
 		chat.rows = [...rows];
 	}
 
-	newestPage(chatId: string, limit = DEFAULT_ROW_LIMIT): TranscriptPage {
-		const chat = this.chat(chatId);
-		const oldest = Math.max(1, chat.rows.length - limit + 1);
-		const messages: TranscriptMessage[] = [];
-		for (let ordinal = oldest; ordinal <= chat.rows.length; ordinal += 1) {
-			const message = chat.rows[ordinal - 1];
-			if (message !== null) messages.push({ ordinal, message });
-		}
-		return {
-			transcriptViewId: chat.transcriptViewId,
-			messages,
-			lastOrdinal: chat.rows.length,
-			pageOldestOrdinal: messages[0]?.ordinal ?? 0,
-			pageNewestOrdinal: chat.rows.length,
-			nextBeforeOrdinal: oldest > 1 ? oldest : null,
-			hasMore: oldest > 1,
-		};
+	newestPage(chatId: string): TranscriptPage {
+		const reply = this.#rowsReply({ chatId }, DEFAULT_ROW_LIMIT);
+		if (reply.transcriptViewId === undefined) throw new Error('Synthetic history is unavailable');
+		return reply;
 	}
 
 	requests(chatId?: string): TranscriptRequestNote[] {
@@ -341,86 +340,9 @@ class SyntheticTranscriptServer {
 		}
 	}
 
-	#refuse(message: string): never {
-		throw new ApiError(400, message, 'VALIDATION_FAILED');
-	}
-
-	#assertPositiveInteger(value: number | undefined, name: string): void {
-		if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
-			this.#refuse(`${name} must be a positive integer`);
-		}
-	}
-
-	#assertOrdinal(value: number | undefined, name: string): void {
-		if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
-			this.#refuse(`${name} must be a non-negative integer`);
-		}
-	}
-
-	#validateRowsRequest(request: ChatMessagesRequest): void {
-		this.#assertPositiveInteger(request.limit, 'limit');
-		this.#assertPositiveInteger(request.beforeOrdinal, 'beforeOrdinal');
-		if (request.beforeOrdinal !== undefined && !request.transcriptViewId?.trim()) {
-			this.#refuse('transcriptViewId query parameter is required for earlier pages');
-		}
-		if (request.beforeOrdinal !== undefined && request.purpose !== undefined) {
-			this.#refuse('activation purpose is valid only for newest history');
-		}
-	}
-
-	#validateAnchorsRequest(request: TranscriptAnchorRequest): void {
-		this.#assertOrdinal(request.anchorsRemaining, 'anchorsRemaining');
-		this.#assertOrdinal(request.cursorOrdinal, 'cursorOrdinal');
-		this.#assertOrdinal(request.watermarkOrdinal, 'watermarkOrdinal');
-		if (request.anchorsRemaining > 200) this.#refuse('anchor budget exceeds maximum');
-		if (request.transcriptViewId?.trim() === '') this.#refuse('view must be nonblank');
-		if (request.cursorOrdinal !== undefined && request.transcriptViewId === undefined) {
-			this.#refuse('cursor requires a view');
-		}
-		if (request.direction === 'backward' && request.cursorOrdinal === 0) {
-			this.#refuse('backward cursor must be positive');
-		}
-		if (request.watermarkOrdinal !== undefined && request.cursorOrdinal === undefined) {
-			this.#refuse('watermark requires a view and cursor');
-		}
-		if (request.watermarkOrdinal === Number.MAX_SAFE_INTEGER) {
-			this.#refuse('watermark exceeds maximum');
-		}
-		if (
-			request.watermarkOrdinal !== undefined &&
-			request.cursorOrdinal !== undefined &&
-			request.cursorOrdinal > request.watermarkOrdinal + (request.direction === 'backward' ? 1 : 0)
-		) {
-			this.#refuse('cursor exceeds watermark');
-		}
-		if (request.watermarkOrdinal === undefined && request.anchorsRemaining === 0) {
-			this.#refuse('zero budget requires a continuation');
-		}
-		const initialBackward =
-			request.direction === 'backward' &&
-			request.cursorOrdinal === undefined &&
-			request.watermarkOrdinal === undefined;
-		if (request.purpose !== undefined && !initialBackward) {
-			this.#refuse('activation requires initial backward history');
-		}
-	}
-
 	readonly readRows = (async (request: ChatMessagesRequest): Promise<ChatHistoryResponse> => {
-		this.#validateRowsRequest(request);
 		const limit = Math.min(request.limit ?? DEFAULT_ROW_LIMIT, CHAT_MESSAGES_MAX_LIMIT);
-		return this.#admit(
-			{
-				endpoint: 'rows',
-				chatId: request.chatId,
-				limit,
-				...(request.beforeOrdinal === undefined ? {} : { beforeOrdinal: request.beforeOrdinal }),
-				...(request.transcriptViewId === undefined
-					? {}
-					: { transcriptViewId: request.transcriptViewId }),
-				...(request.purpose === undefined ? {} : { purpose: request.purpose }),
-			},
-			() => this.#rowsReply(request, limit),
-		);
+		return this.#admit({ endpoint: 'rows', ...request, limit }, () => this.#rowsReply(request, limit));
 	}) satisfies typeof getChatMessages;
 
 	#rowsReply(request: ChatMessagesRequest, limit: number): ChatHistoryResponse {
@@ -449,25 +371,9 @@ class SyntheticTranscriptServer {
 		});
 	}
 
-	readonly readAnchors = (async (
-		request: TranscriptAnchorRequest,
-	): Promise<TranscriptAnchorResponse> => {
-		this.#validateAnchorsRequest(request);
-		return this.#admit(
-			{
-				endpoint: 'anchors',
-				chatId: request.chatId,
-				direction: request.direction,
-				anchorsRemaining: request.anchorsRemaining,
-				...(request.cursorOrdinal === undefined ? {} : { cursorOrdinal: request.cursorOrdinal }),
-				...(request.transcriptViewId === undefined
-					? {}
-					: { transcriptViewId: request.transcriptViewId }),
-				...(request.purpose === undefined ? {} : { purpose: request.purpose }),
-			},
-			() => this.#anchorsReply(request),
-		);
-	}) satisfies typeof getCombinedChatMessages;
+	readonly readAnchors = (async (request: TranscriptAnchorRequest): Promise<TranscriptAnchorResponse> =>
+		this.#admit({ endpoint: 'anchors', ...request }, () => this.#anchorsReply(request))
+	) satisfies typeof getCombinedChatMessages;
 
 	#anchorsReply(request: TranscriptAnchorRequest): TranscriptAnchorResponse {
 		const chat = this.#currentChat(request.chatId);
@@ -487,7 +393,7 @@ class SyntheticTranscriptServer {
 		let anchorsRemaining = request.anchorsRemaining;
 		let pageStatus: TranscriptAnchorPage['pageStatus'] = 'exhausted';
 		const accepted: TranscriptMessage[] = [];
-		const atEdge = () => (backward ? cursor === 1 : cursor === watermark);
+		const atEdge = () => (backward ? cursor <= 1 : cursor >= watermark);
 		while (!atEdge()) {
 			const ordinal = backward ? cursor - 1 : cursor + 1;
 			const message = chat.rows[ordinal - 1] ?? null;
@@ -709,37 +615,6 @@ class ReadingViewport implements ConversationViewportPort {
 	}
 }
 
-class ReadingPresentation implements ConversationPanelPresentationPort {
-	constructor(
-		private readonly container: HTMLDivElement,
-		private readonly viewport: ReadingViewport,
-		private readonly panel: ConversationPanelRegistration,
-	) {}
-
-	getScrollContainer(): HTMLDivElement {
-		return this.container;
-	}
-
-	getViewport(): ConversationViewportPort {
-		return this.viewport;
-	}
-
-	getQueueContainer(): undefined {
-		return undefined;
-	}
-
-	captureRestoreTarget(): ConversationPanelRestoreTarget | null {
-		return this.viewport.captureReadingTarget(
-			this.panel.transcript.transcriptViewId,
-			this.panel.scroll.isPinnedToBottom,
-		);
-	}
-
-	prepareForHide(): void {}
-
-	closeTransients(): void {}
-}
-
 export class OpenChat {
 	#initialRestoreSettled = false;
 
@@ -803,9 +678,6 @@ export class TranscriptPagingHarness {
 	readonly #standalone: ActiveTranscriptState[] = [];
 
 	constructor(readonly mode: PagingMode) {
-		if (mode !== 'combined' && mode !== 'uncombined') {
-			throw new Error(`Unknown paging mode: ${String(mode)}`);
-		}
 		this.server.serve();
 		const lifecycle = new ConversationLifecycleState();
 		this.registry = new ConversationPanelRegistry({
@@ -867,7 +739,17 @@ export class TranscriptPagingHarness {
 		const container = document.createElement('div');
 		Object.defineProperty(container, 'clientHeight', { configurable: true, get: () => heightPx });
 		const viewport = new ReadingViewport(() => panel.transcript.visibleRows, container);
-		panel.attachPresentation(new ReadingPresentation(container, viewport, panel));
+		panel.attachPresentation({
+			getScrollContainer: () => container,
+			getViewport: () => viewport,
+			getQueueContainer: () => undefined,
+			captureRestoreTarget: () => viewport.captureReadingTarget(
+				panel.transcript.transcriptViewId,
+				panel.scroll.isPinnedToBottom,
+			),
+			prepareForHide: () => {},
+			closeTransients: () => {},
+		});
 		const open = new OpenChat(panel.chatId, panel, viewport);
 		this.#shown.push(open);
 		return open;
@@ -910,7 +792,7 @@ export class TranscriptPagingHarness {
 	}
 }
 
-export function pagingTestSetup(): (mode: PagingMode) => TranscriptPagingHarness {
+export function pagingTestSetup() {
 	const harnesses: TranscriptPagingHarness[] = [];
 	beforeEach(() => {
 		localStorage.clear();
@@ -920,9 +802,17 @@ export function pagingTestSetup(): (mode: PagingMode) => TranscriptPagingHarness
 		for (const harness of harnesses.splice(0)) harness.dispose();
 		vi.restoreAllMocks();
 	});
-	return (mode) => {
+	const paging = (mode: PagingMode) => {
 		const harness = new TranscriptPagingHarness(mode);
 		harnesses.push(harness);
 		return harness;
 	};
+	const opened = async (mode: PagingMode, replies = 130) => {
+		const harness = paging(mode);
+		harness.server.add(replyChat({ replies, toolCalls: 3 }));
+		const view = harness.show(CHAT_A);
+		await harness.settle();
+		return { harness, view };
+	};
+	return { paging, opened };
 }

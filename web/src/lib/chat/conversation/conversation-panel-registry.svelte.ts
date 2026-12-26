@@ -1,4 +1,3 @@
-import { transcriptPagingPolicy } from '$lib/chat/transcript/transcript-paging-policy.js';
 import { PanelRegistration, type ConversationPanelRegistration, type ConversationPanelSnapshotAdmission } from './conversation-panel-registration.js';
 export type { ConversationPanelRegistration, ConversationPanelPresentationPort, ConversationPanelSnapshotAdmission } from './conversation-panel-registration.js';
 import type {
@@ -111,7 +110,6 @@ function waitForSnapshot(snapshot: Promise<unknown>, signal: AbortSignal): Promi
 
 export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 	#combineMessages: boolean;
-	readonly #fallbackRestarts = new Set<() => void>();
 	#panels = new Map<ChatViewSurfaceId, PanelRegistration>();
 	#inactiveWindows = new InactiveTranscriptWindowStore();
 	#restoreTargets = new Map<ChatViewSurfaceId, StoredRestoreTarget>();
@@ -160,11 +158,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#combineMessages = options.combineMessages ?? false;
 	}
 
-	onFallbackRestart(restart: () => void): () => void {
-		this.#fallbackRestarts.add(restart);
-		return () => this.#fallbackRestarts.delete(restart);
-	}
-
 	setCombineMessages(enabled: boolean): void {
 		if (this.#combineMessages === enabled) return;
 		const targets = [...this.#panels.values()].map(panel => ({
@@ -174,12 +167,11 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const pending = this.#snapshotLoads;
 		this.#snapshotLoads = new Map();
 		this.#combineMessages = enabled;
-		if (!transcriptPagingPolicy(enabled).parkWindows) this.#inactiveWindows.clear();
+		if (!enabled) this.#inactiveWindows.clear();
 		const restores = targets.map(({ panel, target }) =>
 			panel.prepareRegroup(enabled, target, pending.get(panel.chatId)?.requested),
 		);
 		for (const restore of restores) restore();
-		for (const restart of [...this.#fallbackRestarts]) restart();
 		for (const [chatId, read] of pending) {
 			const replacement = this.#snapshotLoads.get(chatId);
 			if (replacement && read.refreshRequired) replacement.refreshRequired = true;
@@ -261,7 +253,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.options.cache.setMountedChatIds(mounted.map((item) => item.chatId));
 		const desired = new Map(mounted.map((item) => [item.surfaceId, item]));
 		const admittedChatIds = new Set<string>();
-		const retainInactive = transcriptPagingPolicy(this.#combineMessages).parkWindows;
+		const retainInactive = this.#combineMessages;
 		const retainedForIncoming = new Map<ChatViewSurfaceId, InactiveTranscriptWindow | null>();
 		if (retainInactive) {
 			for (const item of visible) {
@@ -395,7 +387,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	loadChatSnapshot(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<boolean> {
 		if (!this.#findAdmittedPanel(chatId)) return Promise.resolve(false);
-		const minimumLimit = transcriptPagingPolicy(this.#combineMessages).restoreLimit(options.minimumLimit);
+		const minimumLimit = this.#combineMessages ? 0 : options.minimumLimit ?? 0;
 		const loads = this.#snapshotLoads;
 		const pending = loads.get(chatId);
 		if (pending) {
@@ -778,7 +770,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#restoreTargets.clear();
 		this.#pendingSurfaceTransfers.clear();
 		this.#snapshotLoads.clear();
-		this.#fallbackRestarts.clear();
 		this.#mounted = [];
 		this.options.cache.setMountedChatIds([]);
 	}
