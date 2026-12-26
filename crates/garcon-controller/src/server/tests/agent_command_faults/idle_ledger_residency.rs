@@ -11,7 +11,7 @@ fn chat_id(index: usize) -> String {
     }
 }
 
-async fn add_session_chat(fixture: &Fixture, chat: &str) -> TranscriptViewId {
+pub(super) async fn add_session_chat(fixture: &Fixture, chat: &str) -> TranscriptViewId {
     let surface = fixture.controller.chats();
     let established = session();
     let mut entry = NewChatRegistryEntry::new(

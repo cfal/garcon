@@ -288,6 +288,17 @@ impl Ports {
         let key = store.capture_chat_key(chat).ok()?;
         let pin = store.probe_existing_pinned(&key).await.ok()??;
         let view = store.current_view_for_pin(&key, &pin).ok()??;
+        let stop = stop.child_token();
+        let _stopping = self.coordinator.on_stop_requested({
+            let stop = stop.clone();
+            let id = chat.clone();
+            move |target| {
+                if target == id.as_str() {
+                    stop.cancel();
+                }
+            }
+        });
+        let initial = self.scope.chats.get_chat(chat)?;
         let current = || {
             !stop.is_cancelled()
                 && !driver.has_scripts(chat)
@@ -297,11 +308,15 @@ impl Ports {
                     .ok()
                     .flatten()
                     .is_some_and(|v| v.view_id == view.view_id)
-                && self
-                    .scope
-                    .chats
-                    .script_policy(chat)
-                    .is_some_and(|policy| self.scope.executors.is_ready(&policy.executor_id))
+                && self.scope.chats.get_chat(chat).is_some_and(|entry| {
+                    entry.project_path == initial.project_path
+                        && entry.executor_id == initial.executor_id
+                        && entry.agent_ownership_epoch == initial.agent_ownership_epoch
+                        && self
+                            .scope
+                            .executors
+                            .is_ready(&effective_executor_id(entry.executor_id.as_deref()))
+                })
         };
         if !current() {
             return None;
@@ -326,10 +341,21 @@ impl Ports {
         };
         let mut row = None;
         let mut claimed = false;
-        let claim = async |idle: bool| {
+        let claim = async |reservation: Option<garcon_execution::types::DirectTurnReservation>| {
+            use garcon_interface::execution::AgentExecutionAdmission;
+            let valid = || {
+                current()
+                    && reservation.as_ref().is_none_or(|turn| {
+                        !turn.execution_admission.signal().is_cancelled()
+                            && self
+                                .coordinator
+                                .assert_direct_turn_reservation_active(turn)
+                                .is_ok()
+                    })
+            };
             self.reports.claiming.borrow_mut().insert(id.to_string());
             if !self.can_receive_report(chat).await
-                || !current()
+                || !valid()
                 || !journal
                     .set_report_claimed(id.to_string(), true)
                     .await
@@ -338,14 +364,14 @@ impl Ports {
                 return None;
             }
             claimed = true;
-            if !self.can_receive_report(chat).await || !current() {
+            if !self.can_receive_report(chat).await || !valid() {
                 return None;
             }
             let show = self.scope.disclose(&rights);
             let text = report_text(&header, if show { run.terminal } else { None });
             let content =
                 garcon_contract::garcon_commands::garcon_message_content(Some(&id), &text);
-            if idle {
+            if reservation.is_some() {
                 append(&text).ok()?;
             } else {
                 row = Some(text);
@@ -364,14 +390,14 @@ impl Ports {
         };
         let result = self
             .coordinator
-            .deliver_workflow_report(chat, view.view_id.as_str(), async |idle| {
-                self.scope
-                    .chat_lock
-                    .run_exclusive(&format!("chat:{chat}"), || claim(idle), Some(stop))
-                    .await
-                    .ok()
-                    .flatten()
-            })
+            .deliver_workflow_report(
+                chat,
+                view.view_id.as_str(),
+                &self.scope.chat_lock,
+                &stop,
+                current,
+                claim,
+            )
             .await;
         if claimed && matches!(result, Ok(false)) {
             if let Err(error) = journal.set_report_claimed(id.to_string(), false).await {

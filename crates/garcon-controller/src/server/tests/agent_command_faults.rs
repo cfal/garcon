@@ -1263,6 +1263,24 @@ async fn workflow_report_survives_a_removed_model() {
         .await;
 }
 
+#[tokio::test]
+async fn workflow_report_rechecks_the_chat_before_reserving() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["no-folder", "new-model", "stop-waiting"] {
+                check_report_delivery(case).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_does_not_wait_for_other_executors_to_accept() {
+    LocalSet::new()
+        .run_until(check_report_delivery("disconnected"))
+        .await;
+}
+
 async fn check_report_delivery(case: &str) {
     use garcon_contract::{chat_id::ChatId, workflows::WorkflowRunOrigin};
     use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
@@ -1289,7 +1307,11 @@ async fn check_report_delivery(case: &str) {
         .into())),
         _ => None,
     });
-    let f = Fixture::open_using(true, provider).await;
+    let f = if case == "no-folder" {
+        provider::event_wiring::missing_project_fixture().await
+    } else {
+        Fixture::open_using(true, provider).await
+    };
     grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
     let mut release = if busy || matches!(case, "stop" | "uncertain" | "refused") {
         Some(http_queue::start_held_run(&f).await.1)
@@ -1443,7 +1465,36 @@ async fn check_report_delivery(case: &str) {
             stop(&format!("178372590000033{n}"), &owner).await;
         }
     }
+    let mut stalled = Vec::new();
+    if case == "disconnected" {
+        for n in 0..4 {
+            let owner = ChatId::parse_str(&format!("178372590000023{n}")).unwrap();
+            idle_ledger_residency::add_session_chat(&f, &owner).await;
+            let (entered, waiting) = oneshot::channel();
+            let (disconnect, held) = oneshot::channel();
+            f.provider
+                .resume_admission_barrier
+                .set(Some((entered, held)));
+            stop(&format!("178372590000033{n}"), &owner).await;
+            timeout(WAIT, waiting).await.unwrap().unwrap();
+            stalled.push(disconnect);
+        }
+    }
     let expected_version = start(&id, &parent).await;
+    let inspection = matches!(case, "new-model" | "stop-waiting").then(|| {
+        let (entered, waiting) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        f.provider.project_barrier.set(Some((entered, held)));
+        (waiting, release)
+    });
+    let reservations = Rc::new(std::cell::Cell::new(0));
+    let _turns = f.execution().on_turn_started({
+        let reservations = reservations.clone();
+        move |_, _| {
+            reservations.set(reservations.get() + 1);
+            Ok(())
+        }
+    });
     service
         .journal
         .commit(
@@ -1471,6 +1522,57 @@ async fn check_report_delivery(case: &str) {
         )
         .await
         .unwrap();
+    if let Some((waiting, release)) = inspection {
+        timeout(WAIT, waiting).await.unwrap().unwrap();
+        let chats = f.controller.chats();
+        let lock = &chats.execution.start_commands.support.chat_mutation_lock;
+        lock.run_exclusive(
+            &format!("chat:{CHAT}"),
+            || async {
+                release.send(()).unwrap();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                assert_eq!(reservations.get(), 0);
+                if case == "new-model" {
+                    service
+                        .registry
+                        .update_chat(
+                            CHAT,
+                            garcon_chats::store::ChatRegistryPatch {
+                                model: Some("updated-model".into()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                    f.provider.before_resume.set(Some(Box::new(|request| {
+                        assert_eq!(request.context.model, "updated-model");
+                    })));
+                } else {
+                    chats
+                        .execution
+                        .session_commands
+                        .queue
+                        .stop_active_turn(CHAT)
+                        .await
+                        .unwrap();
+                }
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    if matches!(case, "no-folder" | "stop-waiting") {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(reservations.get(), 0, "{case}");
+        assert_eq!(
+            service.journal.pending_reports().await.unwrap(),
+            [id.as_str()]
+        );
+        assert!(f.provider.resumed.borrow().is_empty());
+        drop(service);
+        timeout(WAIT, f.close()).await.unwrap();
+        return;
+    }
     if matches!(case, "missing" | "damaged") {
         let path = f
             ._root
@@ -1620,6 +1722,20 @@ async fn check_report_delivery(case: &str) {
     if case == "stale" {
         assert!(service.journal.pending_reports().await.unwrap().is_empty());
     }
+    if case == "disconnected" {
+        assert_eq!(stalled.len(), 4);
+        drop(stalled);
+        timeout(WAIT, f.execution().wait_for_dispatches())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(service.journal.pending_reports().await.unwrap().is_empty());
+        assert_eq!(f.provider.resumed.borrow().len(), 5);
+        drop(_pin);
+        drop(service);
+        timeout(WAIT, f.close()).await.unwrap();
+        return;
+    }
     if case == "offline" {
         assert_eq!(service.journal.pending_reports().await.unwrap().len(), 4);
     }
@@ -1654,6 +1770,7 @@ async fn check_report_delivery(case: &str) {
         matches!(
             case,
             "idle"
+                | "new-model"
                 | "offline"
                 | "busy"
                 | "stop"

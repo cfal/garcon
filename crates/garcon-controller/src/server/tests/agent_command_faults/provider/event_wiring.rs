@@ -189,6 +189,12 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     }
 }
 
+pub(in crate::server::tests::agent_command_faults) async fn missing_project_fixture() -> Fixture {
+    let (fixture, project) = project_fault_fixture(None).await;
+    project.missing.set(true);
+    fixture
+}
+
 async fn project_fault_fixture(
     transport: Option<crate::telegram::TelegramTransport>,
 ) -> (Fixture, Rc<ProjectFaults>) {
