@@ -28,6 +28,7 @@
 	import CollapsibleBody from '$lib/components/chat/transcript/rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from '$lib/components/chat/transcript/UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from '$lib/components/chat/transcript/rows/TranscriptNoticeRow.svelte';
+	import InterAgentMessageRow from '$lib/components/chat/transcript/rows/InterAgentMessageRow.svelte';
 	import GarconScriptResultSummary from '$lib/components/chat/transcript/rows/GarconScriptResultSummary.svelte';
 	import GarconScriptUpdateRow from '$lib/components/chat/transcript/rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
@@ -294,13 +295,19 @@
 						<div
 							class={cn(
 								'chat-message mt-3',
-								message instanceof UserMessage && [
+								message instanceof UserMessage && !userPresentation?.replyFrom && [
 									'flex min-w-0',
 									localSettings.userMessageAlignment === 'right' ? 'justify-end' : 'justify-start',
 								],
 							)}
 						>
-							{#if message instanceof UserMessage}
+							{#if message instanceof UserMessage && userPresentation?.replyFrom}
+								<InterAgentMessageRow
+									{message}
+									detail={{ type: 'inter-agent-message-received', fromChatId: userPresentation.replyFrom }}
+									alwaysExpanded={localSettings.alwaysExpandCliMessages}
+								/>
+							{:else if message instanceof UserMessage}
 								<div class="max-w-[85%] min-w-0">
 									<div
 										data-slot="shared-user-message"

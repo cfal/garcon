@@ -13,6 +13,7 @@ import {
 	AmpOracleToolUseMessage,
 	PermissionRequestMessage,
 } from '$shared/chat-types';
+import { parseChatId } from '$shared/chat-id';
 import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 import * as filesApi from '$lib/api/files.js';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
@@ -251,6 +252,28 @@ describe('ConversationMessage file links', () => {
 		await fireEvent.click(screen.getByRole('link', { name: 'config' }));
 
 		expect(openAuto).not.toHaveBeenCalled();
+	});
+	it('opens file links from a marked parent reply against the current project', async () => {
+		const openAuto = vi.fn();
+		const fromChatId = '1788090107980900';
+		render(ConversationMessageHost, {
+			message: new UserMessage(
+				TS,
+				`Reply from child chat ${fromChatId}:\nOpen [config](src/config.ts)`,
+				undefined,
+				undefined,
+				{ origin: 'cli', replyFrom: parseChatId(fromChatId) },
+			),
+			openAuto,
+			projectBasePath: '/workspace',
+			chatProjectPath: '/workspace/receiver',
+		});
+
+		await fireEvent.click(screen.getByRole('link', { name: 'config' }));
+
+		expect(openAuto).toHaveBeenCalledWith(expect.objectContaining({
+			fileRootPath: '/workspace', relativePath: 'receiver/src/config.ts',
+		}));
 	});
 });
 

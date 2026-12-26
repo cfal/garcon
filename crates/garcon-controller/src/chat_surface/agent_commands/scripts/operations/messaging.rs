@@ -639,6 +639,8 @@ impl Operations {
             }
         };
         let sender = &source.chat_id;
+        let user_message_presentation = user_message_presentation
+            .map(|presentation| presentation.with_reply_from(sender.clone()));
         let (chat, command, summary) = match resume {
             Some(input) => (
                 input.chat_id.clone(),
