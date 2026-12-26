@@ -241,7 +241,7 @@ describe('ConversationMessage chat rows', () => {
 				undefined,
 				{
 					origin: 'cli', style: 'custom', title: 'Synthetic review', replyFrom,
-					customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
+					customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' } as const,
 				},
 			),
 			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
@@ -292,6 +292,28 @@ describe('ConversationMessage chat rows', () => {
 
 		render(ConversationMessageHost, { message, alwaysExpandCliMessages: true });
 		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+	});
+
+	it('keeps a styled non-collapsible reply open and collapses an opted-in reply', () => {
+		collapsibleLayout.contentHeight = 500;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const style = {
+			origin: 'cli' as const, style: 'custom' as const, title: 'Synthetic review', replyFrom,
+			customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' } as const,
+		};
+		const content = `Reply from child chat ${SOURCE_CHAT_ID}:\nLong **styled reply**`;
+		const first = render(ConversationMessageHost, {
+			message: new UserMessage(AT, content, undefined, undefined, style),
+		});
+		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+		first.unmount();
+
+		render(ConversationMessageHost, {
+			message: new UserMessage(AT, content, undefined, undefined, {
+				...style, disclosure: 'collapsed',
+			}),
+		});
+		expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
 	});
 
 	it('keeps identical-looking text ordinary without the server reply marker', () => {
