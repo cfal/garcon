@@ -18,6 +18,7 @@
 		executors = [localExecutor],
 		onMoveUp = () => {},
 		onMoveDown = () => {},
+		onRequest,
 	}: {
 		row: SidebarVirtualWorkflowRunRow;
 		controls: SidebarWorkflowControls;
@@ -25,6 +26,7 @@
 		executors?: readonly ExecutorSnapshot[];
 		onMoveUp?: () => void;
 		onMoveDown?: () => void;
+		onRequest?: (request: Confirmation) => void;
 	} = $props();
 	untrack(() => setExecutorsTestContext(executors));
 	setNotifications(new NotificationsStore());
@@ -32,6 +34,7 @@
 	let pending = $state.raw<Confirmation | null>(null);
 	let itemEl = $state<HTMLDivElement | null>(null);
 	setRunConfirmation((request) => {
+		onRequest?.(request);
 		if (!pending) pending = request;
 	});
 </script>

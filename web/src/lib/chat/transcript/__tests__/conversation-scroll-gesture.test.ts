@@ -52,8 +52,12 @@ describe('conversation viewport scroll gestures', () => {
 			wheel(code);
 			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ nativeWheel: false }));
 			supports.mockReturnValue(true);
+			report.mockClear();
 			wheel(node, { deltaMode: 1 });
-			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ nativeWheel: false }));
+			expect(report).toHaveBeenCalledTimes(1);
+			expect(report).toHaveBeenCalledWith(
+				expect.objectContaining({ direction: 'earlier', nativeWheel: false }),
+			);
 			report.mockClear();
 			wheel(node, { ctrlKey: true });
 			wheel(node, { deltaY: 0, deltaX: 10 });

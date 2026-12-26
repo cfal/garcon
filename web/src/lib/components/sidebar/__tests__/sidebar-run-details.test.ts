@@ -88,6 +88,7 @@ function renderHost(
 		isMobile?: boolean;
 		controls?: SidebarWorkflowControls;
 		executors?: readonly ExecutorSnapshot[];
+		onRequest?: (request: Confirmation) => void;
 	} = {},
 ) {
 	return render(SidebarRunDetailsHost, {
@@ -97,6 +98,7 @@ function renderHost(
 		executors: options.executors,
 		onMoveUp: () => {},
 		onMoveDown: () => {},
+		onRequest: options.onRequest,
 	});
 }
 
@@ -363,7 +365,20 @@ describe('SidebarRunDetailsDialog', () => {
 	});
 
 	it('closes on Escape on mobile and returns focus to the mobile menu trigger', async () => {
-		const { trigger, dialog } = await openDetails(makeRun(), { isMobile: true });
+		const requests: Confirmation[] = [];
+		const { trigger, dialog } = await openDetails(makeRun(), {
+			isMobile: true,
+			onRequest: (request) => requests.push(request),
+		});
+
+		expect(requests).toHaveLength(1);
+		const detailsRequest = requests[0];
+		expect(detailsRequest?.action).toBe('details');
+		if (detailsRequest?.action !== 'details') {
+			throw new Error('Expected a details request');
+		}
+		expect(detailsRequest.returnFocusTo).toBe(trigger);
+		expect(trigger.isConnected).toBe(true);
 
 		await fireEvent.keyDown(dialog, { key: 'Escape' });
 
@@ -517,6 +532,8 @@ describe('SidebarRunMenu right-click and icons', () => {
 		expect(mobileTrigger.tabIndex).toBe(0);
 		expect(cursorAnchor.classList.contains('size-px')).toBe(true);
 		expect(cursorAnchor.classList.contains('opacity-0')).toBe(true);
+		expect(cursorAnchor.classList.contains('absolute')).toBe(true);
+		expect(cursorAnchor.classList.contains('pointer-events-none')).toBe(true);
 		expect(cursorAnchor.style.left).toBe('80px');
 		expect(cursorAnchor.style.top).toBe('30px');
 

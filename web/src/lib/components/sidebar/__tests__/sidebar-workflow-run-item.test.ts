@@ -845,7 +845,10 @@ describe('SidebarWorkflowRunItem', () => {
 });
 
 describe('mobile workflow run menu trigger', () => {
+	let originalElementsFromPoint: PropertyDescriptor | undefined;
+
 	beforeEach(() => {
+		originalElementsFromPoint = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
 		if (!document.elementsFromPoint) {
 			Object.defineProperty(document, 'elementsFromPoint', {
 				configurable: true,
@@ -874,6 +877,12 @@ describe('mobile workflow run menu trigger', () => {
 	afterEach(() => {
 		cleanup();
 		vi.restoreAllMocks();
+		if (originalElementsFromPoint) {
+			Object.defineProperty(document, 'elementsFromPoint', originalElementsFromPoint);
+		} else {
+			Reflect.deleteProperty(document, 'elementsFromPoint');
+		}
+		originalElementsFromPoint = undefined;
 	});
 
 	async function renderMobileRun() {
@@ -953,6 +962,8 @@ describe('mobile workflow run menu trigger', () => {
 		expect(await fireEvent.contextMenu(rowButton, { clientX: 120, clientY: 60 })).toBe(false);
 		await screen.findByRole('menu');
 
+		expect(cursorAnchor.classList.contains('absolute')).toBe(true);
+		expect(cursorAnchor.classList.contains('pointer-events-none')).toBe(true);
 		expect(cursorAnchor.style.left).toBe('100px');
 		expect(cursorAnchor.style.top).toBe('30px');
 		await waitFor(() => expect(cursorAnchorRect).toHaveBeenCalled());

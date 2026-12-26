@@ -19,6 +19,8 @@ describe('KeyboardShortcutsSection', () => {
 	afterEach(() => {
 		if (originalPlatform) {
 			Object.defineProperty(window.navigator, 'platform', originalPlatform);
+		} else {
+			Reflect.deleteProperty(window.navigator, 'platform');
 		}
 	});
 

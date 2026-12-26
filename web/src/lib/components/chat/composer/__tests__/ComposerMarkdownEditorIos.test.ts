@@ -3,9 +3,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { TiptapEditorHTMLElement } from '@tiptap/core';
 import type { EditorView } from '@tiptap/pm/view';
 import { resolveComposerKeydownAction } from '$lib/chat/composer/composer-shortcuts.js';
+import { isAppleTouchWebKit } from '$lib/layout/apple-touch-webkit.js';
 
 const IPAD_USER_AGENT =
 	'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+const DESKTOP_SAFARI_USER_AGENT =
+	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Safari/605.1.15';
 
 type ComposerMarkdownEditorComponent =
 	(typeof import('../ComposerMarkdownEditor.svelte'))['default'];
@@ -23,11 +26,15 @@ function stubNavigatorProperty(name: string, value: string | number): void {
 	Object.defineProperty(window.navigator, name, { value, configurable: true });
 }
 
-beforeAll(async () => {
+function applyIPadNavigator(): void {
 	stubNavigatorProperty('userAgent', IPAD_USER_AGENT);
 	stubNavigatorProperty('vendor', 'Apple Computer, Inc.');
 	stubNavigatorProperty('maxTouchPoints', 5);
 	stubNavigatorProperty('platform', 'MacIntel');
+}
+
+beforeAll(async () => {
+	applyIPadNavigator();
 	MarkdownEditor = (await import('../ComposerMarkdownEditor.svelte')).default;
 	parseMarkdown = (await import('../composer-markdown-parser.js')).parseComposerMarkdown;
 });
@@ -64,6 +71,7 @@ function mount(
 	const parsed = parseMarkdown({ source })!;
 	const onChange = vi.fn<(source: string) => void>();
 	const onComposerKeydown = vi.fn();
+	const onCompletionKeydownMock = vi.fn(onCompletionKeydown);
 	const onSubmit = vi.fn();
 	const onSteer = vi.fn();
 	const mergedPreferences = {
@@ -83,7 +91,7 @@ function mount(
 		onSnippet: () => false,
 		onSourceAction: vi.fn(),
 		onComposerKeydown,
-		onCompletionKeydown: vi.fn(onCompletionKeydown),
+		onCompletionKeydown: onCompletionKeydownMock,
 		onReady: vi.fn(),
 		onLargePaste: vi.fn(),
 		onMarkdownPaste: vi.fn(),
@@ -99,7 +107,16 @@ function mount(
 		if (action === 'steer-preferred') onSteer();
 		else onSubmit();
 	});
-	return { editor, view: editor.view, onChange, onComposerKeydown, onSubmit, onSteer, dom };
+	return {
+		editor,
+		view: editor.view,
+		onChange,
+		onComposerKeydown,
+		onCompletionKeydown: onCompletionKeydownMock,
+		onSubmit,
+		onSteer,
+		dom,
+	};
 }
 
 function pressKey(
@@ -140,21 +157,45 @@ function hardBreakCount(view: EditorView): number {
 }
 
 describe('ComposerMarkdownEditor on iPad WebKit', () => {
-	it('submits trusted Enter on iPad when mobileSendKey is enter without inserting a newline', () => {
-		const { view, dom, onComposerKeydown, onSubmit, onSteer, onChange } = mount('Draft', {
+	it('flushes pending DOM edits before completion and composer keydown handlers so edits are not dropped', () => {
+		const order: string[] = [];
+		let textAtCompletion = '';
+		const { editor, view, dom, onComposerKeydown, onSubmit, onSteer, onChange } = mount('Draft', {
 			preferences: { isMobile: true, mobileSendKey: 'enter' },
+			onCompletionKeydown: () => {
+				order.push('completionKeydown');
+				textAtCompletion = editor.state.doc.textContent;
+				return false;
+			},
 		});
+		const submitLogic = onComposerKeydown.getMockImplementation()!;
+		let textAtComposerKeydown = '';
+		onComposerKeydown.mockImplementation((event: KeyboardEvent) => {
+			order.push('composerKeydown');
+			textAtComposerKeydown = editor.state.doc.textContent;
+			submitLogic(event);
+		});
+
 		const domObserver = (view as unknown as { domObserver: { forceFlush: () => void } })
 			.domObserver;
-		const forceFlush = vi.spyOn(domObserver, 'forceFlush');
+		const originalFlush = domObserver.forceFlush.bind(domObserver);
+		const forceFlush = vi.spyOn(domObserver, 'forceFlush').mockImplementation(() => {
+			order.push('forceFlush');
+			originalFlush();
+			view.dispatch(view.state.tr.insertText(' corrected', view.state.doc.content.size - 1));
+		});
 
 		const event = pressEnter(dom);
 
+		expect(forceFlush).toHaveBeenCalledOnce();
+		expect(order).toEqual(['forceFlush', 'completionKeydown', 'composerKeydown']);
+		expect(textAtCompletion).toBe('Draft corrected');
+		expect(textAtComposerKeydown).toBe('Draft corrected');
 		expect(event.defaultPrevented).toBe(true);
 		expect(onComposerKeydown).toHaveBeenCalledOnce();
 		expect(onSubmit).toHaveBeenCalledOnce();
 		expect(onSteer).not.toHaveBeenCalled();
-		expect(forceFlush).toHaveBeenCalled();
+		expect(onChange).toHaveBeenLastCalledWith('Draft corrected');
 		expect(hardBreakCount(view)).toBe(0);
 
 		vi.advanceTimersByTime(1_000);
@@ -162,7 +203,7 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(onSubmit).toHaveBeenCalledOnce();
 		expect(onComposerKeydown).toHaveBeenCalledOnce();
 		expect(hardBreakCount(view)).toBe(0);
-		expect(onChange).not.toHaveBeenCalled();
+		expect(order).toEqual(['forceFlush', 'completionKeydown', 'composerKeydown']);
 	});
 
 	it('keeps Enter and Shift+Enter on iPad mobile as newlines by default (mobileSendKey none)', () => {
@@ -391,6 +432,29 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(onComposerKeydown).not.toHaveBeenCalled();
 	});
 
+	it('blocks trusted Enter while view.composing is true even when event.isComposing is false', () => {
+		const { view, dom, onSubmit, onSteer, onComposerKeydown, onCompletionKeydown, onChange } =
+			mount('Draft', {
+				preferences: { isMobile: true, mobileSendKey: 'enter' },
+			});
+
+		dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+		expect(view.composing).toBe(true);
+
+		const event = pressEnter(dom, { keyCode: 13, isComposing: false });
+
+		expect(event.defaultPrevented).toBe(false);
+		expect(onCompletionKeydown).not.toHaveBeenCalled();
+		expect(onComposerKeydown).not.toHaveBeenCalled();
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onSteer).not.toHaveBeenCalled();
+		expect(onChange).not.toHaveBeenCalled();
+		expect(hardBreakCount(view)).toBe(0);
+		expect(view.state.doc.textContent).toBe('Draft');
+
+		dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+	});
+
 	it('keeps untrusted replayed Enter on iPad as a newline without submitting', () => {
 		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
 			preferences: { isMobile: true, mobileSendKey: 'enter' },
@@ -437,3 +501,86 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(hardBreakCount(view)).toBe(0);
 	});
 });
+
+describe('desktop-UA Apple WebKit maxTouchPoints fallback', () => {
+	afterEach(() => {
+		applyIPadNavigator();
+	});
+
+	it('treats desktop-UA iPadOS Safari with maxTouchPoints 5 as touch WebKit and submits Enter early', () => {
+		stubNavigatorProperty('userAgent', DESKTOP_SAFARI_USER_AGENT);
+		stubNavigatorProperty('vendor', 'Apple Computer, Inc.');
+		stubNavigatorProperty('maxTouchPoints', 5);
+		stubNavigatorProperty('platform', 'MacIntel');
+		expect(DESKTOP_SAFARI_USER_AGENT).not.toContain('Mobile/');
+		expect(isAppleTouchWebKit()).toBe(true);
+
+		const { dom, view, onComposerKeydown, onSubmit } = mount('Draft', {
+			preferences: { isMobile: false, sendByShiftEnter: false },
+		});
+		applyIPadNavigator();
+
+		const directEvent = pressEnterEvent();
+		const intercepted = view.props.handleDOMEvents?.keydown?.(view, directEvent);
+		expect(intercepted).toBe(true);
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+
+		const domEvent = pressEnter(dom);
+		expect(domEvent.defaultPrevented).toBe(true);
+		expect(onSubmit).toHaveBeenCalledTimes(2);
+		expect(onComposerKeydown).toHaveBeenCalledTimes(2);
+		expect(hardBreakCount(view)).toBe(0);
+		vi.advanceTimersByTime(1_000);
+		expect(hardBreakCount(view)).toBe(0);
+		expect(onSubmit).toHaveBeenCalledTimes(2);
+	});
+
+	it('treats desktop-UA macOS Safari with maxTouchPoints 0 as non-touch and stays on handleKeyDown', () => {
+		stubNavigatorProperty('userAgent', DESKTOP_SAFARI_USER_AGENT);
+		stubNavigatorProperty('vendor', 'Apple Computer, Inc.');
+		stubNavigatorProperty('maxTouchPoints', 0);
+		stubNavigatorProperty('platform', 'MacIntel');
+		expect(isAppleTouchWebKit()).toBe(false);
+
+		const { view, onComposerKeydown, onSubmit, onCompletionKeydown } = mount('Draft', {
+			preferences: { isMobile: false, sendByShiftEnter: true },
+		});
+		applyIPadNavigator();
+
+		const domKeydown = view.props.handleDOMEvents?.keydown;
+		const newlineEvent = pressEnterEvent({ keyCode: 13 });
+		const handledByDom = domKeydown?.(view, newlineEvent);
+
+		expect(handledByDom).toBe(false);
+		expect(onCompletionKeydown).not.toHaveBeenCalled();
+		expect(onComposerKeydown).not.toHaveBeenCalled();
+		expect(onSubmit).not.toHaveBeenCalled();
+
+		view.someProp('handleKeyDown', (handler) => handler(view, newlineEvent));
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+		expect(onComposerKeydown.mock.calls[0]?.[0]).toBe(newlineEvent);
+		expect(onComposerKeydown.mock.calls[0]?.[0].isTrusted).toBe(true);
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(hardBreakCount(view)).toBe(1);
+
+		const shiftEnterEvent = pressEnterEvent({ keyCode: 13, shiftKey: true });
+		const shiftHandledByDom = domKeydown?.(view, shiftEnterEvent);
+		expect(shiftHandledByDom).toBe(false);
+		expect(onSubmit).not.toHaveBeenCalled();
+		view.someProp('handleKeyDown', (handler) => handler(view, shiftEnterEvent));
+		expect(onSubmit).toHaveBeenCalledOnce();
+	});
+});
+
+function pressEnterEvent(init: KeyboardEventInit & { keyCode?: number } = {}): KeyboardEvent {
+	const event = new KeyboardEvent('keydown', {
+		key: 'Enter',
+		keyCode: 13,
+		bubbles: true,
+		cancelable: true,
+		...init,
+	});
+	Object.defineProperty(event, 'isTrusted', { value: true });
+	return event;
+}

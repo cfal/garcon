@@ -1031,6 +1031,30 @@ describe('NewChatForm', () => {
 		},
 	);
 
+	it.each([
+		{ keyboardHeight: 300, submits: false },
+		{ keyboardHeight: 0, submits: true },
+	])(
+		'desktop layout Shift+Enter with sendByShiftEnter and keyboardHeight $keyboardHeight submits: $submits',
+		async ({ keyboardHeight, submits }) => {
+			stubMatchMedia(false);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, {
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight,
+			});
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				shiftKey: true,
+			});
+
+			expect(onStartChat).toHaveBeenCalledTimes(submits ? 1 : 0);
+			expect(notPrevented).toBe(!submits);
+		},
+	);
+
 	it('submits on Enter and keeps Shift+Enter newline when mobileSendKey is enter', async () => {
 		stubMatchMedia(true);
 		const onStartChat = vi.fn();
