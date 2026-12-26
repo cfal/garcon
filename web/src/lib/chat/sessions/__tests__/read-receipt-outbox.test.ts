@@ -46,6 +46,7 @@ function createBrowserOutbox() {
 			total: 1,
 			lastSelectedChatId: null,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ['a'],
 		}),
 	});
@@ -195,6 +196,7 @@ describe('ReadReceiptOutboxStore', () => {
 				total: 2,
 				lastSelectedChatId: 'b',
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ['a', 'b'],
 			});
 			await vi.advanceTimersByTimeAsync(30_000);
@@ -218,6 +220,7 @@ describe('ReadReceiptOutboxStore', () => {
 				total: 2,
 				lastSelectedChatId: null,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ['a', 'b'],
 			});
 		const sessions = new ChatSessionsStore({ listChats });
@@ -252,6 +255,7 @@ describe('ReadReceiptOutboxStore', () => {
 			total: 1,
 			lastSelectedChatId: null,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ['a'],
 		};
 		try {
@@ -283,6 +287,7 @@ describe('ReadReceiptOutboxStore', () => {
 				total: 1,
 				lastSelectedChatId: 'b',
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ['b'],
 			}),
 		});

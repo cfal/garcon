@@ -12,13 +12,17 @@ import type { WorkflowsInvalidatedMessage } from '../../../contract/ws-revision-
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { singleFileWorkflowBundle as bundle, sidebarRun, waitForRunDetail } from '../../support/workflow-runs.js';
+import { seedChat, singleFileWorkflowBundle as bundle, sidebarRun, waitForRunDetail } from '../../support/workflow-runs.js';
 import { waitForStableState } from '../../support/wait-for-stable-state.js';
+import { Database } from 'bun:sqlite';
+import { rename as renameFile } from 'node:fs/promises';
 
 const base = '/api/v1/workflows';
 const chatListPath = '/api/v1/chats';
 const removedSidebarPath = `${base}/runs/sidebar`;
-const CHAT_LIST_FIELDS = ['lastSelectedChatId', 'sessions', 'sidebarOrder', 'total', 'workflowRuns'];
+const CHAT_LIST_FIELDS = [
+  'lastSelectedChatId', 'sessions', 'sidebarOrder', 'total', 'workflowRuns', 'workflowRunsAvailable',
+];
 const RUNS_PAST_THE_FORMER_FIRST_PAGE = 257;
 const fixtureOptions = {
   projectRoots: 'separate',
@@ -112,6 +116,7 @@ function expectUnifiedList(list: ChatListResponse): void {
   const chatIds = list.sessions.map(session => session.id);
   const runIds = list.workflowRuns.map(run => run.runId);
   expect(Object.keys(list).sort()).toEqual(CHAT_LIST_FIELDS);
+  expect(list.workflowRunsAvailable).toBe(true);
   expect(list.total).toBe(chatIds.length);
   expect(new Set([...chatIds, ...runIds]).size).toBe(chatIds.length + runIds.length);
   expect(new Set(list.sidebarOrder).size).toBe(list.sidebarOrder.length);
@@ -178,7 +183,9 @@ async function expectRemovedSidebarRoute(fixture: IntegrationFixture): Promise<v
 test('the workflow sidebar route is removed and the chat list is the only sidebar read', async () => {
   await withIntegrationFixture('workflow-sidebar-route', async fixture => {
     const empty = await chatList(fixture);
-    expect(empty).toEqual({ sessions: [], total: 0, lastSelectedChatId: null, workflowRuns: [], sidebarOrder: [] });
+    expect(empty).toEqual({
+      sessions: [], total: 0, lastSelectedChatId: null, workflowRuns: [], workflowRunsAvailable: true, sidebarOrder: [],
+    });
     expect(await chatList(fixture)).toEqual(empty);
     await expectRemovedSidebarRoute(fixture);
   }, fixtureOptions);
@@ -651,28 +658,217 @@ test('committed revisions invalidate coalesced clients and a reconnect reads the
   }, fixtureOptions);
 }, 120_000);
 
-test('an unreadable workflow journal fails the chat list once a run is registered without changing storage', async () => {
-  const damaged = 'synthetic invalid workflow store';
+const STORAGE_UNAVAILABLE = { status: 503, body: { errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE', retryable: true } };
+const SCHEMA_INCOMPATIBLE = { status: 503, body: { errorCode: 'WORKFLOW_SCHEMA_INCOMPATIBLE', retryable: false } };
+const RUN_FILE_UNREADABLE = {
+  status: 409,
+  body: {
+    errorCode: 'WORKFLOW_CONFLICT',
+    error: 'The saved file of this workflow run could not be read. It may be missing or damaged.',
+    retryable: false,
+  },
+};
+const DAMAGED_STORE = 'synthetic invalid workflow store';
+
+const workflowStore = (fixture: IntegrationFixture) => join(fixture.dirs.workspace, 'workflows.sqlite');
+const runJournal = (fixture: IntegrationFixture, runId: string) =>
+  join(fixture.dirs.workspace, 'workflow-runs', runId, 'journal.sqlite');
+
+function editEvaluatorVersions(store: string, edit: (versions: string[]) => string | null): string[] {
+  const database = new Database(store);
+  try {
+    const before = [
+      ...new Set(database.query<{ evaluator_version: string }, []>('SELECT evaluator_version FROM workflow_runs').all()
+        .map(row => row.evaluator_version)),
+    ];
+    const replacement = edit(before);
+    if (replacement !== null) database.run('UPDATE workflow_runs SET evaluator_version = ?', [replacement]);
+    return before;
+  } finally {
+    database.close();
+  }
+}
+
+async function seedInterleavedSidebar(fixture: IntegrationFixture) {
+  const { client } = fixture;
+  const firstChat = await seedChat(fixture, 'Synthetic first sidebar chat');
+  const secondChat = await seedChat(fixture, 'Synthetic second sidebar chat');
+  const firstRun = await launchSettled(fixture, 'Sidebar pinned');
+  const secondRun = await launchSettled(fixture, 'Sidebar second');
+  await client.togglePinned(firstRun);
+  for (const [chatId, referenceChatId] of [[firstChat, secondRun], [secondChat, firstChat]]) {
+    await client.reorderChat({
+      chatId, placement: { kind: 'relative', referenceChatId, position: 'after' },
+    });
+  }
+  const before = await chatList(fixture);
+  expectUnifiedList(before);
+  expect(before.sidebarOrder).toEqual([firstRun, secondRun, firstChat, secondChat]);
+  return { before, chatIds: [firstChat, secondChat], runIds: [firstRun, secondRun] };
+}
+
+async function expectChatsWithoutRuns(
+  fixture: IntegrationFixture,
+  before: ChatListResponse,
+  chatIds: readonly string[],
+  refusal: { status: number; body: { errorCode: string; retryable: boolean } },
+): Promise<void> {
+  const { client } = fixture;
+  const listed = await chatList(fixture);
+  expect(Object.keys(listed).sort()).toEqual(CHAT_LIST_FIELDS);
+  expect(listed.workflowRunsAvailable).toBe(false);
+  expect(listed.workflowRuns).toEqual([]);
+  expect(listed.total).toBe(chatIds.length);
+  expect(listed.sessions.map(session => session.id)).toEqual([...chatIds]);
+  expect(listed.sidebarOrder).toEqual(before.sidebarOrder.filter(id => chatIds.includes(id)));
+  for (const chatId of chatIds) {
+    expect((await client.getChatSnapshot(chatId)).chat.id).toBe(chatId);
+  }
+  const [used, deleted] = chatIds;
+  if (!used || !deleted) throw new Error('Missing seeded chats');
+  const earlier = (await client.getMessages(used)).messages.length;
+  const turn = await client.runDirectChat({
+    chatId: used, content: 'Synthetic follow-up while workflow runs are unavailable', agent: fixture.directAgents.openAi,
+  });
+  expect((await client.waitForTurnTerminal(used, turn.turnId)).type).toBe('agent-run-finished');
+  await client.waitForProcessing(used, false);
+  expect((await client.getMessages(used)).messages.length).toBeGreaterThan(earlier);
+  expect(await rejectionOf(client.deleteChat(deleted))).toMatchObject(refusal);
+  expect(await rejectionOf(client.get(`${base}/runs`))).toMatchObject(refusal);
+  const again = await chatList(fixture);
+  expect(again.workflowRunsAvailable).toBe(false);
+  expect(again.sidebarOrder).toEqual(listed.sidebarOrder);
+}
+
+async function expectRunsRestored(
+  fixture: IntegrationFixture,
+  seeded: Awaited<ReturnType<typeof seedInterleavedSidebar>>,
+): Promise<void> {
+  const { before, chatIds } = seeded;
+  const recovered = await chatList(fixture);
+  expectUnifiedList(recovered);
+  expect(recovered.workflowRunsAvailable).toBe(true);
+  expect(recovered.sidebarOrder).toEqual(before.sidebarOrder);
+  expect(recovered.workflowRuns).toEqual(before.workflowRuns);
+  expect(groupsOf(recovered)).toEqual(groupsOf(before));
+  const deleted = chatIds[1];
+  if (!deleted) throw new Error('Missing seeded chats');
+  await fixture.client.deleteChat(deleted);
+  expect((await chatList(fixture)).sessions.map(session => session.id)).toEqual([chatIds[0]]);
+}
+
+test('an unreadable workflow journal keeps chats listed and usable until storage is restored', async () => {
   await withIntegrationFixture('workflow-sidebar-unavailable', async fixture => {
-    const runId = await launchSettled(fixture, 'Sidebar unreadable');
-    const before = await chatList(fixture);
-    expectUnifiedList(before);
-    expect(before.sidebarOrder).toEqual([runId]);
+    const seeded = await seedInterleavedSidebar(fixture);
+    const store = workflowStore(fixture);
+    const saved = await readFile(store);
     await fixture.restartGarcon({
       beforeStart: async () => {
-        await writeFile(join(fixture.dirs.workspace, 'workflows.sqlite'), damaged, { mode: 0o600 });
+        await writeFile(store, DAMAGED_STORE, { mode: 0o600 });
       },
     });
-    expect(await rejectionOf(chatList(fixture))).toMatchObject({
-      status: 503,
-      body: { errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE', retryable: true },
-    });
-    const unauthenticated = await fetch(fixture.client.baseUrl + chatListPath);
-    expect(unauthenticated.status).toBe(401);
+    await expectChatsWithoutRuns(fixture, seeded.before, seeded.chatIds, STORAGE_UNAVAILABLE);
+    expect((await fetch(fixture.client.baseUrl + chatListPath)).status).toBe(401);
     await expectRemovedSidebarRoute(fixture);
-    expect(await readFile(join(fixture.dirs.workspace, 'workflows.sqlite'), 'utf8')).toBe(damaged);
+    expect(await readFile(store, 'utf8')).toBe(DAMAGED_STORE);
+    await fixture.restartGarcon({
+      beforeStart: async () => {
+        await writeFile(store, saved, { mode: 0o600 });
+      },
+    });
+    await expectRunsRestored(fixture, seeded);
   }, fixtureOptions);
-}, 90_000);
+}, 180_000);
+
+test('an incompatible workflow schema keeps chats listed and usable until the schema matches again', async () => {
+  await withIntegrationFixture('workflow-sidebar-incompatible', async fixture => {
+    const seeded = await seedInterleavedSidebar(fixture);
+    const store = workflowStore(fixture);
+    const versions: string[] = [];
+    await fixture.restartGarcon({
+      beforeStart: async () => {
+        versions.push(...editEvaluatorVersions(store, () => 'synthetic-future-evaluator'));
+      },
+    });
+    expect(versions).toHaveLength(1);
+    expect(versions[0]).not.toBe('synthetic-future-evaluator');
+    await expectChatsWithoutRuns(fixture, seeded.before, seeded.chatIds, SCHEMA_INCOMPATIBLE);
+    const [current] = versions;
+    await fixture.restartGarcon({
+      beforeStart: async () => {
+        editEvaluatorVersions(store, () => current ?? null);
+      },
+    });
+    await expectRunsRestored(fixture, seeded);
+  }, fixtureOptions);
+}, 180_000);
+
+test('a missing run file stays local to that run in the sidebar and deletion guard', async () => {
+  await withIntegrationFixture('workflow-sidebar-run-file-missing', async fixture => {
+    const { client } = fixture;
+    const definition = await publish(fixture, 'Sidebar damaged run', shellSource);
+    const damagedRun = await launch(fixture, definition, 2);
+    const running = await waitForRunDetail(fixture, damagedRun.runId, detail => {
+      const attempt = detail.trace[0]?.attempts[0];
+      return attempt?.status === 'running' && attempt.chatId !== undefined;
+    });
+    const runningChatId = running.trace[0]?.attempts[0]?.chatId;
+    if (!runningChatId) throw new Error('Missing shell attempt chat');
+    await writeFile(join(fixture.executionDirs.project, 'release-sidebar'), 'released');
+    const failed = await waitForRunDetail(fixture, damagedRun.runId, detail => detail.trace[0]?.status === 'failed');
+    const linkedChatId = failed.trace[0]?.attempts[0]?.chatId;
+    if (!linkedChatId) throw new Error('Missing linked chat');
+    const otherRun = await launchSettled(fixture, 'Sidebar healthy run');
+    const before = await chatList(fixture);
+    expectUnifiedList(before);
+    const journal = runJournal(fixture, damagedRun.runId);
+    const moved = join(fixture.dirs.root, 'moved-run-journal.sqlite');
+    await renameFile(journal, moved);
+
+    const listed = await chatList(fixture);
+    expectUnifiedList(listed);
+    expect(listed.workflowRunsAvailable).toBe(true);
+    expect(listed.sessions.map(session => session.id)).toEqual(before.sessions.map(session => session.id));
+    expect(listed.workflowRuns.map(run => run.runId)).toEqual(before.workflowRuns.map(run => run.runId));
+    expect(listed.sidebarOrder).toEqual(before.sidebarOrder);
+    expect(listed.sessions.map(session => session.id)).toContain(linkedChatId);
+    const detail = (runId: string) => `${base}/runs/detail?runId=${runId}`;
+    expect(await rejectionOf(client.get(detail(damagedRun.runId)))).toMatchObject(RUN_FILE_UNREADABLE);
+    expect(await client.get<WorkflowRunDetail>(detail(otherRun)))
+      .toMatchObject({ run: { runId: otherRun } });
+    expect(await rejectionOf(client.deleteChat(linkedChatId))).toMatchObject({
+      status: 409,
+      body: { errorCode: 'WORKFLOW_CHAT_IN_USE' },
+    });
+    const again = await chatList(fixture);
+    expect(again.workflowRunsAvailable).toBe(true);
+    expect(again.sidebarOrder).toEqual(listed.sidebarOrder);
+  }, fixtureOptions);
+}, 180_000);
+
+test('a workflow storage fault while running keeps chats listed and usable and names storage in the refused deletion', async () => {
+  await withIntegrationFixture('workflow-sidebar-fault', async fixture => {
+    const seeded = await seedInterleavedSidebar(fixture);
+    const [firstRun] = seeded.runIds;
+    if (!firstRun) throw new Error('Missing seeded runs');
+    const detail = (runId: string) => `${base}/runs/detail?runId=${runId}`;
+    expect(await fixture.client.get<WorkflowRunDetail>(detail(firstRun)))
+      .toMatchObject({ run: { runId: firstRun } });
+    const reader = new Database(workflowStore(fixture));
+    reader.run('BEGIN');
+    reader.query('SELECT count(*) FROM workflow_meta').get();
+    try {
+      expect(await rejectionOf(publish(fixture, 'Sidebar locked save', settledSource('Sidebar locked save'))))
+        .toMatchObject(STORAGE_UNAVAILABLE);
+    } finally {
+      reader.close();
+    }
+
+    await expectChatsWithoutRuns(fixture, seeded.before, seeded.chatIds, STORAGE_UNAVAILABLE);
+    await fixture.restartGarcon();
+    await expectRunsRestored(fixture, seeded);
+  }, fixtureOptions);
+}, 180_000);
 
 test('renaming an awaiting-decision run refreshes lists and detail without reordering or renaming its workflow', async () => {
   await withIntegrationFixture('workflow-sidebar-run-rename', async fixture => {

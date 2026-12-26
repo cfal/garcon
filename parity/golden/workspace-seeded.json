@@ -1027,7 +1027,8 @@
               "1000000000000001"
             ],
             "total": 2,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -2247,7 +2248,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1534",
+          "content-length": "1563",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2373,7 +2374,8 @@
               "1000000000000001"
             ],
             "total": 2,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -2524,7 +2526,8 @@
               "1000000000000001"
             ],
             "total": 2,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {

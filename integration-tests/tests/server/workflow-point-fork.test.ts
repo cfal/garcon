@@ -225,9 +225,11 @@ test('an explicit retry after a failed fork CLI launch uses a fresh child at the
       expect(fork.attempts).toHaveLength(1);
       const failedAttempt = fork.attempts[0];
       expect(failedAttempt).toMatchObject({ number: 1, status: 'failed', canRetry: true });
-      expect(failedAttempt.reason).toContain('confirmed failure');
       const failedChatId = failedAttempt.chatId;
       if (!failedChatId) throw new Error('Missing failed child chat');
+      const failedTurn = await fixture.client.waitForTurnTerminal(failedChatId);
+      if (failedTurn.type !== 'agent-run-failed') throw new Error('Expected the forked turn to fail');
+      expect(failedAttempt.reason).toBe(`PROVIDER_FAILURE: ${failedTurn.error}`);
       expect(failedChatId).not.toBe(sourceChatId);
       expect(env.model.requestsSince(mark)).toHaveLength(0);
       const failedForkLaunches = (await profile.launches()).filter(l => l.fork);

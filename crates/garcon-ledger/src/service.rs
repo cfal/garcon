@@ -270,10 +270,7 @@ impl TranscriptLedgerService {
 
     fn retire_chat_producer(&self, chat_id: &str) -> LedgerResult<()> {
         self.close_producer(chat_id)?;
-        self.producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
+        self.take_active_run(chat_id, None);
         self.producers.permissions.borrow_mut().clear_chat(chat_id);
         self.clear_prepared_inputs(chat_id);
         Ok(())
@@ -299,10 +296,14 @@ impl TranscriptLedgerService {
             let Some(lease) = next else { break };
             lease.close()?;
         }
-        self.producers.active_runs.borrow_mut().clear();
+        for chat in self.active_chat_ids() {
+            self.take_active_run(&chat, None);
+        }
         drop(self.producers.permissions.replace(Default::default()));
         self.prepared_inputs.borrow_mut().clear();
         self.producers.session_listeners.clear();
+        self.producers.run_started.clear();
+        self.producers.run_removed.clear();
         self.producers.run_ended.clear();
         self.producers.run_abandoned.clear();
         self.producers.retired.clear();

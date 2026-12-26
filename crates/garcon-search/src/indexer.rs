@@ -154,6 +154,7 @@ async fn handle(
         identity,
         request,
         reply,
+        ..
     }: Command<IndexerRequest, IndexerEvent>,
     closed: &CancellationToken,
 ) {

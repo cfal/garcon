@@ -49,6 +49,7 @@ function makeRoster(entries: ChatListEntry[], lastSelectedChatId: string | null)
 		total: entries.length,
 		lastSelectedChatId,
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: entries.map((entry) => entry.id),
 	};
 }

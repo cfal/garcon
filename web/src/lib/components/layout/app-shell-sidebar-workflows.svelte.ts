@@ -39,6 +39,10 @@ export class AppShellSidebarWorkflows implements SidebarWorkflowControls {
 		return this.#sessions.workflowRuns;
 	}
 
+	get runsAvailable() {
+		return this.#sessions.workflowRunsAvailable;
+	}
+
 	toggle(key: string): void {
 		const row = this.projection.rowModel.rows.find((row) => row.key === key);
 		if (row?.type !== 'workflow-run' || !row.sortable.branch?.collapsible) return;

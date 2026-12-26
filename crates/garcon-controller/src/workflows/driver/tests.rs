@@ -13,7 +13,7 @@ use garcon_contract::{
     agent_settings::create_empty_agent_settings,
     chat_id::{ChatId, chat_id_from_epoch_microseconds},
     chat_modes::{PermissionMode, ThinkingMode},
-    command_output::CommandCapture,
+    command_output::{CommandCapture, CommandOutcomeKind},
     error_codes::ErrorCode,
     script::{ScriptStepReply, ScriptStepRequest},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
@@ -63,6 +63,7 @@ use super::{
 };
 
 mod bounds;
+mod command_outcomes;
 mod mixed_executors;
 mod program_drift;
 mod project_lookup;
@@ -71,6 +72,7 @@ mod races;
 mod receipt_tests;
 mod recovery;
 mod script_readiness;
+mod sessions;
 mod signals;
 mod timers;
 mod workspace;
@@ -286,12 +288,14 @@ impl LaunchAdmission for FakeAdmission {
         if let Some(scripted) = self.scripted.borrow_mut().pop_front() {
             return Ok(scripted);
         }
-        Ok(self
+        let mut approved = self
             .by_action
             .borrow()
             .get(&check.action.id)
             .cloned()
-            .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model")))
+            .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model"));
+        approved.generation = self.generation();
+        Ok(approved)
     }
 
     fn confirm(&self, _: &LaunchCheck<'_>, _: &ApprovedLaunch) -> Result<(), DomainError> {
@@ -307,6 +311,7 @@ impl LaunchAdmission for FakeAdmission {
 pub(super) enum Reply {
     Accept,
     Refuse,
+    SessionLimit,
     Uncertain,
     ForkCopyUncertain,
 }
@@ -549,6 +554,10 @@ impl FakeManaged {
                 turn: turn.clone(),
                 accepted_at: "2025-01-02T00:00:00.000Z".into(),
             }),
+            Reply::SessionLimit => Err(ManagedDispatchError::Refused(
+                DomainError::new(ErrorCode::SESSION_LIMIT, "Session limit reached", 429, true)
+                    .into(),
+            )),
             Reply::Refuse => Err(ManagedDispatchError::Refused(
                 "The executor is offline.".into(),
             )),
@@ -770,6 +779,8 @@ pub(crate) struct FakeWorkspace {
     resume_executor: Cell<Option<&'static str>>,
     chat_script_permissions: RefCell<garcon_contract::script_permissions::ScriptPermissions>,
     resume_calls: Cell<usize>,
+    resume_ledger: RefCell<Option<Rc<garcon_ledger::service::TranscriptLedgerService>>>,
+    session_id: Cell<Option<&'static str>>,
     resume_hold: RefCell<Option<oneshot::Receiver<()>>>,
     uncertain_start: Cell<bool>,
     uncertain_steer: Cell<bool>,
@@ -805,6 +816,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             chat.executor_id =
                 garcon_js::optional_nullable::OptionalNullable::some(executor.into());
         }
+        chat.agent_session_id = self.session_id.get().map(str::to_owned);
         chat.agent_ownership_epoch = "epoch-a".into();
         chat.chat_script_permissions = self.chat_script_permissions.borrow().clone();
         Some(chat)
@@ -826,18 +838,22 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             return Err(ManagedDispatchError::Refused(revoked().into()));
         }
         self.resume_fence.replace(Some(dispatch_allowed));
+        let active = if !request.allow_steer {
+            None
+        } else if let Some(ledger) = self.resume_ledger.borrow().as_ref() {
+            ledger.active_run_id(request.chat_id.as_str())
+        } else {
+            Some("active".into())
+        };
+        let steered = active.is_some();
         let turn = ManagedTurnKey {
             chat_id: request.chat_id,
-            turn_id: if request.allow_steer {
-                "active".into()
-            } else {
-                request.turn_id
-            },
+            turn_id: active.unwrap_or(request.turn_id),
         };
         self.resume_inputs
             .borrow_mut()
             .push((turn.clone(), request.prompt));
-        if request.allow_steer && self.uncertain_steer.get() {
+        if steered && self.uncertain_steer.get() {
             return Err(ManagedDispatchError::Uncertain(
                 "The executor link closed after steering.".into(),
             ));
@@ -853,8 +869,8 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             .unwrap();
         Ok(super::workspace::ResumeAccepted {
             turn,
-            steered: request.allow_steer,
-            uncertain_start: !request.allow_steer && self.uncertain_start.get(),
+            steered,
+            uncertain_start: !steered && self.uncertain_start.get(),
             events,
         })
     }
@@ -934,6 +950,7 @@ async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
 }
 
 fn compose(
+    sessions: super::SessionSlots,
     registry: Rc<garcon_chats::store::ChatRegistry>,
     journal: &Rc<WorkflowJournal>,
     budget: Option<EvaluationBudget>,
@@ -966,6 +983,7 @@ fn compose(
     let next_chat = Rc::new(Cell::new(FIRST_CHILD));
     let next_id = Rc::new(Cell::new(0u64));
     let deps = DriverDeps {
+        sessions,
         journal: journal.clone(),
         clock,
         workspace: workspace.clone(),
@@ -1023,6 +1041,15 @@ impl Harness {
         journal: Rc<WorkflowJournal>,
         budget: Option<EvaluationBudget>,
     ) -> Self {
+        Self::with_sessions(dir, journal, budget, super::SessionSlots::default()).await
+    }
+
+    async fn with_sessions(
+        dir: tempfile::TempDir,
+        journal: Rc<WorkflowJournal>,
+        budget: Option<EvaluationBudget>,
+        sessions: super::SessionSlots,
+    ) -> Self {
         let registry = garcon_chats::store::ChatRegistry::open(dir.path())
             .await
             .unwrap();
@@ -1045,7 +1072,7 @@ impl Harness {
             admission,
             allocation_fails,
             workspace,
-        } = compose(registry, &journal, budget, clock.clone());
+        } = compose(sessions, registry, &journal, budget, clock.clone());
         Self {
             dir,
             journal,
@@ -1059,10 +1086,17 @@ impl Harness {
     }
 
     async fn restart(self) -> (Self, OpenedJournal) {
+        self.restart_with_sessions(Default::default()).await
+    }
+
+    async fn restart_with_sessions(self, sessions: super::SessionSlots) -> (Self, OpenedJournal) {
         self.driver.drain().await;
         self.journal.close().await;
         let (journal, opened) = open_journal(self.dir.path()).await;
-        (Self::composed(self.dir, journal, None).await, opened)
+        (
+            Self::with_sessions(self.dir, journal, None, sessions).await,
+            opened,
+        )
     }
 
     async fn close(self) {
@@ -1583,6 +1617,7 @@ fn a_literal_shell_command_receives_its_data_only_as_canonical_input_json() {
             ManagedTurnEvent::Settled {
                 evidence: ManagedTurnEvidence::CommandSettled {
                     outcome: ManagedCommandOutcome {
+                        outcome: CommandOutcomeKind::Finished,
                         exit_code: Some(0),
                         signal: None,
                         capture: CommandCapture::Complete,

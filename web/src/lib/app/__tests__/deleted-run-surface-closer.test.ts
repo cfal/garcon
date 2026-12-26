@@ -21,6 +21,7 @@ function chatListPort() {
 	const fetchStart = new Set<(generation: number) => void>();
 	const refresh = new Set<(generation: number) => void>();
 	let runs: readonly WorkflowSidebarRun[] = [];
+	let available = true;
 	return {
 		port: {
 			onChatListFetchStart(listener: (generation: number) => void) {
@@ -34,12 +35,20 @@ function chatListPort() {
 			get workflowRuns() {
 				return runs;
 			},
+			get workflowRunsAvailable() {
+				return available;
+			},
 		} satisfies Pick<
 			ChatSessionsStore,
-			'onChatListFetchStart' | 'onChatListRefresh' | 'workflowRuns'
+			'onChatListFetchStart' | 'onChatListRefresh' | 'workflowRuns' | 'workflowRunsAvailable'
 		>,
 		list(next: readonly WorkflowSidebarRun[]) {
 			runs = next;
+			available = true;
+		},
+		runsUnavailable() {
+			runs = [];
+			available = false;
 		},
 		fetchStarted(generation: number) {
 			for (const listener of fetchStart) listener(generation);
@@ -167,6 +176,21 @@ describe('DeletedRunSurfaceCloser', () => {
 			]),
 		);
 		expect(h.closeSurface).not.toHaveBeenCalled();
+	});
+
+	it('keeps surfaces and decisions while workflow runs are unavailable', () => {
+		const h = assemble(inMain('run-kept'), ['run-kept']);
+
+		h.chatList.fetchStarted(1);
+		h.chatList.runsUnavailable();
+		h.chatList.accepted(1);
+		expect(h.closeSurface).not.toHaveBeenCalled();
+		expect(h.decisions.port.pruneRetainedDecisions).not.toHaveBeenCalled();
+
+		h.chatList.fetchStarted(2);
+		h.chatList.list([]);
+		h.chatList.accepted(2);
+		expect(h.closeSurface).toHaveBeenCalledExactlyOnceWith('workflow-run:run-kept');
 	});
 
 	it('reconciles each accepted fetch once', () => {

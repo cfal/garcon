@@ -29,6 +29,12 @@ impl WorkflowObservedResume {
         if error.is::<WorkflowControlRefused>() {
             return Err(ManagedDispatchError::Refused(error));
         }
+        if error
+            .downcast_ref::<DomainError>()
+            .is_some_and(|domain| domain.code == ErrorCode::SESSION_LIMIT)
+        {
+            return Err(ManagedDispatchError::Uncertain(error));
+        }
         let failure = classify_dispatch_failure(record, error);
         let turn = watch.key();
         if matches!(failure, ManagedDispatchError::Uncertain(_))

@@ -1,5 +1,8 @@
 use std::{error::Error, rc::Rc};
 
+use garcon_contract::error_codes::ErrorCode;
+use garcon_interface::domain_error::DomainError;
+
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
     chat_execution_coordinator::SharedCoordinatorError,
@@ -146,7 +149,16 @@ pub fn classify_dispatch_failure(
                 .error_code()
                 .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
     });
-    if never_scheduled {
+    let compensated_start = record.is_some_and(|record| {
+        record.command_type == "chat-start"
+            && record.status == CommandLedgerStatus::Failed
+            && record
+                .error_code()
+                .is_some_and(|code| code == ErrorCode::SESSION_LIMIT.as_str())
+    }) && error
+        .downcast_ref::<DomainError>()
+        .is_some_and(|domain| domain.code == ErrorCode::SESSION_LIMIT);
+    if never_scheduled || compensated_start {
         ManagedDispatchError::Refused(error)
     } else {
         ManagedDispatchError::Uncertain(error)

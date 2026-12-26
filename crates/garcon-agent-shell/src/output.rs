@@ -5,7 +5,7 @@ use garcon_contract::chat_types::{
 };
 use garcon_js::utf16;
 
-pub const COMMAND_OUTPUT_BYTES: usize = 64 * 1024;
+pub use garcon_contract::workflows::WORKFLOW_SHELL_OUTPUT_MAX_BYTES as COMMAND_OUTPUT_BYTES;
 
 #[derive(Default)]
 pub struct CommandOutputTail {
