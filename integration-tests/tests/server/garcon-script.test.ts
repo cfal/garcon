@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentRunCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
-import { type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { type ChatScriptPolicySnapshot, type SetChatScriptPermissionsRequest } from '../../../contract/script-permissions.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
@@ -22,6 +22,7 @@ import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
@@ -763,6 +764,87 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
     environment.dispose();
   }
 }, 240_000);
+
+test('an ordinary read whose disclosure guard fails before publishing still records its outcome and is not delivered', async () => {
+  await withIntegrationFixture('garcon-script-read-guard-before-publish', async (fixture) => {
+    const { client, directAgents, executionDirs, fakeProviders: { openAi } } = fixture;
+    const policyUrl = '/api/v1/chats/script-permissions';
+    const targetId = fixture.newChatId();
+    const targetPrompt = 'Synthetic disclosure target prompt';
+    const targetReq = openAi.holdNext({ lastUserText: targetPrompt });
+    const targetTurn = await client.startDirectChat({
+      chatId: targetId, content: targetPrompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    await withTimeout(targetReq.received, 15_000, () => 'Missing target model request');
+    expect(targetReq.releaseText('Synthetic target reply content')).toBe(true);
+    expect((await client.waitForTurnTerminal(targetId, targetTurn.turnId)).type).toBe('agent-run-finished');
+
+    const parentId = fixture.newChatId();
+    const parentPrompt = 'Synthetic disclosure parent prompt';
+    const source = [
+      `page = read_chat(${JSON.stringify(targetId)}, limit=1)`,
+      'tickets.create("Synthetic disclosure hold")',
+      'return "done"',
+    ].join('\n');
+    const parentReq = openAi.holdNext({ lastUserText: parentPrompt });
+    const parentTurn = await client.startDirectChat({
+      chatId: parentId, content: parentPrompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    await withTimeout(parentReq.received, 15_000, () => 'Missing parent model request');
+    expect(parentReq.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+    expect((await client.waitForTurnTerminal(parentId, parentTurn.turnId)).type).toBe('agent-run-finished');
+
+    const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${policyUrl}?chatId=${parentId}`));
+    const scriptOutcomes = async () => (await client.getMessages(parentId, { limit: 200 })).messages
+      .filter(({ message }) => message.type === 'tool-result' && parseGarconScriptResultContent(message.content) !== null);
+    expect(await scriptOutcomes()).toHaveLength(0);
+
+    const targetPolicy = await client.get<ChatScriptPolicySnapshot>(`${policyUrl}?chatId=${targetId}`);
+    const offRequest: SetChatScriptPermissionsRequest = {
+      chatId: targetPolicy.chatId,
+      transcriptViewId: targetPolicy.transcriptViewId,
+      agentOwnershipEpoch: targetPolicy.agentOwnershipEpoch,
+      policyRevision: targetPolicy.policyRevision,
+      chatScriptPermissions: 'off',
+    };
+    await client.put(policyUrl, offRequest);
+
+    const beforeDecision = client.markEvents();
+    await client.post(`${policyUrl}/decision`, { chatId: parentId, approvalId: approval.approvalId, decision: 'deny' });
+    await client.waitForEvent(
+      (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parentId
+        && event.messages.some(({ message }) => message.type === 'tool-result' && parseGarconScriptResultContent(message.content) !== null),
+      'script outcome row for revoked read guard', { afterIndex: beforeDecision, timeoutMs: 15_000 },
+    );
+    await waitForStableState(
+      'parent script finished and idle after delivery refused',
+      async () => {
+        const [snapshot, policy] = await Promise.all([
+          client.getChatSnapshot(parentId),
+          client.get<ChatScriptPolicySnapshot>(`${policyUrl}?chatId=${parentId}`),
+        ]);
+        return { phase: snapshot.processingPhase, activities: policy.activities.length, approval: policy.approval !== null };
+      },
+      state => state.phase === null && state.activities === 0 && !state.approval,
+      { timeoutMs: 15_000, intervalMs: 25 },
+    );
+
+    const outcomes = (await client.getMessages(parentId, { limit: 200 })).messages
+      .map(({ message }) => message)
+      .filter(message => message.type === 'tool-result' && parseGarconScriptResultContent(message.content) !== null);
+    expect(outcomes).toHaveLength(1);
+    const outcome = outcomes[0]!;
+    expect(parseGarconScriptResultContent(outcome.type === 'tool-result' ? outcome.content : '')).toMatchObject({
+      status: 'error', code: 'PERMISSION_DENIED', returnKind: 'silent', effectCount: 0,
+    });
+    expect(JSON.stringify(outcome)).not.toContain('Synthetic target reply content');
+    const deliveredResults = openAi.requests().map(request => request.lastUserText)
+      .filter(text => text.includes('<garcon-script-result>'));
+    expect(deliveredResults).toHaveLength(0);
+  }, {
+    prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'allow', write_tickets: 'ask' }),
+  });
+}, 90_000);
 
 const cases = [
   { name: 'fallthrough', source: 'answer = 1', value: undefined },

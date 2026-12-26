@@ -8,6 +8,7 @@ pub struct ManagedScript {
     ordinal: u64,
     origin_run: String,
     lifetime: CancellationToken,
+    complete_on_drop: Cell<bool>,
 }
 
 impl ManagedScript {
@@ -17,6 +18,10 @@ impl ManagedScript {
 
     pub fn complete(&self) {
         self.release(false);
+    }
+
+    pub fn complete_when_dropped(&self) {
+        self.complete_on_drop.set(true);
     }
 
     fn release(&self, lost: bool) {
@@ -77,7 +82,7 @@ impl ManagedScript {
 
 impl Drop for ManagedScript {
     fn drop(&mut self) {
-        self.release(true);
+        self.release(!self.complete_on_drop.get());
     }
 }
 
@@ -172,6 +177,7 @@ impl ManagedTurnObserver {
             ordinal,
             origin_run: run.into(),
             lifetime: lifetime.child_token(),
+            complete_on_drop: Cell::default(),
         });
         watch
             .state

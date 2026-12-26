@@ -1,12 +1,29 @@
 use std::collections::{BTreeSet, HashMap};
 
-use garcon_chats::script_invocations::MAX_COMMANDS_PER_INPUT;
-use garcon_contract::{chat_types::ChatMessage, script_result::ScriptResultStatus};
+use garcon_chats::script_invocations::{MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptReplyChain};
+use garcon_contract::{
+    chat_command_contracts::ChatStartOrigin,
+    chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::ChatMessage,
+    script_result::ScriptResultStatus,
+};
+use garcon_execution::{
+    control_state::StoredQueueEntryStatus,
+    managed_operation::{
+        ManagedAttemptFence, ManagedChatStart, ManagedSignalIntake, ManagedStartKind,
+        ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, dispatch::ManagedOperations,
+        observer::ManagedTurnObserver,
+    },
+    start_commands::ChatStartInput,
+};
+use garcon_interface::producer::{AgentFinalResponse, AgentRunOutcome};
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerUserInputDetail},
     presentation::ledger_row_to_message,
     service::AppendInput,
 };
+
+use crate::workflows::test_support::{ManagedExecution, ManagedExecutionAdapter};
 
 use super::{
     provider::HeldRun,
@@ -75,11 +92,22 @@ async fn open_limit_fixture() -> (Fixture, Rc<Provider>, HeldRun, String) {
     (f, provider, held, run)
 }
 
-fn outcome_rows(f: &Fixture) -> Vec<LedgerRow> {
-    let rows = f.rows(CHAT).unwrap();
+fn outcome_rows_for(f: &Fixture, chat: &str) -> Vec<LedgerRow> {
+    let rows = f.rows(chat).unwrap();
     script_notices(&rows, "script-outcome")
         .into_iter()
         .cloned()
+        .collect()
+}
+
+fn outcome_rows(f: &Fixture) -> Vec<LedgerRow> {
+    outcome_rows_for(f, CHAT)
+}
+
+fn limit_outcome_rows_for(f: &Fixture, chat: &str) -> Vec<LedgerRow> {
+    outcome_rows_for(f, chat)
+        .into_iter()
+        .filter(|row| notice_value(row).unwrap()["code"] == json!(LIMIT_CODE))
         .collect()
 }
 
@@ -157,13 +185,15 @@ fn chat_mutation_lock(f: &Fixture) -> Rc<garcon_base::keyed_lock::KeyedLock> {
 
 async fn hold_chat_mutation_lock(
     f: &Fixture,
+    chat: &str,
 ) -> (tokio::task::JoinHandle<()>, oneshot::Sender<()>) {
     let lock = chat_mutation_lock(f);
+    let lock_key = format!("chat:{chat}");
     let (locked_tx, locked_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
     let task = tokio::task::spawn_local(async move {
         lock.run_exclusive(
-            &format!("chat:{CHAT}"),
+            &lock_key,
             || async move {
                 let _ = locked_tx.send(());
                 let _ = release_rx.await;
@@ -193,6 +223,37 @@ async fn settle(f: &Fixture) {
         .await
         .unwrap();
     f.ledger.drain_commit_notifications().await;
+}
+
+async fn wait_control_drained_and_idle(f: &Fixture, chat: &str) {
+    timeout(WAIT, async {
+        loop {
+            let control = f
+                .execution()
+                .read_chat_execution_control(chat)
+                .await
+                .unwrap();
+            let queued_user = control
+                .entries
+                .iter()
+                .any(|entry| entry.status == StoredQueueEntryStatus::Queued);
+            if control.control_entries.is_empty()
+                && !queued_user
+                && f.ledger.active_run_id(chat).is_none()
+                && !f.execution().owns_execution(chat)
+                && activity_store(f).is_empty()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("control queue drained and chat became idle");
+    timeout(WAIT, f.execution().wait_for_dispatches())
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 fn commit_person_input(f: &Fixture, tag: &str) {
@@ -368,7 +429,7 @@ async fn limit_answer_waits_behind_full_queue_without_overtaking_accepted_blocks
             publish_blocks(&f, 1..=(LIMIT - 8)).await;
             assert_eq!(outcome_rows(&f).len(), LIMIT - 8);
 
-            let (holder, release) = hold_chat_mutation_lock(&f).await;
+            let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
             let waiting: Vec<String> = ((LIMIT - 7)..=LIMIT)
                 .map(|index| script_request(&format!("return {index}")))
                 .collect();
@@ -424,7 +485,7 @@ async fn limit_answer_follows_five_accepted_blocks_from_one_message() {
             let (f, provider, _held, _run) = open_limit_fixture().await;
             publish_blocks(&f, 1..=(LIMIT - 5)).await;
 
-            let (holder, release) = hold_chat_mutation_lock(&f).await;
+            let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
             let batch: Vec<String> = ((LIMIT - 4)..=(LIMIT + 1))
                 .map(|index| script_request(&format!("return {index}")))
                 .collect();
@@ -471,7 +532,7 @@ async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
             publish_blocks(&f, 1..=(LIMIT - 9)).await;
             assert_eq!(outcome_rows(&f).len(), LIMIT - 9);
 
-            let (holder, release) = hold_chat_mutation_lock(&f).await;
+            let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
             let waiting: Vec<String> = ((LIMIT - 8)..=(LIMIT - 1))
                 .map(|index| script_request(&format!("return {index}")))
                 .collect();
@@ -536,7 +597,7 @@ async fn limit_answer_drops_before_publish_when_state_revokes_while_it_waits() {
             .run_until(async move {
                 let (f, provider, _held, run) = open_limit_fixture().await;
                 publish_blocks(&f, 1..=LIMIT).await;
-                let (holder, release) = hold_chat_mutation_lock(&f).await;
+                let (holder, release) = hold_chat_mutation_lock(&f, CHAT).await;
                 publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
                 wait_until(|| {
                     command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1
@@ -630,11 +691,301 @@ async fn limit_answer_drops_at_delivery_when_state_revokes_after_publish() {
                     }
                 }
                 held.finish().unwrap();
-                f.close().await;
+                wait_control_drained_and_idle(&f, CHAT).await;
+                assert_eq!(limit_outcome_rows(&f).len(), 1);
                 assert!(
                     agent_inputs_with(&provider, LIMIT_CODE).is_empty(),
                     "{revocation:?} must drop the already-published answer before delivery"
                 );
+                f.close().await;
+                assert!(
+                    agent_inputs_with(&provider, LIMIT_CODE).is_empty(),
+                    "{revocation:?} must keep silence after close"
+                );
+            })
+            .await;
+    }
+}
+
+const CHILD_FINAL_TEXT: &str = "Synthetic workflow child final answer";
+
+fn managed_adapter(f: &Fixture) -> (ManagedExecutionAdapter, Rc<ManagedTurnObserver>) {
+    let chats = f.controller.chats();
+    let runtime = &chats.execution.runtime;
+    let observer = ManagedTurnObserver::new(
+        chats.registry(),
+        f.ledger.clone(),
+        runtime.coordinator.as_ref(),
+    );
+    let managed = ManagedExecutionAdapter::new(
+        Rc::new(ManagedOperations {
+            start: chats.execution.start_commands.clone(),
+            fork: chats.fork_handoff.fork.clone(),
+            ledger: runtime.command_ledger.clone(),
+            execution: runtime.coordinator.clone(),
+        }),
+        observer.clone(),
+        chats.script_activities.clone(),
+    );
+    (managed, observer)
+}
+
+async fn start_managed_child(
+    f: &Fixture,
+    managed: &ManagedExecutionAdapter,
+    key: &ManagedTurnKey,
+    label: &str,
+) -> Rc<ScriptReplyChain> {
+    let chats = f.controller.chats();
+    let project_path = chats
+        .registry()
+        .get_chat(CHAT)
+        .unwrap()
+        .project_path
+        .clone();
+    let turn_for_dispatch = managed
+        .start(ManagedChatStart {
+            turn_id: key.turn_id.clone(),
+            input: ChatStartInput {
+                origin: ChatStartOrigin::Scheduled,
+                title: Some("Synthetic workflow child".to_owned()),
+                client_request_id: format!("child-start-{label}"),
+                client_message_id: format!("child-message-{label}"),
+                chat_id: key.chat_id.clone(),
+                parent_chat_id: None,
+                agent_id: AGENT.to_owned(),
+                project_path: project_path.clone(),
+                executor_id: None,
+                model: MODEL.to_owned(),
+                routing: garcon_contract::chat_command_contracts::CommandRoutingOverrides {
+                    api_provider_id: garcon_js::OptionalNullable::from(None),
+                    model_endpoint_id: garcon_js::OptionalNullable::from(None),
+                    model_protocol: garcon_js::OptionalNullable::from(None),
+                },
+                permission_mode: PermissionMode::Default,
+                thinking_mode: ThinkingMode::None,
+                agent_settings: Some(settings()),
+                command: "Synthetic workflow child task".to_owned(),
+                images: None,
+                tags: Vec::new(),
+                user_message_presentation: None,
+                ordered_preamble_ids: None,
+            },
+            approved_project_path: project_path,
+            script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Interactive,
+            script_permissions: None,
+            kind: ManagedStartKind::Agent,
+            fence: ManagedAttemptFence::default(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(&turn_for_dispatch.turn, key);
+    let child_id = key.chat_id.to_string();
+    let turn_id = key.turn_id.clone();
+    wait_until(|| f.ledger.active_run_id(&child_id).as_deref() == Some(turn_id.as_str())).await;
+    let producer_origin = chats
+        .execution
+        .runtime
+        .registry
+        .runtime_sessions()
+        .script_producer_origin(&child_id, &turn_id)
+        .expect("managed child script producer bound");
+    let chain = Rc::new(ScriptReplyChain::default());
+    let seeded = chain.clone();
+    producer_origin.reserve_reply_chain(move || Some(seeded));
+    for _ in 0..LIMIT {
+        assert!(matches!(chain.admit(), ScriptAdmission::Run));
+    }
+    chain
+}
+
+fn child_sink(f: &Fixture, chat_id: &str) -> Rc<garcon_ledger::producer_lease::ProducerLease> {
+    f.controller
+        .chats()
+        .execution
+        .runtime
+        .registry
+        .runtime_sessions()
+        .producer(chat_id)
+        .expect("child producer lease")
+}
+
+fn finish_child_run(f: &Fixture, chat_id: &str, run_id: &str) {
+    child_sink(f, chat_id)
+        .sink()
+        .publish(AgentProducerEvent::RunEnded {
+            run_id: run_id.to_owned(),
+            outcome: AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: CHILD_FINAL_TEXT.to_owned(),
+                }),
+            },
+            working_directory: None,
+        })
+        .unwrap();
+}
+
+fn child_key(chat: &str, run: &str) -> ManagedTurnKey {
+    ManagedTurnKey {
+        chat_id: ChatId::parse_str(chat).unwrap(),
+        turn_id: run.to_owned(),
+    }
+}
+
+fn assert_normal_child_evidence(evidence: ManagedTurnEvidence) {
+    match evidence {
+        ManagedTurnEvidence::AgentText { text }
+        | ManagedTurnEvidence::AgentSucceeded { text, .. } => assert_eq!(text, CHILD_FINAL_TEXT),
+        other => panic!("expected normal workflow child completion without gap, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn limit_drop_before_publish_keeps_workflow_child_watch_successful() {
+    LocalSet::new()
+        .run_until(async {
+            let (f, provider, _held, _run) = open_limit_fixture().await;
+            let (managed, observer) = managed_adapter(&f);
+            let key = child_key("1796000000999101", "workflow-child-run-before");
+            let mut watch = managed
+                .watch(key.clone(), ManagedSignalIntake::None)
+                .unwrap();
+            let chain = start_managed_child(&f, &managed, &key, "before-publish").await;
+            let child_chat = key.chat_id.to_string();
+            assert_eq!(key.turn_id, "workflow-child-run-before");
+
+            let (holder, release) = hold_chat_mutation_lock(&f, &child_chat).await;
+            child_sink(&f, &child_chat)
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: message("assistant-message", AT, &script_request("return 26")),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap();
+            wait_until(|| command_limit_notices(&f.rows(&child_chat).unwrap()).len() == 1).await;
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+            let request_ordinal =
+                script_notices(&f.rows(&child_chat).unwrap(), "script-request")[0].ordinal;
+            assert!(
+                observer
+                    .script(&child_chat, &key.turn_id, request_ordinal)
+                    .is_some(),
+                "limit answer must be tracked as a managed script in the child watch"
+            );
+            chain.restart_budget();
+
+            release.send(()).unwrap();
+            holder.await.unwrap();
+            wait_until(|| {
+                observer
+                    .script(&child_chat, &key.turn_id, request_ordinal)
+                    .is_none()
+            })
+            .await;
+            finish_child_run(&f, &child_chat, &key.turn_id);
+            wait_control_drained_and_idle(&f, &child_chat).await;
+            f.ledger.drain_commit_notifications().await;
+            let evidence = timeout(WAIT, async {
+                loop {
+                    match watch.next().await {
+                        Some(ManagedTurnEvent::Settled { evidence }) => break evidence,
+                        Some(_) => continue,
+                        None => panic!("workflow child watch closed before settling"),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_normal_child_evidence(evidence);
+            assert!(limit_outcome_rows_for(&f, &child_chat).is_empty());
+            assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
+            observer.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn limit_drop_after_queueing_keeps_workflow_child_watch_successful() {
+    for (index, revocation) in [Revocation::BudgetReset, Revocation::Archived]
+        .into_iter()
+        .enumerate()
+    {
+        LocalSet::new()
+            .run_until(async move {
+                let (f, provider, _held, _run) = open_limit_fixture().await;
+                let (managed, observer) = managed_adapter(&f);
+                let key = child_key(
+                    &format!("17960000009992{index:02}"),
+                    &format!("workflow-child-run-after-{index}"),
+                );
+                let mut watch = managed
+                    .watch(key.clone(), ManagedSignalIntake::None)
+                    .unwrap();
+                let chain = start_managed_child(&f, &managed, &key, "after-queue").await;
+                let child_chat = key.chat_id.to_string();
+                provider.steer_available.set(false);
+
+                child_sink(&f, &child_chat)
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow {
+                            message: message("assistant-message", AT, &script_request("return 26")),
+                            provider_meta: None,
+                        }],
+                    })
+                    .unwrap();
+                wait_until(|| {
+                    limit_outcome_rows_for(&f, &child_chat).len() == 1
+                        && activity_store(&f).is_empty()
+                })
+                .await;
+                f.ledger.drain_commit_notifications().await;
+                let request_ordinal =
+                    script_notices(&f.rows(&child_chat).unwrap(), "script-request")[0].ordinal;
+                assert!(
+                    observer
+                        .script(&child_chat, &key.turn_id, request_ordinal)
+                        .is_some(),
+                    "{revocation:?} precondition: queued limit ManagedScript still tracked"
+                );
+                assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
+
+                match revocation {
+                    Revocation::BudgetReset => chain.restart_budget(),
+                    Revocation::Archived => {
+                        let settings = f.controller.chats().settings.clone();
+                        timeout(WAIT, settings.toggle_archive(&child_chat))
+                            .await
+                            .unwrap()
+                            .unwrap();
+                        assert!(settings.is_archived(&child_chat));
+                    }
+                    _ => unreachable!(),
+                }
+                finish_child_run(&f, &child_chat, &key.turn_id);
+                wait_control_drained_and_idle(&f, &child_chat).await;
+                f.ledger.drain_commit_notifications().await;
+                let evidence = timeout(WAIT, async {
+                    loop {
+                        match watch.next().await {
+                            Some(ManagedTurnEvent::Settled { evidence }) => break evidence,
+                            Some(_) => continue,
+                            None => panic!("workflow child watch closed before settling"),
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert_normal_child_evidence(evidence);
+                assert_eq!(limit_outcome_rows_for(&f, &child_chat).len(), 1);
+                assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
+                observer.close();
+                f.close().await;
             })
             .await;
     }

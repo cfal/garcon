@@ -10,9 +10,9 @@ use garcon_chats::{
     agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        COMMAND_LIMIT_ERROR_CODE, MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget,
-        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
-        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
+        MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget, ScriptDisclosureGuard,
+        ScriptHostOutcome, ScriptHostRequest, ScriptInvocation, ScriptInvocationOrigin,
+        ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -382,6 +382,20 @@ impl Ports {
         )
     }
 
+    fn observe_limit_script(
+        &self,
+        origin: &mut ScriptInvocationOrigin,
+        ordinal: u64,
+    ) -> Option<Subscription> {
+        let observation = self.observe_script(origin, ordinal);
+        if let Some(script) = self.coordinator.managed_observer().and_then(|observer| {
+            observer.script(origin.ledger_key.chat_id(), &origin.run_id, ordinal)
+        }) {
+            script.complete_when_dropped();
+        }
+        observation
+    }
+
     fn denyable_producer(
         &self,
         registry: &AgentRegistry,
@@ -704,22 +718,12 @@ impl ScriptInvocationPorts for Ports {
                 self.operations.usage.suppressed(kind, reason);
             }
         };
-        let mut disclosures = disclosures;
-        if result
-            .error
-            .as_ref()
-            .is_some_and(|error| error.code == COMMAND_LIMIT_ERROR_CODE)
-        {
-            let settings = self.scope.settings.clone();
-            let chat = chat.to_owned();
-            disclosures.push(Rc::new(move || !settings.is_archived(&chat)));
-        }
         let published = self
             .scope
             .publish(
                 origin,
                 signal,
-                || disclosures.iter().all(|guard| guard()),
+                || true,
                 || {
                     let Some(outcome) = result.stored_outcome(
                         &invocation.invocation_id,
@@ -763,6 +767,64 @@ impl ScriptInvocationPorts for Ports {
         };
         self.deliver_follow_up(invocation, signal, kind, content, move || {
             disclosures.iter().all(|guard| guard())
+        })
+        .await
+    }
+
+    async fn limit(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        mut checks: Vec<ScriptDisclosureGuard>,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        let origin = &invocation.origin;
+        let chat = origin.ledger_key.chat_id();
+        let kind = ScriptUsageKind::from_legacy(origin.legacy);
+        let suppress = |reason| self.operations.usage.suppressed(kind, reason);
+        let settings = self.scope.settings.clone();
+        let archived_chat = chat.to_owned();
+        checks.push(Rc::new(move || !settings.is_archived(&archived_chat)));
+        let publish_checks = checks.clone();
+        let published = self
+            .scope
+            .publish(
+                origin,
+                signal,
+                move || publish_checks.iter().all(|guard| guard()),
+                || {
+                    let Some(outcome) = result.stored_outcome(
+                        &invocation.invocation_id,
+                        None,
+                        Some(origin.scope.executor_id.as_str()),
+                        false,
+                    ) else {
+                        return Ok(false);
+                    };
+                    self.ledger
+                        .append_script_outcome(chat, &origin.view_id, &outcome)?;
+                    Ok(true)
+                },
+            )
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        match published {
+            Some(true) => {}
+            Some(false) => {
+                suppress(ScriptFollowUpSuppression::Unavailable);
+                return Ok(());
+            }
+            None => {
+                suppress(ScriptFollowUpSuppression::Stale);
+                return Ok(());
+            }
+        }
+        let Some(content) = result.to_control_input() else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return Ok(());
+        };
+        self.deliver_follow_up(invocation, signal, kind, content, move || {
+            checks.iter().all(|guard| guard())
         })
         .await
     }
@@ -927,8 +989,10 @@ impl ChatScripts {
                                 ScriptAdmission::LimitReached => {
                                     if let CommittedOperation::Script(script) = operation {
                                         let generation = origin.reply_chain.generation();
-                                        let observation = ports
-                                            .observe_script(&mut origin, script.request_ordinal);
+                                        let observation = ports.observe_limit_script(
+                                            &mut origin,
+                                            script.request_ordinal,
+                                        );
                                         let _ = driver.enqueue_limit_answer(
                                             &origin,
                                             script.invocation_id,

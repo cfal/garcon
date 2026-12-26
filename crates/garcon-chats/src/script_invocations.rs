@@ -281,6 +281,16 @@ pub trait ScriptInvocationPorts {
         signal: &CancellationToken,
     ) -> ExecutorResult<()>;
 
+    async fn limit(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        checks: Vec<ScriptDisclosureGuard>,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        self.finish(invocation, result, None, checks, signal).await
+    }
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -321,6 +331,7 @@ struct ActiveInvocation {
     run_id: String,
     tool_id: Option<String>,
     signal: CancellationToken,
+    limit_generation: Option<u64>,
 }
 
 pub struct ScriptInvocations {
@@ -460,17 +471,37 @@ impl ScriptInvocations {
         observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
         let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
+        let limit_generation = match &input {
+            InvocationInput::Limit { generation } => Some(*generation),
+            _ => None,
+        };
+        if self.closed.get()
+            || (limit_generation.is_none() && self.count.get() >= MAX_REQUESTS)
+            || !self.ports.is_current(origin)
+        {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
         }
-        let limit = matches!(input, InvocationInput::Limit { .. });
         let chat = origin.ledger_key.chat_id();
         let mut chats = self.chats.borrow_mut();
         let spawn = !chats.contains_key(chat);
         let fifo = chats.entry(chat.to_owned()).or_default();
-        if !limit && fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+        if let Some(generation) = limit_generation {
+            let queued_same = fifo.pending.iter().any(|item| {
+                matches!(item.input, InvocationInput::Limit { generation: g } if g == generation)
+            });
+            let active_same = fifo
+                .active
+                .as_ref()
+                .and_then(|active| active.limit_generation)
+                .is_some_and(|active_generation| active_generation == generation);
+            if queued_same || active_same {
+                self.usage
+                    .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
+                return false;
+            }
+        } else if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -617,10 +648,15 @@ impl ScriptInvocations {
                     self.activities
                         .set_phase(chat, tool_id, ScriptActivityPhase::Running);
                 }
+                let limit_generation = match &pending.input {
+                    InvocationInput::Limit { generation } => Some(*generation),
+                    _ => None,
+                };
                 fifo.active = Some(ActiveInvocation {
                     run_id: pending.invocation.origin.run_id.clone(),
                     tool_id: tool_id.clone(),
                     signal: signal.clone(),
+                    limit_generation,
                 });
                 (pending, signal, tool_id)
             };
@@ -692,7 +728,7 @@ impl ScriptInvocations {
                     );
                     return self
                         .ports
-                        .finish(&invocation, result, None, vec![guard], signal)
+                        .limit(&invocation, result, vec![guard], signal)
                         .await;
                 }
                 return Ok(());

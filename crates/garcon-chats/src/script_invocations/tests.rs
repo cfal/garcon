@@ -1748,3 +1748,112 @@ async fn queued_limit_answer_drops_when_budget_restarts_before_it_runs() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn limit_answer_exempt_from_both_caps_and_at_most_one_per_budget() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert_eq!(16 * MAX_CHAT_REQUESTS, MAX_REQUESTS);
+
+            let mut origins = Vec::new();
+            for chat_index in 0..16_usize {
+                let mut origin = origin("synthetic-run");
+                origin.ledger_key = store
+                    .register_chat_key(&format!("17960000000000{chat_index:02}"))
+                    .unwrap();
+                let base = (chat_index as u64) * 100;
+                assert!(scripts.enqueue(&origin, base + 1, "", Ok("return 1")));
+                let entered = chat_index + 1;
+                wait_for(&ports, || ports.requests.borrow().len() == entered).await;
+                for offset in 2..=8_u64 {
+                    assert!(scripts.enqueue(&origin, base + offset, "", Ok("return 1")));
+                }
+                origins.push(origin);
+            }
+            assert_eq!(scripts.count.get(), MAX_REQUESTS);
+
+            assert!(!scripts.enqueue(&origins[0], 900, "", Ok("return 1")));
+            let mut seventeenth = origin("synthetic-run");
+            seventeenth.ledger_key = store.register_chat_key("1796000000000099").unwrap();
+            assert!(!scripts.enqueue(&seventeenth, 1, "", Ok("return 1")));
+
+            let chain = exhausted_chain();
+            let generation = chain.generation();
+            let mut first_limit = origins[0].clone();
+            first_limit.reply_chain = chain.clone();
+            assert!(scripts.enqueue_limit_answer(
+                &first_limit,
+                "00000000-0000-4000-8000-000000000050",
+                50,
+                "",
+                generation,
+                None,
+            ));
+            assert!(!scripts.enqueue_limit_answer(
+                &first_limit,
+                "00000000-0000-4000-8000-000000000051",
+                51,
+                "",
+                generation,
+                None,
+            ));
+
+            let mut second_limit = origins[1].clone();
+            second_limit.reply_chain = chain.clone();
+            assert!(scripts.enqueue_limit_answer(
+                &second_limit,
+                "00000000-0000-4000-8000-000000000150",
+                150,
+                "",
+                generation,
+                None,
+            ));
+            assert_eq!(scripts.count.get(), MAX_REQUESTS + 2);
+
+            for _ in 0..(16 * MAX_CHAT_REQUESTS) {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 128);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 130);
+            let chat0: Vec<u64> = results
+                .iter()
+                .map(|(ordinal, _)| *ordinal)
+                .filter(|ordinal| *ordinal < 100)
+                .collect();
+            assert_eq!(chat0, vec![1, 2, 3, 4, 5, 6, 7, 8, 50]);
+            let chat1: Vec<u64> = results
+                .iter()
+                .map(|(ordinal, _)| *ordinal)
+                .filter(|ordinal| (100..200).contains(ordinal))
+                .collect();
+            assert_eq!(chat1, vec![101, 102, 103, 104, 105, 106, 107, 108, 150]);
+            for (_, result) in results
+                .iter()
+                .filter(|(ordinal, _)| *ordinal == 50 || *ordinal == 150)
+            {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(error.code, "COMMAND_LIMIT_REACHED");
+                assert_eq!(error.message, LIMIT_TEXT);
+                assert!(result.to_control_input().is_some());
+            }
+        })
+        .await;
+}
