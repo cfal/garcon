@@ -237,7 +237,7 @@ A confirmed nonzero exit or signal termination fails the command, and so does a 
 
 ### Models and projects
 
-Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs.
+Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs. A literal dictionary is checked for the required fields up front. Its destination still resolves at the step so existing runs keep their recorded program.
 
 Declare a `model` input to let a person choose the agent and model for a kind of step, and a `project` input to choose where a step runs. Pass them to each call with `model=` and `project=`. Several steps can share one input, and ordinary Python can choose between submitted models.
 

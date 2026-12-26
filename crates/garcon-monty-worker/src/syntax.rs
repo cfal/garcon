@@ -1234,6 +1234,13 @@ impl Gate<'_> {
                         settings.push_str(&format!(",'{key}':{spec}"));
                         continue;
                     }
+                    if matches!(value, Expr::Dict(_)) && literal(value, 0) {
+                        settings.push_str(&format!(
+                            ",'{key}_dynamic':True,'{key}':{}",
+                            self.text(value)
+                        ));
+                        continue;
+                    }
                     if !literal(value, 0)
                         && !matches!(value,Expr::Call(c) if self.text(&*c.func)==constructor && c.arguments.args.is_empty() && c.arguments.keywords.iter().all(|k|literal(&k.value,0)))
                     {

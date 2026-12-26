@@ -1384,9 +1384,9 @@ fn computed_model_is_checked_at_the_step() {
 }
 
 #[test]
-fn literal_project_record_is_a_fixed_destination() {
+fn literal_selection_records_keep_the_pinned_dynamic_program() {
     let source = run_body(
-        "await wf.start_chat('go', project={'kind':'project','executor_id':'remote','project_path':'/work'})",
+        "await wf.start_chat('go', model={'kind':'model','executor_id':'remote','agent_id':'claude','model':'small','provider_id':None,'endpoint_id':None,'reasoning_effort':'none'}, project={'kind':'project','executor_id':'remote','project_path':'/work'})",
     );
     let response = validate(
         &WorkflowValidateRequest {
@@ -1398,6 +1398,6 @@ fn literal_project_record_is_a_fixed_destination() {
     assert!(response.diagnostics.is_empty(), "{response:?}");
     let program = response.program.unwrap();
     let settings = &program.actions[0].settings;
-    assert!(!settings.dynamic_project);
-    assert_eq!(settings.project_path.as_deref(), Some("/work"));
+    assert!(settings.dynamic_project && settings.dynamic_model);
+    assert!(settings.project_path.is_none() && settings.model.is_none());
 }
