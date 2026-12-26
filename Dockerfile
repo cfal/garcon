@@ -2,8 +2,6 @@ ARG NODE_IMAGE=node:24-bookworm-slim
 ARG BUN_IMAGE=oven/bun:1.4.3
 ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
-FROM ${BUN_IMAGE} AS bun
-
 FROM ${NODE_IMAGE} AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -23,10 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get install -y --no-install-recommends gh && \
     rm -rf /var/lib/apt/lists/*
 
-FROM base AS build
-
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
+FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS build
 
 WORKDIR /app
 
