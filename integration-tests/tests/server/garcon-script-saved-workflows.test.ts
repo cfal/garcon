@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
-import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
-import { resultFromModelInput, directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
+import { resultFromModelInput, directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval, workflowDecision, publishWorkflow } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const source = `async def run(wf, inputs):
@@ -14,9 +13,7 @@ test('saved workflow approvals pin the source and revision across competing writ
     const { client } = fixture;
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'save');
-    const route = '/api/v1/chats/script-permissions';
-    const approve = (summary: string, previous?: string, next?: string, race?: () => Promise<void>, paused = 1) => async () => {
-      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+    const approve = (summary: string, previous?: string, next?: string, race?: () => Promise<void>, paused = 1) => workflowDecision(client, chatId, async approval => {
       expect(approval.allowsSession).toBe(false);
       expect(approval.operation.summary).toBe(summary);
       expect(approval.operation.workflow?.source).toBe(next ?? null);
@@ -30,8 +27,7 @@ test('saved workflow approvals pin the source and revision across competing writ
         : 'Written by this chat. People can run it later with their own permissions.');
       if (!next) expect(approval.operation.details).toEqual([paused === 1 ? '1 paused schedule uses it.' : '2 paused schedules use it.', "Its runs stay. This can't be undone."]);
       await race?.();
-      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
-    };
+    });
     const create = `return create_workflow(r"""${source}""")`;
     const saved = await run(create, approve("Create workflow 'Review'?", undefined, source));
     expect(saved).toMatchObject({ status: 'ok', value: { name: 'Review', revision: 1 } });
@@ -69,10 +65,7 @@ test('saved workflow approvals pin the source and revision across competing writ
     });
     expect(preview.controllerActions.used).toEqual(['ticketRead']);
     const race = async () => {
-      await client.post('/api/v1/workflows/definitions/publish', {
-        requestId: crypto.randomUUID(), definitionId: id, name: 'Review', expectedRevision: 2,
-        bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': changed } },
-      });
+      await publishWorkflow(client, id, 'Review', { 'main.py': changed }, 2);
     };
     expect(await run(`return update_workflow("${id}", r"""${source}""")`, approve("Update workflow 'Review'?", changed, source, race))).toMatchObject({
       effects: [{ status: 'rejected' }],
@@ -113,15 +106,13 @@ test('workflow writes validate before saving and missing custom rules deny write
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
   await withIntegrationFixture('script-write-source', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'allow');
-    for (const files of [
+    const bundles: Record<string, string>[] = [
       { 'main.py': source, 'helper.py': 'def helper(): return 1' },
       { 'main.py': source + '\n#' + 'x'.repeat(65536) },
-    ]) {
+    ];
+    for (const files of bundles) {
       const id = crypto.randomUUID();
-      await fixture.client.post('/api/v1/workflows/definitions/publish', {
-        requestId: crypto.randomUUID(), definitionId: id, name: id,
-        bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files },
-      });
+      await publishWorkflow(fixture.client, id, id, files);
       for (const call of [`get_workflow("${id}")`, `update_workflow("${id}", r"""${source}""")`]) {
         expect(await run(`return ${call}`)).toMatchObject({ error: { message: expect.stringContaining('Change it in the browser.') } });
       }
@@ -141,30 +132,21 @@ test('saved updates preserve browser names and discard only incompatible default
     const run = directScriptRunner(fixture, chatId, 'defaults');
     const original = source.replace('run=run', 'inputs={"keep":"text","remove":"text","change":"text"}, run=run');
     const create = `return create_workflow(r"""${source.replace('Review', 'Copy')}""")`;
-    const route = '/api/v1/chats/script-permissions';
-    const raced = await run(create, async () => {
-      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+    const raced = await run(create, workflowDecision(client, chatId, async () => {
       for (const id of ['first', 'second']) {
-        await client.post('/api/v1/workflows/definitions/publish', {
-          requestId: crypto.randomUUID(), definitionId: id, name: 'Copy',
-          bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': original },
-            runDefaults: { inputDefaults: { keep: 'a', remove: 'b', change: 'c' } } },
-        });
+        await publishWorkflow(client, id, 'Copy', { 'main.py': original }, undefined, { inputDefaults: { keep: 'a', remove: 'b', change: 'c' } });
       }
-      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
-    });
+    }));
     expect(raced.error).toMatchObject({ message: expect.stringMatching(/first, second|second, first/) });
     const duplicate = await run(create);
     expect(duplicate.error).toMatchObject({ message: expect.stringMatching(/first, second|second, first/) });
     const next = source.replace('run=run', 'inputs={"keep":"text","change":"project"}, run=run');
     const update = `return update_workflow("first", r"""${next}""")`;
-    const result = await run(update, async () => {
-      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+    const result = await run(update, workflowDecision(client, chatId, approval => {
       expect(approval.operation.summary).toBe("Update workflow 'Copy' (first)?");
       expect(approval.operation.workflow?.version?.revision).toBe(1);
       expect(approval.operation.details).toContain('Removes saved defaults for change, remove.');
-      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
-    });
+    }));
     expect(result).toMatchObject({ value: { name: 'Copy', revision: 2, dropped_defaults: ['change', 'remove'] } });
     expect(await run('return get_workflow("first")')).toMatchObject({ value: { name: 'Copy', source: next } });
     const detail = await client.get<{ definition: { bundleDigest: string } }>('/api/v1/workflows/definitions/detail?id=first');
@@ -179,7 +161,7 @@ test('saved updates preserve browser names and discard only incompatible default
     await request.received;
     expect(request.releaseText(`<garcon-script>\n${update}\n</garcon-script>`)).toBe(true);
     await client.waitForTurnTerminal(chatId, turn.turnId);
-    const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const policy = () => client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${chatId}`);
     await waitForApproval(policy);
     await setExecutorScriptRules(fixture, { workflows: 'deny' });
     const deadline = Date.now() + 3000;

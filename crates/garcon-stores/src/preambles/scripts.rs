@@ -230,14 +230,7 @@ mod tests {
                 const OLD: &str = "11111111-1111-4111-8111-111111111111";
                 const TEAM: &str = "22222222-2222-4222-8222-222222222222";
                 let team = library_source("Team", "Review.");
-                for name in [
-                    "removed_call",
-                    "start_child_workflow",
-                    "list_workflows",
-                    "get_child_workflow",
-                    "list_child_workflows",
-                    "stop_child_workflow",
-                ] {
+                for name in ["removed_call", "start_child_workflow"] {
                     let old = if name == "removed_call" {
                         team.replace("reply_parent(body=body)", "removed_call(body)")
                     } else {

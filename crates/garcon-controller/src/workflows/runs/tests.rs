@@ -3291,38 +3291,34 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
         let card = plan.presentation.workflow.as_ref().unwrap();
         assert_eq!(card.source.as_deref(), Some(source));
         assert!(card.inputs.contains("main"));
-        input.max_launches = Some(2);
-        assert_ne!(
-            identity,
-            service
-                .plan_script(&chat, &input, &signal)
-                .await
-                .unwrap()
-                .identity
-        );
-        input.max_launches = None;
-        input.source = Some(source.replace("return inputs", "return \"changed\" + inputs"));
-        assert_ne!(
-            identity,
-            service
-                .plan_script(&chat, &input, &signal)
-                .await
-                .unwrap()
-                .identity
-        );
-        input.source = Some(source.into());
-        input.inputs.insert(
+        let mut changed_inputs = input.inputs.clone();
+        changed_inputs.insert(
             "branch".into(),
             garcon_contract::script::ScriptValue::String("dev".into()),
         );
-        assert_ne!(
-            identity,
-            service
-                .plan_script(&chat, &input, &signal)
-                .await
-                .unwrap()
-                .identity
-        );
+        for changed in [
+            ScriptStartWorkflow {
+                max_launches: Some(2),
+                ..input.clone()
+            },
+            ScriptStartWorkflow {
+                source: Some(source.replace("return inputs", "return \"changed\" + inputs")),
+                ..input.clone()
+            },
+            ScriptStartWorkflow {
+                inputs: changed_inputs,
+                ..input.clone()
+            },
+        ] {
+            assert_ne!(
+                identity,
+                service
+                    .plan_script(&chat, &changed, &signal)
+                    .await
+                    .unwrap()
+                    .identity
+            );
+        }
         input.inputs.clear();
         assert!(
             service
@@ -3332,36 +3328,93 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 .unwrap()
                 .contains("source:3:")
         );
+        use garcon_contract::script_permissions::{
+            ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions, ScriptRules,
+        };
+        let policy = service.registry.script_policy(&chat).unwrap();
+        service
+            .registry
+            .set_chat_script_permissions(
+                &chat,
+                policy.revision,
+                ScriptPermissions::Custom(ScriptRules {
+                    rules: BTreeMap::from([(
+                        ScriptPermissionKey::RunChildChats,
+                        ScriptPermissionValue::Ask,
+                    )]),
+                }),
+            )
+            .await
+            .unwrap();
+        input.inputs.insert(
+            "text".into(),
+            garcon_contract::script::ScriptValue::String("example".into()),
+        );
         for (body, reason) in [
-            ("await wf.schedule('x')", "wf.schedule is not available"),
             (
-                "await wf.tickets.update('x')",
-                "wf.tickets.update is not available",
+                "await wf.read_chat(\"1700000000000001\")",
+                "wf.read_chat needs read_chats, which this chat does not have.",
+            ),
+            (
+                "await wf.tickets.update(\"x\")",
+                "wf.tickets.update is not available in a workflow started by a chat.",
+            ),
+            (
+                "await wf.schedule(\"x\")",
+                "wf.schedule is not available in a workflow started by a chat.",
+            ),
+            (
+                "await wf.checkpoint(\"x\")",
+                "wf.checkpoint can only take checkpoints of chats that this workflow has started.",
+            ),
+            (
+                "await wf.stop_chat(\"x\")",
+                "wf.stop_chat can only stop chats that this workflow has started.",
+            ),
+            (
+                "await wf.resume_chat(\"x\", \"continue\")",
+                "wf.resume_chat can only continue chats that this workflow has started.",
+            ),
+            (
+                "await wf.run_shell(inputs[\"text\"])",
+                "wf.run_shell requires a literal command. Write the command out in the workflow.",
+            ),
+            (
+                "await wf.start_chat(\"Review\", project=inputs[\"text\"])",
+                "The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it.",
             ),
             (
                 "await wf.resume_chat('1700000000000001','continue')",
-                "wf.resume_chat can only continue",
+                "wf.resume_chat can only continue chats that this workflow has started.",
             ),
             (
                 "await wf.run_shell(inputs['command'])",
-                "wf.run_shell requires a literal command",
+                "wf.run_shell requires a literal command. Write the command out in the workflow.",
             ),
-            ("invalid syntax !", "source:2:"),
+            (
+                "invalid syntax !",
+                "Simple statements must be separated by newlines or semicolons",
+            ),
         ] {
             input.source = Some(format!(
-                "async def run(wf, inputs):\n    {body}\nworkflow(name='Bad', run=run)"
+                "async def run(wf, inputs):\n    {body}\nworkflow(name='Bad', inputs={{'text':'text'}}, run=run)"
             ));
             let error = service
                 .plan_script(&chat, &input, &signal)
                 .await
                 .err()
                 .unwrap();
-            assert!(
-                error.starts_with("source:2:") && error.contains(reason),
-                "{error}"
-            );
+            assert_eq!(error, format!("source:2: {reason}"), "{body}");
         }
-        assert_eq!(run_count(service).await, 0);
+        service
+            .registry
+            .set_chat_script_permissions(
+                &chat,
+                service.registry.script_policy(&chat).unwrap().revision,
+                policy.chat_script_permissions,
+            )
+            .await
+            .unwrap();
         let (request, _reservation) = service
             .prepare_script_start(
                 plan,

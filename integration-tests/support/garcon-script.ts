@@ -1,3 +1,4 @@
+import { WORKFLOW_SEMANTICS, type WorkflowBundle } from '../../contract/workflow-types.js';
 import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -75,6 +76,29 @@ export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapsh
     await Bun.sleep(25);
   } while (Date.now() < end);
   throw new Error('Missing approval for the synthetic operation');
+}
+
+export function workflowDecision(
+  client: IntegrationFixture['client'], chatId: string,
+  inspect?: (approval: NonNullable<ChatScriptPolicySnapshot['approval']>) => void | Promise<void>,
+  decision: 'allow-once' | 'deny' = 'allow-once',
+) {
+  return async () => {
+    const route = '/api/v1/chats/script-permissions';
+    const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+    await inspect?.(approval);
+    await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision });
+  };
+}
+
+export function publishWorkflow(
+  client: IntegrationFixture['client'], definitionId: string, name: string,
+  files: WorkflowBundle['files'], expectedRevision?: number, runDefaults?: WorkflowBundle['runDefaults'],
+) {
+  return client.post('/api/v1/workflows/definitions/publish', {
+    requestId: crypto.randomUUID(), definitionId, name, expectedRevision,
+    bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files, runDefaults },
+  });
 }
 
 type Held = ReturnType<IntegrationFixture['fakeProviders']['openAi']['holdNext']>;
