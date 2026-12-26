@@ -85,6 +85,10 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
                 &signal,
             )
             .await?;
+            context.bind_page(
+                &deps.registry,
+                page.chats.iter().map(|chat| chat.chat_id.as_str()),
+            )?;
             let reply = super::chat_messages::transcript_json_response(page).await?;
             context.assert_current()?;
             Ok(reply)

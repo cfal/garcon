@@ -79,6 +79,20 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
                     &signal,
                 )
                 .await?;
+                context.bind_page(
+                    &deps.registry,
+                    page.search
+                        .results
+                        .iter()
+                        .map(|hit| hit.chat_id.as_str())
+                        .chain(
+                            page.search
+                                .index
+                                .failed_chats
+                                .iter()
+                                .map(|failure| failure.chat_id.as_str()),
+                        ),
+                )?;
                 let reply = super::chat_messages::transcript_json_response(page).await?;
                 context.assert_current()?;
                 Ok(reply)

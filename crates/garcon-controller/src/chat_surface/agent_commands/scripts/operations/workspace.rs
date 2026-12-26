@@ -183,15 +183,10 @@ impl Authorized {
     async fn run_registry_read<T>(
         &self,
         index: u32,
-        registry: &ChatRegistry,
         read: impl Future<Output = ExecutorResult<T>>,
         bind: impl FnOnce(T) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let revision = registry.ownership_revision();
         let (result, source) = self.read_checked(index, Rc::new(|| true), |_| read).await?;
-        if registry.ownership_revision() != revision {
-            return Err(read_error(index));
-        }
         let (result, disclosure) = match result {
             Ok(page) => {
                 let (answer, targets) = bind(page).map_err(|_| read_error(index))?;
@@ -297,13 +292,14 @@ fn bind_search(
     replaced: Rc<ReplacedOwners>,
     index: Rc<dyn ChatSearchDep>,
     page: ChatSearchResponse,
+    executor: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     let hits = page
         .results
         .iter()
         .map(|hit| {
             Ok((
-                ReturnedChat::capture(&registry, &hit.chat_id, None)?,
+                ReturnedChat::capture(&registry, &hit.chat_id, executor)?,
                 hit.transcript_view_id.clone(),
             ))
         })
@@ -312,7 +308,7 @@ fn bind_search(
         .index
         .failed_chats
         .iter()
-        .map(|failure| ReturnedChat::capture(&registry, &failure.chat_id, None))
+        .map(|failure| ReturnedChat::capture(&registry, &failure.chat_id, executor))
         .collect::<ExecutorResult<Vec<_>>>()?;
     Ok((
         ScriptCallResult::SearchTranscripts(Box::new(page)),
@@ -389,7 +385,6 @@ async fn run_list(
     authority
         .run_registry_read(
             index,
-            registry,
             workspace_reads::script_chat_list(
                 registry,
                 projector,
@@ -421,7 +416,6 @@ async fn run_search(
     authority
         .run_registry_read(
             index,
-            registry,
             workspace_reads::script_search_transcripts(
                 (registry, projector, search.as_ref()),
                 input,
@@ -438,6 +432,7 @@ async fn run_search(
                     authority.replaced.clone(),
                     search.clone(),
                     page,
+                    authority.list_executor.as_deref(),
                 )
             },
         )
@@ -896,6 +891,10 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         Some(ErrorCode::TRANSCRIPT_SEARCH_DISABLED) => (
             ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
             "Transcript search is disabled. Enable the Transcript search setting under Settings > General.",
+        ),
+        Some(ErrorCode::CLI_SERVICE_BUSY) => (
+            ErrorCode::CLI_SERVICE_BUSY.as_str(),
+            "Chats changed during the read. Run it again.",
         ),
         Some(ErrorCode::SEARCH_TIMEOUT) => (
             ErrorCode::SEARCH_TIMEOUT.as_str(),

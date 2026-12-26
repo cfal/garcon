@@ -1,4 +1,7 @@
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 use garcon_base::{errors::abort_error_with_message, event_loop::EventLoopSteps};
 use garcon_contract::{
@@ -22,7 +25,10 @@ use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
 
-use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
+use crate::{
+    chat_list_projector::ChatListProjector,
+    store::{ChatOwnership, ChatRegistry},
+};
 
 mod search;
 #[cfg(test)]
@@ -167,8 +173,31 @@ pub async fn matching_chat_ids(
     order: ChatMatchOrder,
     signal: &CancellationToken,
 ) -> ExecutorResult<Vec<ChatId>> {
+    Ok(
+        select_chats(registry, projector, filter, access, order, signal)
+            .await?
+            .0,
+    )
+}
+
+type SelectedOwners = HashMap<ChatId, (String, ChatOwnership)>;
+
+fn still_owned(registry: &ChatRegistry, owners: &SelectedOwners, id: &str) -> bool {
+    owners.get(id).is_some_and(|(executor, token)| {
+        registry.chat_ownership(id, executor).as_ref() == Some(token)
+    })
+}
+
+async fn select_chats(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    filter: &ChatFilterSpec,
+    access: ChatListAccess<'_>,
+    order: ChatMatchOrder,
+    signal: &CancellationToken,
+) -> ExecutorResult<(Vec<ChatId>, SelectedOwners)> {
     check_signal(signal)?;
-    let revision = registry.ownership_revision();
+    let mut owners = HashMap::new();
     let membership = projector.membership_snapshot();
     let mut steps = EventLoopSteps::new("workspace.chat_filter");
     let mut matched = Vec::new();
@@ -187,6 +216,11 @@ pub async fn matching_chat_ids(
             entry.0.title = projector.metadata_only_title(&id);
         }
         if matches(&entry, filter, access) {
+            let executor = effective_executor_id(entry.executor_id.as_deref());
+            let Some(token) = registry.chat_ownership(&id, &executor) else {
+                continue;
+            };
+            owners.insert(id.clone(), (executor, token));
             let time = match order {
                 ChatMatchOrder::Registry => 0,
                 ChatMatchOrder::Activity | ChatMatchOrder::Created => {
@@ -206,7 +240,7 @@ pub async fn matching_chat_ids(
             matched.push((Reverse(time), id));
         }
     }
-    let ids = tokio::task::spawn_blocking(move || {
+    let mut ids: Vec<ChatId> = tokio::task::spawn_blocking(move || {
         if !matches!(order, ChatMatchOrder::Registry) {
             matched.sort_unstable();
         }
@@ -214,16 +248,8 @@ pub async fn matching_chat_ids(
     })
     .await?;
     check_signal(signal)?;
-    if access.executor_id.is_some() && registry.ownership_revision() != revision {
-        return Err(DomainError::new(
-            garcon_contract::error_codes::ErrorCode::CLI_SERVICE_BUSY,
-            "Chat ownership changed during filtering; retry the page",
-            503,
-            true,
-        )
-        .into());
-    }
-    Ok(ids)
+    ids.retain(|id| still_owned(registry, &owners, id));
+    Ok((ids, owners))
 }
 
 pub async fn list_chats(

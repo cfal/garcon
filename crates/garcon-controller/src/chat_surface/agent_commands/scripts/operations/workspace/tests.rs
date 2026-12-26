@@ -76,6 +76,10 @@ fn approval_preview_marks_long_details_without_splitting_utf8() {
 fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
     for (code, message) in [
         (
+            ErrorCode::CLI_SERVICE_BUSY,
+            "Chats changed during the read. Run it again.",
+        ),
+        (
             ErrorCode::SEARCH_TIMEOUT,
             "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
         ),
@@ -181,6 +185,7 @@ const REMOTE: &str = "00000000-0000-4000-8000-000000000007";
 
 #[derive(Default)]
 struct EmptyWorkspace {
+    change: Cell<Option<Rc<ChatRegistry>>>,
     archived_child: Cell<bool>,
 }
 
@@ -192,6 +197,14 @@ impl ChatListSettings for EmptyWorkspace {
         Vec::new()
     }
     fn archived_chat_ids(&self) -> Vec<String> {
+        if let Some(registry) = self.change.take() {
+            add_chat(&registry, OTHER, None);
+            assert!(
+                registry
+                    .remove_chat(OTHER, ChatRemovalReason::UserDeletion)
+                    .unwrap()
+            );
+        }
         self.archived_child
             .get()
             .then(|| CHILD.to_owned())
@@ -325,7 +338,7 @@ async fn empty_projector(
     })
 }
 
-fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
+pub(super) fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
     let mut entry = NewChatRegistryEntry::new(
         ChatId::parse_str(id).unwrap(),
         "claude".into(),
@@ -644,7 +657,9 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         add_chat(&registry, SOURCE, None);
         add_chat(&registry, CHILD, Some(SOURCE));
-        let projector = empty_projector(&registry, Rc::default()).await;
+        let settings = Rc::new(EmptyWorkspace::default());
+        let projector = empty_projector(&registry, settings.clone()).await;
+        settings.change.set(Some(registry.clone()));
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("id:{CHILD}")), offset: 0, limit: 1 };
@@ -652,6 +667,7 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         authority.admit().unwrap();
         let outcome = run_list(&authority, 0, (&registry, &projector), &request, None, &signal).await.unwrap();
         assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.is_none() && page.items[0].turn_id.is_none()));
+        assert!(settings.change.take().is_none());
         let disclose = outcome.disclosure.unwrap();
         add_chat(&registry, OTHER, None);
         assert!(disclose());
@@ -664,6 +680,9 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
 }
 
 struct IndexedPage {
+    registry: Rc<ChatRegistry>,
+    serialization_gate: RefCell<Option<std::sync::mpsc::Receiver<()>>>,
+    move_during_query: Cell<bool>,
     view_current: Cell<bool>,
 }
 
@@ -691,10 +710,22 @@ impl ChatSearchDep for IndexedPage {
         ids: &[String],
         _: &CancellationToken,
     ) -> ExecutorResult<ChatSearchResponse> {
+        if self.move_during_query.replace(false) {
+            move_search_chats(&self.registry).await;
+        } else if let Some(gate) = self.serialization_gate.take() {
+            tokio::task::spawn_blocking(move || gate.recv().unwrap());
+        } else if !ids.is_empty() {
+            add_chat(&self.registry, OTHER, None);
+            assert!(
+                self.registry
+                    .remove_chat(OTHER, ChatRemovalReason::UserDeletion)
+                    .unwrap()
+            );
+        }
         assert!(!ids.iter().any(|id| id == SOURCE));
-        assert!(ids.iter().any(|id| id == CHILD));
-        assert!(ids.iter().any(|id| id == FAILED));
-        Ok(ChatSearchResponse {
+        let failed = ids.iter().any(|id| id == FAILED);
+        let matches = ids.len() as u64 - u64::from(failed);
+        let mut response = ChatSearchResponse {
             query: request.query.clone(),
             mode: ChatSearchResultMode::Page,
             snippet_limit: garcon_js::Number(1.0),
@@ -708,14 +739,14 @@ impl ChatSearchDep for IndexedPage {
             page: ChatSearchPage {
                 offset: 0,
                 limit: 1,
-                total: 1,
-                has_more: false,
-                next_offset: None,
+                total: matches,
+                has_more: matches > 1,
+                next_offset: (matches > 1).then_some(1),
             },
             index: ChatSearchIndexStatus {
-                indexed_chat_count: 1,
+                indexed_chat_count: matches,
                 pending_chat_count: 0,
-                failed_chat_count: 1,
+                failed_chat_count: u64::from(failed),
                 unindexed_chat_count: 0,
                 unsupported_chat_count: 0,
                 results_truncated: false,
@@ -731,7 +762,99 @@ impl ChatSearchDep for IndexedPage {
                 failed_chats_omitted_count: 0,
             },
             removed_stale_result_count: 0,
-        })
+        };
+        response.results.retain(|hit| ids.contains(&hit.chat_id));
+        response
+            .index
+            .failed_chats
+            .retain(|failure| ids.contains(&failure.chat_id));
+        Ok(response)
+    }
+}
+
+async fn move_search_chats(registry: &Rc<ChatRegistry>) {
+    for (id, executor) in [
+        (CHILD, REMOTE),
+        (FAILED, REMOTE),
+        (OTHER, REMOTE),
+        (CHILD, "local"),
+    ] {
+        registry
+            .install_agent_ownership(
+                id,
+                Some(executor.into()),
+                "/synthetic".into(),
+                Default::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+#[test]
+fn search_rechecks_hits_failures_and_off_page_matches_during_query_and_serialization() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    for during_query in [true, false] {
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            for id in [CHILD, FAILED, OTHER] {
+                add_chat(&registry, id, None);
+            }
+            let projector = empty_projector(&registry, Rc::default()).await;
+            let signal = CancellationToken::new();
+            let request = SearchTranscriptsRequest {
+                role: None,
+                query: "synthetic".into(),
+                filter: None,
+                sort: ChatSearchSort::Relevance,
+                offset: 0,
+                limit: 1,
+                snippet_limit: 1,
+            };
+            let (release, gate) = std::sync::mpsc::channel();
+            let index = IndexedPage {
+                registry: registry.clone(),
+                serialization_gate: RefCell::new((!during_query).then_some(gate)),
+                move_during_query: Cell::new(during_query),
+                view_current: Cell::new(true),
+            };
+            let mut read = Box::pin(workspace_reads::script_search_transcripts(
+                (&registry, &projector, &index),
+                &request,
+                ChatListAccess {
+                    executor_id: Some("local"),
+                    transcript_previews: true,
+                },
+                60_000,
+                &signal,
+            ));
+            if !during_query {
+                std::future::poll_fn(|cx| {
+                    assert!(read.as_mut().poll(cx).is_pending());
+                    if index.serialization_gate.borrow().is_some() {
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+                release.send(()).unwrap();
+                move_search_chats(&registry).await;
+            }
+            let page = read.await.unwrap();
+            assert!(page.results.is_empty());
+            assert!(page.index.failed_chats.is_empty());
+            assert_eq!(page.page.total, 0);
+            assert_eq!(page.index.failed_chat_count, 0);
+            assert_eq!(page.index.indexed_chat_count, 0);
+            registry.drain().await;
+        });
     }
 }
 
@@ -754,7 +877,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
         };
         let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
-        let index = Rc::new(IndexedPage { view_current: Cell::new(true) });
+        let index = Rc::new(IndexedPage { serialization_gate: RefCell::default(), move_during_query: Cell::default(), registry: registry.clone(), view_current: Cell::new(true) });
         let outcome = run_search(&authority, 0, (&registry, &projector, index.clone()), &request, &signal).await.unwrap();
         assert!(matches!(outcome.answer, Ok(ScriptCallResult::SearchTranscripts(page)) if page.results.len() == 1 && page.index.failed_chats.len() == 1));
         let disclose = outcome.disclosure.unwrap();
@@ -771,7 +894,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
 }
 
 #[tokio::test]
-async fn registry_drift_during_read_still_masks_typed_domain_errors() {
+async fn unrelated_registration_preserves_safe_domain_errors() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -786,7 +909,6 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
             let outcome = authorized
                 .run_registry_read(
                     0,
-                    &registry,
                     async {
                         tokio::task::yield_now().await;
                         add_chat(&registry, OTHER, None);
@@ -797,7 +919,7 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
                     },
                 )
                 .await;
-            assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
+            assert!(matches!(outcome.unwrap().answer, Err(error) if error.code == ErrorCode::VALIDATION_FAILED.as_str() && !error.message.contains("synthetic invalid input")));
             registry.drain().await;
         })
         .await;

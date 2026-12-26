@@ -195,23 +195,6 @@ impl TranscriptTarget {
     pub(super) fn executor_id(&self) -> &str {
         &self.owner.executor_id
     }
-
-    pub(super) fn approval_digest(
-        &self,
-        registry: &ChatRegistry,
-        request: &impl serde::Serialize,
-    ) -> ExecutorResult<[u8; 32]> {
-        digest(&(
-            request,
-            self.key.epoch,
-            self.key.incarnation_id(),
-            self.view.as_str(),
-            &self.owner.executor_id,
-            &self.owner.epoch,
-            self.owner.revision,
-            registry.ownership_revision(),
-        ))
-    }
 }
 
 struct PinnedScriptPages<'a> {
@@ -277,7 +260,7 @@ impl Operations {
             .get_or_insert_with(|| captured.view.to_string());
         let details = serde_json::to_string(&input).map_err(|_| read_error(request.index))?;
         let digest = captured
-            .approval_digest(&scope.chats, &input)
+            .binding(&input)
             .map_err(|_| read_error(request.index))?;
         let authority = self
             .authorize_workspace_rules(

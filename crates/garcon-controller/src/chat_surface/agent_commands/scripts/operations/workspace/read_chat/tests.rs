@@ -208,9 +208,7 @@ impl Approval {
         captured: &TranscriptTarget,
         drift: impl Future<Output = ()>,
     ) -> Authorized {
-        let exact_digest = captured
-            .approval_digest(&fixture.registry, &fixture.input)
-            .unwrap();
+        let exact_digest = captured.binding(&fixture.input).unwrap();
         let operation = ScriptOperation {
             request_ordinal: 1,
             call_index: 0,
@@ -293,6 +291,14 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
             assert!(matches!(&window.messages[0].entry.message, ChatMessage::Assistant(message) if message.content == BODY));
             assert!(disclosure());
             assert_eq!(approval.grants(), 1);
+            super::super::tests::add_chat(&fixture.registry, "1796000000000310", None);
+            let current = fixture.capture().await.unwrap();
+            let mut operation = authorized.operation.clone();
+            operation.exact_digest = current.binding(&fixture.input).unwrap();
+            operation.session_scope_digest = Some(operation.exact_digest);
+            let policy = approval.broker.snapshot(&approval.origin).unwrap();
+            let retry = approval.broker.authorize(&policy, operation, authorized.deadline, &approval.signal);
+            assert!(matches!(futures::poll!(Box::pin(retry)), std::task::Poll::Ready(Ok(_))));
             fixture.move_to(OTHER).await;
             fixture.move_to(OFFLINE).await;
             assert!(!disclosure());
@@ -376,9 +382,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
             for drift in [Drift::Ownership, Drift::View, Drift::Incarnation] {
                 let fixture = Fixture::new(Some(BODY)).await;
                 let target = fixture.capture().await.unwrap();
-                let before = target
-                    .approval_digest(&fixture.registry, &fixture.input)
-                    .unwrap();
+                let before = target.binding(&fixture.input).unwrap();
                 let approval = Approval::new();
                 let authorized = approval
                     .approve(&fixture, &target, async {
@@ -400,12 +404,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
                 )
                 .await
                 .unwrap();
-                assert_ne!(
-                    before,
-                    current
-                        .approval_digest(&fixture.registry, &fixture.input)
-                        .unwrap()
-                );
+                assert_ne!(before, current.binding(&fixture.input).unwrap());
                 let outcome = target
                     .read(
                         (&fixture.registry, &fixture.store),

@@ -163,12 +163,16 @@ async fn dispatch(
     move_during_handler: bool,
 ) -> (CliDispatchReply, RpcReplyGuard) {
     let (method, path) = case.operation.split_once(' ').unwrap();
+    let scoped_page = matches!(path, "/api/v1/chats/catalog" | "/api/v1/chats/search-page");
     let route = Route::shared(RouteMetadata::default(), {
         let registry = registry.clone();
         move |_, context| {
             let registry = registry.clone();
             async move {
                 context.assert_current()?;
+                if scoped_page {
+                    context.bind_page(&registry, [CHAT].into_iter())?;
+                }
                 if move_during_handler {
                     move_chat(&registry, TARGET).await;
                 }
@@ -314,6 +318,17 @@ async fn delegated_reply_guard_rechecks_ownership_after_encoding_even_after_aba(
                     reply.body.as_value(),
                     &json!({"handlerResult":"synthetic"}),
                     "{operation}"
+                );
+                guard(1024).unwrap();
+                add_chat(&registry, FOREIGN_CHAT, TARGET);
+                guard(1024).unwrap();
+                assert!(
+                    registry
+                        .remove_chat(
+                            FOREIGN_CHAT,
+                            garcon_chats::store::ChatRemovalReason::UserDeletion
+                        )
+                        .unwrap()
                 );
                 guard(1024).unwrap();
                 move_chat(&registry, TARGET).await;
