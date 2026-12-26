@@ -274,7 +274,7 @@ describe('ExecutorsDialog', () => {
 		const cli = within(cliPreset.closest('section')!);
 		expect(
 			script.getAllByRole('heading', { level: 5 }).map((heading) => heading.textContent),
-		).toEqual(['Child chats', 'Any chat', 'This chat', 'Tickets']);
+		).toEqual(['Child chats', 'Any chat', 'This chat', 'Workflows', 'Tickets']);
 		await fireEvent.change(cliPreset, { target: { value: 'admin' } });
 		expect(cli.getAllByText('Out of scope')).toHaveLength(2);
 		expect(cli.queryByLabelText('Read schedules')).toBeNull();

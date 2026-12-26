@@ -187,7 +187,9 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
     const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-    expect(preview.controllerActions).toEqual(workspaceControllerActions);
+    expect(preview.controllerActions).toEqual({
+      ...workspaceControllerActions, used: ['listChats', 'readChat', 'resumeAgent'],
+    });
     const delivery = fixture.fakeProviders.openAi.holdNext({
       lastUserText: 'Synthetic workflow delivery.',
     });
