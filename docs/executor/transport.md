@@ -585,8 +585,8 @@ Each individual value remains limited to 64 KiB.
 
 Protocol revision 140 adds the [workflow calls](../garcon-script-reference.md)
 and the `workflows` permission for creating, updating and deleting saved
-workflows. A parent reply carries `replyFrom` in the user message presentation.
-A workflow report is a transcript notice with `fromRunId` linking to the run.
+workflows. A workflow report is a transcript notice with `fromRunId` linking to
+the run.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
