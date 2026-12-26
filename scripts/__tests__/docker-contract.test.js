@@ -95,7 +95,7 @@ describe('Docker contract', () => {
     expect(runtime).toContain('RUN garcon-cli --help > /dev/null && garcon-controller --licenses > /dev/null && garcon-executor --licenses > /dev/null');
     expect(runtime).not.toContain('GARCON_WEB_BUILD_DIR');
     expect(runtime).not.toContain('GARCON_WEB_BUILD_FILE');
-    const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
+    const build = stages.find(stage => stage.startsWith('--platform=$BUILDPLATFORM ${BUN_IMAGE} AS build\n')) ?? '';
     expect(copies(build.slice(build.indexOf('RUN bun install')))).toEqual([
       'COPY contract/ contract/', 'COPY scripts/ scripts/', 'COPY web/ web/',
     ]);

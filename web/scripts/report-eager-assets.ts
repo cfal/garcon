@@ -91,9 +91,9 @@ const allJs = reportAssets(
 	manifest,
 );
 
-const revision = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], {
-	cwd: path.resolve(webRoot, '..'),
-}).stdout.toString().trim();
+const revision = Bun.which('git')
+	? Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: path.resolve(webRoot, '..') }).stdout.toString().trim()
+	: '';
 
 console.log(
 	JSON.stringify(
