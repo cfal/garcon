@@ -44,6 +44,8 @@ impl PiTurnSettlement {
 pub(crate) struct PiActiveTurn {
     pub operation: AgentRuntimeOperation,
     pub bound: bool,
+    pub dialogs: std::collections::HashMap<String, Option<String>>,
+    pub notices: std::collections::HashSet<String>,
     pub stop_requested: bool,
     pub pending_steer_confirmations: Vec<oneshot::Sender<()>>,
     pub settlement: PiTurnSettlement,
@@ -59,6 +61,12 @@ pub(crate) type Turn = Rc<RefCell<PiActiveTurn>>;
 pub(crate) type Session = Rc<RefCell<PiRpcSession>>;
 
 pub(crate) struct PiRpcSession {
+    pub project: String,
+    pub plan: bool,
+    pub mark: String,
+    pub ready: bool,
+    pub revision: u64,
+    pub mode: garcon_contract::chat_modes::PermissionMode,
     pub generation: u64,
     pub state: PiRpcSessionState,
     pub id: String,

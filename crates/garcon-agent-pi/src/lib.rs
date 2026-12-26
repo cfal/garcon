@@ -182,6 +182,7 @@ impl AgentIntegrationDefinition for PiAgentIntegration {
                 }
             })),
             stop: Some(Box::new({
+                let runtime = runtime.clone();
                 let models = models.clone();
                 move || {
                     let models = models.clone();
@@ -217,7 +218,7 @@ impl AgentIntegrationDefinition for PiAgentIntegration {
             native_activity: Some(Rc::new(native_activity)),
             native_sessions: Some(evidence),
             configuration_validation: None,
-            session_configuration: None,
+            session_configuration: Some(runtime),
             project_path_updates: Some(project_path_updates),
             usage_history: None,
             cli_updates: None,

@@ -50,6 +50,7 @@ const report = (message: object) => {
 const send = (frame: unknown) => {
   if (!closed) process.stdout.write(JSON.stringify(frame) + '\n');
 };
+send({ type: 'extension_ui_request', method: 'setStatus', statusKey: process.env.GARCON_PI_PERMISSION_MARK, statusText: 'ready' });
 const respond = (id: string, body: object, delayMs = 0) => {
   setTimeout(() => {
     if (!closed) send({ id, ...body });

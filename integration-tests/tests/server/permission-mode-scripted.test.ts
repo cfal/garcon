@@ -144,10 +144,6 @@ interface PermissionModeProvider extends ProviderExpectation {
   startEnvironment(): GuardedEnvironment | Promise<GuardedEnvironment>;
 }
 
-interface ApprovalFreeProvider extends ProviderExpectation {
-  startEnvironment(): ScriptedEnvironment | Promise<ScriptedEnvironment>;
-}
-
 interface ProviderCase<Environment, Provider extends ProviderExpectation> {
   readonly name: string;
   readonly fixture: string;
@@ -748,19 +744,21 @@ const PERMISSION_MODE_PROVIDERS: readonly PermissionModeProvider[] = [
       } satisfies AskingEnvironment;
     },
   },
-];
-
-const APPROVAL_FREE_PROVIDERS: readonly ApprovalFreeProvider[] = [
   {
     id: 'pi',
     permissionModes: MODES_WITHOUT_PLAN,
     runnable: true,
+    runningModeChange: 'applies',
     startEnvironment() {
       const current = startScriptedPiTestEnvironment();
       const commandCall = (command: ScriptedCommand) => chatCompletionsToolUse(command.toolId, 'bash', {
         command: command.command,
       });
       return {
+        protection: 'ask',
+        afterBlockedCall: 'returns-to-model',
+        holdCommand: (command) => current.model.scriptHeldTurn([commandCall(command)]),
+        permissionCallId: bashToolCallId,
         fixtureOptions: {
           serverEnvironment: current.serverEnvironment,
           prepareWorkspace: current.prepareWorkspace,
@@ -775,7 +773,7 @@ const APPROVAL_FREE_PROVIDERS: readonly ApprovalFreeProvider[] = [
         reset: () => current.model.reset(),
         assertSettled: () => current.model.assertSettled(),
         dispose: () => current.dispose(),
-      } satisfies ScriptedEnvironment;
+      } satisfies AskingEnvironment;
     },
   },
 ];
@@ -786,40 +784,7 @@ const SINGLE_PERMISSION_MODE_PROVIDERS: readonly ProviderExpectation[] = [
 
 const EXPECTED_PROVIDERS: readonly ProviderExpectation[] = [
   ...PERMISSION_MODE_PROVIDERS,
-  ...APPROVAL_FREE_PROVIDERS,
   ...SINGLE_PERMISSION_MODE_PROVIDERS,
-];
-
-async function checkEveryModeRunsTools(
-  provider: ProviderExpectation,
-  environment: ScriptedEnvironment,
-  fixture: IntegrationFixture,
-  effects: OutsideEffects,
-): Promise<void> {
-  for (const permissionMode of provider.permissionModes) {
-    const effect = effects.create();
-    const chatId = await startSavedChat(environment, fixture, permissionMode);
-    const call = plainToolCall(effect.command);
-    const reply = marker('DONE');
-    environment.scriptCommand(call);
-    environment.scriptReply(reply);
-    const turn = await startCommandTurn(environment, fixture, { chatId });
-    await expectCommandRan(fixture, { ...turn, call, reply, effect }).catch((error: unknown) => {
-      throw new Error(
-        `${provider.id} did not run its tool without approval in ${permissionMode} mode. `
-        + 'Move it into PERMISSION_MODE_PROVIDERS so that the shared cases run.',
-        { cause: error },
-      );
-    });
-  }
-}
-
-const APPROVAL_FREE_CASES: ReadonlyArray<ProviderCase<ScriptedEnvironment, ProviderExpectation>> = [
-  {
-    name: 'runs its tools without asking in every permission mode it offers',
-    fixture: 'approval-free',
-    run: checkEveryModeRunsTools,
-  },
 ];
 
 function describeScriptedProvider<Environment extends ScriptedEnvironment, Provider extends ProviderExpectation>(
@@ -889,9 +854,5 @@ describe('scripted permission mode conformance', () => {
 
   for (const provider of PERMISSION_MODE_PROVIDERS) {
     describeScriptedProvider(provider, () => provider.startEnvironment(), PERMISSION_MODE_CASES);
-  }
-
-  for (const provider of APPROVAL_FREE_PROVIDERS) {
-    describeScriptedProvider(provider, () => provider.startEnvironment(), APPROVAL_FREE_CASES);
   }
 });

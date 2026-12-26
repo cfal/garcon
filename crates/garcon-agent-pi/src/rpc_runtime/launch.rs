@@ -40,6 +40,11 @@ impl PiRpcRuntime {
             let reusable = {
                 let current = current.borrow();
                 current.can_reuse_process()
+                    && current.ready
+                    && current.plan
+                        == (request.execution.permission_mode
+                            == garcon_contract::chat_modes::PermissionMode::Plan)
+                    && current.project == request.execution.project_path
                     && current.model == model
                     && current.thinking == thinking
                     && (existing || !current.conversation_observed)
@@ -49,7 +54,7 @@ impl PiRpcRuntime {
             }
             self.retire(
                 &current,
-                "model, thinking, or session-file drift",
+                "Pi launch settings or project changed",
                 PiRetireOptions::default(),
             )
             .await?;
@@ -121,15 +126,20 @@ impl PiRpcRuntime {
         )
         .await?;
         self.accepting_operations()?;
+        let (directory, extension_path) = extension::install().await?;
+        let mark = uuid::Uuid::new_v4().to_string();
         let env = build_pi_cli_env(request.env_overrides.as_ref());
         let path = env.get("PATH").map(OsStr::new);
         let admission = self.0.pending_launches.token();
         let prepared = match ProcessGroupChild::prepare_with_child_path(binary, path, |command| {
             command
                 .args(args)
+                .arg("--extension")
+                .arg(&extension_path)
                 .current_dir(&request.project_path)
                 .env_clear()
                 .envs(&env)
+                .env(extension::MARK, &mark)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -158,6 +168,12 @@ impl PiRpcRuntime {
             |(id, _)| id.to_owned(),
         );
         let session = Rc::new(RefCell::new(PiRpcSession {
+            project: request.project_path.clone(),
+            plan: request.permission_mode == garcon_contract::chat_modes::PermissionMode::Plan,
+            mark,
+            ready: false,
+            revision: 0,
+            mode: request.permission_mode,
             generation: 0,
             state: SessionState::Starting,
             id: id.clone(),
@@ -275,6 +291,7 @@ impl PiRpcRuntime {
                 if let Some(code) = client.exited().await {
                     runtime.handle_exit(&session, generation, code);
                 }
+                drop(directory);
             });
         }
         if let Err(error) = self
@@ -289,8 +306,13 @@ impl PiRpcRuntime {
             .await;
             return Err(if as_agent_integration_error(error.as_ref()).is_some() {
                 error
-            } else {
+            } else if session.borrow().ready {
                 provider_failure(error.to_string()).into()
+            } else {
+                provider_failure(format!(
+                    "Pi permission extension did not report readiness. {error}"
+                ))
+                .into()
             });
         }
         Ok(session)
@@ -386,6 +408,11 @@ impl PiRpcRuntime {
             }
         }
         open()?;
+        if !session.borrow().ready {
+            return Err(
+                provider_failure("Pi permission extension failed to report readiness").into(),
+            );
+        }
         session.borrow_mut().state = SessionState::Idle;
         Ok(())
     }

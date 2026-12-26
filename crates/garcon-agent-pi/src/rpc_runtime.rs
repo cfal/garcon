@@ -1,5 +1,7 @@
 mod events;
+mod extension;
 mod launch;
+mod policy;
 mod prompt;
 mod retirement;
 mod steering;
@@ -159,6 +161,11 @@ impl PiRpcRuntime {
 
 #[async_trait(?Send)]
 impl PiRuntime for PiRpcRuntime {
+    fn set_mode(&self, id: &str, mode: garcon_contract::chat_modes::PermissionMode) {
+        if let Some(session) = self.session(id) {
+            session.borrow_mut().mode = mode;
+        }
+    }
     async fn start_session(&self, request: PiStartRequest) -> ExecutorResult<PiStartedSession> {
         assert_pi_execution_open(&request.execution)?;
         self.accepting_operations()?;

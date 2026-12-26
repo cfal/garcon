@@ -234,7 +234,7 @@ test('keeps an established Pi source after a fresh start fails', async () => {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });
         expect(failure).toMatchObject({
-          type: 'agent-run-failed', clientRequestId: start.clientRequestId, error: 'Pi process exited with code 42',
+          type: 'agent-run-failed', clientRequestId: start.clientRequestId, error: expect.stringContaining('Pi process exited with code 42'),
         });
         expect(readRows(fixture, established)).toEqual(before);
       } finally { held.release(); }

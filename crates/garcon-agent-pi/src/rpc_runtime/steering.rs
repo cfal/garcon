@@ -16,6 +16,7 @@ impl PiRpcRuntime {
             .session(id)
             .is_none_or(|active| !Rc::ptr_eq(&active, &captured.session))
             || session.chat_id != chat
+            || !session.ready
             || session.state != SessionState::Active
             || session
                 .turn
