@@ -14,8 +14,9 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-        ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
-        ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
+        ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
+        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
+        object_depth_is_valid, script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
@@ -1022,7 +1023,8 @@ impl ScriptInvocations {
                         return Err(invalid_reply());
                     }
                     if let ScriptReturn::Value(value) = &result
-                        && (!value.depth_is_valid(0)
+                        && (matches!(value, ScriptValue::Null)
+                            || !value.depth_is_valid(0)
                             || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
                     {
                         return Err(invalid_reply());
@@ -1034,14 +1036,23 @@ impl ScriptInvocations {
                     library_id,
                     line,
                     message,
+                    detail,
                 } => {
                     if !request.accepts_diagnostic_location(library_id.as_deref(), line)
                         || message.is_empty()
                         || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
+                        || detail.as_ref().is_some_and(|detail| !detail.is_valid())
                     {
                         return Err(invalid_reply());
                     }
-                    return Err(step_failure(code, library_id.as_deref(), line));
+                    return Err(step_failure(
+                        code,
+                        library_id.as_deref(),
+                        line,
+                        detail,
+                        request.answers.len(),
+                        source,
+                    ));
                 }
                 ScriptStepReply::Emitted { .. } => {
                     return Err(invalid_reply());
@@ -1094,29 +1105,438 @@ fn deadline_error() -> ScriptResultError {
     )
 }
 
+const PYTHON_TYPE_NAMES: &[&str] = &[
+    "NoneType",
+    "bool",
+    "int",
+    "float",
+    "str",
+    "tuple",
+    "list",
+    "dict",
+    "set",
+    "frozenset",
+    "bytes",
+    "bytearray",
+    "complex",
+    "range",
+    "generator",
+    "function",
+    "builtin_function_or_method",
+    "method",
+    "type",
+    "object",
+];
+const STATEMENT_KEYWORDS: &[&str] = &[
+    "def",
+    "class",
+    "return",
+    "del",
+    "assign",
+    "augassign",
+    "annotated",
+    "for",
+    "while",
+    "if",
+    "with",
+    "match",
+    "raise",
+    "try",
+    "assert",
+    "global",
+    "nonlocal",
+    "import",
+    "async",
+    "yield",
+];
+
+fn python_type_name<'a>(name: &'a str, source: &str) -> Option<&'a str> {
+    (PYTHON_TYPE_NAMES.contains(&name) || source.contains(name)).then_some(name)
+}
+
+fn syntax_name<'a>(
+    construct: ScriptSyntaxConstruct,
+    name: Option<&'a str>,
+    source: &str,
+) -> Option<&'a str> {
+    name.filter(|name| {
+        if construct == ScriptSyntaxConstruct::Statement {
+            STATEMENT_KEYWORDS.contains(name)
+        } else {
+            source.contains(*name)
+        }
+    })
+}
+
+fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
+    use ScriptSyntaxConstruct as Construct;
+    const UNAVAILABLE: &str = "Use the functions and methods in your instructions instead.";
+    const TYPES: &str =
+        "Call results have the documented types. Compare their values directly instead.";
+    let quoted =
+        |fallback: &str| name.map_or_else(|| fallback.to_owned(), |name| format!("`{name}`"));
+    let (problem, replacement) = match construct {
+        Construct::Statement => {
+            let replacement = match name {
+                Some("try") => {
+                    "A failed call ends the script with an error that says why. Check values with `if` instead."
+                }
+                Some("import") => "Use the names already defined in the block instead.",
+                Some("async") => "Scripts run synchronously. Call the function directly.",
+                Some("match") => "Use `if` and `elif` instead.",
+                Some("class") => "Use a dictionary or a function instead.",
+                Some("raise") => "Return text that describes the problem instead.",
+                Some("assert") => "Use `if` and return text that describes the problem instead.",
+                Some("global" | "nonlocal") => "Return the value from the function instead.",
+                Some("yield") => "Return a list instead.",
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot use {}.", quoted("this statement")),
+                replacement,
+            )
+        }
+        Construct::Call => {
+            let replacement = match name {
+                Some("print") => "Return the text instead.",
+                Some("type" | "isinstance") => TYPES,
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot call {}.", quoted("this function")),
+                replacement,
+            )
+        }
+        Construct::CallBeforeDefinition => (
+            match name {
+                Some(name) => format!("Scripts cannot call `{name}` before its definition."),
+                None => "Scripts cannot call a function before its definition.".into(),
+            },
+            "Move the `def` above the call.",
+        ),
+        Construct::Name => {
+            let replacement = match name {
+                Some("print") => "Return the text instead.",
+                Some("type" | "isinstance") => TYPES,
+                Some("persist") => "`persist` is turned off for this chat.",
+                Some(name) if name.starts_with('_') => {
+                    "Names that begin with an underscore belong to Garcon. Choose another name."
+                }
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot use the name {}.", quoted("this name")),
+                replacement,
+            )
+        }
+        Construct::Attribute => {
+            let problem = format!("Scripts cannot use {}.", quoted("this attribute"));
+            let replacement = match name.and_then(|name| name.split_once('.')) {
+                Some((base, attribute)) => {
+                    format!("Use `{base}[\"{attribute}\"]` for a dictionary value instead.")
+                }
+                None => "Only calls of the listed methods are available.".into(),
+            };
+            (format!("{problem} {replacement}"), "")
+        }
+        Construct::FString => (
+            "Scripts cannot use f-strings.".into(),
+            "Join text with `+` and `str()` instead.",
+        ),
+        Construct::Generator => (
+            "Scripts cannot use generator expressions.".into(),
+            "Use a list comprehension such as `[f(x) for x in items]` instead.",
+        ),
+        Construct::Lambda => (
+            "Scripts cannot use `lambda`.".into(),
+            "Define a function with `def` instead.",
+        ),
+        Construct::Await => (
+            "Scripts cannot use `await`.".into(),
+            "Scripts run synchronously. Call the function directly.",
+        ),
+        Construct::Format => (
+            "Scripts cannot format text with `%`.".into(),
+            "Join text with `+` and `str()` instead.",
+        ),
+        Construct::AugmentedAssign => (
+            "Scripts cannot use `%=`.".into(),
+            "Compute the value with `%` and assign it with `=` instead.",
+        ),
+        Construct::Expansion => (
+            "Scripts cannot expand arguments with `*` or `**` here.".into(),
+            "Pass each argument separately and write dictionary entries explicitly.",
+        ),
+        Construct::Annotation => (
+            "Scripts cannot use type annotations.".into(),
+            "Remove them from parameters and from the `def` line.",
+        ),
+        Construct::Decorator => ("Scripts cannot use decorators.".into(), "Remove them."),
+        Construct::Function => (
+            match name {
+                Some(name) => format!("Scripts cannot define the function `{name}` this way."),
+                None => "Scripts cannot define a function this way.".into(),
+            },
+            "Choose another function name.",
+        ),
+        Construct::Parameter => (
+            match name {
+                Some(name) => format!("Function parameter `{name}` is reserved or duplicated."),
+                None => "A function parameter is reserved or duplicated.".into(),
+            },
+            "Rename the parameter or remove the duplicate.",
+        ),
+        Construct::Assign => {
+            let replacement = match name {
+                Some("persist") => {
+                    "`persist` keeps its entries. Change them instead of replacing it."
+                }
+                _ => "Choose a name that is not reserved by Garcon.",
+            };
+            (
+                format!("Scripts cannot assign to {}.", quoted("this name")),
+                replacement,
+            )
+        }
+        Construct::Depth => (
+            "The script is nested too deeply.".into(),
+            "Split it into named steps.",
+        ),
+        Construct::Set => ("Scripts cannot use a set.".into(), "Use a list instead."),
+        Construct::Expression => ("Scripts cannot use this expression.".into(), UNAVAILABLE),
+    };
+    format!("{problem} {replacement}").trim_end().to_owned()
+}
+
 fn step_failure(
     code: ScriptErrorCode,
     library_id: Option<&str>,
     line: Option<u32>,
+    detail: Option<ScriptFailureDetail>,
+    answered: usize,
+    source: &str,
 ) -> ScriptResultError {
-    use ScriptErrorPhase::*;
-    let (phase, message) = match code {
-        ScriptErrorCode::Syntax => (Compile, "Python could not compile the script."),
-        ScriptErrorCode::Runtime => (Runtime, "Python failed while running the script."),
-        ScriptErrorCode::InvalidResult | ScriptErrorCode::ResultTooLarge => {
-            (Result, "The return value is invalid or too large.")
-        }
-        ScriptErrorCode::MemoryLimit
-        | ScriptErrorCode::DepthLimit
-        | ScriptErrorCode::DeadlineExceeded => (Limit, "The script exceeded an evaluation limit."),
-        _ => (Transport, "The executor did not complete the script."),
+    use ScriptErrorPhase as Phase;
+    use ScriptFailureDetail::{
+        Arguments, CallLimit, CallValueType, IntegerRange, NonFiniteNumber, NumberOperand,
+        StringConversion, Syntax, ValueType,
     };
-    let code = serde_json::to_value(code)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned));
-    let mut error = diagnostic(phase, code.as_deref().unwrap_or("STEP_FAILED"), message);
+    let data = "strings, numbers, booleans, lists or dictionaries with string keys";
+    let invalid = |message: String| diagnostic(Phase::Runtime, "INVALID_ARGUMENT", &message);
+    let mut error = match (code, detail) {
+        (ScriptErrorCode::Syntax, Some(Syntax { construct, name })) => diagnostic(
+            Phase::Compile,
+            "SYNTAX",
+            &syntax_refusal(construct, syntax_name(construct, name.as_deref(), source)),
+        ),
+        (ScriptErrorCode::Syntax, _) => diagnostic(
+            Phase::Compile,
+            "SYNTAX",
+            "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
+        ),
+        (ScriptErrorCode::Runtime, _) => diagnostic(
+            Phase::Runtime,
+            "RUNTIME",
+            "Python failed while running the script.",
+        ),
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: false })) => {
+            match python_type_name(&name, source) {
+                Some(name) => invalid(format!(
+                    "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
+                )),
+                None => invalid(format!(
+                    "An argument has an unsupported Python type. Pass {data}, and leave an optional argument out instead of passing None."
+                )),
+            }
+        }
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: true })) => {
+            match python_type_name(&name, source) {
+                Some(name) => invalid(format!(
+                    "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
+                )),
+                None => invalid(
+                    "A dictionary passed as an argument has a key with an unsupported Python type. Dictionary keys must be strings.".into(),
+                ),
+            }
+        }
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(CallValueType {
+                function,
+                name,
+                key,
+            }),
+        ) => {
+            let message = match (python_type_name(&name, source), key) {
+                (Some(name), false) => format!(
+                    "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
+                ),
+                (Some(name), true) => format!(
+                    "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
+                ),
+                (None, false) => format!(
+                    "An argument has an unsupported Python type. Pass {data}, and leave an optional argument out instead of passing None."
+                ),
+                (None, true) =>
+                    "A dictionary passed as an argument has a key of an unsupported Python type. Dictionary keys must be strings.".into(),
+            };
+            let mut error = invalid(message);
+            error.function = Some(function.clone());
+            error.call_index = u32::try_from(answered)
+                .ok()
+                .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
+            error
+        }
+        (ScriptErrorCode::InvalidArgument, Some(StringConversion { name })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!(
+                    "`str()` cannot convert a `{name}`. Pass a string, number or boolean instead."
+                ),
+                None => "`str()` cannot convert this Python type. Pass a string, number or boolean instead.".into(),
+            };
+            invalid(message)
+        }
+        (ScriptErrorCode::InvalidArgument, Some(NumberOperand { name })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!(
+                    "The left operand of `%` is `{name}`, not a number. Use numeric operands, or join text with `+` and `str()`."
+                ),
+                None => "The left operand of `%` is not a number. Use numeric operands, or join text with `+` and `str()`.".into(),
+            };
+            invalid(message)
+        }
+        (ScriptErrorCode::InvalidArgument, Some(NonFiniteNumber)) => invalid(
+            "An argument is a non-finite float. Pass a finite number or a string.".into(),
+        ),
+        (ScriptErrorCode::InvalidArgument, Some(IntegerRange)) => invalid(
+            "An argument is an integer outside the signed 64-bit range.".into(),
+        ),
+        (ScriptErrorCode::InvalidArgument, Some(CallLimit)) => invalid(format!(
+            "A script can make at most {SCRIPT_MAX_CALLS} calls. Split the work into several blocks."
+        )),
+        (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) => {
+            let mut error = invalid(format!(
+                "The arguments of `{function}` are invalid. Check their names, order, types and allowed combinations in your instructions."
+            ));
+            error.function = Some(function.clone());
+            error.call_index = u32::try_from(answered)
+                .ok()
+                .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
+            error
+        }
+        (ScriptErrorCode::InvalidArgument, _) => invalid(
+            "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.".into(),
+        ),
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: false })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!("The return value contains a `{name}`, which a script cannot return. Return {data}, tuples or None."),
+                None => format!("The return value contains an unsupported Python type. Return {data}, tuples or None."),
+            };
+            diagnostic(Phase::Result, "INVALID_RESULT", &message)
+        }
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: true })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!("The return value contains a dictionary with a key of type `{name}`. Dictionary keys must be strings."),
+                None => "The return value contains a dictionary with a key of an unsupported Python type. Dictionary keys must be strings.".into(),
+            };
+            diagnostic(Phase::Result, "INVALID_RESULT", &message)
+        }
+        (ScriptErrorCode::InvalidResult, Some(NonFiniteNumber)) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains a non-finite float. Return a finite number or a string.",
+        ),
+        (ScriptErrorCode::InvalidResult, Some(IntegerRange)) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains an integer outside the signed 64-bit range. Return a smaller number or a string.",
+        ),
+        (ScriptErrorCode::InvalidResult, _) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value is not valid script data.",
+        ),
+        (ScriptErrorCode::ResultTooLarge, _) => diagnostic(
+            Phase::Result,
+            "RESULT_TOO_LARGE",
+            "A value is too large or nested too deeply. Keep each argument and the return value within 64 KiB and 32 levels, and return fewer or shorter fields.",
+        ),
+        (ScriptErrorCode::InvalidPersist, Some(Syntax { .. })) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot be deleted or replaced. Change its entries instead.",
+        ),
+        (ScriptErrorCode::InvalidPersist, Some(ValueType { name, key })) => {
+            let what = match (python_type_name(&name, source), key) {
+                (Some(name), true) => format!("a dictionary key of type `{name}`"),
+                (Some(name), false) => format!("a `{name}`"),
+                (None, true) => "a dictionary key of an unsupported Python type".into(),
+                (None, false) => "an unsupported Python type".into(),
+            };
+            diagnostic(
+                Phase::Persist,
+                "INVALID_PERSIST",
+                &format!("`persist` cannot store {what}. Store {data}."),
+            )
+        }
+        (ScriptErrorCode::InvalidPersist, Some(NonFiniteNumber)) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store a non-finite float. Store a finite number or a string.",
+        ),
+        (ScriptErrorCode::InvalidPersist, Some(IntegerRange)) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store an integer outside the signed 64-bit range.",
+        ),
+        (ScriptErrorCode::InvalidPersist, _) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
+        ),
+        (ScriptErrorCode::MemoryLimit, _) => diagnostic(
+            Phase::Limit,
+            "MEMORY_LIMIT",
+            "The script exceeded its memory limit. Work on smaller data.",
+        ),
+        (ScriptErrorCode::DepthLimit, _) => diagnostic(
+            Phase::Limit,
+            "DEPTH_LIMIT",
+            "The script exceeded its nesting limit.",
+        ),
+        (ScriptErrorCode::DeadlineExceeded, _) => diagnostic(
+            Phase::Limit,
+            "DEADLINE_EXCEEDED",
+            "The script ran out of time. Avoid long loops and split the work into smaller calls.",
+        ),
+        (ScriptErrorCode::Cancelled, _) => diagnostic(
+            Phase::Transport,
+            "CANCELLED",
+            "The script was cancelled before it finished.",
+        ),
+        (ScriptErrorCode::HistoryMismatch, _) => diagnostic(
+            Phase::Transport,
+            "HISTORY_MISMATCH",
+            "The executor could not match the script's calls to the recorded answers. Check the receipts before running the block again.",
+        ),
+        (ScriptErrorCode::UnsupportedVersion, _) => diagnostic(
+            Phase::Transport,
+            "UNSUPPORTED_VERSION",
+            "The executor does not know this script version. Update it.",
+        ),
+        (ScriptErrorCode::HostRefused, _) => diagnostic(
+            Phase::Transport,
+            "HOST_REFUSED",
+            "An earlier call of the script was refused.",
+        ),
+        (ScriptErrorCode::HostUnknown, _) => diagnostic(
+            Phase::Transport,
+            "HOST_UNKNOWN",
+            "The outcome of an earlier call is unknown. Inspect the receipts before any retry.",
+        ),
+    };
     if let (Some(id), Some(number)) = (library_id, line) {
-        error.message = format!("{message} Preamble {id}.py:{number}.");
+        error.message = format!("{} Preamble {id}.py:{number}.", error.message);
     }
     error.line = line;
     error

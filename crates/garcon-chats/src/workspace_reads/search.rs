@@ -46,6 +46,7 @@ pub struct NormalizedChatSearchRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
     pub snippet_limit: usize,
+    pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
 }
 
 #[derive(Default)]
@@ -77,6 +78,12 @@ struct SearchQuery {
 
 impl NormalizedChatSearchRequest {
     pub fn decode(body: &Value) -> Result<Self, DomainError> {
+        Self::decode_with_limit(
+            body,
+            garcon_contract::chat_search::CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT,
+        )
+    }
+    fn decode_with_limit(body: &Value, max: usize) -> Result<Self, DomainError> {
         let input = strict_json::decode::<SearchQuery>(body)
             .map_err(|_| DomainError::new_validation("query is required"))?;
         let text_tokens = optional_bounded_string_array(
@@ -139,13 +146,11 @@ impl NormalizedChatSearchRequest {
         };
         let offset =
             optional_integer(input.offset, "offset", 0, CHAT_SEARCH_MAX_OFFSET)?.unwrap_or(0);
-        let snippet_limit = optional_integer(
-            input.snippet_limit,
-            "snippetLimit",
-            1,
-            CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
-        )?
-        .map_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, |number| number as usize);
+        let snippet_limit = optional_integer(input.snippet_limit, "snippetLimit", 1, max as u64)?
+            .map_or(
+                garcon_contract::chat_search::CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT,
+                |number| number as usize,
+            );
         if mode == ChatSearchResultMode::Prefix && (offset != 0 || snippet_limit != 1) {
             return Err(DomainError::new_validation(
                 "prefix mode requires offset 0 and snippetLimit 1",
@@ -181,6 +186,7 @@ impl NormalizedChatSearchRequest {
             mode,
             offset,
             limit,
+            role: None,
             snippet_limit,
         })
     }
@@ -287,8 +293,11 @@ async fn search_with_filter(
     max_result_bytes: usize,
     signal: &CancellationToken,
 ) -> ExecutorResult<SearchTranscriptsPage> {
-    let normalized =
-        NormalizedChatSearchRequest::decode(&serde_json::to_value(request.index_request())?)?;
+    let mut normalized = NormalizedChatSearchRequest::decode_with_limit(
+        &serde_json::to_value(request.index_request())?,
+        CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT,
+    )?;
+    normalized.role = request.role;
     let order = match normalized.sort {
         ChatSearchSort::Relevance => ChatMatchOrder::Registry,
         ChatSearchSort::Activity => ChatMatchOrder::Activity,

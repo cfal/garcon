@@ -255,7 +255,7 @@ impl ClaudeCli {
             .filter(|subtype| !subtype.is_empty())
             .unwrap_or("missing");
         if subtype != "can_use_tool" {
-            self.try_send_permission_response(session, request_id, json!({
+            self.try_send_control_response(session, request_id, json!({
                 "subtype":"error", "error":format!("Unsupported control request subtype: {subtype}")
             }));
             return;
@@ -263,7 +263,7 @@ impl ClaudeCli {
         let turn = session.active_turn();
         let Some(turn) = turn.filter(|turn| turn.protocol.borrow().input_started()) else {
             self.log_dropped_permission(session, "missing active operation");
-            self.try_send_permission_response(session, request_id, json!({
+            self.try_send_control_response(session, request_id, json!({
                 "subtype":"error", "error":"Claude tool permission arrived outside the active Garcon turn"
             }));
             return;
@@ -304,7 +304,7 @@ impl ClaudeCli {
                 },
             );
             let response = response.expect("unstructured approval cannot inspect question answers");
-            self.try_send_permission_response(
+            self.try_send_control_response(
                 session,
                 request_id,
                 json!({"subtype":"success", "response":response.into_value()}),
@@ -315,7 +315,7 @@ impl ClaudeCli {
         let timestamp = match session.now_iso() {
             Ok(timestamp) => timestamp,
             Err(error) => {
-                self.try_send_permission_response(
+                self.try_send_control_response(
                     session,
                     request_id,
                     json!({"subtype":"error", "error":error.to_string()}),
@@ -399,7 +399,7 @@ impl ClaudeCli {
         );
     }
 
-    fn try_send_permission_response(
+    pub(super) fn try_send_control_response(
         &self,
         session: &ClaudeRunningSession,
         request_id: Option<&str>,

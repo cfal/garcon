@@ -69,6 +69,7 @@ impl ClaudeCli {
             if execution.chat_id != session.chat_id {
                 return Err("Chat ID mismatch".into());
             }
+            session.replace_native_session(execution.native_session.clone());
             let desired_options = merge_claude_session_options(&session.options(), options);
             resolve_claude_model(&desired_options.model)?;
             let mut pending_options = desired_options.clone();

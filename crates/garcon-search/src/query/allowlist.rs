@@ -190,6 +190,7 @@ mod tests {
             search_transcript_index_v1(
                 &reader,
                 SearchIndexOptions {
+                    role: None,
                     query: &query,
                     allowed_chats: &allowed,
                     order: TranscriptSearchOrder::Relevance,

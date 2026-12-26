@@ -84,7 +84,8 @@ pub fn script_chat_filter(
     let mut rest = Vec::new();
     let mut sessions = Vec::new();
     for term in tokenize_chat_filter(filter.unwrap_or_default()) {
-        if let Some((operator, value)) = term.text.split_once(':')
+        if !term.quoted_word()
+            && let Some((operator, value)) = term.text.split_once(':')
             && operator.eq_ignore_ascii_case("session")
         {
             if parse_native_session_id(&serde_json::Value::String(value.to_owned())).is_err() {

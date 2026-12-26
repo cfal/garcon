@@ -62,13 +62,19 @@ function canListen(port: number): Promise<boolean> {
   });
 }
 
-export async function reusableListenPort(reservedPorts: readonly number[] = []): Promise<number> {
+export async function reusableListenPort(): Promise<number> {
   const floor = await ephemeralPortFloor();
   for (let attempt = 0; attempt < 20; attempt++) {
     const port = floor - 1 - Math.floor(Math.random() * WORKER_PORT_SPAN);
-    if (port >= 1024 && !reservedPorts.includes(port) && await canListen(port)) return port;
+    if (port >= 1024 && await canListen(port)) return port;
   }
   throw new Error(`No free worker port below the ephemeral range at ${floor}`);
+}
+
+function addressInUse(error: unknown): boolean {
+  return error instanceof Error
+    && ['Address already in use (os error 98)', 'Address already in use (os error 48)', 'os error 10048']
+      .some(message => error.message.includes(message));
 }
 
 export class ExecutorProcess {
@@ -98,7 +104,9 @@ export class ExecutorProcess {
       this.#logs.push({ text: line, receivedAt });
     };
     this.#pumps = [pumpLines(child.stdout, 'stdout', () => {}, capture), pumpLines(child.stderr, 'stderr', () => {}, capture)];
-    void child.exited.then((code) => {
+    void child.exited.then(async (code) => {
+      if (this.#stopping) return;
+      await Promise.allSettled(this.#pumps);
       if (this.#stopping) return;
       const error = new Error(`Execution worker exited (${code})\n${this.#describeLogs()}`);
       this.#unexpectedExit = error;
@@ -139,8 +147,8 @@ export class ExecutorProcess {
   get logEntries(): readonly ProcessLogLine[] { return this.#logs.values(); }
   #describeLogs(): string { return formatProcessLogs(this.logEntries).join('\n'); }
   listening(): Promise<string> { return withTimeout(this.#listening.promise, 20_000, () => `Worker did not listen\n${this.#describeLogs()}`); }
-  async connectionUrl(): Promise<string> {
-    const address = new URL(await this.listening());
+  async connectionUrl(reported?: string): Promise<string> {
+    const address = new URL(reported ?? await this.listening());
     if (address.hostname === '0.0.0.0' || address.hostname === '[::]') address.hostname = '127.0.0.1';
     const reveal = Bun.spawn([...this.launch.command, 'connection-url',
       '--config-dir', this.launch.configDir, '--advertise-url', address.href, '--no-tls'],
@@ -182,6 +190,10 @@ export class ExecutorProcess {
     this.assertNoUnexpectedExit();
   }
 
+  addressInUse(error: unknown): boolean {
+    return this.#unexpectedExit !== null && addressInUse(error);
+  }
+
   assertNoUnexpectedExit(): void {
     if (this.#unexpectedExit) throw this.#unexpectedExit;
   }
@@ -211,10 +223,10 @@ export class ExecutionBackendFixture {
 
   async start(options: GarconProcessOptions, readiness: ExecutorReadiness = 'primary'): Promise<GarconProcess> {
     const workerConnection = this.#workerLaunch?.connection;
-    const reservedPorts = workerConnection?.kind === 'listen' ? [workerConnection.port] : [];
     const port = this.backend === 'remote-executor-dials' && this.#controllerUrl
       ? Number(new URL(this.#controllerUrl).port)
-      : options.port ?? await reusableListenPort(reservedPorts);
+      : options.port ?? 0;
+    let workerUrl: URL | null = null;
     if (this.backend === 'local') {
       const controller = await GarconProcess.start({ ...options, port });
       try {
@@ -226,27 +238,17 @@ export class ExecutionBackendFixture {
       for (const worker of controller.localWorkerPids) this.executionProcessIds.add(worker);
       return controller;
     }
-    const launchWorker = async (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) => {
-      this.#workerLaunch = {
+    const launchWorker = (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) =>
+      this.#startWorker({
         repoRoot: options.repoRoot, directories: this.directories, environment: this.environment,
         executorBinary: this.executorBinary,
         connection,
-      };
-      this.#worker = await ExecutorProcess.start(this.#workerLaunch);
-      this.executionProcessIds.add(this.#worker.child.pid);
-      if (connection.kind === 'listen') {
-        const url = await this.#worker.listening();
-        this.#workerLaunch = {
-          ...this.#workerLaunch,
-          connection: { ...connection, port: Number(new URL(url).port) },
-        };
-      }
-    };
+      });
     let controller: GarconProcess | null = null;
     try {
       if (this.backend === 'remote-controller-dials' && this.#executorId && !this.#worker
         && !this.interceptConnection && workerConnection?.kind === 'listen') {
-        await launchWorker(workerConnection);
+        workerUrl = await launchWorker(workerConnection);
       }
       controller = await GarconProcess.start({ ...options, port });
       options.onListenerReady?.(controller.baseUrl);
@@ -254,7 +256,7 @@ export class ExecutionBackendFixture {
       this.#controllerAuthToken = controller.authToken;
       if (this.backend === 'remote-controller-dials') {
         if (!this.#worker) {
-          await launchWorker(this.#workerLaunch?.connection ?? { kind: 'listen', port: await reusableListenPort() });
+          workerUrl = await launchWorker(this.#workerLaunch?.connection ?? { kind: 'listen', port: 0 });
         }
         if (!this.#executorId) {
           const url = new URL(await this.#worker!.connectionUrl());
@@ -288,8 +290,12 @@ export class ExecutionBackendFixture {
         }
         if (!this.#worker) await launchWorker(this.#workerLaunch!.connection);
       }
+      if (this.#executorId && workerUrl && workerConnection?.kind === 'listen'
+        && workerConnection.port !== Number(workerUrl.port)) {
+        await this.#updateWorkerConnection(workerUrl);
+      }
       if (!this.#worker) throw new Error('Remote lane did not launch a worker');
-      await this.#worker.connected();
+      await this.#worker!.connected();
       await this.#waitReady(readiness);
       if (this.#worker.child.pid === controller.pid) throw new Error('Remote lane reused the controller process');
       return controller;
@@ -303,6 +309,46 @@ export class ExecutionBackendFixture {
     }
   }
 
+  async #startWorker(input: Parameters<typeof ExecutorProcess.start>[0]): Promise<URL | null> {
+    let connection = input.connection;
+    for (;;) {
+      this.#workerLaunch = { ...input, connection };
+      this.#worker = await ExecutorProcess.start(this.#workerLaunch);
+      if (connection.kind === 'dial') {
+        this.executionProcessIds.add(this.#worker.child.pid);
+        return null;
+      }
+      try {
+        const listening = new URL(await this.#worker.listening());
+        this.executionProcessIds.add(this.#worker.child.pid);
+        this.#workerLaunch = {
+          ...this.#workerLaunch,
+          connection: { ...connection, port: Number(listening.port) },
+        };
+        const url = new URL(await this.#worker.connectionUrl(listening.href));
+        url.hostname = '127.0.0.1';
+        return url;
+      } catch (error) {
+        if (connection.port === 0 || !this.#worker.addressInUse(error)) throw error;
+        const worker = this.#worker;
+        this.#completedLogs.push(...worker.logEntries);
+        await worker.stop().catch(() => undefined);
+        this.#worker = null;
+        connection = { ...connection, port: 0 };
+      }
+    }
+  }
+
+  async #updateWorkerConnection(url: URL): Promise<void> {
+    await this.#request(`/api/v1/executors/${this.#executorId}`, 'PATCH', {
+      connection: {
+        direction: 'controller-connects',
+        connectionUrl: await this.interceptConnection?.(url) ?? url.href,
+        noTls: true,
+      },
+    });
+  }
+
   async crashAndRestartWorker(projectBasePath?: string): Promise<void> {
     if (!this.#worker || !this.#workerLaunch) throw new Error('No remote execution worker is running');
     await this.#worker.crash();
@@ -312,9 +358,13 @@ export class ExecutionBackendFixture {
     if (projectBasePath !== undefined) {
       this.#workerLaunch = { ...this.#workerLaunch, directories: { ...this.#workerLaunch.directories, project: projectBasePath } };
     }
-    this.#worker = await ExecutorProcess.start(this.#workerLaunch);
-    this.executionProcessIds.add(this.#worker.child.pid);
-    await this.#worker.connected();
+    const launch = this.#workerLaunch;
+    const url = await this.#startWorker(launch);
+    if (this.#executorId && url && launch.connection.kind === 'listen'
+      && launch.connection.port !== Number(url.port)) {
+      await this.#updateWorkerConnection(url);
+    }
+    await this.#worker!.connected();
     await this.#waitReady();
   }
 

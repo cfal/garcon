@@ -126,9 +126,13 @@ async fn a_turn_held_past_the_reconnect_grace_fails_before_it_starts_not_with_an
         |_, _| (),
         async |fixture, ()| {
             let turns = Turns::new(fixture).await;
-            let (old, description) = hold_reconnect(fixture).await;
+            let session = fixture.controller.current().unwrap();
+            let mut setup = fixture.from_worker.hold("result", "executor.describe");
+            session.close(None);
+            let old = session.id.clone();
             let mut launch = Box::pin(turns.start(start_options()));
             assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
+            let description = setup.recv().await.unwrap();
             let error = launch.await.unwrap_err();
             assert_eq!(
                 as_agent_call_error(error.as_ref()).unwrap().outcome,

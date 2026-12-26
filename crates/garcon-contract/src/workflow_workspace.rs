@@ -426,6 +426,7 @@ mod tests {
         use crate::transcript_entry_categories::TranscriptEntryOptionalCategory;
 
         let search = SearchTranscriptsRequest {
+            role: None,
             query: "synthetic".into(),
             filter: None,
             sort: ChatSearchSort::Activity,
@@ -437,6 +438,7 @@ mod tests {
         assert!(!WorkflowWorkspaceCall::<ChatId>::SearchTranscripts { request: search }.is_valid());
 
         let read = ReadChatRequest {
+            text_limit: None,
             chat_id: ChatId::parse_str("1796000000000001").unwrap(),
             ordinal: None,
             before: 0,

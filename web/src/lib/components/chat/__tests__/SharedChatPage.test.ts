@@ -603,6 +603,31 @@ describe('SharedChatPage', () => {
 		expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull();
 	});
 
+	it('renders a marked parent reply as a received card on shared chats', async () => {
+		const sourceChatId = '1788090107980900';
+		const shared = response([], 0, 1, { nextBefore: null });
+		shared.snapshot.messages = [{
+			type: 'user-message',
+			timestamp: '2025-01-02T03:05:00.000Z',
+			content: `Reply from child chat ${sourceChatId}:\nShared **reply**`,
+			presentation: { origin: 'cli', replyFrom: sourceChatId },
+		}];
+		shared.page.end = 1;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost, {
+			chatTitles: { [sourceChatId]: 'Private registry title' },
+		});
+
+		await screen.findByText('Received Message');
+		expect(screen.getByText('reply', { selector: 'strong' })).toBeTruthy();
+		expect(screen.getByText(sourceChatId)).toBeTruthy();
+		expect(container.querySelector('article.inter-agent-message-card')).not.toBeNull();
+		expect(container.textContent).not.toContain('Reply from child chat');
+		expect(container.textContent).not.toContain('Private registry title');
+		expect(container.querySelector('a[href^="/chat/"]')).toBeNull();
+	});
+
 	it('keeps bare and explicit chat references inert without exposing private titles', async () => {
 		const chatId = '1788592720180699';
 		const content = `${chatId} [custom](/chat/${chatId})`;

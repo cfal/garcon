@@ -365,3 +365,61 @@ async fn state_pages_reject_reopen_between_requests_and_during_duty() {
         "INDEXER_UNAVAILABLE"
     );
 }
+
+#[tokio::test]
+async fn interrupted_role_index_is_rebuilt_while_requests_wait() {
+    use crate::worker_supervisor::Response;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("role.sqlite");
+    let mut db = open_or_create_search_database(&path).unwrap().db;
+    db.execute_batch("INSERT INTO search_chat_state VALUES ('chat','view','indexed',10000,10000,NULL,'synthetic');
+        WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<10000)
+        INSERT INTO search_chunks SELECT i,'chat','view',i,0,NULL,zeroblob(10) FROM rows").unwrap();
+    build_role_index(&mut db, || true).unwrap();
+    assert!(!crate::schema::has_role_index(&db).unwrap());
+    let mut checks = 0;
+    let error = build_role_index(&mut db, move || {
+        checks += 1;
+        checks > 1
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
+    drop(db);
+    let db = open_or_create_search_database(&path).unwrap().db;
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let slot = indexer_slot();
+    let deadline = Duration::from_secs(3);
+    assert!(matches!(
+        slot.start(path.clone(), None, deadline).await.unwrap(),
+        IndexerEvent::Opened { recreated: false }
+    ));
+    let worker = slot.worker().unwrap();
+    worker.start_maintenance();
+    let status = || {
+        worker.request([IndexerRequest::StatusSnapshot], None, deadline, |_| {
+            Response::Complete
+        })
+    };
+    let requests = async { tokio::join!(status(), status(), status()) };
+    tokio::pin!(requests);
+    tokio::select! {biased; _=&mut requests => panic!("requests ran before index maintenance"), ()=ready(())=>{}}
+    db.execute_batch("COMMIT").unwrap();
+    let (a, b, c) = requests.await;
+    for reply in [a, b, c] {
+        assert!(matches!(reply, Ok(IndexerEvent::Status { .. })));
+    }
+    slot.stop(deadline).await.unwrap();
+    let db = open_or_create_search_database(&path).unwrap().db;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM search_chunks INDEXED BY search_chunks_role",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        10000
+    );
+}

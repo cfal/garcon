@@ -16,6 +16,13 @@ let heldInput: {
   sessionId: string;
 } | null = null;
 let heldAbortPoll: ReturnType<typeof setInterval> | null = null;
+let transcriptHook: string | null = null;
+let pendingHook: { requestId: string; continue: () => void } | null = null;
+
+type PromptInput = {
+  uuid?: string;
+  message?: { role?: string; content?: unknown };
+};
 
 if (args.includes('--version')) {
   console.log('2.1.238 (Claude Code)');
@@ -118,13 +125,23 @@ function initializeSessionArtifacts(nativePath: string, sessionId: string): void
 
 function handleInput(line: string, nativePath: string, sessionId: string): void {
   if (!line.trim()) return;
-  const input = JSON.parse(line) as {
+  const input = JSON.parse(line) as PromptInput & {
     type?: string;
     request_id?: string;
-    request?: { subtype?: string };
-    uuid?: string;
-    message?: { role?: string; content?: unknown };
+    response?: { request_id?: string; subtype?: string };
+    request?: {
+      subtype?: string;
+      hooks?: Record<string, { hookCallbackIds?: string[] }[]>;
+    };
   };
+  if (input.type === 'control_response') {
+    if (pendingHook && input.response?.request_id === pendingHook.requestId) {
+      const continueTurn = pendingHook.continue;
+      pendingHook = null;
+      continueTurn();
+    }
+    return;
+  }
   if (input.type === 'control_request' && input.request?.subtype === 'interrupt') {
     const interruptPath = process.env.CLAUDE_TEST_INTERRUPT_PATH;
     if (interruptPath) appendFileSync(interruptPath, 'interrupt\n');
@@ -143,6 +160,9 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
     input.type === 'control_request'
     && (input.request?.subtype === 'initialize' || input.request?.subtype === 'set_model')
   ) {
+    if (input.request.subtype === 'initialize') {
+      transcriptHook = input.request.hooks?.UserPromptSubmit?.[0]?.hookCallbackIds?.[0] ?? null;
+    }
     writeOutput({
       type: 'control_response',
       response: {
@@ -155,6 +175,31 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
   }
   if (input.type !== 'user' || input.message?.role !== 'user') return;
   if (!input.uuid) throw new Error('Claude stream input requires a command UUID');
+  if (!transcriptHook) {
+    runTurn(input, nativePath, sessionId);
+    return;
+  }
+  const requestId = `hook-${input.uuid}`;
+  pendingHook = { requestId, continue: () => runTurn(input, nativePath, sessionId) };
+  writeOutput({
+    type: 'control_request',
+    request_id: requestId,
+    request: {
+      subtype: 'hook_callback',
+      callback_id: transcriptHook,
+      input: {
+        hook_event_name: 'UserPromptSubmit',
+        session_id: sessionId,
+        transcript_path: nativePath,
+        cwd: process.cwd(),
+        prompt: messageText(input.message.content),
+      },
+    },
+  });
+}
+
+function runTurn(input: PromptInput, nativePath: string, sessionId: string): void {
+  if (!input.uuid || !input.message) throw new Error('Claude stream input requires a command UUID and a message');
 
   const prompt = messageText(input.message.content);
   const response = `echo:${prompt}`;
@@ -438,7 +483,7 @@ function messageText(content: unknown): string {
 }
 
 function claudeNativePath(projectPath: string, sessionId: string): string {
-  const configHome = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+  const configHome = process.env.CLAUDE_TEST_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   const canonicalProjectPath = resolve(projectPath).normalize('NFC');
   const sanitized = canonicalProjectPath.replace(/[^a-zA-Z0-9]/g, '-');
   const projectKey = sanitized.length <= MAX_SANITIZED_LENGTH

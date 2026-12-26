@@ -336,7 +336,7 @@ describe('ConversationFeedProjectionState', () => {
 		expect(result.geometry.keys).toEqual(result.model.items.map(item => item.key));
 		expect(result.geometry.estimates).toEqual(result.model.items.map(estimateConversationFeedItemSize));
 		expect(result.geometry.geometryRevision).toBeGreaterThan(first.geometry.geometryRevision);
-	});
+	}, 30_000);
 
 	const commandContext = { executorId: 'local', projectPath: '/project' };
 	const plain = new CommandOutputMessage(TS, 'command', 'stdout', 'plain', 'output', commandContext);

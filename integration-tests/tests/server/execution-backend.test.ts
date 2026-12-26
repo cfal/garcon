@@ -1,76 +1,173 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { ExecutorProcess, remoteLaneBackends, reusableListenPort } from '../../support/execution-backend.js';
+import { createServer, type Socket } from 'node:net';
+import { ExecutorProcess, remoteLaneBackends } from '../../support/execution-backend.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 describe('execution backend fixture', () => {
-  test('skips reserved listen ports even when nothing is listening', async () => {
-    const random = spyOn(Math, 'random');
-    try {
-      const reservedPort = await reusableListenPort();
-      const reservedDraw = random.mock.results.at(-1);
-      if (reservedDraw?.type !== 'return') throw new Error('Expected a completed random draw');
-      random.mockClear();
-      random.mockReturnValueOnce(reservedDraw.value);
-
-      expect(await reusableListenPort([reservedPort])).not.toBe(reservedPort);
-      expect(random.mock.calls.length).toBeGreaterThanOrEqual(2);
-    } finally {
-      random.mockRestore();
-    }
-  });
-
-  test('fails bounded allocation rather than returning a reserved port', async () => {
-    const random = spyOn(Math, 'random');
-    try {
-      const reservedPort = await reusableListenPort();
-      const reservedDraw = random.mock.results.at(-1);
-      if (reservedDraw?.type !== 'return') throw new Error('Expected a completed random draw');
-      random.mockReturnValue(reservedDraw.value);
-      random.mockClear();
-
-      expect(await throwingRejectionOf(reusableListenPort([reservedPort]))).toThrow('No free');
-      expect(random).toHaveBeenCalledTimes(20);
-    } finally {
-      random.mockRestore();
-    }
-  });
-
   test.each(['restartGarcon', 'crashAndRestartGarcon'] as const)(
-    '%s does not allocate the stopped worker port to the replacement controller',
+    '%s does not reuse the stopped worker port for the replacement controller',
     async (restart) => {
-      const [floor] = (await readFile('/proc/sys/net/ipv4/ip_local_port_range', 'utf8'))
-        .trim().split(/\s+/).map(Number);
+      const controllerStarts = spyOn(GarconProcess, 'start');
       const workerStarts = spyOn(ExecutorProcess, 'start');
-      const random = spyOn(Math, 'random');
       try {
         await withIntegrationFixture(`worker-port-${restart}`, async (fixture) => {
           const connection = workerStarts.mock.calls[0]![0].connection;
           if (connection.kind !== 'listen') throw new Error('Expected a listening worker');
+          expect(connection.port).toBe(0);
+          expect(controllerStarts.mock.calls[0]![0].port).toBe(0);
+          const workerStart = workerStarts.mock.results[0];
+          if (workerStart?.type !== 'return') throw new Error('Expected worker startup');
+          const worker = await workerStart.value;
+          const workerPort = Number(new URL(await worker.listening()).port);
 
-          await fixture[restart]({
-            beforeStart: async () => {
-              const workerPortDraw = (floor! - 1 - connection.port + 0.5) / 10_000;
-              random.mockReturnValueOnce(workerPortDraw);
-              expect(await reusableListenPort()).toBe(connection.port);
-              random.mockReturnValueOnce(workerPortDraw);
-            },
-          });
+          await fixture[restart]();
 
-          expect(Number(new URL(fixture.garcon.baseUrl).port)).not.toBe(connection.port);
+          expect(Number(new URL(fixture.garcon.baseUrl).port)).not.toBe(workerPort);
           expect(workerStarts).toHaveBeenCalledTimes(2);
-          expect(workerStarts.mock.calls[1]![0]).toEqual(workerStarts.mock.calls[0]![0]);
+          expect(workerStarts.mock.calls[1]![0]).toEqual({
+            ...workerStarts.mock.calls[0]![0],
+            connection: { ...connection, port: workerPort },
+          });
           await fixture.client.ping();
         }, { executionBackend: 'remote-controller-dials' });
       } finally {
-        random.mockRestore();
+        controllerStarts.mockRestore();
         workerStarts.mockRestore();
       }
     },
     120_000,
   );
+
+  test.each(['restartGarcon', 'crashAndRestartExecutorWorker'] as const)(
+    '%s retries a worker address collision on an OS-assigned port',
+    async (restart) => {
+      await withIntegrationFixture(`worker-address-collision-${restart}`, async (fixture) => {
+        const workerStarts = spyOn(ExecutorProcess, 'start');
+        const listening = spyOn(ExecutorProcess.prototype, 'listening');
+        const bindFailure = spyOn(ExecutorProcess.prototype, 'addressInUse').mockReturnValueOnce(true);
+        try {
+          listening.mockRejectedValueOnce(new Error('Execution worker exited (1)\nAddress already in use (os error 98)'));
+          await fixture[restart]();
+
+          expect(workerStarts).toHaveBeenCalledTimes(2);
+          expect(bindFailure).toHaveBeenCalledTimes(1);
+          expect(workerStarts.mock.calls[1]![0].connection).toMatchObject({ kind: 'listen', port: 0 });
+          await fixture.client.ping();
+        } finally {
+          bindFailure.mockRestore();
+          listening.mockRestore();
+          workerStarts.mockRestore();
+        }
+      }, { executionBackend: 'remote-controller-dials' });
+    },
+    120_000,
+  );
+
+  test('updates an intercepted worker connection after a collision', async () => {
+    const intercepted: URL[] = [];
+    await withIntegrationFixture('intercepted-worker-address-collision', async (fixture) => {
+      const listening = spyOn(ExecutorProcess.prototype, 'listening');
+      const bindFailure = spyOn(ExecutorProcess.prototype, 'addressInUse').mockReturnValueOnce(true);
+      try {
+        listening.mockRejectedValueOnce(new Error('Execution worker exited (1)\nAddress already in use (os error 98)'));
+        await fixture.restartGarcon();
+
+        expect(intercepted).toHaveLength(2);
+        expect(Number(intercepted[1]!.port)).not.toBe(Number(intercepted[0]!.port));
+        await fixture.client.ping();
+      } finally {
+        bindFailure.mockRestore();
+        listening.mockRestore();
+      }
+    }, {
+      executionBackend: 'remote-controller-dials',
+      interceptExecutorConnection: async (url) => {
+        intercepted.push(url);
+        return url.href;
+      },
+    });
+  }, 120_000);
+
+  test('retries a real occupied worker port on an OS-assigned port', async () => {
+    const blocker = createServer();
+    const connections = new Set<Socket>();
+    blocker.on('connection', (socket) => {
+      connections.add(socket);
+      socket.on('close', () => connections.delete(socket));
+    });
+    const workerStarts = spyOn(ExecutorProcess, 'start');
+    try {
+      await withIntegrationFixture('worker-real-address-collision', async (fixture) => {
+        const first = workerStarts.mock.results[0];
+        if (first?.type !== 'return') throw new Error('Expected initial worker startup');
+        const worker = await first.value;
+        const workerPort = Number(new URL(await worker.listening()).port);
+
+        await fixture.restartGarcon({
+          beforeStart: async () => {
+            await new Promise<void>((resolve, reject) => {
+              blocker.once('error', reject);
+              blocker.listen(workerPort, '127.0.0.1', () => resolve());
+            });
+          },
+        });
+
+        expect(workerStarts).toHaveBeenCalledTimes(3);
+        expect(workerStarts.mock.calls[2]![0].connection).toMatchObject({ kind: 'listen', port: 0 });
+        await fixture.client.ping();
+      }, { executionBackend: 'remote-controller-dials' });
+    } finally {
+      workerStarts.mockRestore();
+      for (const socket of connections) socket.destroy();
+      await new Promise<void>((resolve, reject) => {
+        blocker.close(error => error ? reject(error) : resolve());
+      });
+    }
+  }, 120_000);
+
+  test('crashAndRestartExecutorWorker preserves its old port without a bind failure', async () => {
+    const workerStarts = spyOn(ExecutorProcess, 'start');
+    try {
+      await withIntegrationFixture('worker-preserves-old-port', async (fixture) => {
+        const first = workerStarts.mock.results[0];
+        if (first?.type !== 'return') throw new Error('Expected initial worker startup');
+        const worker = await first.value;
+        const workerPort = Number(new URL(await worker.listening()).port);
+
+        await fixture.crashAndRestartExecutorWorker();
+
+        expect(workerStarts).toHaveBeenCalledTimes(2);
+        expect(workerStarts.mock.calls[1]![0].connection).toMatchObject({ kind: 'listen', port: workerPort });
+        await fixture.client.ping();
+      }, { executionBackend: 'remote-controller-dials' });
+    } finally {
+      workerStarts.mockRestore();
+    }
+  }, 120_000);
+
+  test('does not retry port 0 after a confirmed bind failure', async () => {
+    await withIntegrationFixture('worker-no-port-zero-retry', async (fixture) => {
+      const workerStarts = spyOn(ExecutorProcess, 'start');
+      const listening = spyOn(ExecutorProcess.prototype, 'listening');
+      const bindFailure = spyOn(ExecutorProcess.prototype, 'addressInUse').mockReturnValue(true);
+      try {
+        const error = new Error('Execution worker exited (1)\nAddress already in use (os error 98)');
+        listening.mockRejectedValue(error);
+
+        expect(await throwingRejectionOf(fixture.restartGarcon())).toThrow('Address already in use');
+
+        expect(workerStarts).toHaveBeenCalledTimes(2);
+        expect(workerStarts.mock.calls[1]![0].connection).toMatchObject({ kind: 'listen', port: 0 });
+        expect(bindFailure).toHaveBeenCalledTimes(1);
+      } finally {
+        bindFailure.mockRestore();
+        listening.mockRestore();
+        workerStarts.mockRestore();
+      }
+    }, { executionBackend: 'remote-controller-dials' });
+  }, 120_000);
 
   test.each(['listener', 'controller'] as const)(
     'starts the paired listener first and cleans up on %s failure',

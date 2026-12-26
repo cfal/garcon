@@ -75,7 +75,7 @@ fn fork_refusal(code: Option<ErrorCode>) -> &'static str {
             "This chat cannot be forked natively. Pass allow_handoff_fork=True to copy its history instead."
         }
         Some(ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED) => {
-            "The native fork is not ready yet. Try again shortly or pass allow_handoff_fork=True."
+            "The chat's native session is not ready yet or its session file was not found. Finish a turn in the chat and fork again, or pass allow_handoff_fork=True."
         }
         _ => "The selected chat could not be forked.",
     }

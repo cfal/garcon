@@ -120,11 +120,14 @@ pub struct SearchTranscriptsRequest {
     pub offset: u64,
     pub limit: u32,
     pub snippet_limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::chat_search::ChatSearchRole>,
 }
 
 impl SearchTranscriptsRequest {
     pub fn index_request(&self) -> ChatSearchRequest {
         ChatSearchRequest {
+            role: self.role,
             query: self.query.clone(),
             text_tokens: None,
             chat_ids: None,
@@ -145,6 +148,45 @@ pub struct SearchTranscriptsPage {
     pub metadata: Vec<ChatCatalogItem>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadChatRow {
+    #[serde(flatten)]
+    pub entry: TranscriptMessage,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_truncated: bool,
+}
+
+fn read_rows(value: &serde_json::Value) -> Result<Vec<ReadChatRow>, InvalidHistoryPage> {
+    let invalid = || InvalidHistoryPage::Field("messages".into());
+    let entries = parse_transcript_messages(value)?.ok_or_else(invalid)?;
+    entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut entry)| {
+            let text_truncated = match value[i].get("textTruncated") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(invalid)?,
+            };
+            if text_truncated
+                && let crate::chat_types::ChatMessage::CommandResult(result) = &mut entry.message
+            {
+                let prefix = value[i]["message"]["content"]
+                    .as_str()
+                    .ok_or_else(invalid)?;
+                if !result.content.starts_with(prefix) {
+                    return Err(invalid());
+                }
+                result.content.truncate(prefix.len());
+            }
+            Ok(ReadChatRow {
+                entry,
+                text_truncated,
+            })
+        })
+        .collect()
+}
+
 pub const READ_CHAT_MAX_CONTEXT: u32 = 100;
 pub const READ_CHAT_PATH: &str = "/api/v1/chats/read-window";
 
@@ -154,6 +196,8 @@ pub struct ReadChatRequest<Id = ChatId> {
     pub chat_id: Id,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinal: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_limit: Option<u32>,
     #[serde(default)]
     pub before: u32,
     #[serde(default)]
@@ -175,7 +219,7 @@ pub struct ReadChatRequest<Id = ChatId> {
 pub struct ReadChatWindow<Id = ChatId> {
     pub chat_id: Id,
     pub transcript_view_id: String,
-    pub messages: Vec<TranscriptMessage>,
+    pub messages: Vec<ReadChatRow>,
     pub truncated: bool,
 }
 
@@ -186,7 +230,10 @@ impl<Id: PartialEq> ReadChatWindow<Id> {
         let mut anchor = false;
         let mut previous = 0.0;
         for message in &self.messages {
-            let ordinal = message.ordinal.0;
+            if message.text_truncated && request.text_limit.is_none() {
+                return false;
+            }
+            let ordinal = message.entry.ordinal.0;
             if !garcon_js::is_safe_integer(ordinal) || ordinal <= previous {
                 return false;
             }
@@ -237,7 +284,7 @@ impl<Id> TryFrom<ReadChatWindowInput<Id>> for ReadChatWindow<Id> {
         {
             return Err(invalid());
         }
-        let messages = parse_transcript_messages(input.messages.as_value())?.ok_or_else(invalid)?;
+        let messages = read_rows(input.messages.as_value())?;
         Ok(Self {
             chat_id: input.chat_id,
             transcript_view_id: input.transcript_view_id,
@@ -268,7 +315,7 @@ pub fn parse_read_chat_window(
     if transcript_view_id.is_empty() {
         return Err(invalid());
     }
-    let messages = parse_transcript_messages(&value["messages"])?.ok_or_else(invalid)?;
+    let messages = read_rows(&value["messages"])?;
     let max = request.ordinal.map_or_else(
         || request.limit.unwrap_or(20) as usize,
         |_| request.before as usize + request.after as usize + 1,
@@ -282,7 +329,7 @@ pub fn parse_read_chat_window(
         || request.ordinal.is_some_and(|target| {
             !messages
                 .iter()
-                .any(|entry| entry.ordinal.0 == target as f64)
+                .any(|row| row.entry.ordinal.0 == target as f64)
         })
     {
         return Err(invalid());

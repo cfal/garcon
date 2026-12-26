@@ -775,6 +775,10 @@ impl ScheduledPromptStore {
             .cloned()
     }
 
+    pub fn is_durable(&self) -> bool {
+        !self.durability_unknown.get()
+    }
+
     fn require_durable_schedules(&self) -> Result<()> {
         if self.durability_unknown.get() {
             return Err(ScheduledPromptDomainError::new(
@@ -1125,6 +1129,30 @@ impl ScheduledPromptStore {
                 prompt.updated_at = to_iso_string(self.clock.now_ms())?;
             }
             Ok((true, ()))
+        })
+        .await
+    }
+
+    pub async fn pause_workflow_schedules(
+        &self,
+        definition_ids: &HashSet<String>,
+    ) -> Result<Vec<String>> {
+        self.mutate(None, &[], &[], |draft| {
+            let mut paused = Vec::new();
+            for prompt in &mut draft.prompts {
+                if prompt.enabled
+                    && matches!(
+                        &prompt.target,
+                        ScheduledPromptTarget::PublishedWorkflow(target)
+                            if definition_ids.contains(&target.definition_id)
+                    )
+                {
+                    prompt.enabled = false;
+                    prompt.updated_at = to_iso_string(self.clock.now_ms())?;
+                    paused.push(prompt.id.clone());
+                }
+            }
+            Ok((!paused.is_empty(), paused))
         })
         .await
     }

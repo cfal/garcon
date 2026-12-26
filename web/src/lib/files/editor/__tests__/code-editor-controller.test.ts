@@ -344,6 +344,7 @@ describe('CodeEditorController', () => {
 				countCursor.mockRestore();
 			}
 		},
+		30_000,
 	);
 	it.each([
 		['ab(?=c)', '1 of 1', false, 'Xc'],

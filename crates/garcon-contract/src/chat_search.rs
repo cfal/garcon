@@ -26,10 +26,20 @@ pub const CHAT_SEARCH_DEFAULT_PAGE_SIZE: u64 = 20;
 pub const CHAT_SEARCH_MAX_PAGE_SIZE: u64 = 100;
 pub const CHAT_SEARCH_MAX_PREFIX_SIZE: u64 = 500;
 pub const CHAT_SEARCH_MAX_OFFSET: u64 = 9_999;
-pub const CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT: usize = 3;
+pub const CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT: usize = 3;
+pub const CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT: usize = 20;
 pub const CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS: usize = 520;
 pub const CHAT_SEARCH_MAX_CHAT_IDS: usize = 10_000;
 pub const CHAT_SEARCH_MAX_FAILED_CHAT_DETAILS: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatSearchRole {
+    User,
+    Assistant,
+    Tool,
+    System,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,6 +105,8 @@ pub struct ChatSearchTokenV1 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSearchRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<ChatSearchRole>,
     pub query: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_tokens: Option<Vec<String>>,
@@ -142,6 +154,17 @@ macro_rules! coerced_names {
 }
 
 coerced_names!(ChatSearchSnippetRole { User => "user", Assistant => "assistant", Tool => "tool", System => "system" });
+impl From<ChatSearchRole> for ChatSearchSnippetRole {
+    fn from(role: ChatSearchRole) -> Self {
+        match role {
+            ChatSearchRole::User => Self::User,
+            ChatSearchRole::Assistant => Self::Assistant,
+            ChatSearchRole::Tool => Self::Tool,
+            ChatSearchRole::System => Self::System,
+        }
+    }
+}
+
 coerced_names!(ChatSearchFailureStage { Adoption => "adoption", Ledger => "ledger", Indexing => "indexing" });
 coerced_names!(ChatSearchFailureRecovery { SourceRequired => "source-required", IndexRetry => "index-retry", Unknown => "unknown" });
 
@@ -308,7 +331,7 @@ impl ChatSearchResponse {
         }
         let snippet_limit = request
             .snippet_limit
-            .unwrap_or(Number(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as f64));
+            .unwrap_or(Number(CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as f64));
         if self.snippet_limit != snippet_limit {
             return Err(Invalid("snippetLimit does not match request"));
         }
@@ -359,7 +382,12 @@ impl ChatSearchResponse {
                 || result.transcript_view_id.is_empty()
                 || !result.score.0.is_finite()
                 || result.snippets.len() as f64 > snippet_limit.0
-                || result.snippets.iter().any(|snippet| snippet.ordinal == 0)
+                || result.snippets.iter().any(|snippet| {
+                    snippet.ordinal == 0
+                        || request
+                            .role
+                            .is_some_and(|role| ChatSearchSnippetRole::from(role) != snippet.role)
+                })
         }) {
             return Err(Invalid("result"));
         }
