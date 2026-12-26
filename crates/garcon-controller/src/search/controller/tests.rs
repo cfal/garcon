@@ -796,7 +796,7 @@ async fn a_fenced_ledger_invalidates_its_stored_result_view() {
 }
 
 #[tokio::test]
-async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index() {
+async fn appends_are_searchable_after_resync_and_reopen_keeps_the_author_fallback() {
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
@@ -852,7 +852,6 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     f.controller.state.borrow().admissions.indexed["first"].ordinal,
                     3
                 );
-                let indexed = f.controller.deps.service.chat_states().await.unwrap();
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
                 let disabled = f.search(&["first"], None).await.unwrap_err();
                 assert_eq!(
@@ -881,16 +880,40 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     .unwrap()
                     .execute_batch("DROP INDEX IF EXISTS search_chunks_role")
                     .unwrap();
-                let mut build =
-                    test_fault::hold(garcon_search::fault_points::ROLE_INDEX_BUILD, &path);
                 f.controller = reopened;
                 f.controller.start().await.unwrap();
-                build.entered().await;
                 let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                 tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
                     .await
                     .unwrap();
-                for (role, count) in [(ChatSearchRole::User, 1), (ChatSearchRole::Assistant, 2)] {
+                let rows = f
+                    .store
+                    .with_pin_for_test("first", |pinned| {
+                        pinned.append(
+                            "first",
+                            &initial.view_id,
+                            &[message("syntheticmarker fourth")],
+                        )
+                    })
+                    .await
+                    .unwrap();
+                f.controller.on_commit(&TranscriptCommitEvent::Rows {
+                    chat_id: "first".into(),
+                    view_id: initial.view_id.clone(),
+                    rows,
+                    queued_input: false,
+                });
+                let append = f
+                    .controller
+                    .state
+                    .borrow()
+                    .chat_tails
+                    .get("first")
+                    .unwrap()
+                    .clone();
+                append.wait().await;
+                let indexed = f.controller.deps.service.chat_states().await.unwrap();
+                for (role, count) in [(ChatSearchRole::User, 1), (ChatSearchRole::Assistant, 3)] {
                     let result = f.search_role(&["first"], None, Some(role)).await.unwrap();
                     assert_eq!(result.results[0].matched_message_count, count);
                 }
