@@ -40,7 +40,8 @@
 			sortMode: settings.sidebarSortMode,
 			pinnedInsertPosition: remote.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 			chatFontScale: typographyScale('chat-list', settings.chatListFontSize),
-			rowScale: uiZoomScale(settings.uiZoom) * displayDensityScale(settings.displayDensity),
+			uiScale: uiZoomScale(settings.uiZoom),
+			densityScale: displayDensityScale(settings.displayDensity),
 		}),
 	);
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);

@@ -16,6 +16,7 @@
 		fileTreeViewGeometry,
 		type FileTreeViewMode,
 	} from './file-tree-view-profile.js';
+	import { observeUiZoomScale } from '$lib/theme/display-scale.js';
 	import { nativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 
 	let {
@@ -33,6 +34,12 @@
 	} = $props();
 
 	let viewportRef = $state<HTMLElement | null>(null);
+	let uiScale = $state(1);
+	$effect(() =>
+		observeUiZoomScale(document, (scale) => {
+			uiScale = scale;
+		}),
+	);
 	let semanticRows = $derived(store.filteredRows);
 	let model = $derived(
 		buildFileTreeRenderModel({
@@ -59,7 +66,8 @@
 			columnGridTemplate: store.columnGridTemplate,
 		}),
 	);
-	let geometry = $derived(fileTreeViewGeometry(viewMode));
+	let geometry = $derived(fileTreeViewGeometry(viewMode, uiScale));
+	let entryIconSizePx = $derived(Math.round(profile.entryIconSizePx * uiScale));
 	let tableMinimumWidth = $derived(`min(${profile.minimumTableWidthPx}px, 100%)`);
 
 	function activateEntry(row: FileTableRow): void {
@@ -112,7 +120,7 @@
 	style:overflow-anchor="none"
 	style:--file-tree-row-height={`${controller.rowHeight}px`}
 	style:--file-tree-disclosure-size={`${controller.disclosureSize}px`}
-	style:--file-tree-entry-icon-size={`${profile.entryIconSizePx}px`}
+	style:--file-tree-entry-icon-size={`${entryIconSizePx}px`}
 	data-file-tree-grid
 >
 	<div role="presentation" style:min-width={tableMinimumWidth}>

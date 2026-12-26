@@ -177,8 +177,8 @@
 	let displayOptions = $derived(
 		sidebarDisplayOptions(localSettings, {
 			chatFontScale: typographyScale('chat-list', localSettings.chatListFontSize),
-			rowScale:
-				uiZoomScale(localSettings.uiZoom) * displayDensityScale(localSettings.displayDensity),
+			uiScale: uiZoomScale(localSettings.uiZoom),
+			densityScale: displayDensityScale(localSettings.displayDensity),
 			sortMode: localSettings.sidebarSortMode,
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 		}),

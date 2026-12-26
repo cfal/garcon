@@ -134,7 +134,8 @@ export class SidebarVirtualSortableChatListState {
 		chatItemLayout: this.props.displayOptions.chatItemLayout,
 		showProjectPath: this.props.displayOptions.showProjectPath,
 		chatFontScale: this.props.displayOptions.chatFontScale,
-		rowScale: this.props.displayOptions.rowScale ?? 1,
+		uiScale: this.props.displayOptions.uiScale ?? 1,
+		densityScale: this.props.displayOptions.densityScale ?? 1,
 	});
 	readonly folded = $derived(
 		this.isReordering && this.draggingChatId

@@ -311,7 +311,7 @@ describe('shared sidebar chat row', () => {
 
 		const rowButton = title.closest('button');
 		expect(rowButton?.className).not.toContain('pr-9');
-		expect(rowButton?.className).toContain('py-[2px]');
+		expect(rowButton?.className).toContain('py-0.5');
 		await fireEvent.focus(rowButton!);
 		const menuAnchor = document.querySelector<HTMLElement>('.sidebar-item-menu-anchor');
 		expect(menuAnchor?.className).toContain('top-1/2');

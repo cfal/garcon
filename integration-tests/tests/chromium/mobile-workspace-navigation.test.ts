@@ -980,11 +980,11 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
       Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
     );
     expect(zoomedRootFontSize).toBeCloseTo(13.6, 1);
-    expect(
-      await page.evaluate(() =>
-        getComputedStyle(document.documentElement).getPropertyValue('--spacing').trim(),
-      ),
-    ).toBe('0.2125rem');
+    const compactSpacing = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--spacing').trim(),
+    );
+    expect(compactSpacing.endsWith('rem')).toBe(true);
+    expect(Number.parseFloat(compactSpacing)).toBeCloseTo(0.2125, 4);
     const scaledTitlebarBox = await titlebar.boundingBox();
     expect(scaledTitlebarBox!.height).toBeLessThan(defaultTitlebarHeight);
 
@@ -1088,6 +1088,115 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     await navigation.waitFor({ state: 'visible' });
     expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('0px');
     expect(await strip.evaluate((el) => getComputedStyle(el).display)).toBe('none');
+
+    fixture.assertNoBrowserErrors();
+  });
+}, 120_000);
+
+test('keeps sidebar and tab drags working under coarse pointers while composer is focused', async () => {
+  await withChromiumFixture('coarse-pointer-focused-drag', async (fixture) => {
+    const { page, context, integration } = fixture;
+    await context.addInitScript(() => {
+      const originalMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = ((query: string) => {
+        if (query === '(pointer: coarse)') {
+          return {
+            matches: true,
+            media: query,
+            onchange: null,
+            addListener() {},
+            removeListener() {},
+            addEventListener() {},
+            removeEventListener() {},
+            dispatchEvent: () => false,
+          } as MediaQueryList;
+        }
+        return originalMatchMedia(query);
+      }) as typeof window.matchMedia;
+    });
+
+    const firstChatId = integration.newChatId();
+    const secondChatId = integration.newChatId();
+    const firstTurn = await integration.client.startDirectChat({
+      chatId: firstChatId,
+      content: 'Coarse drag first chat',
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.openAi,
+    });
+    await integration.client.waitForTurnTerminal(firstChatId, firstTurn.turnId);
+    const secondTurn = await integration.client.startDirectChat({
+      chatId: secondChatId,
+      content: 'Coarse drag second chat',
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.openAi,
+    });
+    await integration.client.waitForTurnTerminal(secondChatId, secondTurn.turnId);
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${firstChatId}`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    const composer = page.locator('[data-composer-plain-input]');
+    await composer.waitFor({ state: 'visible' });
+    await composer.focus();
+    await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+
+    await page.evaluate(() => {
+      const record = { sidebarDragStarts: 0, tabDragStarts: 0 };
+      (window as unknown as Record<string, unknown>).__coarseDragRecord = record;
+      document.addEventListener(
+        'dragstart',
+        (event) => {
+          const target = event.target;
+          if (!(target instanceof Element)) return;
+          if (target.closest('[data-workspace-chat-list]')) record.sidebarDragStarts += 1;
+          if (target.closest('[role="tab"]')) record.tabDragStarts += 1;
+        },
+        true,
+      );
+    });
+
+    const secondRow = page.locator(`[data-sidebar-virtual-row="${secondChatId}"] button[draggable="true"]`).first();
+    await secondRow.waitFor({ state: 'visible' });
+    const rowBox = (await secondRow.boundingBox())!;
+    await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rowBox.x + rowBox.width / 2 + 120, rowBox.y + rowBox.height / 2 + 20, {
+      steps: 8,
+    });
+    await page.mouse.up();
+
+    const sidebarStarts = await page.evaluate(
+      () => ((window as unknown as Record<string, { sidebarDragStarts: number }>).__coarseDragRecord).sidebarDragStarts,
+    );
+    expect(sidebarStarts).toBeGreaterThan(0);
+
+    await composer.focus();
+    await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+    await secondRow.click();
+    await page.waitForURL(new RegExp(`/chat/${secondChatId}$`));
+    await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+
+    const chatTab = page
+      .locator('[data-workspace-window-titlebar] [role="tab"][aria-selected="true"][draggable="true"]')
+      .first();
+    await chatTab.waitFor({ state: 'visible' });
+    await composer.focus();
+    await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+
+    const tabBox = (await chatTab.boundingBox())!;
+    await page.mouse.move(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(tabBox.x + tabBox.width / 2 + 80, tabBox.y + tabBox.height / 2 + 10, {
+      steps: 8,
+    });
+    await page.mouse.up();
+
+    const tabStarts = await page.evaluate(
+      () => ((window as unknown as Record<string, { tabDragStarts: number }>).__coarseDragRecord).tabDragStarts,
+    );
+    expect(tabStarts).toBeGreaterThan(0);
 
     fixture.assertNoBrowserErrors();
   });

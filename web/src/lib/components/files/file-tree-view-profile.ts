@@ -69,8 +69,19 @@ export const FILE_TREE_HEADER_HEIGHT = FILE_TREE_VIEW_GEOMETRY.columns.headerHei
 export const FILE_TREE_ROW_HEIGHT = FILE_TREE_VIEW_GEOMETRY.columns.fineRowHeight;
 export const FILE_TREE_COARSE_ROW_HEIGHT = FILE_TREE_VIEW_GEOMETRY.columns.coarseRowHeight;
 
-export function fileTreeViewGeometry(mode: FileTreeViewMode): FileTreeViewGeometry {
-	return FILE_TREE_VIEW_GEOMETRY[mode];
+export function fileTreeViewGeometry(
+	mode: FileTreeViewMode,
+	uiScale = 1,
+): FileTreeViewGeometry {
+	const base = FILE_TREE_VIEW_GEOMETRY[mode];
+	if (uiScale === 1) return base;
+	return {
+		headerHeight: base.headerHeight === 0 ? 0 : Math.ceil(base.headerHeight * uiScale),
+		fineRowHeight: Math.ceil(base.fineRowHeight * uiScale),
+		coarseRowHeight: Math.ceil(base.coarseRowHeight * uiScale),
+		fineDisclosureSize: Math.ceil(base.fineDisclosureSize * uiScale),
+		coarseDisclosureSize: Math.ceil(base.coarseDisclosureSize * uiScale),
+	};
 }
 
 export function resolveFileTreeViewMode({

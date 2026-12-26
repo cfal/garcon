@@ -53,19 +53,46 @@ export function displayDensityScale(density: DisplayDensityPreference | undefine
 	return DISPLAY_DENSITY_SCALE[parseDisplayDensityPreference(density)];
 }
 
-export function readDisplayScale(root: Document): number {
+export function readUiZoomScale(root: Document): number {
 	const zoom = parseUiZoomPreference(root.documentElement.getAttribute('data-ui-zoom'));
+	return uiZoomScale(zoom);
+}
+
+export function readDisplayDensityScale(root: Document): number {
 	const density = parseDisplayDensityPreference(
 		root.documentElement.getAttribute('data-display-density'),
 	);
-	return uiZoomScale(zoom) * displayDensityScale(density);
+	return displayDensityScale(density);
 }
 
-export function observeDisplayScale(
+export function readDisplayScale(root: Document): number {
+	return readUiZoomScale(root) * readDisplayDensityScale(root);
+}
+
+export function observeUiZoomScale(
 	root: Document,
 	onScale: (scale: number) => void,
 ): () => void {
-	const update = () => onScale(readDisplayScale(root));
+	const update = () => onScale(readUiZoomScale(root));
+	update();
+	if (typeof MutationObserver === 'undefined') return () => {};
+	const observer = new MutationObserver(update);
+	observer.observe(root.documentElement, {
+		attributes: true,
+		attributeFilter: ['data-ui-zoom'],
+	});
+	return () => observer.disconnect();
+}
+
+export function observeDisplayMetrics(
+	root: Document,
+	onChange: (metrics: { uiScale: number; densityScale: number }) => void,
+): () => void {
+	const update = () =>
+		onChange({
+			uiScale: readUiZoomScale(root),
+			densityScale: readDisplayDensityScale(root),
+		});
 	update();
 	if (typeof MutationObserver === 'undefined') return () => {};
 	const observer = new MutationObserver(update);
@@ -74,4 +101,13 @@ export function observeDisplayScale(
 		attributeFilter: ['data-ui-zoom', 'data-display-density'],
 	});
 	return () => observer.disconnect();
+}
+
+export function observeDisplayScale(
+	root: Document,
+	onScale: (scale: number) => void,
+): () => void {
+	return observeDisplayMetrics(root, ({ uiScale, densityScale }) =>
+		onScale(uiScale * densityScale),
+	);
 }

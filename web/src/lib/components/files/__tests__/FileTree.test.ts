@@ -637,9 +637,14 @@ describe('FileTree', () => {
 				.querySelector('[data-file-tree-parent-row] svg')
 				?.classList.contains('file-tree-entry-icon'),
 		).toBe(true);
-		expect(readmeRow.querySelector('[data-file-tree-entry-text]')?.classList.contains('h-8')).toBe(
-			true,
-		);
+		expect(
+			readmeRow.querySelector('[data-file-tree-entry-text]')?.classList.contains('h-[2rem]'),
+		).toBe(true);
+		expect(
+			readmeRow
+				.querySelector('[data-file-tree-entry-text]')
+				?.classList.contains('grid-rows-[1rem_1rem]'),
+		).toBe(true);
 
 		store.setColumnVisible('permissions', true);
 		await waitFor(() => expect(readmeSubtitle.textContent).toContain('Permissions: rw-r--r--'));

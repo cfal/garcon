@@ -22,7 +22,8 @@ interface SidebarDragRowSizing {
 	readonly chatItemLayout: ChatItemLayout;
 	readonly showProjectPath: boolean;
 	readonly chatFontScale: number;
-	readonly rowScale?: number;
+	readonly uiScale?: number;
+	readonly densityScale?: number;
 }
 
 export interface FoldedSidebarDragBranch {
@@ -36,7 +37,8 @@ function rowSize(row: SidebarVirtualRow, sizing: SidebarDragRowSizing): number {
 		sizing.chatItemLayout,
 		sizing.showProjectPath,
 		sizing.chatFontScale,
-		sizing.rowScale ?? 1,
+		sizing.uiScale ?? 1,
+		sizing.densityScale ?? 1,
 	);
 }
 
