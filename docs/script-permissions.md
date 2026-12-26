@@ -142,7 +142,8 @@ Replies through `reply_parent` are exempt from this check.
 
 With Allow, session approval covers later messages using the same operation
 and recipients. With Ask, it covers only the same message. Approval applies
-only while both chats have the same owner and mode as when approved.
+only while both chats have the same owner and the compared modes stay the
+same.
 Steering checks the saved mode even when a running turn uses a more permissive override.
 Queued messages run with the mode in effect when they run, so raising the
 mode also gives more permissions to work already in the queue.
