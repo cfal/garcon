@@ -31,6 +31,7 @@ test('terminal host menus capture directories and preserve names across desktop/
     await app.clickMenuItem('Rename');
     await app.fill('input[aria-label="Terminal name"]', 'Build logs');
     await app.clickButton('Save');
+    await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
     await fixture.page.waitForFunction(() => [...document.querySelectorAll('[data-window-tab-measure-id]')].some(element => element.textContent?.trim() === 'Build logs'));
 
     await app.clickWorkspaceWindowAddAction('New Terminal', windowId);
