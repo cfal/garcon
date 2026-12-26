@@ -101,6 +101,7 @@
 	{@const composedTriggerProps = measurement
 		? triggerProps
 		: mergeProps(triggerProps, {
+				onmousedown: (event: MouseEvent) => tabStrip.mouseDownTab(event, surfaceId),
 				onpointerdown: (event: PointerEvent) => tabStrip.pressTab(event, surfaceId),
 			})}
 	{@const chatIsProcessing = !measurement && isChatProcessing(surfaceId)}

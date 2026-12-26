@@ -15,6 +15,7 @@
 	import WorkspaceWindow from './WorkspaceWindow.svelte';
 	import WorkspaceWindowResizer from './WorkspaceWindowResizer.svelte';
 	import { workspaceWindowTitlebarMetrics } from './workspace-window-chrome.js';
+	import { displayDensityScale, uiZoomScale } from '$lib/theme/display-scale.js';
 	import { WorkspaceRootState } from './workspace-root-state.svelte.js';
 	import {
 		getChatSessions,
@@ -334,7 +335,11 @@
 		),
 	);
 	const titlebarMetrics = $derived(
-		workspaceWindowTitlebarMetrics(localSettings.workspaceWindowTitlebarHeightDeltaPx),
+		workspaceWindowTitlebarMetrics(
+			localSettings.workspaceWindowTitlebarHeightDeltaPx,
+			uiZoomScale(localSettings.uiZoom),
+			displayDensityScale(localSettings.displayDensity),
+		),
 	);
 	const WINDOW_EDGE_EPSILON = 1e-6;
 	const highlightedWindow = $derived.by(() => {

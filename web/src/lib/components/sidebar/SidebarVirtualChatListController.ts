@@ -19,6 +19,7 @@ interface SidebarVirtualGeometryUpdate {
 	readonly chatItemLayout: ChatItemLayout;
 	readonly showProjectPath: boolean;
 	readonly chatFontScale: number;
+	readonly rowScale?: number;
 	readonly preserveScrollOffset: boolean;
 }
 
@@ -31,6 +32,7 @@ export class SidebarVirtualChatListController {
 
 	#lastShowProjectPath = false;
 	#lastChatFontScale = 1;
+	#lastRowScale = 1;
 	#source: { keys: string[]; estimates: number[] } | undefined;
 
 	constructor() {
@@ -50,11 +52,13 @@ export class SidebarVirtualChatListController {
 	}
 
 	update(input: SidebarVirtualGeometryUpdate): void {
+		const rowScale = input.rowScale ?? 1;
 		const sizingOptionsChanged =
 			this.#lastEstimatedLayout !== undefined &&
 			(this.#lastEstimatedLayout !== input.chatItemLayout ||
 				this.#lastShowProjectPath !== input.showProjectPath ||
-				this.#lastChatFontScale !== input.chatFontScale);
+				this.#lastChatFontScale !== input.chatFontScale ||
+				this.#lastRowScale !== rowScale);
 		const source = this.#source;
 		if (
 			!sizingOptionsChanged &&
@@ -68,6 +72,7 @@ export class SidebarVirtualChatListController {
 		this.#lastEstimatedLayout = input.chatItemLayout;
 		this.#lastShowProjectPath = input.showProjectPath;
 		this.#lastChatFontScale = input.chatFontScale;
+		this.#lastRowScale = rowScale;
 		const nextSource = {
 			keys: input.rows.map((row) => row.key),
 			estimates: input.rows.map((row) => this.#estimateRow(row, input)),
@@ -134,6 +139,7 @@ export class SidebarVirtualChatListController {
 			input.chatItemLayout,
 			input.showProjectPath,
 			input.chatFontScale,
+			input.rowScale ?? 1,
 		);
 	}
 

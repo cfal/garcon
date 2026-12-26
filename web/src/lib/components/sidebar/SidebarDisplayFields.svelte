@@ -17,6 +17,7 @@
 	} from '$lib/sidebar/display/sidebar-display-options';
 	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { typographyScale } from '$lib/theme/typography';
+	import { displayDensityScale, uiZoomScale } from '$lib/theme/display-scale';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
 	import SidebarGroupingFields, { groupLabels } from './SidebarGroupingFields.svelte';
 	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
@@ -39,6 +40,7 @@
 			sortMode: settings.sidebarSortMode,
 			pinnedInsertPosition: remote.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 			chatFontScale: typographyScale('chat-list', settings.chatListFontSize),
+			rowScale: uiZoomScale(settings.uiZoom) * displayDensityScale(settings.displayDensity),
 		}),
 	);
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);

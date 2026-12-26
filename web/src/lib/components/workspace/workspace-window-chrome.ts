@@ -31,11 +31,21 @@ export const DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS =
 
 export function workspaceWindowTitlebarMetrics(
 	heightDeltaPx: number,
+	uiScale = 1,
+	densityScale = 1,
 ): WorkspaceWindowTitlebarMetrics {
-	return (
+	const base =
 		WORKSPACE_WINDOW_TITLEBAR_METRICS_BY_DELTA[heightDeltaPx] ??
-		DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS
+		DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS;
+	if (uiScale === 1 && densityScale === 1) return base;
+	const heightPx = Math.max(28, Math.round(base.heightPx * uiScale * densityScale));
+	const controlSizePx = Math.min(
+		heightPx - 6,
+		Math.max(20, Math.round(base.controlSizePx * uiScale * Math.min(densityScale, 1.08))),
 	);
+	const iconSizePx = Math.max(11, Math.round(base.iconSizePx * uiScale));
+	const labelFontSizePx = Math.max(9, Math.round(base.labelFontSizePx * uiScale));
+	return metrics(heightPx, controlSizePx, iconSizePx, labelFontSizePx);
 }
 
 function metrics(

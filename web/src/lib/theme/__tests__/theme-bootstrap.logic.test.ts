@@ -3,6 +3,13 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { FONT_OPTIONS } from '../fonts.js';
 import {
+	DISPLAY_DENSITY_OPTIONS,
+	UI_ZOOM_OPTIONS,
+	parseDisplayDensityPreference,
+	parseUiZoomPreference,
+	uiZoomScale,
+} from '../display-scale.js';
+import {
 	THEME_PROFILES,
 	getThemeProfile,
 	parseThemePreference,
@@ -94,6 +101,19 @@ describe('inline theme metadata matches the live theme contracts', () => {
 					typographyFontOverride(id, font),
 				);
 				expect(properties.get(`--${id}-font-scale`)).toBe(String(typographyScale(id, size)));
+			}
+		}
+	});
+
+	it('projects UI zoom and display density before hydration with canonical fallbacks', () => {
+		for (const uiZoom of [...UI_ZOOM_OPTIONS, 'invalid', 80]) {
+			for (const displayDensity of [...DISPLAY_DENSITY_OPTIONS, 'dense', null]) {
+				const { attributes, properties } = bootstrap({ uiZoom, displayDensity });
+				const expectedZoom = parseUiZoomPreference(uiZoom);
+				const expectedDensity = parseDisplayDensityPreference(displayDensity);
+				expect(attributes.get('data-ui-zoom')).toBe(expectedZoom);
+				expect(properties.get('--ui-scale')).toBe(String(uiZoomScale(expectedZoom)));
+				expect(attributes.get('data-display-density')).toBe(expectedDensity);
 			}
 		}
 	});
