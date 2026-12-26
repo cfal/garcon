@@ -176,7 +176,7 @@
 		if (isToolUseMessage(msg)) return 'tool';
 		switch (msg.type) {
 			case 'user-message':
-				return 'user';
+				return msg.presentation?.replyFrom ? 'transcript-notice' : 'user';
 			case 'assistant-message':
 			case 'command-output':
 				return 'assistant';
@@ -299,7 +299,7 @@
 				{acquireTransientActivity}
 				onGenerateTitleFromMessage={activeChatContext?.chatId ? onGenerateTitleFromMessage : undefined}
 				messageMenuText={stripReplyParentPrefix(asUser.content, userMessagePresentation.replyFrom)}
-				triggerClass="user-message-context-target chat-message-context-target message-context-menu-trigger relative block min-w-0 max-w-full"
+				triggerClass="user-message-context-target chat-message-context-target message-context-menu-trigger relative block w-full min-w-0 max-w-full"
 				presentationStyle={userMessagePresentation?.style}
 			>
 				<InterAgentMessageRow
@@ -318,7 +318,7 @@
 				/>
 				{#snippet frame(trigger, menuButton, open)}
 					<div
-						class="user-message-row group/message mt-1 flex min-w-0 max-w-full items-stretch gap-0"
+						class="user-message-row group/message mt-1 flex min-w-0 w-full items-stretch gap-0"
 						data-message-menu-open={open ? 'true' : undefined}
 					>
 						{@render trigger()}

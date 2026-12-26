@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { parseChatId } from '../../../contract/chat-id.js';
 import { parseGarconScriptResultContent, type ChatMessage, type UserMessage } from '../../../contract/chat-types.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
@@ -54,7 +55,7 @@ test('a child report reaches an idle parent with its title, color and collapsed 
 
     await report(styledReport);
     expect(await reports()).toMatchObject([{
-      content: findings(child.chat_id), presentation: { ...custom, replyFrom: child.chat_id },
+      content: findings(child.chat_id), presentation: { ...custom, replyFrom: parseChatId(child.chat_id) },
     }]);
     await report('return reply_parent("Synthetic collapsed findings", collapsible=True)');
     await report('return reply_parent("Synthetic plain findings")');
@@ -65,9 +66,9 @@ test('a child report reaches an idle parent with its title, color and collapsed 
       `Reply from child chat ${child.chat_id}:\nSynthetic plain findings`,
     ]);
     expect(delivered[1]).toMatchObject({
-      presentation: { origin: 'cli', disclosure: 'collapsed', replyFrom: child.chat_id },
+      presentation: { origin: 'cli', disclosure: 'collapsed', replyFrom: parseChatId(child.chat_id) },
     });
-    expect(delivered[2]?.presentation).toEqual({ origin: 'cli', replyFrom: child.chat_id });
+    expect(delivered[2]?.presentation).toEqual({ origin: 'cli', replyFrom: parseChatId(child.chat_id) });
     expect(openAi.requests().some(request => request.lastUserText.includes(findings(child.chat_id)))).toBe(true);
     await fixture.restartGarcon();
     expect(await parentReports(fixture.client, parent)()).toEqual(delivered);
@@ -163,7 +164,7 @@ test('a styled child report steers a running parent with its title, color and co
         expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
         expect(await parentReports(client, chatId)()).toMatchObject([{
-          content: findings(launch.chat_id), presentation: { ...custom, replyFrom: launch.chat_id },
+          content: findings(launch.chat_id), presentation: { ...custom, replyFrom: parseChatId(launch.chat_id) },
         }]);
         model.assertSettled();
       } finally {

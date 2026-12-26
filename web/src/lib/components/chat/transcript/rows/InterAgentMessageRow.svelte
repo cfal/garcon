@@ -76,7 +76,7 @@
 	);
 	const customStyle = $derived(presentation?.style === 'custom' ? presentation.customStyle : null);
 	const bodyDisclosure = $derived(
-		isUserReply ? 'collapsed' : presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
+		presentation?.style ? userMessageBodyDisclosure(presentation) : 'collapsed',
 	);
 	const disclosureKind = $derived<'cli-body' | 'notice-body'>(
 		presentation ? 'cli-body' : 'notice-body',
@@ -100,6 +100,7 @@
 
 <div
 	class="inter-agent-message-row flex min-w-0 justify-start"
+	class:w-full={isUserReply}
 	data-inter-agent-message-direction={direction}
 	style:--cli-presentation-accent-light={customStyle?.lightAccent}
 	style:--cli-presentation-accent-dark={customStyle?.darkAccent}
