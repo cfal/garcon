@@ -335,17 +335,15 @@ impl WorkflowFeatures {
     }
 
     pub(crate) fn start(&self, chats: &StartedChatSurface) {
-        let Some(live) = self.live.clone() else {
+        let (Some(live), Some(runs)) = (&self.live, &self.run_service) else {
             return;
         };
         let Some(opened) = live.opened.borrow_mut().take() else {
             return;
         };
-        self.recovery.spawn_local(chats.workflow_reports(
-            self.run_service.as_ref().map(Rc::downgrade),
-            live.journal.clone(),
-            self.reports_stop.clone(),
-        ));
+        self.recovery
+            .spawn_local(chats.workflow_reports(runs, self.reports_stop.clone()));
+        let live = live.clone();
         self.recovery.spawn_local(async move {
             live.driver.recover(&opened).await;
         });

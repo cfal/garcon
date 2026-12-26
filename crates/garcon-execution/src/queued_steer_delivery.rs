@@ -16,7 +16,7 @@ use crate::{
     accepted_input_handler::AcceptedSteerDelivery,
     chat_execution_control_operations::{ChatExecutionControlOperations, ReservedSteer},
     chat_execution_control_transitions::ObservedQueueEntry,
-    control_input_delivery::is_definitive_control_non_delivery,
+    control_input_delivery::steer_refused,
     control_state::{StoredChatExecutionControlState, StoredQueueEntryStatus},
     execution_errors::execution_domain_error,
     session_types::AgentSteerOptions,
@@ -288,15 +288,7 @@ impl QueuedSteerDelivery {
                     "queued steer was recorded but not confirmed: {chat_id}/{}: {error}",
                     entry.id
                 ));
-                let refused = execution_domain_error(error.as_ref()).is_some_and(|domain| {
-                    matches!(
-                        domain.code,
-                        ErrorCode::STEER_PROVIDER_REJECTED
-                            | ErrorCode::SERVER_SHUTTING_DOWN
-                            | ErrorCode::VALIDATION_FAILED
-                    )
-                });
-                if refused || is_definitive_control_non_delivery(error.as_ref()) {
+                if steer_refused(error.as_ref()) {
                     PendingSteerOutcome::NotSent
                 } else {
                     PendingSteerOutcome::Unknown

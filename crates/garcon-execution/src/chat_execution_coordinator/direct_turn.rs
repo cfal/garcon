@@ -404,6 +404,11 @@ impl ChatExecutionCoordinator {
         }));
     }
 
+    pub async fn can_receive_report(&self, chat: &ChatId) -> ExecutionOperationResult<bool> {
+        let control = self.controls.read(chat).await?;
+        Ok(control.pause.is_none() && !has_pending_turn_input(&control))
+    }
+
     pub async fn deliver_workflow_report(
         &self,
         chat: &ChatId,
@@ -416,11 +421,7 @@ impl ChatExecutionCoordinator {
         ) -> Option<(String, crate::control_state::ScriptControlCheck)>,
     ) -> ExecutionOperationResult<bool> {
         let deadline = garcon_base::performance_clock::performance_now_ms() + 2_000.0;
-        let control = self.controls.read(chat).await?;
-        if control.pause.is_some()
-            || self.is_drain_suppressed(chat)
-            || has_pending_turn_input(&control)
-        {
+        if !self.can_receive_report(chat).await? || self.is_drain_suppressed(chat) {
             return Ok(false);
         }
         let key = format!("chat:{chat}");
@@ -448,17 +449,8 @@ impl ChatExecutionCoordinator {
             {
                 Ok(()) => Ok(true),
                 Err(error)
-                    if crate::control_input_delivery::is_definitive_control_non_delivery(
-                        error.as_ref(),
-                    ) || error.is::<garcon_base::keyed_lock::LockAborted>()
-                        || crate::execution_errors::execution_domain_error(error.as_ref())
-                            .is_some_and(|e| {
-                                matches!(
-                                    e.code,
-                                    ErrorCode::STEER_PROVIDER_REJECTED
-                                        | ErrorCode::VALIDATION_FAILED
-                                )
-                            }) =>
+                    if crate::control_input_delivery::steer_refused(error.as_ref())
+                        || error.is::<garcon_base::keyed_lock::LockAborted>() =>
                 {
                     Ok(false)
                 }

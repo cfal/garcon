@@ -127,6 +127,18 @@ impl ControlInputDelivery {
     }
 }
 
+pub(crate) fn steer_refused(error: &(dyn Error + 'static)) -> bool {
+    is_definitive_control_non_delivery(error)
+        || execution_domain_error(error).is_some_and(|domain| {
+            matches!(
+                domain.code,
+                ErrorCode::STEER_PROVIDER_REJECTED
+                    | ErrorCode::SERVER_SHUTTING_DOWN
+                    | ErrorCode::VALIDATION_FAILED
+            )
+        })
+}
+
 pub(crate) fn is_definitive_control_non_delivery(error: &(dyn Error + 'static)) -> bool {
     execution_domain_error(error).is_some_and(|domain| {
         matches!(

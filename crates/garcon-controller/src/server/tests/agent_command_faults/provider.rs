@@ -470,6 +470,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steering_enabled: Cell<bool>,
     pub(super) steer_available: Cell<bool>,
     pub(super) steer_outcome_unknown: Cell<bool>,
+    pub(super) shutdown_steer: Cell<bool>,
     pub(super) reject_steer: Cell<bool>,
     pub(super) resume_result: Cell<Option<ExecutorResult<()>>>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
@@ -1040,6 +1041,15 @@ impl AgentSteering for Provider {
     ) -> ExecutorResult<AgentSteerResult> {
         assert!(request.target.is_some());
         self.steers.borrow_mut().push(request);
+        if self.shutdown_steer.get() {
+            return Err(garcon_interface::domain_error::DomainError::new(
+                garcon_contract::error_codes::ErrorCode::SERVER_SHUTTING_DOWN,
+                "Shutdown",
+                503,
+                false,
+            )
+            .into());
+        }
         if self.reject_steer.get() {
             return Ok(AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::NotSent,

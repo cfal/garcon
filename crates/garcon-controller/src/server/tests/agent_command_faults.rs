@@ -1238,6 +1238,7 @@ async fn workflow_report_continues_an_idle_or_busy_chat_without_new_user_input()
                 "stale",
                 "uncertain",
                 "refused",
+                "shutdown",
             ] {
                 check_report_delivery(case).await;
             }
@@ -1289,8 +1290,9 @@ async fn check_report_delivery(case: &str) {
     provider.steering_enabled.set(true);
     provider
         .steer_available
-        .set(busy || matches!(case, "uncertain" | "refused"));
+        .set(busy || matches!(case, "uncertain" | "refused" | "shutdown"));
     provider.steer_outcome_unknown.set(case == "uncertain");
+    provider.shutdown_steer.set(case == "shutdown");
     provider.reject_steer.set(case == "refused");
     provider.endpoint_fixture.set(case == "model-removed");
     use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
@@ -1313,7 +1315,7 @@ async fn check_report_delivery(case: &str) {
         Fixture::open_using(true, provider).await
     };
     grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
-    let mut release = if busy || matches!(case, "stop" | "uncertain" | "refused") {
+    let mut release = if busy || matches!(case, "stop" | "uncertain" | "refused" | "shutdown") {
         Some(http_queue::start_held_run(&f).await.1)
     } else {
         None
@@ -1603,7 +1605,7 @@ async fn check_report_delivery(case: &str) {
             .await
             .unwrap();
     }
-    if matches!(case, "uncertain" | "refused") {
+    if matches!(case, "uncertain" | "refused" | "shutdown") {
         timeout(WAIT, async {
             while f.provider.steers.borrow().is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1791,7 +1793,7 @@ async fn check_report_delivery(case: &str) {
     assert_eq!(inputs.get(), 0);
     assert_eq!(
         f.provider.resumed.borrow().len(),
-        if matches!(case, "stop" | "refused") {
+        if matches!(case, "stop" | "refused" | "shutdown") {
             2
         } else {
             1
