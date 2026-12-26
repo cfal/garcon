@@ -6,16 +6,14 @@ import type {
 } from '$lib/git/review/git-virtual-review-document.svelte.js';
 import type { GitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
-import {
-	isGitReviewDemandTraceEnabled,
-	traceGitReviewDemand,
-} from '$lib/git/review/git-review-demand-trace.js';
+import { traceGitReviewDemand } from '$lib/git/review/git-review-demand-trace.js';
 import {
 	markGitReviewFirstRow,
 	markGitReviewViewportReady,
 	pendingGitReviewViewportMilestones,
 } from '$lib/git/review/git-review-performance.js';
-import { currentAnchor } from './git-virtual-list.js';
+import { observeUserScrollIntent, USER_SCROLL_KEYS } from '$lib/virt/user-scroll-intent.js';
+import { currentAnchor } from '$lib/virt/virtual-list-anchor.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
 	indexesInRange,
@@ -56,7 +54,7 @@ const scrollRequestId = ({ token, filePath }: ScrollRequest): string => `${token
 
 const fallbackViewportHeight = 360;
 const scrollTargetTolerance = 0.5;
-const scrollKeys = new Set(['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', ' ']);
+const scrollKeys = new Set([...USER_SCROLL_KEYS, ' ']);
 
 export class GitVirtualDiffViewportState {
 	readonly viewportAttachment: Attachment<HTMLElement>;
@@ -75,8 +73,6 @@ export class GitVirtualDiffViewportState {
 		readonly syntaxRevision: object | undefined;
 	} | null = null;
 	#scrollIntentRevision = 0;
-	#demandEffectRuns = 0;
-	#demandPublications = 0;
 	#virtual: VirtualListController;
 	readonly #completeScrollRequest = (): void => {
 		this.#scrollIntentRevision += 1;
@@ -151,7 +147,6 @@ export class GitVirtualDiffViewportState {
 		this.#publishViewportDemand();
 		this.#reportViewportMilestones();
 		this.#serviceScrollRequests();
-		this.#traceVisibleRange();
 		onDestroy(() => this.#virtual.destroy());
 	}
 
@@ -226,30 +221,16 @@ export class GitVirtualDiffViewportState {
 		$effect(() => {
 			const scrollElement = this.options.viewportRef;
 			if (!scrollElement) return;
-			const handleKeydown = (event: KeyboardEvent) => {
-				if (scrollKeys.has(event.key)) this.#completeScrollRequest();
-			};
-			scrollElement.addEventListener('wheel', this.#completeScrollRequest, { passive: true });
-			scrollElement.addEventListener('touchstart', this.#completeScrollRequest, { passive: true });
-			scrollElement.addEventListener('pointerdown', this.#completeScrollRequest, { passive: true });
-			scrollElement.addEventListener('keydown', handleKeydown);
-			return () => {
-				scrollElement.removeEventListener('wheel', this.#completeScrollRequest);
-				scrollElement.removeEventListener('touchstart', this.#completeScrollRequest);
-				scrollElement.removeEventListener('pointerdown', this.#completeScrollRequest);
-				scrollElement.removeEventListener('keydown', handleKeydown);
-			};
+			return observeUserScrollIntent(scrollElement, this.#completeScrollRequest, scrollKeys);
 		});
 	}
 
 	#publishViewportDemand(): void {
 		$effect(() => {
-			this.#demandEffectRuns += 1;
 			const isActive = this.props.active;
 			const documentId = this.props.reviewDocumentId;
 			const filePaths = isActive ? this.#demandedFilePaths : [];
 			if (!documentId) return;
-			this.#demandPublications += 1;
 			untrack(() => this.#publishDemand({ kind: 'viewport', documentId, filePaths }));
 		});
 	}
@@ -349,43 +330,6 @@ export class GitVirtualDiffViewportState {
 					this.#virtual.scrollToIndex(targetIndex, { align: 'start' });
 				});
 			});
-		});
-	}
-
-	#traceVisibleRange(): void {
-		$effect(() => {
-			const isActive = this.props.active;
-			const scrollElement = this.options.viewportRef;
-			if (!scrollElement || !isGitReviewDemandTraceEnabled()) return;
-			let rangeFrame: number | null = null;
-			const emitRange = () => {
-				const items = this.#virtualItems;
-				traceGitReviewDemand({
-					stage: 'viewport-range',
-					layoutIdentity: this.props.layoutIdentity ?? null,
-					documentId: this.props.reviewDocumentId ?? null,
-					active: isActive,
-					startIndex: items[0]?.index ?? null,
-					endIndex: items.at(-1)?.index ?? null,
-					rowCount: this.props.source.rowCount,
-					scrollTop: scrollElement.scrollTop,
-					demandEffectRuns: this.#demandEffectRuns,
-					publications: this.#demandPublications,
-				});
-			};
-			const handleScroll = () => {
-				if (rangeFrame !== null) return;
-				rangeFrame = requestAnimationFrame(() => {
-					rangeFrame = null;
-					emitRange();
-				});
-			};
-			if (isActive) untrack(emitRange);
-			scrollElement.addEventListener('scroll', handleScroll, { passive: true });
-			return () => {
-				scrollElement.removeEventListener('scroll', handleScroll);
-				if (rangeFrame !== null) cancelAnimationFrame(rangeFrame);
-			};
 		});
 	}
 

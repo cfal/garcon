@@ -5,18 +5,6 @@ const GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY = 'garcon.gitReviewDemandTrace';
 
 export type GitReviewDemandTraceEvent =
 	| {
-			stage: 'viewport-range';
-			layoutIdentity: string | null;
-			documentId: string | null;
-			active: boolean;
-			startIndex: number | null;
-			endIndex: number | null;
-			rowCount: number;
-			scrollTop: number;
-			demandEffectRuns: number;
-			publications: number;
-	  }
-	| {
 			stage: 'viewport-demand';
 			documentId: string;
 			kind: GitReviewBodyDemand['kind'];
@@ -39,7 +27,7 @@ export type GitReviewDemandTraceEvent =
 			purpose: 'visible' | 'prefetch';
 	  };
 
-export function isGitReviewDemandTraceEnabled(): boolean {
+function isGitReviewDemandTraceEnabled(): boolean {
 	return readGarconDebugFlag(GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY);
 }
 

@@ -5,11 +5,8 @@
 	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 	import type { ChatTagReconciliationKind } from '$lib/chat/sessions/chat-sessions-contract.js';
 	import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-	import {
-		virtualItems as selectVirtualItems,
-		type VirtualMutationAnchor,
-		type VirtualRange,
-	} from '$lib/virt/virtual-list-types.js';
+	import { currentAnchor } from '$lib/virt/virtual-list-anchor.js';
+	import { indexesInRange, virtualItems as selectVirtualItems } from '$lib/virt/virtual-list-types.js';
 	import { nativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import ChatBoardCard from './ChatBoardCard.svelte';
 	import { isChatBoardCardDragData } from './chat-board-dnd.js';
@@ -93,7 +90,7 @@
 				kind: 'reset-measurements',
 				keys,
 				estimates: keys.map(() => estimate),
-				anchor: currentAnchor(),
+				anchor: currentAnchor(virtual),
 			});
 			virtual.remeasureAll();
 		}, ['interface']),
@@ -131,7 +128,7 @@
 				kind: 'update',
 				keys,
 				estimates: keys.map(() => nextEstimate),
-				anchor: currentAnchor(),
+				anchor: currentAnchor(virtual),
 			});
 		});
 		if (focusTarget && keys.includes(focusTarget.occurrenceKey)) {
@@ -181,23 +178,6 @@
 			cleanup?.();
 		};
 	});
-
-	function indexesInRange(range: VirtualRange | null): number[] {
-		return range
-			? Array.from(
-					{ length: range.endIndex - range.startIndex + 1 },
-					(_, offset) => range.startIndex + offset,
-				)
-			: [];
-	}
-
-	function currentAnchor(): VirtualMutationAnchor {
-		const position = virtual.viewportPosition;
-		const item = position
-			? virtual.snapshot.positions.itemAtOffset(position.paintedOffset)
-			: undefined;
-		return item ? { kind: 'item', key: item.key } : { kind: 'none' };
-	}
 
 	function rememberScrollPosition(): void {
 		const viewport = viewportRef;

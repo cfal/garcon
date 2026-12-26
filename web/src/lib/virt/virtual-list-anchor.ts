@@ -1,5 +1,5 @@
-import type { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-import type { VirtualMutationAnchor } from '$lib/virt/virtual-list-types.js';
+import type { VirtualListController } from './virtual-list-controller.svelte.js';
+import type { VirtualMutationAnchor } from './virtual-list-types.js';
 
 export function currentAnchor(
 	virtual: Pick<VirtualListController, 'viewportPosition' | 'snapshot'>,
