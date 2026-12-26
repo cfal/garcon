@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use garcon_contract::chat_search::TranscriptSearchAllowedChat;
 use garcon_js::Number;
@@ -7,7 +7,10 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    query::{SearchError, SearchIndexOptions, search_transcript_index_with},
+    query::{
+        SEARCH_QUERY_SCAN_BUDGET, SearchError, SearchIndexOptions, SearchScanBudget,
+        search_transcript_index_with,
+    },
     schema::{
         ChunkBodyDecoder, ChunkBodyError, SEARCH_INDEX_CORRUPT, SEARCH_SCHEMA_INVALID,
         SearchSchemaError, open_search_read_database,
@@ -48,11 +51,22 @@ struct PendingSearch {
     reply: Reply<ReaderEvent>,
 }
 
-#[derive(Default)]
 struct Reader {
     db: Option<Connection>,
     decoder: ChunkBodyDecoder,
     searches: HashMap<u64, PendingSearch>,
+    scan_budget: Duration,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self {
+            db: None,
+            decoder: ChunkBodyDecoder::default(),
+            searches: HashMap::new(),
+            scan_budget: SEARCH_QUERY_SCAN_BUDGET,
+        }
+    }
 }
 
 fn run(
@@ -171,7 +185,8 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let result = interruptible(connection, reply, retired, |connection| {
+                let budget = SearchScanBudget::new(self.scan_budget);
+                let result = interruptible(connection, reply, retired, &budget, |connection| {
                     search_transcript_index_with(
                         connection,
                         SearchIndexOptions {
@@ -185,6 +200,7 @@ impl Reader {
                             snippet_limit: Some(Number(options.snippet_limit as f64)),
                         },
                         &mut self.decoder,
+                        &budget,
                     )
                 });
                 let result = result.map_err(|error| match error {
@@ -215,94 +231,33 @@ fn interruptible<T, E: From<rusqlite::Error>>(
     db: &mut Connection,
     reply: &Reply<ReaderEvent>,
     retired: &CancellationToken,
+    budget: &SearchScanBudget,
     query: impl FnOnce(&Connection) -> Result<T, E>,
 ) -> Result<T, E> {
     let sender = reply.send.clone();
-    let retired = retired.clone();
+    let retiring = retired.clone();
+    let progress = budget.clone();
     db.progress_handler(
         1000,
-        Some(move || sender.is_closed() || retired.is_cancelled()),
+        Some(move || {
+            if sender.is_closed() || retiring.is_cancelled() {
+                true
+            } else {
+                progress.should_interrupt()
+            }
+        }),
     )?;
     let result = query(db);
     db.progress_handler(0, None::<fn() -> bool>)?;
+    if result.is_ok() && budget.was_used() && (reply.send.is_closed() || retired.is_cancelled()) {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
+            None,
+        )
+        .into());
+    }
     result
 }
 
-#[test]
-fn dropped_reply_and_retirement_interrupt_sql_and_leave_the_connection_usable() {
-    use crate::{
-        query::TranscriptSearchOrder,
-        schema::{ChunkBodyEncoder, open_search_database},
-        worker_protocol::WorkerIdentity,
-    };
-    use garcon_contract::chat_search::{ChatSearchResultMode, compile_chat_search_query};
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("index.sqlite");
-    let db = open_search_database(&path).unwrap().db;
-    let body = ChunkBodyEncoder::default().encode("marker").unwrap();
-    db.execute_batch(
-        "INSERT INTO search_chat_state VALUES ('chat','view','indexed',200,200,NULL,'now')",
-    )
-    .unwrap();
-    db.execute(
-        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
-        INSERT INTO search_chunks SELECT i,'chat','view',i,1,NULL,? FROM n",
-        [body],
-    )
-    .unwrap();
-    db.execute_batch(
-        "INSERT INTO search_chunks_fts(rowid,body) SELECT id,'marker' FROM search_chunks",
-    )
-    .unwrap();
-    let mut reader = Reader {
-        db: Some(open_search_read_database(&path).unwrap()),
-        ..Reader::default()
-    };
-    for request_id in [1, 2, 3] {
-        let retired = CancellationToken::new();
-        let (send, mut receive) = mpsc::channel(1);
-        let reply = Reply {
-            identity: WorkerIdentity {
-                epoch: 1,
-                request_id,
-            },
-            send,
-        };
-        let start = ReaderFrame::SearchStart(ReaderSearch {
-            role: None,
-            query: compile_chat_search_query("marker", None),
-            order: TranscriptSearchOrder::Relevance,
-            mode: ChatSearchResultMode::Page,
-            offset: 0,
-            limit: 20,
-            snippet_limit: 1,
-        });
-        reader
-            .process(request_id, ReaderRequest::Search(start), &reply, &retired)
-            .unwrap();
-        if request_id == 1 {
-            receive.close();
-        } else if request_id == 2 {
-            retired.cancel();
-        }
-        let frame = ReaderFrame::SearchAllowlistChunk {
-            chunk_index: 0,
-            done: true,
-            allowed_chats: vec![TranscriptSearchAllowedChat {
-                chat_id: "chat".into(),
-                transcript_view_id: "view".into(),
-                through_ordinal: 200,
-            }],
-        };
-        let result = reader.process(request_id, ReaderRequest::Search(frame), &reply, &retired);
-        if request_id != 3 {
-            assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
-        } else {
-            let Some(ReaderEvent::SearchResult(result)) = result.unwrap() else {
-                panic!("missing search result")
-            };
-            assert_eq!(result.results[0].matched_message_count, 200);
-        }
-    }
-}
+#[cfg(test)]
+mod tests;

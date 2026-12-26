@@ -129,9 +129,14 @@ removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
 If one item is too large, skip it, or shorten long messages with `text_limit` in
 `read_chat`. Check index coverage and truncation before drawing conclusions from
-missing hits. When role filtering falls back to scanning individual matches, the
-index reports `results_truncated` after 12,000 candidates per term. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
-snippets`. Snippets supply `ordinal, role, timestamp?, text`.
+missing hits. `results_truncated` means only the newest matches were checked
+because a row cap or the shared scan budget stopped at least one term. A missing
+hit proves nothing and `total` is a lower bound. Every returned chat still
+matches all terms. Use a rarer word or search single chats. When role filtering
+falls back to scanning individual matches, the index reports
+`results_truncated` after 12,000 candidates per term. Each hit has
+`chat_id, transcript_view_id, score, matched_message_count, snippets`. Snippets
+supply `ordinal, role, timestamp?, text`.
 
 `filter` in `list_chats` and `search_transcripts` accepts the CLI metadata filter
 operators (`title:`, `tag:`,

@@ -985,9 +985,11 @@ unsupported chats mean the result cannot establish absence. Failed coverage
 includes up to 20 typed chat details with the affected chat ID, failure stage,
 error code, indexed frontier where available, and recovery classification; an
 omitted count preserves the total when more failures exist. Likewise,
-`resultsTruncated` means index row sampling can make matches and `page.total`
-incomplete; narrow the metadata filter or include nearby words in a quoted phrase
-before drawing a negative conclusion. Literal verification uses the same bounded FTS candidate
+`resultsTruncated` means only the newest matches were checked because a row cap
+or the shared 3.5-second scan budget stopped at least one term. A missing hit
+proves nothing and `page.total` is a lower bound. Every returned chat still
+matches all terms. Use a rarer word or search single chats before drawing a
+negative conclusion. Literal verification uses the same bounded FTS candidate
 sample, so punctuation-only differences do not bypass the sampling ceiling.
 Tool inputs and results are indexed with size bounds, so a
 missing path match is not proof that the path was never used.

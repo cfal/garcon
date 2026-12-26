@@ -2,10 +2,12 @@ mod allowlist;
 mod execution;
 mod snippet;
 
-pub(crate) use execution::search_transcript_index_with;
 pub use execution::{
     SEARCH_QUERY_MATCH_ROW_LIMIT, SearchError, SearchIndexOptions, SearchIndexResult,
     TranscriptSearchOrder, search_transcript_index_v1,
+};
+pub(crate) use execution::{
+    SEARCH_QUERY_SCAN_BUDGET, SearchScanBudget, search_transcript_index_with,
 };
 
 use std::{borrow::Cow, ops::Range};

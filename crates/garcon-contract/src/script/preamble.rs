@@ -211,7 +211,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
-            "Use role='user', 'assistant', 'tool' or 'system' to filter authors and snippet_limit=1–20 per chat (default 3). Search permitted transcript entries into {items, total, next_offset?}. The list_chats filter rules apply. Timeout, busy and unavailable errors say whether to narrow or retry. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
+            "Use role='user', 'assistant', 'tool' or 'system' to filter authors and snippet_limit=1–20 per chat (default 3). Search permitted transcript entries into {items, total, next_offset?}. The list_chats filter rules apply. results_truncated means only the newest matches were checked: a missing hit proves nothing and total is a lower bound; use a rarer word or single chats. Timeout, busy and unavailable errors say whether to retry. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",
