@@ -26,6 +26,7 @@
 	import type { SidebarEntry } from '$lib/sidebar/display/sidebar-workflow-rows';
 
 	interface SidebarVirtualSortableChatListHostProps {
+		pendingSort?: Promise<void>;
 		rows: SidebarVirtualRow[];
 		reorderChats?: readonly SidebarEntry[];
 		executors?: readonly ExecutorSnapshot[];
@@ -52,6 +53,7 @@
 
 	let {
 		rows,
+		pendingSort,
 		reorderChats,
 		executors,
 		pendingChatIds = [],
@@ -99,7 +101,10 @@
 		},
 		write: async ({ chatId }) => ({ success: true, chatId, orderGroup: 'normal', changed: true }),
 		refresh: async () => true,
-		sort: async () => ({ changed: false }),
+		sort: async () => {
+			await pendingSort;
+			return { changed: false };
+		},
 		onError: () => {},
 	});
 	onMount(() => onRegisterReorder?.(reorder));
