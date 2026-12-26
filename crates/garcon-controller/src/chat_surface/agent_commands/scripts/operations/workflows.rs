@@ -196,6 +196,9 @@ impl Operations {
                     .await
                     .map_err(|message| fail(&message))?;
                 linked(run_id)?;
+                if matches!(help, WorkflowHelp::Retry { exact: true, .. }) {
+                    mode = ScriptApprovalMode::ExactTarget;
+                }
                 (Write::Help(run_id, help), presentation)
             }
             Call::StopChildWorkflow { run_id } => {

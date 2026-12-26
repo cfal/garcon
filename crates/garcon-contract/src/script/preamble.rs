@@ -151,7 +151,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::RetryChildWorkflow => (
             "('1700000000000001', 'step-id', 1)",
-            "Retry a step with can_retry from get_child_workflow. Use its step_id and attempt. A chat can retry a chat step twice. A person must retry commands.",
+            "Retry a step with can_retry from get_child_workflow. Use its step_id and attempt. A chat can retry a step twice. A command may require approval for each retry.",
         ),
         Call::StopChildWorkflow => (
             "('1700000000000001')",

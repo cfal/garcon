@@ -339,6 +339,14 @@ fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
             if revoke {
                 set_mode(&h.driver.deps.registry, &chat_id, PermissionMode::Default).unwrap();
             }
+            let stored = request.snapshot.chat_rights.as_ref().unwrap();
+            assert_eq!(
+                h.driver
+                    .rights(stored)
+                    .unwrap()
+                    .command_needs_approval(executor),
+                !allowed
+            );
             h.start_run(request).await;
             h.admission
                 .for_action("print", agent_launch(executor, "shell", "shell"));

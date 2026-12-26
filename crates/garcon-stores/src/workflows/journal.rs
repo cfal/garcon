@@ -1414,8 +1414,7 @@ pub(crate) fn retry(
         let operation = operation_state(db, &request.run_id, &request.operation_id)?;
         let next_attempt = operation.next_attempt()?;
         if request.receipt.actor.starts_with("chat:")
-            && let Some(reason) =
-                chat_retry_refusal(db, &request.run_id, &request.operation_id, &operation)?
+            && let Some(reason) = chat_retry_refusal(db, &request.operation_id, &operation)?
         {
             return Err(conflict(reason));
         }
@@ -2024,7 +2023,7 @@ fn operation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, Operation
 }
 
 pub(crate) fn check_chat_retry(db: &Connection, run: &str, id: &str) -> FaultResult<()> {
-    if let Some(reason) = chat_retry_refusal(db, run, id, &operation_state(db, run, id)?)? {
+    if let Some(reason) = chat_retry_refusal(db, id, &operation_state(db, run, id)?)? {
         return Err(conflict(reason));
     }
     Ok(())
@@ -2032,26 +2031,10 @@ pub(crate) fn check_chat_retry(db: &Connection, run: &str, id: &str) -> FaultRes
 
 fn chat_retry_refusal(
     db: &Connection,
-    run: &str,
     id: &str,
     op: &OperationState,
 ) -> FaultResult<Option<&'static str>> {
-    let chat = match op.kind {
-        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork => true,
-        WorkflowOperationKind::StartAgent => pinned_action(db, run, &op.action_id)?
-            .is_some_and(|a| a.kind == WorkflowActionKind::Agent),
-        WorkflowOperationKind::ResumeAgent => db
-            .query_row(
-                "SELECT coalesce(json_extract(settings_json,'$.agentId')<>'shell',0)
-             FROM workflow_attempts WHERE operation_id=? AND number=?",
-                params![id, op.attempts],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(false),
-        _ => false,
-    };
-    if !chat {
+    if !op.kind.launches() {
         return Ok(Some("Only a person can retry this step in the run view."));
     }
     if chat_retry_limit(db, id)? {
@@ -2087,7 +2070,7 @@ pub(crate) fn attention_steps(
         let step_id: String = row.get(0)?;
         steps.push(garcon_contract::script::WorkflowStep {
             can_retry: row.get::<_, bool>(5)?
-                && chat_retry_refusal(db, run, &step_id, &operation_state(db, run, &step_id)?)?
+                && chat_retry_refusal(db, &step_id, &operation_state(db, run, &step_id)?)?
                     .is_none(),
             step_id,
             status: read_operation_status(row, 1)?,

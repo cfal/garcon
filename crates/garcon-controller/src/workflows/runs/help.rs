@@ -16,6 +16,7 @@ pub(crate) enum WorkflowHelp {
     Retry {
         step: String,
         attempt: u32,
+        exact: bool,
     },
 }
 
@@ -95,20 +96,12 @@ impl WorkflowRunService {
                     .check_chat_retry(id.to_owned(), key.clone())
                     .await
                     .map_err(|e| e.message)?;
-                if let Some(prompt) = step
-                    .record
-                    .data
-                    .get("prompt")
-                    .and_then(Value::as_str)
-                    .or_else(|| action.and_then(|a| a.prompt.as_deref()))
-                {
-                    details.push(format!("Prompt: {prompt}"));
-                }
-                details.push(format!("Inputs: {}", serde_json::json!(step.record.data)));
+                let exact = self.retry_details(&run, &step, action, &mut details)?;
                 (
                     WorkflowHelp::Retry {
                         step: key.clone(),
                         attempt: *attempt,
+                        exact,
                     },
                     "Retry step in",
                 )
@@ -123,6 +116,47 @@ impl WorkflowRunService {
                 workflow: None,
             },
         ))
+    }
+
+    fn retry_details(
+        &self,
+        run: &RunDetail,
+        step: &LinkedOperation,
+        action: Option<&WorkflowAction>,
+        details: &mut Vec<String>,
+    ) -> Result<bool, String> {
+        let settings = step
+            .attempts
+            .last()
+            .and_then(|a| a.resolved_settings.as_ref());
+        let prompt = step
+            .record
+            .data
+            .get("prompt")
+            .and_then(Value::as_str)
+            .or_else(|| action.and_then(|a| a.prompt.as_deref().or(a.script.as_deref())));
+        if step.record.kind == WorkflowOperationKind::Shell
+            || action.is_some_and(|a| a.kind == WorkflowActionKind::Shell)
+            || settings.and_then(|s| s.agent_id.as_deref()) == Some("shell")
+        {
+            let missing = "A person must check the command and destination in the run view.";
+            let settings = settings.ok_or(missing)?;
+            let executor = settings.executor_id.as_deref().ok_or(missing)?;
+            let folder = settings.project_path.as_deref().ok_or(missing)?;
+            let command = prompt.ok_or(missing)?;
+            details.push(format!("Command: {command}"));
+            details.push(format!("Executor: {executor}"));
+            details.push(format!("Folder: {folder}"));
+            let stored = run.snapshot.chat_rights.as_ref().ok_or(missing)?;
+            let rights = self.driver.rights(stored)?;
+            rights.target(executor)?;
+            return Ok(rights.command_needs_approval(executor));
+        }
+        if let Some(prompt) = prompt {
+            details.push(format!("Prompt: {prompt}"));
+        }
+        details.push(format!("Inputs: {}", serde_json::json!(step.record.data)));
+        Ok(false)
     }
 
     async fn plan_answer(
@@ -203,7 +237,7 @@ impl WorkflowRunService {
                 })
                 .await
                 .map(|_| Answer::AnswerChildWorkflow(confirmation)),
-            WorkflowHelp::Retry { step, attempt } => self
+            WorkflowHelp::Retry { step, attempt, .. } => self
                 .journal
                 .retry(RetryRequest {
                     receipt,

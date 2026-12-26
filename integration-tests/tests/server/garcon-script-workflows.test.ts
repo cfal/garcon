@@ -325,7 +325,7 @@ workflow(name="Probe", run=run)`;
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
 }, 60000);
 
-test('a command retry stays with a person even when the attempt is retryable', async () => {
+test('a command retry requires approval for the exact attempt even with run_child_chats allowed', async () => {
   await withIntegrationFixture('workflow-command-retry', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const chatId = fixture.newChatId();
@@ -337,16 +337,23 @@ workflow(name="Command", run=run)`;
     const started = await run(`return start_child_workflow(source=r"""${program}""")`, workflowDecision(client, chatId));
     const { run_id } = started.value as { run_id: string };
     const input = await withTimeout(notice.received, 10000, () => 'Missing command notice');
-    const cursor = client.markEvents();
-    expect(notice.releaseText('Received.')).toBe(true);
-    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
-    expect(input.lastUserText).not.toContain('retry_child_workflow');
-    expect(input.lastUserText).toContain('person');
+    expect(input.lastUserText).toContain('retry_child_workflow');
     const view = await waitForRunDetail(fixture, run_id, d => d.trace[0]?.status === 'failed');
-    expect(view.trace[0].attempts[0].canRetry).toBe(true);
-    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: false }] } });
-    expect(await run(`return retry_child_workflow("${run_id}", "${view.trace[0].id}", 1)`)).toMatchObject({
-      status: 'error', error: { message: expect.stringContaining('person') },
+    const retry = `return retry_child_workflow("${run_id}", "${view.trace[0].id}", 1)`;
+    const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    expect(notice.releaseText(`<garcon-script>\n${retry}\n</garcon-script>`)).toBe(true);
+    const refused = await withTimeout(response.received, 10000, () => 'Missing unattended refusal');
+    const cursor = client.markEvents();
+    expect(response.releaseText('Received.')).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+    expect(resultFromModelInput(refused.lastUserText)).toMatchObject({
+      status: 'error', error: { message: 'The plan needs an approval, and nobody can answer in this turn.' },
     });
-  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: true }] } });
+    const deny = workflowDecision(client, chatId, approval => {
+      expect(approval.allowsSession).toBe(false);
+      expect(approval.operation.details).toContain('Command: exit 7');
+    }, 'deny');
+    expect(await run(retry, deny)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });
 }, 60000);

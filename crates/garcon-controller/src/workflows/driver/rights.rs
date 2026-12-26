@@ -362,16 +362,25 @@ impl Rights<'_> {
         }
     }
 
+    fn unrestricted(source: &DelegatingChat, executor: &str) -> bool {
+        unrestricted_script_parent(
+            &source.agent_id,
+            source.permission_mode,
+            source.executor_id == executor,
+        )
+    }
+
+    pub(crate) fn command_needs_approval(&self, executor: &str) -> bool {
+        self.sources()
+            .any(|(source, _)| !Self::unrestricted(source, executor))
+    }
+
     pub(crate) fn needs_approval(
         &self,
         source: &DelegatingChat,
         launch: &ApprovedLaunch,
     ) -> Result<bool, &'static str> {
-        let unrestricted = unrestricted_script_parent(
-            &source.agent_id,
-            source.permission_mode,
-            source.executor_id == launch.executor_id,
-        );
+        let unrestricted = Self::unrestricted(source, &launch.executor_id);
         if launch.agent_id == "shell" {
             return Ok(!unrestricted);
         }

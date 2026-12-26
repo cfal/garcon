@@ -112,17 +112,17 @@ workflow(name="Review", run=run)`;
   }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 90_000);
 
-test('retry approval shows the failed chat step and its prompt', async () => {
+for (const command of [false, true]) test(`retry approval shows the failed step and its ${command ? 'command' : 'prompt'}`, async () => {
   await withChromiumFixture('workflow-retry-card', async ({ page, integration, assertNoBrowserErrors }) => {
     const chatId = integration.newChatId();
     const run = directScriptRunner(integration, chatId, 'retry');
     await run('return list_child_workflows()');
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const feed = page.locator('[data-chat-feed-content]');
-    const prompt = 'Review the build';
-    integration.fakeProviders.openAi.failNextStream({ matchesLastUserText: text => text.includes(prompt) && !text.startsWith('<garcon-') }, 'Build failed');
+    const prompt = command ? 'printf failure; exit 7' : 'Review the build';
+    if (!command) integration.fakeProviders.openAi.failNextStream({ matchesLastUserText: text => text.includes(prompt) && !text.startsWith('<garcon-') }, 'Build failed');
     const start = `return start_child_workflow(source=r"""async def run(wf, inputs):
-    return await wf.start_chat_blocking("${prompt}", name="check")
+    return await wf.${command ? 'run_shell_blocking' : 'start_chat_blocking'}("${prompt}", name="check")
 workflow(name="Command", run=run)""")`;
     const started = await run(start, async () => {
       await feed.getByRole('button', { name: 'Allow once', exact: true }).click();
@@ -133,7 +133,11 @@ workflow(name="Command", run=run)""")`;
     const step = detail.trace[0].id;
     expect(await run(`return retry_child_workflow("${run_id}", "${step}", 1)`, async () => {
       await expect(feed.getByText(`Step ${step}`, { exact: true })).toBeVisible();
-      await expect(feed.getByText(`Prompt: ${prompt}`, { exact: true })).toBeVisible();
+      await expect(feed.getByText(`${command ? 'Command' : 'Prompt'}: ${prompt}`, { exact: true })).toBeVisible();
+      if (command) {
+        await expect(feed.getByText(`Executor: ${integration.client.executorId}`, { exact: true })).toBeVisible();
+        await expect(feed.getByText(`Folder: ${integration.executionDirs.project}`, { exact: true })).toBeVisible();
+      }
       await feed.getByRole('button', { name: 'Deny', exact: true }).click();
     })).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
     assertNoBrowserErrors();
