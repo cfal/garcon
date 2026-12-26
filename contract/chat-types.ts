@@ -27,7 +27,7 @@ import {
   type CliRowFormat,
 } from './cli-presentation.js';
 import {
-  parseUserMessagePresentation,
+  parseStoredUserMessagePresentation,
   type UserMessagePresentation,
 } from './user-message-presentation.js';
 import {
@@ -1418,7 +1418,7 @@ export function parseChatMessage(data: unknown): ChatMessage | null {
     case 'user-message': {
       let presentation: UserMessagePresentation | undefined;
       try {
-        presentation = parseUserMessagePresentation(data.presentation);
+        presentation = parseStoredUserMessagePresentation(data.presentation);
       } catch {
         presentation = undefined;
       }

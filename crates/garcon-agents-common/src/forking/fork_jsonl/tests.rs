@@ -215,24 +215,18 @@ async fn rejects_extending_an_unterminated_retained_line_before_its_separator() 
 }
 
 #[tokio::test]
-async fn leaves_a_missing_whole_session_source_unmaterialized_without_creating_a_target() {
+async fn refuses_a_missing_whole_session_source_as_not_found_without_creating_a_target() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("project").join("source.jsonl");
     let mut request = request(&source, None);
     request.allow_unmaterialized_whole_session = true;
     request.create_target_path = Some(Rc::new(|_| panic!("no target for an absent transcript")));
-    request.transform_entries = Some(Rc::new(|input| {
-        Box::pin(async move {
-            assert!(input.source_entries.is_empty());
-            Ok(ForkTranscriptTransformResult {
-                entries: input.selected_entries,
-                expected_semantic_digest: None,
-            })
-        })
-    }));
-    assert_eq!(
-        fork(request).await.unwrap(),
-        ForkJsonlOutcome::Unmaterialized
+    request.transform_entries = Some(Rc::new(|_| panic!("an absent transcript has no entries")));
+    let failure = fork(request).await.unwrap_err();
+    assert!(
+        failure
+            .downcast_ref::<JsonlSourceNotFoundError>()
+            .is_some_and(|error| error.0 == source.to_str().unwrap())
     );
     assert!(filenames(dir.path()).await.is_empty());
     assert_eq!(

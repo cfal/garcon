@@ -148,7 +148,7 @@ export class ConversationForkHandoffService {
 			return await submission.submit();
 		} catch (error) {
 			if (!isHandoffForkConfirmationError(error) || !this.deps.confirmHandoffFork) throw error;
-			if (!(await this.deps.confirmHandoffFork())) return null;
+			if (!(await this.deps.confirmHandoffFork(error.message))) return null;
 			return submission.submitWithHandoffFork();
 		}
 	}

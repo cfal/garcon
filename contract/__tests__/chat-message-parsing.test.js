@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage, ThinkingMessage, GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, parseChatMessage, parseChatMessages } from '../chat-types.js';
+import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage, ThinkingMessage, GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, UserMessage, parseChatMessage, parseChatMessages } from '../chat-types.js';
 import { parseTranscriptMessage } from '../chat-view.js';
 import { parseTranscriptNoticeDetail } from '../transcript-notice-details.js';
 import { parseServerWsMessage } from '../ws-events.js';
 import { parseGarconScriptResultContent } from '../tool-result-message.js';
+import { parseUserMessagePresentation } from '../user-message-presentation.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
 const invalid = [null, undefined, false, 42, 'message', [], {},
@@ -187,6 +188,18 @@ describe('Garcon Script message contracts', () => {
     expect(parseChatMessage({
       type: 'transcript-notice', timestamp, content: 'Script failed', detail,
     })).toEqual(new TranscriptNoticeMessage(timestamp, 'Script failed'));
+  });
+});
+
+describe('reply-parent user presentation', () => {
+  it('accepts replyFrom in stored user rows and refuses it from external presentation', () => {
+    const fromChatId = '1787974832309199';
+    const presentation = { origin: 'cli', replyFrom: fromChatId };
+    const content = `Reply from child chat ${fromChatId}:\nSynthetic findings`;
+    expect(() => parseUserMessagePresentation(presentation)).toThrow('unsupported field: replyFrom');
+    expect(parseChatMessage({
+      type: 'user-message', timestamp, content, presentation,
+    })).toEqual(new UserMessage(timestamp, content, undefined, undefined, presentation));
   });
 });
 

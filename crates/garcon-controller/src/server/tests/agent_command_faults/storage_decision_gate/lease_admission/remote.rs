@@ -308,8 +308,9 @@ async fn arm_remote_trial<'a>(
                     at: hold.at,
                     release: Box::new(move || {
                         released.store(true, Ordering::Release);
-                        (hold.release)();
+                        (hold.release)()
                     }),
+                    release_on_settlement: None,
                 }
             }
         }),

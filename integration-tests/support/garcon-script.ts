@@ -41,7 +41,7 @@ export function workspacePolicyRequest(snapshot: WorkspaceScriptPolicySnapshot):
   return { policyRevision, localScript, initialScript, initialCli };
 }
 
-export async function setExecutorScriptRules({ client }: IntegrationFixture, choice: ScriptLimit | ScriptRules, scope?: ExecutorScope) {
+export async function setExecutorScriptRules({ client }: Pick<IntegrationFixture, 'client'>, choice: ScriptLimit | ScriptRules, scope?: ExecutorScope) {
   if (client.executorId === 'local') {
     const route = '/api/v1/script-permissions/workspace';
     const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(route);

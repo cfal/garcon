@@ -1,3 +1,6 @@
+const copyToClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
+
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -7,6 +10,7 @@ import {
 	TranscriptNoticeMessage,
 	UserMessage,
 } from '$shared/chat-types';
+import type { ChatId } from '$shared/chat-id';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { CollapsibleBodyLayoutHarness } from './collapsible-body-layout-harness.js';
 import { ConversationFeedItemState } from '../conversation-feed-item-state.svelte';
@@ -202,6 +206,124 @@ describe('ConversationMessage chat rows', () => {
 		expect(card?.parentElement?.className).toContain('sm:max-w-[85%]');
 		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull();
+	});
+
+	it('renders a marked parent reply as a received card without the server prefix', () => {
+		collapsibleLayout.contentHeight = 96;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nReview the **typed contract**.`,
+				undefined,
+				undefined,
+				{ origin: 'cli', replyFrom },
+			),
+			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
+		});
+
+		const row = container.querySelector('[data-inter-agent-message-direction="received"]');
+		expect(row).not.toBeNull();
+		expect(screen.getByText('Received Message')).toBeTruthy();
+		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
+		expect(screen.getByText('typed contract').tagName).toBe('STRONG');
+		expect(container.textContent).not.toContain('Reply from child chat');
+		expect(row?.querySelector('article')?.parentElement?.className).toContain('sm:max-w-[85%]');
+	});
+
+	it('styles a marked parent reply with one authored heading and its sender link', () => {
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nStyled **reply**.`,
+				undefined,
+				undefined,
+				{
+					origin: 'cli', style: 'custom', title: 'Synthetic review', replyFrom,
+					customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' } as const,
+				},
+			),
+			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
+		});
+
+		expect(screen.getByText('Synthetic review')).toBeTruthy();
+		expect(screen.queryByText('Received Message')).toBeNull();
+		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
+		expect(container.querySelector('article')?.className).toContain('cli-presentation-custom');
+		expect(container.textContent).not.toContain('Reply from child chat');
+	});
+
+	it('keeps message actions on a marked parent reply and copies the body without the prefix', async () => {
+		copyToClipboard.mockClear();
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nReview the **typed contract**.`,
+				undefined,
+				undefined,
+				{ origin: 'cli', replyFrom },
+			),
+			forkUpToSeq: 7,
+			onForkChat: vi.fn(),
+			onClearBefore: vi.fn(),
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'More message actions' }));
+		expect(await screen.findByRole('menuitem', { name: 'Fork at message' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy text' }));
+		expect(copyToClipboard).toHaveBeenCalledWith('Review the **typed contract**.');
+	});
+
+	it('collapses a long parent reply by default and honors alwaysExpandCliMessages', () => {
+		collapsibleLayout.contentHeight = 500;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const message = new UserMessage(
+			AT,
+			`Reply from child chat ${SOURCE_CHAT_ID}:\nLong **reply**`,
+			undefined,
+			undefined,
+			{ origin: 'cli', replyFrom },
+		);
+		const first = render(ConversationMessageHost, { message });
+		expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+		first.unmount();
+
+		render(ConversationMessageHost, { message, alwaysExpandCliMessages: true });
+		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+	});
+
+	it('keeps a styled non-collapsible reply open and collapses an opted-in reply', () => {
+		collapsibleLayout.contentHeight = 500;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const style = {
+			origin: 'cli' as const, style: 'custom' as const, title: 'Synthetic review', replyFrom,
+			customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' } as const,
+		};
+		const content = `Reply from child chat ${SOURCE_CHAT_ID}:\nLong **styled reply**`;
+		const first = render(ConversationMessageHost, {
+			message: new UserMessage(AT, content, undefined, undefined, style),
+		});
+		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+		first.unmount();
+
+		render(ConversationMessageHost, {
+			message: new UserMessage(AT, content, undefined, undefined, {
+				...style, disclosure: 'collapsed',
+			}),
+		});
+		expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+	});
+
+	it('keeps identical-looking text ordinary without the server reply marker', () => {
+		const { container } = render(ConversationMessageHost, {
+			message: new UserMessage(AT, `Reply from child chat ${SOURCE_CHAT_ID}:\nSpoofed reply`),
+		});
+
+		expect(container.querySelector('[data-inter-agent-message-direction]')).toBeNull();
+		expect(container.textContent).toContain(`Reply from child chat ${SOURCE_CHAT_ID}:`);
+		expect(container.textContent).toContain('Spoofed reply');
 	});
 
 	it('renders short sent inter-agent messages with titles and no redundant disclosure', () => {

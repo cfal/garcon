@@ -62,6 +62,7 @@ fn location(script: &ScriptStepRequest, code: ScriptErrorCode, file: &str, line:
         library_id,
         line: position,
         message,
+        ..
     } = reply
     else {
         panic!("{reply:?}")
@@ -233,14 +234,28 @@ fn replayed_library_calls_do_not_own_later_failures() {
         json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
     );
     for (suffix, code, line) in [
-        ("return (1, 2)", ScriptErrorCode::InvalidArgument, 1),
-        ("persist['bad'] = None", ScriptErrorCode::InvalidPersist, 1),
+        (
+            "return reply_parent((1, 2))",
+            ScriptErrorCode::InvalidArgument,
+            2,
+        ),
         ("return str({})", ScriptErrorCode::InvalidArgument, 2),
         ("return 'bad' % 1", ScriptErrorCode::InvalidArgument, 2),
     ] {
         script.source = format!("message_manager('ready')\n{suffix}");
         location(&script, code, "main", line);
     }
+    script.source = "message_manager('ready')\npersist['bad'] = None".into();
+    let reply = evaluate(&script);
+    assert!(matches!(
+        reply,
+        ScriptStepReply::Failed {
+            code: ScriptErrorCode::InvalidPersist,
+            line: None,
+            message,
+            ..
+        } if message == "Python evaluation failed in main.py."
+    ));
     script.source = "return report()".into();
     for expr in ["str({})", "'bad' % 1", "reply_parent((1, 2))"] {
         let source = format!(

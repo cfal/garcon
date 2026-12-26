@@ -345,7 +345,8 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
     let rows = window
         .messages
         .iter()
-        .map(|row| {
+        .map(|item| {
+            let row = &item.entry;
             let message = serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
             let message = project_message(message, 3, false);
             if !plain_data(&message, 3) {
@@ -373,11 +374,11 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
                     .collect();
             }
             let ordinal = serde_json::to_value(row.ordinal).map_err(|_| "invalid host result")?;
-            Ok(Json::Object(
-                [("ordinal".into(), ordinal), ("message".into(), message)]
-                    .into_iter()
-                    .collect(),
-            ))
+            let mut entry = json!({"ordinal":ordinal,"message":message});
+            if item.text_truncated {
+                entry["text_truncated"] = Json::Bool(true);
+            }
+            Ok(entry)
         })
         .collect::<Conversion<Vec<_>>>()?;
     Ok(json!({

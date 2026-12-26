@@ -191,12 +191,13 @@ impl ScriptFunction {
             Self::ListChats => (&[], &["limit", "offset", "filter"]),
             Self::SearchTranscripts => (
                 &["query"],
-                &["limit", "offset", "filter", "sort", "snippet_limit"],
+                &["limit", "offset", "filter", "sort", "snippet_limit", "role"],
             ),
             Self::ReadChat => (
                 &["chat_id"],
                 &[
                     "include",
+                    "text_limit",
                     "transcript_view_id",
                     "limit",
                     "ordinal",

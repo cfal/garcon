@@ -95,7 +95,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
           return JSON.parse(result.stdout) as { page: ChatSearchResponse['page']; chats: { chatId: string }[] };
         };
         const search = async () => {
-          const result = await runCli(fixture, ['search', 'scopedneedle', '--snippets', '3', '--json'], 'executor');
+          const result = await runCli(fixture, ['search', 'scopedneedle', '--snippets', '20', '--role', 'user', '--json'], 'executor');
           expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
           return JSON.parse(result.stdout) as Pick<ChatSearchResponse, 'page' | 'index' | 'results'> & { candidateChatCount: number };
         };
@@ -160,8 +160,11 @@ for (const executionBackend of remoteBackendsForTrace()) {
           });
           return direct;
         };
-        const hits = await parity(['search', 'scopedneedle', '--snippets', '3', '--json']);
+        const hits = await parity(['search', 'scopedneedle', '--snippets', '20', '--role', 'user', '--json']);
         expect(hits.exitCode, hits.stderr).toBe(0);
+        const noTools = await parity(['search', 'scopedneedle', '--role', 'tool', '--json']);
+        expect(noTools.exitCode, noTools.stderr).toBe(0);
+        expect(JSON.parse(noTools.stdout).results).toEqual([]);
         const anchorOrdinal = (JSON.parse(hits.stdout) as Pick<ChatSearchResponse, 'results'>).results
           .find(hit => hit.chatId === workerChat)!.snippets[0].ordinal;
         for (const args of [

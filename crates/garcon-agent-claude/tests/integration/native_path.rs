@@ -2,7 +2,7 @@ use std::{path::Path, rc::Rc};
 
 use garcon_agent_claude::native_path::{
     ClaudeNativePathOptions, ClaudeNativePathSession, create_claude_native_path,
-    prepare_claude_native_session_relocation, resolve_claude_native_path,
+    is_transcript_location, prepare_claude_native_session_relocation, resolve_claude_native_path,
     sanitize_claude_project_path,
 };
 use garcon_cases::{CaseError, replay, text};
@@ -287,9 +287,6 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
     fs::create_dir_all(source_dir.join("session-1").join("nested"))
         .await
         .unwrap();
-    fs::create_dir_all(target_dir.join("session-1"))
-        .await
-        .unwrap();
     fs::write(&source, b"{}\n").await.unwrap();
     fs::write(source_dir.join("session-1.queue.json"), b"[]\n")
         .await
@@ -297,9 +294,16 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
     fs::write(source_dir.join("session-1/nested/fixture"), b"fixture\n")
         .await
         .unwrap();
-    fs::write(target_dir.join("session-1/stale"), b"stale\n")
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            source_dir.join("session-1/nested/fixture"),
+            std::fs::Permissions::from_mode(0o444),
+        )
         .await
         .unwrap();
+    }
     let pending = prepare_claude_native_session_relocation(
         previous,
         next,
@@ -324,11 +328,6 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
             .unwrap(),
         b"fixture\n"
     );
-    assert!(
-        !fs::try_exists(target_dir.join("session-1/stale"))
-            .await
-            .unwrap()
-    );
     pending.commit().await.unwrap();
     assert!(!fs::try_exists(&source).await.unwrap());
     assert!(
@@ -338,6 +337,38 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
     );
     assert!(!fs::try_exists(source_dir.join("session-1")).await.unwrap());
     assert!(fs::try_exists(target_dir.join("session-1")).await.unwrap());
+
+    let returning = prepare_claude_native_session_relocation(
+        next,
+        previous,
+        "session-1",
+        Some(&pending.native_path),
+        &options,
+    )
+    .await
+    .unwrap();
+    assert_eq!(returning.native_path, source);
+    returning.commit().await.unwrap();
+    assert!(!fs::try_exists(&target).await.unwrap());
+    assert!(
+        !fs::try_exists(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap()
+    );
+    assert!(!fs::try_exists(target_dir.join("session-1")).await.unwrap());
+    assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+    assert_eq!(
+        fs::read(source_dir.join("session-1.queue.json"))
+            .await
+            .unwrap(),
+        b"[]\n"
+    );
+    assert_eq!(
+        fs::read(source_dir.join("session-1/nested/fixture"))
+            .await
+            .unwrap(),
+        b"fixture\n"
+    );
 }
 
 #[tokio::test]
@@ -410,36 +441,400 @@ async fn removes_only_prepared_destination_artifacts_on_rollback() {
 }
 
 #[tokio::test]
-async fn uses_the_current_config_home_for_the_destination() {
+async fn keeps_the_destination_in_the_verbatim_source_config_home() {
     let root = tempfile::tempdir().unwrap();
-    let source_config = root.path().join("source-config");
-    let target_config = root.path().join("current-config");
+    let source_config = root.path().join("cafe\u{301}");
+    let current_config = root.path().join("current-config");
     let previous = root.path().join("previous");
     let next = root.path().join("next");
     fs::create_dir(&previous).await.unwrap();
     fs::create_dir(&next).await.unwrap();
-    let source = create_claude_native_path(
+    let source = source_config.join("projects/old/session-1.jsonl");
+    let source = source.to_str().unwrap();
+    write_transcript(&source).await;
+    let source_dir = Path::new(&source).parent().unwrap();
+    fs::write(source_dir.join("session-1.queue.json"), b"[]\n")
+        .await
+        .unwrap();
+    fs::create_dir(source_dir.join("session-1")).await.unwrap();
+    fs::write(source_dir.join("session-1/fixture"), b"fixture\n")
+        .await
+        .unwrap();
+    let pending = prepare_claude_native_session_relocation(
         previous.to_str().unwrap(),
+        next.to_str().unwrap(),
         "session-1",
-        &options(source_config.to_str().unwrap()),
+        Some(source),
+        &options(current_config.to_str().unwrap()),
     )
     .await
     .unwrap();
+    assert!(Path::new(&pending.native_path).starts_with(source_config.join("projects")));
+    assert!(!fs::try_exists(current_config).await.unwrap());
+    assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
+    let target_dir = Path::new(&pending.native_path).parent().unwrap();
+    assert_eq!(
+        fs::read(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap(),
+        b"[]\n"
+    );
+    assert_eq!(
+        fs::read(target_dir.join("session-1/fixture"))
+            .await
+            .unwrap(),
+        b"fixture\n"
+    );
+    pending.commit().await.unwrap();
+    assert!(!fs::try_exists(&source).await.unwrap());
+    assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
+    assert_eq!(
+        fs::read(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap(),
+        b"[]\n"
+    );
+    assert_eq!(
+        fs::read(target_dir.join("session-1/fixture"))
+            .await
+            .unwrap(),
+        b"fixture\n"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn treats_equal_project_names_in_an_aliased_config_home_as_a_no_op() {
+    let root = tempfile::tempdir().unwrap();
+    let source_config = root.path().join("source-config");
+    let current_config = root.path().join("current-config");
+    let previous = root.path().join("project.one");
+    let next = root.path().join("project-one");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let source_options = options(source_config.to_str().unwrap());
+    let source =
+        create_claude_native_path(previous.to_str().unwrap(), "session-1", &source_options)
+            .await
+            .unwrap();
+    let target = create_claude_native_path(next.to_str().unwrap(), "session-1", &source_options)
+        .await
+        .unwrap();
+    assert_eq!(source, target);
+    write_transcript(&source).await;
+    let source_dir = Path::new(&source).parent().unwrap();
+    fs::write(source_dir.join("session-1.queue.json"), b"[]\n")
+        .await
+        .unwrap();
+    fs::create_dir(source_dir.join("session-1")).await.unwrap();
+    fs::write(source_dir.join("session-1/fixture"), b"fixture\n")
+        .await
+        .unwrap();
+    fs::symlink(&source_config, &current_config).await.unwrap();
+    let pending = prepare_claude_native_session_relocation(
+        previous.to_str().unwrap(),
+        next.to_str().unwrap(),
+        "session-1",
+        Some(&source),
+        &options(current_config.to_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(pending.native_path, source);
+    pending.commit().await.unwrap();
+    pending.rollback().await.unwrap();
+    assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+    assert_eq!(
+        fs::read(source_dir.join("session-1.queue.json"))
+            .await
+            .unwrap(),
+        b"[]\n"
+    );
+    assert_eq!(
+        fs::read(source_dir.join("session-1/fixture"))
+            .await
+            .unwrap(),
+        b"fixture\n"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refuses_an_aliased_destination_without_removing_the_source() {
+    for linked_source in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let source_config = root.path().join("source-config");
+        let current_config = root.path().join("current-config");
+        let previous = root.path().join("previous");
+        let next = root.path().join("next");
+        fs::create_dir(&previous).await.unwrap();
+        fs::create_dir(&next).await.unwrap();
+        let source_options = options(source_config.to_str().unwrap());
+        let source =
+            create_claude_native_path(previous.to_str().unwrap(), "session-1", &source_options)
+                .await
+                .unwrap();
+        let target =
+            create_claude_native_path(next.to_str().unwrap(), "session-1", &source_options)
+                .await
+                .unwrap();
+        let source_dir = Path::new(&source).parent().unwrap();
+        let target_dir = Path::new(&target).parent().unwrap();
+        fs::create_dir(&source_config).await.unwrap();
+        fs::create_dir_all(current_config.join("projects"))
+            .await
+            .unwrap();
+        fs::symlink(
+            current_config.join("projects"),
+            source_config.join("projects"),
+        )
+        .await
+        .unwrap();
+        if linked_source {
+            fs::create_dir_all(source_dir).await.unwrap();
+            let actual = root.path().join("actual.jsonl");
+            fs::write(&actual, b"{}\n").await.unwrap();
+            fs::symlink(actual, &source).await.unwrap();
+        } else {
+            write_transcript(&source).await;
+        }
+        fs::symlink(source_dir, target_dir).await.unwrap();
+        fs::write(source_dir.join("session-1.queue.json"), b"[]\n")
+            .await
+            .unwrap();
+        fs::create_dir(source_dir.join("session-1")).await.unwrap();
+        fs::write(source_dir.join("session-1/fixture"), b"fixture\n")
+            .await
+            .unwrap();
+        let error = prepare_claude_native_session_relocation(
+            previous.to_str().unwrap(),
+            next.to_str().unwrap(),
+            "session-1",
+            Some(&source),
+            &options(current_config.to_str().unwrap()),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+        );
+        assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+        assert_eq!(
+            fs::read(source_dir.join("session-1.queue.json"))
+                .await
+                .unwrap(),
+            b"[]\n"
+        );
+        assert_eq!(
+            fs::read(source_dir.join("session-1/fixture"))
+                .await
+                .unwrap(),
+            b"fixture\n"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refuses_existing_target_artifacts_without_changing_source_or_target() {
+    for artifact in 0..3 {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config");
+        let previous = root.path().join("previous");
+        let next = root.path().join("next");
+        fs::create_dir(&previous).await.unwrap();
+        fs::create_dir(&next).await.unwrap();
+        let options = options(config.to_str().unwrap());
+        let source = create_claude_native_path(previous.to_str().unwrap(), "session-1", &options)
+            .await
+            .unwrap();
+        let target = create_claude_native_path(next.to_str().unwrap(), "session-1", &options)
+            .await
+            .unwrap();
+        write_transcript(&source).await;
+        let source_dir = Path::new(&source).parent().unwrap();
+        let source_queue = source_dir.join("session-1.queue.json");
+        if artifact != 1 {
+            fs::write(&source_queue, b"[]\n").await.unwrap();
+        }
+        let target_dir = Path::new(&target).parent().unwrap();
+        fs::create_dir_all(target_dir).await.unwrap();
+        let target_artifacts = [
+            target.clone(),
+            target_dir
+                .join("session-1.queue.json")
+                .to_string_lossy()
+                .into_owned(),
+            target_dir.join("session-1").to_string_lossy().into_owned(),
+        ];
+        let existing = &target_artifacts[artifact];
+        match artifact {
+            0 => fs::write(existing, b"foreign transcript\n").await.unwrap(),
+            1 => fs::symlink(root.path().join("absent"), existing)
+                .await
+                .unwrap(),
+            _ => {
+                fs::create_dir(existing).await.unwrap();
+                fs::write(Path::new(existing).join("fixture"), b"foreign support\n")
+                    .await
+                    .unwrap();
+            }
+        }
+        let error = prepare_claude_native_session_relocation(
+            previous.to_str().unwrap(),
+            next.to_str().unwrap(),
+            "session-1",
+            Some(&source),
+            &options,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains(existing));
+        assert!(error.to_string().contains("stale copy"));
+        assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+        if artifact != 1 {
+            assert_eq!(fs::read(&source_queue).await.unwrap(), b"[]\n");
+        }
+        if artifact > 0 {
+            assert!(!fs::try_exists(&target).await.unwrap());
+        }
+        if artifact == 2 {
+            assert!(!fs::try_exists(&target_artifacts[1]).await.unwrap());
+        }
+        match artifact {
+            0 => assert_eq!(fs::read(existing).await.unwrap(), b"foreign transcript\n"),
+            1 => assert_eq!(
+                fs::read_link(existing).await.unwrap(),
+                root.path().join("absent")
+            ),
+            _ => assert_eq!(
+                fs::read(Path::new(existing).join("fixture")).await.unwrap(),
+                b"foreign support\n"
+            ),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refuses_a_reported_link_whose_target_support_folder_contains_the_source() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let previous = root.path().join("previous");
+    let next = root.path().join("next");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let options = options(config.to_str().unwrap());
+    let source = create_claude_native_path(previous.to_str().unwrap(), "session-1", &options)
+        .await
+        .unwrap();
+    let target = create_claude_native_path(next.to_str().unwrap(), "session-1", &options)
+        .await
+        .unwrap();
+    let target_dir = Path::new(&target).parent().unwrap();
+    let history = target_dir.join("session-1/history.jsonl");
+    fs::create_dir_all(history.parent().unwrap()).await.unwrap();
+    fs::write(&history, b"native history\n").await.unwrap();
+    fs::create_dir_all(Path::new(&source).parent().unwrap())
+        .await
+        .unwrap();
+    fs::symlink(&history, &source).await.unwrap();
+    let error = prepare_claude_native_session_relocation(
+        previous.to_str().unwrap(),
+        next.to_str().unwrap(),
+        "session-1",
+        Some(&source),
+        &options,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains(target_dir.join("session-1").to_str().unwrap())
+    );
+    assert_eq!(fs::read(&source).await.unwrap(), b"native history\n");
+    assert_eq!(fs::read(&history).await.unwrap(), b"native history\n");
+    assert!(!fs::try_exists(&target).await.unwrap());
+}
+
+#[tokio::test]
+async fn commit_refuses_to_remove_a_source_that_changed_after_preparation() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let previous = root.path().join("previous");
+    let next = root.path().join("next");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let options = options(config.to_str().unwrap());
+    let source = create_claude_native_path(previous.to_str().unwrap(), "session-1", &options)
+        .await
+        .unwrap();
     write_transcript(&source).await;
     let pending = prepare_claude_native_session_relocation(
         previous.to_str().unwrap(),
         next.to_str().unwrap(),
         "session-1",
         Some(&source),
-        &options(target_config.to_str().unwrap()),
+        &options,
     )
     .await
     .unwrap();
-    assert!(Path::new(&pending.native_path).starts_with(target_config.join("projects")));
+    fs::write(&source, b"changed after copy\n").await.unwrap();
+    pending.commit().await.unwrap_err();
+    assert_eq!(fs::read(&source).await.unwrap(), b"changed after copy\n");
     assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
     pending.rollback().await.unwrap();
-    assert!(!fs::try_exists(&pending.native_path).await.unwrap());
-    assert_eq!(fs::read(source).await.unwrap(), b"{}\n");
+    assert_eq!(fs::read(&source).await.unwrap(), b"changed after copy\n");
+}
+
+#[tokio::test]
+async fn commit_removes_only_source_artifacts_copied_during_preparation() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let previous = root.path().join("previous");
+    let next = root.path().join("next");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let options = options(config.to_str().unwrap());
+    let source = create_claude_native_path(previous.to_str().unwrap(), "session-1", &options)
+        .await
+        .unwrap();
+    write_transcript(&source).await;
+    let pending = prepare_claude_native_session_relocation(
+        previous.to_str().unwrap(),
+        next.to_str().unwrap(),
+        "session-1",
+        Some(&source),
+        &options,
+    )
+    .await
+    .unwrap();
+    let source_dir = Path::new(&source).parent().unwrap();
+    let queue = source_dir.join("session-1.queue.json");
+    let support = source_dir.join("session-1");
+    fs::write(&queue, b"created after preparation\n")
+        .await
+        .unwrap();
+    fs::create_dir(&support).await.unwrap();
+    fs::write(support.join("fixture"), b"created after preparation\n")
+        .await
+        .unwrap();
+    pending.commit().await.unwrap();
+    assert!(!fs::try_exists(&source).await.unwrap());
+    assert_eq!(
+        fs::read(&queue).await.unwrap(),
+        b"created after preparation\n"
+    );
+    assert_eq!(
+        fs::read(support.join("fixture")).await.unwrap(),
+        b"created after preparation\n"
+    );
+    assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
 }
 
 #[tokio::test]
@@ -517,4 +912,45 @@ async fn rejects_missing_and_structurally_unsafe_source_transcripts() {
         "Claude session transcript is outside the expected project-state directory"
     );
     assert_eq!(fs::read(unsafe_source).await.unwrap(), b"{}\n");
+}
+
+#[tokio::test]
+async fn accepts_an_absent_or_regular_transcript_location_and_refuses_everything_else() {
+    let root = tempfile::tempdir().unwrap();
+    let regular = root.path().join("regular.jsonl");
+    fs::write(&regular, "").await.unwrap();
+    let directory = root.path().join("directory.jsonl");
+    fs::create_dir(&directory).await.unwrap();
+    #[cfg(unix)]
+    let (linked_file, linked_directory, dangling) = {
+        let linked_file = root.path().join("linked-file.jsonl");
+        let linked_directory = root.path().join("linked-directory.jsonl");
+        let dangling = root.path().join("dangling.jsonl");
+        std::os::unix::fs::symlink(&regular, &linked_file).unwrap();
+        std::os::unix::fs::symlink(&directory, &linked_directory).unwrap();
+        std::os::unix::fs::symlink(root.path().join("absent"), &dangling).unwrap();
+        (linked_file, linked_directory, dangling)
+    };
+    let not_written_yet = root.path().join("absent").join("later.jsonl");
+
+    for accepted in [&regular, &not_written_yet] {
+        assert!(
+            is_transcript_location(accepted.to_str().unwrap()).await,
+            "{}",
+            accepted.display()
+        );
+    }
+    assert!(!is_transcript_location(directory.to_str().unwrap()).await);
+    #[cfg(unix)]
+    for (refused, label) in [
+        (&linked_directory, "a link to a directory"),
+        (&dangling, "a dangling link"),
+    ] {
+        assert!(
+            !is_transcript_location(refused.to_str().unwrap()).await,
+            "{label}"
+        );
+    }
+    #[cfg(unix)]
+    assert!(is_transcript_location(linked_file.to_str().unwrap()).await);
 }

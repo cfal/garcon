@@ -39,6 +39,7 @@ fn read<T: serde::de::DeserializeOwned>(
 fn read_search(function: &str, input: Option<&Value>) -> Result<ReaderSearch, CaseError> {
     let value: RecordedSearch = read(function, input)?;
     Ok(ReaderSearch {
+        role: None,
         query: compile_chat_search_query(&value.text, None),
         order: value.order,
         mode: value.mode,
@@ -101,6 +102,7 @@ fn typed_worker_frames_match_bun() {
 
 fn search_start(query: ChatSearchQueryV1) -> ReaderRequest {
     ReaderRequest::Search(ReaderFrame::SearchStart(ReaderSearch {
+        role: None,
         query,
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
@@ -342,6 +344,7 @@ fn frame_split_preserves_every_entry_in_order() {
         .collect();
     let frames = search_frames(
         ReaderSearch {
+            role: None,
             query: compile_chat_search_query("synthetic", None),
             order: TranscriptSearchOrder::Allowlist,
             mode: ChatSearchResultMode::Page,

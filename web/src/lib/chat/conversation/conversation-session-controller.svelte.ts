@@ -225,7 +225,7 @@ export class ConversationSessionController {
 					]);
 				},
 				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
-				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
+				confirmHandoffFork: (reason) => this.#handoffForkConfirmation.ask(reason),
 			},
 			this.#acceptedInputs,
 		);

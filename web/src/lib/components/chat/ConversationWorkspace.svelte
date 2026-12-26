@@ -885,6 +885,7 @@
 	<FreshSessionDialog {recovery} />
 	<HandoffForkDialog
 		open={controller.handoffForkConfirmation.isOpen}
+		reason={controller.handoffForkConfirmation.reason}
 		onCancel={() => controller.handoffForkConfirmation.cancel()}
 		onConfirm={() => controller.handoffForkConfirmation.confirm()}
 	/>

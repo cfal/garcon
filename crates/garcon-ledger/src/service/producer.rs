@@ -619,7 +619,7 @@ impl TranscriptLedgerService {
                     queued_input: false,
                 }
             }
-            AgentProducerEvent::Session { session } => {
+            AgentProducerEvent::Session { mut session } => {
                 if session
                     .native_session
                     .as_ref()
@@ -628,6 +628,15 @@ impl TranscriptLedgerService {
                     return Err(type_error(format!(
                         "Native session owner mismatch for {chat_id}"
                     )));
+                }
+                if session.native_seed_receipt.is_none()
+                    && let Some(LedgerRowData::Session { detail: current }) =
+                        self.store.current_session(chat_id)?.map(|row| row.data)
+                    && current.agent_session_id == session.agent_session_id
+                {
+                    session
+                        .native_seed_receipt
+                        .clone_from(&current.native_seed_receipt);
                 }
                 let row =
                     self.append_one(chat_id, view_id, LedgerRowData::Session { detail: session })?;

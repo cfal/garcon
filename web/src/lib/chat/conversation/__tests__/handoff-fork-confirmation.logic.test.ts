@@ -6,8 +6,9 @@ describe('HandoffForkConfirmationState', () => {
 		const confirmation = new HandoffForkConfirmationState();
 		expect(confirmation.isOpen).toBe(false);
 
-		const answer = confirmation.ask();
+		const answer = confirmation.ask('The session file was not found');
 		expect(confirmation.isOpen).toBe(true);
+		expect(confirmation.reason).toBe('The session file was not found');
 		confirmation.confirm();
 
 		expect(await answer).toBe(true);
@@ -16,7 +17,7 @@ describe('HandoffForkConfirmationState', () => {
 
 	it('treats a cancel as a decline', async () => {
 		const confirmation = new HandoffForkConfirmationState();
-		const answer = confirmation.ask();
+		const answer = confirmation.ask('The session file was not found');
 		confirmation.cancel();
 
 		expect(await answer).toBe(false);
@@ -25,8 +26,8 @@ describe('HandoffForkConfirmationState', () => {
 
 	it('declines a superseded question so its caller stops waiting', async () => {
 		const confirmation = new HandoffForkConfirmationState();
-		const first = confirmation.ask();
-		const second = confirmation.ask();
+		const first = confirmation.ask('First reason');
+		const second = confirmation.ask('Second reason');
 		confirmation.confirm();
 
 		expect(await first).toBe(false);

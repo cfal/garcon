@@ -470,9 +470,12 @@ fn message_fields_match_the_stub() {
                 chat_id: "chat",
                 transcript_view_id: "view".into(),
                 truncated: false,
-                messages: vec![TranscriptMessage {
-                    ordinal: 1.0.into(),
-                    message,
+                messages: vec![garcon_contract::workspace_reads::ReadChatRow {
+                    text_truncated: false,
+                    entry: TranscriptMessage {
+                        ordinal: 1.0.into(),
+                        message,
+                    },
                 }],
             })
             .unwrap();

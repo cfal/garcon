@@ -4,7 +4,8 @@ mod tool_use;
 pub use crate::chat_message_coercion::{AskUserQuestionOption, AskUserQuestionPrompt};
 pub use crate::tool_result_message::ToolResultMessage;
 pub use crate::user_message_presentation::{
-    UserMessagePresentation, parse_user_message_presentation,
+    UserMessagePresentation, parse_stored_user_message_presentation,
+    parse_user_message_presentation,
 };
 pub use messages::*;
 pub use tool_use::{

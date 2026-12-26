@@ -245,6 +245,7 @@ impl ChatSearchDep for TranscriptSearchController {
         signal: &CancellationToken,
     ) -> ExecutorResult<ChatSearchResponse> {
         self.search(TranscriptSearchOptions {
+            role: request.role,
             query: &request.effective_query,
             text_tokens: request.text_tokens.as_deref(),
             allowed_chat_ids,

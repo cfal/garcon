@@ -199,6 +199,7 @@ async fn a_retired_slot_does_not_admit_its_replacement_while_the_old_owner_is_li
 fn local_worker() -> (SearchWorker<u64, u64>, mpsc::Receiver<Command<u64, u64>>) {
     let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
     let worker = SearchWorker(Rc::new(Shared {
+        maintenance: None,
         epoch: 1,
         timeout_code: "SEARCH_TIMEOUT",
         next_request: Cell::new(0),

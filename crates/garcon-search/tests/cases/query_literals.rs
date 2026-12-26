@@ -123,6 +123,7 @@ impl Index {
         search_transcript_index_v1(
             &self.db,
             SearchIndexOptions {
+                role: None,
                 query: &compile_chat_search_query(query, text_tokens),
                 allowed_chats: &self.allowed_chats,
                 order: TranscriptSearchOrder::Allowlist,
@@ -901,6 +902,7 @@ fn interrupted_staging_leaves_the_reader_ready_for_a_different_scope() {
     let result = search_transcript_index_v1(
         &index.db,
         SearchIndexOptions {
+            role: None,
             query: &query,
             allowed_chats: &index.allowed_chats,
             order: TranscriptSearchOrder::Relevance,
@@ -941,6 +943,7 @@ fn rejects_literal_clauses_whose_candidate_tokens_do_not_describe_their_text() {
     let error = search_transcript_index_v1(
         &index.db,
         SearchIndexOptions {
+            role: None,
             query: &query,
             allowed_chats: &index.allowed_chats,
             order: TranscriptSearchOrder::Allowlist,

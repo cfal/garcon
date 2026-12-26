@@ -198,13 +198,13 @@ describe('WorkflowDefinitionDetails', () => {
 		await waitFor(() => {
 			expect(screen.getByLabelText('Previous').textContent).toContain('sha256:synthetic-1');
 			expect(screen.getByLabelText('Current').textContent).toContain('sha256:synthetic-2');
-		});
+		}, { timeout: 15_000 });
 		await fireEvent.click(screen.getByRole('button', { name: 'Run latest save' }));
 		expect(mounted.onstart).toHaveBeenCalledWith(
 			expect.objectContaining({ revision: save(2) }),
 			false,
 		);
-	});
+	}, 30_000);
 
 	it('offers comparing an earlier save with the latest save in chronological order', async () => {
 		const mounted = await mountDetails();

@@ -531,7 +531,7 @@ separate permission checks. Each pass checks the worker identity again.
 
 `script.step` is a Bulk-only session call, including on managed Local. It
 does not use an integration ID or the private CLI. The request and reply each
-carry a strict version 2 script DTO as bounded JSON text (1.5 MiB before
+carry a strict version 2 script DTO as bounded JSON text (2.25 MiB before
 outer RPC escaping). The text preserves signed 64-bit integers across the
 executor link's JavaScript-compatible envelope. The worker returns a typed
 call proposal, a terminal result, a batch of staged signal items, or a
@@ -577,6 +577,11 @@ names, `add_chat_row` is new, and `notify`, `archive`, the ticket and row
 different builds reject each other's proposals and answers.
 
 Protocol revision 135 adds `start_chat`, `resume_chat`, `stop_chat`, `watch_turns` and `get_turn` for chats in executor scope. Start and resume carry message presentation and execution settings. Omitted preambles and an explicit empty list have distinct meanings.
+
+Protocol revision 139 adds the transcript search role, raises the per-chat
+snippet limit to 20, and carries `textLimit` and the optional `textTruncated`
+row marker for chat reads. Encoded answers together can occupy 1 MiB.
+Each individual value remains limited to 64 KiB.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
@@ -678,6 +683,11 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 [controller composition](../../crates/garcon-controller/src/server.rs).
 
 ## Script export files
+
+Revision 138 lets a Script step reply hold `null` inside a returned value and
+carry a typed `detail` (value type, integer range or the function whose
+arguments were refused) on a failure. The controller writes the error text
+from the code and detail; the worker's `message` is still not shown.
 
 Revision 137 allows Script schedule changes to omit the collection revision.
 

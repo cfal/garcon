@@ -7,7 +7,10 @@ use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
 };
-use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
+use garcon_interface::{
+    execution::AgentExecutionAdmission, resources::ExecutorResult,
+    transcript::AgentNativeSessionRef,
+};
 use indexmap::IndexMap;
 
 use crate::{native_fork::ClaudeNativeForkPlan, session_options::ClaudeSessionOptions};
@@ -24,6 +27,7 @@ pub(crate) struct ClaudeExecutionRequest {
     pub command: String,
     pub images: Vec<AgentAttachment>,
     pub env_overrides: Option<IndexMap<String, String>>,
+    pub native_session: Option<AgentNativeSessionRef>,
     pub operation: AgentRuntimeOperation,
 }
 

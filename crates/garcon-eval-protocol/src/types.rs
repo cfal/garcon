@@ -1,4 +1,4 @@
-pub use garcon_contract::script::ScriptFunction;
+pub use garcon_contract::script::{ScriptFailureDetail, ScriptFunction, ScriptSyntaxConstruct};
 pub use garcon_contract::script_library::{
     MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, is_script_builtin, is_script_method,
     valid_group, valid_library_id,
@@ -38,6 +38,7 @@ pub enum DiagnosticCode {
     Runtime,
     DataLimit,
     InvalidArgument,
+    InvalidResult,
     InvalidPersist,
     MemoryLimit,
     DeadlineExceeded,
@@ -125,6 +126,8 @@ pub struct EvalDiagnostic {
     pub line: u32,
     pub column: u32,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<ScriptFailureDetail>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

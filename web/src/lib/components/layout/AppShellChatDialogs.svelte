@@ -64,6 +64,7 @@
 
 <HandoffForkDialog
 	open={chatActionController.handoffForkConfirmation.isOpen}
+	reason={chatActionController.handoffForkConfirmation.reason}
 	onCancel={() => chatActionController.handoffForkConfirmation.cancel()}
 	onConfirm={() => chatActionController.handoffForkConfirmation.confirm()}
 />

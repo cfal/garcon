@@ -64,9 +64,9 @@ pub(crate) fn answer(x: HostValue) -> Result<V, Code> {
     };
     Ok(V::list([V::string(tag), v, e]))
 }
-fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
+fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, Failure> {
     if d > 32 {
-        return Err(Code::DataLimit);
+        return Err(Code::DataLimit.into());
     }
     *left = left.checked_sub(1).ok_or(Code::DataLimit)?;
     let bad = Code::InvalidArgument;
@@ -74,19 +74,25 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
         "NoneType" => J::Null,
         "bool" => J::Bool(v.as_bool().ok_or(bad)?),
         "int" => v.as_int().ok_or(bad)?.into(),
-        "float" => serde_json::Number::from_f64(v.as_float().ok_or(bad)?)
-            .ok_or(bad)?
-            .into(),
+        "float" => {
+            let value = v.as_float().ok_or(bad)?;
+            serde_json::Number::from_f64(value)
+                .ok_or(Failure {
+                    code: bad,
+                    detail: Some(ScriptFailureDetail::NonFiniteNumber),
+                })?
+                .into()
+        }
         "str" => {
             let s = v.as_str().ok_or(bad)?;
             *left = left.checked_sub(s.len()).ok_or(Code::DataLimit)?;
             s.into()
         }
-        "list" => J::Array(
+        kind @ ("list" | "tuple") if tuples || kind == "list" => J::Array(
             v.items()
                 .ok_or(bad)?
                 .into_iter()
-                .map(|x| read(x, d + 1, left))
+                .map(|x| read(x, d + 1, left, tuples))
                 .collect::<Result<_, _>>()?,
         ),
         "dict" => {
@@ -94,33 +100,50 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
             for (k, x) in v.pairs().ok_or(bad)? {
                 let key = k.as_str().ok_or(bad)?;
                 *left = left.checked_sub(key.len()).ok_or(Code::DataLimit)?;
-                if obj.insert(key.to_owned(), read(x, d + 1, left)?).is_some() {
-                    return Err(bad);
+                if obj
+                    .insert(key.to_owned(), read(x, d + 1, left, tuples)?)
+                    .is_some()
+                {
+                    return Err(bad.into());
                 }
             }
             J::Object(obj)
         }
-        _ => return Err(bad),
+        _ => return Err(bad.into()),
     })
 }
-fn data(v: ObjectRef<'_>, limit: usize) -> Result<J, Code> {
-    let x = read(v, 0, &mut { limit })?;
+fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Failure> {
+    let x = read(v, 0, &mut { limit }, tuples)?;
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
-pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
+pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     if p == Profile::Inspect {
         return Ok(PassOutput::Inspect {});
     }
     let a = v.as_ref().items().ok_or(Code::Runtime)?;
     let [flag, result, saved] = a.as_slice() else {
-        return Err(Code::Runtime);
+        return Err(Code::Runtime.into());
     };
     let silent = flag.as_bool().ok_or(Code::Runtime)?;
-    let value = data(*result, limit(p))?;
+    let script = p != Profile::Workflow;
+    let value = data(*result, limit(p), script).map_err(|failure| {
+        let code = if failure.code == Code::InvalidArgument && script {
+            Code::InvalidResult
+        } else {
+            failure.code
+        };
+        Failure {
+            code,
+            detail: failure.detail,
+        }
+    })?;
     Ok(match p {
         Profile::Interactive => {
-            let x = data(*saved, limit(p)).map_err(|_| Code::InvalidPersist)?;
+            let x = data(*saved, limit(p), false).map_err(|failure| Failure {
+                code: Code::InvalidPersist,
+                detail: failure.detail,
+            })?;
             PassOutput::Interactive {
                 silent,
                 value,
@@ -129,7 +152,7 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
         }
         Profile::EmitOnly if silent => PassOutput::EmitOnly {},
         Profile::Workflow => PassOutput::Workflow { value },
-        _ => return Err(Code::InvalidArgument),
+        _ => return Err(Code::InvalidArgument.into()),
     })
 }
 pub(crate) fn request(
@@ -138,7 +161,7 @@ pub(crate) fn request(
     call: u32,
     position: &Position,
     program_left: &mut usize,
-) -> Result<ProposedCall, Code> {
+) -> Result<ProposedCall, Failure> {
     let bad = Code::InvalidArgument;
     let a = &c.args;
     let string = |i| a.arg(i).and_then(|v| v.as_str()).ok_or(bad);
@@ -147,7 +170,7 @@ pub(crate) fn request(
         || a.kwargs().len() != 0
         || !matches!(c.function_name.as_str(), "_g_export" | "_g_wait")
     {
-        return Err(bad);
+        return Err(bad.into());
     }
     let name = string(1)?.to_owned();
     let receiver = string(2).ok().map(str::to_owned);
@@ -159,7 +182,7 @@ pub(crate) fn request(
         (Profile::Workflow, "group") => Method::Group { name },
         (Profile::Workflow, "delivery") => Method::Delivery {},
         (Profile::Workflow, "branchDone") => Method::BranchDone {},
-        _ => return Err(bad),
+        _ => return Err(bad.into()),
     };
     let declaration = matches!(&method, Method::Declaration { name } if name != "bundled_text");
     let cap = if declaration { *program_left } else { limit(p) };
@@ -171,16 +194,16 @@ pub(crate) fn request(
                 key: k.as_str().ok_or(bad)?.to_owned(),
             },
             [_, x, clear] => {
-                let value = data(*x, cap)?;
+                let value = data(*x, cap, false)?;
                 let clear: Vec<String> =
-                    serde_json::from_value(data(*clear, 128)?).map_err(|_| bad)?;
+                    serde_json::from_value(data(*clear, 128, false)?).map_err(|_| bad)?;
                 if clear.is_empty() {
                     Argument::Data { value }
                 } else {
                     Argument::Patch { value, clear }
                 }
             }
-            _ => return Err(bad),
+            _ => return Err(bad.into()),
         });
     }
     if !valid_call(&method, receiver.is_some(), &args)
@@ -189,7 +212,7 @@ pub(crate) fn request(
             .iter()
             .any(|arg| matches!(arg, Argument::Data { value: J::Null }))
     {
-        return Err(bad);
+        return Err(bad.into());
     }
     let encoded =
         encode(&args, if declaration { cap } else { cap + 1024 }).map_err(|_| Code::DataLimit)?;

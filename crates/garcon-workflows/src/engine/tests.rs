@@ -347,6 +347,7 @@ impl EvaluatorPass for FailedPass {
                 line: 1,
                 column: 1,
                 message: "Too large".into(),
+                detail: None,
             },
         })
     }

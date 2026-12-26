@@ -25,13 +25,14 @@ pub use metadata::*;
 pub use operations::*;
 pub use rows::*;
 pub use schedules::*;
-pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
+pub(crate) use value::NullableValue;
+pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
 
 pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
 pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
-pub const SCRIPT_MAX_PREFIX_BYTES: usize = 256 << 10;
+pub const SCRIPT_MAX_PREFIX_BYTES: usize = 1 << 20;
 pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
 pub const SCRIPT_MAX_STEP_BYTES: usize = 2 * crate::script_library::MAX_SELECTED_BYTES
     + 2 * SCRIPT_MAX_SOURCE_BYTES
@@ -234,7 +235,100 @@ pub enum ScriptStepReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<ScriptFailureDetail>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
+pub enum ScriptFailureDetail {
+    ValueType {
+        name: String,
+        key: bool,
+    },
+    CallValueType {
+        function: String,
+        name: String,
+        key: bool,
+    },
+    StringConversion {
+        name: String,
+    },
+    NumberOperand {
+        name: String,
+    },
+    NonFiniteNumber,
+    IntegerRange,
+    CallLimit,
+    Arguments {
+        function: String,
+    },
+    Syntax {
+        construct: ScriptSyntaxConstruct,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptSyntaxConstruct {
+    Statement,
+    Call,
+    CallBeforeDefinition,
+    Name,
+    Attribute,
+    FString,
+    Generator,
+    Lambda,
+    Await,
+    Format,
+    AugmentedAssign,
+    Expansion,
+    Annotation,
+    Decorator,
+    Function,
+    Parameter,
+    Assign,
+    Depth,
+    Set,
+    Expression,
+}
+
+impl ScriptFailureDetail {
+    pub fn is_valid(&self) -> bool {
+        let word = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        };
+        let path = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name.split('.').all(|part| {
+                    part.as_bytes()
+                        .first()
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                })
+        };
+        match self {
+            Self::ValueType { name, .. }
+            | Self::StringConversion { name }
+            | Self::NumberOperand { name } => word(name),
+            Self::CallValueType { function, name, .. } => {
+                ScriptFunction::from_qualified_name(function).is_some() && word(name)
+            }
+            Self::NonFiniteNumber | Self::IntegerRange | Self::CallLimit => true,
+            Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
+            Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -255,7 +349,10 @@ pub enum ScriptReturn {
 enum ScriptReturnInput {
     Silent {},
     Null {},
-    Value { value: ScriptValue },
+    Value {
+        #[serde(deserialize_with = "value::returned_value")]
+        value: ScriptValue,
+    },
 }
 
 impl From<ScriptReturnInput> for ScriptReturn {
@@ -398,7 +495,8 @@ pub fn accepts_script_read<Id>(input: &crate::workspace_reads::ReadChatRequest<I
         TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES, canonical_transcript_entry_optional_categories,
     };
     use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
-    input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
+    input.text_limit != Some(0)
+        && input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
         && input.included_categories
             == canonical_transcript_entry_optional_categories(
                 input.included_categories.iter().copied(),

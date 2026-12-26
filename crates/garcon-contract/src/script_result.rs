@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::{
     garcon_command_results::is_command_uuid,
     script::{
-        SCRIPT_MAX_CALLS, SCRIPT_MAX_VALUE_BYTES, ScriptReturn, ScriptValue, script_fits_encoded,
+        NullableValue, SCRIPT_MAX_CALLS, SCRIPT_MAX_VALUE_BYTES, ScriptReturn, script_fits_encoded,
     },
     script_frame::{ScriptKind, ScriptSource, parse_script_source},
     script_permissions::DenialCause,
@@ -149,7 +149,10 @@ fn serialize_return<S: Serializer>(
 }
 
 fn deserialize_return<'de, D: Deserializer<'de>>(d: D) -> Result<ScriptReturn, D::Error> {
-    Ok(Option::<ScriptValue>::deserialize(d)?.map_or(ScriptReturn::Null, ScriptReturn::Value))
+    Ok(Option::<NullableValue>::deserialize(d)?
+        .map_or(ScriptReturn::Null, |NullableValue(value)| {
+            ScriptReturn::Value(value)
+        }))
 }
 
 impl ScriptResultEnvelope {

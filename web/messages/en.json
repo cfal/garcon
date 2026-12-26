@@ -528,7 +528,7 @@
 	"chat_clear_not_loaded": "Wait for the chat history to load before clearing it.",
 	"chat_clear_no_attachments": "Remove attachments before clearing chat history.",
 	"chat_clear_unsupported": "Clearing displayed history is not available for this agent.",
-	"chat_handoff_fork_description": "The agent has not written this message to its own history yet, so the new chat cannot branch from it natively. Garcon can carry the conversation over into a fresh session instead.",
+	"chat_handoff_fork_description": "{reason} Garcon can carry the conversation over into a fresh session instead.",
 	"chat_handoff_fork_confirm": "Continue in a fresh session if needed",
 	"chat_handoff_literal_agent_unsupported": "Literal execution agents cannot receive handoffs. Start a new chat instead.",
 	"chat_executor_handoff_title": "Move to {label}",

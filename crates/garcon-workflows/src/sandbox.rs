@@ -1,7 +1,7 @@
 use crate::identity::{Checkpoint, Domain};
 use garcon_contract::{
     chat_search::{
-        CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+        CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT, ChatSearchSort,
     },
     garcon_schedule::parse_garcon_schedule_fields,
     script::{ScriptSchedule, script_fits_encoded},
@@ -160,6 +160,7 @@ fn capture_workspace_read(
         let opts: SearchOptions = serde_json::from_value(options).map_err(|_| invalid())?;
         WorkflowWorkspaceCall::SearchTranscripts {
             request: SearchTranscriptsRequest {
+                role: None,
                 query: text.to_string(),
                 filter: opts.filter,
                 sort: ChatSearchSort::Relevance,
@@ -167,7 +168,7 @@ fn capture_workspace_read(
                 limit: opts.limit.unwrap_or(CHAT_SEARCH_DEFAULT_PAGE_SIZE as u32),
                 snippet_limit: opts
                     .snippet_limit
-                    .unwrap_or(CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32),
+                    .unwrap_or(CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as u32),
             },
         }
     };

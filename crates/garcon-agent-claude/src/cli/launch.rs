@@ -1,5 +1,6 @@
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
+use super::session_file::TRANSCRIPT_HOOK_CALLBACK_ID;
 use super::*;
 
 pub(super) struct RegisteredLaunch<'a> {
@@ -167,7 +168,11 @@ impl ClaudeCli {
             .control
             .request(
                 &session.id,
-                json!({"subtype":"initialize"}).into(),
+                json!({
+                    "subtype": "initialize",
+                    "hooks": {"UserPromptSubmit": [{"hookCallbackIds": [TRANSCRIPT_HOOK_CALLBACK_ID]}]}
+                })
+                .into(),
                 ClaudeControlRequestOptions {
                     timeout: Some(CLAUDE_INITIALIZE_TIMEOUT),
                     ..Default::default()
@@ -263,6 +268,7 @@ impl ClaudeCli {
         let options = execution.session_options(&agent_session_id);
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));
         session.begin_initialization();
+        session.replace_native_session(execution.native_session.clone());
         let active_turn = self.begin_turn(&session, execution.operation)?;
         let previous = self.register_session(session.clone());
         let version = async {

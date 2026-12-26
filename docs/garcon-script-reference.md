@@ -27,7 +27,10 @@ and installed exports are separate from the interactive functions.
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
-dictionaries of these values.
+dictionaries of these values. A returned value may also contain `None` and
+tuples at any depth: `None` becomes JSON `null` and a tuple becomes a list.
+Arguments and `persist` accept neither, so leave an optional argument out
+instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
 Markdown fences. The block must be the last thing in the assistant's response,
@@ -118,14 +121,16 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 ## Search and read
 
-`search_transcripts(query, *, filter?, sort?, offset?, limit?, snippet_limit?)`
+`search_transcripts(query, *, filter?, sort?, offset?, limit?, snippet_limit?, role?)`
 defaults to `relevance`, 20 chats and 3 snippets per chat. Other sorts are
-`activity` and `created`. Maximum offset is 9,999. Use 1–3 snippets.
+`activity` and `created`. Maximum offset is 9,999. Use 1–20 snippets. Set `role` to `user`, `assistant`, `tool` or `system` to filter messages before sampling matches.
 The result contains `query, items, total, next_offset?, index,
 removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
-Check index coverage and truncation before drawing conclusions from missing
-hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
+If one item is too large, skip it, or shorten long messages with `text_limit` in
+`read_chat`. Check index coverage and truncation before drawing conclusions from
+missing hits. When role filtering falls back to scanning individual matches, the
+index reports `results_truncated` after 12,000 candidates per term. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
 
 `filter` in `list_chats` and `search_transcripts` accepts the CLI metadata filter
@@ -143,16 +148,31 @@ IDs, like `agent:`, and combine with every other filter word, for example
 empty `items` list with `total` 0. In the web search and the CLI, `session:` is
 ordinary text.
 
+An unquoted word whose prefix looks like an unknown operator fails with the
+list of supported operators. Quote the whole word to search for colon text,
+including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
+paths with `/` or `\` stay text without quotes. Quote other colon forms such as
+`mailto:user@example.com` and `C:relative` to keep them as text.
+
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
 **Transcript search** setting under **Settings > General**.
 
-`read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?)`
+`read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?, text_limit?)`
 returns `{chat_id, transcript_view_id, messages, truncated}`. Each entry
 contains `ordinal` and a typed `message`. Read the latest 20 rows by default
 or set `limit`. For a positive ordinal, omit `limit` and optionally request
 0–100 rows on either side with `before` and `after` (both default to zero).
 Pass the hit's view to reject stale ordinals.
+For an outline, use `limit=100, text_limit=120`. A positive `text_limit`
+limits each message to that many Unicode code points, including compaction
+summaries and tool output in `raw` or text items. Text items share one budget
+per message. Only shortened entries have `text_truncated: True`. Other
+structured fields and attachments still count toward the 56 KiB window.
+To request a complete message, pass its `ordinal` and the window's
+`transcript_view_id` without `text_limit`, keeping the same `include`.
+If the message exceeds the window, use `text_limit` for a preview or page
+through `export_chat` for the full text when permitted.
 
 ```python
 page = search_transcripts("review", limit=1, snippet_limit=1)
@@ -502,13 +522,21 @@ return tickets.update(
 ## Limits and failure handling
 
 Keep source and individual encoded values within 64 KiB, nesting within
-32 levels and host calls within 16 per script. Aggregate limits also apply.
+32 levels and host calls within 16 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
+Each step sends all prior answers to the executor again. Sixteen near-64 KiB
+answers can transfer about 8.5 MiB before escaping. A slow connection may
+exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `persist` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
+The message says what is wrong and what to do instead. When a value cannot be
+passed, returned or saved, it names the Python type. For calls and returns,
+`line` points at the call or `return`; persist and encoded-size failures omit
+`line` because no reliable source location is available. When the
+arguments of a call are refused, `function` and `callIndex` name that call.
 A failed host call stops evaluation. Workspace mutations record
 `{kind: "workspace", callIndex, status, operation}` with the snake_case
 function name and status `accepted`, `rejected` or `unknown`.
