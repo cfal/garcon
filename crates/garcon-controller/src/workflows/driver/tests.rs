@@ -795,7 +795,8 @@ struct Composed {
 pub(crate) struct FakeWorkspace {
     directory: OnceCell<garcon_remote_client::directory::AgentDirectory>,
     archived: RefCell<Option<ChatId>>,
-    rules: RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
+    pub(in crate::workflows) rules:
+        RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
     read_scope: RefCell<Option<String>>,
     managed: std::rc::Weak<FakeManaged>,
     missing_chat: Cell<bool>,

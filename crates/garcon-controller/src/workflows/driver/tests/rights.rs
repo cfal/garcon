@@ -92,6 +92,35 @@ async fn start_chat_workflow(h: &Harness, source: &str) -> ChatId {
 }
 
 #[test]
+fn chat_workflow_without_stored_rights_blocks_before_dispatch() -> TestResult {
+    on_local(async {
+        let h = Harness::open().await;
+        start_chat_workflow(&h, ONE_AGENT).await;
+        let path = h
+            .dir
+            .path()
+            .join("workflow-runs")
+            .join(RUN)
+            .join("journal.sqlite");
+        assert_eq!(rusqlite::Connection::open(path)?.execute(
+            "UPDATE execution_state SET snapshot_json=json_remove(snapshot_json, '$.chatRights') WHERE id=?",
+            [RUN],
+        )?, 1);
+        h.driver.wake(RUN);
+        let run = h
+            .until_run("missing rights", |r| r.summary.status == RunStatus::Blocked)
+            .await;
+        assert!(
+            matches!(run.terminal, Some(RunTerminal::Blocked { diagnostic })
+            if diagnostic.message == "The run has no verified starting chat permissions.")
+        );
+        assert_eq!(h.managed.count(), 0);
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
 fn chat_workflow_checks_ownership_and_policy_again_after_waiting() -> TestResult {
     on_local(async {
         for owned in [false, true] {

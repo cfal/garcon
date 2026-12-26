@@ -5,7 +5,7 @@ use garcon_contract::script_permissions::WorkflowApprovalStep;
 use garcon_stores::workflows::records::{DefinitionSummary, RunSummary};
 use std::collections::BTreeMap;
 
-use super::super::driver::rights::approval_key;
+use super::super::driver::rights::{Rights, approval_key};
 use garcon_contract::{
     script::ScriptStartWorkflow,
     script_permissions::{
@@ -376,7 +376,7 @@ impl WorkflowRunService {
         input: &ScriptStartWorkflow,
         bundle: &WorkflowBundle,
         source: &DelegatingChat,
-        rights: &super::super::driver::rights::Rights<'_>,
+        rights: &Rights<'_>,
     ) -> Result<WorkflowTarget, String> {
         let defaults = bundle.run_defaults.clone().unwrap_or_default();
         let project = defaults.project_spec.as_ref();
@@ -793,21 +793,25 @@ impl WorkflowRunService {
         let program = validation.program.ok_or("Invalid workflow.")?;
         let inputs = inputs_for(input, &bundle, &program)
             .map_err(|msg| format!("{entry}:{registration}: {msg}"))?;
-        for (key, value) in &inputs {
-            if matches!(
-                program.inputs.get(key),
-                Some(
-                    WorkflowFieldType::Model
-                        | WorkflowFieldType::Project
-                        | WorkflowFieldType::ProjectAllowNew
-                )
-            ) && let Some(executor) = value.get("executorId").and_then(Value::as_str)
-            {
-                rights
-                    .target(executor)
-                    .map_err(|m| format!("{entry}:{registration}: {m}"))?;
+        let check_inputs = |rights: &Rights<'_>| -> Result<(), String> {
+            for (key, value) in &inputs {
+                if matches!(
+                    program.inputs.get(key),
+                    Some(
+                        WorkflowFieldType::Model
+                            | WorkflowFieldType::Project
+                            | WorkflowFieldType::ProjectAllowNew
+                    )
+                ) && let Some(executor) = value.get("executorId").and_then(Value::as_str)
+                {
+                    rights
+                        .target(executor)
+                        .map_err(|m| format!("{entry}:{registration}: {m}"))?;
+                }
             }
-        }
+            Ok(())
+        };
+        check_inputs(&rights)?;
         let target = self
             .script_target(chat, input, &bundle, &stored.source, &rights)
             .await
@@ -833,13 +837,22 @@ impl WorkflowRunService {
         let semantics = bundle.semantics_version;
         let bundle_digest = validation.bundle_digest;
         let location = |a: &WorkflowAction| location(a.source.as_ref(), saved_entry);
-        for a in &program.actions {
-            if let Some(executor) = &a.settings.executor_id {
+        let check_destinations = |program: &WorkflowProgram| -> Result<(), String> {
+            let rights = self.driver.rights(&stored)?;
+            check_inputs(&rights)?;
+            for action in &program.actions {
+                let executor = action
+                    .settings
+                    .executor_id
+                    .as_ref()
+                    .unwrap_or(&target.executor_id);
                 rights
                     .target(executor)
-                    .map_err(|m| format!("{}: {m}", location(a)))?;
+                    .map_err(|m| format!("{}: {m}", location(action)))?;
             }
-        }
+            Ok(())
+        };
+        check_destinations(&program)?;
         let plan = plan_launch(
             self.launch.as_ref(),
             &LaunchRequest {
@@ -865,6 +878,7 @@ impl WorkflowRunService {
         let alternatives = if expanded.actions.is_empty() {
             None
         } else {
+            check_destinations(&expanded)?;
             let extra = plan_launch(
                 self.launch.as_ref(),
                 &LaunchRequest {

@@ -117,14 +117,15 @@ impl Operations {
                 limit_bytes,
             } => {
                 linked(run_id)?;
-                let detail = service
+                let page = service
                     .journal
-                    .run(run_id.to_string())
+                    .run_page(run_id.to_string(), None)
                     .await
                     .map_err(|_| fail(UNAVAILABLE))?
                     .ok_or_else(|| fail(MISSING))?;
                 linked(run_id)?;
-                let rights = detail
+                let rights = page
+                    .detail
                     .snapshot
                     .chat_rights
                     .clone()
@@ -132,13 +133,6 @@ impl Operations {
                     .ok_or_else(|| fail(MISSING))?;
                 let show = self.scope.disclose(&rights);
                 let result = if show {
-                    let page = service
-                        .journal
-                        .run_page(run_id.to_string(), None)
-                        .await
-                        .map_err(|_| fail(UNAVAILABLE))?
-                        .ok_or_else(|| fail(MISSING))?;
-                    linked(run_id)?;
                     let ids = self
                         .scope
                         .chats
@@ -150,7 +144,7 @@ impl Operations {
                         .collect();
                     crate::workflows::child_details(page, ids, *offset, *limit_bytes)
                 } else {
-                    crate::workflows::child_summary(&detail, false)
+                    crate::workflows::child_summary(&page.detail, false)
                 }
                 .map_err(|e| fail(&e.to_string()))?;
                 let scope = self.scope.clone();

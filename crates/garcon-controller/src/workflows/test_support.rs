@@ -33,6 +33,7 @@ pub(crate) struct FakeLaunchContext {
     pub(crate) generation: RefCell<AdmissionGeneration>,
     pub(crate) ready_remote: Option<String>,
     pub(crate) folders: RefCell<BTreeMap<(String, String), Result<String, String>>>,
+    pub(crate) catalog_lookups: RefCell<Vec<String>>,
     pub(crate) folder_lookups: RefCell<Vec<(String, String)>>,
 }
 
@@ -45,6 +46,7 @@ impl FakeLaunchContext {
             generation: RefCell::default(),
             ready_remote: None,
             folders: RefCell::default(),
+            catalog_lookups: RefCell::default(),
             folder_lookups: RefCell::default(),
         }
     }
@@ -117,6 +119,7 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
+        self.catalog_lookups.borrow_mut().push(executor_id.into());
         if executor_id == "local" && agent_id == "shell" {
             return Some(json!({"catalog": {
                 "agents": [{

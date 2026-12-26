@@ -226,6 +226,9 @@ impl Ports {
             return (chat, None);
         };
         for id in ids {
+            if stop.is_cancelled() || !self.can_receive_report(&chat).await {
+                break;
+            }
             let Ok(Some(run)) = journal.pending_report(id).await else {
                 continue;
             };

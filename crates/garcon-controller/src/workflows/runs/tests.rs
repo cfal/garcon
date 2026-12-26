@@ -37,6 +37,7 @@ struct Harness {
     clock: Rc<ManualClock>,
     service: WorkflowRunService,
     launch: Rc<FakeLaunchContext>,
+    workspace: Rc<crate::workflows::driver::tests::FakeWorkspace>,
     dir: TempDir,
 }
 
@@ -75,11 +76,12 @@ impl Harness {
         ));
         chat_ids.observe_committed_run(opened.highest_run_id);
         let launch = Rc::new(FakeLaunchContext::new());
+        let workspace = Rc::new(crate::workflows::driver::tests::FakeWorkspace::default());
         let driver = WorkflowDriver::new(DriverDeps {
             sessions: Default::default(),
             journal: journal.clone(),
             clock: clock.clone(),
-            workspace: Rc::new(crate::workflows::driver::tests::FakeWorkspace::default()),
+            workspace: workspace.clone(),
             managed: Rc::new(RefusingManagedExecution),
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),
@@ -104,6 +106,7 @@ impl Harness {
                 tickets: Rc::default(),
             },
             launch,
+            workspace,
             dir,
         };
         harness
@@ -3135,6 +3138,42 @@ async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> Execu
 }
 
 #[tokio::test]
+async fn narrowing_scope_during_validation_prevents_remote_lookups() {
+    use garcon_contract::script_permissions::ExecutorScope;
+    LocalSet::new().run_until(async {
+        let mut h = Harness::open().await;
+        h.use_monty().await;
+        let chat = garcon_contract::chat_id::ChatId::parse_str(&sidebar_chat(1)).unwrap();
+        h.service.registry.add_chat(garcon_chats::store::NewChatRegistryEntry::new(
+            chat.clone(), "agent-a".into(), "native-a".into(), "/repo".into(),
+            garcon_contract::preambles::ChatPreambleSelection {
+                revision: 0, ordered_preamble_ids: vec![],
+            },
+        )).unwrap();
+        h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
+        let input = serde_json::from_value(json!({
+            "model":"native-a",
+            "source":"async def run(wf, inputs):\n    return await wf.run_shell('pwd', project=create_project_spec(executor_id='other', project_path='/private'))\nworkflow(name='Review', run=run)"
+        })).unwrap();
+        let signal = CancellationToken::new();
+        let error = {
+            let mut planning = std::pin::pin!(h.service.plan_script(&chat, &input, &signal));
+            std::future::poll_fn(|cx| {
+                let result = planning.as_mut().poll(cx);
+                if result.is_pending() && !h.launch.catalog_lookups.borrow().is_empty() {
+                    h.workspace.rules.borrow_mut().scope = ExecutorScope::ThisExecutor;
+                }
+                result
+            }).await.err().unwrap()
+        };
+        assert!(h.launch.folder_lookups.borrow().is_empty());
+        assert_eq!(*h.launch.catalog_lookups.borrow(), ["local"]);
+        assert_eq!(error, "source:2: The target is outside the starting chat's executor scope.");
+        h.close().await;
+    }).await;
+}
+
+#[tokio::test]
 async fn script_workflow_pins_source_inputs_and_limit_before_start() {
     use garcon_chats::store::NewChatRegistryEntry;
     use garcon_contract::{
@@ -3406,6 +3445,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 .unwrap();
             assert_eq!(error, format!("source:2: {reason}"), "{body}");
         }
+        assert_eq!(run_count(service).await, 0);
         service
             .registry
             .set_chat_script_permissions(
