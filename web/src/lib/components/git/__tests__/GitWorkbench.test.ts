@@ -395,6 +395,47 @@ describe('GitWorkbench', () => {
 		for (const action of unused) expect(action).not.toHaveBeenCalled();
 	});
 
+	it('discards a file only after the confirmation', async () => {
+		const target = makeTarget();
+		const wb = makeWorkbenchStub(target);
+		const path = 'src/a.ts';
+		Object.assign(wb.files, {
+			totalChangedFiles: 1,
+			visibleChangedFiles: 1,
+			filteredTree: [
+				{
+					path,
+					name: 'a.ts',
+					kind: 'file',
+					indexStatus: ' ',
+					workTreeStatus: 'M',
+					staged: false,
+					hasUnstaged: true,
+					changeKind: 'modified',
+				},
+			],
+		});
+		const props = { target, presentation: 'window-main' as const, wb, diffFontSize: 12 };
+		const view = render(GitWorkbenchTestHost, { props });
+		const workbench = view.container.querySelector<HTMLElement>('[data-git-workbench]')!;
+		ResizeObserverHarness.emit(workbench, 1_100);
+		await waitFor(() => expect(workbench.dataset.gitLayout).toBe('wide'));
+		await fireEvent.click(screen.getByTitle('Discard changes'));
+		expect(wb.staging.requestDiscard).toHaveBeenCalledExactlyOnceWith(path);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		view.unmount();
+
+		Object.assign(wb.staging, { pendingDiscardFile: path });
+		render(GitWorkbenchTestHost, { props });
+		const dialog = within(await screen.findByRole('dialog'));
+		expect(dialog.getByText(/discard changes in "a\.ts"/)).toBeTruthy();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+		expect(wb.staging.cancelDiscard).toHaveBeenCalledOnce();
+		expect(wb.staging.confirmDiscard).not.toHaveBeenCalled();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+		expect(wb.staging.confirmDiscard).toHaveBeenCalledExactlyOnceWith(target);
+	});
+
 	it('omits duplicate window chrome on desktop and mobile', async () => {
 		const target = makeTarget();
 		const sidebar = render(GitWorkbenchTestHost, {

@@ -301,6 +301,7 @@ it.each(['answers', 'fails'] as const)('keeps newer rows when the history reques
 	vi.useFakeTimers();
 	let second: ReturnType<typeof open> | undefined;
 	try {
+		expect(stored()).toBeUndefined();
 		const first = open();
 		await vi.advanceTimersByTimeAsync(100);
 		expect(reads).toHaveLength(1);
@@ -317,6 +318,7 @@ it.each(['answers', 'fails'] as const)('keeps newer rows when the history reques
 		expect(stored()).toEqual([1, 2, 3]);
 	} finally {
 		if (second) void unmount(second);
+		new ChatTranscriptCache({ limit: 10 }).remove(chatId);
 		vi.useRealTimers();
 	}
 });
