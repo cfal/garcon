@@ -415,6 +415,7 @@ export function createWorkspaceRuntime(
 			if (document.visibilityState !== 'visible') return;
 			workflowWorkspace.invalidateDefinitionCatalog();
 			refreshVisibleChats();
+			void terminals.refresh();
 		};
 		document.addEventListener('visibilitychange', showDocument, { signal });
 		return () => listeners.abort();

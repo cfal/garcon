@@ -11,15 +11,23 @@ import ChatSurface from '../ChatSurface.svelte';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import type { WorkspaceChatActions } from '$lib/context';
+import type { NotificationsStore } from '$lib/stores/notifications.svelte';
 
-const { sessions, executors, workspace } = vi.hoisted(() => ({
+const { sessions, executors, workspace, notifications } = vi.hoisted(() => ({
+	notifications: { error: vi.fn(() => 'notification-1') } satisfies Pick<
+		NotificationsStore,
+		'error'
+	>,
 	executors: {
 		gitAvailable: vi.fn(() => true),
 		isReady: () => true,
 	} satisfies Pick<ExecutorsStore, 'gitAvailable' | 'isReady'>,
-	workspace: { focusMobileSingleton: vi.fn(async () => {}) } satisfies Pick<
+	workspace: {
+		focusMobileSingleton: vi.fn(async () => {}),
+		focusCurrentProjectTerminalOrCreate: vi.fn(async () => {}),
+	} satisfies Pick<
 		WorkspaceCoordinator,
-		'focusMobileSingleton'
+		'focusMobileSingleton' | 'focusCurrentProjectTerminalOrCreate'
 	>,
 	sessions: {
 		selectedChat: null as ChatSessionRecord | null,
@@ -57,6 +65,7 @@ vi.mock('$lib/context', () => ({
 	getOptionalTransientLayers: () => null,
 	getWorkspaceCoordinator: () => workspace,
 	getConversationCommands: () => conversationCommands,
+	getNotifications: () => notifications,
 	getExecutors: () => executors,
 	getGitViewLauncher: () => ({
 		openHistory: vi.fn(),
@@ -206,6 +215,30 @@ describe('ChatSurface mobile toolbar', () => {
 		expect(screen.getByRole('menuitem', { name: m.workspace_open_pull_requests() })).toBeTruthy();
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_chat_canvas() }));
 		expect(workspace.focusMobileSingleton).toHaveBeenCalledWith('chat-canvas');
+	});
+
+	it.each([true, false])(
+		'opens a terminal from the menu with a selected chat=%s',
+		async (hasChat) => {
+			sessions.selectedChat = hasChat ? chat() : null;
+			render(ChatSurface, props());
+			await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+			await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_terminal() }));
+			expect(workspace.focusCurrentProjectTerminalOrCreate).toHaveBeenCalledExactlyOnceWith();
+			expect(notifications.error).not.toHaveBeenCalled();
+		},
+	);
+
+	it('reports a terminal that could not be opened', async () => {
+		workspace.focusCurrentProjectTerminalOrCreate.mockRejectedValueOnce(
+			new Error('Executor is offline'),
+		);
+		render(ChatSurface, props());
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_terminal() }));
+		await vi.waitFor(() =>
+			expect(notifications.error).toHaveBeenCalledExactlyOnceWith('Executor is offline'),
+		);
 	});
 
 	it('keeps chat actions out of the empty toolbar while global selection catches up', async () => {

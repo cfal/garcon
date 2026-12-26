@@ -23,6 +23,7 @@
 		canForkNow: boolean;
 		shadow?: boolean;
 		onOpenUserMessageNavigator?: () => void;
+		onOpenTerminal?: () => void;
 		onOpenGitHistory?: () => void;
 		onOpenGitCompare?: () => void;
 		onOpenTickets?: () => void;
@@ -52,6 +53,7 @@
 		canForkNow,
 		shadow = false,
 		onOpenUserMessageNavigator,
+		onOpenTerminal,
 		onOpenGitHistory,
 		onOpenGitCompare,
 		onOpenTickets,
@@ -102,6 +104,7 @@
 			{canFork}
 			{canForkNow}
 			{onOpenUserMessageNavigator}
+			{onOpenTerminal}
 			{onOpenGitHistory}
 			{onOpenGitCompare}
 			{onOpenTickets}

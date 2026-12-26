@@ -6,6 +6,7 @@ import {
 	AppShellBreakpointWorkspace,
 	AppShellLocalSettingsState,
 	AppShellSelectionState,
+	AppShellTerminalsState,
 } from './app-shell-breakpoint-workspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
 import { CANONICAL_WINDOW_ID } from '$lib/workspace/canonical-layout';
@@ -346,7 +347,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		localSettings: new AppShellLocalSettingsState(),
 		remoteSettings: { snapshot: null },
 		minuteClock: { currentTime: new Date('2025-01-02T00:00:00.000Z') },
-		terminals: { orderedSessions: [] },
+		terminals: new AppShellTerminalsState(),
 		notifications,
 		sidebarSearch: {
 			activeQuery: '',
@@ -1443,6 +1444,47 @@ describe('AppShell responsive workspace binding', () => {
 			for (const navigate of navigation) expect(navigate).not.toHaveBeenCalled();
 		},
 	);
+
+	it('keeps Terminal in the mobile navigation only while a terminal session exists', async () => {
+		const workspace = installContext();
+		workspace.isMobile = true;
+		setViewportWidth(390, false);
+		const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+		const terminals = testContext.current!.terminals as AppShellTerminalsState;
+		settings.mobileNavigationExtras = ['browser'];
+		render(AppShell);
+		const bottomBar = screen.getByTestId('bottom-tab-bar-stub');
+		expect(bottomBar.getAttribute('data-extras')).toBe('browser');
+
+		terminals.orderedSessions = [
+			{
+				metadata: {
+					terminalId: 'terminal-1',
+					displaySequence: 1,
+					title: null,
+					initialWorkingDirectory: '/workspace/project',
+					processStatus: 'running',
+					attachmentStatus: 'attached',
+					createdAt: '2026-08-31T00:00:00.000Z',
+					exitCode: null,
+					latestOutputSequence: 0,
+				},
+				attachmentState: 'attached',
+				runtimeState: 'ready',
+				runtimeError: null,
+				runtimeErrorRequiresPageReload: false,
+				lastReceivedSequence: 0,
+				replayTruncatedAt: null,
+			},
+		];
+		await tick();
+		expect(bottomBar.getAttribute('data-extras')).toBe('terminal browser');
+		expect(settings.mobileNavigationExtras).toEqual(['browser']);
+
+		terminals.orderedSessions = [];
+		await tick();
+		expect(bottomBar.getAttribute('data-extras')).toBe('browser');
+	});
 
 	it('projects shared order and pin state from accepted session lists', async () => {
 		const chatId = '1700000000000001';

@@ -6,6 +6,7 @@
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import GitCompareArrows from '@lucide/svelte/icons/git-compare-arrows';
 	import History from '@lucide/svelte/icons/history';
+	import Terminal from '@lucide/svelte/icons/terminal';
 	import Tickets from '@lucide/svelte/icons/tickets';
 	import Waypoints from '@lucide/svelte/icons/waypoints';
 	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
@@ -31,6 +32,7 @@
 		canFork,
 		canForkNow,
 		onOpenUserMessageNavigator,
+		onOpenTerminal,
 		onOpenGitHistory,
 		onOpenGitCompare,
 		onOpenTickets,
@@ -57,6 +59,7 @@
 		canFork: boolean;
 		canForkNow: boolean;
 		onOpenUserMessageNavigator?: () => void;
+		onOpenTerminal?: () => void;
 		onOpenGitHistory?: () => void;
 		onOpenGitCompare?: () => void;
 		onOpenTickets?: () => void;
@@ -79,6 +82,7 @@
 
 	const hasWorkspaceCommands = $derived(
 		Boolean(
+			onOpenTerminal ||
 			onOpenGitHistory ||
 			onOpenGitCompare ||
 			onOpenTickets ||
@@ -89,6 +93,12 @@
 	);
 </script>
 
+{#if onOpenTerminal}
+	<menu.Item onSelect={onOpenTerminal}>
+		<Terminal />
+		{m.workspace_open_terminal()}
+	</menu.Item>
+{/if}
 {#if onOpenGitHistory}
 	<menu.Item onSelect={onOpenGitHistory}>
 		<History />

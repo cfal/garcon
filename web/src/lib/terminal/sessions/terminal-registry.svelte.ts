@@ -227,6 +227,10 @@ export class TerminalRegistry {
 		}
 	}
 
+	refresh(): Promise<void> {
+		return this.#inventory.refresh();
+	}
+
 	list(executorId?: string): Promise<void> {
 		return this.#inventory.list(executorId);
 	}

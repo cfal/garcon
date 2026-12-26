@@ -11,7 +11,7 @@ import type {
 	WorkspaceTerminals,
 } from './workspace-resource-ports.js';
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
-import { resolveProjectPath, type ProjectResolver } from './workspace-project-path-resolution.js';
+import { resolveProjectPath, resolveProjectTarget, type ProjectResolver } from './workspace-project-path-resolution.js';
 import {
 	type ChatViewSurfaceId,
 	type DesktopPlacement,
@@ -190,10 +190,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			commitDestroyedRemoval: (surfaceId, mutations) =>
 				this.#presentation.commitDestroyedRemovals([surfaceId], mutations),
 			resolveCurrentProjectPath: (executorId) => resolveProjectPath(deps, executorId),
+			resolveProjectTarget: (target) => resolveProjectTarget(deps, target),
 			currentProjectExecutorId: () => deps.workspaceContext.currentTarget?.executorId ?? 'local',
 			windowOf: (surfaceId) => this.#presentation.windowOf(surfaceId),
 			defaultActiveId: () => this.defaultActiveId,
-			lastFocusedSurfaceId: () => this.lastFocusedSurfaceId,
+			recentTerminalIds: () => this.#presentation.recentTerminalIds,
 			resolveMobileReturn: (excluding, snapshot, sourceSnapshot) =>
 				this.#presentation.resolveMobileReturn(excluding, snapshot, sourceSnapshot),
 			confirmClose: (request) => this.#confirmClose(request),
@@ -766,6 +767,12 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		preferredWindowId: WorkspaceWindowId = this.defaultWindowId,
 	): Promise<void> {
 		await this.#terminalPlacement.focusMostRecentOrCreate(preferredWindowId);
+	}
+
+	async focusCurrentProjectTerminalOrCreate(): Promise<void> {
+		const project = this.#deps.workspaceContext.currentTarget;
+		if (!project) return this.focusMostRecentTerminalOrCreate();
+		await this.#terminalPlacement.focusRunningOrCreateForProject(this.defaultWindowId, project);
 	}
 
 	async enterMobilePresentation(): Promise<void> {

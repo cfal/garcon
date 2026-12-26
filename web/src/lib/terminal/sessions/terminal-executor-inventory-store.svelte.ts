@@ -42,6 +42,16 @@ export class TerminalExecutorInventoryStore {
 		return this.list();
 	}
 
+	async refresh(): Promise<void> {
+		if (!this.#initialized || this.options.authSuspended()) return;
+		await Promise.all(
+			this.options
+				.hosts()
+				.filter((host) => host.available)
+				.map((host) => this.#refreshExecutor(host.id)),
+		);
+	}
+
 	listPromiseFor(executorId: string): Promise<void> | undefined {
 		return this.#lists.get(executorId);
 	}

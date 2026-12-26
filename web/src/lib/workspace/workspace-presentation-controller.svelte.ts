@@ -38,7 +38,7 @@ type PresentationMode = 'desktop' | 'mobile';
 
 interface WorkspacePresentationControllerDeps {
 	arbiter: WorkspaceTransitionArbiter;
-	terminals: Pick<WorkspaceTerminals, 'prepareRendererTransfer'>;
+	terminals: Pick<WorkspaceTerminals, 'prepareRendererTransfer' | 'sessions'>;
 	workspaceContext: Pick<WorkspaceContextStore, 'current'>;
 	appShell: Pick<AppShellStore, 'isMobile' | 'requestComposerFocus'>;
 	workspaceInteractionGate: WorkspaceInteractionGate;
@@ -98,7 +98,8 @@ export function sameFocusOwner(left: FocusOwner, right: FocusOwner): boolean {
 }
 
 export class WorkspacePresentationController {
-	lastFocusedSurfaceId = $state('');
+	#lastFocusedSurfaceId = $state('');
+	#recentTerminalIds: readonly string[] = [];
 	lastFocusedWindowId = $state<WorkspaceWindowId | null>(null);
 	#focusOwner = $state<FocusOwner>({ kind: 'chat-list' });
 	#focusOwnerRevision = $state(0);
@@ -137,6 +138,27 @@ export class WorkspacePresentationController {
 
 	get layout() {
 		return this.deps.arbiter.layout;
+	}
+
+	get lastFocusedSurfaceId(): string {
+		return this.#lastFocusedSurfaceId;
+	}
+
+	set lastFocusedSurfaceId(surfaceId: string) {
+		this.#lastFocusedSurfaceId = surfaceId;
+		const surface = this.layout.surface(surfaceId);
+		if (surface?.type !== 'terminal') return;
+		const { terminalId } = surface;
+		this.#recentTerminalIds = [
+			terminalId,
+			...this.#recentTerminalIds.filter(
+				(id) => id !== terminalId && this.deps.terminals.sessions[id],
+			),
+		];
+	}
+
+	get recentTerminalIds(): readonly string[] {
+		return this.#recentTerminalIds;
 	}
 
 	get isMobile(): boolean {

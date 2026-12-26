@@ -90,7 +90,7 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 	const workspaceInteractionGate = new WorkspaceInteractionGate();
 	const presentation = new WorkspacePresentationController({
 		arbiter: new WorkspaceTransitionArbiter(layout, layout),
-		terminals: { prepareRendererTransfer: vi.fn() },
+		terminals: { prepareRendererTransfer: vi.fn(), sessions: {} },
 		workspaceContext,
 		appShell,
 		workspaceInteractionGate,

@@ -196,6 +196,35 @@ describe('executor-qualified terminal registry', () => {
 		},
 	);
 
+	it('discovers terminals started elsewhere on refresh without taking them over', async () => {
+		const { registry, list, sent } = setup();
+		list.mockImplementation(async () => inventory([]));
+		await registry.refresh();
+		expect(list).not.toHaveBeenCalled();
+		await registry.initialize();
+		expect(registry.orderedSessions).toEqual([]);
+
+		list.mockImplementation(async (id = 'local') => {
+			if (id === remoteId) throw new Error('Remote inventory failed');
+			return inventory([terminal(id)]);
+		});
+		await registry.refresh();
+
+		expect(registry.orderedSessions.map((session) => session.metadata.terminalId)).toEqual([
+			terminal('local').terminalId,
+		]);
+		await vi.waitFor(() =>
+			expect(sent.filter((message) => message.type === 'terminal-attach')).toEqual([
+				expect.objectContaining({ intent: 'restore' }),
+			]),
+		);
+
+		registry.authChanged(false);
+		list.mockClear();
+		await registry.refresh();
+		expect(list).not.toHaveBeenCalled();
+	});
+
 	it('restores a successful reconnect retry while another host inventory remains pending', async () => {
 		vi.useFakeTimers();
 		const { registry, list, sent, setConnected } = setup({ realTransport: true });

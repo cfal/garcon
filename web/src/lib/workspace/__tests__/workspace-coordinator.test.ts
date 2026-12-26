@@ -41,6 +41,7 @@ import type {
 	TerminalAttachmentState,
 	TerminalRegistry,
 } from '$lib/terminal/sessions/terminal-registry.svelte.js';
+import type { TerminalExecutorInventory } from '$lib/terminal/sessions/terminal-registry-types.js';
 import { SurfaceFrameRegistry } from '../surface-frame-registry';
 import { SurfaceFrameBridge } from '../surface-frame-context';
 import { WorkspaceShortcutDispatcher, type WorkspaceShortcutDeps } from '../workspace-shortcuts';
@@ -213,9 +214,9 @@ function createHarness(
 			return terminalId;
 		},
 		pendingCreates: {} as Record<string, { requestedInitialWorkingDirectory: string | null; executorId: string }>,
-		executorInventories: {},
+		executorInventories: {} as Record<string, TerminalExecutorInventory>,
 		get orderedSessions() { return Object.values(this.sessions); },
-		list: vi.fn(async () => {}),
+		list: vi.fn(async (_executorId?: string) => {}),
 		prepareRendererTransfer:
 			options.terminalPrepareRendererTransfer ?? vi.fn((_terminalId: string) => undefined),
 	};
@@ -1913,6 +1914,165 @@ describe('WorkspaceCoordinator', () => {
 		await coordinator.openTerminalSession(terminalId, historyWindowId);
 		expect(windowTabs(layout.snapshot, historyWindowId).order).toContain(surfaceId);
 		expect(layout.snapshot.unplacedTerminalIds).not.toContain(terminalId);
+	});
+
+	describe('returning to a terminal on mobile', () => {
+		const remoteProject = (projectPath: string): ProjectTarget => ({
+			kind: 'chat',
+			executorId: 'remote',
+			chatId: projectPath,
+			projectPath,
+		});
+
+		function availableProjects(ready: Promise<void> = Promise.resolve()) {
+			return {
+				retain: vi.fn((target: ProjectTarget) => ({
+					snapshot: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
+					resolve: () => ready,
+					release: vi.fn(),
+				})),
+			} satisfies ProjectResolver;
+		}
+
+		async function mobileHarness(options: Parameters<typeof createHarness>[0] = {}) {
+			const harness = createHarness(options);
+			const { coordinator, terminals } = harness;
+			terminals.executorIdFor.mockImplementation((id) =>
+				id.startsWith('remote') ? 'remote' : 'local',
+			);
+			const add = (
+				id: string,
+				displaySequence: number,
+				processStatus: TerminalMetadata['processStatus'] = 'running',
+			) => {
+				terminals.sessions[id] = {
+					metadata: { ...terminalMetadata(id), displaySequence, processStatus },
+					attachmentState: 'detached',
+				};
+			};
+			await coordinator.enterMobilePresentation();
+			return { ...harness, add };
+		}
+
+		it('returns to the terminal used last instead of the newest one', async () => {
+			const { coordinator, layout, add } = await mobileHarness();
+			add('local-1', 1);
+			add('local-2', 2);
+			await coordinator.openTerminalSession('local-2', 'window-main');
+			await coordinator.openTerminalSession('local-1', 'window-main');
+			await coordinator.focusChat();
+
+			await coordinator.focusMostRecentTerminalOrCreate();
+
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('local-1'));
+		});
+
+		it('returns to the previous terminal after the last used one is removed', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness();
+			add('local-1', 1);
+			add('local-2', 2);
+			add('local-3', 3);
+			await coordinator.openTerminalSession('local-1', 'window-main');
+			await coordinator.openTerminalSession('local-2', 'window-main');
+			await coordinator.focusChat();
+			delete terminals.sessions['local-2'];
+			await coordinator.reconcileTerminals(['local-1', 'local-3'], { deriveLauncher: false });
+
+			await coordinator.focusMostRecentTerminalOrCreate();
+
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('local-1'));
+		});
+
+		it('finds a terminal started elsewhere before creating one', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness({
+				currentProjectTarget: remoteProject('/work/a'),
+			});
+			terminals.executorInventories['remote'] = { status: 'ready', error: null };
+			terminals.list.mockImplementationOnce(async () => add('remote-1', 1));
+
+			await coordinator.focusCurrentProjectTerminalOrCreate();
+
+			expect(terminals.list).toHaveBeenCalledExactlyOnceWith('remote');
+			expect(terminals.create).not.toHaveBeenCalled();
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('remote-1'));
+		});
+
+		it('keeps the project of the chat when the selection changes while listing', async () => {
+			const listed = deferred<void>();
+			const options: { currentProjectTarget: ProjectTarget; projectResolution: ProjectResolver } = {
+				currentProjectTarget: remoteProject('/work/a'),
+				projectResolution: availableProjects(),
+			};
+			const { coordinator, terminals } = await mobileHarness(options);
+			terminals.list.mockImplementationOnce(() => listed.promise);
+
+			const opening = coordinator.focusCurrentProjectTerminalOrCreate();
+			await vi.waitFor(() => expect(terminals.list).toHaveBeenCalledOnce());
+			options.currentProjectTarget = remoteProject('/work/b');
+			listed.resolve();
+			await opening;
+
+			expect(terminals.create).toHaveBeenCalledExactlyOnceWith(
+				'/work/a',
+				expect.any(String),
+				'remote',
+			);
+		});
+
+		it('prefers a running terminal on the executor of the chat', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness({
+				currentProjectTarget: remoteProject('/work/a'),
+			});
+			add('remote-1', 1);
+			add('remote-2', 2, 'exited');
+			add('local-1', 3);
+			await coordinator.openTerminalSession('local-1', 'window-main');
+			await coordinator.focusChat();
+
+			await coordinator.focusCurrentProjectTerminalOrCreate();
+
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('remote-1'));
+			expect(terminals.create).not.toHaveBeenCalled();
+		});
+
+		it('creates in the project of the chat when only other or exited terminals exist', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness({
+				currentProjectTarget: remoteProject('/work/a'),
+				projectResolution: availableProjects(),
+			});
+			add('remote-1', 1, 'exited');
+			add('local-1', 2);
+
+			await coordinator.focusCurrentProjectTerminalOrCreate();
+
+			expect(terminals.create).toHaveBeenCalledExactlyOnceWith(
+				'/work/a',
+				expect.any(String),
+				'remote',
+			);
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('terminal-1'));
+		});
+
+		it('keeps the project of each chat when the selection changes during creation', async () => {
+			const ready = deferred<void>();
+			const options: { currentProjectTarget: ProjectTarget; projectResolution: ProjectResolver } = {
+				currentProjectTarget: remoteProject('/work/a'),
+				projectResolution: availableProjects(ready.promise),
+			};
+			const { coordinator, terminals } = await mobileHarness(options);
+
+			const first = coordinator.focusCurrentProjectTerminalOrCreate();
+			const repeated = coordinator.focusCurrentProjectTerminalOrCreate();
+			options.currentProjectTarget = remoteProject('/work/b');
+			const second = coordinator.focusCurrentProjectTerminalOrCreate();
+			ready.resolve();
+			await Promise.all([first, repeated, second]);
+
+			expect(terminals.create.mock.calls.map(([projectPath]) => projectPath)).toEqual([
+				'/work/a',
+				'/work/b',
+			]);
+		});
 	});
 
 	it('deletes an exited terminal when its tab closes', async () => {

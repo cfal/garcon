@@ -283,6 +283,7 @@ The browser's retained entries can show disconnected/unavailable state, but cann
 Use the existing creation entry points, not a separate executor-selection dialog:
 
 - Desktop: when at least one enabled, ready remote executor advertises terminal support, the inline New Terminal button opens a host menu. Where New Terminal is already a menu item, turn it into a submenu with the same choices.
+- Mobile chat menu: **Open Terminal** focuses a running terminal on the chat's executor, or creates one there with the chat's directory. It refreshes that executor's inventory before creating, captures the executor and directory on tap, has no host menu, and never falls back to another executor.
 - Mobile: under the same condition, the terminal toolbar `+` opens a touch-accessible host menu rather than immediately creating a shell. Preserve this choice when responsive layout moves the action into an overflow menu.
 - Show `Local` first, followed by remote executor labels in the executor list's order. A connection alone is insufficient: a remote must advertise terminal support. Executors without that capability are not creation targets.
 - Selecting a host creates on that host using the directory rules below. Opening or dismissing the menu creates nothing. With no remote terminal hosts available, keep the existing direct-create interaction and its target validation; do not silently redirect an unavailable remote context to Local.
