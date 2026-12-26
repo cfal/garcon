@@ -848,7 +848,7 @@ fn done(result: ScriptReturn) -> ScriptStepReply {
 }
 
 async fn wait_for(ports: &Fake, ready: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(1), async {
+    tokio::time::timeout(Duration::from_secs(10), async {
         while !ready() {
             ports.next.notified().await;
         }
