@@ -1234,6 +1234,7 @@ async fn workflow_report_continues_an_idle_or_busy_chat_without_new_user_input()
                 "failed",
                 "offline",
                 "missing",
+                "damaged",
                 "stale",
                 "uncertain",
                 "refused",
@@ -1372,7 +1373,7 @@ async fn check_report_delivery(case: &str) {
     };
     if matches!(
         case,
-        "archived" | "deleted" | "handoff" | "missing" | "stale"
+        "archived" | "deleted" | "handoff" | "damaged" | "missing" | "stale"
     ) {
         service
             .settings
@@ -1394,7 +1395,7 @@ async fn check_report_delivery(case: &str) {
             .await
             .unwrap();
     };
-    if matches!(case, "missing" | "stale") {
+    if matches!(case, "damaged" | "missing" | "stale") {
         stop(previous, &parent).await;
         if case == "stale" {
             assert!(
@@ -1470,16 +1471,26 @@ async fn check_report_delivery(case: &str) {
         )
         .await
         .unwrap();
-    if case == "missing" {
+    if matches!(case, "missing" | "damaged") {
         let path = f
             ._root
             .path()
             .join("workspace/workflow-runs")
             .join(previous)
             .join("journal.sqlite");
-        std::fs::rename(&path, path.with_extension("offline")).unwrap();
+        if case == "missing" {
+            std::fs::rename(&path, path.with_extension("offline")).unwrap();
+        } else {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute(
+                    "UPDATE execution_state SET terminal_json='{' WHERE id=?",
+                    [previous],
+                )
+                .unwrap();
+        }
     }
-    if matches!(case, "missing" | "stale") {
+    if matches!(case, "damaged" | "missing" | "stale") {
         assert_eq!(
             service.journal.pending_reports().await.unwrap(),
             [previous, id.as_str()]
@@ -1642,7 +1653,15 @@ async fn check_report_delivery(case: &str) {
         rows.contains("Private result"),
         matches!(
             case,
-            "idle" | "offline" | "busy" | "stop" | "missing" | "stale" | "archived" | "refused"
+            "idle"
+                | "offline"
+                | "busy"
+                | "stop"
+                | "damaged"
+                | "missing"
+                | "stale"
+                | "archived"
+                | "refused"
         ),
         "{case}"
     );
