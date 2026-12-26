@@ -101,7 +101,7 @@ async fn workflow_writes_replay_after_restart_with_browser_and_workflow_attribut
             }));
             let query = parse_ticket_read_query(&json!({"ticketId": receipt.ticket_id})).unwrap();
             let TicketResultData::Read(detail) = read(
-                &service, &renamed, TicketReadPayload::Read { query: query.clone() }, &token, || Ok(()),
+                &service, renamed.read_authority(), TicketReadPayload::Read { query: query.clone() }, &token, || Ok(()),
             ).await.unwrap() else { panic!("expected ticket detail"); };
             assert_eq!(detail.ticket.created_by, TicketActor::User {
                 username: "local".into(), principal_mode: TicketPrincipalMode::Local,
@@ -115,7 +115,7 @@ async fn workflow_writes_replay_after_restart_with_browser_and_workflow_attribut
                 declared_chat_id: None, workflow_run_id: Some(RUN.into()),
             });
             let TicketResultData::Read(other) = read(
-                &service, &different, TicketReadPayload::Read { query }, &token, || Ok(()),
+                &service, different.read_authority(), TicketReadPayload::Read { query }, &token, || Ok(()),
             ).await.unwrap() else { panic!("expected ticket detail"); };
             assert!(!other.comments.items[0].can_edit);
             let edit = parse_ticket_mutation_payload(&json!({
@@ -134,7 +134,7 @@ async fn workflow_writes_replay_after_restart_with_browser_and_workflow_attribut
                 .await.unwrap();
             let query = parse_ticket_history_query(&json!({"ticketId": receipt.ticket_id})).unwrap();
             let TicketResultData::History(history) = read(
-                &service, &account, TicketReadPayload::History { query }, &token, || Ok(()),
+                &service, account.read_authority(), TicketReadPayload::History { query }, &token, || Ok(()),
             ).await.unwrap() else { panic!("expected ticket history"); };
             assert!(history.items.iter().all(|activity| {
                 matches!(&activity.base.actor, TicketActor::User { workflow_run_id: Some(id), .. } if id == RUN)

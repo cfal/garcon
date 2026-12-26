@@ -75,6 +75,7 @@ impl Operations {
                 .map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: "Archive a direct child".into(),
                 details: vec![format!(
                     "{chat} on {} ({})",
@@ -130,6 +131,7 @@ impl Operations {
             disclosure: Some(disclosure),
             after_result: None,
             effect: Some(ScriptEffect::Workspace {
+                run_id: None,
                 call_index: request.index,
                 operation: request.call.function(),
                 status,

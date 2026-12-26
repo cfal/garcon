@@ -128,16 +128,8 @@ impl Harness {
     }
 
     fn start_with(&self, snapshot: RunSnapshot) {
-        let source = bundle("x = 1");
-        self.block(self.journal.start_run(StartRunRequest {
-            receipt: receipt("start"),
-            run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(source),
-            },
-            snapshot,
-        }))
-        .unwrap();
+        self.block(self.journal.start_run(unsaved_start(snapshot)))
+            .unwrap();
     }
 
     fn version(&self) -> u64 {
@@ -249,10 +241,10 @@ fn bundle(source: &str) -> PinnedBundle {
 }
 
 #[test]
-fn draft_source_round_trips_the_pinned_bundle_inline() {
+fn unsaved_source_round_trips_the_pinned_bundle_inline() {
     let pinned = bundle("x = 1");
-    let expected = json!({"kind": "draft", "bundle": pinned});
-    let source = RunSource::Draft {
+    let expected = json!({"kind": "unsaved", "bundle": pinned});
+    let source = RunSource::Unsaved {
         bundle: Box::new(pinned),
     };
     assert_eq!(serde_json::to_value(&source).unwrap(), expected);
@@ -262,18 +254,29 @@ fn draft_source_round_trips_the_pinned_bundle_inline() {
     );
 }
 
+fn unsaved_start(snapshot: RunSnapshot) -> StartRunRequest {
+    StartRunRequest {
+        receipt: receipt("start"),
+        run_id: RUN.into(),
+        source: RunSource::Unsaved {
+            bundle: Box::new(bundle("x = 1")),
+        },
+        snapshot,
+    }
+}
+
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: bundle("x = 1").digest,
         target: WorkflowTarget {
-            model_spec: None,
-            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -928,7 +931,7 @@ fn launch_refusal_commits_with_its_charge_and_never_recovers_as_unknown() {
     harness.commit(vec![write.clone()]);
     assert!(
         harness
-            .block(harness.journal.refuse_launch(
+            .block(harness.journal.refuse_operation(
                 RUN.into(),
                 write.id.clone(),
                 "x".repeat(garcon_stores::workflows::limits::MAX_REASON_BYTES + 1)
@@ -937,7 +940,7 @@ fn launch_refusal_commits_with_its_charge_and_never_recovers_as_unknown() {
     );
     assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Pending);
     harness
-        .block(harness.journal.refuse_launch(
+        .block(harness.journal.refuse_operation(
             RUN.into(),
             write.id.clone(),
             "Missing project".into(),
@@ -979,10 +982,7 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
             .block(harness.journal.start_run(StartRunRequest {
                 receipt: receipt(run_id),
                 run_id: run_id.into(),
-                source: RunSource::Draft {
-                    bundle: Box::new(bundle("x = 1")),
-                },
-                snapshot: snapshot(1),
+                ..unsaved_start(snapshot(1))
             }))
             .unwrap();
     }
@@ -1129,7 +1129,29 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
 fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start(5);
+    let mut launch = snapshot(5);
+    launch.chat_rights = Some(garcon_stores::workflows::records::WorkflowChatRights {
+        chat_id: garcon_contract::chat_id::ChatId::parse_str("1783725900000124").unwrap(),
+        epoch: "synthetic".into(),
+        source: garcon_contract::start_selection::DelegatingChat {
+            agent_id: launch.target.agent_id.clone(),
+            executor_id: launch.target.executor_id.clone(),
+            project_path: launch.target.project_path.clone(),
+            permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
+            route: garcon_contract::start_selection::ResolvedModelSelection {
+                model: "synthetic".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+        },
+        scope: Default::default(),
+        permissions: Default::default(),
+        reference: None,
+        approved: Default::default(),
+        approved_launches: Default::default(),
+    });
+    harness.start_with(launch);
     let (write, later) = (agent(0, "write"), agent(1, "later"));
     harness.commit(vec![write.clone(), later.clone()]);
     harness.claim_confirmed(&write.id, "a");
@@ -1150,6 +1172,15 @@ fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
     );
     let abandoned = abandon("abandon", version).unwrap();
     assert_eq!(abandon("abandon", version).unwrap(), abandoned);
+    assert_eq!(
+        harness.block(harness.journal.pending_reports()).unwrap(),
+        [RUN]
+    );
+    assert!(
+        harness
+            .block(harness.journal.set_report_claimed(RUN.into(), true))
+            .unwrap()
+    );
     let run = harness
         .block(harness.journal.run(RUN.into()))
         .unwrap()
@@ -2554,14 +2585,7 @@ fn a_refused_external_reference_does_not_start_the_run() {
         Some(retain),
     )
     .unwrap();
-    let started = harness.block(harness.journal.start_run(StartRunRequest {
-        receipt: receipt("start"),
-        run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
-        snapshot: snapshot(1),
-    }));
+    let started = harness.block(harness.journal.start_run(unsaved_start(snapshot(1))));
     assert_eq!(kind(started), WorkflowStoreErrorKind::Conflict);
     assert_eq!(
         harness.block(harness.journal.run(RUN.into())).unwrap(),
@@ -2671,14 +2695,7 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
     .unwrap();
     armed.store(true, Ordering::SeqCst);
     harness.block(async {
-        let start = harness.journal.start_run(StartRunRequest {
-            receipt: receipt("start"),
-            run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
-            snapshot: snapshot(1),
-        });
+        let start = harness.journal.start_run(unsaved_start(snapshot(1)));
         tokio::pin!(start);
         tokio::select! {
             biased;
@@ -2768,14 +2785,7 @@ fn an_unsupported_evaluator_cannot_start_or_recover_a_claim() {
     let harness = Harness::open(workspace.path());
     let mut stale = snapshot(1);
     stale.evaluator_version = "unknown".into();
-    let refused = harness.block(harness.journal.start_run(StartRunRequest {
-        receipt: receipt("start"),
-        run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
-        snapshot: stale,
-    }));
+    let refused = harness.block(harness.journal.start_run(unsaved_start(stale)));
     assert_eq!(kind(refused), WorkflowStoreErrorKind::Invalid);
     harness.start(1);
     let write = agent(0, "write");
@@ -2805,7 +2815,7 @@ fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(bundle("x = 2")),
         },
         snapshot: snapshot(1),
@@ -2833,11 +2843,7 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
     colliding.budget.per_action = BTreeMap::from([(String::new(), 1)]);
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start-empty-scope"),
-        run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
-        snapshot: colliding,
+        ..unsaved_start(colliding)
     }));
     assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
     assert!(harness.journal.is_available());
@@ -3219,16 +3225,8 @@ fn operation_pages_are_bounded_by_bytes_as_well_as_rows() {
 fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    let start = |snapshot: RunSnapshot| {
-        harness.block(harness.journal.start_run(StartRunRequest {
-            receipt: receipt("start"),
-            run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
-            snapshot,
-        }))
-    };
+    let start =
+        |snapshot: RunSnapshot| harness.block(harness.journal.start_run(unsaved_start(snapshot)));
     assert_eq!(
         harness
             .block(harness.journal.recorded::<StartedRun>(receipt("start")))
@@ -3830,14 +3828,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
         signals: BTreeMap::new(),
     }];
     harness
-        .block(harness.journal.start_run(StartRunRequest {
-            receipt: receipt("start"),
-            run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
-            snapshot: launch,
-        }))
+        .block(harness.journal.start_run(unsaved_start(launch)))
         .unwrap();
     let decisions: Vec<_> = (0..30)
         .map(|sequence| NewOperation {
@@ -3903,12 +3894,8 @@ fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
     let harness = Harness::open(workspace.path());
     let start = |run_id: &str| {
         harness.block(harness.journal.start_run(StartRunRequest {
-            receipt: receipt("start"),
             run_id: run_id.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
-            snapshot: snapshot(2),
+            ..unsaved_start(snapshot(2))
         }))
     };
     let first = start(RUN).unwrap();

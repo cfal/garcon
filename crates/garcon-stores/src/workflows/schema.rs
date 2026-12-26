@@ -46,11 +46,12 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
       id TEXT NOT NULL UNIQUE,
       evaluator_version TEXT NOT NULL,
       status TEXT NOT NULL,
-      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),
+      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),
       archived INTEGER NOT NULL,
       updated_at TEXT NOT NULL,
       unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),
       claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),
+      report_claimed INTEGER NOT NULL DEFAULT 0,
       summary_json TEXT NOT NULL,
       links_json TEXT NOT NULL,
       references_json TEXT
@@ -68,6 +69,7 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
       client_message_id TEXT NOT NULL,
       UNIQUE(run_id,operation_id,number)
     ) STRICT",
+    "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
     "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
     "CREATE INDEX workflow_runs_live ON workflow_runs(status) WHERE status IN ('active','blocked')",
     "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
@@ -264,8 +266,9 @@ const EXECUTION_STATE: &str = "CREATE TABLE execution_state (
   archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),
+  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),
   origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),
+  report_claimed INTEGER NOT NULL DEFAULT 0,
   CHECK ((definition_id IS NULL) = (revision IS NULL)),
   CHECK ((archived = 1) = (archived_json IS NOT NULL))
 ) STRICT";

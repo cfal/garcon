@@ -102,6 +102,8 @@ pub enum TranscriptNoticeDetail {
     },
     InterAgentMessageReceived {
         from_chat_id: Option<ChatId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_run_id: Option<ChatId>,
     },
     #[serde(untagged)]
     AgentStartProgress(AgentStartProgressNoticeDetail),
@@ -256,15 +258,17 @@ pub fn is_inter_agent_message_outcome_notice_detail(value: &Value) -> bool {
     parse_inter_agent_results(value).is_some()
 }
 
-fn parse_inter_agent_message_sender(value: &Value) -> Option<Option<ChatId>> {
+fn parse_inter_agent_message_sender(value: &Value) -> Option<(Option<ChatId>, Option<ChatId>)> {
     if !has_type(value, "inter-agent-message-received") {
         return None;
     }
-    let chat_id = value.get("fromChatId")?;
-    if chat_id.is_null() {
-        return Some(None);
+    let chat = value.get("fromChatId")?;
+    match value.get("fromRunId") {
+        Some(run) if chat.is_null() => Some((None, Some(parse_chat_id(run).ok()?))),
+        Some(_) => None,
+        None if chat.is_null() => Some((None, None)),
+        None => Some((Some(parse_chat_id(chat).ok()?), None)),
     }
-    parse_chat_id(chat_id).ok().map(Some)
 }
 
 pub fn is_inter_agent_message_received_notice_detail(value: &Value) -> bool {
@@ -312,8 +316,11 @@ pub fn parse_transcript_notice_detail(value: &Value) -> Option<TranscriptNoticeD
     if let Some(results) = parse_inter_agent_results(value) {
         return Some(InterAgentMessageOutcome { results });
     }
-    if let Some(from_chat_id) = parse_inter_agent_message_sender(value) {
-        return Some(InterAgentMessageReceived { from_chat_id });
+    if let Some((from_chat_id, from_run_id)) = parse_inter_agent_message_sender(value) {
+        return Some(InterAgentMessageReceived {
+            from_run_id,
+            from_chat_id,
+        });
     }
     None
 }

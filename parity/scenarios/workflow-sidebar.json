@@ -49,7 +49,7 @@
           "name": "Synthetic sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
             }
@@ -75,7 +75,7 @@
           "name": "Synthetic sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
             }
@@ -102,7 +102,7 @@
           "name": "Synthetic stale sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic stale sidebar result\"\nworkflow(name=\"Synthetic stale sidebar workflow\", run=run)\n"
             }
@@ -126,7 +126,7 @@
           "source": {
             "draft": {
               "entry": "main.py",
-              "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+              "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
               "files": {
                 "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
               }

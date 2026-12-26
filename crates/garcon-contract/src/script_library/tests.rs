@@ -66,6 +66,16 @@ fn tickets_clear_is_read_only() {
 
 #[test]
 fn rejects_invalid_unused_code_and_declarations() {
+    for name in [
+        "start_child_workflow",
+        "get_child_workflow",
+        "stop_child_workflow",
+        "list_child_workflows",
+        "list_workflows",
+    ] {
+        let error = parse_library(&format!("def {name}(): pass\n{FILE}")).unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
     for prefix in [
         "import os",
         "start_child_chat({})",

@@ -15,8 +15,8 @@ use garcon_contract::{
     workflows::{
         WORKFLOW_DATA_MAX_DEPTH, WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowData,
         WorkflowDiagnostic, WorkflowFieldError, WorkflowFieldProblem, WorkflowPreviewResponse,
-        WorkflowProgram, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowTarget,
-        workflow_json_digest, workflow_record_errors,
+        WorkflowProgram, WorkflowRunOriginKind, WorkflowSemanticsVersion, WorkflowSeverity,
+        WorkflowTarget, workflow_json_digest, workflow_record_errors,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -41,6 +41,7 @@ use super::preview::{
 };
 
 mod selections;
+pub(super) use selections::invocation;
 
 use super::preview::{deferred, executor_chosen_later, incompatible_project_default, launches};
 use garcon_contract::workflows::WorkflowSettings;
@@ -760,7 +761,8 @@ impl<'a> LaunchBatch<'a> {
         context: &dyn LaunchContext,
         action_id: &str,
     ) -> Result<ResolvedTarget, DomainError> {
-        let confirmed = self.snapshot.consent.bypass_confirmed;
+        let confirmed =
+            self.snapshot.consent.bypass_confirmed || self.snapshot.chat_rights.is_some();
         let plan = self.verified_plan(context).await?;
         let action = plan
             .action(action_id)
@@ -773,6 +775,14 @@ impl<'a> LaunchBatch<'a> {
         }
         Ok(action.target.clone())
     }
+}
+
+pub(super) fn invocation_executor(
+    snapshot: &RunSnapshot,
+    action: &WorkflowAction,
+    data: &WorkflowData,
+) -> Result<String, DomainError> {
+    Ok(requested_executor(&selections::invocation(action, data)?, &snapshot.target).to_owned())
 }
 
 pub(super) fn script_target<'a>(
@@ -802,6 +812,22 @@ fn needs_script(action: &WorkflowAction) -> bool {
 
 pub(crate) struct WorkspaceLaunchAdmission {
     pub(crate) launch: Rc<dyn LaunchContext>,
+}
+
+impl ResolvedTarget {
+    pub(super) fn approved_launch(self, generation: AdmissionGeneration) -> Option<ApprovedLaunch> {
+        let agent = self.agent?;
+        Some(ApprovedLaunch {
+            provider_revision: agent.provider_revision,
+            executor_id: self.executor_id,
+            project_path: self.project_path,
+            requested_project_path: self.requested_project_path,
+            agent_id: agent.agent_id,
+            selection: agent.selection,
+            script_permissions: self.script_permissions,
+            generation,
+        })
+    }
 }
 
 fn admission_changed(run_id: &str) -> DomainError {
@@ -875,27 +901,14 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         {
             return Err(conflict("A fork must run on the executor of its source."));
         }
-        let Some(agent) = target.agent else {
-            return Err(conflict(
-                "A user decision is not a launchable workflow action.",
-            ));
-        };
-        let generation = self.launch.generation();
-        let approved = ApprovedLaunch {
-            provider_revision: agent.provider_revision,
-            executor_id: target.executor_id,
-            project_path: target.project_path,
-            requested_project_path: target.requested_project_path,
-            agent_id: agent.agent_id,
-            selection: agent.selection,
-            script_permissions: target.script_permissions,
-            generation,
-        };
+        let approved = target
+            .approved_launch(self.launch.generation())
+            .ok_or_else(|| conflict("A user decision is not a launchable workflow action."))?;
         if approved.selection.permission_mode.is_bypass() {
-            if check.scheduled {
+            if check.origin == WorkflowRunOriginKind::Schedule {
                 return Err(conflict("Scheduled workflows cannot use bypass."));
             }
-            if dynamic {
+            if dynamic && check.origin == WorkflowRunOriginKind::Manual {
                 let settings = approved_settings(&approved);
                 let late = check
                     .approved_scopes

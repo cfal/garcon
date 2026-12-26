@@ -115,6 +115,40 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'Synthetic update')",
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
+        Call::GetWorkflow => ("(\"id\")", "Read a saved workflow and its revision."),
+        Call::CreateWorkflow => (
+            r#"(r"""async def run(wf, inputs):
+    return 'done'
+workflow(name='Review', run=run)""")"#,
+            "Save a new workflow without replacing another. Pass the complete source.",
+        ),
+        Call::UpdateWorkflow => (
+            r#"("id", r"""async def run(wf, inputs):
+    return 'checked'
+workflow(name='Review', run=run)""", expected_revision=1)"#,
+            "Save a new version of a workflow.",
+        ),
+        Call::DeleteWorkflow => (
+            "(\"id\", expected_revision=1)",
+            "Delete a saved workflow and keep its runs.",
+        ),
+        Call::ListWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
+        Call::StartChildWorkflow => (
+            "(workflow='Review', inputs={'branch': 'main'})",
+            "Choose a saved workflow by ID or exact name or pass source with the complete workflow and registration. Keep run_id. The final report arrives automatically. Do not poll. The default limit is 100 starts, resumes, forks and commands.",
+        ),
+        Call::ListChildWorkflows => (
+            "(limit=5)",
+            "Find this chat's runs and their status, including archived runs.",
+        ),
+        Call::GetChildWorkflow => (
+            "('1700000000000001')",
+            "Read a child workflow by run_id. For a long result collect text with next_offset as offset.",
+        ),
+        Call::StopChildWorkflow => (
+            "('1700000000000001')",
+            "Stop this chat's workflow by run_id.",
+        ),
         Call::ListChildren => (
             "(limit=5)",
             "List direct child chats, archived ones included, in {items, total, next_offset?}. Pass next_offset as offset while it is present.",
@@ -424,7 +458,7 @@ mod tests {
 
     #[test]
     fn each_call_follows_only_its_own_rule() {
-        let groups: [(&[Key], &[&str]); 14] = [
+        let groups: [(&[Key], &[&str]); Key::ALL.len()] = [
             (
                 &[Key::RunChildChats],
                 &[
@@ -470,6 +504,10 @@ mod tests {
                 &["answer_permission(", "answer_question("],
             ),
             (&[Key::ReplyParent], &["reply_parent("]),
+            (
+                &[Key::Workflows],
+                &["create_workflow(", "update_workflow(", "delete_workflow("],
+            ),
             (
                 &[Key::Schedules],
                 &[

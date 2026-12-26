@@ -218,6 +218,7 @@ impl Approval {
             exact_digest,
             session_scope_digest: Some(exact_digest),
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: "Read a synthetic transcript".into(),
                 details: vec![CHAT.into()],
             },

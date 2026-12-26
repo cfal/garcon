@@ -790,14 +790,19 @@ impl ScheduledPromptStore {
         Ok(())
     }
 
-    pub fn has_enabled_workflow_schedule(&self, definition_id: &str) -> Result<bool> {
+    pub fn paused_workflow_schedules(&self, definition_id: &str) -> Result<Option<usize>> {
         self.require_durable_schedules()?;
-        Ok(self.file.borrow().prompts.iter().any(|prompt| {
-            prompt.enabled && matches!(
-                &prompt.target,
-                ScheduledPromptTarget::PublishedWorkflow(target) if target.definition_id == definition_id
-            )
-        }))
+        let mut paused = 0;
+        for prompt in &self.file.borrow().prompts {
+            if matches!(&prompt.target, ScheduledPromptTarget::PublishedWorkflow(target) if target.definition_id == definition_id)
+            {
+                if prompt.enabled {
+                    return Ok(None);
+                }
+                paused += 1;
+            }
+        }
+        Ok(Some(paused))
     }
 
     pub fn references_workflow_executor(&self, id: &str) -> bool {

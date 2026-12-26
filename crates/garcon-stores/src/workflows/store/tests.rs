@@ -89,6 +89,9 @@ fn generated_workspace() -> (tempfile::TempDir, PathBuf) {
 
 fn older_workspace() -> (tempfile::TempDir, Vec<u8>) {
     let (workspace, path) = generated_workspace();
+    Connection::open(&path).unwrap().execute_batch(
+        "DROP INDEX workflow_runs_reports; ALTER TABLE workflow_runs DROP COLUMN report_claimed;"
+    ).unwrap();
     let database = relabel(&path);
     for suffix in SIDECARS {
         fs::write(sidecar(&path, suffix), []).unwrap();
@@ -585,15 +588,15 @@ fn lock_publish_request(id: &str) -> PublishRequest {
 fn lock_snapshot(bundle_digest: String, name: &str) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest,
         target: WorkflowTarget {
-            model_spec: None,
-            project_spec: None,
             executor_id: "executor-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: name.into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -637,7 +640,7 @@ fn start_lock_run(store: &WorkflowStore, run_id: &str) {
     let request = StartRunRequest {
         receipt: lock_receipt(&format!("start-{run_id}")),
         run_id: run_id.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(pinned),
         },
         snapshot: lock_snapshot(bundle_digest, "Lock probe run"),

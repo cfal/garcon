@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
 	import { TranscriptNoticeMessage, UserMessage } from '$shared/chat-types';
 	import type {
@@ -53,7 +55,12 @@
 	const displayTitle = $derived(
 		isOutcome
 			? m.chat_message_inter_agent_sent_title()
-			: m.chat_message_inter_agent_received_title(),
+			: detail.type === 'inter-agent-message-received' &&
+				  detail.fromRunId &&
+				  message.type === 'transcript-notice' &&
+				  message.title
+				? message.title
+				: m.chat_message_inter_agent_received_title(),
 	);
 	const participantLabel = $derived(
 		isOutcome ? m.chat_message_inter_agent_to() : m.chat_message_inter_agent_from(),
@@ -129,7 +136,9 @@
 					<ul class="min-w-0 space-y-1.5">
 						{#each participants as participant, index (index)}
 							<li class="flex min-w-0 items-center gap-1.5 leading-5">
-								{#if participant.chatId}
+								{#if detail.type === 'inter-agent-message-received' && detail.fromRunId}
+									<a class="text-primary hover:underline" href={appPath(workflowRunHref(detail.fromRunId))}>{m.workflow_open_run()}</a>
+								{:else if participant.chatId}
 									<ChatReference
 										chatId={participant.chatId}
 										resolution={resolveChatReference?.(participant.chatId) ?? null}

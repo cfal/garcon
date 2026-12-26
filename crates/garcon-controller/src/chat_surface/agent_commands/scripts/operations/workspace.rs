@@ -74,18 +74,11 @@ pub(super) fn workspace_effect(
     status: ScriptEffectStatus,
 ) -> ScriptEffect {
     ScriptEffect::Workspace {
+        run_id: None,
         call_index,
         operation,
         status,
     }
-}
-
-fn list_executor(
-    scope: garcon_contract::script_permissions::ExecutorScope,
-    origin: &str,
-) -> Option<String> {
-    (scope != garcon_contract::script_permissions::ExecutorScope::AllExecutors)
-        .then(|| origin.to_owned())
 }
 
 struct Authorized {
@@ -581,6 +574,7 @@ impl Operations {
             exact_digest,
             session_scope_digest,
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: summary.into(),
                 details,
             },
@@ -593,11 +587,10 @@ impl Operations {
             move || !signal.is_cancelled() && scope.is_current(&origin)
         });
         Ok(Authorized {
-            list_executor: list_executor(
-                self.executor_scope(origin)
-                    .ok_or_else(|| read_error(request.index))?,
-                &origin.scope.executor_id,
-            ),
+            list_executor: self
+                .executor_scope(origin)
+                .ok_or_else(|| read_error(request.index))?
+                .list_executor(&origin.scope.executor_id),
             approvals: self.approvals.clone(),
             operation,
             permit: RefCell::new(Some(permit)),

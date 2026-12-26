@@ -47,7 +47,7 @@ pub(crate) fn request_with_limit(
     garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     serde_json::from_value(json!({
         "draftRevision": 1,
-        "bundle": { "semanticsVersion": "garcon-workflows/4 monty-1.7.0", "entry": "main.py", "files": { "main.py": source } },
+        "bundle": { "semanticsVersion": "garcon-workflows/5 monty-1.7.0", "entry": "main.py", "files": { "main.py": source } },
         "inputs": inputs,
         "scenario": scenario,
         "limits": { "maxOperations": max_operations },

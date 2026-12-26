@@ -106,7 +106,7 @@ fn insert_run(
         "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived_json, archived, created_at, updated_at, origin_kind, origin_json)
-         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/4 monty-1.7.0', '{}', 0, 0, 0,
+         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/5 monty-1.7.0', '{}', 0, 0, 0,
              ?, ?, ?, ?, 'manual', NULL)",
         params![
             id,
@@ -375,7 +375,7 @@ fn summaries_report_run_fields_and_independent_revision() {
     .unwrap();
     insert_run(
         &db,
-        "draft-run",
+        "unsaved-run",
         "completed",
         "2026-01-01T00:00:00.000Z",
         "2026-01-01T00:00:03.000Z",
@@ -399,10 +399,10 @@ fn summaries_report_run_fields_and_independent_revision() {
         published.origin,
         WorkflowRunOrigin::Schedule { .. }
     ));
-    let draft = &snapshot.runs[1];
-    assert_eq!(draft.definition_id, None);
-    assert_eq!(draft.origin, WorkflowRunOrigin::Manual);
-    assert_eq!(draft.journal_version, 0);
+    let unsaved = &snapshot.runs[1];
+    assert_eq!(unsaved.definition_id, None);
+    assert_eq!(unsaved.origin, WorkflowRunOrigin::Manual);
+    assert_eq!(unsaved.journal_version, 0);
 }
 
 #[test]

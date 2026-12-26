@@ -52,6 +52,15 @@ pub enum ScriptFunction {
     StopChildChat,
     DeleteChildChat,
     SendMessage,
+    GetWorkflow,
+    CreateWorkflow,
+    UpdateWorkflow,
+    DeleteWorkflow,
+    ListWorkflows,
+    StartChildWorkflow,
+    ListChildWorkflows,
+    GetChildWorkflow,
+    StopChildWorkflow,
     ListChildren,
     ListChats,
     SearchTranscripts,
@@ -85,9 +94,18 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 44] = [
+    pub const TOP_LEVEL: [Self; 53] = [
         Self::ChatId,
         Self::SendMessage,
+        Self::GetWorkflow,
+        Self::CreateWorkflow,
+        Self::UpdateWorkflow,
+        Self::DeleteWorkflow,
+        Self::ListWorkflows,
+        Self::StartChildWorkflow,
+        Self::ListChildWorkflows,
+        Self::GetChildWorkflow,
+        Self::StopChildWorkflow,
         Self::ListChildren,
         Self::ReplyParent,
         Self::WatchChildTurns,
@@ -153,6 +171,10 @@ impl ScriptFunction {
             | Self::StopChat
             | Self::StopChildChat
             | Self::DeleteChildChat => (&["chat_id"], &[]),
+            Self::GetWorkflow => (&["workflow_id"], &[]),
+            Self::CreateWorkflow => (&["source"], &[]),
+            Self::UpdateWorkflow => (&["workflow_id", "source"], &["expected_revision"]),
+            Self::DeleteWorkflow => (&["workflow_id"], &["expected_revision"]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id"], &["expected_revision"])
@@ -167,6 +189,28 @@ impl ScriptFunction {
                 START_OPTIONS.split_at(START_OPTIONS.len() - 1).0,
             ),
             Self::StartChildChat => (&["prompt"], START_OPTIONS),
+            Self::StartChildWorkflow => (
+                &[],
+                &[
+                    "workflow",
+                    "source",
+                    "inputs",
+                    "title",
+                    "ref",
+                    "max_launches",
+                    "executor_id",
+                    "project_path",
+                    "agent_id",
+                    "provider_id",
+                    "endpoint_id",
+                    "model",
+                    "reasoning_effort",
+                    "permission_mode",
+                    "script_permissions",
+                ],
+            ),
+            Self::GetChildWorkflow => (&["run_id"], &["offset", "limit_bytes"]),
+            Self::StopChildWorkflow => (&["run_id"], &[]),
             Self::ResumeChat | Self::ResumeChildChat => (
                 &["chat_id", "prompt"],
                 &[
@@ -184,9 +228,11 @@ impl ScriptFunction {
                 ],
             ),
             Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
-            Self::ListChildren | Self::ListPreambles | Self::ListSchedules => {
-                (&[], &["limit", "offset"])
-            }
+            Self::ListWorkflows
+            | Self::ListChildWorkflows
+            | Self::ListChildren
+            | Self::ListPreambles
+            | Self::ListSchedules => (&[], &["limit", "offset"]),
             Self::ListAgents => (&[], &["limit", "offset", "executor_id"]),
             Self::ListChats => (&[], &["limit", "offset", "filter"]),
             Self::SearchTranscripts => (
@@ -393,6 +439,11 @@ impl ScriptFunction {
             return false;
         }
         match self {
+            Self::StartChildWorkflow => {
+                !(has("workflow") && has("source"))
+                    && (dynamic || has("workflow") || has("source"))
+                    && (can_supply("model") || !(has("agent_id") || has("provider_id")))
+            }
             Self::StartChat | Self::StartChildChat => {
                 can_supply("model") || !(has("agent_id") || has("provider_id"))
             }
@@ -440,6 +491,15 @@ impl ScriptFunction {
             Self::StopChildChat => "stop_child_chat",
             Self::DeleteChildChat => "delete_child_chat",
             Self::SendMessage => "send_message",
+            Self::GetWorkflow => "get_workflow",
+            Self::CreateWorkflow => "create_workflow",
+            Self::UpdateWorkflow => "update_workflow",
+            Self::DeleteWorkflow => "delete_workflow",
+            Self::ListWorkflows => "list_workflows",
+            Self::StartChildWorkflow => "start_child_workflow",
+            Self::ListChildWorkflows => "list_child_workflows",
+            Self::GetChildWorkflow => "get_child_workflow",
+            Self::StopChildWorkflow => "stop_child_workflow",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
@@ -491,9 +551,11 @@ impl ScriptFunction {
         match self {
             Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChats),
             Self::WatchTurns | Self::GetTurn => Some(Key::ReadChats),
-            Self::StartChildChat | Self::ResumeChildChat | Self::StopChildChat => {
-                Some(Key::RunChildChats)
-            }
+            Self::StartChildWorkflow
+            | Self::StopChildWorkflow
+            | Self::StartChildChat
+            | Self::ResumeChildChat
+            | Self::StopChildChat => Some(Key::RunChildChats),
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
@@ -520,8 +582,15 @@ impl ScriptFunction {
             Self::Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => {
                 Some(Key::ReadTickets)
             }
+            Self::CreateWorkflow | Self::UpdateWorkflow | Self::DeleteWorkflow => {
+                Some(Key::Workflows)
+            }
             Self::Ticket(_) => Some(Key::WriteTickets),
             Self::ChatId
+            | Self::GetWorkflow
+            | Self::ListWorkflows
+            | Self::ListChildWorkflows
+            | Self::GetChildWorkflow
             | Self::ListChildren
             | Self::WatchChildTurns
             | Self::GetChildTurn
@@ -557,6 +626,15 @@ impl ScriptCall {
             Self::StopChildChat(_) => Function::StopChildChat,
             Self::DeleteChildChat(_) => Function::DeleteChildChat,
             Self::SendMessage(_) => Function::SendMessage,
+            Self::GetWorkflow(_) => Function::GetWorkflow,
+            Self::CreateWorkflow(_) => Function::CreateWorkflow,
+            Self::UpdateWorkflow(_) => Function::UpdateWorkflow,
+            Self::DeleteWorkflow(_) => Function::DeleteWorkflow,
+            Self::ListWorkflows { .. } => Function::ListWorkflows,
+            Self::StartChildWorkflow(_) => Function::StartChildWorkflow,
+            Self::ListChildWorkflows { .. } => Function::ListChildWorkflows,
+            Self::GetChildWorkflow { .. } => Function::GetChildWorkflow,
+            Self::StopChildWorkflow { .. } => Function::StopChildWorkflow,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,

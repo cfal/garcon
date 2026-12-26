@@ -39,6 +39,7 @@
 	<ScriptApprovalCard
 		operation={approval.operation.summary}
 		details={approval.operation.details}
+		workflow={approval.operation.workflow}
 		{decisions}
 		disabled={expired || !session.canDecide(approval.approvalId)}
 		error={error ?? (expired ? m.script_approval_expired() : undefined)}

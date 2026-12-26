@@ -70,7 +70,7 @@ use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
-mod event_wiring;
+pub(super) mod event_wiring;
 
 pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
@@ -147,7 +147,10 @@ impl Local {
         self
     }
 
-    fn integration_for(provider: &Rc<Provider>, agent: &str) -> Rc<AgentIntegration> {
+    pub(in crate::server::tests) fn integration_for(
+        provider: &Rc<Provider>,
+        agent: &str,
+    ) -> Rc<AgentIntegration> {
         assert_eq!(provider.agent_id.get_or_init(|| agent.into()), agent);
         let mut defaults = settings();
         defaults.owner_id = agent.into();
@@ -467,6 +470,9 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steering_enabled: Cell<bool>,
     pub(super) steer_available: Cell<bool>,
     pub(super) steer_outcome_unknown: Cell<bool>,
+    pub(super) shutdown_steer: Cell<bool>,
+    pub(super) reject_steer: Cell<bool>,
+    pub(super) resume_result: Cell<Option<ExecutorResult<()>>>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
@@ -733,6 +739,9 @@ impl AgentExecution for Provider {
             check(&request);
         }
         self.resumed.borrow_mut().push(request.prompt);
+        if let Some(result) = self.resume_result.take() {
+            result?;
+        }
         let context = request.context;
         if let Some((entered, release)) = self.resume_admission_barrier.take() {
             entered.send(()).unwrap();
@@ -1032,6 +1041,21 @@ impl AgentSteering for Provider {
     ) -> ExecutorResult<AgentSteerResult> {
         assert!(request.target.is_some());
         self.steers.borrow_mut().push(request);
+        if self.shutdown_steer.get() {
+            return Err(garcon_interface::domain_error::DomainError::new(
+                garcon_contract::error_codes::ErrorCode::SERVER_SHUTTING_DOWN,
+                "Shutdown",
+                503,
+                false,
+            )
+            .into());
+        }
+        if self.reject_steer.get() {
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::NotSent,
+                message: "Synthetic refused steer".into(),
+            });
+        }
         if self.steer_outcome_unknown.get() {
             return Ok(AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::Unknown,

@@ -168,7 +168,7 @@ fn a_snapshot_without_controller_consent_cannot_claim_a_scheduled_prompt() {
         let harness = Harness::open().await;
         let mut request = harness.start_request(SCHEDULE, 1);
         request.snapshot.snapshot_version = 1;
-        harness.journal.start_run(request).await.unwrap();
+        harness.start_run(request).await;
         harness.driver.wake(RUN);
         let run = harness
             .until_run("missing controller approval", |run| {
@@ -721,7 +721,7 @@ async fn start_scheduled(
     mut request: StartRunRequest,
     origin: WorkflowRunOrigin,
 ) {
-    let RunSource::Draft { bundle } = request.source else {
+    let RunSource::Unsaved { bundle } = request.source else {
         unreachable!()
     };
     let published = harness

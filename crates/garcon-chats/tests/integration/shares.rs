@@ -929,6 +929,20 @@ async fn revision_two_codex_thread_ids_become_share_local_agent_labels() {
 }
 
 #[tokio::test]
+async fn public_workflow_report_omits_private_run_link() {
+    tokio::task::LocalSet::new().run_until(async {
+        let id = "1783725900000124";
+        let report = json!({"type":"transcript-notice","timestamp":AT,"title":"Workflow report",
+            "content":"Workflow stopped.","detail":{"type":"inter-agent-message-received","fromChatId":null,"fromRunId":id}});
+        inspect_revision_two(&[report], |page,text| {
+            assert_eq!(parsed_rows(page)[0]["content"],"Workflow stopped.");
+            assert!(!page.join("").contains(id));
+            assert!(!text.contains(id));
+        }).await;
+    }).await;
+}
+
+#[tokio::test]
 async fn revision_two_malformed_ticket_notices_use_generic_public_content() {
     tokio::task::LocalSet::new()
         .run_until(async {

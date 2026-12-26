@@ -152,7 +152,7 @@ pub(super) async fn start_with_admission(
 ) -> (Harness, String) {
     let (harness, request) = prepare_with_admission(context, source, launches, inputs).await;
     let digest = request.snapshot.consent.preview_digest.clone();
-    harness.journal.start_run(request).await.unwrap();
+    harness.start_run(request).await;
     (harness, digest)
 }
 
@@ -176,7 +176,7 @@ async fn install_admission(
     });
 }
 
-async fn prepare_with_admission(
+pub(super) async fn prepare_with_admission(
     context: Rc<dyn LaunchContext>,
     source: &str,
     launches: u32,
@@ -410,7 +410,7 @@ workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
         let context = Rc::new(FakeLaunchContext::new());
         let (harness, mut request) =
             prepare_with_admission(context.clone(), source, 1, inputs).await;
-        let RunSource::Draft { bundle } = request.source else {
+        let RunSource::Unsaved { bundle } = request.source else {
             unreachable!()
         };
         let published = harness
@@ -816,7 +816,7 @@ workflow(name="Bypass", inputs={"project":"project"}, run=run)
         let check = LaunchCheck {
             run_id: RUN,
             data: &snapshot.inputs,
-            scheduled: false,
+            origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
             approved_scopes: &[],
             action: snapshot
                 .program

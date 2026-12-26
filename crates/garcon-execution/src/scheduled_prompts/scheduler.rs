@@ -311,12 +311,12 @@ impl ScheduledPromptScheduler {
             .await?
     }
 
-    pub async fn has_enabled_workflow_schedule(&self, definition_id: &str) -> ExecutorResult<bool> {
+    pub async fn paused_workflow_schedules(
+        &self,
+        definition_id: &str,
+    ) -> ExecutorResult<Option<usize>> {
         self.with_schedule_lock(|| async {
-            Ok(self
-                .deps
-                .store
-                .has_enabled_workflow_schedule(definition_id)?)
+            Ok(self.deps.store.paused_workflow_schedules(definition_id)?)
         })
         .await
     }

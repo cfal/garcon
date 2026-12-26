@@ -42,7 +42,7 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 			archived: false,
 			bundleDigest: 'sha256:synthetic-review',
 			journalVersion: 2,
-			isDraftTest: false,
+			isUnsaved: false,
 			origin: { kind: 'manual' },
 			createdAt: '2026-12-11T00:00:00Z',
 			updatedAt: '2026-12-11T00:00:00Z',
@@ -373,6 +373,25 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => expect(screen.queryByText(/Review agent permission requests/)).toBeNull());
 	});
 
+	it('keeps the pinned source of an unsaved chat run without offering Run again', async () => {
+		const run = {
+			...detail().run,
+			status: 'completed' as const,
+			origin: { kind: 'chat' as const, chatId: '1700000000000001' },
+			isUnsaved: true,
+		};
+		const session = mount(detail({ run }), {
+			getBundle: async () => ({
+				bundleDigest: run.bundleDigest,
+				bundle: { semanticsVersion: WORKFLOW_SEMANTICS, entry: 'main.py', files: { 'main.py': 'return {}' } },
+			}),
+		});
+		await waitFor(() => expect(session.bundle?.files['main.py']).toBe('return {}'));
+		expect(screen.getByText('Started by chat')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+		session.dispose();
+	});
+
 	function prepareRerun(options: { runName?: string; definitionName?: string } = {}) {
 		const run = {
 			...detail().run,
@@ -456,6 +475,29 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => expect(button).toHaveProperty('disabled', false));
 		await fireEvent.click(button);
 	}
+
+	it.each([true, false])('links the chat of the exact save on Run again (earlier: %s)', async earlier => {
+		const { head, definition } = prepareRerun();
+		const pinned = { ...definition, savedByChatId: '1000000000000001' };
+		head.mockResolvedValue({
+			definition: earlier ? { ...definition, revision: 5, savedByChatId: '1000000000000002' } : pinned,
+			revisions: [pinned],
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = within(await screen.findByRole('dialog', { name: /Synthetic run/ }));
+		expect(dialog.getByRole('link', { name: pinned.savedByChatId }).getAttribute('href')).toContain(pinned.savedByChatId);
+	});
+
+	it('opens Run again without an author when history no longer lists the pinned version', async () => {
+		const { head, definition } = prepareRerun();
+		head.mockResolvedValue({
+			definition: { ...definition, revision: 5, savedByChatId: '1000000000000002' },
+			revisions: [],
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = await screen.findByRole('dialog', { name: 'Run an earlier save of Synthetic run' });
+		expect(within(dialog).queryByText(/Saved by/)).toBeNull();
+	});
 
 	it('passes the original remote target and launch cap to Run again after revalidation', async () => {
 		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun();
@@ -986,7 +1028,7 @@ describe('WorkflowRunSurface', () => {
 			previewDigest: 'sha256:synthetic-budget',
 			bundleDigest: 'sha256:synthetic-review',
 			inputsDigest: 'sha256:synthetic-inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,

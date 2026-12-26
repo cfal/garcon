@@ -119,8 +119,12 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
             });
             continue;
         }
+        let before = preview.diagnostics.len();
         let Some((shown, resolved)) = resolve_action(context, action, &mut preview.diagnostics)
         else {
+            for diagnostic in &mut preview.diagnostics[before..] {
+                diagnostic.source.clone_from(&action.source);
+            }
             continue;
         };
         preview.actions.push(shown);

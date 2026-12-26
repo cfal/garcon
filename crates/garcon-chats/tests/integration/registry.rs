@@ -2215,9 +2215,10 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
                     .is_err()
             );
             let child = allocator.allocate(|_| false).unwrap();
-            let pending = registry
+            let mut pending = registry
                 .reserve_workflow_child(child.clone(), &run)
                 .unwrap();
+            pending.bind_owner = true;
             assert!(registry.remove_workflow_run(&run).await.is_err());
             let new_child = || NewChatRegistryEntry {
                 id: child.clone(),
@@ -2256,6 +2257,23 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
             registry.flush().await.unwrap();
             let reopened = ChatRegistry::open(root.path()).await.unwrap();
             assert_eq!(reopened.snapshot().workflow_runs[&run], record);
+            assert!(reopened.snapshot().workflow_child(&run, &child).is_ok());
+            let mut broken = on_disk(&reopened).await;
+            for (field, value) in [
+                ("projectPath", "/elsewhere"),
+                ("agentOwnershipEpoch", "replacement"),
+            ] {
+                let mut moved = broken.clone();
+                moved["sessions"][child.as_str()][field] = Value::from(value);
+                let snapshot = garcon_chats::registry_entry_codec::parse_registry(&moved).unwrap();
+                assert!(snapshot.workflow_child(&run, &child).is_err());
+            }
+            broken["workflowRuns"][run.as_str()]["parentChatId"] = Value::from(THIRD);
+            let repaired = garcon_chats::registry_entry_codec::parse_registry(&broken).unwrap();
+            assert_eq!(repaired.workflow_runs[&run], record);
+            broken["workflowRuns"][run.as_str()]["parentChatId"] = Value::from(child.as_str());
+            let repaired = garcon_chats::registry_entry_codec::parse_registry(&broken).unwrap();
+            assert_eq!(repaired.workflow_runs[&run], record);
             assert_eq!(reopened.snapshot().workflow_parents[&child], run);
             assert!(
                 reopened
@@ -2293,7 +2311,8 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
 
 fn workflow_record() -> garcon_chats::registry_contracts::WorkflowRunEntry {
     garcon_chats::registry_contracts::WorkflowRunEntry {
-        definition_id: "definition".into(),
+        parent_chat_id: None,
+        definition_id: Some("definition".into()),
         project_path: "/workspace/project".into(),
         executor_id: "local".into(),
         title: "Review".into(),
@@ -2516,7 +2535,8 @@ async fn workflow_save_confirms_only_the_installed_executor_after_an_uncertain_m
         registry.flush().await.unwrap();
         let run = id(THIRD);
         let record = garcon_chats::registry_contracts::WorkflowRunEntry {
-            definition_id: "definition".into(),
+            parent_chat_id: None,
+            definition_id: Some("definition".into()),
             executor_id: EXECUTOR.into(),
             project_path: "/remote".into(),
             title: "Example".into(),

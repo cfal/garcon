@@ -6,7 +6,7 @@ import {
 	type WorkflowScheduleConfig,
 } from '$shared/scheduled-prompts';
 import { stableJsonStringify, type JsonObject, type JsonValue } from '$shared/json';
-import type { WorkflowBudget, WorkflowBundle, WorkflowSchema, WorkflowTarget } from '$shared/workflow-types';
+import type { WorkflowBudget, WorkflowBundle, WorkflowDefinition, WorkflowSchema, WorkflowTarget } from '$shared/workflow-types';
 import {
 	loadPinnedWorkflowBundle,
 	type WorkflowDefinitionApi,
@@ -213,6 +213,16 @@ export async function loadPinnedRevisionBundle(
 	revision: number,
 	signal: AbortSignal,
 ): Promise<WorkflowBundle> {
+	const save = await loadPinnedRevision(api, definitionId, revision, signal);
+	return loadPinnedWorkflowBundle(api.bundle, save.bundleDigest, signal);
+}
+
+export async function loadPinnedRevision(
+	api: Pick<WorkflowDefinitionApi, 'detail'>,
+	definitionId: string,
+	revision: number,
+	signal: AbortSignal,
+): Promise<WorkflowDefinition> {
 	let cursor: string | undefined;
 	const seenCursors = new Set<string>();
 	for (let page = 0; page < MAX_PINNED_DETAIL_PAGES; page += 1) {
@@ -224,7 +234,7 @@ export async function loadPinnedRevisionBundle(
 		) ?? (response.definition.definitionId === definitionId && response.definition.revision === revision
 			? response.definition
 			: undefined);
-		if (match) return loadPinnedWorkflowBundle(api.bundle, match.bundleDigest, signal);
+		if (match) return match;
 		const next = response.nextCursor;
 		if (typeof next !== 'string' || next.length === 0 || seenCursors.has(next)) {
 			throw new Error(`Workflow save ${revision} was not found.`);

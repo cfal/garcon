@@ -8,7 +8,7 @@ mod launch;
 mod lifecycle;
 mod preview;
 mod program;
-mod projection;
+pub(crate) mod projection;
 mod replay;
 mod runs;
 mod settlement;
@@ -65,6 +65,8 @@ use evaluator::{MontyWorkflowEvaluator, WorkflowEvaluator};
 use invalidation::WorkflowInvalidation;
 use launch::{AdmissionChanges, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext};
 use program::ProgramValidator;
+pub(crate) use runs::saved::SavedChange;
+pub(crate) use runs::script::{child_details, child_summary};
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
@@ -174,6 +176,7 @@ pub(crate) struct WorkflowDeps<'a> {
 }
 
 struct LiveWorkflows {
+    _policy_changes: [garcon_base::subscription::Subscription; 2],
     _metadata_subscription: garcon_stores::workflows::service::RevisionSubscription,
     journal: Rc<WorkflowJournal>,
     driver: Rc<WorkflowDriver>,
@@ -190,6 +193,7 @@ pub(crate) struct WorkflowFeatures {
     run_service: Option<Rc<WorkflowRunService>>,
     tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
     recovery: TaskTracker,
+    reports_stop: tokio_util::sync::CancellationToken,
     routes: RouteMap<Route>,
 }
 
@@ -226,6 +230,9 @@ impl WorkflowFeatures {
         let tickets = Rc::new(OnceCell::new());
         let live = journal.opened.map(|opened| {
             let workspace = Rc::new(WorkspaceWorkflowAdapter {
+                settings: chats.settings.clone(),
+                executors: chats.executors().clone(),
+                directory: chats.agent_directory().clone(),
                 registry: chats.registry(),
                 projector: chats.execution.start_commands.projector.projector.clone(),
                 forks: chats.fork_handoff.fork.clone(),
@@ -283,6 +290,7 @@ impl WorkflowFeatures {
             run_service,
             tickets,
             recovery: TaskTracker::new(),
+            reports_stop: Default::default(),
             routes,
         })
     }
@@ -322,23 +330,28 @@ impl WorkflowFeatures {
         if let Some(service) = &self.run_service
             && let Err(error) = service.recover_registry().await
         {
+            self.reports_stop.cancel();
             create_logger("workflows").warn(&format!("Workflow registry recovery failed: {error}"));
         }
     }
 
-    pub(crate) fn start(&self) {
-        let Some(live) = self.live.clone() else {
+    pub(crate) fn start(&self, chats: &StartedChatSurface) {
+        let (Some(live), Some(runs)) = (&self.live, &self.run_service) else {
             return;
         };
         let Some(opened) = live.opened.borrow_mut().take() else {
             return;
         };
+        self.recovery
+            .spawn_local(chats.workflow_reports(runs, self.reports_stop.clone()));
+        let live = live.clone();
         self.recovery.spawn_local(async move {
             live.driver.recover(&opened).await;
         });
     }
 
     pub(crate) fn seal(&self) {
+        self.reports_stop.cancel();
         if let Some(live) = &self.live {
             live.invalidations.seal();
             live.driver.seal();
@@ -346,6 +359,7 @@ impl WorkflowFeatures {
     }
 
     pub(crate) async fn close(&self) {
+        self.reports_stop.cancel();
         self.recovery.close();
         if let Some(live) = &self.live {
             live.invalidations.seal();
@@ -396,7 +410,7 @@ fn compose_live(
         .observe(chats.transcript_ledger()),
         journal: journal.clone(),
         clock,
-        workspace,
+        workspace: workspace.clone(),
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         registry: registry.clone(),
@@ -404,7 +418,23 @@ fn compose_live(
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });
     let invalidations = Rc::new(WorkflowInvalidation::attach(&journal, &chats.sockets));
+    let changed = {
+        let driver = Rc::downgrade(&driver);
+        move || {
+            if let Some(driver) = driver.upgrade() {
+                driver.rights_changed()
+            }
+        }
+    };
+    let local = changed.clone();
     Rc::new(LiveWorkflows {
+        _policy_changes: [
+            workspace.settings.on_change(Rc::new(move |_| {
+                local();
+                Ok(())
+            })),
+            workspace.executors.on_changed(Rc::new(changed)),
+        ],
         _metadata_subscription: runs::publish_metadata(&journal, chats.chat_metadata().clone()),
         journal,
         driver,

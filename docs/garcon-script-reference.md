@@ -366,10 +366,10 @@ pass a start or resume receipt, a watch entry or a child list item with a
   match its parent. Fork lineage alone is insufficient.
   The receipt contains `{turn_id, delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
-  Without options the report is a plain message that starts with
-  `Reply from child chat <id>:`. `type`, `color` and `title` take the same
-  values as `add_row` and style the whole message the way the CLI does,
-  with `notice` as the default type. `collapsible=True` alone sends it
+  The parent agent receives the prefix `Reply from child chat <id>:`.
+  The browser shows the sender and body in the same card as `send_message`.
+  `type`, `color` and `title` take the same values as `add_row`, with
+  `notice` as the default type. `collapsible=True` alone sends the reply
   collapsed without a style.
 
   ```python
@@ -417,6 +417,48 @@ return start_child_chat(
     script_permissions="off",
 )
 ```
+
+## Saved workflows
+
+With scripts enabled, use `list_workflows()` to find an ID and `get_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
+
+```python
+saved = get_workflow(workflow_id)
+return update_workflow(workflow_id, new_source, expected_revision=saved["revision"])
+```
+
+`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_workflow` returns the source and an `error` so you can repair it. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+
+The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
+
+## Child workflows
+
+The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
+
+Use `list_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
+
+```python
+return start_child_workflow(workflow="Release notes", inputs={"version": "1.2"}, ref="release")
+```
+
+The outer script runs synchronously. The workflow inside the string has its own async entry point and registration. A raw triple-quoted string preserves backslashes in the Python source. Single and double quotes work inside. If the source contains three consecutive double quotes, use three single quotes as the outer delimiter instead. In an ordinary string, double each backslash that should reach the workflow. The entire script block must fit in 64 KiB.
+
+```python
+source = r"""async def run(wf, inputs):
+    return {"branch": inputs["branch"], "path": "docs\\\\review"}
+
+workflow(name="Review", inputs={"branch": "text"}, run=run)
+"""
+return start_child_workflow(source=source, inputs={"branch": "main"}, max_launches=10)
+```
+
+The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
+
+When a run ends, its report arrives automatically in the starting chat. Do not poll for completion.
+
+`get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
+
+`title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. Model and project inputs use script names such as `executor_id` and `project_path`.
 
 ## Schedule prompts
 

@@ -36,12 +36,13 @@ pub enum ScriptPermissionKey {
     AnswerRequests,
     ReplyParent,
     Schedules,
+    Workflows,
     ReadTickets,
     WriteTickets,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -54,6 +55,7 @@ impl ScriptPermissionKey {
         Self::AnswerRequests,
         Self::ReplyParent,
         Self::Schedules,
+        Self::Workflows,
         Self::ReadTickets,
         Self::WriteTickets,
     ];
@@ -75,6 +77,7 @@ impl ScriptPermissionKey {
             | Self::ArchiveChat
             | Self::ForkChat
             | Self::Schedules
+            | Self::Workflows
             | Self::WriteTickets => ScriptPermissionValue::Ask,
             Self::ArchiveChildChat
             | Self::ReadChats
@@ -362,6 +365,10 @@ pub enum ExecutorScope {
 }
 
 impl ExecutorScope {
+    pub fn list_executor(self, origin: &str) -> Option<String> {
+        (self != Self::AllExecutors).then(|| origin.to_owned())
+    }
+
     pub fn allows(self, origin: &str, target: &str) -> bool {
         self != Self::ThisExecutor || origin == target
     }
@@ -549,7 +556,48 @@ pub struct RevokeScriptGrantRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkflowApprovalStep {
+    pub adds_data: bool,
+    pub resume: bool,
+    pub alternatives: Vec<String>,
+    pub route: Option<String>,
+    pub scripts: Option<String>,
+    pub location: String,
+    pub command: bool,
+    pub text: String,
+    pub executor: Option<String>,
+    pub folder: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub mode: Option<crate::chat_modes::PermissionMode>,
+    pub outside: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowApprovalVersion {
+    pub revision: u32,
+    pub saved_at: String,
+    pub saved_by_chat_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowApproval {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<WorkflowApprovalVersion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_source: Option<String>,
+    pub inputs: String,
+    pub steps: Vec<WorkflowApprovalStep>,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScriptApprovalPresentation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowApproval>,
     pub summary: String,
     pub details: Vec<String>,
 }

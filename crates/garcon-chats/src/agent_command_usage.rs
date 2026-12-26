@@ -114,6 +114,7 @@ enum ScriptOperationFamily {
     DiscoverAgents,
     ManageChats,
     ReadSchedules,
+    ManageWorkflows,
     ManageSchedules,
     ExportChat,
     ForkChat,
@@ -137,7 +138,13 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
-            ScriptCall::ListChildren { .. } => Self::ListChildren,
+            ScriptCall::StartChildWorkflow(_) => Self::Start,
+            ScriptCall::StopChildWorkflow { .. } => Self::Stop,
+            ScriptCall::GetChildWorkflow { .. }
+            | ScriptCall::ListChildWorkflows { .. }
+            | ScriptCall::GetWorkflow(_)
+            | ScriptCall::ListWorkflows { .. }
+            | ScriptCall::ListChildren { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
@@ -155,6 +162,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ListSchedules(_)
             | ScriptCall::GetSchedule(_)
             | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,
+            ScriptCall::CreateWorkflow(_)
+            | ScriptCall::UpdateWorkflow(_)
+            | ScriptCall::DeleteWorkflow(_) => Self::ManageWorkflows,
             ScriptCall::CreateSchedule(_)
             | ScriptCall::UpdateSchedule(_)
             | ScriptCall::EnableSchedule(_)

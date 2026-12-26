@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowSavedSource from './WorkflowSavedSource.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { getExecutors, getModelCatalog, getScheduledPrompts, getWorkflowWorkspace } from '$lib/context';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -53,6 +54,7 @@
 			<Dialog.Description>{m.workflow_schedule_review_description()}</Dialog.Description>
 		</Dialog.Header>
 		<div class="grid min-w-0 gap-3 text-xs">
+			<WorkflowSavedSource prepared={review.reviewed} />
 			{#if review.checking}<p role="status">{m.workflow_schedule_review_checking()}</p>{/if}
 			{#if review.headChanged}
 				<div class="space-y-1">

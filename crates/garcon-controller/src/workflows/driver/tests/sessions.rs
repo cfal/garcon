@@ -23,7 +23,7 @@ impl SessionSlots {
     }
 }
 
-async fn limited(
+pub(super) async fn limited(
     limit: usize,
     running: Rc<RefCell<Vec<String>>>,
 ) -> Result<Harness, std::io::Error> {
@@ -97,7 +97,8 @@ fn another_run_gets_a_turn_before_a_wide_run_drains() -> TestResult {
             .register_workflow_run(
                 ChatId::parse_str(other)?,
                 garcon_chats::registry_contracts::WorkflowRunEntry {
-                    definition_id: "other".into(),
+                    parent_chat_id: None,
+                    definition_id: Some("other".into()),
                     project_path: "/synthetic/project".into(),
                     executor_id: EXECUTOR.into(),
                     title: "Second".into(),
@@ -107,7 +108,7 @@ fn another_run_gets_a_turn_before_a_wide_run_drains() -> TestResult {
         let mut request = h.start_request(&ONE_AGENT.replace("Draft.", "Other."), 1);
         request.run_id = other.into();
         request.receipt = receipt("other");
-        h.journal.start_run(request).await?;
+        h.start_run(request).await;
         h.driver.wake(other);
         until("another waiting run", || {
             h.driver.deps.sessions.waiting() == 4
@@ -461,6 +462,7 @@ fn only_the_front_step_rechecks_capacity_after_a_wake() -> TestResult {
             let pending = join_all((0..200).map(|_| {
                 h.driver.wait_for_session(
                     RUN,
+                    None,
                     SessionDemand::Child(AdmissionGeneration::default()),
                     &live,
                 )

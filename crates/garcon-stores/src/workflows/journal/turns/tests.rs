@@ -10,7 +10,7 @@ fn preparing_the_last_launch_avoids_scanning_prior_attempts() {
         "INSERT INTO frozen_source VALUES ('bundle','{}');
          INSERT INTO execution_state(id,name,status,bundle_digest,snapshot_version,evaluator_version,
              snapshot_json,journal_version,journal_bytes,last_event,archived,created_at,updated_at)
-         VALUES ('run','Run','active','bundle',1,'garcon-workflows/4 monty-1.7.0','{}',0,0,0,0,'t0','t0');
+         VALUES ('run','Run','active','bundle',1,'garcon-workflows/5 monty-1.7.0','{}',0,0,0,0,'t0','t0');
          WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<2048)
          INSERT INTO workflow_operations(run_id,id,ordinal,branch_key,sequence,action_id,occurrence,
              kind,origin,status,intent_digest,data_json,causes_json,attempts,created_version)

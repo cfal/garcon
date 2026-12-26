@@ -71,6 +71,7 @@ mod races;
 #[path = "receipt_tests.rs"]
 mod receipt_tests;
 mod recovery;
+mod rights;
 mod script_readiness;
 mod sessions;
 mod signals;
@@ -340,6 +341,7 @@ struct Hold {
 }
 
 pub(super) struct FakeManaged {
+    registry: Rc<garcon_chats::store::ChatRegistry>,
     wave_observers: OnceCell<Rc<Cell<usize>>>,
     journal: Rc<WorkflowJournal>,
     replies: RefCell<VecDeque<Reply>>,
@@ -397,6 +399,21 @@ impl SignalScriptExecutor for Rc<TestSignalScripts> {
 }
 
 impl FakeManaged {
+    fn register_child(
+        &self,
+        turn: &ManagedTurnKey,
+        fence: &ManagedAttemptFence,
+        permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
+    ) {
+        if let Some(reservation) = fence.child().filter(|r| r.bind_owner) {
+            let mut child = rights::workflow_chat(&turn.chat_id);
+            child.entry.script_permissions = permissions.unwrap();
+            self.registry
+                .register_chat(child, Some(reservation))
+                .unwrap();
+        }
+    }
+
     fn reply(&self, reply: Reply) {
         self.replies.borrow_mut().push_back(reply);
     }
@@ -663,6 +680,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
+        self.register_child(&turn, &request.fence, request.script_permissions);
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.input.command,
@@ -692,6 +710,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
+        self.register_child(&turn, &request.fence, request.script_permissions);
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.command,
@@ -734,7 +753,7 @@ impl ManagedExecution for FakeManaged {
     }
 }
 
-fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
+pub(super) fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
     ManagedCheckpoint {
         route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
             agent_id: "claude".into(),
@@ -774,6 +793,11 @@ struct Composed {
 
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
+    directory: OnceCell<garcon_remote_client::directory::AgentDirectory>,
+    archived: RefCell<Option<ChatId>>,
+    pub(in crate::workflows) rules:
+        RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
+    read_scope: RefCell<Option<String>>,
     managed: std::rc::Weak<FakeManaged>,
     missing_chat: Cell<bool>,
     resume_executor: Cell<Option<&'static str>>,
@@ -794,6 +818,18 @@ pub(crate) struct FakeWorkspace {
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for FakeWorkspace {
+    fn directory(&self) -> &garcon_remote_client::directory::AgentDirectory {
+        self.directory.get_or_init(|| {
+            garcon_remote_client::directory::AgentDirectory::new(Rc::new(rights::Agents))
+        })
+    }
+    fn archived(&self, id: &ChatId) -> bool {
+        self.archived.borrow().as_ref() == Some(id)
+    }
+    fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
+        Some(self.rules.borrow().clone())
+    }
+
     fn resume_chat(
         &self,
         chat_id: &ChatId,
@@ -880,6 +916,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         call: &WorkflowWorkspaceCall,
         context: WorkspaceCallContext<'_>,
     ) -> ExecutionOperationResult<WorkspaceEvidence> {
+        self.read_scope.replace(context.executor.map(str::to_owned));
         self.calls.borrow_mut().push(call.clone());
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
@@ -957,6 +994,7 @@ fn compose(
     clock: Rc<ManualClock>,
 ) -> Composed {
     let managed = Rc::new(FakeManaged {
+        registry: registry.clone(),
         wave_observers: OnceCell::new(),
         journal: journal.clone(),
         replies: RefCell::default(),
@@ -989,16 +1027,21 @@ fn compose(
         workspace: workspace.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
-        registry,
+        registry: registry.clone(),
         allocate_chat_id: Rc::new({
             let allocation_fails = allocation_fails.clone();
             move || -> Result<ChatId, AllocationError> {
                 if allocation_fails.get() {
                     return Err(AllocationError::Exhausted);
                 }
-                let id = next_chat.get();
-                next_chat.set(id + 1);
-                Ok(chat_id_from_epoch_microseconds(id)?)
+                loop {
+                    let id = next_chat.get();
+                    next_chat.set(id + 1);
+                    let chat = chat_id_from_epoch_microseconds(id)?;
+                    if !registry.has_chat(&chat) {
+                        return Ok(chat);
+                    }
+                }
             }
         }),
         new_id: Rc::new(move || {
@@ -1057,7 +1100,8 @@ impl Harness {
             .register_workflow_run(
                 ChatId::parse_str(RUN).unwrap(),
                 garcon_chats::registry_contracts::WorkflowRunEntry {
-                    definition_id: "example".into(),
+                    parent_chat_id: None,
+                    definition_id: Some("example".into()),
                     project_path: "/synthetic/project".into(),
                     executor_id: EXECUTOR.into(),
                     title: "Example".into(),
@@ -1106,6 +1150,10 @@ impl Harness {
 
     async fn start(&self, source: &str, launches: u32) {
         let request = self.start_request(source, launches);
+        self.start_run(request).await;
+    }
+
+    async fn start_run(&self, request: StartRunRequest) {
         self.journal
             .start_run(request)
             .await
@@ -1125,7 +1173,7 @@ impl Harness {
         StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(PinnedBundle {
                     digest: digest.clone(),
                     bundle,
@@ -1133,6 +1181,7 @@ impl Harness {
             },
             snapshot: RunSnapshot {
                 snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,
+                chat_rights: None,
                 ticket_store_id: None,
                 evaluator_version: semantics_version.as_str().into(),
                 bundle_digest: digest,

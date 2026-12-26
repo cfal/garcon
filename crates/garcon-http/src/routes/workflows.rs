@@ -817,8 +817,9 @@ fn run_origin(url: &Url) -> ExecutorResult<Option<WorkflowRunOriginKind>> {
     let origin = match query_value(url, "origin").as_deref() {
         None => None,
         Some("manual") => Some(WorkflowRunOriginKind::Manual),
+        Some("chat") => Some(WorkflowRunOriginKind::Chat),
         Some("schedule") => Some(WorkflowRunOriginKind::Schedule),
-        Some(_) => return Err(invalid_query("origin must be manual or schedule")),
+        Some(_) => return Err(invalid_query("origin must be manual, chat or schedule")),
     };
     Ok(origin)
 }

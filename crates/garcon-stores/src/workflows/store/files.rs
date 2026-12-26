@@ -475,7 +475,8 @@ pub(in crate::workflows) fn project(
     let encoded = serde_json::to_string(&summary)?;
     if !attempts_changed {
         let updated = db.execute(
-            "UPDATE workflow_runs SET status=?2, archived=?3, updated_at=?4, summary_json=?5,
+            "UPDATE workflow_runs SET report_claimed=(SELECT report_claimed FROM execution_state WHERE id=?1),
+             status=?2, archived=?3, updated_at=?4, summary_json=?5,
              claimed=?6, unresolved=?7, references_json=CASE WHEN ?3 THEN NULL ELSE coalesce(?8,references_json) END
              WHERE id=?1",
             params![
@@ -496,13 +497,14 @@ pub(in crate::workflows) fn project(
     let links = collect_run_links(db, &CancellationToken::new(), id)?;
     db.execute(
         "INSERT INTO workflow_runs(id,evaluator_version,status,origin_kind,archived,updated_at,
-           claimed,unresolved,summary_json,links_json,references_json)
+           claimed,unresolved,summary_json,links_json,references_json,report_claimed)
          SELECT id,evaluator_version,status,origin_kind,archived,updated_at,
-           ?2,?3,?4,?5,?6
+           ?2,?3,?4,?5,?6,report_claimed
          FROM execution_state WHERE id=?1
          ON CONFLICT(id) DO UPDATE SET status=excluded.status, archived=excluded.archived,
            updated_at=excluded.updated_at, claimed=excluded.claimed, unresolved=excluded.unresolved,
            summary_json=excluded.summary_json, links_json=excluded.links_json,
+           report_claimed=excluded.report_claimed,
            references_json=CASE WHEN excluded.archived THEN NULL
              ELSE coalesce(excluded.references_json, workflow_runs.references_json) END",
         params![

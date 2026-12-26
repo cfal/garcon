@@ -119,7 +119,8 @@ async fn workflow_metadata_is_separate_from_chat_previews_and_pruned_on_detach()
                 .register_workflow_run(
                     id.clone(),
                     crate::registry_contracts::WorkflowRunEntry {
-                        definition_id: "definition".into(),
+                        parent_chat_id: None,
+                        definition_id: Some("definition".into()),
                         project_path: "/fixture".into(),
                         executor_id: "local".into(),
                         title: "Example".into(),

@@ -5,7 +5,7 @@ use std::{
 
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 use garcon_contract::workflows::{
-    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOrigin,
+    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOriginKind,
     WorkflowSettings,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
@@ -50,8 +50,8 @@ impl From<WorkflowDiagnostic> for PrepareError {
 
 pub(super) struct RunContext {
     pub(super) run_id: String,
-    pending_bypass: BTreeMap<String, WorkflowSettings>,
-    pub(super) scheduled: bool,
+    pub(super) pending_bypass: BTreeMap<String, WorkflowSettings>,
+    pub(super) origin: WorkflowRunOriginKind,
     pub(super) approved_scopes: Vec<garcon_contract::workflows::WorkflowSettings>,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
@@ -66,9 +66,10 @@ impl RunContext {
 }
 
 pub(super) struct Candidate {
+    run_only: bool,
     has_prior_receipt: bool,
     pub(super) operation_id: String,
-    action_id: String,
+    pub(super) action_id: String,
     pub(super) kind: WorkflowOperationKind,
     pub(super) data: WorkflowData,
     fork_source: Option<String>,
@@ -92,6 +93,7 @@ impl Candidate {
     fn from_record(record: OperationRecord, pending_with_receipt: &BTreeSet<String>) -> Self {
         Self {
             has_prior_receipt: pending_with_receipt.contains(&record.id),
+            run_only: record.origin == OperationOrigin::RunOnly,
             operation_id: record.id,
             action_id: record.action_id,
             kind: record.kind,
@@ -103,6 +105,7 @@ impl Candidate {
     fn from_admitted(operation: NewOperation) -> Option<Self> {
         operation.kind.launches().then(|| Self {
             has_prior_receipt: false,
+            run_only: false,
             operation_id: operation.id,
             action_id: operation.action_id,
             kind: operation.kind,
@@ -182,6 +185,16 @@ impl WorkflowDriver {
             events,
         } = loaded;
         let version = detail.summary.journal_version;
+        if matches!(&detail.summary.origin, garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id } if detail.snapshot.chat_rights.as_ref().is_none_or(|stored| &stored.chat_id != chat_id))
+        {
+            return self
+                .block(
+                    run_id,
+                    version,
+                    blocked("The run has no verified starting chat permissions."),
+                )
+                .await;
+        }
         if self
             .state
             .borrow()
@@ -196,6 +209,10 @@ impl WorkflowDriver {
             .budget
             .launch_limit
             .saturating_sub(detail.summary.budget.launches_used);
+        let allowed = || self.may_run(detail.snapshot.chat_rights.as_ref());
+        if !allowed() {
+            return self.defer(run_id, version, Retry::Rights);
+        }
         let job = LiveJob {
             target: Some(detail.snapshot.target.clone()),
             domain: live_domain(run_id, &detail.snapshot),
@@ -222,6 +239,9 @@ impl WorkflowDriver {
             return PassEnd::Done;
         }
         drop(permit);
+        if !allowed() {
+            return self.defer(run_id, version, Retry::Rights);
+        }
         let Frontier {
             commit,
             pending,
@@ -317,7 +337,16 @@ impl WorkflowDriver {
             if self.sealed() {
                 return PassEnd::Done;
             }
-            match self.read_turn(run_id, version, id, data).await {
+            match self
+                .read_turn(
+                    run_id,
+                    version,
+                    id,
+                    data,
+                    detail.snapshot.chat_rights.as_ref(),
+                )
+                .await
+            {
                 Some(PassEnd::Again) => recorded_turn = true,
                 Some(end) => return end,
                 None => {}
@@ -342,19 +371,27 @@ impl WorkflowDriver {
                 .drive_workspace(run_id, version, operation_id, data, &detail.snapshot)
                 .await;
         }
+        use garcon_contract::script_permissions::ScriptTurnProfile;
+        let origin = detail.summary.origin.kind();
+        let (script_profile, fork_permissions) = match origin {
+            WorkflowRunOriginKind::Manual => (
+                ScriptTurnProfile::Interactive,
+                ManagedForkPermissionPolicy::ApprovedDestination,
+            ),
+            WorkflowRunOriginKind::Schedule | WorkflowRunOriginKind::Chat => (
+                ScriptTurnProfile::Unattended,
+                ManagedForkPermissionPolicy::SourceCeiling,
+            ),
+        };
         let run = Rc::new(RunContext {
             run_id: run_id.to_owned(),
-            scheduled: detail.summary.origin != WorkflowRunOrigin::Manual,
+            origin,
             approved_scopes: detail.approved_scopes,
             pending_bypass: detail.pending_bypass,
             snapshot: detail.snapshot,
             version,
-            script_profile: if detail.summary.origin == WorkflowRunOrigin::Manual {
-                garcon_contract::script_permissions::ScriptTurnProfile::Interactive
-            } else {
-                garcon_contract::script_permissions::ScriptTurnProfile::Unattended
-            },
-            fork_permissions: fork_permissions(&detail.summary.origin),
+            script_profile,
+            fork_permissions,
         });
         let mut candidates: Vec<Candidate> = pending
             .into_iter()
@@ -468,6 +505,15 @@ impl WorkflowDriver {
         signals: &BTreeMap<String, String>,
         cancellation: &CancellationToken,
     ) -> PassEnd {
+        let Ok(rights) = run
+            .snapshot
+            .chat_rights
+            .as_ref()
+            .map(|stored| self.rights(stored))
+            .transpose()
+        else {
+            return self.defer(&run.run_id, run.version, Retry::Rights);
+        };
         let targets: BTreeMap<_, _> = run
             .snapshot
             .program
@@ -475,6 +521,7 @@ impl WorkflowDriver {
             .iter()
             .filter_map(|action| {
                 script_target(action, &run.snapshot.target)
+                    .filter(|id| rights.as_ref().is_none_or(|r| r.target(id).is_ok()))
                     .map(|executor| (action.id.as_str(), executor))
             })
             .collect();
@@ -485,6 +532,9 @@ impl WorkflowDriver {
             Ok(waiting) => waiting,
             Err(reason) => return self.block(&run.run_id, run.version, reason).await,
         };
+        if !self.may_run(run.snapshot.chat_rights.as_ref()) {
+            return self.defer(&run.run_id, run.version, Retry::Rights);
+        }
         let generation = self.deps.admission.generation();
         let mut batch = LaunchBatch::new(&run.snapshot);
         let mut prepared = Vec::new();
@@ -539,7 +589,7 @@ impl WorkflowDriver {
                 return PassEnd::Again;
             }
             match result {
-                Ok(Some(ready)) => prepared.push(Submission::Launch(Box::new(ready))),
+                Ok(Some(ready)) => prepared.push(Submission::Launch(Rc::new(ready))),
                 Ok(None) => return PassEnd::Done,
                 Err(PrepareError::PlanUnavailable) => {
                     plan_unavailable = true;
@@ -557,7 +607,7 @@ impl WorkflowDriver {
                     return match self
                         .deps
                         .journal
-                        .refuse_launch(run.run_id.clone(), id, super::bounded(&reason))
+                        .refuse_operation(run.run_id.clone(), id, super::bounded(&reason))
                         .await
                     {
                         Ok(()) => PassEnd::Again,
@@ -608,6 +658,7 @@ impl WorkflowDriver {
                 &run.run_id,
                 run.version,
                 Retry::Targets {
+                    rights: run.snapshot.chat_rights.clone().map(Rc::new),
                     plan: plan_unavailable.then(|| static_executors(&run.snapshot)),
                     scripts: waiting,
                     offline,
@@ -659,6 +710,8 @@ impl WorkflowDriver {
                 Some(confirmed_source(run, checkpoint)?)
             }
         };
+        self.authorize_destination(run, action, &candidate.data)
+            .map_err(PrepareError::InvocationRefused)?;
         let launch = self
             .deps
             .admission
@@ -666,7 +719,7 @@ impl WorkflowDriver {
                 batch,
                 &LaunchCheck {
                     data: &candidate.data,
-                    scheduled: run.scheduled,
+                    origin: run.origin,
                     approved_scopes: &run.approved_scopes,
                     run_id: &run.run_id,
                     action,
@@ -706,6 +759,7 @@ impl WorkflowDriver {
         }
         Ok(Some(Prepared {
             signal: signals.get(&candidate.operation_id).cloned(),
+            run_only: candidate.run_only,
             operation_id: candidate.operation_id,
             kind: candidate.kind,
             data: candidate.data,
@@ -713,14 +767,6 @@ impl WorkflowDriver {
             source: source.map(|checkpoint| checkpoint.capture),
             launch,
         }))
-    }
-}
-
-fn fork_permissions(origin: &WorkflowRunOrigin) -> ManagedForkPermissionPolicy {
-    if *origin == WorkflowRunOrigin::Manual {
-        ManagedForkPermissionPolicy::ApprovedDestination
-    } else {
-        ManagedForkPermissionPolicy::SourceCeiling
     }
 }
 

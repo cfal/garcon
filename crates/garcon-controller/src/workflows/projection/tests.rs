@@ -73,7 +73,7 @@ fn review_choices() -> Vec<WorkflowChoice> {
     ]
 }
 
-fn draft_bundle() -> WorkflowBundle {
+fn unsaved_bundle() -> WorkflowBundle {
     WorkflowBundle {
         run_defaults: None,
         entry: "main.py".into(),
@@ -85,17 +85,17 @@ fn draft_bundle() -> WorkflowBundle {
 fn snapshot() -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
             .as_str()
             .into(),
-        bundle_digest: draft_bundle().digest(),
+        bundle_digest: unsaved_bundle().digest(),
         target: WorkflowTarget {
-            model_spec: None,
-            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
+            ..Default::default()
         },
         name: "Example".into(),
         inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),
@@ -312,16 +312,16 @@ fn run_status_folds_store_state_and_attention() {
     published.archived_at = Some("2025-01-03T00:00:00.000Z".into());
     let view = run_view(&published);
     assert!(view.archived);
-    assert!(!view.is_draft_test);
+    assert!(!view.is_unsaved);
     assert_eq!(
         serde_json::to_value(view.published).unwrap(),
         json!({"definitionId":"review","revision":3})
     );
     assert_eq!(view.journal_version.get(), 7);
-    let draft = run_view(&summary(RunStatus::Active, RunAttention::default()));
-    assert!(!draft.archived);
-    assert!(draft.is_draft_test);
-    assert!(draft.published.is_none());
+    let unsaved = run_view(&summary(RunStatus::Active, RunAttention::default()));
+    assert!(!unsaved.archived);
+    assert!(unsaved.is_unsaved);
+    assert!(unsaved.published.is_none());
     let mut huge = summary(RunStatus::Active, RunAttention::default());
     huge.journal_version = u64::MAX;
     assert_eq!(run_view(&huge).journal_version, JsSafeU64::MAX);
@@ -389,7 +389,8 @@ async fn sidebar_rows_join_current_membership_and_preserve_moved_descendants() {
                 .register_workflow_run(
                     run.clone(),
                     WorkflowRunEntry {
-                        definition_id: "definition".into(),
+                        parent_chat_id: None,
+                        definition_id: Some("definition".into()),
                         project_path: "/project".into(),
                         executor_id: "local".into(),
                         title: "Workflow".into(),
@@ -1246,7 +1247,7 @@ impl Live {
 
 fn source_ref(sequence: u32) -> WorkflowSourceRef {
     WorkflowSourceRef {
-        bundle_digest: draft_bundle().digest(),
+        bundle_digest: unsaved_bundle().digest(),
         relative_file: "main.py".into(),
         line: sequence + 3,
         range: None,
@@ -1278,7 +1279,7 @@ fn new_operation(
 fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     let workspace = tempfile::tempdir().unwrap();
     let live = Live::open(workspace.path());
-    let bundle = draft_bundle();
+    let bundle = unsaved_bundle();
     live.block(live.journal.start_run(StartRunRequest {
         receipt: Receipt {
             actor: "user-a".into(),
@@ -1286,7 +1287,7 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
             intent_digest: format!("intent-{}", "start"),
         },
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(PinnedBundle {
                 digest: bundle.digest(),
                 bundle,
@@ -1364,7 +1365,7 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
         .collect();
     assert_eq!(view.run.status, WorkflowRunStatus::NeedsAttention);
     assert_eq!(view.run.journal_version.get(), live.version());
-    assert!(view.run.is_draft_test);
+    assert!(view.run.is_unsaved);
     assert_eq!(trace[&write.id].fork_from, None);
     assert_eq!(trace[&write.id].source, Some(source_ref(0)));
     assert_eq!(trace[&second_fix.id].source, Some(source_ref(2)));
@@ -1525,7 +1526,7 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
         signals: BTreeMap::new(),
         source: None,
     }];
-    let bundle = draft_bundle();
+    let bundle = unsaved_bundle();
     live.block(live.journal.start_run(StartRunRequest {
         receipt: Receipt {
             actor: "user-a".into(),
@@ -1533,7 +1534,7 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
             intent_digest: "intent-start".into(),
         },
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(PinnedBundle {
                 digest: bundle.digest(),
                 bundle,

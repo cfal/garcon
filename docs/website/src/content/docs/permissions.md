@@ -37,7 +37,7 @@ CLI automation should retrieve current status and use `permission-decision` or `
 
 Each executor owns the Script rules for assistants that run there. The rules cover [Garcon Script](/garcon-script/) blocks and legacy agent commands, and one decision covers both. Open **Settings > Server > Executors** and choose **Permissions** beside an executor. Disconnected machines stay editable.
 
-Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, watch or read child turns, list agents and models, and read schedules. Off disables Script.
+Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, watch or read child turns, list agents and models, and read schedules and saved workflows. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. Off disables Script.
 
 | Preset | Script behavior within the selected scope |
 | --- | --- |

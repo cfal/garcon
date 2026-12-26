@@ -45,7 +45,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 			previewDigest: server.previewDigest ?? `sha256:preview-${revision}`,
 			bundleDigest: `sha256:bundle-${revision}`,
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: server.bypass || revision === 99,
@@ -68,7 +68,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 				archived: false,
 				bundleDigest: 'sha256:bundle-1',
 				journalVersion: 1,
-				isDraftTest: false,
+				isUnsaved: false,
 				origin: { kind: 'manual' },
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
@@ -162,6 +162,9 @@ describe('saved launch', () => {
 			inputSchema: { topic: 'text' },
 			actions: [{ id: 'review', kind: 'agent', choices: [], signals: {}, settings: { agentId: 'codex', inheritsProject: true } }],
 		});
+		expect(screen.getByRole('link', { name: '1000000000000001' }).getAttribute('href')).toContain('/chat/1000000000000001');
+		await fireEvent.click(screen.getByText('Workflow source'));
+		expect(screen.getByText('return {}')).toBeTruthy();
 		await fireEvent.click(screen.getByText('Run defaults'));
 		const topic = screen.getByRole('textbox', { name: /topic/ });
 		await fireEvent.input(topic, { target: { value: 'Original' } });

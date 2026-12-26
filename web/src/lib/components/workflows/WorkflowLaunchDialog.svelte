@@ -1,14 +1,12 @@
 <script lang="ts">
+	import WorkflowSavedSource from './WorkflowSavedSource.svelte';
 	import { stableJsonStringify, type JsonObject } from '$shared/json';
 	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
-		type WorkflowAction,
 		type WorkflowBudget,
 		type WorkflowLaunchSource,
 		type WorkflowRun,
-		type WorkflowRunDefaults,
-		type WorkflowSchema,
 		type WorkflowTarget,
 	} from '$shared/workflow-types';
 	import { roleModelAvailable } from './workflow-role-model.js';
@@ -26,15 +24,15 @@
 	import WorkflowPreviewApproval from './WorkflowPreviewApproval.svelte';
 	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
+	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+
 	let {
+		prepared,
 		title,
 		source,
-		inputSchema,
-		actions,
 		previousInputs,
 		previousTarget,
 		previousBudget,
-		defaults,
 		earlier = false,
 		receipt,
 		onstarted,
@@ -43,16 +41,17 @@
 		previousInputs?: JsonObject;
 		previousTarget?: WorkflowTarget;
 		previousBudget?: WorkflowBudget;
+		prepared: WorkflowPreparedRevision;
 		title: string;
 		source: () => WorkflowLaunchSource;
-		inputSchema: WorkflowSchema;
-		actions: WorkflowAction[];
-		defaults?: WorkflowRunDefaults;
 		earlier?: boolean;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
+	const inputSchema = $derived(prepared.program?.inputs ?? {});
+	const actions = $derived(prepared.program?.actions ?? []);
+	const defaults = $derived(prepared.bundle.runDefaults);
 	const executors = getExecutors();
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();
@@ -261,6 +260,7 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="min-w-0 space-y-3 text-sm" data-workflow-launch>
+			<WorkflowSavedSource {prepared} />
 			{#if Object.keys(inputSchema).length > 0}
 				<WorkflowLaunchInputs
 					schema={inputSchema}

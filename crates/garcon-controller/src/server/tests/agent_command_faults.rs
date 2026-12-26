@@ -1105,6 +1105,7 @@ async fn drops_an_old_view_control_enqueued_after_reload_checks_the_queue_with_r
             title: "Synthetic receipt".into(),
             content: "Received message.".into(),
             detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                from_run_id: None,
                 from_chat_id: None,
             }),
         })))
@@ -1215,4 +1216,650 @@ fn activity_probe(fixture: &Fixture) -> (NativeTranscriptActivity, Rc<RefCell<Ve
         }),
     });
     (activity, warnings)
+}
+
+struct ReportFixture {
+    f: Fixture,
+    service: Rc<crate::workflows::WorkflowRunService>,
+    id: ChatId,
+    inputs: Rc<std::cell::Cell<usize>>,
+    _input: garcon_base::subscription::Subscription,
+}
+
+impl ReportFixture {
+    async fn open(case: &str) -> Self {
+        let busy = case == "busy";
+        let provider = Rc::new(Provider::default());
+        provider.steering_enabled.set(true);
+        provider
+            .steer_available
+            .set(busy || matches!(case, "uncertain" | "refused" | "shutdown"));
+        provider.steer_outcome_unknown.set(case == "uncertain");
+        provider.shutdown_steer.set(case == "shutdown");
+        provider.reject_steer.set(case == "refused");
+        provider.endpoint_fixture.set(case == "model-removed");
+        use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+        provider.resume_result.set(match case {
+            "program-missing" => Some(Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Agent program not found",
+            )
+            .into())),
+            "resume-refused" => Some(Err(AgentCallError::new(
+                AgentDeliveryOutcome::Rejected,
+                "Remote executor refused resume",
+            )
+            .into())),
+            _ => None,
+        });
+        let f = if case == "no-folder" {
+            provider::event_wiring::missing_project_fixture().await
+        } else {
+            Fixture::open_using(true, provider).await
+        };
+        grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
+        let inputs = Rc::new(std::cell::Cell::new(0));
+        let _input = f.ledger.subscribe_input_committed(Rc::new({
+            let inputs = inputs.clone();
+            move |_, _| inputs.set(inputs.get() + 1)
+        }));
+        let service = f
+            .controller
+            .resources
+            .workflows
+            .as_ref()
+            .unwrap()
+            .run_service()
+            .unwrap();
+        Self {
+            f,
+            service,
+            id: ChatId::parse_str("1783725900000124").unwrap(),
+            inputs,
+            _input,
+        }
+    }
+
+    async fn start(
+        &self,
+        id: &ChatId,
+        parent: &ChatId,
+        mut policy: garcon_stores::workflows::records::WorkflowChatRights,
+    ) -> u64 {
+        let service = &self.service;
+        let mut request = super::workflow_routes::sidebar_start(id);
+        policy.chat_id = parent.clone();
+        request.snapshot.chat_rights = Some(policy);
+        let started = service.journal.start_run(request).await.unwrap();
+        service
+            .registry
+            .register_workflow_run(
+                id.clone(),
+                garcon_chats::registry_contracts::WorkflowRunEntry {
+                    definition_id: None,
+                    parent_chat_id: Some(parent.clone()),
+                    title: "Review".into(),
+                    executor_id: "local".into(),
+                    project_path: "/synthetic".into(),
+                },
+            )
+            .await
+            .unwrap();
+        started.run.journal_version
+    }
+
+    async fn complete(&self, case: &str) {
+        self.inputs.set(0);
+        let f = &self.f;
+        let service = &self.service;
+        let id = &self.id;
+        use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
+        let parent = ChatId::parse_str(CHAT).unwrap();
+        if case == "idle" {
+            let store = f.store.clone();
+            f.provider.before_resume.set(Some(Box::new(move |_| {
+                let rows = fixture_rows(&store, CHAT).unwrap();
+                assert!(serde_json::to_string(&rows).unwrap().contains("fromRunId"));
+            })));
+        }
+        let mut rights = service.driver.workflow_ceiling(&parent).unwrap();
+        if case == "model-removed" {
+            use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+            service
+                .registry
+                .update_chat(
+                    CHAT,
+                    garcon_chats::store::ChatRegistryPatch {
+                        model: Some("unexposed-model".into()),
+                        api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
+                        model_endpoint_id: Some(NonEmptyTrimmedString::new(
+                            http_settings::ENDPOINT,
+                        )),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .unwrap();
+        }
+        match case {
+            "moved" => rights.source.executor_id = "prior".into(),
+            "disabled" => script_policy_denials::disable_local_scripts(f).await,
+            _ => {}
+        }
+        let expected_version = self.start(id, &parent, rights).await;
+        service
+            .journal
+            .commit(
+                id.to_string(),
+                JournalCommit {
+                    expected_version,
+                    operations: vec![],
+                    subscriptions: vec![],
+                    deliveries: vec![],
+                    terminal: Some(if case == "failed" {
+                        RunTerminal::Failed {
+                            diagnostic: garcon_contract::workflows::WorkflowDiagnostic {
+                                code: "TEST".into(),
+                                message: "Failure details".into(),
+                                severity: garcon_contract::workflows::WorkflowSeverity::Error,
+                                source: None,
+                            },
+                        }
+                    } else {
+                        RunTerminal::Completed {
+                            result: json!("Private result"),
+                        }
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn rows(&self, case: &str) -> String {
+        let f = &self.f;
+        let id = &self.id;
+        let busy = case == "busy";
+        let _pin = probe_fixture_writer(&f.store, CHAT).await;
+        let failed_start = matches!(case, "model-removed" | "program-missing" | "resume-refused");
+        let rows = timeout(WAIT, async {
+            loop {
+                let rows = serde_json::to_string(&f.rows(CHAT).unwrap()).unwrap();
+                if rows.contains("fromRunId")
+                    && (if failed_start {
+                        !f.execution().owns_execution(CHAT)
+                    } else if busy {
+                        !f.provider.steers.borrow().is_empty()
+                    } else {
+                        !f.provider.resumed.borrow().is_empty()
+                    })
+                {
+                    break rows;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("workflow report missing for {case}"));
+        assert_eq!(rows.matches("fromRunId").count(), 1);
+        assert!(
+            rows.contains(id.as_str())
+                && rows.contains(if case == "failed" {
+                    "Failure details"
+                } else {
+                    "completed"
+                }),
+            "{case}"
+        );
+        rows
+    }
+
+    async fn assert_resume(&self, case: &str, disclosed: bool, count: usize) {
+        let rows = self.rows(case).await;
+        let f = &self.f;
+        let id = &self.id;
+        assert_eq!(rows.contains("Private result"), disclosed, "{case}");
+        let resumed = f.provider.resumed.borrow();
+        let input = resumed.last().unwrap();
+        assert!(input.starts_with(&format!("<garcon-message from=\"{id}\">\nWorkflow ")));
+        assert_eq!(input.contains("Private result"), disclosed, "{case}");
+        assert_eq!(resumed.len(), count);
+        assert_eq!(self.inputs.get(), 0);
+    }
+
+    async fn close(self) {
+        drop(self.service);
+        timeout(WAIT, self.f.close()).await.unwrap();
+    }
+}
+#[tokio::test]
+async fn workflow_report_shows_only_permitted_details() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["idle", "moved", "disabled", "failed"] {
+                let report = ReportFixture::open(case).await;
+                report.complete(case).await;
+                report.assert_resume(case, case == "idle", 1).await;
+                report.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_precedes_a_failed_resume() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["program-missing", "resume-refused", "model-removed"] {
+                let report = ReportFixture::open(case).await;
+                let f = &report.f;
+                let service = &report.service;
+                report.complete(case).await;
+                report.rows(case).await;
+                assert!(
+                    service.journal.pending_reports().await.unwrap().is_empty(),
+                    "{case}"
+                );
+                assert_eq!(
+                    f.provider.resumed.borrow().len(),
+                    usize::from(case != "model-removed"),
+                    "{case}"
+                );
+                provider::event_wiring::assert_error_in_list_and_snapshot(f).await;
+
+                report.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_rechecks_the_chat_before_reserving() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["no-folder", "new-model", "stop-waiting"] {
+                let report = ReportFixture::open(case).await;
+                let f = &report.f;
+                let service = &report.service;
+                let id = &report.id;
+                let inspection = matches!(case, "new-model" | "stop-waiting").then(|| {
+                    let (entered, waiting) = oneshot::channel();
+                    let (release, held) = oneshot::channel();
+                    f.provider.project_barrier.set(Some((entered, held)));
+                    (waiting, release)
+                });
+                let reservations = Rc::new(std::cell::Cell::new(0));
+                let _turns = f.execution().on_turn_started({
+                    let reservations = reservations.clone();
+                    move |_, _| {
+                        reservations.set(reservations.get() + 1);
+                        Ok(())
+                    }
+                });
+                report.complete(case).await;
+                if let Some((waiting, release)) = inspection {
+                    timeout(WAIT, waiting).await.unwrap().unwrap();
+                    let chats = f.controller.chats();
+                    let lock = &chats.execution.start_commands.support.chat_mutation_lock;
+                    lock.run_exclusive(
+                        &format!("chat:{CHAT}"),
+                        || async {
+                            release.send(()).unwrap();
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            assert_eq!(reservations.get(), 0);
+                            if case == "new-model" {
+                                service
+                                    .registry
+                                    .update_chat(
+                                        CHAT,
+                                        garcon_chats::store::ChatRegistryPatch {
+                                            model: Some("updated-model".into()),
+                                            ..Default::default()
+                                        },
+                                    )
+                                    .unwrap();
+                                f.provider.before_resume.set(Some(Box::new(|request| {
+                                    assert_eq!(request.context.model, "updated-model");
+                                })));
+                            } else {
+                                chats
+                                    .execution
+                                    .session_commands
+                                    .queue
+                                    .stop_active_turn(CHAT)
+                                    .await
+                                    .unwrap();
+                            }
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
+                if matches!(case, "no-folder" | "stop-waiting") {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    assert_eq!(reservations.get(), 0, "{case}");
+                    assert_eq!(
+                        service.journal.pending_reports().await.unwrap(),
+                        [id.as_str()]
+                    );
+                    assert!(f.provider.resumed.borrow().is_empty());
+                } else {
+                    report.assert_resume(case, true, 1).await;
+                }
+                report.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_waits_for_a_receiving_chat() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["archived", "deleted", "handoff", "stop"] {
+                let report = ReportFixture::open(case).await;
+                let f = &report.f;
+                let service = &report.service;
+                let id = &report.id;
+                let parent = ChatId::parse_str(CHAT).unwrap();
+                let mut release = if case == "stop" {
+                    Some(http_queue::start_held_run(f).await.1)
+                } else {
+                    None
+                };
+                if case != "stop" {
+                    service
+                        .settings
+                        .set_archived(CHAT.into(), true, |_| true)
+                        .await
+                        .unwrap();
+                }
+                report.complete(case).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(
+                    service.journal.pending_reports().await.unwrap(),
+                    [id.to_string()],
+                    "{case}"
+                );
+                assert!(
+                    f.execution()
+                        .read_chat_execution_control(CHAT)
+                        .await
+                        .unwrap()
+                        .control_entries
+                        .is_empty()
+                );
+                if case == "stop" {
+                    let (status, _, body) = f
+                        .http(
+                            "POST",
+                            "stop",
+                            json!({"chatId":CHAT,"clientRequestId":"stop-report","agentId":AGENT}),
+                        )
+                        .await;
+                    assert_eq!(status, 200, "{body}");
+                    release.take().unwrap().send(()).unwrap();
+                } else {
+                    if case == "deleted" {
+                        service
+                            .registry
+                            .remove_chat(
+                                &parent,
+                                garcon_chats::store::ChatRemovalReason::UserDeletion,
+                            )
+                            .unwrap();
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        assert!(f.provider.resumed.borrow().is_empty());
+                        report.close().await;
+                        continue;
+                    }
+                    if case == "handoff" {
+                        let project = service
+                            .registry
+                            .get_chat(CHAT)
+                            .unwrap()
+                            .project_path
+                            .clone();
+                        service
+                            .registry
+                            .install_agent_ownership(
+                                CHAT,
+                                None,
+                                project,
+                                garcon_chats::store::ChatRegistryPatch {
+                                    agent_ownership_epoch: Some(uuid::Uuid::new_v4().to_string()),
+                                    ..Default::default()
+                                },
+                            )
+                            .await
+                            .unwrap();
+                    }
+                    service
+                        .settings
+                        .set_archived(CHAT.into(), false, |_| true)
+                        .await
+                        .unwrap();
+                }
+                report
+                    .assert_resume(case, case != "handoff", if case == "stop" { 2 } else { 1 })
+                    .await;
+                report.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_passes_unavailable_or_stale_reports() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["damaged", "missing", "stale", "offline", "disconnected"] {
+                let report = ReportFixture::open(case).await;
+                let f = &report.f;
+                let service = &report.service;
+                let id = &report.id;
+                let parent = ChatId::parse_str(CHAT).unwrap();
+                let rights = service.driver.workflow_ceiling(&parent).unwrap();
+                if matches!(case, "damaged" | "missing" | "stale") {
+                    service
+                        .settings
+                        .set_archived(CHAT.into(), true, |_| true)
+                        .await
+                        .unwrap();
+                }
+                let previous = "1783725900000123";
+                let stop = async |previous: &str, owner: &ChatId| {
+                    report
+                        .start(&ChatId::parse_str(previous).unwrap(), owner, rights.clone())
+                        .await;
+                    let mut receipt = super::workflow_routes::sidebar_start(previous).receipt;
+                    receipt.operation_id = format!("stop-{previous}");
+                    service
+                        .journal
+                        .stop(garcon_stores::workflows::records::StopRequest {
+                            receipt,
+                            run_id: previous.into(),
+                        })
+                        .await
+                        .unwrap();
+                };
+                if matches!(case, "damaged" | "missing" | "stale") {
+                    stop(previous, &parent).await;
+                    if case == "stale" {
+                        assert!(
+                            service
+                                .journal
+                                .set_report_claimed(previous.into(), true)
+                                .await
+                                .unwrap()
+                        );
+                        rusqlite::Connection::open(
+                            f._root.path().join("workspace/workflows.sqlite"),
+                        )
+                        .unwrap()
+                        .execute(
+                            "UPDATE workflow_runs SET report_claimed=0 WHERE id=?",
+                            [previous],
+                        )
+                        .unwrap();
+                    }
+                }
+                if case == "offline" {
+                    let remote = f
+                        .controller
+                        .chats()
+                        .execution
+                        .start_commands
+                        .manager
+                        .create(
+                            json!({"label":"Offline worker","direction":"executor-connects"}),
+                            Some("https://fixture.invalid".into()),
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    let executor =
+                        garcon_contract::executors::parse_executor_id(&json!(remote.id)).unwrap();
+                    for n in 0..4 {
+                        let owner = ChatId::parse_str(&format!("178372590000023{n}")).unwrap();
+                        let mut entry = service.registry.get_chat(CHAT).unwrap();
+                        entry.executor_id = garcon_js::OptionalNullable::some(executor.clone());
+                        service
+                            .registry
+                            .add_chat(NewChatRegistryEntry {
+                                id: owner.clone(),
+                                entry,
+                            })
+                            .unwrap();
+                        stop(&format!("178372590000033{n}"), &owner).await;
+                    }
+                }
+                let mut stalled = Vec::new();
+                if case == "disconnected" {
+                    for n in 0..4 {
+                        let owner = ChatId::parse_str(&format!("178372590000023{n}")).unwrap();
+                        idle_ledger_residency::add_session_chat(f, &owner).await;
+                        let (entered, waiting) = oneshot::channel();
+                        let (disconnect, held) = oneshot::channel();
+                        f.provider
+                            .resume_admission_barrier
+                            .set(Some((entered, held)));
+                        stop(&format!("178372590000033{n}"), &owner).await;
+                        timeout(WAIT, waiting).await.unwrap().unwrap();
+                        stalled.push(disconnect);
+                    }
+                }
+                report.complete(case).await;
+                if matches!(case, "missing" | "damaged") {
+                    let path = f
+                        ._root
+                        .path()
+                        .join("workspace/workflow-runs")
+                        .join(previous)
+                        .join("journal.sqlite");
+                    if case == "missing" {
+                        std::fs::rename(&path, path.with_extension("offline")).unwrap();
+                    } else {
+                        rusqlite::Connection::open(path)
+                            .unwrap()
+                            .execute(
+                                "UPDATE execution_state SET terminal_json='{' WHERE id=?",
+                                [previous],
+                            )
+                            .unwrap();
+                    }
+                }
+                if matches!(case, "damaged" | "missing" | "stale") {
+                    assert_eq!(
+                        service.journal.pending_reports().await.unwrap(),
+                        [previous, id.as_str()]
+                    );
+                    service
+                        .settings
+                        .set_archived(CHAT.into(), false, |_| true)
+                        .await
+                        .unwrap();
+                }
+                if case == "disconnected" {
+                    report.rows(case).await;
+                    assert_eq!(stalled.len(), 4);
+                    drop(stalled);
+                    timeout(WAIT, f.execution().wait_for_dispatches())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(service.journal.pending_reports().await.unwrap().is_empty());
+                    assert_eq!(f.provider.resumed.borrow().len(), 5);
+                } else {
+                    report.assert_resume(case, true, 1).await;
+                    if case == "stale" {
+                        assert!(service.journal.pending_reports().await.unwrap().is_empty());
+                    }
+                    if case == "offline" {
+                        assert_eq!(service.journal.pending_reports().await.unwrap().len(), 4);
+                    }
+                }
+                report.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_steers_once_and_retries_only_definite_refusals() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["busy", "uncertain", "refused", "shutdown"] {
+                let report = ReportFixture::open(case).await;
+                let f = &report.f;
+                let service = &report.service;
+                let id = &report.id;
+                let release = http_queue::start_held_run(f).await.1;
+                report.complete(case).await;
+                if case == "busy" {
+                    let rows = report.rows(case).await;
+                    assert!(rows.contains("Private result"));
+                    assert_eq!(report.inputs.get(), 0);
+                    let expected = format!(
+                        "<garcon-message from=\"{id}\">\nWorkflow completed. \"Synthetic sidebar\"\n\
+                        \"Private result\"\n</garcon-message>"
+                    );
+                    let check_steer = || {
+                        let steers = f.provider.steers.borrow();
+                        assert_eq!(steers.len(), 1);
+                        assert_eq!(steers[0].chat_id, CHAT);
+                        assert_eq!(steers[0].input, expected);
+                    };
+                    check_steer();
+                    release.send(()).unwrap();
+                    timeout(WAIT, f.execution().wait_for_dispatches())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    check_steer();
+                    assert_eq!(f.provider.resumed.borrow().len(), 1);
+                    assert!(service.journal.pending_reports().await.unwrap().is_empty());
+                } else {
+                    timeout(WAIT, async {
+                        while f.provider.steers.borrow().is_empty() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    release.send(()).unwrap();
+                    if case == "uncertain" {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        assert!(service.journal.pending_reports().await.unwrap().is_empty());
+                        assert_eq!(f.provider.steers.borrow().len(), 1);
+                        assert_eq!(f.provider.resumed.borrow().len(), 1);
+                    } else {
+                        report.assert_resume(case, true, 2).await;
+                    }
+                }
+                report.close().await;
+            }
+        })
+        .await;
 }

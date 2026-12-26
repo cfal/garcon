@@ -7,6 +7,7 @@ mod pass;
 pub(crate) mod ports;
 mod recovery;
 mod resume;
+pub(crate) mod rights;
 mod sessions;
 mod signal_scripts;
 pub(crate) use sessions::SessionSlots;
@@ -115,12 +116,14 @@ struct DriverState {
 
 pub(crate) struct WorkflowDriver {
     this: Weak<WorkflowDriver>,
+    _chat_changes: garcon_base::subscription::Subscription,
     deps: DriverDeps,
     worker: EvaluationWorker<LiveJob, LiveReply>,
     gate: Semaphore,
     state: RefCell<DriverState>,
     probe_cancelled: Arc<AtomicBool>,
     timer_changed: Notify,
+    policy_changed: Notify,
     tasks: TaskTracker,
     workspace_gate: Semaphore,
     cancel: CancellationToken,
@@ -141,6 +144,20 @@ impl WorkflowDriver {
     fn with_budget(deps: DriverDeps, budget: EvaluationBudget) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
+            _chat_changes: deps.registry.subscribe(Rc::new({
+                let driver = this.clone();
+                move |event| {
+                    use garcon_chats::store::RegistryEvent::*;
+                    if !matches!(
+                        event,
+                        ChatReadUpdated(..) | ChatTagsUpdated(_) | ChatParentUpdated(_)
+                    ) && let Some(driver) = driver.upgrade()
+                    {
+                        driver.rights_changed();
+                    }
+                    Ok(())
+                }
+            })),
             deps,
             worker: EvaluationWorker::new(
                 "workflow-live",
@@ -152,6 +169,7 @@ impl WorkflowDriver {
             state: RefCell::default(),
             probe_cancelled: Arc::default(),
             timer_changed: Notify::new(),
+            policy_changed: Notify::new(),
             tasks: TaskTracker::new(),
             workspace_gate: Semaphore::new(WORKSPACE_CONCURRENCY),
             cancel: CancellationToken::new(),
@@ -487,4 +505,4 @@ fn blocked(message: &str) -> WorkflowDiagnostic {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

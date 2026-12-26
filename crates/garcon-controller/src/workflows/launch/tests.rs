@@ -60,11 +60,10 @@ fn program() -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
-        model_spec: None,
-        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
+        ..Default::default()
     }
 }
 
@@ -458,6 +457,7 @@ async fn names_each_effectful_executor_and_provider_as_a_run_target() {
 fn snapshot(target: WorkflowTarget, preview_digest: String, inputs: WorkflowData) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: SEMANTICS_VERSION.to_owned(),
         bundle_digest: "sha256:bundle".into(),
@@ -722,11 +722,12 @@ workflow(name="Example", inputs={"ready":"boolean"}, run=run)
         })).unwrap();
         let values = inputs(json!({"ready":true}));
         let mut run = snapshot(target(), String::new(), values);
-        let (validated, _) = validator
+        let (validated, _, _) = validator
             .validate(
                 bundle.clone(),
                 Some((&run.target, &run.inputs)),
                 &tokio_util::sync::CancellationToken::new(),
+                false,
             )
             .await
             .unwrap();
@@ -838,7 +839,7 @@ async fn dynamic_signal_admission_defers_only_script_outages() {
     let check = LaunchCheck {
         run_id: "run",
         data: &run.inputs,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &producer,
         fork_source: None,
@@ -1032,7 +1033,7 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
     let mut check = LaunchCheck {
         run_id: "run",
         data: &data,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &step,
         fork_source: None,
@@ -1052,10 +1053,11 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
         assert!(!resume_bypass_allowed(false, None, &current));
         assert!(!resume_bypass_allowed(true, Some(&approved), &current));
     }
-    check.scheduled = true;
+    use garcon_contract::workflows::WorkflowRunOriginKind;
+    check.origin = WorkflowRunOriginKind::Schedule;
     assert!(admission.recheck(&mut batch, &check).await.is_err());
     assert!(batch.pending_bypass.is_none());
-    check.scheduled = false;
+    check.origin = WorkflowRunOriginKind::Manual;
     *context.provider_revision.borrow_mut() = 2;
     assert!(admission.recheck(&mut batch, &check).await.is_err());
     assert!(batch.pending_bypass.is_none());
@@ -1148,7 +1150,7 @@ async fn manual_preview_consent_covers_the_same_dynamic_route_only() {
     let mut check = LaunchCheck {
         run_id: "run",
         data: &values,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &step,
         fork_source: None,

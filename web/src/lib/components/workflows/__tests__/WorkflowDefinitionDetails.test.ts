@@ -14,6 +14,11 @@ import {
 } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import WorkflowDefinitionDetails from '../WorkflowDefinitionDetails.svelte';
 
+vi.mock('$lib/context', async original => ({
+	...await original<typeof import('$lib/context')>(),
+	getChatSessions: () => ({ byId: { '1700000000000001': { title: 'Plan the release' } } }),
+}));
+
 afterEach(cleanup);
 
 const DEFINITION_ID = 'definition-synthetic';
@@ -23,7 +28,9 @@ function save(
 	name = 'Synthetic choice',
 	digest = `sha256:synthetic-${number}`,
 ): WorkflowDefinition {
-	return { definitionId: DEFINITION_ID, name, revision: number, bundleDigest: digest };
+	return { definitionId: DEFINITION_ID, name, revision: number, bundleDigest: digest,
+		...(number === 1 ? { savedByChatId: '1700000000000001' } : {}),
+	};
 }
 
 function bundleFor(digest: string): WorkflowBundle {
@@ -130,6 +137,7 @@ describe('WorkflowDefinitionDetails', () => {
 	it('keeps history collapsed and selects an earlier save with earlier-save actions', async () => {
 		const mounted = await mountDetails();
 		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		expect(screen.getByRole('link', { name: 'Plan the release' }).getAttribute('href')).toContain('/chat/1700000000000001');
 		const row = element<HTMLInputElement>('[data-workflow-revision="1"]');
 		const label = row.closest('label');
 		expect(label?.textContent).toContain('Synthetic choice');

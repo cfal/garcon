@@ -189,6 +189,12 @@ impl ExecutionRuntimeApi for ProjectFaultRuntime {
     }
 }
 
+pub(in crate::server::tests::agent_command_faults) async fn missing_project_fixture() -> Fixture {
+    let (fixture, project) = project_fault_fixture(None).await;
+    project.missing.set(true);
+    fixture
+}
+
 async fn project_fault_fixture(
     transport: Option<crate::telegram::TelegramTransport>,
 ) -> (Fixture, Rc<ProjectFaults>) {
@@ -769,7 +775,9 @@ fn assert_failed_before_a_ledger_run(fixture: &Fixture, content: &str) {
     );
 }
 
-async fn assert_error_in_list_and_snapshot(fixture: &Fixture) {
+pub(in crate::server::tests::agent_command_faults) async fn assert_error_in_list_and_snapshot(
+    fixture: &Fixture,
+) {
     let list = api(fixture, "GET", "chats", Value::Null).await;
     let chat = list["sessions"]
         .as_array()

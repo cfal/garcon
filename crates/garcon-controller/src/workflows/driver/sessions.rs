@@ -251,6 +251,7 @@ impl WorkflowDriver {
     pub(super) async fn wait_for_session(
         &self,
         run: &str,
+        rights: Option<&garcon_stores::workflows::records::WorkflowChatRights>,
         demand: SessionDemand<'_>,
         live: &LiveAttempt,
     ) -> bool {
@@ -264,6 +265,10 @@ impl WorkflowDriver {
             }
             let mut waiter = None;
             loop {
+                if !self.may_run(rights) {
+                    self.readmit(run);
+                    return false;
+                }
                 let Some(required) = self.needs_session(demand) else {
                     self.readmit(run);
                     return false;
@@ -281,6 +286,7 @@ impl WorkflowDriver {
                     () = live.retired.cancelled() => return false,
                     () = live.cancelling.cancelled() => return false,
                     () = waiter.step.notified() => {}
+                    () = self.policy_changed.notified(), if rights.is_some()=>{}
                 }
                 if self.is_fenced(run) {
                     break;

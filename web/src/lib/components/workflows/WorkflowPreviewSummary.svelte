@@ -31,6 +31,12 @@
 </script>
 
 <section class="min-w-0 space-y-2 text-xs [overflow-wrap:anywhere]" data-workflow-preview-summary>
+	{#if preview.controllerActions.used?.length}
+		<p data-workflow-operations>
+			<strong>{m.workflow_operations_used()}</strong>
+			{preview.controllerActions.used.map((key) => capabilityLabels[key]()).join(' · ')}
+		</p>
+	{/if}
 	{#if capabilities.length}
 		<details data-workflow-controller-actions>
 			<summary class="cursor-pointer font-medium">

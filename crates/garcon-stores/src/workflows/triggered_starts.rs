@@ -44,8 +44,8 @@ impl Identity {
             return Err(invalid("A trigger requires a published revision."));
         }
         let key = match &mut origin {
-            WorkflowRunOrigin::Manual => {
-                return Err(invalid("A trigger requires an automatic run origin."));
+            WorkflowRunOrigin::Manual | WorkflowRunOrigin::Chat { .. } => {
+                return Err(invalid("A trigger requires a schedule origin."));
             }
             WorkflowRunOrigin::Schedule {
                 schedule_id,
@@ -147,7 +147,7 @@ pub(super) fn start(
         revision,
     } = &request.source
     else {
-        return Err(invalid("A trigger cannot start a draft workflow."));
+        return Err(invalid("A trigger cannot start an unsaved workflow."));
     };
     let identity = Identity::new(&request.receipt, definition_id, *revision, origin)?;
     if let Some(TriggeredStart(outcome)) = identity.recorded(db)? {

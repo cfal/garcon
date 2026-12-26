@@ -727,11 +727,12 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
     );
     assert!(!f.store.get(&id).unwrap().enabled);
     dispatch.plan.set(1);
-    assert!(
-        !f.scheduler
-            .has_enabled_workflow_schedule("synthetic-workflow")
+    assert_eq!(
+        f.scheduler
+            .paused_workflow_schedules("synthetic-workflow")
             .await
-            .unwrap()
+            .unwrap(),
+        Some(1)
     );
     dispatch.deleted.set(true);
     assert!(try_enroll(&f, 2).await.is_err());
@@ -748,17 +749,19 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
         .await
         .unwrap();
     assert!(f.store.get(&id).unwrap().enabled);
-    assert!(
+    assert_eq!(
         f.scheduler
-            .has_enabled_workflow_schedule("synthetic-workflow")
+            .paused_workflow_schedules("synthetic-workflow")
             .await
-            .unwrap()
+            .unwrap(),
+        None
     );
-    assert!(
-        !f.scheduler
-            .has_enabled_workflow_schedule("other")
+    assert_eq!(
+        f.scheduler
+            .paused_workflow_schedules("other")
             .await
-            .unwrap()
+            .unwrap(),
+        Some(0)
     );
 }
 
@@ -961,7 +964,7 @@ async fn an_uncertain_pause_write_stops_scheduling_without_stopping_startup() {
     assert_eq!(armed_jobs(&f), 0);
     assert!(f.scheduler.snapshot().run_log.is_empty());
     let error: Box<dyn std::error::Error> = store
-        .has_enabled_workflow_schedule("synthetic-workflow")
+        .paused_workflow_schedules("synthetic-workflow")
         .unwrap_err()
         .into();
     assert_eq!(

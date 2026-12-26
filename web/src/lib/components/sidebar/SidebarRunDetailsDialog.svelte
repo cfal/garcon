@@ -73,6 +73,7 @@
 	});
 
 	function originLabel(origin: WorkflowRunOrigin): string {
+		if (origin.kind === 'chat') return `${runOriginLabel(origin.kind)} · ${origin.chatId}`;
 		if (origin.kind === 'manual') return runOriginLabel(origin.kind);
 		return `${runOriginLabel(origin.kind)} · ${m.workflow_run_schedule_evidence({
 			id: origin.scheduleId,
@@ -126,7 +127,7 @@
 						/>
 					</div>
 					{#if definitionId === null}
-						{@render plainFact(m.sidebar_run_details_definition_id(), m.workflow_run_draft_test())}
+						{@render plainFact(m.sidebar_run_details_definition_id(), m.workflow_run_unsaved())}
 					{:else}
 						<ChatDetailsTextField
 							label={m.sidebar_run_details_definition_id()}

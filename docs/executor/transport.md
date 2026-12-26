@@ -581,7 +581,13 @@ Protocol revision 135 adds `start_chat`, `resume_chat`, `stop_chat`, `watch_turn
 Protocol revision 139 adds the transcript search role, raises the per-chat
 snippet limit to 20, and carries `textLimit` and the optional `textTruncated`
 row marker for chat reads. Encoded answers together can occupy 1 MiB.
-Each individual value remains limited to 64 KiB.
+Each individual value remains limited to 64 KiB. A parent reply carries
+`replyFrom` in the user message presentation.
+
+Protocol revision 140 adds the [workflow calls](../garcon-script-reference.md)
+and the `workflows` permission for creating, updating and deleting saved
+workflows. A workflow report is a transcript notice with `fromRunId` linking to
+the run.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

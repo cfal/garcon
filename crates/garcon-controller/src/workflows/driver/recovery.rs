@@ -22,7 +22,9 @@ pub(super) struct Deferred {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Retry {
+    Rights,
     Targets {
+        rights: Option<std::rc::Rc<garcon_stores::workflows::records::WorkflowChatRights>>,
         plan: Option<BTreeSet<String>>,
         scripts: BTreeSet<String>,
         offline: BTreeSet<String>,
@@ -36,6 +38,10 @@ pub(super) enum Retry {
 impl Retry {
     fn diagnostic(&self) -> WorkflowDiagnostic {
         match self {
+            Self::Rights => diagnostic(
+                "workflow-permission-required",
+                "The chat that started this run may no longer use scripts or run child chats. The run will continue when access is restored.",
+            ),
             Self::Targets { plan: Some(_), .. } => diagnostic(
                 "workflow-executor-unavailable",
                 "Waiting for the executors required by the workflow launch plan.",
@@ -96,6 +102,22 @@ impl WorkflowDriver {
             .get(id)
             .filter(|d| d.version == version)
             .map(|d| d.retry.diagnostic())
+    }
+
+    pub(in crate::workflows) fn rights_changed(&self) {
+        self.policy_changed.notify_waiters();
+        let ids: Vec<_> = self
+            .state
+            .borrow()
+            .deferred
+            .iter()
+            .filter(|(_, d)| d.retry == Retry::Rights)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.clear_deferred(&id);
+            self.wake(&id);
+        }
     }
 
     pub(super) fn clear_deferred(&self, id: &str) {
@@ -242,8 +264,15 @@ impl WorkflowDriver {
             }
             let mut pending = BTreeMap::new();
             let mut targets = BTreeSet::new();
-            for (id, deferred) in self.state.borrow().deferred.iter() {
-                if let Retry::Targets { scripts, .. } = &deferred.retry {
+            for (id, deferred) in self.state.borrow_mut().deferred.iter_mut() {
+                if let Retry::Targets {
+                    scripts, rights, ..
+                } = &deferred.retry
+                {
+                    if !self.may_run(rights.as_deref()) {
+                        deferred.retry = Retry::Rights;
+                        continue;
+                    }
                     targets.extend(scripts.iter().cloned());
                     pending.insert(id.clone(), deferred.version);
                 }
@@ -263,10 +292,11 @@ impl WorkflowDriver {
                 let Some(retry) = retry else { continue };
                 let resume = match &retry {
                     Retry::Targets {
+                        rights,
                         plan,
                         scripts,
                         offline,
-                    } => {
+                    } if self.may_run(rights.as_deref()) => {
                         !scripts.is_disjoint(&ready)
                             || offline
                                 .iter()

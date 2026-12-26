@@ -41,6 +41,7 @@ export const scriptRuleLabels: Record<ScriptPermissionKey, () => string> = {
 	answer_requests: m.script_permissions_rule_answer_requests,
 	reply_parent: m.script_permissions_rule_reply_parent,
 	schedules: m.script_permissions_rule_schedules,
+	workflows: m.script_permissions_rule_workflows,
 	read_tickets: m.permission_rule_read_tickets,
 	write_tickets: m.permission_rule_write_tickets,
 };
@@ -62,6 +63,7 @@ const outsideAnyChat = new Set<ScriptPermissionKey>([
 	...childChatKeys,
 	...thisChatKeys,
 	...ticketKeys,
+	'workflows',
 ]);
 
 export const scriptGroups: readonly {
@@ -76,6 +78,7 @@ export const scriptGroups: readonly {
 		keys: SCRIPT_PERMISSION_KEYS.filter((key) => !outsideAnyChat.has(key)),
 	},
 	{ id: 'this-chat', label: m.script_permissions_group_this_chat, keys: thisChatKeys },
+	{ id: 'workflows', label: m.workflow_sidebar_title, keys: ['workflows'] },
 	{ id: 'tickets', label: m.permission_group_tickets, keys: ticketKeys },
 ];
 

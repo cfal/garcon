@@ -73,6 +73,7 @@ fn summary(id: &str) -> WorkflowSidebarRun {
         name: format!("Synthetic {id}"),
         status: WorkflowRunStatus::Running,
         origin: WorkflowRunOrigin::Manual,
+        parent_chat_id: None,
         definition_id: Some("synthetic-definition".into()),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
         journal_version: JsSafeU64::ONE,
@@ -100,7 +101,8 @@ async fn register_registry(registry: &Rc<ChatRegistry>, id: &str) {
         .register_workflow_run(
             ChatId::parse_str(id).unwrap(),
             WorkflowRunEntry {
-                definition_id: "synthetic-definition".into(),
+                parent_chat_id: None,
+                definition_id: Some("synthetic-definition".into()),
                 project_path: "/synthetic".into(),
                 executor_id: "local".into(),
                 title: format!("Synthetic {id}"),

@@ -40,7 +40,7 @@ See the [CLI search reference](/cli-reference/#search-and-chat-history) for phra
 
 [Workflow runs](/workflows/#runs-in-the-sidebar) share the list and accept the same queries. `workflow:` matches every run, `workflow:release` matches runs whose name contains that text, `workflow:"Release notes"` matches runs of the saved workflow with that exact name, and `workflow:id:<id>` matches one saved workflow by its stable identity across renames and revisions. Add `is:archived` to include archived runs.
 
-`title:`, `project:`, `status:`, `is:`, `id:` and the time filters apply to runs as well, and plain text matches a run by its name and project path. `tag:`, `agent:`, `model:`, `parent:` and `source:` match chats only. Transcript hits belong to chats, so a run appears when its own summary matches. **View runs** in Workflows sets the sidebar filter to the runs of one saved workflow. Clear the search to restore the combined list.
+`title:`, `project:`, `status:`, `is:`, `id:` and the time filters apply to runs as well, and plain text matches a run by its name and project path. `parent:` matches chats and runs under a chat. `tag:`, `agent:`, `model:` and `source:` match chats only. Transcript hits belong to chats, so a run appears when its own summary matches. **View runs** in Workflows sets the sidebar filter to the runs of one saved workflow. Clear the search to restore the combined list.
 
 ## Enable transcript search
 

@@ -14,6 +14,7 @@ fn success(value: ScriptReturn) -> ScriptResultEnvelope {
 fn workspace_effects_are_bound_to_mutating_operations() {
     use crate::script::ScriptFunction;
     let result = success(ScriptReturn::Null).with_effects(vec![ScriptEffect::Workspace {
+        run_id: None,
         call_index: 0,
         operation: ScriptFunction::AddRow,
         status: ScriptEffectStatus::Accepted,

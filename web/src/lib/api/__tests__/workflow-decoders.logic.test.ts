@@ -72,7 +72,7 @@ describe('workflow boundary decoders', () => {
 		const run = {
 			runId: 'run-synthetic', origin: { kind: 'manual' }, status: 'completed', name: 'Synthetic run',
 			published: { definitionId: 'synthetic-definition', revision: 2 }, archived: false,
-			bundleDigest: 'sha256:bundle', journalVersion: 4, isDraftTest: false,
+			bundleDigest: 'sha256:bundle', journalVersion: 4, isUnsaved: false,
 			createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:01Z',
 		} satisfies WorkflowRun;
 		expect(decodeRunResponse({ run })).toEqual({ run });
@@ -182,7 +182,7 @@ describe('workflow boundary decoders', () => {
 
 	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
 		const legacy = { entry: 'main.py', files: { 'main.py': 'return {}' } };
-		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
+		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/5 monty-1.7.0' };
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
@@ -257,7 +257,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 7,
-				isDraftTest: true,
+				isUnsaved: true,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:01Z',
 			},
@@ -332,7 +332,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 1,
-				isDraftTest: false,
+				isUnsaved: false,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
 			},
@@ -396,7 +396,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 4,
-				isDraftTest: false,
+				isUnsaved: false,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
 			},
@@ -474,7 +474,7 @@ describe('workflow boundary decoders', () => {
 			previewDigest: 'sha256:preview',
 			bundleDigest: 'sha256:bundle',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [
 				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
 			],
@@ -512,7 +512,7 @@ describe('workflow boundary decoders', () => {
 		const preview = {
 			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
 			controllerActions: { scope: 'workspace', capabilities: [] },
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0', requiresBypassConfirmation: false,
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0', requiresBypassConfirmation: false,
 			budget: { maxLaunches: 1 }, diagnostics: [],
 			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
 		};
@@ -532,10 +532,14 @@ describe('workflow boundary decoders', () => {
 			slotUtc: '2026-12-10T09:00:00.000Z',
 		};
 		expect(runOrigin(scheduled, 'run.origin')).toEqual(scheduled);
+		const chat = { kind: 'chat', chatId: '1700000000000001' };
+		expect(runOrigin(chat, 'run.origin')).toEqual(chat);
 		for (const [origin, path] of [
 			[undefined, 'run.origin'],
 			[null, 'run.origin'],
 			[{ kind: 'unknown' }, 'run.origin.kind'],
+			[{ kind: 'chat', chatId: 'wrong' }, 'run.origin.chatId'],
+			[{ ...chat, scheduleId: 'a' }, 'run.origin.scheduleId'],
 			[{ kind: 'schedule' }, 'run.origin.scheduleId'],
 			[{ kind: 'schedule', scheduleId: 'schedule-a' }, 'run.origin.slotUtc'],
 			[

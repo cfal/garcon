@@ -330,7 +330,7 @@
 						{#if isTerminalRunStatus(run.status)}<span class="sr-only">{statusLabel}</span>{/if}
 						<span class="sr-only">{originLabel}</span>
 						{#if run.definitionId === undefined}
-							<span class="sr-only">{m.workflow_run_draft_test()}</span>
+							<span class="sr-only">{m.workflow_run_unsaved()}</span>
 						{/if}
 					{/if}
 					{@render attentionBadges(inlineBadges, row.selected)}
@@ -419,8 +419,8 @@
 						>{originLabel}</span
 					>
 					{#if run.definitionId === undefined}
-						<span class="shrink-0 truncate" data-sidebar-workflow-draft-test
-							>{m.workflow_run_draft_test()}</span
+						<span class="shrink-0 truncate" data-sidebar-workflow-unsaved
+							>{m.workflow_run_unsaved()}</span
 						>
 					{/if}
 					{#if run.linksTruncated}

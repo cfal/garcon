@@ -89,6 +89,10 @@ children. They return the same results as the child calls.
 when the call began. It refuses the calling chat and all its ancestors.
 Waiting messages are paused.
 
+## Start a workflow
+
+Ask the assistant to call `list_workflows()`, then start the chosen ID with `start_child_workflow(workflow=workflow_id, inputs=...)`. It can also supply a complete workflow with `source=`. Review any approval request for commands, locations and permission modes. A chat can start a run independently of its own turn. Use `list_child_workflows()` and `get_child_workflow(run_id)` to follow it, or `stop_child_workflow(run_id)` to stop it.
+
 ## Write a block
 
 Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.

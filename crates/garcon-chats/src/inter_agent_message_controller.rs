@@ -771,6 +771,7 @@ fn received_message_notice(from: Option<&ChatId>, body: &str) -> ServerControlRe
         content: body.to_owned(),
         detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
             from_chat_id: from.cloned(),
+            from_run_id: None,
         }),
     }
 }

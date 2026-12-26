@@ -266,6 +266,7 @@ fn delivery_presentation(
     command: &str,
 ) -> ScriptApprovalPresentation {
     ScriptApprovalPresentation {
+        workflow: None,
         summary: summary.into(),
         details: vec![target, workspace::approval_preview(command.to_owned())],
     }
@@ -1226,6 +1227,7 @@ mod tests {
         assert_eq!(
             delivery_effect(1, None, PreambleRejected, None),
             ScriptEffect::Workspace {
+                run_id: None,
                 call_index: 1,
                 operation: ScriptFunction::ReplyParent,
                 status: Rejected,

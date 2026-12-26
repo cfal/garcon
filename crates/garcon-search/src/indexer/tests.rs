@@ -388,8 +388,7 @@ async fn interrupted_role_index_is_rebuilt_while_requests_wait() {
         Some(rusqlite::ErrorCode::OperationInterrupted)
     );
     drop(db);
-    let db = open_or_create_search_database(&path).unwrap().db;
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut build = test_fault::hold(crate::fault_points::ROLE_INDEX_BUILD, &path);
     let slot = indexer_slot();
     let deadline = Duration::from_secs(3);
     assert!(matches!(
@@ -398,16 +397,27 @@ async fn interrupted_role_index_is_rebuilt_while_requests_wait() {
     ));
     let worker = slot.worker().unwrap();
     worker.start_maintenance();
+    tokio::time::timeout(deadline, build.entered())
+        .await
+        .unwrap();
+    let admitted = std::cell::Cell::new(0);
     let status = || {
-        worker.request([IndexerRequest::StatusSnapshot], None, deadline, |_| {
-            Response::Complete
-        })
+        let input = std::iter::once(IndexerRequest::StatusSnapshot)
+            .inspect(|_| admitted.set(admitted.get() + 1));
+        worker.request(input, None, deadline, |_| Response::Complete)
     };
-    let requests = async { tokio::join!(status(), status(), status()) };
-    tokio::pin!(requests);
-    tokio::select! {biased; _=&mut requests => panic!("requests ran before index maintenance"), ()=ready(())=>{}}
-    db.execute_batch("COMMIT").unwrap();
-    let (a, b, c) = requests.await;
+    let (a, b, c) = (status(), status(), status());
+    tokio::pin!(a, b, c);
+    for request in [&mut a, &mut b, &mut c] {
+        tokio::select! { biased;
+            _ = request => panic!("request finished during index maintenance"),
+            () = ready(()) => {},
+        }
+        assert_eq!(admitted.get(), 0);
+    }
+    build.release();
+    let (a, b, c) = tokio::join!(a, b, c);
+    assert_eq!(admitted.get(), 3);
     for reply in [a, b, c] {
         assert!(matches!(reply, Ok(IndexerEvent::Status { .. })));
     }

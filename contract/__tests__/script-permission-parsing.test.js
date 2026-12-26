@@ -21,7 +21,7 @@ test('presets are complete, Privileged asks before answering requests and Standa
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(14);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(15);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
 	expect(scriptPreset('privileged').answer_requests).toBe('ask');
@@ -111,6 +111,31 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 		effective: policy(false, () => denied),
 	};
 	expect(parseChatScriptPolicySnapshot(off)).toEqual(off);
+});
+
+test('workflow plans survive a policy snapshot only as complete single-use approvals', () => {
+	const step = {
+		location: 'source:2', text: 'pwd', command: true, addsData: true, resume: false, outside: false,
+		alternatives: [], executor: 'local', folder: '/project', mode: null, agent: null, model: null,
+		scripts: null, route: null,
+	};
+	const workflow = { inputs: '{}', source: 'source', steps: [step] };
+	const approval = { ...snapshot.approval, operation: { ...operation, workflow } };
+	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
+	expect(read({})?.approval).toEqual(approval);
+	const version = { revision: 2, savedAt: '2026-12-01T00:00:00Z', savedByChatId: '1000000000000001' };
+	const update = { ...operation, workflow: { ...workflow, steps: [], previousSource: 'before', version } };
+	expect(read({ operation: { ...operation, workflow: { ...workflow, version: { ...version, savedByChatId: 'bad' } } } })).toBeNull();
+	expect(read({ operation: update })?.approval.operation).toEqual(update);
+	expect(read({ operation: { ...operation, workflow: { ...workflow, previousSource: 1 } } })).toBeNull();
+	expect(read({ allowsSession: true })).toBeNull();
+	const full = 'é'.repeat(32 * 1024);
+	expect(read({ operation: { ...operation, workflow: { ...workflow, source: full } } })).not.toBeNull();
+	for (const invalid of [null, { ...workflow, source: 1 }, { ...workflow, source: full + 'x' }, { ...workflow, steps: [{ ...step, mode: 'other' }] },
+		{ ...workflow, steps: [{ ...step, alternatives: [2] }] }]) {
+		expect(read({ operation: { ...operation, workflow: invalid } })).toBeNull();
+	}
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, sessionGrants: [{ grantId: 'grant', operation: approval.operation }] })).toBeNull();
 });
 
 test('decodes independent scopes and rejects unreadable Script policies', () => {

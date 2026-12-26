@@ -342,6 +342,7 @@ async fn standard_schedule_writes_share_one_ask_rule() {
             exact_digest: [1; 32],
             session_scope_digest: Some([2; 32]),
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: "Schedule a prompt in this chat".into(),
                 details: vec![],
             },
@@ -397,6 +398,7 @@ async fn prior_disclosure_revoked_during_ask_cannot_admit_or_grant_the_next_call
         exact_digest: [1; 32],
         session_scope_digest: Some([2; 32]),
         presentation: ScriptApprovalPresentation {
+            workflow: None,
             summary: "Send a synthetic update".into(),
             details: vec![],
         },

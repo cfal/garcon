@@ -1,6 +1,6 @@
 export const SCRIPT_PERMISSION_KEYS = [
 	'run_child_chats', 'archive_child_chat', 'delete_child_chat', 'run_chats', 'read_chats', 'send_message', 'manage_chats',
-	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'read_tickets', 'write_tickets',
+	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'workflows', 'read_tickets', 'write_tickets',
 ] as const;
 
 export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
@@ -67,7 +67,30 @@ export interface RevokeScriptGrantRequest {
 	grantId: string;
 }
 
+export interface WorkflowApproval {
+    version?: { revision: number; savedAt: string; savedByChatId: string | null };
+    previousSource?: string;
+    inputs: string;
+    steps: {
+        addsData: boolean;
+        resume: boolean;
+        alternatives: string[];
+        route: string | null;
+        scripts: string | null;
+        location: string;
+        command: boolean;
+        text: string;
+        executor: string | null;
+        folder: string | null;
+        agent: string | null;
+        model: string | null;
+        mode: import('./chat-modes.js').PermissionMode | null;
+        outside: boolean;
+    }[];
+    source: string | null;
+}
 export interface ScriptApprovalPresentation {
+    workflow?: WorkflowApproval;
 	summary: string;
 	details: string[];
 }
@@ -153,7 +176,7 @@ export function scriptPreset(preset: ScriptPreset): ScriptRules {
 	}
 	if (preset === 'standard') {
 		for (const key of ['run_child_chats', 'delete_child_chat', 'run_chats', 'manage_chats', 'archive_chat', 'fork_chat',
-			'schedules', 'write_tickets'] as const) rules[key] = 'ask';
+			'schedules', 'workflows', 'write_tickets'] as const) rules[key] = 'ask';
 	}
 	if (preset === 'privileged') {
 		for (const key of SCRIPT_PERMISSION_KEYS) rules[key] = 'allow';

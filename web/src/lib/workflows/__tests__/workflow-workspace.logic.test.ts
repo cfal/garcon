@@ -391,7 +391,7 @@ function listedRun(runId: string, overrides: Partial<WorkflowRun> = {}): Workflo
 		archived: false,
 		bundleDigest: 'sha256:synthetic-review',
 		journalVersion: 3,
-		isDraftTest: false,
+		isUnsaved: false,
 		createdAt: '2026-12-11T00:00:00Z',
 		updatedAt: '2026-12-11T00:00:00Z',
 		...overrides,
@@ -483,7 +483,7 @@ describe('workflow source import', () => {
 		first.workspace.setOwner('owner-a');
 		const bundle = {
 			entry: 'main.py',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0' as const,
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0' as const,
 			files: {
 				'main.py': '# synthetic entry\r\nworkflow(name="Imported CRLF", run=run)\r\n',
 				'lib/helper.py': 'return {}\r\n',

@@ -8,7 +8,7 @@ import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } fro
 import { isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
 import type { ScriptLimit } from './script-permissions.js';
 
-export const WORKFLOW_SEMANTICS = 'garcon-workflows/4 monty-1.7.0' as const;
+export const WORKFLOW_SEMANTICS = 'garcon-workflows/5 monty-1.7.0' as const;
 export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS;
 
 export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSemanticsVersion {
@@ -268,6 +268,7 @@ export interface WorkflowSimulateResponse {
 }
 
 export interface WorkflowDefinition {
+  savedByChatId?: string;
   definitionId: string;
   name: string;
   revision: number;
@@ -383,6 +384,8 @@ export function isWorkflowTurnResult(value: unknown): value is WorkflowTurnResul
 }
 
 export interface WorkflowTarget {
+  permissionMode?: PermissionMode;
+  scriptPermissions?: ScriptLimit;
   modelSpec?: WorkflowModelSpec;
   projectSpec?: WorkflowProjectSpec;
   executorId: string;
@@ -409,6 +412,7 @@ export type WorkflowControllerCapability =
   | 'resumeAgent' | 'stopAgent' | 'ticketRead' | 'ticketWrite' | 'schedulePrompt';
 
 export interface WorkflowControllerActions {
+  used?: WorkflowControllerCapability[];
   scope: 'workspace';
   capabilities: WorkflowControllerCapability[];
 }
@@ -433,6 +437,7 @@ export type WorkflowRunStatus =
   | 'running' | 'awaiting-decision' | 'needs-attention' | 'completed' | 'failed' | 'stopped' | 'abandoned';
 export type WorkflowRunOrigin =
   | { kind: 'manual' }
+  | { kind: 'chat'; chatId: string }
   | { kind: 'schedule'; scheduleId: string; slotUtc: string };
 export type WorkflowRunOriginKind = WorkflowRunOrigin['kind'];
 
@@ -452,6 +457,7 @@ export function isWorkflowRunStatus(value: unknown): value is WorkflowRunStatus 
 
 const RUN_ORIGIN_KEYS: Record<WorkflowRunOriginKind, readonly string[]> = {
   manual: ['kind'],
+  chat: ['kind', 'chatId'],
   schedule: ['kind', 'scheduleId', 'slotUtc'],
 };
 
@@ -461,12 +467,19 @@ export function parseWorkflowRunOrigin(
   fail: (field: string) => never,
 ): WorkflowRunOrigin {
   const source = isRecord(value) ? value : fail(path);
-  const kind = source.kind === 'manual' || source.kind === 'schedule'
+  const kind = source.kind === 'manual' || source.kind === 'chat' || source.kind === 'schedule'
     ? source.kind
     : fail(`${path}.kind`);
   const unknown = Object.keys(source).find((key) => !RUN_ORIGIN_KEYS[kind].includes(key));
   if (unknown !== undefined) fail(`${path}.${unknown}`);
   if (kind === 'manual') return { kind };
+  if (kind === 'chat') {
+    try {
+      return { kind, chatId: parseChatId(source.chatId) };
+    } catch {
+      return fail(`${path}.chatId`);
+    }
+  }
   const scheduleId = typeof source.scheduleId === 'string'
     ? source.scheduleId
     : fail(`${path}.scheduleId`);
@@ -490,7 +503,7 @@ export interface WorkflowRun {
   archived: boolean;
   bundleDigest: string;
   journalVersion: number;
-  isDraftTest: boolean;
+  isUnsaved: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -511,6 +524,7 @@ export interface WorkflowSidebarAttention {
   budgetLimited: number;
 }
 export interface WorkflowSidebarRun {
+  parentChatId?: string;
   projectPath: string;
   executorId: string;
   isArchived: boolean;

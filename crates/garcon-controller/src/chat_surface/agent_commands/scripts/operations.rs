@@ -44,6 +44,7 @@ use workspace::schedules::Change as ScheduleChange;
 
 #[derive(Clone)]
 pub(super) struct Operations {
+    pub workflows: std::cell::OnceCell<std::rc::Weak<crate::workflows::WorkflowRunService>>,
     pub feeds: Rc<garcon_chats::chat_transient_feed::ChatTransientFeedStore>,
     pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
@@ -76,6 +77,7 @@ mod archive_child;
 mod delegation;
 mod messaging;
 mod watches;
+mod workflows;
 mod workspace;
 
 pub(super) struct CheckedSend {
@@ -281,6 +283,7 @@ impl Operations {
             ScriptCall::StartChat(input) | ScriptCall::StartChildChat(input) => {
                 executor_target(&input.executor_id)
             }
+            ScriptCall::StartChildWorkflow(input) => executor_target(&input.executor_id),
             ScriptCall::ListAgents(input) => executor_target(&input.executor_id),
             ScriptCall::ListModels(input) => executor_target(&input.executor_id),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
@@ -314,6 +317,14 @@ impl Operations {
             ScriptCall::ChatId
             | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
+            | ScriptCall::GetWorkflow(_)
+            | ScriptCall::CreateWorkflow(_)
+            | ScriptCall::UpdateWorkflow(_)
+            | ScriptCall::DeleteWorkflow(_)
+            | ScriptCall::ListWorkflows { .. }
+            | ScriptCall::ListChildWorkflows { .. }
+            | ScriptCall::GetChildWorkflow { .. }
+            | ScriptCall::StopChildWorkflow { .. }
             | ScriptCall::ListChildren { .. }
             | ScriptCall::SearchTranscripts(_)
             | ScriptCall::ListPreambles(_)
@@ -367,6 +378,15 @@ impl Operations {
                 ScriptCall::StartChat(start) | ScriptCall::StartChildChat(start) => {
                     self.start_chat(&request, start, admission).await
                 }
+                ScriptCall::StartChildWorkflow(_)
+                | ScriptCall::GetWorkflow(_)
+                | ScriptCall::CreateWorkflow(_)
+                | ScriptCall::UpdateWorkflow(_)
+                | ScriptCall::DeleteWorkflow(_)
+                | ScriptCall::ListWorkflows { .. }
+                | ScriptCall::ListChildWorkflows { .. }
+                | ScriptCall::GetChildWorkflow { .. }
+                | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
                 ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
                 ScriptCall::ListChildren { limit, offset } => {
                     self.list_chats(
@@ -808,6 +828,7 @@ fn message_operation(
         exact_digest,
         session_scope_digest: Some(digest(&("send_message", exact_digest))?),
         presentation: ScriptApprovalPresentation {
+            workflow: None,
             summary: "Send a message to the listed chats".into(),
             details: targets
                 .iter()

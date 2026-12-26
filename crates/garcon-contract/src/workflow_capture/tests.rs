@@ -49,7 +49,7 @@ fn the_response_carries_the_shared_bundle_shape() {
         "executorId": "local",
         "rootPath": "/work/flows",
         "bundleDigest": "sha256:synthetic",
-        "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1\n"}},
+        "bundle": {"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1\n"}},
         "files": [{"path": "main.py", "revision": REVISION, "origin": "buffer"}]
     });
     let typed: WorkflowCaptureResponse = serde_json::from_value(body.clone()).unwrap();

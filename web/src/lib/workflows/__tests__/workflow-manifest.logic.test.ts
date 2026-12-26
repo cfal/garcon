@@ -190,7 +190,7 @@ describe('workflow manifest capture', () => {
 			})?.helpers,
 		).toEqual(['Lib.py']);
 		expect(parsed?.captured?.bundle.files['workflow.py']).toBe('x');
-		expect(parsed?.captured?.bundle.semanticsVersion).toBe('garcon-workflows/4 monty-1.7.0');
+		expect(parsed?.captured?.bundle.semanticsVersion).toBe('garcon-workflows/5 monty-1.7.0');
 		expect(parseManifestSnapshot({ executorId: 'local', projectPath: '/p', entry: '../x.py' })).toBeNull();
 	});
 });

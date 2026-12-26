@@ -12,7 +12,7 @@ function preview(): WorkflowPreviewResponse {
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:bundle-a',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 		actions: [
 			{
 				actionId: 'write',
@@ -63,6 +63,7 @@ describe('WorkflowPreviewSummary', () => {
 		const response = preview();
 		response.actions = [];
 		response.requiresBypassConfirmation = false;
+		response.controllerActions.used = ['listChats', 'ticketWrite'];
 		response.controllerActions.capabilities = [
 			'listChats',
 			'captureCheckpoint',
@@ -75,6 +76,7 @@ describe('WorkflowPreviewSummary', () => {
 			'schedulePrompt',
 		];
 		const { container } = render(WorkflowPreviewSummary, { preview: response });
+		expect(container.querySelector('[data-workflow-operations]')?.textContent).toContain('List chats · Write ticket');
 		const summary = screen.getByText(
 			'Can read, resume and stop chats, manage tickets and schedule prompts across the workspace',
 		);
@@ -170,12 +172,12 @@ describe('WorkflowPreviewSummary', () => {
 		expect(text).toMatch(/Manual bypass\s*\(inherited\)/);
 		expect(text).toContain('Ask for permission');
 		expect(text).toContain('echo synthetic');
-		expect(text).toContain('garcon-workflows/4 monty-1.7.0');
+		expect(text).toContain('garcon-workflows/5 monty-1.7.0');
 	});
 
 	it('shows named presets and Custom rules with plain labels, treating missing rules as denied', () => {
 		const response = preview();
-		response.semanticsVersion = 'garcon-workflows/4 monty-1.7.0';
+		response.semanticsVersion = 'garcon-workflows/5 monty-1.7.0';
 		response.actions[0] = {
 			...response.actions[0],
 			nativePointFork: false,

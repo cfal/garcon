@@ -1,3 +1,5 @@
+pub(crate) mod saved;
+pub(crate) mod script;
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -47,7 +49,7 @@ use super::{
     driver::WorkflowDriver,
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
     launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
-    program::ProgramValidator,
+    program::{Inspection, ProgramValidator},
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
         run_view,
@@ -171,6 +173,7 @@ struct PreparedStart {
     semantics: WorkflowSemanticsVersion,
     bundle_digest: String,
     plan: LaunchPlan,
+    inspection: Inspection,
 }
 
 impl PreparedStart {
@@ -198,6 +201,7 @@ impl PreparedStart {
                 source: self.source,
                 snapshot: RunSnapshot {
                     snapshot_version,
+                    chat_rights: None,
                     ticket_store_id: service.ticket_store_id(),
                     evaluator_version: self.semantics.as_str().to_owned(),
                     bundle_digest: self.bundle_digest,
@@ -217,12 +221,6 @@ impl PreparedStart {
             reservation,
         ))
     }
-}
-
-struct Program {
-    program: Option<WorkflowProgram>,
-    bundle_digest: String,
-    diagnostics: Vec<WorkflowDiagnostic>,
 }
 
 fn actor(principal: &WorkflowPrincipal) -> String {
@@ -275,6 +273,22 @@ fn run_only_segment(receipt: &Receipt) -> String {
     format!("run-only-{}", &hex[..hex.len().min(24)])
 }
 
+fn with_operations(
+    mut response: WorkflowPreviewResponse,
+    inspection: Inspection,
+) -> WorkflowPreviewResponse {
+    for (_, calls) in inspection {
+        for call in calls.unwrap_or_default() {
+            if let Some(capability) = call.capability()
+                && !response.controller_actions.used.contains(&capability)
+            {
+                response.controller_actions.used.push(capability);
+            }
+        }
+    }
+    response
+}
+
 fn manual_preview_digest(source: &RunSource, launch: &str) -> String {
     workflow_json_digest(serde_json::json!({"source": source, "launch": launch}))
 }
@@ -286,7 +300,7 @@ fn check_budget(budget: &WorkflowBudget) -> Result<(), DomainError> {
     Ok(())
 }
 
-fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic> {
+pub(super) fn first_error(diagnostics: &[WorkflowDiagnostic]) -> Option<&WorkflowDiagnostic> {
     diagnostics
         .iter()
         .find(|diagnostic| diagnostic.severity == WorkflowSeverity::Error)
@@ -336,31 +350,32 @@ impl WorkflowRunService {
         signal: &CancellationToken,
         bundle: WorkflowBundle,
         launch: Option<(&WorkflowTarget, &WorkflowData)>,
-    ) -> ExecutorResult<(Program, WorkflowBundle)> {
-        let (validated, bundle) = self.programs.validate(bundle, launch, signal).await?;
-        let valid = first_error(&validated.diagnostics).is_none();
-        Ok((
-            Program {
-                program: validated.program.filter(|_| valid),
-                bundle_digest: validated.bundle_digest,
-                diagnostics: validated.diagnostics,
-            },
-            bundle,
-        ))
+    ) -> ExecutorResult<(
+        garcon_contract::workflows::WorkflowValidateResponse,
+        WorkflowBundle,
+    )> {
+        let (validated, bundle, _) = self
+            .programs
+            .validate(bundle, launch, signal, false)
+            .await?;
+        Ok((validated, bundle))
     }
 
     async fn prepare_start(
         &self,
         source: WorkflowLaunchSource,
         target: &WorkflowTarget,
-        inputs: &WorkflowData,
-        inputs_digest: &str,
+        (inputs, inputs_digest): (&WorkflowData, &str),
         budget: &WorkflowBudget,
         signal: &CancellationToken,
+        inspect: bool,
     ) -> ExecutorResult<PreparedStart> {
         check_budget(budget)?;
         let (source, bundle) = self.source(source).await?;
-        let (program, bundle) = self.program(signal, bundle, Some((target, inputs))).await?;
+        let (program, bundle, inspection) = self
+            .programs
+            .validate(bundle, Some((target, inputs)), signal, inspect)
+            .await?;
         let semantics = bundle.semantics_version;
         let source_program = program.program.ok_or_else(preview_changed)?;
         let plan = plan_launch(
@@ -385,6 +400,7 @@ impl WorkflowRunService {
             semantics,
             bundle_digest: program.bundle_digest,
             plan,
+            inspection,
         })
     }
 
@@ -395,10 +411,10 @@ impl WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         if request.actor != request.receipt.actor
             || !browser_approver(&request.actor, request.actor_username.as_deref())
-            || request.origin == WorkflowRunOrigin::Manual
+            || !matches!(request.origin, WorkflowRunOrigin::Schedule { .. })
         {
             return Err(invalid(
-                "A triggered start requires the approved actor and an automatic origin.",
+                "A triggered start requires the approved actor and a schedule origin.",
             )
             .into());
         }
@@ -418,7 +434,9 @@ impl WorkflowRunService {
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
-        let (prepared, digest) = self.prepare_automatic(&request.launch, signal).await?;
+        let (prepared, digest) = self
+            .prepare_automatic(&request.launch, signal, false)
+            .await?;
         if digest != request.preview_digest {
             return Err(preview_changed().into());
         }
@@ -519,16 +537,18 @@ impl WorkflowRunService {
         request: TriggeredWorkflowPreview,
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
-        let (prepared, digest) = self.prepare_automatic(&request, signal).await?;
-        Ok(prepared
+        let (prepared, digest) = self.prepare_automatic(&request, signal, true).await?;
+        let response = prepared
             .plan
-            .response(digest, &prepared.bundle_digest, &request.budget))
+            .response(digest, &prepared.bundle_digest, &request.budget);
+        Ok(with_operations(response, prepared.inspection))
     }
 
     async fn prepare_automatic(
         &self,
         request: &TriggeredWorkflowPreview,
         signal: &CancellationToken,
+        inspect: bool,
     ) -> ExecutorResult<(PreparedStart, String)> {
         let prepared = self
             .prepare_start(
@@ -537,10 +557,10 @@ impl WorkflowRunService {
                     revision: request.revision,
                 },
                 &request.target,
-                &request.inputs,
-                &workflow_data_digest(&request.inputs),
+                (&request.inputs, &workflow_data_digest(&request.inputs)),
                 &request.budget,
                 signal,
+                inspect,
             )
             .await?;
         self.check_automatic(&prepared, signal)?;
@@ -594,6 +614,36 @@ impl WorkflowRunService {
         }
     }
 
+    pub(crate) async fn start_registered(
+        &self,
+        start: StartRunRequest,
+    ) -> ExecutorResult<WorkflowRun> {
+        let group = if let Some(rights) = &start.snapshot.chat_rights {
+            let chat_id = &rights.chat_id;
+            if !self.registry.snapshot().can_start_workflow(chat_id) {
+                return Err(invalid(
+                    "A workflow requires an existing chat outside a workflow run.",
+                )
+                .into());
+            }
+            let mut current = self.driver.workflow_ceiling(chat_id).map_err(invalid)?;
+            current.approved = rights.approved.clone();
+            current.approved_launches = rights.approved_launches.clone();
+            current.reference = rights.reference.clone();
+            if current != *rights {
+                return Err(preview_changed().into());
+            }
+            self.driver.rights(rights).map_err(invalid)?;
+            None
+        } else {
+            Some(SidebarGroup::from_launch(&start.snapshot))
+        };
+        let started = self.journal.start_run(start).await.map_err(store_error)?;
+        self.ensure_registered(&started.run, group).await?;
+        self.driver.wake(&started.result.run_id);
+        Ok(run_view(&started.run))
+    }
+
     async fn resume_start(&self, id: &str) -> ExecutorResult<WorkflowRun> {
         let summary = self
             .journal
@@ -612,20 +662,31 @@ impl WorkflowRunService {
     ) -> ExecutorResult<()> {
         let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
         if !self.registry.snapshot().workflow_runs.contains_key(&id) {
-            let group = match group {
-                Some(group) => group,
+            let (group, epoch) = match group {
+                Some(group) => (group, None),
                 None => {
-                    SidebarGroup::from_launch(&self.run_detail_record(&summary.id).await?.snapshot)
+                    let snapshot = self.run_detail_record(&summary.id).await?.snapshot;
+                    (
+                        SidebarGroup::from_launch(&snapshot),
+                        snapshot.chat_rights.map(|rights| rights.epoch),
+                    )
                 }
             };
             self.registry
                 .register_workflow_run(
                     id.clone(),
                     garcon_chats::registry_contracts::WorkflowRunEntry {
-                        definition_id: summary
-                            .definition_id
-                            .clone()
-                            .ok_or_else(|| invalid("Workflow run requires a saved definition."))?,
+                        definition_id: summary.definition_id.clone(),
+                        parent_chat_id: match &summary.origin {
+                            WorkflowRunOrigin::Chat { chat_id }
+                                if self.registry.snapshot().lookup(chat_id).is_some_and(
+                                    |(_, chat)| Some(&chat.agent_ownership_epoch) == epoch.as_ref(),
+                                ) =>
+                            {
+                                Some(chat_id.clone())
+                            }
+                            _ => None,
+                        },
                         title: summary.name.clone(),
                         executor_id: group.executor_id,
                         project_path: group.project_path,
@@ -911,11 +972,17 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (source, bundle) = self.source(body.source).await?;
-        let (program, bundle) = self
-            .program(request.signal(), bundle, Some((&body.target, &body.inputs)))
+        let (program, bundle, inspection) = self
+            .programs
+            .validate(
+                bundle,
+                Some((&body.target, &body.inputs)),
+                request.signal(),
+                true,
+            )
             .await?;
         let semantics = bundle.semantics_version;
-        let Some(source_program) = &program.program else {
+        let Some(source_program) = program.program.as_ref() else {
             return Ok(WorkflowPreviewResponse {
                 preview_digest: String::new(),
                 bundle_digest: program.bundle_digest,
@@ -942,11 +1009,12 @@ impl WorkflowRuns for WorkflowRunService {
             },
         )
         .await?;
-        Ok(plan.response(
+        let response = plan.response(
             manual_preview_digest(&source, &plan.preview_digest(&body.budget)),
             &program.bundle_digest,
             &body.budget,
-        ))
+        );
+        Ok(with_operations(response, inspection))
     }
 
     async fn start(
@@ -973,10 +1041,10 @@ impl WorkflowRuns for WorkflowRunService {
             .prepare_start(
                 body.source,
                 &body.target,
-                &body.inputs,
-                &inputs_digest,
+                (&body.inputs, &inputs_digest),
                 &body.budget,
                 request.signal(),
+                false,
             )
             .await?;
         if request.signal().is_cancelled() {
@@ -1002,11 +1070,7 @@ impl WorkflowRuns for WorkflowRunService {
             consent,
             self,
         )?;
-        let group = SidebarGroup::from_launch(&start.snapshot);
-        let started = self.journal.start_run(start).await.map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(group)).await?;
-        self.driver.wake(&started.result.run_id);
-        Ok(run_view(&started.run))
+        self.start_registered(start).await
     }
 
     async fn runs(
@@ -1046,6 +1110,12 @@ impl WorkflowRuns for WorkflowRunService {
             .driver
             .deferred_diagnostic(&page.detail.summary.id, page.detail.summary.journal_version);
         let mut view = run_page_view(page);
+        if pending
+            .as_ref()
+            .is_some_and(|d| d.code == "workflow-permission-required")
+        {
+            view.run.status = garcon_contract::workflows::WorkflowRunStatus::NeedsAttention;
+        }
         view.diagnostic = view.diagnostic.or(pending);
         Ok(view)
     }
@@ -1241,30 +1311,7 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        let fence = self.driver.fence(&body.run_id);
-        let stopped = self
-            .journal
-            .stop(StopRequest {
-                receipt,
-                run_id: body.run_id.clone(),
-            })
-            .await
-            .map_err(store_error)?;
-        self.driver.retire_evaluation(&body.run_id);
-        self.driver.cancel_workspace_call(&body.run_id);
-        self.driver
-            .cancel_run(
-                &body.run_id,
-                stopped
-                    .result
-                    .claimed
-                    .into_iter()
-                    .chain(stopped.result.unknown)
-                    .collect(),
-            )
-            .await;
-        drop(fence);
-        Ok(run_view(&stopped.run))
+        self.stop_run(body.run_id, receipt).await
     }
 
     async fn retry(

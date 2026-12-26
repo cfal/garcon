@@ -19,7 +19,7 @@
           "name": "Synthetic workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
             }
@@ -38,7 +38,7 @@
           "name": "Synthetic workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
             }
@@ -129,7 +129,7 @@
           "name": "Synthetic workflow updated",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic second result\"\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
             }
@@ -149,7 +149,7 @@
           "name": "Synthetic stale workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic stale result\"\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
             }

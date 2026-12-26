@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { archiveWorkflowRun, deleteWorkflowRun } from '$lib/api/workflows';
 import { afterEach, expect, it, vi } from 'vitest';
-import { projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { createWorkflowRunSearchMatcher } from '$lib/sidebar/search/workflow-run-search';
+import { chat, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { buildSidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 import {
 	buildSidebarWorkflowRows,
@@ -102,6 +103,118 @@ function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 			view.rerender(props(runs, runsAvailable)),
 	};
 }
+
+it.each(['awaiting-decision', 'needs-attention', 'failed'] as const)(
+	'keeps a nested %s run visible under the default idle filter and out of sibling moves',
+	(status) => {
+		const parent = '1700000000000000';
+		const started: WorkflowSidebarRun = {
+			...run(runId, []),
+			childChatIds: [],
+			status,
+			origin: { kind: 'chat', chatId: parent },
+			parentChatId: parent,
+			isPinned: true,
+		};
+		const sibling = { ...chat(child), parentChatId: parent, isPinned: true, isProcessing: true };
+		const entries = sidebarEntries([chat(parent), sibling], [started], [parent, child, runId], '');
+		const { rowModel } = buildSidebarChatListProjection(
+			projectionInput(entries.allChats, { groupingFields: [], hideIdleDelegatedChats: true }),
+		);
+		expect(rowModel.rows.some((row) => row.key === `run:${runId}`)).toBe(true);
+		expect(rowModel.rows.find((row) => row.key === `chat:${child}`)).toMatchObject({
+			reorderScopeIds: [child],
+		});
+	},
+);
+
+it('keeps the pinned run and its branch together as the parent leaves and returns', async () => {
+	const parent = '1700000000000000';
+	const started: WorkflowSidebarRun = {
+		...run(runId, [child]),
+		origin: { kind: 'chat', chatId: parent },
+		parentChatId: parent,
+		isPinned: true,
+	};
+	const query = `parent:${parent} workflow:release`;
+	expect(createWorkflowRunSearchMatcher(query)(started)).toBe(true);
+	expect(createWorkflowRunSearchMatcher(query)({ ...started, parentChatId: undefined })).toBe(
+		false,
+	);
+	const props = (parents: ReturnType<typeof chat>[], collapsed = false, filter = '') => {
+		const chats = [...parents, chat(child), chat(descendant)];
+		const runs = [started];
+		const entries = sidebarEntries(chats, runs, [runId, descendant, parent, child], filter);
+		expect(entries.allChats.find((item) => item.id === child)?.parentChatId).toBe(runId);
+		const { rowModel } = buildSidebarChatListProjection(
+			projectionInput(entries.allChats, {
+				groupingFields: [],
+				separateArchivedBranches: true,
+				matchingChatIds: entries.matchingChatIds,
+				collapsedProjectKeys: new Set(collapsed ? [`delegation:${runId}`] : []),
+			}),
+		);
+		expect(rowModel.rows.find((row) => row.key === `run:${runId}`)).toMatchObject({
+			reorderScopeIds: [],
+		});
+		return {
+			chats,
+			sidebarChatItemLayout: 'single-line' as const,
+			sidebarNestDelegatedChats: true,
+			autoLoadSavedSearches: false,
+			workflowControls: {
+				runs,
+				runsAvailable: true,
+				toggle: vi.fn(),
+				openRun: vi.fn(),
+				openChat: vi.fn(),
+				refresh: vi.fn(),
+				chatTitle: (id: string) => id,
+			},
+			projection: { rowModel: buildSidebarWorkflowRows(rowModel, null) },
+		};
+	};
+	const rows = () =>
+		Array.from(
+			document.querySelectorAll<HTMLElement>('[data-sidebar-virtual-row]'),
+			({ dataset }) => [dataset.sidebarVirtualRow, Number(dataset.sidebarRowDepth)],
+		);
+	const parents = [chat(parent)];
+	const view = render(SidebarHost, { props: props(parents) });
+	const nested = [
+		[descendant, 0],
+		[parent, 0],
+		[runId, 1],
+		[child, 2],
+	];
+	await waitFor(() => expect(rows()).toEqual(nested));
+	await view.rerender(props([chat(parent, { isArchived: true })]));
+	await waitFor(() => expect(rows()).toEqual(nested));
+	await view.rerender(props([], true));
+	await waitFor(() =>
+		expect(rows()).toEqual([
+			[runId, 0],
+			[descendant, 0],
+		]),
+	);
+	await view.rerender(props([]));
+	await waitFor(() =>
+		expect(rows()).toEqual([
+			[runId, 0],
+			[child, 1],
+			[descendant, 0],
+		]),
+	);
+	await view.rerender(props(parents, true, query));
+	await waitFor(() =>
+		expect(rows()).toEqual([
+			[parent, 0],
+			[runId, 1],
+		]),
+	);
+	await view.rerender(props(parents));
+	await waitFor(() => expect(rows()).toEqual(nested));
+});
 
 it('disables deletion when the accepted roster changes ownership', async () => {
 	const { update } = renderRoster([run(runId, [child])]);

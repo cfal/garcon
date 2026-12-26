@@ -152,6 +152,13 @@ async fn busy_role_index_build_warns_once_and_leaves_the_worker_available() {
             assert!(service.chat_states().await.unwrap().is_empty());
             assert!(!crate::schema::has_role_index(&db).unwrap());
             service.close().await.unwrap();
+            assert_eq!(
+                logs.codes()
+                    .iter()
+                    .filter(|code| *code == "SEARCH_ROLE_INDEX_FAILED")
+                    .count(),
+                1
+            );
         })
         .await;
 }

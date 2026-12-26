@@ -1465,7 +1465,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -1497,6 +1497,12 @@
                 "name": "sqlite_autoindex_unresolved_attempts_1",
                 "sql": null,
                 "table": "unresolved_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -1568,7 +1574,7 @@
               "workflow_runs": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",
@@ -7707,6 +7713,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -7754,6 +7763,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -8123,6 +8135,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -8170,6 +8185,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -30307,7 +30325,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1257",
+          "content-length": "1315",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30474,6 +30492,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -30521,6 +30542,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -31359,7 +31383,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1257",
+          "content-length": "1315",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31526,6 +31550,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -31573,6 +31600,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -33974,7 +34004,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -34006,6 +34036,12 @@
                 "name": "sqlite_autoindex_unresolved_attempts_1",
                 "sql": null,
                 "table": "unresolved_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -34077,7 +34113,7 @@
               "workflow_runs": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",

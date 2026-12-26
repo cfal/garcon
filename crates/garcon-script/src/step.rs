@@ -98,7 +98,10 @@ fn replay(call: &ScriptCall, answer: &ScriptAnswer) -> Result<Json, Failure> {
         }
         (ScriptOutcome::Success(result), call) => crate::results::answer_value(call, result)
             .and_then(|v| {
-                if (matches!(call, ScriptCall::ReadChat(_)) || crate::results::plain_data(&v, 0))
+                if (matches!(
+                    call,
+                    ScriptCall::ReadChat(_) | ScriptCall::GetChildWorkflow { .. }
+                ) || crate::results::plain_data(&v, 0))
                     && script_fits_encoded(&v, SCRIPT_MAX_VALUE_BYTES)
                 {
                     Ok(v)

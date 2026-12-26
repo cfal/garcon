@@ -377,6 +377,127 @@ impl ChatExecutionCoordinator {
         view: &str,
         on_reserved: ControlRunReserved<'_>,
     ) -> ExecutionOperationResult<()> {
+        let (reservation, options) = self
+            .prepare_control_run(chat, view, on_reserved, false)
+            .await?;
+        self.dispatch_control_run(reservation, content.to_owned(), options);
+        Ok(())
+    }
+
+    fn dispatch_control_run(
+        &self,
+        reservation: DirectTurnReservation,
+        content: String,
+        options: RunAgentTurnOptions,
+    ) {
+        let owner = self.owned();
+        self.track_dispatch(Box::pin(async move {
+            if let Err(error) = owner
+                .run_direct(&reservation, &content, options, None, None)
+                .await
+            {
+                owner
+                    .logger
+                    .error(&format!("queue: Server control turn failed: {error}"));
+            }
+            Ok(())
+        }));
+    }
+
+    pub async fn can_receive_report(&self, chat: &ChatId) -> ExecutionOperationResult<bool> {
+        let control = self.controls.read(chat).await?;
+        Ok(control.pause.is_none() && !has_pending_turn_input(&control))
+    }
+
+    pub async fn deliver_workflow_report(
+        &self,
+        chat: &ChatId,
+        view: &str,
+        lock: &KeyedLock,
+        stop: &tokio_util::sync::CancellationToken,
+        current: impl Fn() -> bool,
+        claim: impl AsyncFnOnce(
+            Option<DirectTurnReservation>,
+        ) -> Option<(String, crate::control_state::ScriptControlCheck)>,
+    ) -> ExecutionOperationResult<bool> {
+        let deadline = garcon_base::performance_clock::performance_now_ms() + 2_000.0;
+        if !self.can_receive_report(chat).await? || self.is_drain_suppressed(chat) {
+            return Ok(false);
+        }
+        let key = format!("chat:{chat}");
+        if self.owns_execution(chat) {
+            let Some(target) = self
+                .steer_input
+                .capture_control_target(chat, Some(deadline))
+                .await
+                .filter(|target| target.provider_target.is_some())
+            else {
+                return Ok(false);
+            };
+            let Some((text, guard)) = lock
+                .run_exclusive(&key, || claim(None), Some(stop))
+                .await
+                .ok()
+                .flatten()
+            else {
+                return Ok(false);
+            };
+            return match self
+                .steer_input
+                .deliver_script_control(chat, &text, view, &target, &guard)
+                .await
+            {
+                Ok(()) => Ok(true),
+                Err(error)
+                    if crate::control_input_delivery::steer_refused(error.as_ref())
+                        || error.is::<garcon_base::keyed_lock::LockAborted>() =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        self.options
+            .project_admission
+            .assert_available(chat, Some(deadline))
+            .await?;
+        let prepared: ExecutionOperationResult<_> = lock
+            .run_exclusive(
+                &key,
+                || async {
+                    if !current() || self.owns_execution(chat) || self.is_drain_suppressed(chat) {
+                        return Ok(None);
+                    }
+                    let (reservation, mut options) = self
+                        .prepare_control_run(chat, view, Box::new(|_| Ok(())), true)
+                        .await?;
+                    let Some((text, guard)) = claim(Some(reservation.clone())).await else {
+                        self.release_direct_turn(&reservation).await?;
+                        return Ok(None);
+                    };
+                    options.script_profile = guard.provenance().0;
+                    options.script_control_guard = Some(guard);
+                    options.literal_script_reply = true;
+                    Ok(Some((reservation, text, options)))
+                },
+                Some(stop),
+            )
+            .await
+            .unwrap_or(Ok(None));
+        let Some((reservation, text, options)) = prepared? else {
+            return Ok(false);
+        };
+        self.dispatch_control_run(reservation, text, options);
+        Ok(true)
+    }
+
+    async fn prepare_control_run(
+        &self,
+        chat: &ChatId,
+        view: &str,
+        on_reserved: ControlRunReserved<'_>,
+        project_checked: bool,
+    ) -> ExecutionOperationResult<(DirectTurnReservation, RunAgentTurnOptions)> {
         if !self.options.host.queue_settings_current(chat) {
             return Err(control_input_blocked_error().into());
         }
@@ -405,10 +526,12 @@ impl ChatExecutionCoordinator {
             if has_pending_turn_input(&control) || control.pause.is_some() {
                 return Err(Box::new(control_input_blocked_error()));
             }
-            self.options
-                .project_admission
-                .assert_available(chat, None)
-                .await?;
+            if !project_checked {
+                self.options
+                    .project_admission
+                    .assert_available(chat, None)
+                    .await?;
+            }
             let selection = self
                 .options
                 .selection_admission_lock
@@ -453,20 +576,7 @@ impl ChatExecutionCoordinator {
                 };
             }
         };
-        let owner = self.owned();
-        let content = content.to_owned();
-        self.track_dispatch(Box::pin(async move {
-            if let Err(error) = owner
-                .run_direct(&reservation, &content, options, None, None)
-                .await
-            {
-                owner
-                    .logger
-                    .error(&format!("queue: Server control turn failed: {error}"));
-            }
-            Ok(())
-        }));
-        Ok(())
+        Ok((reservation, options))
     }
 
     fn release_direct_owner(

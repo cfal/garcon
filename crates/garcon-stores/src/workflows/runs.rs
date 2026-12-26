@@ -116,7 +116,13 @@ pub(crate) fn start_run(
     now: &str,
 ) -> FaultResult<StartedRun> {
     with_receipt(db, &request.receipt, || {
-        insert_run(db, changes, request, &WorkflowRunOrigin::Manual, now)
+        let origin = match &request.snapshot.chat_rights {
+            Some(rights) => WorkflowRunOrigin::Chat {
+                chat_id: rights.chat_id.clone(),
+            },
+            None => WorkflowRunOrigin::Manual,
+        };
+        insert_run(db, changes, request, &origin, now)
     })
 }
 
@@ -158,7 +164,7 @@ pub(super) fn insert_run(
             ),
             None => return Err(not_found("The published revision does not exist.")),
         },
-        RunSource::Draft { bundle } => {
+        RunSource::Unsaved { bundle } => {
             put_bundle(db, bundle, now)?;
             (None, None, bundle.digest.clone())
         }

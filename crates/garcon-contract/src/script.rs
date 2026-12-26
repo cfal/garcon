@@ -15,6 +15,7 @@ pub mod preamble;
 mod rows;
 mod schedules;
 mod value;
+mod workflow;
 pub(crate) use delegation::MAX_TURNS;
 pub use delegation::*;
 pub use discovery::*;
@@ -27,6 +28,7 @@ pub use rows::*;
 pub use schedules::*;
 pub(crate) use value::NullableValue;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
+pub use workflow::*;
 
 pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
@@ -411,6 +413,27 @@ pub enum ScriptCall {
     StopChildChat(ScriptChildTarget),
     DeleteChildChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
+    ListWorkflows {
+        limit: u32,
+        offset: u64,
+    },
+    GetWorkflow(ScriptGetWorkflow),
+    CreateWorkflow(ScriptCreateWorkflow),
+    UpdateWorkflow(ScriptUpdateWorkflow),
+    DeleteWorkflow(ScriptDeleteWorkflow),
+    StartChildWorkflow(Box<ScriptStartWorkflow>),
+    ListChildWorkflows {
+        limit: u32,
+        offset: u64,
+    },
+    GetChildWorkflow {
+        run_id: crate::chat_id::ChatId,
+        offset: u32,
+        limit_bytes: u32,
+    },
+    StopChildWorkflow {
+        run_id: crate::chat_id::ChatId,
+    },
     ListChildren {
         limit: u32,
         offset: u64,
@@ -583,6 +606,15 @@ pub enum ScriptCallResult {
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
+    ListWorkflows(WorkflowPage<SavedWorkflow>),
+    GetWorkflow(WorkflowSource),
+    CreateWorkflow(SavedWorkflow),
+    UpdateWorkflow(SavedWorkflow),
+    DeleteWorkflow(SavedWorkflow),
+    StartChildWorkflow(WorkflowReceipt),
+    ListChildWorkflows(WorkflowPage<WorkflowSummary>),
+    GetChildWorkflow(Box<ScriptWorkflowRun>),
+    StopChildWorkflow(WorkflowReceipt),
     ListChildren(ScriptChatListPage),
     ListChats(ScriptChatListPage),
     SearchTranscripts(

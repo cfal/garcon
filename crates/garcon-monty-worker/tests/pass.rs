@@ -2133,6 +2133,34 @@ workflow(name='w',run=run)");
 }
 
 #[test]
+fn only_unconditional_single_literal_assignments_fix_a_project() {
+    let spec = "create_project_spec(executor_id='local', project_path='/src')";
+    for (assignment, fixed) in [
+        (format!("p = {spec}"), true),
+        (format!("p = {spec}\n    p['project_path'] = '/dst'"), false),
+        (format!("p = {spec}\n    alias = p"), false),
+        (format!("p = {spec}\n    use = p['executor_id']"), false),
+        (format!("p = {spec}\n    p = inputs['next']"), false),
+        (format!("if True: p = {spec}"), false),
+        (format!("for i in [0]: p = {spec}"), false),
+        (
+            "p = create_project_spec(executor_id='local', project_path=inputs['path'])".into(),
+            false,
+        ),
+    ] {
+        let source = format!(
+            "async def main(wf, inputs):\n    {assignment}\n    return await wf.run_shell('pwd', project=p)\nworkflow(name='w',run=main)"
+        );
+        let (worker, event) = workflow_pass(Profile::Inspect, &source);
+        assert!(
+            matches!(&event,Event::Call{request} if matches!(&request.args[0],Argument::Data{value} if value.get("project").is_some()==fixed && value.get("project_dynamic").is_none()==fixed)),
+            "{assignment}: {event:?}"
+        );
+        worker.end();
+    }
+}
+
+#[test]
 fn checkpoint_is_opaque_for_fork_and_projected_inside_data() {
     let source="async def run(wf, inputs):
     turn = await wf.start_chat_blocking('go', project=create_project_spec(executor_id='remote', project_path='/src'))

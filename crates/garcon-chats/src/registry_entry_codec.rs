@@ -114,7 +114,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             .map_err(|error| invalid(format!("Invalid workflow runs: {error}")))?;
         if parsed.workflow_runs.iter().any(|(id, run)| {
             sessions.contains_key(id.as_str())
-                || run.definition_id.is_empty()
+                || run.definition_id.as_ref().is_some_and(String::is_empty)
                 || (!run.project_path.is_empty() && run.executor_id.is_empty())
         }) {
             return Err(invalid("Invalid workflow run identity"));
@@ -129,6 +129,13 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             return Err(invalid("Invalid workflow child binding"));
         }
     }
+    if let Some(bindings) = object.get("workflowChildBindings") {
+        parsed.workflow_child_bindings = serde_json::from_value(bindings.clone())
+            .map_err(|error| invalid(format!("Invalid workflow child bindings: {error}")))?;
+        parsed
+            .workflow_child_bindings
+            .retain(|child, _| parsed.workflow_parents.contains_key(child));
+    }
     if let Some(descendants) = object.get("workflowDescendants") {
         parsed.workflow_descendants = serde_json::from_value(descendants.clone())
             .map_err(|error| invalid(format!("Invalid workflow descendants: {error}")))?;
@@ -139,6 +146,13 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         }) {
             return Err(invalid("Invalid workflow descendant binding"));
         }
+    }
+    for (run_id, run) in &mut parsed.workflow_runs {
+        run.parent_chat_id = run.parent_chat_id.take().filter(|id| {
+            sessions.contains_key(id.as_str())
+                && parsed.workflow_parents.get(id) != Some(run_id)
+                && parsed.workflow_descendants.get(id) != Some(run_id)
+        });
     }
     parsed.highest_id = parsed.workflow_runs.keys().max().cloned();
     if let Some(high) = object.get("allocationHighWater") {

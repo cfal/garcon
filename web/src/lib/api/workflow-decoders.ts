@@ -510,6 +510,7 @@ function ticketProjection<T>(parser: (value: unknown) => T, value: unknown, path
 function definition(value: unknown, path: string): WorkflowDefinition {
 	const source = record(value, path);
 	return {
+		...(source.savedByChatId === undefined ? {} : { savedByChatId: text(source.savedByChatId, `${path}.savedByChatId`) }),
 		definitionId: text(source.definitionId, `${path}.definitionId`),
 		name: text(source.name, `${path}.name`),
 		revision: integer(source.revision, `${path}.revision`),
@@ -532,7 +533,7 @@ function run(value: unknown, path: string): WorkflowRun {
 		archived: flag(source.archived, `${path}.archived`),
 		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
 		journalVersion: integer(source.journalVersion, `${path}.journalVersion`),
-		isDraftTest: flag(source.isDraftTest, `${path}.isDraftTest`),
+		isUnsaved: flag(source.isUnsaved, `${path}.isUnsaved`),
 		createdAt: text(source.createdAt, `${path}.createdAt`),
 		updatedAt: text(source.updatedAt, `${path}.updatedAt`),
 	};
@@ -632,6 +633,7 @@ function controllerActions(value: unknown, path: string): WorkflowControllerActi
 	if (source.scope !== 'workspace') throw new WorkflowDecodeError(`${path}.scope`);
 	return {
 		scope: source.scope,
+		...(source.used === undefined ? {} : { used: list(source.used, `${path}.used`, controllerCapability) }),
 		capabilities: list(source.capabilities, `${path}.capabilities`, controllerCapability),
 	};
 }

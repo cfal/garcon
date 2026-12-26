@@ -69,10 +69,11 @@ impl LiveAttempt {
 }
 
 pub(super) enum Submission {
-    Launch(Box<Prepared>),
+    Launch(Rc<Prepared>),
     Resume(super::pass::Candidate),
 }
 pub(super) struct Prepared {
+    pub(super) run_only: bool,
     pub(super) operation_id: String,
     pub(super) kind: WorkflowOperationKind,
     pub(super) data: WorkflowData,
@@ -114,7 +115,7 @@ impl WorkflowDriver {
         drop(previous);
         self.tasks.spawn_local(async move {
             match submission {
-                Submission::Launch(prepared) => driver.drive_attempt(run, *prepared, &live).await,
+                Submission::Launch(prepared) => driver.drive_attempt(run, prepared, &live).await,
                 Submission::Resume(candidate) => driver.resume_turn(run, candidate, &live).await,
             }
             live.session.take();
@@ -178,7 +179,7 @@ impl WorkflowDriver {
         match self
             .deps
             .journal
-            .refuse_launch(run.run_id.clone(), operation_id.to_owned(), reason.into())
+            .refuse_operation(run.run_id.clone(), operation_id.to_owned(), reason.into())
             .await
         {
             Ok(()) => self.readmit(&run.run_id),
@@ -189,7 +190,7 @@ impl WorkflowDriver {
     }
 
     fn reserve_child(&self, chat_id: &ChatId, run: &RunContext, live: &LiveAttempt) -> Option<()> {
-        let child = match self
+        let mut child = match self
             .deps
             .registry
             .reserve_workflow_child(chat_id.clone(), &run.run_id)
@@ -203,6 +204,7 @@ impl WorkflowDriver {
                 return None;
             }
         };
+        child.bind_owner = run.snapshot.chat_rights.is_some();
         live.fence.bind_child(child).ok()
     }
 
@@ -212,10 +214,18 @@ impl WorkflowDriver {
         operation_id: &str,
         executor: &str,
         demand: SessionDemand<'_>,
+        authorize: impl Fn() -> Result<(), &'static str>,
         live: &LiveAttempt,
     ) -> Option<(AttemptRef, Reservation)> {
         let run_id = &run.run_id;
-        if !self.wait_for_session(run_id, demand, live).await {
+        if let Err(reason) = authorize() {
+            self.refuse_before_claim(run, operation_id, reason).await;
+            return None;
+        }
+        if !self
+            .wait_for_session(run_id, run.snapshot.chat_rights.as_ref(), demand, live)
+            .await
+        {
             return None;
         }
         let chat_id = match demand {
@@ -247,6 +257,10 @@ impl WorkflowDriver {
         };
         let mut first_check = true;
         let claim = loop {
+            if let Err(reason) = authorize() {
+                self.refuse_before_claim(run, operation_id, reason).await;
+                return None;
+            }
             live.session
                 .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
             let error = match self.deps.journal.prepare_claim(request.clone()) {
@@ -285,7 +299,10 @@ impl WorkflowDriver {
                 () = live.retired.cancelled() => return None,
                 () = tokio::time::sleep(PROBE_INTERVAL) => {}
             }
-            if !self.wait_for_session(run_id, demand, live).await {
+            if !self
+                .wait_for_session(run_id, run.snapshot.chat_rights.as_ref(), demand, live)
+                .await
+            {
                 return None;
             }
         };
@@ -346,7 +363,12 @@ impl WorkflowDriver {
         Ok(())
     }
 
-    async fn drive_attempt(&self, run: Rc<RunContext>, prepared: Prepared, live: &Rc<LiveAttempt>) {
+    async fn drive_attempt(
+        &self,
+        run: Rc<RunContext>,
+        prepared: Rc<Prepared>,
+        live: &Rc<LiveAttempt>,
+    ) {
         if self.sealed() || live.cancelling.is_cancelled() {
             return;
         }
@@ -356,6 +378,7 @@ impl WorkflowDriver {
                 &prepared.operation_id,
                 &prepared.launch.executor_id,
                 SessionDemand::Child(prepared.launch.generation),
+                || self.authorize_launch(&run, &prepared).map(|_| ()),
                 live,
             )
             .await
@@ -489,8 +512,8 @@ impl WorkflowDriver {
 
     async fn ready_to_dispatch(
         &self,
-        run: &RunContext,
-        prepared: &Prepared,
+        run: &Rc<RunContext>,
+        prepared: &Rc<Prepared>,
         watched: &mut Watched,
         reservation: &Reservation,
     ) -> Option<(Box<dyn TurnEvents>, ManagedRequest)> {
@@ -501,7 +524,7 @@ impl WorkflowDriver {
         };
         let check = LaunchCheck {
             data: &prepared.data,
-            scheduled: run.scheduled,
+            origin: run.origin,
             approved_scopes: &run.approved_scopes,
             run_id: &run.run_id,
             action,
@@ -513,6 +536,9 @@ impl WorkflowDriver {
             }
             if let Some(reason) = self.dispatch_barrier(watched) {
                 return self.refuse_dispatch(watched, reason).await;
+            }
+            if let Err(reason) = self.authorize_destination(run, action, &prepared.data) {
+                return self.refuse_dispatch(watched, &reason).await;
             }
             let launch = self
                 .deps
@@ -540,6 +566,24 @@ impl WorkflowDriver {
             if let Err(error) = self.deps.admission.confirm(&check, &launch) {
                 return self.refuse_dispatch(watched, &error.message).await;
             }
+            let mut fence = watched.live.fence.clone();
+            let child = match self.authorize_launch(run, prepared) {
+                Ok(child) => child,
+                Err(reason) => return self.refuse_dispatch(watched, reason).await,
+            };
+            if let Some(limit) = &child {
+                let driver = self.this.clone();
+                let run = run.clone();
+                let prepared = prepared.clone();
+                let ceiling = limit.clone();
+                fence = fence.with_authority(move || {
+                    driver.upgrade().is_some_and(|driver| {
+                        driver
+                            .authorize_launch(&run, &prepared)
+                            .is_ok_and(|current| current.as_ref() == Some(&ceiling))
+                    })
+                });
+            }
             let request = match managed_request(&Dispatch {
                 run_name: &run.snapshot.name,
                 signal: prepared.signal.as_deref(),
@@ -547,9 +591,11 @@ impl WorkflowDriver {
                 kind: prepared.kind,
                 data: &prepared.data,
                 launch: &launch,
+                script_permissions: child
+                    .or_else(|| launch.script_permissions.clone().map(Into::into)),
                 reservation,
                 source: prepared.source.as_ref(),
-                fence: &watched.live.fence,
+                fence: &fence,
                 script_profile: if prepared.signal.is_some() || prepared.launch.agent_id == "shell"
                 {
                     garcon_contract::script_permissions::ScriptTurnProfile::EmitOnly

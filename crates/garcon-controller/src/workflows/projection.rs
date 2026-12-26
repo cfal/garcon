@@ -61,6 +61,10 @@ pub(crate) fn decode_cursor(text: &str) -> Result<Cursor, DomainError> {
 
 pub(crate) fn definition_view(revision: &PublishedRevision) -> WorkflowDefinition {
     WorkflowDefinition {
+        saved_by_chat_id: revision
+            .published_by
+            .strip_prefix("chat:")
+            .map(str::to_owned),
         definition_id: revision.definition_id.clone(),
         name: revision.name.clone(),
         revision: revision.revision,
@@ -70,6 +74,7 @@ pub(crate) fn definition_view(revision: &PublishedRevision) -> WorkflowDefinitio
 
 pub(crate) fn definition_summary_view(summary: &DefinitionSummary) -> WorkflowDefinition {
     WorkflowDefinition {
+        saved_by_chat_id: None,
         definition_id: summary.id.clone(),
         name: summary.name.clone(),
         revision: summary.head_revision,
@@ -92,7 +97,7 @@ pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
         archived: summary.archived_at.is_some(),
         bundle_digest: summary.bundle_digest.clone(),
         journal_version: JsSafeU64::saturating_from_u64(summary.journal_version),
-        is_draft_test: summary.definition_id.is_none(),
+        is_unsaved: summary.definition_id.is_none(),
         created_at: summary.created_at.clone(),
         updated_at: summary.updated_at.clone(),
     }
@@ -239,6 +244,7 @@ fn decorate_sidebar_runs(
     let pinned = registry.pinned_chat_ids(settings);
     for run in runs {
         if let Some(entry) = snapshot.workflow_runs.get(run.run_id.as_str()) {
+            run.parent_chat_id.clone_from(&entry.parent_chat_id);
             run.executor_id.clone_from(&entry.executor_id);
             run.project_path.clone_from(&entry.project_path);
         }
@@ -289,6 +295,7 @@ fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
         links_truncated,
     } = run;
     WorkflowSidebarRun {
+        parent_chat_id: None,
         project_path: Default::default(),
         executor_id: Default::default(),
         is_pinned: Default::default(),

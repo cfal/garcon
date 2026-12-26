@@ -9,7 +9,7 @@ use garcon_contract::{
 use garcon_execution::{
     agent_start_selection_service::{
         DelegatedAuthority, DelegatedScriptCeiling, delegated_script_provider_mode_allowed,
-        resolve_script_start_selection, unrestricted_script_parent,
+        delegation_source, exact_target_approval, resolve_script_start_selection,
     },
     control_state::ScriptControlCheck,
     interactive_read::read_before,
@@ -74,9 +74,7 @@ impl DelegationPolicy {
     }
 }
 
-pub(super) fn outside_project(source: &str, root: &str, destination: &str, project: &str) -> bool {
-    source != destination || !std::path::Path::new(project).starts_with(root)
-}
+pub(super) use garcon_execution::agent_start_selection_service::outside_project;
 
 impl Operations {
     pub(super) async fn start_chat(
@@ -250,13 +248,12 @@ impl Operations {
         );
         let different_target = outside || authority != DelegatedAuthority::Policy;
         let exact_target_approval = !origin.legacy
-            && (authority == DelegatedAuthority::ExactTarget
-                || (outside
-                    && !unrestricted_script_parent(
-                        &parent.agent_id,
-                        parent.permission_mode,
-                        source.executor_id == target_executor,
-                    )));
+            && exact_target_approval(
+                &delegation_source(&parent),
+                target_executor,
+                outside,
+                authority,
+            );
         let tags =
             garcon_contract::tags::normalize_tag_strings(start.tags.iter().map(String::as_str));
         let independent = matches!(request.call, ScriptCall::StartChat(_));
@@ -395,6 +392,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: if independent {
                     "Start an independent chat"
                 } else {
@@ -777,6 +775,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: summary.into(),
                 details: vec![target.summary()],
             },

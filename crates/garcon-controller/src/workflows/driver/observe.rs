@@ -9,11 +9,11 @@ use garcon_stores::workflows::records::{
     AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
 };
 
+pub(super) use super::super::settlement::{failed, unknown};
 use super::{
     super::settlement::{attempt_outcome, unknown_reason},
     WorkflowDriver,
     attempt::LiveAttempt,
-    bounded,
     pass::RunContext,
     ports::{SignalScriptExecutor, TurnEvents},
 };
@@ -115,6 +115,15 @@ impl WorkflowDriver {
                         unfenced && self.dispatch_barrier(watched).is_none()
                     }
             };
+        let admitted = admitted
+            && watched.intake.as_ref().is_some_and(|signal| {
+                self.authorize_child(
+                    &watched.run_id,
+                    signal.run.snapshot.chat_rights.as_ref(),
+                    &watched.turn.chat_id,
+                )
+                .is_ok()
+            });
         intake.gap |= !admitted;
         admitted
     }
@@ -249,19 +258,5 @@ impl WorkflowDriver {
             return false;
         }
         true
-    }
-}
-
-pub(super) fn failed(reason: &str) -> AttemptOutcome {
-    AttemptOutcome::Settled {
-        settlement: Settlement::Failed {
-            reason: bounded(reason),
-        },
-    }
-}
-
-pub(super) fn unknown(reason: &str) -> AttemptOutcome {
-    AttemptOutcome::Unknown {
-        reason: bounded(reason),
     }
 }

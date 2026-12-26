@@ -80,15 +80,15 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
         },
         snapshot: RunSnapshot {
             snapshot_version: 1,
+            chat_rights: None,
             ticket_store_id: None,
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: published.digest.clone(),
             target: WorkflowTarget {
-                model_spec: None,
-                project_spec: None,
                 executor_id: "remote-a".into(),
                 project_path: "/synthetic/project".into(),
                 agent_id: "agent-a".into(),
+                ..Default::default()
             },
             name: "Example".into(),
             inputs: BTreeMap::from([("topic".into(), json!("synthetic"))]),

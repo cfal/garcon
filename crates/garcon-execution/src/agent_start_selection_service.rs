@@ -20,9 +20,9 @@ use garcon_contract::{
     },
     settings::RemoteExecutionDefaults,
     start_selection::{
-        ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedModelSelection,
-        ResolvedStartSelection, StartSelectionError, StartSelectionErrorCode,
-        require_catalog_agent, resolve_start_selection,
+        DelegatingChat, ExplicitModes, RequestedModelSelection, RequestedStartSelection,
+        ResolvedModelSelection, ResolvedStartSelection, StartSelectionError,
+        StartSelectionErrorCode, require_catalog_agent, resolve_start_selection,
     },
 };
 use garcon_interface::{integration::AgentIntegration, services::AgentLiteralExecution};
@@ -98,7 +98,90 @@ pub fn delegated_script_provider_mode_allowed(
     target: &ResolvedStartSelection,
     authority: DelegatedAuthority,
 ) -> bool {
-    let Ok(parent) = directory.require(&source.agent_id, source.executor_id.as_deref()) else {
+    mode_allowed(
+        directory,
+        &delegation_source(source),
+        agent_id,
+        executor_id,
+        &target.model_selection,
+        target.permission_mode,
+        authority,
+    )
+}
+
+pub fn delegation_source(source: &ChatRegistryEntry) -> DelegatingChat {
+    let route = ResolvedModelSelection {
+        model: source.model.clone(),
+        api_provider_id: source.api_provider_id.as_deref().map(str::to_owned),
+        model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
+        model_protocol: source.model_protocol,
+    };
+    DelegatingChat {
+        agent_id: source.agent_id.clone(),
+        executor_id: effective_executor_id(source.executor_id.as_deref()),
+        project_path: source.project_path.clone(),
+        permission_mode: source.permission_mode,
+        route,
+    }
+}
+
+pub fn outside_project(source: &str, root: &str, destination: &str, project: &str) -> bool {
+    source != destination || !std::path::Path::new(project).starts_with(root)
+}
+
+pub fn exact_target_approval(
+    source: &DelegatingChat,
+    executor: &str,
+    outside: bool,
+    authority: DelegatedAuthority,
+) -> bool {
+    authority == DelegatedAuthority::ExactTarget
+        || (outside
+            && !unrestricted_script_parent(
+                &source.agent_id,
+                source.permission_mode,
+                source.executor_id == executor,
+            ))
+}
+
+pub fn delegated_authority(
+    directory: &AgentDirectory,
+    source: &DelegatingChat,
+    agent_id: &str,
+    executor_id: &str,
+    route: &ResolvedModelSelection,
+    mode: PermissionMode,
+    approved: bool,
+) -> Option<DelegatedAuthority> {
+    [
+        DelegatedAuthority::Policy,
+        DelegatedAuthority::UnrestrictedParent,
+    ]
+    .into_iter()
+    .chain(approved.then_some(DelegatedAuthority::ExactTarget))
+    .find(|authority| {
+        mode_allowed(
+            directory,
+            source,
+            agent_id,
+            executor_id,
+            route,
+            mode,
+            *authority,
+        )
+    })
+}
+
+fn mode_allowed(
+    directory: &AgentDirectory,
+    source: &DelegatingChat,
+    agent_id: &str,
+    executor_id: &str,
+    route: &ResolvedModelSelection,
+    mode: PermissionMode,
+    authority: DelegatedAuthority,
+) -> bool {
+    let Ok(parent) = directory.require(&source.agent_id, Some(&source.executor_id)) else {
         return false;
     };
     let Ok(child) = directory.require(agent_id, Some(executor_id)) else {
@@ -107,16 +190,9 @@ pub fn delegated_script_provider_mode_allowed(
     if parent.descriptor.id != source.agent_id || child.descriptor.id != agent_id {
         return false;
     }
-    let route = ResolvedModelSelection {
-        model: source.model.clone(),
-        api_provider_id: source.api_provider_id.as_deref().map(str::to_owned),
-        model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
-        model_protocol: source.model_protocol,
-    };
-    let same_executor = effective_executor_id(source.executor_id.as_deref()) == executor_id;
-    let source = DelegatedModeSelection::new(&parent, &route, source.permission_mode);
-    let target =
-        DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode);
+    let same_executor = source.executor_id == executor_id;
+    let source = DelegatedModeSelection::new(&parent, &source.route, source.permission_mode);
+    let target = DelegatedModeSelection::new(&child, route, mode);
     match authority {
         DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
         DelegatedAuthority::Policy => source.permits(target),
@@ -298,10 +374,19 @@ impl DelegatedScriptCeiling {
         _parent_profile: ScriptTurnProfile,
         child: &ScriptPermissions,
     ) -> bool {
+        Self::allows_child(&self.limits, &destination.limits, parent, child)
+    }
+
+    pub fn allows_child(
+        source: &ExecutorScriptRules,
+        destination: &ExecutorScriptRules,
+        parent: &ScriptPermissions,
+        child: &ScriptPermissions,
+    ) -> bool {
         use garcon_contract::script_permissions::ExecutorScope;
         if !child.is_off()
             && matches!(
-                (self.limits.scope, destination.limits.scope),
+                (source.scope, destination.scope),
                 (
                     ExecutorScope::ThisExecutor,
                     ExecutorScope::Direct | ExecutorScope::AllExecutors
@@ -310,8 +395,8 @@ impl DelegatedScriptCeiling {
         {
             return false;
         }
-        let ceiling = self.limits.chat_limits(parent);
-        let requested = destination.limits.chat_limits(child);
+        let ceiling = source.chat_limits(parent);
+        let requested = destination.chat_limits(child);
         requested.is_off()
             || (!ceiling.is_off()
                 && ScriptPermissionKey::ALL
@@ -413,6 +498,51 @@ pub fn resolve_script_start_selection(
             model: command.model.as_deref(),
             reasoning_effort: command.reasoning_effort.as_deref(),
             permission_mode: command.permission_mode,
+        },
+        defaults,
+        parent,
+    )
+}
+
+pub fn resolve_workflow_selection(
+    catalog: &Value,
+    input: &garcon_contract::script::ScriptStartWorkflow,
+    saved: Option<&garcon_contract::workflows::WorkflowModelSpec>,
+    defaults: &RemoteExecutionDefaults,
+    parent: &ChatRegistryEntry,
+) -> Result<DelegatedStartSelection, StartSelectionError> {
+    let saved = saved.filter(|m| input.agent_id.as_ref().is_none_or(|id| id == &m.agent_id));
+    let route = saved.filter(|m| {
+        input
+            .provider_id
+            .as_ref()
+            .is_none_or(|p| m.api_provider_id.as_ref() == Some(p))
+    });
+    resolve_selection(
+        catalog,
+        DelegatedSelection {
+            agent_id: input
+                .agent_id
+                .as_deref()
+                .or_else(|| saved.map(|m| m.agent_id.as_str())),
+            executor_id: input.executor_id.as_deref(),
+            provider_id: input
+                .provider_id
+                .as_deref()
+                .or_else(|| route?.api_provider_id.as_deref()),
+            endpoint_id: input
+                .endpoint_id
+                .as_deref()
+                .or_else(|| route?.model_endpoint_id.as_deref()),
+            model: input
+                .model
+                .as_deref()
+                .or_else(|| saved.map(|m| m.model.as_str())),
+            reasoning_effort: input
+                .reasoning_effort
+                .as_deref()
+                .or_else(|| saved?.thinking_mode.map(|mode| mode.as_str())),
+            permission_mode: input.permission_mode,
         },
         defaults,
         parent,

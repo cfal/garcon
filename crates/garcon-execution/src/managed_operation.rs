@@ -141,8 +141,9 @@ pub enum ManagedTurnEvent {
     Settled { evidence: ManagedTurnEvidence },
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ManagedAttemptFence {
+    authority: Option<Rc<dyn Fn() -> bool>>,
     approved_endpoint: Option<AgentCredentialReference>,
     closed: Rc<Cell<bool>>,
     child: Rc<std::cell::OnceCell<garcon_chats::store::WorkflowChildReservation>>,
@@ -151,6 +152,14 @@ pub struct ManagedAttemptFence {
 #[derive(Debug, thiserror::Error)]
 #[error("The managed attempt was stopped before dispatch")]
 pub struct ManagedAttemptFenced;
+
+impl std::fmt::Debug for ManagedAttemptFence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagedAttemptFence")
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
 
 impl ManagedAttemptFence {
     pub fn new() -> Self {
@@ -168,12 +177,17 @@ impl ManagedAttemptFence {
         }
     }
 
+    pub fn with_authority(mut self, check: impl Fn() -> bool + 'static) -> Self {
+        self.authority = Some(Rc::new(check));
+        self
+    }
+
     pub fn close(&self) {
         self.closed.set(true);
     }
 
     pub fn is_closed(&self) -> bool {
-        self.closed.get()
+        self.closed.get() || self.authority.as_ref().is_some_and(|check| !check())
     }
 
     pub fn bind_child(
@@ -184,7 +198,7 @@ impl ManagedAttemptFence {
         self.child.set(child).map_err(|_| ManagedAttemptFenced)
     }
 
-    pub(crate) fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+    pub fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
         self.child.get()
     }
 

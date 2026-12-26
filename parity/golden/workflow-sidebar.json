@@ -107,7 +107,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+            "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
             "definitionId": "{{uuid1}}",
             "name": "Synthetic sidebar workflow",
             "revision": 1
@@ -161,7 +161,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+            "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
             "definitionId": "{{uuid1}}",
             "name": "Synthetic sidebar workflow",
             "revision": 1
@@ -299,7 +299,7 @@
             "budget": {
               "maxLaunches": 21
             },
-            "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+            "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
             "controllerActions": {
               "capabilities": [
                 "listChats",
@@ -316,9 +316,9 @@
             },
             "diagnostics": [],
             "inputsDigest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-            "previewDigest": "sha256:93b5dce464f9d3373ed792073785ec7d3bb85b67f840948c43274f0f0b660f7d",
+            "previewDigest": "sha256:2271e6badf84ea0dba56b143dd2e5a4155bc18c7ed59607cc12c7207438e2c5d",
             "requiresBypassConfirmation": false,
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
           }
         },
         "headers": {
@@ -343,7 +343,7 @@
           "value": {
             "actions": [],
             "budget": {},
-            "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+            "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
             "controllerActions": {
               "capabilities": [
                 "listChats",
@@ -360,9 +360,9 @@
             },
             "diagnostics": [],
             "inputsDigest": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-            "previewDigest": "sha256:120313fd27411e2ee33541cd0c68198e0b795a08beaff5db6ff459192e898f89",
+            "previewDigest": "sha256:5bb6bb4044bc4de4bf84089a3bd888df5fb299970f3ee8521252a798f85055ef",
             "requiresBypassConfirmation": false,
-            "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+            "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
           }
         },
         "headers": {
@@ -413,9 +413,9 @@
           "value": {
             "run": {
               "archived": false,
-              "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+              "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 0,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -472,9 +472,9 @@
             "result": "Synthetic sidebar result",
             "run": {
               "archived": false,
-              "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+              "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -978,7 +978,7 @@
             "schema": [
               {
                 "name": "execution_state",
-                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  report_claimed INTEGER NOT NULL DEFAULT 0,\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
                 "table": "execution_state",
                 "type": "table"
               },
@@ -1247,10 +1247,10 @@
                   "completed",
                   "11111111-1111-4111-8111-111111111111",
                   1,
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   2,
-                  "garcon-workflows/4 monty-1.7.0",
-                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid8}}\",\"evaluatorVersion\":\"garcon-workflows/4 monty-1.7.0\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:dd7265601f1bf3712ac4857aae85b1b91b0cb3672142b587ccfb3b2b39f0c912\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
+                  "garcon-workflows/5 monty-1.7.0",
+                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid8}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
                   1,
                   56,
                   0,
@@ -1263,13 +1263,14 @@
                   "{{timestamp}}",
                   "{{timestamp}}",
                   "manual",
-                  null
+                  null,
+                  0
                 ]
               ],
               "frozen_source": [
                 [
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}"
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}"
                 ]
               ],
               "sqlite_sequence": [
@@ -1385,7 +1386,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -1417,6 +1418,12 @@
                 "name": "sqlite_autoindex_unresolved_attempts_1",
                 "sql": null,
                 "table": "unresolved_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -1487,8 +1494,8 @@
               "unresolved_attempts": [],
               "workflow_bundles": [
                 [
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   125,
                   "{{timestamp}}"
                 ]
@@ -1516,14 +1523,14 @@
                 [
                   "account:parity",
                   "33333333-3333-4333-8333-333333333333",
-                  "sha256:4105ead793f62b759fbead94b65fe242811979ff1f531f12543f6a5c4fd6c52b",
-                  "{\"runId\":\"{{launch-saved.body.run.runId}}\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"journalVersion\":0,\"createdAt\":\"{{timestamp}}\"}"
+                  "sha256:62fd365b807902f1022a4c97594669d990dcc76fa5d61cef886ca137f090e370",
+                  "{\"runId\":\"{{launch-saved.body.run.runId}}\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"journalVersion\":0,\"createdAt\":\"{{timestamp}}\"}"
                 ],
                 [
                   "account:parity",
                   "synthetic-workflow-sidebar-save-1",
-                  "sha256:13a6e70ba0383785b1ed8d0da2e43bde05502c4944d2f72315ff0ae5d31df07d",
-                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic sidebar workflow\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
+                  "sha256:f07542fa9482ddec87458f435f004f5730d3cf6eb0be816e4d37a33c3de006ea",
+                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic sidebar workflow\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ]
               ],
               "workflow_revisions": [
@@ -1531,7 +1538,7 @@
                   "11111111-1111-4111-8111-111111111111",
                   1,
                   "Synthetic sidebar workflow",
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   "{{timestamp}}",
                   "account:parity"
                 ]
@@ -1540,21 +1547,22 @@
                 [
                   1,
                   "{{launch-saved.body.run.runId}}",
-                  "garcon-workflows/4 monty-1.7.0",
+                  "garcon-workflows/5 monty-1.7.0",
                   "completed",
                   "manual",
                   0,
                   "{{timestamp}}",
                   0,
                   0,
-                  "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
+                  0,
+                  "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
                   "{\"links\":[],\"has_more\":false}",
                   "{\"executors\":[\"local\"],\"api_providers\":[],\"chats\":[]}"
                 ]
               ],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",
@@ -1635,7 +1643,7 @@
           "value": {
             "definitions": [
               {
-                "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+                "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic sidebar workflow",
                 "revision": 1
@@ -1665,9 +1673,9 @@
           "value": {
             "run": {
               "archived": false,
-              "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+              "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -1724,9 +1732,9 @@
             "result": "Synthetic sidebar result",
             "run": {
               "archived": false,
-              "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+              "bundleDigest": "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -2230,7 +2238,7 @@
             "schema": [
               {
                 "name": "execution_state",
-                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  report_claimed INTEGER NOT NULL DEFAULT 0,\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
                 "table": "execution_state",
                 "type": "table"
               },
@@ -2499,10 +2507,10 @@
                   "completed",
                   "11111111-1111-4111-8111-111111111111",
                   1,
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   2,
-                  "garcon-workflows/4 monty-1.7.0",
-                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid8}}\",\"evaluatorVersion\":\"garcon-workflows/4 monty-1.7.0\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:dd7265601f1bf3712ac4857aae85b1b91b0cb3672142b587ccfb3b2b39f0c912\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
+                  "garcon-workflows/5 monty-1.7.0",
+                  "{\"snapshotVersion\":2,\"ticketStoreId\":\"{{uuid8}}\",\"evaluatorVersion\":\"garcon-workflows/5 monty-1.7.0\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"target\":{\"executorId\":\"local\",\"projectPath\":\"/tmp\",\"agentId\":\"shell\"},\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"inputsDigest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"program\":{\"name\":\"Synthetic sidebar workflow\",\"inputs\":{},\"actions\":[]},\"consent\":{\"previewDigest\":\"sha256:316b8b51ea73ce6abd0538fb31f540e16e92b03494efbe9efe4c570f1e825d11\",\"bypassConfirmed\":false,\"confirmedBy\":\"account:parity\",\"confirmedUsername\":\"parity\",\"confirmedAt\":\"{{timestamp}}\"},\"targets\":{\"selections\":[],\"executors\":[],\"apiProviders\":[]},\"budget\":{\"launches\":4294967295,\"perAction\":{}}}",
                   1,
                   56,
                   0,
@@ -2515,13 +2523,14 @@
                   "{{timestamp}}",
                   "{{timestamp}}",
                   "manual",
-                  null
+                  null,
+                  0
                 ]
               ],
               "frozen_source": [
                 [
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}"
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}"
                 ]
               ],
               "sqlite_sequence": [
@@ -2637,7 +2646,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -2669,6 +2678,12 @@
                 "name": "sqlite_autoindex_unresolved_attempts_1",
                 "sql": null,
                 "table": "unresolved_attempts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -2739,8 +2754,8 @@
               "unresolved_attempts": [],
               "workflow_bundles": [
                 [
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic sidebar result\\\"\\nworkflow(name=\\\"Synthetic sidebar workflow\\\", run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   125,
                   "{{timestamp}}"
                 ]
@@ -2768,14 +2783,14 @@
                 [
                   "account:parity",
                   "33333333-3333-4333-8333-333333333333",
-                  "sha256:4105ead793f62b759fbead94b65fe242811979ff1f531f12543f6a5c4fd6c52b",
-                  "{\"runId\":\"{{launch-saved.body.run.runId}}\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"journalVersion\":0,\"createdAt\":\"{{timestamp}}\"}"
+                  "sha256:62fd365b807902f1022a4c97594669d990dcc76fa5d61cef886ca137f090e370",
+                  "{\"runId\":\"{{launch-saved.body.run.runId}}\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"journalVersion\":0,\"createdAt\":\"{{timestamp}}\"}"
                 ],
                 [
                   "account:parity",
                   "synthetic-workflow-sidebar-save-1",
-                  "sha256:13a6e70ba0383785b1ed8d0da2e43bde05502c4944d2f72315ff0ae5d31df07d",
-                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic sidebar workflow\",\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
+                  "sha256:f07542fa9482ddec87458f435f004f5730d3cf6eb0be816e4d37a33c3de006ea",
+                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic sidebar workflow\",\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ]
               ],
               "workflow_revisions": [
@@ -2783,7 +2798,7 @@
                   "11111111-1111-4111-8111-111111111111",
                   1,
                   "Synthetic sidebar workflow",
-                  "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
+                  "sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f",
                   "{{timestamp}}",
                   "account:parity"
                 ]
@@ -2792,21 +2807,22 @@
                 [
                   1,
                   "{{launch-saved.body.run.runId}}",
-                  "garcon-workflows/4 monty-1.7.0",
+                  "garcon-workflows/5 monty-1.7.0",
                   "completed",
                   "manual",
                   0,
                   "{{timestamp}}",
                   0,
                   0,
-                  "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
+                  0,
+                  "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:e79ee64b4b2523d31966539bbd8bd39782b09cf5931bad0d3651eb290a189e8f\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
                   "{\"links\":[],\"has_more\":false}",
                   "{\"executors\":[\"local\"],\"api_providers\":[],\"chats\":[]}"
                 ]
               ],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",

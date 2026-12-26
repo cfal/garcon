@@ -693,6 +693,7 @@ impl Drop for PendingRun {
 
 #[derive(Debug)]
 pub struct WorkflowChildReservation {
+    pub bind_owner: bool,
     registry: std::rc::Weak<ChatRegistry>,
     id: ChatId,
     claimed: std::cell::Cell<bool>,
@@ -735,7 +736,11 @@ impl ChatRegistry {
             let mut state = self.state.borrow_mut();
             if state.snapshot.sessions.contains_key(&id)
                 || state.pending_children.contains_key(&id)
-                || run.definition_id.is_empty()
+                || run.definition_id.as_ref().is_some_and(String::is_empty)
+                || run
+                    .parent_chat_id
+                    .as_ref()
+                    .is_some_and(|id| !state.snapshot.sessions.contains_key(id))
                 || (!run.project_path.is_empty() && run.executor_id.is_empty())
             {
                 return Err(invalid("Invalid workflow run identity"));
@@ -776,6 +781,7 @@ impl ChatRegistry {
         Ok(WorkflowChildReservation {
             registry: Rc::downgrade(self),
             id,
+            bind_owner: false,
             claimed: std::cell::Cell::new(false),
         })
     }
@@ -792,6 +798,9 @@ impl ChatRegistry {
                 snapshot.retire_run(id);
                 snapshot.workflow_descendants.retain(|_, owner| owner != id);
                 snapshot.workflow_parents.retain(|_, parent| parent != id);
+                snapshot
+                    .workflow_child_bindings
+                    .retain(|child, _| snapshot.workflow_parents.contains_key(child));
                 state.workflow_branches.remove(id);
                 state.dirty();
             }
@@ -966,6 +975,12 @@ impl ChatRegistry {
             }
             snapshot.sessions.insert(id.clone(), stored.clone());
             if let Some(run) = direct {
+                if reservation.is_some_and(|r| r.bind_owner) {
+                    snapshot.workflow_child_bindings.insert(
+                        id.clone(),
+                        crate::registry_contracts::WorkflowChildBinding::capture(&stored.entry),
+                    );
+                }
                 snapshot.workflow_parents.insert(id.clone(), run);
             } else if let Some(run) = delegated_by
                 .as_ref()
@@ -1017,6 +1032,12 @@ impl ChatRegistry {
             return Ok(false);
         };
         let snapshot = Rc::make_mut(&mut state.snapshot);
+        for run in snapshot.workflow_runs.values_mut() {
+            if run.parent_chat_id.as_ref() == Some(&id) {
+                run.parent_chat_id = None;
+            }
+        }
+        snapshot.workflow_child_bindings.shift_remove(&id);
         let owner = snapshot
             .workflow_parents
             .shift_remove(&id)
@@ -2156,21 +2177,17 @@ fn validate_parent(
     if !sessions.contains_key(parent) {
         return Err(parent_not_found());
     }
-    let mut visited = std::collections::HashSet::from([id]);
-    let mut next = Some(parent);
-    while let Some(ancestor) = next {
-        if !visited.insert(ancestor) {
-            return Err(DomainError::new(
-                ErrorCode::CHAT_PARENT_CYCLE,
-                "The parent relationship would contain a cycle",
-                409,
-                false,
-            )
-            .into());
-        }
-        next = sessions
-            .get(ancestor)
-            .and_then(|chat| chat.entry.parent_chat_id.as_ref());
+    if state
+        .snapshot
+        .any_ancestor(parent, |ancestor, _| ancestor == id)
+    {
+        return Err(DomainError::new(
+            ErrorCode::CHAT_PARENT_CYCLE,
+            "The parent relationship would contain a cycle",
+            409,
+            false,
+        )
+        .into());
     }
     Ok(())
 }

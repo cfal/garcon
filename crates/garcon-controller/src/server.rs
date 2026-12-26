@@ -570,7 +570,7 @@ async fn bind_controller(
         features.executor_sockets,
         routes,
     );
-    features.workflows.start();
+    features.workflows.start(chats);
     startup_stores.before_bind(&tickets);
     let BoundListeners {
         listener,
@@ -615,8 +615,13 @@ async fn bind_listener(config: &ServerConfig) -> ListenerBinding {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     mod agent_command_faults;
+    pub(crate) fn workflow_integration(
+        agent: &str,
+    ) -> std::rc::Rc<garcon_interface::integration::AgentIntegration> {
+        TestLocal::integration_for(&Default::default(), agent)
+    }
     mod event_loop_monitor;
     #[cfg(target_os = "linux")]
     mod ledger_custody;

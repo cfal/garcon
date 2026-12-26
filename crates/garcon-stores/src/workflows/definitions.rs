@@ -75,6 +75,14 @@ pub(crate) fn publish(
                 ));
             }
         };
+        if revision == 1 && request.receipt.actor.starts_with("chat:") {
+            let ids = db.prepare_cached("SELECT id FROM workflow_definitions WHERE name = ? AND deleted_at IS NULL ORDER BY sequence")?
+                .query_map([&request.name], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            if let Some(message) = super::errors::duplicate_name(&ids) {
+                return Err(conflict(message));
+            }
+        }
         put_bundle(db, &request.bundle, now)?;
         if revision == 1 {
             db.prepare_cached(

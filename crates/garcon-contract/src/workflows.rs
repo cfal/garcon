@@ -11,6 +11,7 @@ use crate::request_json::RequestJson;
 use crate::script_permissions::ScriptLimit;
 use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
+pub mod calls;
 pub mod identity;
 mod record_validation;
 mod records;
@@ -18,7 +19,7 @@ mod sidebar;
 
 pub use record_validation::{
     WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
-    validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
+    field_type_name, validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
 };
 pub use records::{
     WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec,
@@ -134,7 +135,7 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkflowSemanticsVersion {
-    #[serde(rename = "garcon-workflows/4 monty-1.7.0")]
+    #[serde(rename = "garcon-workflows/5 monty-1.7.0")]
     Monty,
 }
 
@@ -145,7 +146,7 @@ impl WorkflowSemanticsVersion {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Monty => "garcon-workflows/4 monty-1.7.0",
+            Self::Monty => "garcon-workflows/5 monty-1.7.0",
         }
     }
 }
@@ -693,6 +694,8 @@ pub struct WorkflowSimulateResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDefinition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_by_chat_id: Option<String>,
     pub definition_id: String,
     pub name: String,
     pub revision: u32,
@@ -747,9 +750,31 @@ pub enum WorkflowLaunchSource {
     },
 }
 
+pub(crate) fn browser_target<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowTarget, D::Error> {
+    let target = WorkflowTarget::deserialize(d)?;
+    if target.permission_mode.is_some() || target.script_permissions.is_some() {
+        return Err(D::Error::custom(
+            "Only a chat workflow can set permission defaults.",
+        ));
+    }
+    Ok(target)
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTarget {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::command_request_validation::present"
+    )]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::command_request_validation::present"
+    )]
+    pub script_permissions: Option<ScriptLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_spec: Option<WorkflowModelSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -786,6 +811,7 @@ fn is_unlimited(value: &u32) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowPreviewRequest {
     pub source: WorkflowLaunchSource,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
@@ -836,6 +862,8 @@ pub enum WorkflowControllerCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowControllerActions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<WorkflowControllerCapability>,
     pub scope: WorkflowControllerScope,
     pub capabilities: Vec<WorkflowControllerCapability>,
 }
@@ -844,6 +872,7 @@ impl WorkflowControllerActions {
     pub fn workspace() -> Self {
         use WorkflowControllerCapability as Capability;
         Self {
+            used: Vec::new(),
             scope: WorkflowControllerScope::Workspace,
             capabilities: vec![
                 Capability::ListChats,
@@ -879,6 +908,7 @@ pub struct WorkflowPreviewResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowStartRequest {
     pub source: WorkflowLaunchSource,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
@@ -909,6 +939,9 @@ pub enum WorkflowRunStatus {
 pub enum WorkflowRunOrigin {
     #[default]
     Manual,
+    Chat {
+        chat_id: ChatId,
+    },
     Schedule {
         schedule_id: String,
         slot_utc: String,
@@ -919,6 +952,8 @@ pub enum WorkflowRunOrigin {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WorkflowRunOriginFields {
     kind: String,
+    #[serde(default, deserialize_with = "present_string")]
+    chat_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     schedule_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
@@ -953,7 +988,7 @@ impl<'de> Deserialize<'de> for WorkflowRunOrigin {
 
         deserializer.deserialize_struct(
             "WorkflowRunOrigin",
-            &["kind", "scheduleId", "slotUtc"],
+            &["kind", "chatId", "scheduleId", "slotUtc"],
             OriginObject,
         )
     }
@@ -965,17 +1000,22 @@ impl TryFrom<WorkflowRunOriginFields> for WorkflowRunOrigin {
     fn try_from(fields: WorkflowRunOriginFields) -> Result<Self, Self::Error> {
         let WorkflowRunOriginFields {
             kind,
+            chat_id,
             schedule_id,
             slot_utc,
         } = fields;
         let has_schedule = schedule_id.is_some() || slot_utc.is_some();
         match kind.as_str() {
-            "manual" if !has_schedule => Ok(Self::Manual),
-            "schedule" => Ok(Self::Schedule {
+            "manual" if !has_schedule && chat_id.is_none() => Ok(Self::Manual),
+            "chat" if !has_schedule => Ok(Self::Chat {
+                chat_id: ChatId::parse_str(&chat_id.ok_or("chat origin requires chatId")?)
+                    .map_err(|_| "invalid origin chatId")?,
+            }),
+            "schedule" if chat_id.is_none() => Ok(Self::Schedule {
                 schedule_id: schedule_id.ok_or("schedule origin requires scheduleId")?,
                 slot_utc: slot_utc.ok_or("schedule origin requires slotUtc")?,
             }),
-            "manual" => Err("unexpected workflow run origin field"),
+            "manual" | "chat" | "schedule" => Err("unexpected workflow run origin field"),
             _ => Err("unknown workflow run origin kind"),
         }
     }
@@ -985,6 +1025,7 @@ impl WorkflowRunOrigin {
     pub const fn kind(&self) -> WorkflowRunOriginKind {
         match self {
             Self::Manual => WorkflowRunOriginKind::Manual,
+            Self::Chat { .. } => WorkflowRunOriginKind::Chat,
             Self::Schedule { .. } => WorkflowRunOriginKind::Schedule,
         }
     }
@@ -993,6 +1034,7 @@ impl WorkflowRunOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowRunOriginKind {
     Manual,
+    Chat,
     Schedule,
 }
 
@@ -1000,6 +1042,7 @@ impl WorkflowRunOriginKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Manual => "manual",
+            Self::Chat => "chat",
             Self::Schedule => "schedule",
         }
     }
@@ -1024,7 +1067,7 @@ pub struct WorkflowRun {
     pub archived: bool,
     pub bundle_digest: String,
     pub journal_version: crate::js_safe_u64::JsSafeU64,
-    pub is_draft_test: bool,
+    pub is_unsaved: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1274,6 +1317,40 @@ mod tests {
     }
 
     #[test]
+    fn permission_defaults_are_only_accepted_for_internal_targets() {
+        use crate::scheduled_prompts::WorkflowScheduleConfig;
+        let target = json!({"executorId":"local","agentId":"a","projectPath":"/p"});
+        let mut preview = json!({"source":{"published":{"definitionId":"example","revision":1}},"target":target,"inputs":{},"budget":{}});
+        let mut schedule = json!({"definitionId":"example","revision":1,"target":target,"inputs":{},"budget":{},"schedule":{"type":"once","runAtUtc":"2030-01-01T00:00:00Z"},"maxFirings":1});
+        serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).unwrap();
+        serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).unwrap();
+        let mut start = preview.clone();
+        start["requestId"] = json!("start");
+        start["previewDigest"] = json!("digest");
+        start["confirmBypass"] = json!(false);
+        serde_json::from_value::<WorkflowStartRequest>(start.clone()).unwrap();
+        for (name, value) in [
+            ("permissionMode", json!("bypassPermissions")),
+            (
+                "scriptPermissions",
+                json!(ScriptLimit::Preset(
+                    crate::script_permissions::ScriptPreset::Standard
+                )),
+            ),
+        ] {
+            let mut internal = target.clone();
+            internal[name] = value;
+            assert!(serde_json::from_value::<WorkflowTarget>(internal.clone()).is_ok());
+            schedule["target"] = internal.clone();
+            start["target"] = internal.clone();
+            assert!(serde_json::from_value::<WorkflowStartRequest>(start.clone()).is_err());
+            preview["target"] = internal;
+            assert!(serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).is_err());
+            assert!(serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).is_err());
+        }
+    }
+
+    #[test]
     fn workflow_target_accepts_model_spec_and_rejects_legacy_selection() {
         let mut target = json!({"executorId":"remote","agentId":"chosen","projectPath":"/project"});
         let selection = json!({"model":"m","apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"});
@@ -1497,7 +1574,7 @@ mod tests {
         let pinned = bundle.digest();
         assert_eq!(
             pinned,
-            "sha256:0b81b08636b65d850815c5f4820791e601f7184fac8e46eec948d280d0e12c18"
+            "sha256:bf102ba68473db9a6e5335135546594067b29e3448028d88e8b7210b11cc88c4"
         );
         bundle.files.insert("draft.py".into(), "x = 2\n".into());
         assert_ne!(pinned, bundle.digest());
@@ -1555,7 +1632,7 @@ mod tests {
     #[test]
     fn fixtures_name_one_observation_without_live_identity_fields() {
         let valid = json!({
-            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
+            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
             "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
                 "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
                 "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}
@@ -1594,7 +1671,7 @@ mod tests {
         let detail = json!({
             "run": {"runId": "run", "name": "Synthetic", "status": "running", "archived": false,
                 "origin": {"kind": "manual"},
-                "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
+                "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isUnsaved": true,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
             "launchTarget": {"executorId":"remote","projectPath":"/repo","agentId":"agent"},
             "launchBudget": {},

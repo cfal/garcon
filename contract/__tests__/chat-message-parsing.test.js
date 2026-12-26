@@ -179,6 +179,13 @@ describe('Garcon Script message contracts', () => {
     }
   });
 
+  it('keeps a workflow report linked to exactly one run', () => {
+    const report = { type: 'inter-agent-message-received', fromChatId: null, fromRunId: '1787974832309199' };
+    expect(parseTranscriptNoticeDetail(report)).toEqual(report);
+    expect(parseTranscriptNoticeDetail({ ...report, fromRunId: 'invalid' })).toBeNull();
+    expect(parseTranscriptNoticeDetail({ ...report, fromChatId: report.fromRunId })).toBeNull();
+  });
+
   it('drops removed public script outcome notice details', () => {
     const detail = {
       type: 'script-outcome', requestViewId: view, requestOrdinal: 4, status: 'error',

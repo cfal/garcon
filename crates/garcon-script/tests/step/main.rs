@@ -304,6 +304,8 @@ fn invalid_host_arguments_and_refusal_do_not_resume_execution() {
         "return send_message(['1700000000000001', '1700000000000001'], 'hello')",
         "return list_children(limit=1.0)",
         "return start_child_chat(agent_id='claude', prompt='hi')",
+        "return start_child_workflow(agent_id='claude', workflow='Review')",
+        "return start_child_workflow(provider_id='p', workflow='Review')",
         "return create_schedule(after='2m', at='2030-01-01T00:00:00Z')",
         "return tickets.create(title='test', assignee=tickets.clear)",
         "return tickets.update(ticket_id='G-1', expected_revision=1, patch={'title': tickets.clear})",
@@ -687,5 +689,32 @@ fn interactive_calls_reject_retired_names_and_workflow_methods() {
         "return wf.delete_chat('1700000000000001')",
     ] {
         assert_failed(&request(source), ScriptErrorCode::Syntax);
+    }
+}
+
+#[test]
+fn raw_workflow_source_survives_script_evaluation() {
+    let source = r#"async def run(wf, inputs):
+    return "C:\\work\\file"
+workflow(name="Paths", run=run)"#;
+    let script = format!("return start_child_workflow(source=r\"\"\"{source}\"\"\")");
+    let reply = step(&request(&script), &Interrupt::new());
+    let ScriptStepReply::Need {
+        call: ScriptCall::StartChildWorkflow(input),
+        ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(input.source.as_deref(), Some(source));
+    for script in [
+        "return start_child_workflow()",
+        "return start_child_workflow(workflow='a', source='b')",
+        "return start_child_workflow(file='review.py')",
+    ] {
+        assert!(matches!(
+            step(&request(script), &Interrupt::new()),
+            ScriptStepReply::Failed { .. }
+        ));
     }
 }

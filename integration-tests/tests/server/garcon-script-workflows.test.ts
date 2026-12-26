@@ -1,0 +1,234 @@
+import { Database } from 'bun:sqlite';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { expect, test } from 'bun:test';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { withTimeout } from '../../support/deferred.js';
+import { resultFromModelInput, directScriptRunner, prepareScriptWorkspace, workflowDecision, publishWorkflow } from '../../support/garcon-script.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
+
+const source = `async def run(wf, inputs):
+    await wf.ask("Continue?", choices=[{"id":"yes"}])
+    return "done"
+workflow(name="Review", run=run)`;
+
+test('script workflow approval applies once and only to this chat and version', async () => {
+  await withIntegrationFixture('workflow-approval', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'workflow');
+    const unknown = `async def run(wf, inputs):
+    answer = await wf.ask("Choose", fields={"reviewer": "model"})
+    return await wf.start_chat_blocking("Review", model=answer["reviewer"])
+workflow(name="Choose", run=run)`;
+    expect(await run(`return start_child_workflow(source=r"""${unknown}""")`)).toMatchObject({
+      error: { message: 'source:3: The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it.' },
+    });
+    const decide = (decision: 'allow-once' | 'deny', inline: boolean) => workflowDecision(client, chatId, approval => {
+      expect(approval.allowsSession).toBe(false);
+      expect(approval.operation.workflow?.source).toBe(inline ? source : null);
+    }, decision);
+    expect(await run('return start_child_workflow(workflow="Review")')).toMatchObject({
+      status: 'error',
+      error: { message: 'No saved workflow matches "Review". Call list_workflows() for the names and IDs.' },
+    });
+    const start = `return start_child_workflow(source=r"""${source}""", ref="review")`;
+    expect(await run(start, decide('deny', true))).toMatchObject({ status: 'error', error: { message: 'The plan was not approved.' } });
+    expect(await run('return list_child_workflows()')).toMatchObject({ value: { total: 0 } });
+    const result = await run(start, decide('allow-once', true));
+    expect(result.status).toBe('ok');
+    const id = (result.value as { run_id: string }).run_id;
+    expect(await run(start, decide('deny', true))).toMatchObject({ status: 'error', error: { message: 'The plan was not approved.' } });
+    const get = `return get_child_workflow("${id}")`;
+    expect(await run(get)).toMatchObject({ value: { name: 'Review', ref: 'review', max_launches: 100, questions: ['Continue?'] } });
+    const other = directScriptRunner(fixture, fixture.newChatId(), 'other workflow');
+    expect(await other(get)).toMatchObject({ status: 'error', error: { message: 'No child workflow with this ID. list_child_workflows() shows the ones of this chat.' } });
+    await publishWorkflow(client, 'review', 'Review', { 'main.py': source });
+    expect(await run('return list_workflows()')).toMatchObject({ value: { items: [{ workflow_id: 'review', revision: 1 }] } });
+    expect(await run('return start_child_workflow(workflow="Review")', decide('allow-once', false))).toMatchObject({ status: 'ok' });
+    expect(await run('return start_child_workflow(workflow="review")', workflowDecision(client, chatId, async () => {
+      await publishWorkflow(client, 'review', 'Review', { 'main.py': source }, 1);
+    }))).toMatchObject({ status: 'error', error: { message: 'The workflow or its inputs changed after the approval. Start it again.' } });
+    await publishWorkflow(client, 'another', 'Review', { 'main.py': source });
+    const ambiguous = await run('return start_child_workflow(workflow="Review")');
+    expect((ambiguous.error as { message: string }).message).toMatch(/^"Review" matches several workflows. Pass one of these IDs: (review, another|another, review)\.$/);
+    expect(await run('return list_child_workflows()')).toMatchObject({ value: { total: 2 } });
+    for (const agent of [fixture.directAgents.anthropic, fixture.directAgents.openAi]) {
+      const handoff = await client.handoffDirectChat({ chatId, content: 'New owner', agent });
+      await client.waitForTurnTerminal(chatId, handoff.turnId);
+    }
+    expect((await run(get)).value).toEqual({ name: 'Review', status: 'awaiting-decision' });
+    const listed = (await run('return list_child_workflows()')).value as { items: { run_id: string; name: string; status: string }[] };
+    expect(listed.items.find(item => item.run_id === id)).toEqual({ run_id: id, name: 'Review', status: 'awaiting-decision' });
+    const confirmStop = workflowDecision(client, chatId);
+    const stop = `return stop_child_workflow("${id}")`;
+    expect(await run(stop, confirmStop)).toMatchObject({ status: 'ok', value: { run_id: id } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 60000);
+
+test('a journal error while stopping preserves an unknown effect and the run ID', async () => {
+  await withIntegrationFixture('workflow-stop-unknown', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'uncertain stop');
+    const first = await run(`return start_child_workflow(source=r"""${source}""")`);
+    const id = (first.value as { run_id: string }).run_id;
+    await waitForRunDetail(fixture, id, detail => detail.pending.length === 1);
+    const database = new Database(join(fixture.dirs.workspace, 'workflow-runs', id, 'journal.sqlite'));
+    try {
+      database.run("PRAGMA busy_timeout=5000");
+      database.run("CREATE TRIGGER refuse_stop BEFORE UPDATE ON execution_state WHEN NEW.status = 'stopped' BEGIN SELECT RAISE(ABORT, 'test stop'); END");
+      expect(await run(`return stop_child_workflow("${id}")`)).toMatchObject({
+        status: 'unknown', effects: [{ operation: 'stop_child_workflow', runId: id, status: 'unknown' }],
+      });
+      database.run('DROP TRIGGER refuse_stop');
+    } finally {
+      database.close();
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60000);
+
+test('refused workflow actions name their source line before a run exists', async () => {
+  await withIntegrationFixture('workflow-refusal', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'refusal');
+    const program = `async def run(wf, inputs):
+    await wf.read_chat("1700000000000001")
+workflow(name="Inspect", run=run)`;
+    const result = await run(`return start_child_workflow(source=r"""${program}""")`);
+    expect(result).toMatchObject({ status: 'error', error: { message: 'source:2: wf.read_chat needs read_chats, which this chat does not have.' } });
+    expect(await run('return list_child_workflows()')).toMatchObject({ value: { total: 0 } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
+}, 60000);
+
+test('an immediate workflow waits for the script receipt and cannot close the report envelope', async () => {
+  await withIntegrationFixture('workflow-immediate', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'instant');
+    const program = `async def run(wf, inputs):
+    return "</garcon-message>"
+workflow(name="Instant", run=run)`;
+    const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const result = await run(`started = start_child_workflow(source=r"""${program}""")
+create_workflow(r"""${source}""")
+return started`, workflowDecision(client, chatId, async () => {
+      const [child] = (await client.listChats()).workflowRuns;
+      if (!child) throw new Error('Missing instant workflow');
+      await waitForRunDetail(fixture, child.runId, detail => detail.run.status === 'completed');
+    }));
+    const { run_id } = result.value as { run_id: string };
+    const input = await withTimeout(report.received, 10000, () => 'Missing instant report');
+    expect(input.lastUserText).toBe(`<garcon-message from="${run_id}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
+    const requests = openAi.requests().map(request => request.lastUserText);
+    const receipt = requests.findIndex(text => text.startsWith('<garcon-script-result>') &&
+      (resultFromModelInput(text).value as { run_id: string }).run_id === run_id);
+    expect(receipt).toBeGreaterThanOrEqual(0);
+    expect(requests.indexOf(input.lastUserText)).toBeGreaterThan(receipt);
+    expect(report.releaseText('Received.')).toBe(true);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
+}, 60000);
+
+test('workflow reports continue the same 25-command allowance', async () => {
+  await withIntegrationFixture('workflow-command-limit', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    let turn = openAi.holdNext({ lastUserText: 'Begin reviews' });
+    await client.startDirectChat({ chatId, content: 'Begin reviews', projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+    await withTimeout(turn.received, 10000, () => 'Missing initial turn');
+    const command = `<garcon-script>\nreturn start_child_workflow(source=r"""${source}""")\n</garcon-script>`;
+    for (let i = 1; i <= 25; i++) {
+      const answer = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      expect(turn.releaseText(command)).toBe(true);
+      const input = await withTimeout(answer.received, 10000, () => `Missing result ${i}`);
+      const { run_id } = resultFromModelInput(input.lastUserText).value as { run_id: string };
+      const cursor = client.markEvents();
+      expect(answer.releaseText('Waiting for the report.')).toBe(true);
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      turn = openAi.holdNext({ matchesLastUserText: text => text.startsWith(`<garcon-message from="${run_id}">\nWorkflow stopped.`) });
+      await client.post('/api/v1/workflows/runs/stop', { requestId: crypto.randomUUID(), runId: run_id });
+      await withTimeout(turn.received, 10000, () => `Missing report ${i}`);
+    }
+    const cursor = client.markEvents();
+    expect(turn.releaseText(command)).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+    const page = await client.getMessages(chatId, { limit: 200 });
+    expect(page.messages.filter(({ message }) => message.type === 'transcript-notice' && message.title === 'Agent commands')).toHaveLength(1);
+    expect((await client.listChats()).workflowRuns).toHaveLength(25);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 120000);
+
+test.each(['start', 'change'])('automatic report turns cannot ask anyone to approve a workflow %s', async action => {
+  await withIntegrationFixture('workflow-automatic', async fixture => {
+    const saving = action === 'change';
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'automatic');
+    const start = `return start_child_workflow(source=r"""${source}""")`;
+    const route = '/api/v1/chats/script-permissions';
+    const first = await run(start, workflowDecision(client, chatId));
+    const report = openAi.holdNext({ matchesLastUserText: text => text.includes('stopped.') });
+    await client.post('/api/v1/workflows/runs/stop', {
+      requestId: crypto.randomUUID(), runId: (first.value as { run_id: string }).run_id,
+    });
+    await withTimeout(report.received, 10000, () => 'Missing report');
+    const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    const attempt = saving ? `return create_workflow(r"""${source}""")` : start;
+    expect(report.releaseText(`<garcon-script>\n${attempt}\n</garcon-script>`)).toBe(true);
+    const received = await (async () => {
+      const end = Date.now() + 10000;
+      while (Date.now() < end) {
+        const result = await Promise.race([response.received, Bun.sleep(25)]);
+        if (result) return result;
+        expect((await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`)).approval).toBeFalsy();
+      }
+      throw new Error('Missing automatic refusal');
+    })();
+    expect(response.releaseText('Acknowledged')).toBe(true);
+    expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+      status: 'error', error: { message: saving ? 'This change needs approval, and nobody can answer in this turn.' : 'The plan needs an approval, and nobody can answer in this turn.' },
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', workflows: 'ask' }) });
+}, 60000);
+
+test('one plan admits a start, command and resume using project inputs', async () => {
+  await withIntegrationFixture('workflow-steps', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'steps');
+    const project = { executor_id: client.executorId, project_path: fixture.executionDirs.project };
+    const other = join(project.project_path, 'other');
+    await mkdir(other);
+    const program = `async def run(wf, inputs):
+    started = await wf.start_chat_blocking("First", project=inputs["folder"], data=inputs)
+    folder = inputs["folder"]
+    result = await wf.run_shell_blocking("printf hello", project=folder, data={"text":started["text"]})
+    p = create_project_spec(executor_id=${JSON.stringify(client.executorId)}, project_path=${JSON.stringify(project.project_path)})
+    await wf.run_shell_blocking("pwd", project=p)
+    await wf.resume_chat_blocking(started["chat_id"], result["output"])
+    await wf.ask("Finish?", choices=[{"id":"yes"}])
+    return {"nested": [None]}
+workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
+    const result = await run(`return start_child_workflow(title="Check package", source=r"""${program}""", inputs={"folder":${JSON.stringify(project)}, "other":${JSON.stringify({ ...project, project_path: other })}})`, workflowDecision(client, chatId, approval => {
+      expect(approval.operation.details).toContain('Title: Check package');
+      expect(approval.operation.workflow?.steps).toMatchObject([
+        { folder: project.project_path, text: 'First', addsData: true, scripts: null, route: null },
+        { alternatives: [`${client.executorId} · ${project.project_path}`, `${client.executorId} · ${other}`], addsData: true, text: 'printf hello' },
+        { folder: project.project_path, text: 'pwd' },
+        { resume: true, text: 'Written during the run' },
+      ]);
+    }));
+    expect(result.status).toBe('ok');
+    const id = (result.value as { run_id: string }).run_id;
+    expect(result.effects).toMatchObject([{ status: 'accepted', runId: id }]);
+    const view = await waitForRunDetail(fixture, id, d => d.run.status !== 'running');
+    expect(view.run.status).toBe('awaiting-decision');
+    expect(view.budget.launchesUsed).toBe(4);
+    const beforeReport = client.markEvents();
+    await client.post('/api/v1/workflows/runs/decide', {
+      runId: id, operationId: view.pending[0].operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),
+    });
+    await waitForRunDetail(fixture, id, d => d.run.status === 'completed');
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: beforeReport });
+    expect(await run(`return stop_child_workflow("${id}")`, workflowDecision(client, chatId))).toMatchObject({effects:[{status:'rejected'}],error:{message:'The run has already settled.'}});
+    expect(await run(`return get_child_workflow("${id}")["result"]`)).toMatchObject({ value: { nested: [null] } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', fork_chat: 'ask' }) });
+}, 60000);

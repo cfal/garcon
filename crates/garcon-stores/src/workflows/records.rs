@@ -197,7 +197,7 @@ pub enum RunSource {
         definition_id: String,
         revision: u32,
     },
-    Draft {
+    Unsaved {
         bundle: Box<PinnedBundle>,
     },
 }
@@ -229,9 +229,25 @@ pub struct RunConsent {
     pub confirmed_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowChatRights {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    pub chat_id: garcon_contract::chat_id::ChatId,
+    pub epoch: String,
+    pub source: garcon_contract::start_selection::DelegatingChat,
+    pub scope: garcon_contract::script_permissions::ExecutorScope,
+    pub permissions: garcon_contract::script_permissions::ScriptPermissions,
+    pub approved: BTreeSet<garcon_contract::script_permissions::ScriptPermissionKey>,
+    pub approved_launches: BTreeSet<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_rights: Option<WorkflowChatRights>,
     pub snapshot_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_store_id: Option<String>,

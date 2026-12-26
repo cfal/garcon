@@ -20,7 +20,6 @@
 		definitionId: prepared.revision.definitionId,
 		revision: prepared.revision.revision,
 	});
-	const defaults = $derived(prepared.bundle.runDefaults);
 	const title = $derived.by(() => {
 		const name = prepared.revision.name;
 		return earlier
@@ -32,13 +31,11 @@
 {#key published}
 <WorkflowLaunchDialog
 	{title}
+	{prepared}
 	source={() => ({ published })}
-	inputSchema={prepared.program?.inputs ?? {}}
-	{defaults}
 	{previousInputs}
 	{previousTarget}
 	{previousBudget}
-	actions={prepared.program?.actions ?? []}
 	receipt={workflows.publishedStartReceipt(published.definitionId, published.revision)}
 	{earlier}
 	{onstarted}

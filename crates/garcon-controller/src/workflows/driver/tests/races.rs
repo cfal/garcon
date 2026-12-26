@@ -917,7 +917,7 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
                 spec: project,
             },
         );
-        harness.journal.start_run(request).await.unwrap();
+        harness.start_run(request).await;
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         harness.managed.emit(
@@ -957,7 +957,7 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
             .unwrap();
         harness
             .journal
-            .refuse_launch(
+            .refuse_operation(
                 RUN.into(),
                 attempts[0].operation_id.clone(),
                 "Project temporarily missing".into(),

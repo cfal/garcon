@@ -332,12 +332,13 @@ impl WorkflowDriver {
         version: u64,
         id: &str,
         data: &WorkflowData,
+        rights: Option<&garcon_stores::workflows::records::WorkflowChatRights>,
     ) -> Option<PassEnd> {
-        if data
+        let Some(chat) = data
             .get("receipt")
             .and_then(|value| serde_json::from_value::<WorkflowTurnReceipt>(value.clone()).ok())
-            .is_none()
-        {
+            .and_then(|receipt| garcon_contract::chat_id::ChatId::parse_str(&receipt.chat_id).ok())
+        else {
             return Some(
                 self.block(
                     run_id,
@@ -346,13 +347,16 @@ impl WorkflowDriver {
                 )
                 .await,
             );
-        }
-        match self
-            .deps
-            .journal
-            .record_get_turn(run_id.to_owned(), id.to_owned())
-            .await
-        {
+        };
+        let journal = &self.deps.journal;
+        let result = match self.authorize_child(run_id, rights, &chat) {
+            Ok(()) => journal.record_get_turn(run_id.into(), id.into()).await,
+            Err(reason) => journal
+                .refuse_operation(run_id.into(), id.into(), reason.into())
+                .await
+                .map(|()| true),
+        };
+        match result {
             Ok(true) => Some(PassEnd::Again),
             Ok(false) => None,
             Err(error) => Some(self.commit_refused(run_id, version, &error).await),
@@ -659,5 +663,44 @@ mod tests {
                 assert_eq!(read_result(&result, check), expected);
             }
         }
+    }
+    #[test]
+    fn checkpoint_errors_depend_on_the_expected_completion() {
+        use super::super::{super::settlement::attempt_outcome, tests::checkpoint};
+        use WorkflowOperationKind::{Agent, ResumeAgent};
+        let (chat, key) = receipt(WorkflowTurnKind::Chat);
+        let (shell, _) = receipt(WorkflowTurnKind::Shell);
+        let mut point = checkpoint(&key);
+        point.source.turn_id = "other".into();
+        let evidence = Evidence::AgentSucceeded {
+            text: "answer".into(),
+            checkpoint: point,
+        };
+        let managed = |kind| attempt_outcome("worker", &key, kind, "step", 1, evidence.clone());
+        let read = |receipt| evidence_result(Agent, receipt, "worker", &key, evidence.clone()).0;
+        assert_eq!(
+            managed(Agent),
+            unknown("The settled checkpoint does not match the reserved turn.")
+        );
+        assert_eq!(
+            managed(ResumeAgent),
+            unknown("The completion kind does not match the reserved operation.")
+        );
+        assert_eq!(
+            read(&chat),
+            snapshot(
+                &chat,
+                Status::Unknown,
+                Some("The checkpoint does not match the accepted turn.")
+            )
+        );
+        assert_eq!(
+            read(&shell),
+            snapshot(
+                &shell,
+                Status::Unknown,
+                Some("The completion kind does not match the submitted turn.")
+            )
+        );
     }
 }

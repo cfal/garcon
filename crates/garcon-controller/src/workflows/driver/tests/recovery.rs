@@ -359,6 +359,7 @@ fn executor_readiness_can_replace_a_deferred_run_during_recovery() {
             RUN,
             1,
             Retry::Targets {
+                rights: None,
                 plan: Some(BTreeSet::from([EXECUTOR.into()])),
                 scripts: BTreeSet::new(),
                 offline: BTreeSet::new(),

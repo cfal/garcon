@@ -143,7 +143,7 @@ fn run(run_id: &str) -> WorkflowRun {
         archived: false,
         bundle_digest: "digest-a".into(),
         journal_version: JsSafeU64::ONE,
-        is_draft_test: false,
+        is_unsaved: false,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
     }
@@ -171,6 +171,7 @@ impl WorkflowRuns for Recorder {
     ) -> ExecutorResult<WorkflowDefinitionResponse> {
         self.record(request, format!("definition:{definition_id}:{cursor:?}"))?;
         let definition = WorkflowDefinition {
+            saved_by_chat_id: None,
             definition_id,
             name: "Synthetic workflow".into(),
             revision: 1,
@@ -191,6 +192,7 @@ impl WorkflowRuns for Recorder {
         let body = intent.body;
         self.record(request, format!("publish:{}", body.definition_id))?;
         Ok(WorkflowDefinition {
+            saved_by_chat_id: None,
             definition_id: body.definition_id,
             name: body.name,
             revision: body.expected_revision.unwrap_or(0) + 1,
@@ -507,7 +509,7 @@ async fn call(
     (status, value)
 }
 
-const VALIDATE: &str = r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}}}"#;
+const VALIDATE: &str = r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"main.py","files":{"main.py":"async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}}}"#;
 
 #[tokio::test]
 async fn validates_and_simulates_for_a_browser_principal() {
@@ -528,7 +530,7 @@ async fn validates_and_simulates_for_a_browser_principal() {
     );
     let simulate = json!({
         "draftRevision": 4,
-        "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}},
+        "bundle": {"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry": "main.py", "files": {"main.py": "async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}},
         "inputs": {"topic": "synthetic"},
         "scenario": [
             {"branchPath": [], "actionId": "write", "occurrence": 1,
@@ -641,17 +643,17 @@ async fn refuses_malformed_bodies_before_reaching_the_service() {
         (
             &authoring,
             "/api/v1/workflows/validate",
-            r#"{"draftRevision":"3","bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}}}"#,
+            r#"{"draftRevision":"3","bundle":{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"a","files":{}}}"#,
         ),
         (
             &authoring,
             "/api/v1/workflows/validate",
-            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}},"extra":1}"#,
+            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"a","files":{}},"extra":1}"#,
         ),
         (
             &authoring,
             "/api/v1/workflows/simulate",
-            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}},"inputs":{},"scenario":[{"branchPath":[],"actionId":"a","occurrence":1,"observation":{"agent":{"text":"x"},"shell":{}}}],"limits":{"maxOperations":1}}"#,
+            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"a","files":{}},"inputs":{},"scenario":[{"branchPath":[],"actionId":"a","occurrence":1,"observation":{"agent":{"text":"x"},"shell":{}}}],"limits":{"maxOperations":1}}"#,
         ),
         (
             &runs,
@@ -944,7 +946,7 @@ async fn live_start_requires_a_saved_revision_and_accepts_an_omitted_limit() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    body["source"] = json!({"draft":{"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"value = 1"}}}});
+    body["source"] = json!({"draft":{"bundle":{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"main.py","files":{"main.py":"value = 1"}}}});
     let (status, _) = call(
         &routes,
         Method::POST,

@@ -85,6 +85,7 @@ export interface InterAgentMessageOutcomeNoticeDetail {
 
 export interface InterAgentMessageReceivedNoticeDetail {
   readonly type: 'inter-agent-message-received';
+  readonly fromRunId?: string;
   readonly fromChatId: string | null;
 }
 
@@ -220,10 +221,13 @@ export function isInterAgentMessageReceivedNoticeDetail(
   value: unknown,
 ): value is InterAgentMessageReceivedNoticeDetail {
   if (!hasType(value, 'inter-agent-message-received')) return false;
-  const fromChatId = (value as Record<string, unknown>).fromChatId;
-  if (fromChatId === null) return true;
+  const { fromChatId, fromRunId } = value as Record<string, unknown>;
   try {
-    parseChatId(fromChatId);
+    if (fromChatId !== null) parseChatId(fromChatId);
+    if (fromRunId !== undefined) {
+      if (fromChatId !== null) return false;
+      parseChatId(fromRunId);
+    }
     return true;
   } catch {
     return false;
@@ -289,7 +293,11 @@ export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDet
     };
   }
   if (isInterAgentMessageReceivedNoticeDetail(value)) {
-    return { type: value.type, fromChatId: value.fromChatId };
+    return {
+      type: value.type,
+      fromChatId: value.fromChatId,
+      ...(value.fromRunId ? { fromRunId: value.fromRunId } : {}),
+    };
   }
   return null;
 }

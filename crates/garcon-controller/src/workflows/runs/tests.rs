@@ -37,6 +37,7 @@ struct Harness {
     clock: Rc<ManualClock>,
     service: WorkflowRunService,
     launch: Rc<FakeLaunchContext>,
+    workspace: Rc<crate::workflows::driver::tests::FakeWorkspace>,
     dir: TempDir,
 }
 
@@ -75,11 +76,12 @@ impl Harness {
         ));
         chat_ids.observe_committed_run(opened.highest_run_id);
         let launch = Rc::new(FakeLaunchContext::new());
+        let workspace = Rc::new(crate::workflows::driver::tests::FakeWorkspace::default());
         let driver = WorkflowDriver::new(DriverDeps {
             sessions: Default::default(),
             journal: journal.clone(),
             clock: clock.clone(),
-            workspace: Rc::new(RefusingManagedExecution),
+            workspace: workspace.clone(),
             managed: Rc::new(RefusingManagedExecution),
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),
@@ -104,6 +106,7 @@ impl Harness {
                 tickets: Rc::default(),
             },
             launch,
+            workspace,
             dir,
         };
         harness
@@ -185,11 +188,10 @@ fn source() -> WorkflowLaunchSource {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
-        model_spec: None,
-        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
+        ..Default::default()
     }
 }
 
@@ -246,6 +248,77 @@ async fn run_count(service: &WorkflowRunService) -> usize {
 }
 
 #[tokio::test]
+async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            let mut bundle = revision_bundle(2);
+            bundle.files.insert("main.py".into(), "invalid !".into());
+            let mut defaults =
+                WorkflowData::from([("keep".into(), json!("ok")), ("wrong".into(), json!(1))]);
+            for n in 0..210 {
+                defaults.insert(format!("gone_{n:059}"), json!(true));
+            }
+            bundle.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
+                input_defaults: defaults,
+                ..Default::default()
+            });
+            harness
+                .service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "old-save".into(),
+                        definition_id: "example".into(),
+                        expected_revision: Some(1),
+                        name: "Example".into(),
+                        bundle,
+                    }),
+                )
+                .await
+                .unwrap();
+            harness.use_monty().await;
+            let (saved, _, _) = harness
+                .service
+                .read_saved("example", &CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(saved.source, "invalid !");
+            assert!(saved.workflow.error.unwrap().starts_with("source:1:"));
+            use garcon_contract::script::{ScriptCall, ScriptUpdateWorkflow};
+            let update = ScriptCall::UpdateWorkflow(ScriptUpdateWorkflow {
+                workflow_id: "example".into(),
+                expected_revision: Some(2),
+                source: r#"async def run(wf, inputs):
+    return inputs["keep"]
+workflow(name="Fixed", inputs={"keep":"text","wrong":"text"}, run=run)"#
+                    .into(),
+            });
+            let (change, presentation) = harness
+                .service
+                .plan_saved_change(&update, &CancellationToken::new())
+                .await
+                .unwrap();
+            let saved::SavedChange::Save {
+                summary, bundle, ..
+            } = change
+            else {
+                panic!("expected update")
+            };
+            let defaults = bundle.bundle.run_defaults.unwrap();
+            assert_eq!(
+                defaults.input_defaults,
+                WorkflowData::from([("keep".into(), json!("ok"))])
+            );
+            assert_eq!(summary.dropped_defaults.len(), 211);
+            assert!(presentation.details[0].contains(" more"));
+            assert!(presentation.details[0].len() < 12 * 1024);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
     LocalSet::new()
         .run_until(async {
@@ -262,6 +335,245 @@ async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
             service.preview_triggered(preview(), &signal).await.unwrap();
             *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
             assert!(service.preview_triggered(preview(), &signal).await.is_err());
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
+    use garcon_chats::store::{ChatRemovalReason, NewChatRegistryEntry};
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use garcon_stores::workflows::records::PinnedBundle;
+
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let registry = &service.registry;
+            let chat = |id: &ChatId| {
+                NewChatRegistryEntry::new(
+                    id.clone(),
+                    "synthetic".into(),
+                    "model".into(),
+                    "/repo".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                )
+            };
+            let [parent, child, descendant] =
+                [1, 2, 3].map(|n| ChatId::parse_str(&sidebar_chat(n)).unwrap());
+            registry.add_chat(chat(&parent)).unwrap();
+            let request = browser();
+            let launch = preview_request(2);
+            let prepared = service
+                .prepare_start(
+                    launch.source,
+                    &launch.target,
+                    (&launch.inputs, &workflow_data_digest(&launch.inputs)),
+                    &launch.budget,
+                    request.signal(),
+                    false,
+                )
+                .await
+                .unwrap();
+            let digest = prepared.plan.preview_digest(&launch.budget);
+            let consent = service.consent(&request, digest.clone(), false).unwrap();
+            let (mut start, _reservation) = prepared
+                .request(
+                    receipt(&request, "saved", digest),
+                    launch.target,
+                    launch.inputs,
+                    launch.budget,
+                    consent,
+                    service,
+                )
+                .unwrap();
+            let from_chat = |mut request: StartRunRequest, id: &ChatId| {
+                request.snapshot.chat_rights = Some(service.driver.workflow_ceiling(id).unwrap());
+                request
+            };
+            let saved = service
+                .start_registered(from_chat(start.clone(), &parent))
+                .await
+                .unwrap();
+            assert!(saved.published.is_some());
+            let reservation = registry
+                .reserve_workflow_child(child.clone(), &saved.run_id)
+                .unwrap();
+            registry
+                .register_chat(chat(&child), Some(&reservation))
+                .unwrap();
+            let outsider = ChatId::parse_str(&sidebar_chat(4)).unwrap();
+            registry.add_chat(chat(&outsider)).unwrap();
+            registry
+                .set_delegation_parent_phased(&outsider, Some(child.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            let mut cli = chat(&ChatId::parse_str(&sidebar_chat(5)).unwrap());
+            cli.entry.parent_chat_id = Some(outsider.clone());
+            let cli_id = cli.id.clone();
+            registry.add_chat(cli).unwrap();
+            assert!(!registry.snapshot().can_start_workflow(&cli_id));
+            assert!(
+                registry
+                    .set_delegation_parent_phased(&parent, Some(cli_id.clone()))
+                    .await
+                    .is_err()
+            );
+            registry
+                .set_delegation_parent_phased(&outsider, None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(registry.snapshot().can_start_workflow(&cli_id));
+            let mut nested = chat(&descendant);
+            nested.entry.parent_chat_id = Some(child.clone());
+            registry.add_delegated_chat(nested).unwrap();
+            registry
+                .set_delegation_parent_phased(&descendant, None)
+                .await
+                .unwrap()
+                .unwrap();
+
+            let bundle = revision_bundle(2);
+            start.run_id = service.driver.allocate_run_id().unwrap().to_string();
+            start.receipt.operation_id = "unsaved".into();
+            start.snapshot.bundle_digest = bundle.digest();
+            start.snapshot.name = "Review".into();
+            start.source = RunSource::Unsaved {
+                bundle: Box::new(PinnedBundle {
+                    digest: bundle.digest(),
+                    bundle: bundle.clone(),
+                }),
+            };
+            registry
+                .set_delegation_parent_phased(&child, Some(outsider.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .set_delegation_parent_phased(&parent, Some(child.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .set_delegation_parent_phased(&parent, None)
+                .await
+                .unwrap()
+                .unwrap();
+            for owner in [child, descendant] {
+                assert!(
+                    service
+                        .start_registered(from_chat(start.clone(), &owner))
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(run_count(service).await, 1);
+            let run = service
+                .start_registered(from_chat(start.clone(), &parent))
+                .await
+                .unwrap();
+            assert!(run.is_unsaved && run.published.is_none());
+            let id = ChatId::parse_str(&run.run_id).unwrap();
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
+            service
+                .journal
+                .stop(garcon_stores::workflows::records::StopRequest {
+                    receipt: receipt(&request, "stop-report", start.receipt.intent_digest.clone()),
+                    run_id: run.run_id.clone(),
+                })
+                .await
+                .unwrap();
+            registry.remove_workflow_run(&id).await.unwrap();
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+            let runs = sidebar(service, &request).await.unwrap();
+            assert_eq!(runs.len(), 2);
+            assert!(
+                runs.iter()
+                    .all(|r| r.parent_chat_id.as_ref() == Some(&parent))
+            );
+            assert_eq!(
+                service
+                    .bundle(&request, run.bundle_digest)
+                    .await
+                    .unwrap()
+                    .bundle,
+                bundle
+            );
+            assert_eq!(service.run_view(&run.run_id).await.unwrap().name, "Review");
+            assert_eq!(
+                service.journal.pending_reports().await.unwrap(),
+                vec![run.run_id.clone()]
+            );
+            let claim = |value| {
+                service
+                    .journal
+                    .set_report_claimed(run.run_id.clone(), value)
+            };
+            assert!(claim(true).await.unwrap());
+            assert!(!claim(true).await.unwrap());
+            assert!(claim(false).await.unwrap());
+            assert!(claim(true).await.unwrap());
+            rusqlite::Connection::open(harness.dir.path().join("workflows.sqlite"))
+                .unwrap()
+                .execute(
+                    "UPDATE workflow_runs SET report_claimed=0 WHERE id=?",
+                    [&run.run_id],
+                )
+                .unwrap();
+            service
+                .rename_run(
+                    &request,
+                    intent(WorkflowRenameRunRequest {
+                        request_id: "reproject".into(),
+                        run_id: run.run_id.clone(),
+                        name: "Renamed".into(),
+                    }),
+                )
+                .await
+                .unwrap();
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
+            service
+                .registry
+                .remove_chat(&parent, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            service
+                .registry
+                .remove_workflow_run(&ChatId::parse_str(&run.run_id).unwrap())
+                .await
+                .unwrap();
+            service.registry.flush().await.unwrap();
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.registry.add_chat(chat(&parent)).unwrap();
+            service.recover_registry().await.unwrap();
+            let runs = sidebar(service, &request).await.unwrap();
+            assert_eq!(runs.len(), 2);
+            service.registry.remove_workflow_run(&id).await.unwrap();
+            start.snapshot.chat_rights = Some(service.driver.workflow_ceiling(&parent).unwrap());
+            let replay = service.start_registered(start).await.unwrap();
+            assert_eq!(replay.run_id, run.run_id);
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
+            assert_eq!(
+                service.registry.snapshot().workflow_runs[&id].parent_chat_id,
+                None
+            );
+            for row in runs {
+                assert_eq!(row.parent_chat_id, None);
+                assert_eq!(
+                    row.origin,
+                    WorkflowRunOrigin::Chat {
+                        chat_id: parent.clone()
+                    }
+                );
+            }
             harness.close().await;
         })
         .await;
@@ -1972,8 +2284,10 @@ async fn simultaneous_starts_replay_one_registry_entry_and_repair_partial_writes
             let service = &harness.service;
             service.recover_registry().await.unwrap();
             assert_eq!(
-                service.registry.snapshot().workflow_runs[&id].definition_id,
-                "example"
+                service.registry.snapshot().workflow_runs[&id]
+                    .definition_id
+                    .as_deref(),
+                Some("example")
             );
             assert_eq!(
                 service.settings.snapshot().normal_chat_ids,
@@ -2821,4 +3135,368 @@ async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> Execu
             Ok(())
         })
         .await
+}
+
+#[tokio::test]
+async fn narrowing_scope_during_validation_prevents_remote_lookups() {
+    use garcon_contract::script_permissions::ExecutorScope;
+    LocalSet::new().run_until(async {
+        let mut h = Harness::open().await;
+        h.use_monty().await;
+        let chat = garcon_contract::chat_id::ChatId::parse_str(&sidebar_chat(1)).unwrap();
+        h.service.registry.add_chat(garcon_chats::store::NewChatRegistryEntry::new(
+            chat.clone(), "agent-a".into(), "native-a".into(), "/repo".into(),
+            garcon_contract::preambles::ChatPreambleSelection {
+                revision: 0, ordered_preamble_ids: vec![],
+            },
+        )).unwrap();
+        h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
+        let input = serde_json::from_value(json!({
+            "model":"native-a",
+            "source":"async def run(wf, inputs):\n    return await wf.run_shell('pwd', project=create_project_spec(executor_id='other', project_path='/private'))\nworkflow(name='Review', run=run)"
+        })).unwrap();
+        let signal = CancellationToken::new();
+        let error = {
+            let mut planning = std::pin::pin!(h.service.plan_script(&chat, &input, &signal));
+            std::future::poll_fn(|cx| {
+                let result = planning.as_mut().poll(cx);
+                if result.is_pending() && !h.launch.catalog_lookups.borrow().is_empty() {
+                    h.workspace.rules.borrow_mut().scope = ExecutorScope::ThisExecutor;
+                }
+                result
+            }).await.err().unwrap()
+        };
+        assert!(h.launch.folder_lookups.borrow().is_empty());
+        assert_eq!(*h.launch.catalog_lookups.borrow(), ["local"]);
+        assert_eq!(error, "source:2: The target is outside the starting chat's executor scope.");
+        h.close().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn script_workflow_pins_source_inputs_and_limit_before_start() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        chat_id::ChatId, preambles::ChatPreambleSelection, script::ScriptStartWorkflow,
+    };
+    LocalSet::new().run_until(check_plan()).await;
+    async fn check_plan() {
+        let mut h = Harness::open().await;
+        h.use_monty().await;
+        let service = &h.service;
+        let chat = ChatId::parse_str(&sidebar_chat(1)).unwrap();
+        service
+            .registry
+            .add_chat(NewChatRegistryEntry::new(
+                chat.clone(),
+                "agent-a".into(),
+                "native-a".into(),
+                "/repo".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            ))
+            .unwrap();
+        let signal = CancellationToken::new();
+        let source = "async def run(wf, inputs):\n    return inputs[\"branch\"]\nworkflow(name=\"Review\", inputs={\"branch\":\"text\"}, run=run)";
+        let args = json!({"source":source,"inputs":{"branch":"main"},"ref":"test"});
+        let mut input: ScriptStartWorkflow = serde_json::from_value(args).unwrap();
+        let plan = service.plan_script(&chat, &input, &signal).await.unwrap();
+        let identity = plan.identity.clone();
+        let selection_source = "async def run(wf, inputs):\n    return 1\nworkflow(name='Unused', inputs={'where':'project'}, run=run)";
+        let remote:ScriptStartWorkflow=serde_json::from_value(json!({"source":selection_source, "inputs":{"where":{"executor_id":"other","project_path":"/repo"}}})).unwrap();
+        let reason = service
+            .plan_script(&chat, &remote, &signal)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            reason,
+            "source:3: The target is outside the starting chat's executor scope."
+        );
+        let invalid_agent: ScriptStartWorkflow = serde_json::from_value(
+            json!({"source":source,"inputs":{"branch":"main"},"agent_id":"shell"}),
+        )
+        .unwrap();
+        assert!(
+            service
+                .plan_script(&chat, &invalid_agent, &signal)
+                .await
+                .is_err()
+        );
+        let command:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.run_shell('echo test',project=inputs['folder'])\nworkflow(name='Command',inputs={'folder':'project'}, run=run)","inputs":{"folder":{"executor_id":"local","project_path":"/repo"}}})).unwrap();
+        let set_mode = |mode| {
+            service
+                .registry
+                .update_chat(
+                    &chat,
+                    garcon_chats::store::ChatRegistryPatch {
+                        permission_mode: Some(mode),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        };
+        set_mode(PermissionMode::BypassPermissions);
+        let bypass = service.plan_script(&chat, &command, &signal).await.unwrap();
+        assert!(bypass.rights.approved_launches.is_empty());
+        set_mode(PermissionMode::Default);
+        assert!(
+            service
+                .plan_script(&chat, &command, &signal)
+                .await
+                .unwrap()
+                .exact
+        );
+        let mut bundle = revision_bundle(1);
+        bundle.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
+            model_spec: Some(garcon_contract::workflows::WorkflowModelSpec {
+                executor_id: "other".into(),
+                agent_id: "agent-a".into(),
+                model: "native-a".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                thinking_mode: None,
+            }),
+            ..Default::default()
+        });
+        service
+            .publish(
+                &browser(),
+                intent(WorkflowPublishRequest {
+                    definition_id: "move".into(),
+                    request_id: "save-move".into(),
+                    expected_revision: None,
+                    name: "Moved".into(),
+                    bundle,
+                }),
+            )
+            .await
+            .unwrap();
+        let moved: ScriptStartWorkflow =
+            serde_json::from_value(json!({"workflow":"move","executor_id":"local"})).unwrap();
+        let moved = service.plan_script(&chat, &moved, &signal).await.unwrap();
+        assert_eq!(moved.target.model_spec.unwrap().executor_id, "local");
+        let unknown:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['answer'])\nworkflow(name='Unknown', inputs={'answer':'text'},run=run)","inputs":{"answer":"unavailable"},"project_path":"/outside"})).unwrap();
+        assert!(
+            service
+                .plan_script(&chat, &unknown, &signal)
+                .await
+                .err()
+                .unwrap()
+                .starts_with("source:2: The destination")
+        );
+        let model_source = "async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['agent'], project=inputs['where'])\nworkflow(name='Selected', inputs={'agent':'model','where':'project'}, run=run)";
+        let selected: ScriptStartWorkflow =
+            serde_json::from_value(json!({"source":model_source,"inputs":{
+                "agent":{"executor_id":"local","agent_id":"agent-a","model":"native-a"},
+                "where":{"executor_id":"local","project_path":"/repo"}
+            }}))
+            .unwrap();
+        let selected = service
+            .plan_script(&chat, &selected, &signal)
+            .await
+            .unwrap();
+        let helper_source = "async def helper(wf, row):\n    return await wf.start_chat('Review', project=row['where'])\nasync def main(wf, inputs):\n    return await helper(wf, inputs)\nworkflow(name='Helper', inputs={'where':'project','other':'project'}, run=main)";
+        let helper:ScriptStartWorkflow=serde_json::from_value(json!({"source":helper_source,"inputs":{"where":{"executor_id":"local","project_path":"/another"},"other":{"executor_id":"local","project_path":"/repo"}}})).unwrap();
+        let helper = service.plan_script(&chat, &helper, &signal).await.unwrap();
+        assert_eq!(
+            helper.presentation.workflow.unwrap().steps[0]
+                .alternatives
+                .len(),
+            2
+        );
+        let card = selected.presentation.workflow.unwrap();
+        assert_eq!(card.steps[0].model.as_deref(), Some("native-a"));
+        assert_eq!(card.steps[0].folder.as_deref(), Some("/repo"));
+        assert!(card.steps[0].alternatives.is_empty());
+        let launch_source = "async def run(wf, inputs):\n    await wf.start_chat('Review')\n    return 'ok'\nworkflow(name='Chat', run=run)";
+        let mut launch: ScriptStartWorkflow =
+            serde_json::from_value(json!({"source":launch_source,"permission_mode":"plan"}))
+                .unwrap();
+        let preview = service.plan_script(&chat, &launch, &signal).await.unwrap();
+        assert_eq!(
+            preview.presentation.workflow.unwrap().steps[0].mode,
+            Some(PermissionMode::Plan)
+        );
+        launch.permission_mode = Some(PermissionMode::Default);
+        let other = service.plan_script(&chat, &launch, &signal).await.unwrap();
+        assert_ne!(preview.identity, other.identity);
+        assert_eq!(
+            other.presentation.workflow.unwrap().steps[0].mode,
+            Some(PermissionMode::Default)
+        );
+        let card = plan.presentation.workflow.as_ref().unwrap();
+        assert_eq!(card.source.as_deref(), Some(source));
+        assert!(card.inputs.contains("main"));
+        let mut changed_inputs = input.inputs.clone();
+        changed_inputs.insert(
+            "branch".into(),
+            garcon_contract::script::ScriptValue::String("dev".into()),
+        );
+        for changed in [
+            ScriptStartWorkflow {
+                max_launches: Some(2),
+                ..input.clone()
+            },
+            ScriptStartWorkflow {
+                source: Some(source.replace("return inputs", "return \"changed\" + inputs")),
+                ..input.clone()
+            },
+            ScriptStartWorkflow {
+                inputs: changed_inputs,
+                ..input.clone()
+            },
+        ] {
+            assert_ne!(
+                identity,
+                service
+                    .plan_script(&chat, &changed, &signal)
+                    .await
+                    .unwrap()
+                    .identity
+            );
+        }
+        input.inputs.clear();
+        assert!(
+            service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .err()
+                .unwrap()
+                .contains("source:3:")
+        );
+        use garcon_contract::script_permissions::{
+            ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions, ScriptRules,
+        };
+        let policy = service.registry.script_policy(&chat).unwrap();
+        service
+            .registry
+            .set_chat_script_permissions(
+                &chat,
+                policy.revision,
+                ScriptPermissions::Custom(ScriptRules {
+                    rules: BTreeMap::from([(
+                        ScriptPermissionKey::RunChildChats,
+                        ScriptPermissionValue::Ask,
+                    )]),
+                }),
+            )
+            .await
+            .unwrap();
+        input.inputs.insert(
+            "text".into(),
+            garcon_contract::script::ScriptValue::String("example".into()),
+        );
+        for (body, reason) in [
+            (
+                "await wf.read_chat(\"1700000000000001\")",
+                "wf.read_chat needs read_chats, which this chat does not have.",
+            ),
+            (
+                "await wf.tickets.update(\"x\")",
+                "wf.tickets.update is not available in a workflow started by a chat.",
+            ),
+            (
+                "await wf.schedule(\"x\")",
+                "wf.schedule is not available in a workflow started by a chat.",
+            ),
+            (
+                "await wf.checkpoint(\"x\")",
+                "wf.checkpoint can only take checkpoints of chats that this workflow has started.",
+            ),
+            (
+                "await wf.stop_chat(\"x\")",
+                "wf.stop_chat can only stop chats that this workflow has started.",
+            ),
+            (
+                "await wf.resume_chat(\"x\", \"continue\")",
+                "wf.resume_chat can only continue chats that this workflow has started.",
+            ),
+            (
+                "await wf.run_shell(inputs[\"text\"])",
+                "wf.run_shell requires a literal command. Write the command out in the workflow.",
+            ),
+            (
+                "await wf.start_chat(\"Review\", project=inputs[\"text\"])",
+                "The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it.",
+            ),
+            (
+                "await wf.resume_chat('1700000000000001','continue')",
+                "wf.resume_chat can only continue chats that this workflow has started.",
+            ),
+            (
+                "await wf.run_shell(inputs['command'])",
+                "wf.run_shell requires a literal command. Write the command out in the workflow.",
+            ),
+            (
+                "invalid syntax !",
+                "Simple statements must be separated by newlines or semicolons",
+            ),
+        ] {
+            input.source = Some(format!(
+                "async def run(wf, inputs):\n    {body}\nworkflow(name='Bad', inputs={{'text':'text'}}, run=run)"
+            ));
+            let error = service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error, format!("source:2: {reason}"), "{body}");
+        }
+        assert_eq!(run_count(service).await, 0);
+        service
+            .registry
+            .set_chat_script_permissions(
+                &chat,
+                service.registry.script_policy(&chat).unwrap().revision,
+                policy.chat_script_permissions,
+            )
+            .await
+            .unwrap();
+        let (request, _reservation) = service
+            .prepare_script_start(
+                plan,
+                Receipt {
+                    actor: format!("chat:{chat}"),
+                    operation_id: "script-1".into(),
+                    intent_digest: identity,
+                },
+            )
+            .unwrap();
+        let run = service.start_registered(request).await.unwrap();
+        let runs = service.list_for_chat(&chat, |_| true, 50, 0).await.unwrap();
+        assert_eq!(runs.total, 1);
+        assert_eq!(runs.items[0].reference.as_deref(), Some("test"));
+        assert_eq!(runs.items[0].run_id.as_str(), run.run_id);
+        let page = service
+            .journal
+            .run_page(run.run_id.clone(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            script::child_details(page, vec![], 0, 1024)
+                .unwrap()
+                .max_launches,
+            100
+        );
+        assert_eq!(
+            service
+                .stop_run(
+                    run.run_id,
+                    Receipt {
+                        actor: format!("chat:{chat}"),
+                        operation_id: "stop-1".into(),
+                        intent_digest: "sha256:stop-1".into()
+                    }
+                )
+                .await
+                .unwrap()
+                .status,
+            WorkflowRunStatus::Stopped
+        );
+        h.close().await;
+    }
 }

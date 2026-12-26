@@ -236,7 +236,14 @@ impl ShareRedaction {
                     object.remove("fromExecutorId");
                     object.remove("toExecutorId");
                 }
-                "transcript-notice" => withhold_ticket_executor_assignee(object),
+                "transcript-notice" => {
+                    if let Some(detail) = object.get_mut("detail").and_then(Value::as_object_mut)
+                        && detail.remove("fromRunId").is_some()
+                    {
+                        object.remove("detail");
+                    }
+                    withhold_ticket_executor_assignee(object);
+                }
                 _ => (),
             }
         }

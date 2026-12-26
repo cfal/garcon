@@ -277,10 +277,33 @@ impl Serialize for ChatRegistryEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunEntry {
-    pub definition_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_chat_id: Option<ChatId>,
     pub project_path: String,
     pub executor_id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkflowChildBinding {
+    executor_id: String,
+    project_path: String,
+    epoch: String,
+}
+
+impl WorkflowChildBinding {
+    pub(crate) fn capture(entry: &ChatRegistryEntry) -> Self {
+        Self {
+            executor_id: garcon_contract::executors::effective_executor_id(
+                entry.executor_id.as_deref(),
+            ),
+            project_path: entry.project_path.clone(),
+            epoch: entry.agent_ownership_epoch.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -290,6 +313,11 @@ pub struct ChatRegistrySnapshot {
     pub workflow_runs: IndexMap<ChatId, WorkflowRunEntry>,
     #[serde(rename = "workflowParents", skip_serializing_if = "IndexMap::is_empty")]
     pub workflow_parents: IndexMap<ChatId, ChatId>,
+    #[serde(
+        rename = "workflowChildBindings",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
+    pub(crate) workflow_child_bindings: IndexMap<ChatId, WorkflowChildBinding>,
     #[serde(
         rename = "workflowDescendants",
         skip_serializing_if = "IndexMap::is_empty"
@@ -327,6 +355,58 @@ impl ChatRegistrySnapshot {
         }
     }
 
+    pub fn workflow_child(
+        &self,
+        run: &str,
+        id: &ChatId,
+    ) -> Result<&ChatRegistryEntry, &'static str> {
+        let missing = "The chat is not a direct child of this workflow run.";
+        if self.workflow_parents.get(id).map(ChatId::as_str) != Some(run) {
+            return Err(missing);
+        }
+        let binding = self.workflow_child_bindings.get(id).ok_or(missing)?;
+        let entry = &self.sessions.get(id).ok_or(missing)?.entry;
+        if binding.epoch != entry.agent_ownership_epoch {
+            return Err("The workflow chat was handed to another agent.");
+        }
+        if binding.project_path != entry.project_path
+            || binding.executor_id
+                != garcon_contract::executors::effective_executor_id(entry.executor_id.as_deref())
+        {
+            return Err("The workflow chat changed project or executor.");
+        }
+        Ok(entry)
+    }
+
+    pub fn can_start_workflow(&self, id: &ChatId) -> bool {
+        self.sessions.contains_key(id) && !self.any_ancestor(id, |_, owner| owner.is_some())
+    }
+
+    pub(crate) fn any_ancestor<'a>(
+        &'a self,
+        id: &'a ChatId,
+        matches: impl Fn(&ChatId, Option<&ChatId>) -> bool,
+    ) -> bool {
+        let mut next = Some(id);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(chat) = next {
+            if !seen.insert(chat) || matches(chat, self.workflow_owner(chat)) {
+                return true;
+            }
+            next = self
+                .sessions
+                .get(chat)
+                .and_then(|entry| entry.entry.parent_chat_id.as_ref())
+                .or_else(|| {
+                    self.workflow_parents
+                        .get(chat)
+                        .and_then(|id| self.workflow_runs.get(id))
+                        .and_then(|run| run.parent_chat_id.as_ref())
+                });
+        }
+        false
+    }
+
     pub(crate) fn workflow_owner(&self, id: &ChatId) -> Option<&ChatId> {
         self.workflow_parents
             .get(id)
@@ -349,6 +429,7 @@ impl ChatRegistrySnapshot {
             sessions: IndexMap::new(),
             workflow_runs: IndexMap::new(),
             workflow_parents: IndexMap::new(),
+            workflow_child_bindings: IndexMap::new(),
             workflow_descendants: IndexMap::new(),
             allocation_high_water: None,
             highest_id: None,
