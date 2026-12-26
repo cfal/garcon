@@ -1178,33 +1178,8 @@ fn a_command_retry_approval_after_leaving_bypass_covers_one_attempt() {
                 items[i].status == AttemptStatus::Failed
             })
             .await;
-            use garcon_contract::script_permissions::{
-                ScriptLimit, ScriptPermissionKey, ScriptPermissionValue, ScriptRules,
-            };
             if i == 0 {
-                h.workspace.rules.borrow_mut().limit = ScriptLimit::Custom(ScriptRules {
-                    rules: [(
-                        ScriptPermissionKey::RunChildChats,
-                        ScriptPermissionValue::Ask,
-                    )]
-                    .into(),
-                });
-                let stored = h.run().await.snapshot.chat_rights.unwrap();
-                assert!(
-                    h.driver
-                        .command_rights(&stored)
-                        .unwrap()
-                        .command_needs_approval(EXECUTOR)
-                );
                 set_mode(&h.driver.deps.registry, &chat_id, PermissionMode::Default).unwrap();
-            } else {
-                h.workspace.rules.borrow_mut().limit = ScriptLimit::Custom(ScriptRules {
-                    rules: [(
-                        ScriptPermissionKey::RunChildChats,
-                        ScriptPermissionValue::Allow,
-                    )]
-                    .into(),
-                });
             }
             let mut actor = receipt(&format!("retry-{i}"));
             actor.actor = format!("chat:{chat_id}");

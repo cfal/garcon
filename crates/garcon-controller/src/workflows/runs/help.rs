@@ -117,9 +117,7 @@ impl WorkflowRunService {
         if !disclose(stored) {
             return Err("This chat no longer has access to the workflow details.".into());
         }
-        if !matches!(help, WorkflowHelp::Retry { exact: true, .. }) {
-            self.driver.rights(stored)?;
-        }
+        self.driver.rights(stored)?;
         Ok((
             help,
             ScriptApprovalPresentation {
@@ -183,7 +181,7 @@ impl WorkflowRunService {
             details.push(format!("Executor: {executor}"));
             details.push(format!("Folder: {folder}"));
             let stored = run.snapshot.chat_rights.as_ref().ok_or(missing)?;
-            let rights = self.driver.command_rights(stored)?;
+            let rights = self.driver.rights(stored)?;
             rights.target(executor)?;
             return Ok(rights.command_needs_approval(executor));
         }

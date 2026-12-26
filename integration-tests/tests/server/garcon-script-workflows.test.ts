@@ -378,6 +378,13 @@ workflow(name="Command", run=run)`;
       status: 'error', error: { message: 'The plan needs an approval, and nobody can answer in this turn.' },
     });
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: true }] } });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
+    expect(await run(retry)).toMatchObject({
+      status: 'error', error: { message: expect.stringContaining('sets it back to Allow') },
+    });
+    expect((await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${chatId}`)).approval).toBeFalsy();
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ attempt: 1, can_retry: true }] } });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
     const deny = workflowDecision(client, chatId, approval => {
       expect(approval.allowsSession).toBe(false);
       expect(approval.operation.details).toContain('Command: exit 7');
@@ -385,15 +392,22 @@ workflow(name="Command", run=run)`;
       expect(approval.operation.details.join(' ')).toContain('earlier steps');
     }, 'deny');
     expect(await run(retry, deny)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    const approved = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
+    expect(await run(retry, workflowDecision(client, chatId))).toMatchObject({ status: 'ok', value: { run_id } });
+    const failedAgain = await withTimeout(approved.received, 10000, () => 'Missing notice after Allow was restored');
+    const marker = client.markEvents();
+    expect(approved.releaseText('Received.')).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: marker });
+    expect(failedAgain.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 2)`);
     const next = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
     await client.post('/api/v1/workflows/runs/retry', {
-      requestId: crypto.randomUUID(), runId: run_id, operationId: view.trace[1].id, attempt: 1,
+      requestId: crypto.randomUUID(), runId: run_id, operationId: view.trace[1].id, attempt: 2,
     });
     const retried = await withTimeout(next.received, 10000, () => 'Missing notice for the manual command retry');
     const afterIndex = client.markEvents();
     expect(next.releaseText('Received.')).toBe(true);
     await client.waitForTurnTerminal(chatId, undefined, { afterIndex });
-    expect(retried.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 2)`);
+    expect(retried.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 3)`);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });
 }, 60000);
 
