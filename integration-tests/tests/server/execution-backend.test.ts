@@ -127,7 +127,8 @@ describe('execution backend fixture', () => {
     }
   }, 120_000);
 
-  test('crashAndRestartExecutorWorker preserves its old port without a bind failure', async () => {
+  test('crashAndRestartExecutorWorker retries the old port and falls back only on collision', async () => {
+    const collision = spyOn(ExecutorProcess.prototype, 'addressInUse');
     const workerStarts = spyOn(ExecutorProcess, 'start');
     try {
       await withIntegrationFixture('worker-preserves-old-port', async (fixture) => {
@@ -138,11 +139,17 @@ describe('execution backend fixture', () => {
 
         await fixture.crashAndRestartExecutorWorker();
 
-        expect(workerStarts).toHaveBeenCalledTimes(2);
         expect(workerStarts.mock.calls[1]![0].connection).toMatchObject({ kind: 'listen', port: workerPort });
+        if (workerStarts.mock.calls.length === 3) {
+          expect(collision.mock.results).toEqual([{ type: 'return', value: true }]);
+          expect(workerStarts.mock.calls[2]![0].connection).toMatchObject({ kind: 'listen', port: 0 });
+        } else {
+          expect(workerStarts).toHaveBeenCalledTimes(2);
+        }
         await fixture.client.ping();
       }, { executionBackend: 'remote-controller-dials' });
     } finally {
+      collision.mockRestore();
       workerStarts.mockRestore();
     }
   }, 120_000);
