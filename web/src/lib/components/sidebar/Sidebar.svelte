@@ -464,6 +464,7 @@
 
 	<div class="order-2 flex min-h-0 flex-1 flex-col">
 		<SidebarContent
+			dockSide={localSettings.chatListDock}
 			{projection}
 			{workflowControls}
 			{reorder}

@@ -1,4 +1,7 @@
 {
+	"sidebar_drop_before": "Drop before {title}",
+	"sidebar_drop_after": "Drop after {title}",
+	"sidebar_drag_folded_children": "+{count}",
 	"settings_proxy_title": "Proxy settings",
 	"settings_proxy_mode": "Mode",
 	"settings_proxy_inherit": "Inherit",

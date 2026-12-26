@@ -1524,7 +1524,7 @@ describe('Chromium workspace windows', () => {
       const pane = await chat.boundingBox();
       const other = await files.boundingBox();
       if (!from || !to || !pane || !other) throw new Error('Missing sidebar or window geometry.');
-      const indicator = page.locator('[data-sidebar-branch-drop-indicator]');
+      const indicator = page.locator('[data-sidebar-drop-slot="target"]');
       const results = page.locator('[data-workspace-window-drop-result]');
       const right = chat.locator('[data-workspace-window-drop-result="right"]');
       const splitX = pane.x + pane.width / 2;
@@ -1536,6 +1536,7 @@ describe('Chromium workspace windows', () => {
         const peerY = to.y + to.height * (to.y < from.y ? 0.2 : 0.8);
         await page.mouse.move(peerX, peerY, { steps: 12 });
         await indicator.waitFor();
+        await browserExpect(page.locator('[data-sidebar-drop-slot]')).toHaveCount(1);
         const shields = page.locator('[data-workspace-window-drop-layer]');
         await browserExpect(shields).toHaveCount(2);
         await browserExpect(page.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
@@ -1549,13 +1550,14 @@ describe('Chromium workspace windows', () => {
         await right.waitFor();
         await browserExpect(results).toHaveCount(1);
         await browserExpect(files.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
-        await browserExpect(indicator).toHaveCount(0);
+        await browserExpect(page.locator('[data-sidebar-drop-slot]')).toHaveCount(0);
         await page.mouse.move(other.x + other.width / 2, other.y + other.height / 2, { steps: 16 });
         await files.locator('[data-workspace-window-drop-result="center"]').waitFor();
         await browserExpect(results).toHaveCount(1);
         await browserExpect(chat.locator('[data-workspace-window-drop-layer] > *')).toHaveCount(0);
         await page.mouse.move(peerX, peerY, { steps: 16 });
         await indicator.waitFor();
+        await browserExpect(page.locator('[data-sidebar-drop-slot]')).toHaveCount(1);
         await browserExpect(results).toHaveCount(0);
 
         markPhase('previewing the right half inside the widened split area');

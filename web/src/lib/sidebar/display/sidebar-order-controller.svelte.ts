@@ -6,7 +6,6 @@ import type {
 	ReorderChatResponse,
 } from '$shared/chat-order-contracts';
 import type { ChatOrderSortKey } from '$shared/chat-order-sort';
-import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 import {
 	buildSidebarChatOrderMap,
 	buildSidebarChatListProjection,
@@ -77,8 +76,6 @@ export class SidebarOrderController {
 	#pending = $state<SidebarChatReorderRequest | null>(null);
 	#phase = $state<'idle' | 'writing' | 'refreshing' | 'recovery' | 'recovering'>('idle');
 	#drag = $state.raw<Omit<SidebarChatReorderRequest, 'placement'> | null>(null);
-	#preview: SidebarChatReorderRequest | null = null;
-	#dragPeers = $derived(this.#drag && this.#visibleScopeIds(this.#drag.scopeKey));
 	#disposed = false;
 	projection = $derived.by(() => {
 		const input = this.#input;
@@ -135,14 +132,13 @@ export class SidebarOrderController {
 		};
 	}
 
-	preview(input: {
-		list: PersistedChatOrderGroup;
-		sourceChatId: string;
+	finish(input: {
 		targetChatId: string;
-		closestEdge: Edge | null;
-	}): boolean {
+		closestEdge: 'top' | 'bottom';
+	}): SidebarChatReorderRequest | null {
 		const drag = this.#drag;
-		if (!drag || drag.chatId !== input.sourceChatId || drag.list !== input.list) return false;
+		this.cancel();
+		if (!drag) return null;
 		const request: SidebarChatReorderRequest = {
 			...drag,
 			placement: {
@@ -151,24 +147,11 @@ export class SidebarOrderController {
 				position: input.closestEdge === 'top' ? 'before' : 'after',
 			},
 		};
-		this.#preview = this.#valid(request) ? request : null;
-		return this.#preview !== null;
-	}
-
-	clearPreview(): void {
-		this.#preview = null;
-	}
-
-	finish(list: PersistedChatOrderGroup): SidebarChatReorderRequest | null {
-		const request = this.#preview;
-		this.cancel();
-		if (!request || request.list !== list) return null;
 		return this.#valid(request) ? request : null;
 	}
 
 	cancel(): void {
 		this.#drag = null;
-		this.#preview = null;
 	}
 
 	moveToBoundary(input: {
@@ -183,13 +166,10 @@ export class SidebarOrderController {
 		const anchor = input.boundary === 'start' ? ids[0] : ids.at(-1);
 		if (!anchor || anchor === input.chatId) return null;
 		this.begin(input.list, input.chatId, { ids });
-		this.preview({
-			list: input.list,
-			sourceChatId: input.chatId,
+		return this.finish({
 			targetChatId: anchor,
 			closestEdge: input.boundary === 'start' ? 'top' : 'bottom',
 		});
-		return this.finish(input.list);
 	}
 
 	moveAdjacent(input: {
@@ -213,13 +193,10 @@ export class SidebarOrderController {
 			closestEdge = adjacent ? 'bottom' : 'top';
 		}
 		this.begin(input.list, input.chatId, { ids });
-		this.preview({
-			list: input.list,
-			sourceChatId: input.chatId,
+		return this.finish({
 			targetChatId: target,
 			closestEdge,
 		});
-		return this.finish(input.list);
 	}
 
 	#chatRow(list: PersistedChatOrderGroup, chatId: string): SidebarVirtualChatRow | null {
@@ -251,7 +228,7 @@ export class SidebarOrderController {
 	#valid(request: SidebarChatReorderRequest): boolean {
 		if (request.presentationKey !== this.#presentationKey) return false;
 		if (!this.#liveScope(request)?.includes(request.placement.referenceChatId)) return false;
-		const ids = this.#dragPeers ?? this.#visibleScopeIds(request.scopeKey);
+		const ids = this.#visibleScopeIds(request.scopeKey);
 		const source = ids.indexOf(request.chatId);
 		const target = ids.indexOf(request.placement.referenceChatId);
 		if (target < 0 || source === target) return false;

@@ -28,6 +28,7 @@ export class SidebarVirtualChatListController {
 
 	#virt: VirtualListController;
 	#lastEstimatedLayout: ChatItemLayout | undefined;
+
 	#lastShowProjectPath = false;
 	#lastChatFontScale = 1;
 	#source: { keys: string[]; estimates: number[] } | undefined;
@@ -100,14 +101,18 @@ export class SidebarVirtualChatListController {
 		this.#virt.scrollToAnchor(normalizedAnchor.key, -normalizedOffset);
 	}
 
-	items(snapshot: VirtualListSnapshot, rows: readonly SidebarVirtualRow[]): readonly VirtualItem[] {
-		const visibleItems = selectVirtualItems(snapshot, indexesInRange(snapshot.overscanRange));
-		if (visibleItems.length > 0 || rows.length === 0) return visibleItems;
-		const fallbackCount = Math.min(rows.length, Math.max(24, DEFAULT_CHAT_ROW_OVERSCAN * 2 + 8));
-		return selectVirtualItems(
-			snapshot,
-			Array.from({ length: fallbackCount }, (_, index) => index),
-		);
+	items(
+		snapshot: VirtualListSnapshot,
+		rows: readonly SidebarVirtualRow[],
+		pinnedIndex = -1,
+	): readonly VirtualItem[] {
+		const indexes = indexesInRange(snapshot.overscanRange);
+		if (!indexes.length) {
+			const count = Math.min(rows.length, Math.max(24, DEFAULT_CHAT_ROW_OVERSCAN * 2 + 8));
+			for (let index = 0; index < count; index++) indexes.push(index);
+		}
+		if (pinnedIndex >= 0 && pinnedIndex < rows.length) indexes.push(pinnedIndex);
+		return selectVirtualItems(snapshot, indexes);
 	}
 
 	scrollBy(delta: number): void {
