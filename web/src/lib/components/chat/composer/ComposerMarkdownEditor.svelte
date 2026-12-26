@@ -37,6 +37,14 @@
 
 	type DocumentNode = Editor['state']['doc'];
 
+	function isAppleTouchWebKit(): boolean {
+		if (typeof navigator === 'undefined') return false;
+		return (
+			/Apple Computer/.test(navigator.vendor) &&
+			(/Mobile\/\w+/.test(navigator.userAgent) || navigator.maxTouchPoints > 2)
+		);
+	}
+
 	let {
 		document: documentContent,
 		sources,
@@ -90,6 +98,9 @@
 	});
 	onMount(() => {
 		appliedViewOptions = viewOptions;
+		const appleTouchWebKit = isAppleTouchWebKit();
+		let lastCompositionEndAt: number | null = null;
+		const handledInDomKeydown = new WeakSet<KeyboardEvent>();
 		const extensions = composerMarkdownEditorExtensions();
 		const cache = new ComposerMarkdownCache(composerMarkdownCodec.serialize);
 		let original: readonly DocumentNode[] = [];
@@ -291,6 +302,13 @@
 					'aria-multiline': 'true',
 				}),
 				handleKeyDown(_view, event) {
+					if (handledInDomKeydown.has(event)) {
+						handledInDomKeydown.delete(event);
+						if (event.defaultPrevented) return true;
+						if (event.key === 'Enter')
+							return mountedEditor.commands.command(composerMarkdownNewline);
+						return false;
+					}
 					if (readOnly && event.key === 'Enter') {
 						event.preventDefault();
 						return true;
@@ -311,8 +329,43 @@
 						view.focus();
 						return false;
 					},
-					keydown(_view, event) {
-						if (event.isComposing || _view.composing || event.keyCode === 229) return true;
+					compositionend() {
+						lastCompositionEndAt = Date.now();
+						return false;
+					},
+					keydown(view, event) {
+						if (event.isComposing || view.composing || event.keyCode === 229) return true;
+						if (
+							appleTouchWebKit &&
+							event.isTrusted &&
+							event.cancelable &&
+							event.key === 'Enter' &&
+							!event.ctrlKey &&
+							!event.altKey &&
+							!event.metaKey
+						) {
+							if (readOnly) {
+								event.preventDefault();
+								return true;
+							}
+							if (
+								lastCompositionEndAt !== null &&
+								Math.abs(Date.now() - lastCompositionEndAt) < 500
+							) {
+								lastCompositionEndAt = null;
+								return true;
+							}
+							(
+								view as typeof view & { domObserver?: { forceFlush?: () => void } }
+							).domObserver?.forceFlush?.();
+							if (onCompletionKeydown(event)) {
+								event.preventDefault();
+								return true;
+							}
+							handledInDomKeydown.add(event);
+							onComposerKeydown(event);
+							return event.defaultPrevented;
+						}
 						return false;
 					},
 					paste(view, event) {

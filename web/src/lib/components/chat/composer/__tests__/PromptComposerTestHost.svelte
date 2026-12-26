@@ -102,6 +102,9 @@
 		allowDirectChats?: boolean;
 		reduceMotion?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendByShiftEnter?: boolean;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		inheritsQueuedOwner?: boolean;
 		steerWithCtrlEnter?: boolean;
 		chatMaxWidth?: ChatMaxWidth;
@@ -156,6 +159,9 @@
 		allowDirectChats = false,
 		reduceMotion = false,
 		sendByShiftEnter = false,
+		mobileSendByShiftEnter = true,
+		isMobile = false,
+		keyboardHeight = 0,
 		inheritsQueuedOwner = false,
 		steerWithCtrlEnter = true,
 		chatMaxWidth = 'medium',
@@ -204,6 +210,12 @@
 	const agent = new AgentState();
 	const lifecycle = new ConversationLifecycleState();
 	const appShell = new AppShellStore();
+	appShell.isMobile = untrack(() => isMobile);
+	appShell.keyboardHeight = untrack(() => keyboardHeight);
+	$effect(() => {
+		appShell.isMobile = isMobile;
+		appShell.keyboardHeight = keyboardHeight;
+	});
 	let sidebarRecenterRequestCount = $state(0);
 	const unsubscribeSidebarRecenter = appShell.onSidebarRecenterRequested(() => {
 		sidebarRecenterRequestCount += 1;
@@ -367,6 +379,9 @@
 		},
 		get sendByShiftEnter() {
 			return sendByShiftEnter;
+		},
+		get mobileSendByShiftEnter() {
+			return mobileSendByShiftEnter;
 		},
 		get steerWithCtrlEnter() {
 			return steerWithCtrlEnter;

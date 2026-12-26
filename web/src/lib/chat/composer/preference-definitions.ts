@@ -23,6 +23,7 @@ export const COMPOSER_PREFERENCE_DEFINITIONS = [
 		parse: (value: unknown): ComposerInputMode => (value === 'source' ? 'source' : 'formatted'),
 	} satisfies PreferenceDefinition<'composerInputMode', ComposerInputMode>,
 	booleanPreference('sendByShiftEnter', false),
+	booleanPreference('mobileSendByShiftEnter', true),
 	booleanPreference('steerWithCtrlEnter', true),
 	{
 		key: 'snippetTrigger',

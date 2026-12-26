@@ -59,6 +59,9 @@
 		executionPolicy?: 'conversation' | 'literal';
 		allowDirectChats?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendByShiftEnter?: boolean;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		catalogVersion?: number;
 		catalogValidated?: boolean;
 		catalogError?: string | null;
@@ -87,6 +90,9 @@
 		composerInputMode = 'source',
 		allowDirectChats = false,
 		sendByShiftEnter = false,
+		mobileSendByShiftEnter = true,
+		isMobile,
+		keyboardHeight = 0,
 		catalogVersion = 0,
 		catalogValidated = true,
 		catalogError = null,
@@ -108,6 +114,7 @@
 
 	setLocalSettings({
 		get sendByShiftEnter() { return sendByShiftEnter; },
+		get mobileSendByShiftEnter() { return mobileSendByShiftEnter; },
 		get composerInputMode() { return composerInputMode; },
 		get snippetTrigger() {
 			return snippetTrigger;
@@ -135,9 +142,14 @@
 	setCanonicalWorkspaceLayout();
 
 	const appShell = createAppShellStore();
-	appShell.isMobile = window.matchMedia('(max-width: 768px)').matches;
+	appShell.isMobile = untrack(() => isMobile ?? window.matchMedia('(max-width: 768px)').matches);
+	appShell.keyboardHeight = untrack(() => keyboardHeight);
 	appShell.projectBasePath = '/workspace';
 	setAppShell(appShell);
+	$effect(() => {
+		appShell.isMobile = isMobile ?? window.matchMedia('(max-width: 768px)').matches;
+		appShell.keyboardHeight = keyboardHeight;
+	});
 	setNewChatPromptDrafts(new NewChatPromptDraftStore());
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	setTransientLayers(transientLayers);

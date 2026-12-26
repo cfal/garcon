@@ -63,6 +63,7 @@ const SAMPLES = {
 	composerStatusBarAlwaysShowScheduledTasks: { default: false, valid: true, invalid: 'true' },
 	autoScrollToBottom: { default: true, valid: false, invalid: 'true' },
 	sendByShiftEnter: { default: false, valid: true, invalid: 'true' },
+	mobileSendByShiftEnter: { default: true, valid: false, invalid: 'true' },
 	composerInputMode: { default: 'formatted', valid: 'source', invalid: 'automatic' },
 	steerWithCtrlEnter: { default: true, valid: false, invalid: 'true' },
 	snippetTrigger: { default: ';;', valid: '!!', invalid: ';' },

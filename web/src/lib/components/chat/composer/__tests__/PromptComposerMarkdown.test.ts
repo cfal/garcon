@@ -67,7 +67,13 @@ async function formatted({
 	selectedStatus = 'running',
 	source = table,
 	snippetTemplate = ' appended',
-}: { selectedStatus?: 'running' | 'draft'; source?: string; snippetTemplate?: string } = {}) {
+	testHostProps = {},
+}: {
+	selectedStatus?: 'running' | 'draft';
+	source?: string;
+	snippetTemplate?: string;
+	testHostProps?: Record<string, unknown>;
+} = {}) {
 	vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(
 		parseComposerMarkdown({ source, caret: source.length }),
 	);
@@ -79,6 +85,7 @@ async function formatted({
 		snippetTemplate,
 		onsubmit,
 		onSteerPreferredSubmit,
+		...testHostProps,
 	});
 	const textarea = screen.getByRole<HTMLTextAreaElement>('textbox');
 	await fireEvent.input(textarea, { target: { value: source } });
@@ -807,6 +814,66 @@ describe('formatted composer integration', () => {
 		editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
 		rich.view.someProp('handleKeyDown', (handler) => handler(rich.view, replayed));
 		expect(onsubmit).not.toHaveBeenCalled();
+	});
+
+	describe('formatted composer Apple hardware keyboard shortcuts', () => {
+		function trustedEnter(target: HTMLElement, init: KeyboardEventInit = {}) {
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				keyCode: 13,
+				bubbles: true,
+				cancelable: true,
+				...init,
+			});
+			Object.defineProperty(event, 'isTrusted', { value: true });
+			target.dispatchEvent(event);
+			return event;
+		}
+
+		it('submits Shift+Enter on mobile layout hardware keyboard while keeping Enter newline', async () => {
+			const { editor, onsubmit } = await formatted({
+				source: 'Draft text',
+				testHostProps: { isMobile: true, mobileSendByShiftEnter: true },
+			});
+			const rich = richEditor(editor);
+
+			trustedEnter(editor, { shiftKey: false });
+			expect(onsubmit).not.toHaveBeenCalled();
+			expect(rich.state.doc.firstChild?.lastChild?.type.name).toBe('hardBreak');
+
+			trustedEnter(editor, { shiftKey: true });
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('steers Cmd+Enter on mobile layout formatted composer without inserting a newline', async () => {
+			const onSteerPreferredSubmit = vi.fn();
+			const { editor, onsubmit } = await formatted({
+				source: 'Draft text',
+				testHostProps: { isMobile: true, steerWithCtrlEnter: true, onSteerPreferredSubmit },
+			});
+			const rich = richEditor(editor);
+
+			const steerEvent = trustedEnter(editor, { metaKey: true });
+
+			expect(steerEvent.defaultPrevented).toBe(true);
+			expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+			expect(onsubmit).not.toHaveBeenCalled();
+			expect(rich.state.doc.textContent).toBe('Draft text');
+		});
+
+		it('submits Cmd+Enter in formatted composer when steering is disabled', async () => {
+			const onSteerPreferredSubmit = vi.fn();
+			const { editor, onsubmit } = await formatted({
+				source: 'Draft text',
+				testHostProps: { isMobile: true, steerWithCtrlEnter: false, onSteerPreferredSubmit },
+			});
+
+			const submitEvent = trustedEnter(editor, { metaKey: true });
+
+			expect(submitEvent.defaultPrevented).toBe(true);
+			expect(onsubmit).toHaveBeenCalledOnce();
+			expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		});
 	});
 	it('opens the expanded source editor with the exact original draft', async () => {
 		const { textarea } = await formatted();

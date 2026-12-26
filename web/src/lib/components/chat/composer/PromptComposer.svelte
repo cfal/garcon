@@ -559,8 +559,10 @@
 	function resolveKeydownAction(event: KeyboardEvent): ComposerEnterAction {
 		return resolveComposerKeydownAction(event, {
 			sendByShiftEnter: localSettings.sendByShiftEnter,
+			mobileSendByShiftEnter: localSettings.mobileSendByShiftEnter,
 			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
 			isMobile: appShell.isMobile,
+			softKeyboardVisible: appShell.keyboardHeight > 0,
 		});
 	}
 

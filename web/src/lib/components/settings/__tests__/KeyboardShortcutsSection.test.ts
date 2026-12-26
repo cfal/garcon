@@ -37,26 +37,39 @@ describe('KeyboardShortcutsSection', () => {
 		});
 	});
 
-	it('renders composer preferences before editable shortcuts and persists both switches', async () => {
+	it('renders composer preferences before editable shortcuts and persists switches', async () => {
 		render(KeyboardShortcutsSectionTestHost);
 		const shiftEnter = screen.getByRole('switch', { name: 'Send by Shift+Enter' });
-		const ctrlEnter = screen.getByRole('switch', { name: 'Steer with Ctrl+Enter' });
+		const mobileShiftEnter = screen.getByRole('switch', {
+			name: 'Send by Shift+Enter (mobile layout)',
+		});
+		const ctrlEnter = screen.getByRole('switch', { name: 'Steer with Ctrl+Enter or Cmd+Enter' });
 		const firstEditableShortcut = screen.getByRole('group', { name: 'Open expanded composer' });
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('false');
+		expect(mobileShiftEnter.getAttribute('aria-checked')).toBe('true');
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('true');
+		expect(
+			shiftEnter.compareDocumentPosition(mobileShiftEnter) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
 		expect(
 			ctrlEnter.compareDocumentPosition(firstEditableShortcut) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 
 		await fireEvent.click(shiftEnter);
+		await fireEvent.click(mobileShiftEnter);
 		await fireEvent.click(ctrlEnter);
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('true');
+		expect(mobileShiftEnter.getAttribute('aria-checked')).toBe('false');
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('false');
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
-		).toMatchObject({ sendByShiftEnter: true, steerWithCtrlEnter: false });
+		).toMatchObject({
+			sendByShiftEnter: true,
+			mobileSendByShiftEnter: false,
+			steerWithCtrlEnter: false,
+		});
 	});
 
 	it('renders and edits the expanded composer opener in the Composer group', async () => {

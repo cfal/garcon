@@ -37,9 +37,13 @@ import { NewChatComposerState } from './new-chat-composer-state.svelte.js';
 export interface NewChatFormControllerOptions {
 	readonly localSettings: Pick<
 		LocalSettingsStore,
-		'allowDirectChats' | 'sendByShiftEnter' | 'composerInputMode' | 'snippetTrigger'
+		| 'allowDirectChats'
+		| 'sendByShiftEnter'
+		| 'mobileSendByShiftEnter'
+		| 'composerInputMode'
+		| 'snippetTrigger'
 	>;
-	readonly appShell: Pick<AppShellStore, 'isMobile' | 'openSnippets'>;
+	readonly appShell: Pick<AppShellStore, 'isMobile' | 'keyboardHeight' | 'openSnippets'>;
 	readonly modelCatalog: ModelCatalogStore;
 	readonly executors: ExecutorsStore;
 	readonly remoteSettings: RemoteSettingsStore;
@@ -189,12 +193,16 @@ export class NewChatFormController {
 	}
 
 	pressPromptKey(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		const submitOnEnter =
 			event.key === 'Enter' &&
 			resolveComposerKeydownAction(event, {
 				sendByShiftEnter: this.#options.localSettings.sendByShiftEnter,
+				mobileSendByShiftEnter: this.#options.localSettings.mobileSendByShiftEnter,
 				steerWithCtrlEnter: false,
 				isMobile: this.isMobile,
+				softKeyboardVisible: this.#options.appShell.keyboardHeight > 0,
+				allowModEnterSubmit: true,
 			}) === 'submit';
 		if (this.composer.transformPending) {
 			if (submitOnEnter) event.preventDefault();

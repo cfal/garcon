@@ -331,6 +331,57 @@ describe('composer newline intent', () => {
 		);
 		expect(onChange).not.toHaveBeenCalled();
 	});
+
+	it('handles trusted Enter through handleKeyDown on non-iOS platforms', () => {
+		const onComposerKeydown = vi.fn();
+		const onCompletionKeydown = vi.fn(() => false);
+		const parsed = parseComposerMarkdown({ source: 'Draft' })!;
+		render(ComposerMarkdownEditor, {
+			...parsed,
+			readOnly: false,
+			snippetTrigger: ';;',
+			onChange: vi.fn(),
+			onMention: vi.fn(),
+			onSnippet: () => false,
+			onSourceAction: vi.fn(),
+			onComposerKeydown,
+			onCompletionKeydown,
+			onReady: vi.fn(),
+			onLargePaste: vi.fn(),
+			onMarkdownPaste: vi.fn(),
+			onOverflow: vi.fn(),
+		});
+		const dom = screen.getByRole('textbox');
+		const editor = (dom as TiptapEditorHTMLElement).editor!;
+		const submitEvent = new KeyboardEvent('keydown', {
+			key: 'Enter',
+			keyCode: 13,
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(submitEvent, 'isTrusted', { value: true });
+		onComposerKeydown.mockImplementationOnce((event: KeyboardEvent) => event.preventDefault());
+
+		dom.dispatchEvent(submitEvent);
+
+		expect(submitEvent.defaultPrevented).toBe(true);
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+		expect(onCompletionKeydown).toHaveBeenCalledOnce();
+		expect(editor.state.doc.textContent).toBe('Draft');
+
+		const newlineEvent = new KeyboardEvent('keydown', {
+			key: 'Enter',
+			keyCode: 13,
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(newlineEvent, 'isTrusted', { value: true });
+		dom.dispatchEvent(newlineEvent);
+
+		expect(onComposerKeydown).toHaveBeenCalledTimes(2);
+		expect(editor.state.doc.textContent).toBe('Draft');
+		expect(editor.state.doc.firstChild?.lastChild?.type.name).toBe('hardBreak');
+	});
 });
 
 describe('formatted editor clipboard contexts', () => {

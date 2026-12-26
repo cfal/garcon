@@ -109,6 +109,9 @@ async function renderSubmittableForm(
 		executionPolicy?: 'conversation' | 'literal';
 		supportsImages?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendByShiftEnter?: boolean;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		snippetTrigger?: string;
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
@@ -971,6 +974,84 @@ describe('NewChatForm', () => {
 
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 		expect(onStartChat.mock.calls[0]?.[1]).toBe(PROSPECTIVE_CHAT_ID);
+	});
+
+	it.each([false, true])(
+		'submits on Cmd+Enter without steering (mobile layout: %s)',
+		async (mobileLayout) => {
+			stubMatchMedia(mobileLayout);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, { isMobile: mobileLayout });
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				metaKey: true,
+			});
+
+			expect(notPrevented).toBe(false);
+			expect(onStartChat).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it('keeps Ctrl+Enter native in New Chat', async () => {
+		stubMatchMedia(false);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat);
+
+		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter', ctrlKey: true });
+
+		expect(notPrevented).toBe(true);
+		expect(onStartChat).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ keyboardHeight: 0, submits: true },
+		{ keyboardHeight: 300, submits: false },
+	])(
+		'mobile Shift+Enter with keyboardHeight $keyboardHeight submits: $submits',
+		async ({ keyboardHeight, submits }) => {
+			stubMatchMedia(true);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, {
+				isMobile: true,
+				mobileSendByShiftEnter: true,
+				keyboardHeight,
+			});
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				shiftKey: true,
+			});
+
+			expect(onStartChat).toHaveBeenCalledTimes(submits ? 1 : 0);
+			expect(notPrevented).toBe(!submits);
+		},
+	);
+
+	it('submits on Enter in mobile layout when mobileSendByShiftEnter is disabled', async () => {
+		stubMatchMedia(true);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat, {
+			isMobile: true,
+			mobileSendByShiftEnter: false,
+			keyboardHeight: 300,
+		});
+
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+
+		expect(onStartChat).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not submit on composing Enter or keyCode 229 in New Chat', async () => {
+		stubMatchMedia(false);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat);
+
+		await fireEvent.keyDown(messageInput, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(messageInput, { key: 'Enter', keyCode: 229 });
+		await fireEvent.keyDown(messageInput, { key: 'Enter', metaKey: true, isComposing: true });
+
+		expect(onStartChat).not.toHaveBeenCalled();
 	});
 
 	it('blocks click and Enter after the selected endpoint disappears', async () => {

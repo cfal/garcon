@@ -925,7 +925,12 @@ describe('Settings', () => {
 			expect(screen.getByText('Scroll down half a page')).toBeTruthy();
 			expect(screen.getByText('Send message')).toBeTruthy();
 			expect(screen.getByRole('switch', { name: 'Send by Shift+Enter' })).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Steer with Ctrl+Enter' })).toBeTruthy();
+			expect(
+				screen.getByRole('switch', { name: 'Send by Shift+Enter (mobile layout)' }),
+			).toBeTruthy();
+			expect(
+				screen.getByRole('switch', { name: 'Steer with Ctrl+Enter or Cmd+Enter' }),
+			).toBeTruthy();
 			expect(screen.getByText('/compact')).toBeTruthy();
 			expect(screen.getByText('/fork [<prompt>]')).toBeTruthy();
 			expect(screen.getByText('/rename <title>')).toBeTruthy();

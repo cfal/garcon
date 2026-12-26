@@ -212,6 +212,11 @@
 				ls.toggle('sendByShiftEnter'),
 			)}
 			{@render preferenceRow(
+				m.settings_chat_send_by_shift_enter_mobile(),
+				ls.mobileSendByShiftEnter,
+				() => ls.toggle('mobileSendByShiftEnter'),
+			)}
+			{@render preferenceRow(
 				m.settings_shortcut_steer_with_ctrl_enter(),
 				ls.steerWithCtrlEnter,
 				() => ls.toggle('steerWithCtrlEnter'),
