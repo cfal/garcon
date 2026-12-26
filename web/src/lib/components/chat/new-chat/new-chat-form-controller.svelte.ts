@@ -2,7 +2,7 @@ import { tick, untrack } from 'svelte';
 import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
-import { shouldSubmitOnEnter } from '$lib/chat/composer/composer-shortcuts.js';
+import { resolveComposerKeydownAction } from '$lib/chat/composer/composer-shortcuts.js';
 import {
 	chatAttachmentAccept,
 	hasChatAttachmentSupport,
@@ -65,19 +65,14 @@ export class NewChatFormController {
 	readonly #promptDraft: NewChatPromptDraft;
 	#pendingPromptFocus = $state(true);
 	#observedSettings: RemoteSettingsSnapshot | null;
-	#settingsObserved: boolean;
-	#expansionProjectPath = '';
 
 	constructor(options: NewChatFormControllerOptions) {
-		const { appShell, executors, localSettings, modelCatalog, promptDrafts, remoteSettings } =
-			options;
+		const { executors, modelCatalog, promptDrafts, remoteSettings } = options;
 		this.#options = options;
 		this.#promptDraft = new NewChatPromptDraft(promptDrafts);
 		this.#observedSettings = untrack(() => remoteSettings.snapshot);
-		this.#settingsObserved = this.#observedSettings !== null;
 		const selectableAgentIds = () => this.#selectableAgentIds;
-		const catalog = () => this.catalog;
-		const form: NewChatFormState = new NewChatFormState({
+		this.form = new NewChatFormState({
 			modelCatalog,
 			executors,
 			remoteSettings,
@@ -88,39 +83,38 @@ export class NewChatFormController {
 			},
 			onWorktreeSelected: () => void tick().then(() => this.composer.focus()),
 		});
-		this.form = form;
-		this.composer = new NewChatComposerState({
-			form,
-			promptDraft: this.#promptDraft,
-			snippets: options.snippets,
-			preambles: options.preambles,
-			notifications: options.notifications,
-			appShell,
-			localSettings,
-			transientLayers: options.transientLayers,
-			workspaceShortcuts: options.workspaceShortcuts,
-			get catalog() {
-				return catalog();
-			},
-		});
+		this.composer = new NewChatComposerState(this.form, this.#promptDraft, options);
 	}
 
 	mount(): () => void {
-		const { executors, remoteSettings } = this.#options;
-		const form = this.form;
-		this.composer.restore();
-		this.#open();
+		const { executors, remoteSettings, seed } = this.#options;
+		const { composer, form } = this;
+		composer.restore();
+		form.open(seed);
+		form.loadSettingsAndModels();
 		const projectTarget = $derived(`${form.pathContextKey}\u0000${form.nonblankPath}`);
 		$effect(() => this.#settingsChanged(remoteSettings.snapshot));
 		$effect(() => {
 			if (!form.executorReady) return;
-			this.#refreshStaleCatalog(this.catalog.version);
+			void this.catalog.version;
+			untrack(() => void this.catalog.refreshIfStale());
 		});
-		$effect(() => this.#revalidateModels());
-		$effect(() => this.#reconcileAgent(this.#selectableAgentIds));
+		$effect(() => form.validateAllModelsAgainstLive());
+		$effect(() => {
+			const agentIds = this.#selectableAgentIds;
+			untrack(() => form.reconcileAgentSelection(agentIds));
+		});
 		$effect(() => this.#focusPromptWhenReady());
-		$effect(() => this.#projectTargetChanged(projectTarget));
-		return executors.onChanged(() => this.#executorListChanged());
+		$effect(() => {
+			void projectTarget;
+			untrack(() => {
+				composer.expansion.cancel();
+				form.validateChangedPath();
+			});
+		});
+		return executors.onChanged(() => {
+			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
+		});
 	}
 
 	dispose(): void {
@@ -131,10 +125,6 @@ export class NewChatFormController {
 
 	get isMobile(): boolean {
 		return this.#options.appShell.isMobile;
-	}
-
-	get contentReady(): boolean {
-		return this.form.settingsLoaded;
 	}
 
 	get catalog(): ModelCatalogStore {
@@ -184,7 +174,7 @@ export class NewChatFormController {
 		}
 		if (command.kind === 'valid') {
 			composer.focus();
-			void composer.expandCommand(command);
+			void composer.expansion.expandInvocation(command);
 			return;
 		}
 		const config = form.buildConfig();
@@ -201,14 +191,11 @@ export class NewChatFormController {
 	pressPromptKey(event: KeyboardEvent): void {
 		const submitOnEnter =
 			event.key === 'Enter' &&
-			shouldSubmitOnEnter({
+			resolveComposerKeydownAction(event, {
 				sendByShiftEnter: this.#options.localSettings.sendByShiftEnter,
-				shiftKey: event.shiftKey,
-				ctrlKey: event.ctrlKey,
-				metaKey: event.metaKey,
-				isComposing: event.isComposing,
+				steerWithCtrlEnter: false,
 				isMobile: this.isMobile,
-			});
+			}) === 'submit';
 		if (this.composer.transformPending) {
 			if (submitOnEnter) event.preventDefault();
 			return;
@@ -257,17 +244,12 @@ export class NewChatFormController {
 			if (file && isSupportedChatAttachment(file, support)) pastedImages.push(file);
 		}
 		if (pastedImages.length > 0) {
-			this.composer.cancelExpansion();
+			this.composer.expansion.cancel();
 			this.form.addImages(pastedImages, support);
 		}
 	}
 
 	changeModel(next: ModelSelectorChange): void {
-		if (
-			!this.#options.localSettings.allowDirectChats &&
-			nonDirectAgentIds([next.agentId]).length === 0
-		)
-			return;
 		if (next.executorId !== this.form.executorId) return;
 		if (!this.#selectableAgentIds.includes(next.agentId)) return;
 		this.form.selectAgent(next.agentId);
@@ -318,46 +300,18 @@ export class NewChatFormController {
 		else this.pathInput?.focus({ preventScroll: true });
 	}
 
-	#open(): void {
-		const form = this.form;
-		form.open(this.#options.seed);
-		form.loadSettingsAndModels();
-	}
-
-	#executorListChanged(): void {
-		if (this.form.executorId !== 'local') this.form.scriptPermissions.invalidateLimits();
-	}
-
 	#settingsChanged(snapshot: RemoteSettingsSnapshot | null): void {
-		if (!this.#settingsObserved) {
-			this.#observedSettings = snapshot;
-			this.#settingsObserved = snapshot !== null;
-			return;
-		}
-		if (snapshot === this.#observedSettings) return;
-		const versionChanged = snapshot?.version !== this.#observedSettings?.version;
+		const previous = this.#observedSettings;
 		this.#observedSettings = snapshot;
-		if (versionChanged && this.form.executorId === 'local') {
+		if (previous && snapshot?.version !== previous.version && this.form.executorId === 'local') {
 			this.form.scriptPermissions.invalidateLimits();
 		}
-	}
-
-	#refreshStaleCatalog(_catalogVersion: number): void {
-		untrack(() => void this.catalog.refreshIfStale());
-	}
-
-	#revalidateModels(): void {
-		this.form.validateAllModelsAgainstLive();
-	}
-
-	#reconcileAgent(selectableAgentIds: readonly SessionAgentId[]): void {
-		untrack(() => this.form.reconcileAgentSelection(selectableAgentIds));
 	}
 
 	#focusPromptWhenReady(): void {
 		if (
 			!this.#pendingPromptFocus ||
-			!this.contentReady ||
+			!this.form.settingsLoaded ||
 			this.form.showBrowser ||
 			!this.#canFocusPrompt()
 		) {
@@ -371,14 +325,6 @@ export class NewChatFormController {
 		}
 		textarea.focus();
 		this.#pendingPromptFocus = false;
-	}
-
-	#projectTargetChanged(projectTarget: string): void {
-		if (projectTarget !== this.#expansionProjectPath) {
-			this.#expansionProjectPath = projectTarget;
-			this.composer.cancelExpansion();
-		}
-		untrack(() => this.form.validateChangedPath());
 	}
 
 	#canFocusPrompt(): boolean {

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 
+import { answerConversationRequests } from './conversation-workspace-fixture.js';
 import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.svelte';
 import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/chats.js';
 import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
@@ -32,41 +33,9 @@ const reconnectHarness = vi.hoisted(() => ({
 	onBackgroundMessages: null as BackgroundMessagesHandler | null,
 }));
 
-vi.mock('$lib/api/chats.js', () => ({
-	compactChat: vi.fn(),
-	createQueuedInput: vi.fn(),
-	deleteQueuedInput: vi.fn(),
-	forkChat: vi.fn(),
-	forkRunChat: vi.fn(),
-	selfHandoffRunChat: vi.fn(),
-	getChatMessages: vi.fn(),
-	getChatExecutionControl: vi.fn(),
-	interruptAndSendChat: vi.fn(),
-	pauseChatQueue: vi.fn(),
-	resumeChatQueue: vi.fn(),
-	runChat: vi.fn(),
-	steerChat: vi.fn(),
-	steerQueuedEntry: vi.fn(),
-	sendPermissionDecision: vi.fn(),
-	startChat: vi.fn(),
-	stopChat: vi.fn(),
-	replaceQueuedInput: vi.fn(),
-	updateChatModel: vi.fn(),
-	updateExecutionSettings: vi.fn(),
-}));
-
 vi.mock('$lib/api/script-permissions', () => ({
 	getChatScriptPolicy: vi.fn(),
 	setChatScriptPermissions: vi.fn(),
-}));
-
-vi.mock('$lib/api/git.js', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('$lib/api/git.js')>();
-	return { ...actual, getGitRefs: vi.fn() };
-});
-
-vi.mock('$lib/chat/sync/router.svelte.js', () => ({
-	createEventRouter: vi.fn(),
 }));
 
 vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({
@@ -79,28 +48,10 @@ vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({
 	},
 }));
 
-vi.mock('$lib/components/chat/transcript/ConversationFeed.svelte', async () => ({
-	default: (await import('../transcript/__tests__/ConversationFeedStub.svelte')).default,
-}));
-
-vi.mock('$lib/components/chat/composer/PromptComposer.svelte', async () => ({
-	default: (await import('../composer/__tests__/PromptComposerStub.svelte')).default,
-}));
-
-vi.mock('$lib/components/git/NewBranchModal.svelte', async () => ({
-	default: (await import('./GenericStub.svelte')).default,
-}));
-
-vi.mock('$lib/components/chat/queue/QueueControls.svelte', async () => ({
-	default: (await import('../queue/__tests__/QueueControlsCapabilityStub.svelte')).default,
-}));
-
 vi.mock('$lib/components/chat/queue/QueuedInputEditorDialog.svelte', async () => ({
 	default: (await import('./GenericStub.svelte')).default,
 }));
 
-const mockGetChatMessages = vi.mocked(getChatMessages);
-const mockGetChatExecutionControl = vi.mocked(getChatExecutionControl);
 const mockStopChat = vi.mocked(stopChat);
 const mockGetGitRefs = vi.mocked(getGitRefs);
 const mockGetChatScriptPolicy = vi.mocked(getChatScriptPolicy);
@@ -128,57 +79,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 	});
 	beforeEach(() => {
 		reconnectHarness.onBackgroundMessages = null;
-		mockGetChatMessages.mockResolvedValue({
-			historyState: { kind: 'complete' },
-			chatId: 'chat-1',
-			transcriptViewId: 'gen-1',
-			messages: [],
-			lastOrdinal: 0,
-			pageOldestOrdinal: 0,
-			pageNewestOrdinal: 0,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-			limit: 50,
-			resendCandidates: [],
-		});
-		mockGetChatExecutionControl.mockResolvedValue({
-			success: true,
-			chatId: 'chat-1',
-			control: {
-				serverInstanceId: 'server-instance-test',
-				queue: {
-					entries: [],
-					steeringEntryId: null,
-					recentlyDispatched: [],
-					pause: null,
-					reorderRevision: 0,
-				},
-				version: 0,
-				updatedAt: null,
-			},
-		});
-		mockStopChat.mockResolvedValue({
-			success: true,
-			outcome: 'interrupt-requested',
-			commandType: 'stop',
-			clientRequestId: 'cmd-stop',
-			status: 'accepted',
-			acceptedAt: '2026-01-01T00:00:00.000Z',
-			control: {
-				serverInstanceId: 'server-instance-test',
-				queue: {
-					entries: [],
-					steeringEntryId: null,
-					recentlyDispatched: [],
-					pause: null,
-					reorderRevision: 0,
-				},
-				version: 0,
-				updatedAt: null,
-			},
-		});
-		mockGetGitRefs.mockReset();
-		mockGetGitRefs.mockResolvedValue({ refs: [] });
+		answerConversationRequests();
 		mockGetChatScriptPolicy.mockResolvedValue(scriptPolicySnapshot);
 		mockSetChatScriptPermissions.mockImplementation(async (request) => ({
 			...scriptPolicySnapshot,

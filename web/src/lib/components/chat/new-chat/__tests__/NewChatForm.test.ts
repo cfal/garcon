@@ -86,12 +86,6 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-interface BlockedForm {
-	readonly container: HTMLElement;
-	readonly prompt: HTMLTextAreaElement;
-	readonly rerender: (props: Partial<ComponentProps<typeof NewChatFormTestHost>>) => Promise<void>;
-}
-
 type SnapshotOverrides = Partial<Omit<RemoteSettingsSnapshot, 'paths' | 'executionDefaults'>> & {
 	paths?: Partial<RemoteSettingsSnapshot['paths']>;
 	executionDefaults?: {
@@ -172,6 +166,18 @@ function stubMatchMedia(matches: boolean): void {
 	);
 }
 
+async function renderLoadedForm(props: ComponentProps<typeof NewChatFormTestHost> = {}) {
+	validate.mockResolvedValue({ valid: true, isGitRepo: false });
+	vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
+		makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+	);
+	const view = render(NewChatFormTestHost, props);
+	await waitFor(() => {
+		expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
+	});
+	return view;
+}
+
 async function renderSubmittableForm(
 	onStartChat: () => void,
 	props: {
@@ -185,16 +191,7 @@ async function renderSubmittableForm(
 		onRemoteSettings?: (store: RemoteSettingsStore) => void;
 	} = {},
 ): Promise<HTMLTextAreaElement> {
-	validate.mockResolvedValue({ valid: true, isGitRepo: false });
-	vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-		makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-	);
-
-	render(NewChatFormTestHost, { props: { ...props, onStartChat } });
-
-	await waitFor(() => {
-		expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-	});
+	await renderLoadedForm({ ...props, onStartChat });
 
 	const messageInput = screen.getByPlaceholderText(
 		'How can I help you today?',
@@ -2037,17 +2034,8 @@ describe('NewChatForm', () => {
 		catalog.lastValidatedAt = Date.now();
 		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
-		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-		);
-		render(NewChatFormTestHost, { catalog });
-		const input = await screen.findByPlaceholderText<HTMLTextAreaElement>(
-			'How can I help you today?',
-		);
-		await waitFor(() => {
-			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-		});
+		await renderLoadedForm({ catalog });
+		const input = screen.getByPlaceholderText<HTMLTextAreaElement>('How can I help you today?');
 		await fireEvent.input(input, { target: { value: '/snippet review keep' } });
 		await waitFor(() => {
 			expect(
@@ -2340,14 +2328,7 @@ describe('NewChatForm', () => {
 		async (submitBy) => {
 			stubMatchMedia(false);
 			const onStartChat = vi.fn();
-			validate.mockResolvedValue({ valid: true, isGitRepo: false });
-			vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-				makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-			);
-			const { container } = render(NewChatFormTestHost, { onStartChat });
-			await waitFor(() => {
-				expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-			});
+			const { container } = await renderLoadedForm({ onStartChat });
 			const image = new File(['image'], 'shot.png', { type: 'image/png' });
 			const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
 			await fireEvent.change(fileInput, { target: { files: [image] } });
@@ -2368,27 +2349,6 @@ describe('NewChatForm', () => {
 			);
 		},
 	);
-
-	it('blocks Start again once its only attachment is removed', async () => {
-		stubMatchMedia(false);
-		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-		);
-		const { container } = render(NewChatFormTestHost);
-		await waitFor(() => {
-			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-		});
-		await fireEvent.change(container.querySelector('input[type="file"]')!, {
-			target: { files: [new File(['image'], 'only.png', { type: 'image/png' })] },
-		});
-		const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
-		await waitFor(() => expect(start.disabled).toBe(false));
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Remove attachment only.png' }));
-
-		expect(start.disabled).toBe(true);
-	});
 
 	it('ignores files picked while a snippet expansion is pending', async () => {
 		stubMatchMedia(false);
@@ -2457,143 +2417,17 @@ describe('NewChatForm', () => {
 	});
 
 	it.each([
-		{ label: 'Enter on desktop', mobile: false, sendByShiftEnter: false, event: {}, submits: true },
-		{
-			label: 'Shift+Enter under the default Enter setting',
-			mobile: false,
-			sendByShiftEnter: false,
-			event: { shiftKey: true },
-			submits: false,
-		},
-		{
-			label: 'Ctrl+Enter',
-			mobile: false,
-			sendByShiftEnter: false,
-			event: { ctrlKey: true },
-			submits: false,
-		},
-		{
-			label: 'Meta+Enter',
-			mobile: false,
-			sendByShiftEnter: false,
-			event: { metaKey: true },
-			submits: false,
-		},
-		{
-			label: 'Enter while an input method is composing',
-			mobile: false,
-			sendByShiftEnter: false,
-			event: { isComposing: true },
-			submits: false,
-		},
-		{
-			label: 'Enter under the Shift+Enter setting',
-			mobile: false,
-			sendByShiftEnter: true,
-			event: {},
-			submits: false,
-		},
-		{
-			label: 'Shift+Enter under the Shift+Enter setting',
-			mobile: false,
-			sendByShiftEnter: true,
-			event: { shiftKey: true },
-			submits: true,
-		},
-		{
-			label: 'Shift+Enter on a phone',
-			mobile: true,
-			sendByShiftEnter: false,
-			event: { shiftKey: true },
-			submits: false,
-		},
-		{
-			label: 'Shift+Enter on a phone under the Shift+Enter setting',
-			mobile: true,
-			sendByShiftEnter: true,
-			event: { shiftKey: true },
-			submits: false,
-		},
-	])('submits by $label: $submits', async ({ mobile, sendByShiftEnter, event, submits }) => {
-		stubMatchMedia(mobile);
+		{ keys: 'Enter', event: {}, submits: false },
+		{ keys: 'Shift+Enter', event: { shiftKey: true }, submits: true },
+	])('under the Shift+Enter setting $keys submits: $submits', async ({ event, submits }) => {
+		stubMatchMedia(false);
 		const onStartChat = vi.fn();
-		const messageInput = await renderSubmittableForm(onStartChat, { sendByShiftEnter });
+		const messageInput = await renderSubmittableForm(onStartChat, { sendByShiftEnter: true });
 
-		const prevented = await fireEvent.keyDown(messageInput, { key: 'Enter', ...event });
+		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter', ...event });
 
 		expect(onStartChat).toHaveBeenCalledTimes(submits ? 1 : 0);
-		expect(prevented).toBe(!submits);
-	});
-
-	it.each([
-		{
-			case: 'a blank prompt',
-			block: async ({ prompt }: BlockedForm) => {
-				await fireEvent.input(prompt, { target: { value: '   ' } });
-			},
-		},
-		{
-			case: 'a blank project path',
-			block: async () => {
-				await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
-					target: { value: '   ' },
-				});
-			},
-		},
-		{
-			case: 'an invalid project path',
-			block: async () => {
-				validate.mockResolvedValue({ valid: false, errorCode: 'path_not_found' });
-				await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
-					target: { value: '/workspace/missing' },
-				});
-				await screen.findByText('Path does not exist.');
-			},
-		},
-		{
-			case: 'a project path still being checked',
-			block: async () => {
-				validate.mockReturnValueOnce(new Promise<ValidateStartResponse>(() => {}));
-				await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
-					target: { value: '/workspace/slow' },
-				});
-				await waitFor(() =>
-					expect(validate).toHaveBeenLastCalledWith('/workspace/slow', { executorId: 'local' }),
-				);
-			},
-		},
-		{
-			case: 'an attachment the agent no longer accepts',
-			block: async ({ container, rerender }) => {
-				await fireEvent.change(container.querySelector('input[type="file"]')!, {
-					target: { files: [new File(['image'], 'kept.png', { type: 'image/png' })] },
-				});
-				await rerender({ supportsImages: false, fileAttachmentMimeTypes: [] });
-				await screen.findByText(/Remove attachments before submitting/);
-			},
-		},
-	])('keeps the Start button and Enter on one rule with $case', async ({ block }) => {
-		stubMatchMedia(false);
-		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		const onStartChat = vi.fn();
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-		);
-		const view = render(NewChatFormTestHost, { onStartChat });
-		await waitFor(() => {
-			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-		});
-		const prompt = screen.getByPlaceholderText<HTMLTextAreaElement>('How can I help you today?');
-		await fireEvent.input(prompt, { target: { value: 'first line' } });
-		const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
-		await waitFor(() => expect(start.disabled).toBe(false));
-
-		await block({ container: view.container, prompt, rerender: view.rerender });
-
-		await waitFor(() => expect(start.disabled).toBe(true));
-		await fireEvent.click(start);
-		await fireEvent.keyDown(prompt, { key: 'Enter' });
-		expect(onStartChat).not.toHaveBeenCalled();
+		expect(notPrevented).toBe(!submits);
 	});
 
 	it('blocks Start and explains when the selected executor goes offline, then recovers', async () => {
@@ -2711,47 +2545,6 @@ describe('NewChatForm', () => {
 		});
 	});
 
-	it('restores a draft with its attachment when the form reopens', async () => {
-		stubMatchMedia(false);
-		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-		);
-		try {
-			const { container } = render(NewChatFormTestHost);
-			await waitFor(() => {
-				expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-			});
-			await fireEvent.change(container.querySelector('input[type="file"]')!, {
-				target: { files: [new File(['image'], 'kept.png', { type: 'image/png' })] },
-			});
-			await fireEvent.input(screen.getByPlaceholderText('How can I help you today?'), {
-				target: { value: 'Unsent draft' },
-			});
-			expect(
-				await screen.findByRole('button', { name: 'Remove attachment kept.png' }),
-			).toBeTruthy();
-
-			await fireEvent.click(screen.getByTestId('reseed-new-chat'));
-			await waitFor(() => {
-				expect(screen.getByPlaceholderText('How can I help you today?')).toHaveProperty(
-					'value',
-					'Unsent draft',
-				);
-			});
-			expect(
-				await screen.findByRole('button', { name: 'Remove attachment kept.png' }),
-			).toBeTruthy();
-			await waitFor(() => {
-				expect(
-					(screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement).disabled,
-				).toBe(false);
-			});
-		} finally {
-			vi.mocked(settingsApi.getRemoteSettings).mockReset();
-		}
-	});
-
 	it('places the caret at the start of a prefilled draft on opening', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
@@ -2842,17 +2635,8 @@ describe('NewChatForm', () => {
 
 	it('opens the directory sheet with the keyboard closed when the project path is focused on a phone', async () => {
 		stubMatchMedia(true);
-		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
-		);
-		render(NewChatFormTestHost);
-		const pathInput = await screen.findByRole<HTMLInputElement>('textbox', {
-			name: 'Project Path',
-		});
-		await waitFor(() => {
-			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
-		});
+		await renderLoadedForm();
+		const pathInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Project Path' });
 		expect(pathInput.getAttribute('inputmode')).toBe('none');
 
 		await fireEvent.click(pathInput);

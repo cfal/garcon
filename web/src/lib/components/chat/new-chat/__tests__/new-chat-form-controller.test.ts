@@ -63,7 +63,7 @@ async function renderController(
 			controller = value;
 		},
 	});
-	await waitFor(() => expect(controller.contentReady).toBe(true));
+	await waitFor(() => expect(controller.form.settingsLoaded).toBe(true));
 	await tick();
 	return { controller, executors, unmount: view.unmount };
 }

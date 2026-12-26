@@ -1,48 +1,21 @@
 import { tick } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
-import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertion.js';
 import { findSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
-import type { SnippetCommandParseResult } from '$lib/chat/composer/slash-commands.js';
 import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 import type { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
 import type { NewChatPromptDraft } from '$lib/chat/new-chat/new-chat-prompt-draft';
 import {
 	promptEditorSelectionFromTextarea,
 	restorePromptEditorSelection,
-	type PromptEditorSelection,
 } from '$lib/prompt-editor/prompt-editor-selection.js';
-import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
-import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
-import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
-import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
-import type { SelectableSnippet } from '$lib/snippets/selectable-snippet.js';
 import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
-import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
-import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts';
 import * as m from '$lib/paraglide/messages.js';
 import { NewChatComposerEditorState } from './new-chat-composer-editor-state.svelte.js';
 import { NewChatMarkdownState } from './new-chat-markdown-state.svelte.js';
+import type { NewChatFormControllerOptions } from './new-chat-form-controller.svelte.js';
 import { createNewChatPromptRefinementController } from './new-chat-prompt-refinement-controller.js';
-
-export interface NewChatComposerStateOptions {
-	readonly form: NewChatFormState;
-	readonly promptDraft: NewChatPromptDraft;
-	readonly snippets: SnippetsStore;
-	readonly preambles: PreamblesStore;
-	readonly notifications: Pick<NotificationsStore, 'error' | 'info'>;
-	readonly appShell: Pick<AppShellStore, 'openSnippets'>;
-	readonly localSettings: Pick<LocalSettingsStore, 'composerInputMode' | 'snippetTrigger'>;
-	readonly transientLayers: TransientLayerRegistry;
-	readonly workspaceShortcuts: Pick<
-		WorkspaceShortcutDispatcher,
-		'userInteractionGeneration'
-	> | null;
-	get catalog(): ModelCatalogStore;
-}
 
 export class NewChatComposerState {
 	textarea = $state<HTMLTextAreaElement>();
@@ -54,10 +27,12 @@ export class NewChatComposerState {
 	readonly #markdownState: NewChatMarkdownState;
 	#interactionGeneration = $state(0);
 
-	constructor(private readonly options: NewChatComposerStateOptions) {
+	constructor(
+		private readonly form: NewChatFormState,
+		promptDraft: NewChatPromptDraft,
+		private readonly options: NewChatFormControllerOptions,
+	) {
 		const {
-			form,
-			promptDraft,
 			snippets,
 			preambles,
 			notifications,
@@ -167,8 +142,14 @@ export class NewChatComposerState {
 				this.markdown.reset();
 			},
 		});
-		const retainedTarget = $derived(this.#executionKey);
-		$effect(() => this.#retainTarget(retainedTarget));
+		const executionKey = $derived(this.#executionKey);
+		$effect(() => {
+			void executionKey;
+			return () => {
+				this.expansion.cancel();
+				this.refinement.abort();
+			};
+		});
 	}
 
 	get conversationInput(): boolean {
@@ -208,7 +189,7 @@ export class NewChatComposerState {
 	}
 
 	get interactionKey(): string {
-		return `${this.#interactionGeneration}\u0000${this.options.form.executorId}\u0000${this.options.form.nonblankPath}`;
+		return `${this.#interactionGeneration}\u0000${this.form.executorId}\u0000${this.form.nonblankPath}`;
 	}
 
 	restore(): void {
@@ -219,11 +200,11 @@ export class NewChatComposerState {
 	type(event: Event): void {
 		const input = event.currentTarget as HTMLTextAreaElement;
 		if (this.refinement.pending) {
-			input.value = this.options.form.firstMessage;
+			input.value = this.form.firstMessage;
 			return;
 		}
 		if (this.expansion.pending) this.expansion.cancel();
-		this.options.form.firstMessage = input.value;
+		this.form.firstMessage = input.value;
 		this.markdown.input(event as InputEvent);
 		if (!this.conversationInput || (event as InputEvent).isComposing) return;
 		this.palette.updateDetectedTrigger(
@@ -242,29 +223,10 @@ export class NewChatComposerState {
 		});
 	}
 
-	expandCommand(command: Extract<SnippetCommandParseResult, { kind: 'valid' }>): Promise<void> {
-		return this.expansion.expandInvocation(command);
-	}
-
-	insertSnippet(
-		snippet: SelectableSnippet,
-		argumentsText: string,
-	): Promise<SnippetInsertionResult> {
-		return this.expansion.insertFromPalette(this.palette, snippet, argumentsText);
-	}
-
-	cancelExpansion(): void {
-		this.expansion.cancel();
-	}
-
 	cancelPaletteInsertion(): void {
 		const caret = this.palette.trigger?.end;
 		this.palette.dismiss();
 		void this.#settleAfterSnippet(caret);
-	}
-
-	openSnippetPalette(): void {
-		void this.markdown.openSnippets();
 	}
 
 	openExpandedEditor(): void {
@@ -272,8 +234,8 @@ export class NewChatComposerState {
 		if (this.transformPending || !textarea) return;
 		if (this.draft) {
 			textarea.setSelectionRange(
-				this.options.form.firstMessage.length,
-				this.options.form.firstMessage.length,
+				this.form.firstMessage.length,
+				this.form.firstMessage.length,
 			);
 		}
 		this.markdown.reset();
@@ -294,13 +256,9 @@ export class NewChatComposerState {
 	}
 
 	typeInExpandedEditor(text: string): void {
-		if (this.transformPending || !this.editor.open || this.options.form.firstMessage === text)
+		if (this.transformPending || !this.editor.open || this.form.firstMessage === text)
 			return;
-		this.options.form.firstMessage = text;
-	}
-
-	selectInExpandedEditor(selection: PromptEditorSelection): void {
-		this.editor.updateSelection(selection);
+		this.form.firstMessage = text;
 	}
 
 	refinePrompt(): void {
@@ -333,20 +291,20 @@ export class NewChatComposerState {
 	}
 
 	get #executionAgent() {
-		return this.options.catalog.getAgent(this.options.form.agentId);
+		return this.options.modelCatalog.forExecutor(this.form.executorId).getAgent(this.form.agentId);
 	}
 
 	get #executionKey(): string {
 		return JSON.stringify([
-			this.options.form.executorId,
-			this.options.form.agentId,
+			this.form.executorId,
+			this.form.agentId,
 			this.#executionAgent?.executionPolicy,
 		]);
 	}
 
 	get #canFormat(): boolean {
 		return (
-			this.options.form.settingsLoaded &&
+			this.form.settingsLoaded &&
 			!this.editor.open &&
 			!this.refinement.pending &&
 			!this.expansion.pending
@@ -354,13 +312,6 @@ export class NewChatComposerState {
 	}
 
 	get #acceptsMarkdown(): boolean {
-		return acceptsMarkdownInput(this.#executionAgent, this.options.form.modelValue);
-	}
-
-	#retainTarget(_executionKey: string): () => void {
-		return () => {
-			this.expansion.cancel();
-			this.refinement.abort();
-		};
+		return acceptsMarkdownInput(this.#executionAgent, this.form.modelValue);
 	}
 }

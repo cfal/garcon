@@ -3,7 +3,6 @@
 
 	interface Props {
 		onAbort?: (() => void) | null;
-		onsubmit?: () => void;
 		composerEditorOpenRequestId?: number;
 		requiresQueuedSubmission?: boolean;
 		scriptPermission?: ComposerScriptPermissionSelection;
@@ -12,7 +11,6 @@
 
 	let {
 		onAbort = null,
-		onsubmit,
 		composerEditorOpenRequestId = 0,
 		requiresQueuedSubmission = false,
 		scriptPermission,
@@ -20,7 +18,6 @@
 </script>
 
 <button type="button" onclick={() => onAbort?.()}>Abort</button>
-<button type="button" onclick={() => onsubmit?.()}>Submit prompt</button>
 <div data-testid="composer-editor-open-request">{composerEditorOpenRequestId}</div>
 <div data-testid="composer-requires-queued-submission">{String(requiresQueuedSubmission)}</div>
 {#if scriptPermission}

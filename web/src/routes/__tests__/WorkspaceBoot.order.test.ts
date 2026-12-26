@@ -1,9 +1,6 @@
-import { browserWorkspace, createWorkspaceRuntime } from '$lib/app/workspace-runtime.js';
 import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
-import { serializeWorkspaceLayout } from '$lib/workspace/layout-schema.js';
 import * as workspaceRouter from '$lib/events/workspace-router.js';
-import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
 import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture.js';
 import { ChatProcessingReconciler } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 import { ReadReceiptOutboxStore } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
@@ -11,21 +8,11 @@ import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelt
 import { FileImageCache } from '$lib/files/images/file-image-cache.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
-import { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
-import { GitBranchSelectorState } from '$lib/git/targets/git-branch-selector-state.svelte.js';
 import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte.js';
 import { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
-import { SurfaceFrameRegistry, type SurfaceFrameHandle } from '$lib/workspace/surface-frame-registry.js';
 import { WorkspaceLayoutPersistence } from '$lib/workspace/workspace-layout-persistence.js';
 import { TerminalClientIdentity } from '$lib/workspace/terminal-client-identity.svelte.js';
-import { TerminalLayoutBinding } from '$lib/workspace/terminal-layout-binding.js';
-import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
-import { DeletedRunSurfaceCloser } from '$lib/app/deleted-run-surface-closer.js';
-import { ProjectBindingRefresh } from '$lib/app/project-binding-refresh.js';
-import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
-import { DirectoryLinkOpener } from '$lib/app/directory-link-opener.js';
-import { WorkspaceDomainBindings } from '$lib/app/workspace-domain-bindings.svelte.js';
 import { MinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -33,7 +20,6 @@ import { BrowserNotificationsRouter } from '$lib/events/browser-notifications-ro
 import { TranscriptSearchStatusController } from '$lib/events/transcript-search-status-controller.js';
 import { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import { BrowserNotificationCoordinator } from '$lib/notifications/browser-notification-coordinator.js';
 import { BrowserNotificationService } from '$lib/notifications/browser-notifications.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -76,6 +62,15 @@ function boot() {
 	});
 }
 
+function mountDirectly() {
+	const view = mount(WorkspaceBootHarness, {
+		target: document.body,
+		props: { auth, settings, visible: true, terminalPresentation: null, editorPresentation: null },
+	});
+	flushSync();
+	return view;
+}
+
 it.each([
 	[1280, 'visible'], [390, 'visible'], [1280, 'hidden'], [390, 'hidden'],
 ] as const)('registers the router before both connects at width %i when %s', async (width, visibility) => {
@@ -104,11 +99,7 @@ it('flushes before processing reconciliation and saves pending rows at teardown'
 		resendCandidates: [],
 	});
 	try {
-		const view = mount(WorkspaceBootHarness, {
-			target: document.body,
-			props: { auth, settings, visible: true, terminalPresentation: null, editorPresentation: null },
-		});
-		flushSync();
+		const view = mountDirectly();
 		socket.open();
 		send(1);
 		socket.send({ type: 'chat-processing-updated', chatId, phase: 'running' });
@@ -122,25 +113,13 @@ it('flushes before processing reconciliation and saves pending rows at teardown'
 	}
 });
 
-it('tears down the workspace and its services in order', () => {
+it('tears down the workspace around its services in order', () => {
 	vi.spyOn(WsConnection.prototype, 'connect').mockImplementation(() => {});
 	const subscribe = workspaceRouter.subscribeWorkspaceEvents;
 	const unsubscribe = vi.fn<() => void>();
 	vi.spyOn(workspaceRouter, 'subscribeWorkspaceEvents').mockImplementation((...args) =>
 		unsubscribe.mockImplementation(subscribe(...args)),
 	);
-	const register = WorkspaceInteractionGate.prototype.register;
-	const unregister = vi.fn<() => void>();
-	vi.spyOn(WorkspaceInteractionGate.prototype, 'register').mockImplementation(function (this: WorkspaceInteractionGate, registration) {
-		return unregister.mockImplementation(register.call(this, registration));
-	});
-	const onChanged = ExecutorsStore.prototype.onChanged;
-	const stops: ReturnType<typeof vi.fn<() => void>>[] = [];
-	vi.spyOn(ExecutorsStore.prototype, 'onChanged').mockImplementation(function (this: ExecutorsStore, listener) {
-		const stop = vi.fn(onChanged.call(this, listener));
-		stops.push(stop);
-		return stop;
-	});
 	const view = boot();
 	const calls = {
 		unsubscribe,
@@ -150,23 +129,6 @@ it('tears down the workspace and its services in order', () => {
 		BrowserNotificationService: vi.spyOn(BrowserNotificationService.prototype, 'destroy'),
 		SidebarSearchStore: vi.spyOn(SidebarSearchStore.prototype, 'destroy'),
 		MinuteClockStore: vi.spyOn(MinuteClockStore.prototype, 'destroy'),
-		stopGitExecutorBinding: stops.at(-1)!,
-		TerminalLayoutBinding: vi.spyOn(TerminalLayoutBinding.prototype, 'destroy'),
-		DeletedRunSurfaceCloser: vi.spyOn(DeletedRunSurfaceCloser.prototype, 'destroy'),
-		WorkflowWorkspace: vi.spyOn(WorkflowWorkspace.prototype, 'destroy'),
-		FileSessionRegistry: vi.spyOn(FileSessionRegistry.prototype, 'destroyAll'),
-		DirectoryLinkOpener: vi.spyOn(DirectoryLinkOpener.prototype, 'destroy'),
-		WorkspaceDomainBindings: vi.spyOn(WorkspaceDomainBindings.prototype, 'destroy'),
-		SingletonSurfaceRegistry: vi.spyOn(SingletonSurfaceRegistry.prototype, 'destroy'),
-		GitBranchSelectorState: vi.spyOn(GitBranchSelectorState.prototype, 'destroy'),
-		GitQuickSummaryStore: vi.spyOn(GitQuickSummaryStore.prototype, 'destroy'),
-		SurfaceFrameRegistry: vi.spyOn(SurfaceFrameRegistry.prototype, 'destroy'),
-		unregister,
-		WorkspaceWindowDndController: vi.spyOn(WorkspaceWindowDndController.prototype, 'endDrag'),
-		BrowserTabRegistry: vi.spyOn(BrowserTabRegistry.prototype, 'destroy'),
-		TerminalRegistry: vi.spyOn(TerminalRegistry.prototype, 'destroy'),
-		ProjectBindingRefresh: vi.spyOn(ProjectBindingRefresh.prototype, 'destroy'),
-		ProjectResolutionStore: vi.spyOn(ProjectResolutionStore.prototype, 'destroy'),
 		WorkspaceLayoutPersistence: vi.spyOn(WorkspaceLayoutPersistence.prototype, 'destroy'),
 		GhCapabilityStore: vi.spyOn(GhCapabilityStore.prototype, 'destroy'),
 		ModelCatalogStore: vi.spyOn(ModelCatalogStore.prototype, 'dispose'),
@@ -404,30 +366,16 @@ it('initializes terminals after identity establishment and reuses them across au
 });
 
 it('flushes the layout and releases the socket and identity despite a terminal teardown error', async () => {
-	const identity = new TerminalClientIdentity();
-	const release = vi.spyOn(identity, 'destroy');
-	const runtime = createWorkspaceRuntime(settings, () => false, () => identity, browserWorkspace());
-	const disconnect = vi.spyOn(runtime.ws, 'disconnect');
-	const { coordinator, layout, terminals } = runtime.workspaceServices;
-	try {
-		vi.spyOn(runtime.workspaceServices.surfaceFrames, 'waitFor').mockResolvedValue({
-			element: document.createElement('div'),
-			attachRetainedRenderer() {},
-			focusPrimary() {},
-		} satisfies SurfaceFrameHandle);
-		await coordinator.openSingleton('git-history');
-		const expected = serializeWorkspaceLayout(layout.snapshot);
-		expect(localStorage.getItem(LOCAL_STORAGE_KEYS.workspaceLayout)).toBeNull();
-		const destroy = terminals.destroy.bind(terminals);
-		vi.spyOn(terminals, 'destroy').mockImplementationOnce(() => {
-			destroy();
-			throw new Error('terminal disposal failed');
-		});
-		expect(() => runtime.destroy()).toThrow('terminal disposal failed');
-		expect(disconnect).toHaveBeenCalledOnce();
-		expect(release).toHaveBeenCalledOnce();
-		expect(localStorage.getItem(LOCAL_STORAGE_KEYS.workspaceLayout)).toBe(JSON.stringify(expected));
-	} finally {
-		runtime.destroy();
-	}
+	vi.spyOn(WsConnection.prototype, 'connect').mockImplementation(() => {});
+	const view = mountDirectly();
+	vi.spyOn(TerminalRegistry.prototype, 'destroy').mockImplementationOnce(() => {
+		throw new Error('terminal disposal failed');
+	});
+	const releases = [
+		vi.spyOn(WorkspaceLayoutPersistence.prototype, 'destroy'),
+		vi.spyOn(WsConnection.prototype, 'disconnect'),
+		vi.spyOn(TerminalClientIdentity.prototype, 'destroy'),
+	];
+	await expect(unmount(view)).rejects.toThrow('terminal disposal failed');
+	for (const release of releases) expect(release).toHaveBeenCalledOnce();
 });

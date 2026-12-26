@@ -1,5 +1,60 @@
-import { resolve } from '$app/paths';
+import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
+import { BrowserNotificationsRouter } from '$lib/events/browser-notifications-router.js';
+import { BrowserNotificationService } from '$lib/notifications/browser-notifications.js';
+import {
+	BrowserNotificationCoordinator,
+	COMPLETION_SOUND_CHANNEL,
+} from '$lib/notifications/browser-notification-coordinator.js';
+import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
+import { page } from '$app/state';
+import { FileImageCache } from '$lib/files/images/file-image-cache.svelte.js';
+import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+import { createScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
+import { createPreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
+import { createChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
+import { createSnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
+import { createMinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
+import { createNavigationStore } from '$lib/stores/navigation.js';
+import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
+import { createWsConnection } from '$lib/ws/connection.svelte.js';
+import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
+import { ChatProcessingReconciler } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
+import { createReadReceiptOutbox } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
+import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
+import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
+import {
+	installCompletionSoundUnlockListeners,
+	isCompletionSoundRunning,
+	unlockCompletionSound,
+	playCompletionSound,
+} from '$lib/notifications/completion-sound.js';
+import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
+import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
+import { createSidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte.js';
+import { TranscriptSearchStatusController } from '$lib/events/transcript-search-status-controller.js';
+import { searchChatTranscripts } from '$lib/api/chats';
+import {
+	getSessionStorageItem,
+	SESSION_STORAGE_KEYS,
+	setSessionStorageItem,
+} from '$lib/utils/local-persistence';
 import { TerminalClientIdentity } from '$lib/workspace/terminal-client-identity.svelte.js';
+import {
+	isTerminalLauncherDismissed,
+	serializeTerminalLauncherDismissal,
+} from '$lib/workspace/terminal-launcher-dismissal.js';
+import { createWorkspaceServices } from '$lib/app/workspace-services.js';
+import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
+import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
+import { TicketChatController } from '$lib/tickets/chat/ticket-chat-controller.svelte.js';
+import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import { DisposalStack } from './disposal-stack.js';
+import { ConversationCommandsRegistry } from './conversation-commands.svelte.js';
+import { resolve } from '$app/paths';
 import { onMount, onDestroy, untrack } from 'svelte';
 import { installNativeConnectionNotification } from '$lib/native/connection-notification.js';
 import { AUTH_UNAVAILABLE_CLOSE_CODE } from '$shared/ws-auth';
@@ -8,8 +63,6 @@ import { createWsReconnectEffect } from '$lib/ws/reconnect-effect.svelte.js';
 import { StartupOnboardingState } from '$lib/onboarding/startup-onboarding.js';
 import type { ThemeControllerDeps } from '$lib/theme/theme-controller.svelte.js';
 import type { AuthStore } from '$lib/stores/auth.svelte.js';
-import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import { createWorkspaceRuntime, type WorkspaceEnvironment } from './workspace-runtime.js';
 
 export interface WorkspacePresentation {
 	visible: boolean;
@@ -17,22 +70,176 @@ export interface WorkspacePresentation {
 	editorPresentation: Parameters<ThemeControllerDeps['setEditorPresentation']>[0] | null;
 }
 
-export function useWorkspaceRuntime(
+export function createWorkspaceRuntime(
 	auth: AuthStore,
 	localSettings: LocalSettingsStore,
 	presentation: () => WorkspacePresentation,
-	env: WorkspaceEnvironment,
 ) {
+	const lifetime = new DisposalStack();
 	let terminalIdentity = $state.raw(new TerminalClientIdentity());
-	const runtime = createWorkspaceRuntime(localSettings, () => presentation().visible, () => terminalIdentity, env);
-	const {
-		fileImages, executors, modelCatalog, chatSessions, workspaceServices, ws,
-		ticketsInvalidations, browserNotifications, browserNotificationsRouter,
-		remoteSettings, notifications, transcriptSearchStatus, scheduledPrompts,
-		preambles, snippets, apiProviders, chatPreambleSelectionInvalidationHub,
-		chatBoardInvalidations, sidebarSearch, appShell,
-	} = runtime;
+	lifetime.defer(() => terminalIdentity.destroy());
+	const fileImages = new FileImageCache({
+		budgetBytes: localSettings.imageCacheSizeMiB * 1024 * 1024,
+		owner: null,
+	});
+	lifetime.defer(() => fileImages.destroy());
+	const remoteSettings = createRemoteSettingsStore();
+	const scheduledPrompts = createScheduledPromptsStore();
+	const preambles = createPreamblesStore();
+	const executors = new ExecutorsStore();
+	const chatPreambleSelectionInvalidationHub = createChatPreambleSelectionInvalidationHub();
+	const chatBoardInvalidations = createChatBoardInvalidationHub();
+	const ticketsInvalidations = new TicketsInvalidationHub();
+	const snippets = createSnippetsStore();
+	const navigation = createNavigationStore();
+	const notifications = createNotificationsStore();
+	const sidebarProjectCollapse = createSidebarProjectCollapseStore();
+	lifetime.defer(() => sidebarProjectCollapse.destroy());
+	const chatSessions = createChatSessionsStore({
+		notifyError: (message) => notifications.error(message),
+		onChatDeleted: (id) => sidebarProjectCollapse.forgetDeletedChat(id),
+	});
+	lifetime.defer(() => chatSessions.setOwner(null, { verifiedLogout: true }));
+	const appShell = createAppShellStore();
+	const conversationCommands = new ConversationCommandsRegistry();
+	const ws = createWsConnection();
+	lifetime.defer(() => ws.disconnect());
+	const conversationEvents = new ConversationEvents(ws);
+	lifetime.defer(() => conversationEvents.destroy());
+	chatSessions.setConnected(ws.isConnected);
+	const chatProcessingReconciler = new ChatProcessingReconciler(ws, chatSessions);
+	lifetime.defer(() => chatProcessingReconciler.destroy());
+	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
+	lifetime.defer(() => readReceiptOutbox.destroy());
+	const modelCatalog = createModelCatalogStore();
+	lifetime.defer(() => modelCatalog.dispose());
+	const ghCapability = createGhCapabilityStore(executors);
+	lifetime.defer(() => ghCapability.destroy());
+	const workspaceServices = createWorkspaceServices({
+		localProjectBasePath: () => remoteSettings.snapshot?.projectBasePath ?? null,
+		executors,
+		appShell,
+		chatSessions,
+		ghCapability,
+		localSettings,
+		modelCatalog,
+		navigation,
+		notifications,
+		get terminalIdentity() { return terminalIdentity; },
+		ws,
+		chatBoardInvalidations,
+		ticketsInvalidations,
+		getRouteIdentity: () => page.url.pathname,
+		onTerminalLauncherDismissed: () => {
+			const clientId = terminalIdentity.clientId;
+			if (!clientId) return;
+			setSessionStorageItem(
+				SESSION_STORAGE_KEYS.terminalLauncherDismissed,
+				serializeTerminalLauncherDismissal(clientId),
+			);
+		},
+		isTerminalLauncherDismissed: () =>
+			isTerminalLauncherDismissed(
+				getSessionStorageItem(SESSION_STORAGE_KEYS.terminalLauncherDismissed),
+				terminalIdentity.clientId,
+			),
+	});
+	lifetime.defer(() => workspaceServices.destroy());
 	const { terminals, files: fileSessions, workflows: workflowWorkspace } = workspaceServices;
+	const ticketChat = new TicketChatController({
+		remoteSettings,
+		notifications,
+		appShell,
+	});
+	const minuteClock = createMinuteClockStore();
+	lifetime.defer(() => minuteClock.destroy());
+	const sidebarSearch = createSidebarSearchStore({
+		getChats: () => chatSessions.orderedChats,
+		getSelectedChatId: () => chatSessions.selectedChatId,
+		getTranscriptSearchEnabled: () =>
+			remoteSettings.snapshot?.features?.transcriptSearch.enabled === true,
+		getSearchResultSort: () => localSettings.sidebarSearchResultSort,
+		notifyError: (message) => notifications.error(message),
+		searchChatTranscripts,
+		logError: (message, error) => {
+			console.error(message, error);
+		},
+	});
+	lifetime.defer(() => sidebarSearch.destroy());
+	const tabHasFocus = () => document.visibilityState === 'visible' && document.hasFocus();
+	const browserNotifications = new BrowserNotificationService({
+		enabled: () => presentation().visible && ws.isConnected && localSettings.browserNotifications,
+		openChat: gotoChat,
+		isFocused: tabHasFocus,
+	});
+	lifetime.defer(() => browserNotifications.destroy());
+	const soundEnabled = () =>
+		presentation().visible &&
+		ws.isConnected &&
+		localSettings.completionSoundMode !== 'off' &&
+		localSettings.completionSoundVolume > 0;
+	const completionSound = new BrowserNotificationCoordinator(COMPLETION_SOUND_CHANNEL, {
+		isFocused: () => localSettings.completionSoundVisibility === 'unfocused' && tabHasFocus(),
+		eligible: () => soundEnabled() && isCompletionSoundRunning(),
+	});
+	lifetime.defer(() => completionSound.destroy());
+
+	const soundLifetime = new AbortController();
+	lifetime.defer(() => soundLifetime.abort());
+
+	async function soundForTurn(tag: string) {
+		if (!soundEnabled() || !(await unlockCompletionSound()) || soundLifetime.signal.aborted) return;
+		await completionSound.run(tag, () => {
+			void playCompletionSound(
+				{
+					mode: localSettings.completionSoundMode,
+					volume: localSettings.completionSoundVolume,
+					visibility: localSettings.completionSoundVisibility,
+				},
+				{ signal: soundLifetime.signal },
+			);
+		});
+	}
+
+	const browserNotificationsRouter = new BrowserNotificationsRouter(ws, browserNotifications, {
+		enabled: () => localSettings.browserNotifications,
+		isFocused: tabHasFocus,
+		isChatProcessing: (id) => chatSessions.isChatProcessing(id),
+		allowsNotifications: (id) => {
+			const chat = chatSessions.byId[id];
+			return (
+				!!chat &&
+				modelCatalog.forExecutor(chat.executorId).getAgent(chat.agentId)?.executionPolicy ===
+					'conversation'
+			);
+		},
+		onTurnFinished: (tag) => {
+			void soundForTurn(tag).catch(() => {});
+		},
+	});
+	lifetime.defer(() => browserNotificationsRouter.destroy());
+	const transcriptSearchStatus = new TranscriptSearchStatusController(ws, (status) =>
+		sidebarSearch.applyTranscriptSearchStatus(status),
+	);
+	lifetime.defer(() => transcriptSearchStatus.destroy());
+	const apiProviders = new ApiProvidersStore(() => modelCatalog.invalidateAll());
+	const unsubscribeWorkspaceEvents = subscribeWorkspaceEvents(ws, {
+		apiProviders,
+		chatBoardInvalidations,
+		executors,
+		preambles,
+		preambleSelections: chatPreambleSelectionInvalidationHub,
+		remoteSettings,
+		scheduledPrompts,
+		snippets,
+		ticketsInvalidations,
+		chatSessions,
+		workflows: workflowWorkspace,
+	});
+	lifetime.defer(unsubscribeWorkspaceEvents);
+	browserNotificationsRouter.start();
+	transcriptSearchStatus.start();
+
 
 	$effect(() => fileImages.setIdleBudget(localSettings.imageCacheSizeMiB * 1024 * 1024));
 	const executorInventory = new ExecutorInventoryChanges();
@@ -55,31 +262,6 @@ export function useWorkspaceRuntime(
 			fileSessions.setThemePresentation(editor);
 			workflowWorkspace.setThemePresentation(editor);
 		});
-	});
-	$effect(() => {
-		const workspaceVisible = presentation().visible;
-		const hide = () => {
-			workflowWorkspace.persistAll();
-			workflowWorkspace.suspendRequests();
-		};
-		const show = (event: PageTransitionEvent) => {
-			if (!event.persisted) return;
-			workflowWorkspace.resumeRequests();
-			if (workspaceVisible) void chatSessions.quietRefreshChats();
-		};
-		const visibility = () => {
-			if (document.visibilityState !== 'visible') return;
-			workflowWorkspace.invalidateDefinitionCatalog();
-			if (workspaceVisible) void chatSessions.quietRefreshChats();
-		};
-		window.addEventListener('pagehide', hide);
-		window.addEventListener('pageshow', show);
-		document.addEventListener('visibilitychange', visibility);
-		return () => {
-			window.removeEventListener('pagehide', hide);
-			window.removeEventListener('pageshow', show);
-			document.removeEventListener('visibilitychange', visibility);
-		};
 	});
 	let fileRecoveryInitialized = false;
 	$effect(() => {
@@ -196,7 +378,7 @@ export function useWorkspaceRuntime(
 				else ws.resumeForAuth(auth.token, auth.authDisabled);
 			});
 		};
-		const removeCompletionSoundUnlockListeners = env.installCompletionSoundUnlockListeners(
+		const removeCompletionSoundUnlockListeners = installCompletionSoundUnlockListeners(
 			() => localSettings.completionSoundMode !== 'off',
 		);
 		return () => {
@@ -205,22 +387,44 @@ export function useWorkspaceRuntime(
 		};
 	});
 
-	function handlePageHide() {
-		terminals.authChanged(false);
-		terminalIdentity.destroy();
-	}
-
-	function handlePageShow(event: PageTransitionEvent) {
-		if (event.persisted) terminalIdentity = new TerminalClientIdentity();
-	}
-
+	const refreshVisibleChats = () => {
+		if (presentation().visible) void chatSessions.quietRefreshChats();
+	};
 	onMount(() => {
-		window.addEventListener('pagehide', handlePageHide);
-		window.addEventListener('pageshow', handlePageShow);
-		return () => {
-			window.removeEventListener('pagehide', handlePageHide);
-			window.removeEventListener('pageshow', handlePageShow);
+		const listeners = new AbortController();
+		const { signal } = listeners;
+		const onRestore = (restore: () => void) =>
+			window.addEventListener(
+				'pageshow',
+				(event) => {
+					if (event.persisted) restore();
+				},
+				{ signal },
+			);
+		const suspendWorkflows = () => {
+			workflowWorkspace.persistAll();
+			workflowWorkspace.suspendRequests();
 		};
+		const releaseTerminals = () => {
+			terminals.authChanged(false);
+			terminalIdentity.destroy();
+		};
+		window.addEventListener('pagehide', suspendWorkflows, { signal });
+		window.addEventListener('pagehide', releaseTerminals, { signal });
+		onRestore(() => {
+			workflowWorkspace.resumeRequests();
+			refreshVisibleChats();
+		});
+		onRestore(() => {
+			terminalIdentity = new TerminalClientIdentity();
+		});
+		const showDocument = () => {
+			if (document.visibilityState !== 'visible') return;
+			workflowWorkspace.invalidateDefinitionCatalog();
+			refreshVisibleChats();
+		};
+		document.addEventListener('visibilitychange', showDocument, { signal });
+		return () => listeners.abort();
 	});
 
 	$effect(() => {
@@ -253,7 +457,32 @@ export function useWorkspaceRuntime(
 			appShell.openOnboardingWizard();
 		}
 	});
+	onDestroy(() => lifetime.dispose());
 
-	onDestroy(runtime.destroy);
-	return runtime;
+	return {
+		workspaceServices,
+		fileImages,
+		remoteSettings,
+		scheduledPrompts,
+		preambles,
+		executors,
+		chatPreambleSelectionInvalidationHub,
+		snippets,
+		navigation,
+		notifications,
+		sidebarProjectCollapse,
+		chatSessions,
+		appShell,
+		conversationCommands,
+		ws,
+		conversationEvents,
+		chatProcessingReconciler,
+		readReceiptOutbox,
+		modelCatalog,
+		ghCapability,
+		ticketChat,
+		minuteClock,
+		sidebarSearch,
+		apiProviders,
+	};
 }

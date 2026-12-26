@@ -115,7 +115,6 @@ export interface WorkspaceRootDependencies {
 	onTerminalLauncherDismissed(): void;
 	isTerminalLauncherDismissed(): boolean;
 	workspaceLayoutRaw?: string | null;
-	createWorkflows?: typeof createWorkflowWorkspace;
 }
 
 export interface WorkspaceServices {
@@ -406,7 +405,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		isDocumentVisible: fileDocumentVisibility.isVisible,
 	});
 	lifetime.defer(() => void files.destroyAll());
-	const workflows = (deps.createWorkflows ?? createWorkflowWorkspace)(deps.localSettings, files);
+	const workflows = createWorkflowWorkspace(deps.localSettings, files);
 	lifetime.defer(() => workflows.destroy());
 	workflows.restoreSurfaces(
 		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),

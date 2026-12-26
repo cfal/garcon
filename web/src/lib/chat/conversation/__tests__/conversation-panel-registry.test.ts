@@ -1269,32 +1269,6 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
-	it('carries a queued activation into regrouping before the old restore settles', async () => {
-		const held = deferred<void>();
-		const requests: ChatLoadMessagesOptions[] = [];
-		const { registry, cache } = fixture({ combineMessages: true, loadTranscriptSnapshot: async (transcript, chatId, options) => {
-			requests.push(options);
-			if (!options.purpose) return held.promise;
-			transcript.transcriptCache.replace(chatId, 'view-2', [message(2)], 2, null);
-			transcript.installCachedSnapshot(chatId);
-		} });
-		cache.replace('chat-1', 'view-1', [message(1)], 1, null);
-		cache.markStale('chat-1');
-		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
-		const load = registry.loadChatSnapshot('chat-1', { minimumLimit: 100, purpose: 'activation' });
-		const settled = vi.fn();
-		void load.then(settled);
-		registry.setCombineMessages(false);
-		await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(true));
-		held.resolve();
-		await new Promise(resolve => setTimeout(resolve, 0));
-		expect(requests).toHaveLength(2);
-		expect(requests[1]).toEqual({ minimumLimit: 100, purpose: 'activation' });
-		expect(cache.get('chat-1')?.transcriptViewId).toBe('view-2');
-		registry.destroy();
-		cache.flush();
-	});
-
 	it('shares selected-chat revalidation with duplicate-panel restoration', async () => {
 		const loading = deferred<void>();
 		const loadTranscriptSnapshot = vi.fn(

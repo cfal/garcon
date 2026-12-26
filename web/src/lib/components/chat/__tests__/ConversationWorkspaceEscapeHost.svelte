@@ -49,10 +49,7 @@
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
-	import type {
-		ChatProcessingPresentation,
-		ChatProcessingPresentationRegistry,
-	} from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
+	import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -78,7 +75,7 @@
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
-	import type { ChatProcessingPhase, ScriptResultContent } from '$shared/chat-types';
+	import type { ScriptResultContent } from '$shared/chat-types';
 	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
@@ -281,14 +278,8 @@
 		sendRequest: () => Promise.resolve({}),
 	} as never);
 	setConversationEvents(new ConversationEvents(getWs()));
-	let processingPresentation: ChatProcessingPresentation | null = null;
 	const processingReconciler = {
-		addPresentation: (presentation: ChatProcessingPresentation) => {
-			processingPresentation = presentation;
-			return () => {
-				if (processingPresentation === presentation) processingPresentation = null;
-			};
-		},
+		addPresentation: () => () => {},
 	} satisfies ChatProcessingPresentationRegistry;
 	setChatProcessingReconciler(processingReconciler);
 	setReadReceiptOutbox({
@@ -341,7 +332,6 @@
 			| 'composerAnchorSurfaceId'
 			| 'focusChat'
 			| 'focusMobileSingleton'
-			| 'openForkedChat'
 			| 'openSingletonAsTab'
 			| 'windowOf'
 			| 'focusOwnerRevision'
@@ -351,7 +341,6 @@
 		surfaceId: CANONICAL_CHAT_SURFACE_ID,
 	});
 	let workspaceFocusOwnerRevision = $state(0);
-	const openedForkChatIds: string[] = [];
 	const workspace: WorkspaceTestPort & {
 		openRelated(request: Parameters<WorkspaceCoordinator['openRelated']>[0]): Promise<unknown>;
 	} = {
@@ -387,10 +376,6 @@
 		focusChat: () => Promise.resolve(),
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
-		openForkedChat: (chatId: string) => {
-			openedForkChatIds.push(chatId);
-			return Promise.resolve(CANONICAL_CHAT_SURFACE_ID);
-		},
 		windowOf: () => sourceWindowId,
 		openRelated(request) {
 			const { target } = request;
@@ -511,33 +496,8 @@
 		return chatDrafts.snapshot(chatId).text;
 	}
 
-	export function setDraftText(chatId: string, text: string): void {
-		chatDrafts.setTextAndFlush(chatId, text);
-	}
-
 	export function selectedAgentId(): string | null {
 		return selectedChat.agentId;
-	}
-
-	export function openedForks(): readonly string[] {
-		return [...openedForkChatIds];
-	}
-
-	export function processingPhase(chatId: string): ChatProcessingPhase | 'idle' {
-		return conversationLifecycles.get(chatId)?.phase ?? 'idle';
-	}
-
-	export function hasExecutionControl(chatId: string): boolean {
-		return conversationUi.getExecutionControl(chatId) !== null;
-	}
-
-	export function pushProcessing(chatId: string, phase: ChatProcessingPhase | null): void {
-		if (!processingPresentation) throw new Error('Processing presentation is not mounted');
-		processingPresentation.applyProcessingPhase(chatId, phase);
-	}
-
-	export function failTurn(chatId: string, turnId: string): void {
-		conversationLifecycles.recordTurnEnded(chatId, turnId);
 	}
 
 	let conversationMounted = $state(true);

@@ -105,10 +105,10 @@
 	<div class="relative">
 		<div
 			data-slot="new-chat-form-content"
-			class:invisible={!controller.contentReady}
-			class:pointer-events-none={!controller.contentReady}
-			inert={!controller.contentReady}
-			aria-hidden={!controller.contentReady}
+			class:invisible={!form.settingsLoaded}
+			class:pointer-events-none={!form.settingsLoaded}
+			inert={!form.settingsLoaded}
+			aria-hidden={!form.settingsLoaded}
 		>
 			<div class="space-y-2">
 				<ProjectPathField
@@ -242,7 +242,7 @@
 					disabled={false}
 					busy={composer.transformPending}
 					sourceReadOnly={composer.refinement.pending}
-					visible={controller.contentReady}
+					visible={form.settingsLoaded}
 					controller={composer.markdown}
 					placeholder={form.placeholder}
 					allowFileMentions={false}
@@ -260,7 +260,7 @@
 						unavailableReason: m.chat_composer_image_attachments_unavailable(),
 						onSelect: () => controller.pickAttachment(),
 					}}
-					onOpenSnippetPalette={() => composer.openSnippetPalette()}
+					onOpenSnippetPalette={() => void composer.markdown.openSnippets()}
 					onOpenExpandedEditor={() => composer.openExpandedEditor()}
 					onRefinePrompt={() => composer.refinePrompt()}
 					canRefinePrompt={composer.refinement.canStart}
@@ -284,7 +284,8 @@
 					initialQuery={composer.palette.initialQuery}
 					interactionKey={composer.interactionKey}
 					contextHint={form.nonblankPath ? null : m.snippets_palette_context_hint()}
-					onInsert={(snippet, argumentsText) => composer.insertSnippet(snippet, argumentsText)}
+					onInsert={(snippet, argumentsText) =>
+						composer.expansion.insertFromPalette(composer.palette, snippet, argumentsText)}
 					onCancelled={() => composer.cancelPaletteInsertion()}
 					onReturnFocus={() => composer.focus()}
 					onEditSnippets={() => composer.editSnippets()}
@@ -300,7 +301,7 @@
 			/>
 		</div>
 
-		{#if !controller.contentReady}
+		{#if !form.settingsLoaded}
 			<div class="absolute inset-0 flex items-center justify-center">
 				<div
 					role="status"
@@ -334,7 +335,7 @@
 		canRefinePrompt={composer.refinement.canStart}
 		isPromptRefinementPending={composer.refinement.pending}
 		onTextChange={(text) => composer.typeInExpandedEditor(text)}
-		onSelectionChange={(selection) => composer.selectInExpandedEditor(selection)}
+		onSelectionChange={(selection) => composer.editor.updateSelection(selection)}
 		onRefinePrompt={() => composer.refinement.handleAction()}
 		onClose={() => void composer.closeExpandedEditor()}
 	/>

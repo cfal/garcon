@@ -23,7 +23,7 @@ import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelt
 import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { searchNavigationPort } from './app-shell-search-navigation-test-port.js';
-import { conversationTestPort } from './app-shell-conversation-test-port.js';
+import { testConversationCommands } from '$lib/app/__tests__/conversation-commands-fixture.js';
 import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -398,9 +398,6 @@ describe('AppShell responsive workspace binding', () => {
 		page.url = new URL('http://localhost');
 		document.querySelector('[data-mobile-sidebar-focus-trigger]')?.remove();
 		testContext.current = null;
-		conversationTestPort.attached = true;
-		conversationTestPort.detach = undefined;
-		conversationTestPort.reloads.length = 0;
 		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 		chatNavigation.gotoChat.mockReset();
@@ -488,49 +485,34 @@ describe('AppShell responsive workspace binding', () => {
 		await waitFor(() => expect(document.activeElement).toBe(viewport));
 	});
 
-	function reloadFailure(): string {
-		return m.sidebar_chats_reload_failed({ detail: m.sidebar_chats_reload_view_unavailable() });
-	}
-
-	function reloadFirstChatAndExpectFailure(): Promise<void> {
-		vi.spyOn(console, 'error').mockImplementation(() => {});
-		const notifications = testContext.current!.notifications as NotificationsStore;
-		return fireEvent.click(screen.getByRole('button', { name: 'Reload first chat' })).then(() =>
-			waitFor(() => expect(notifications.items.map((item) => item.message)).toContain(reloadFailure())),
-		);
-	}
-
 	it('reloads a chat through the attached conversation and then refreshes the list', async () => {
+		installContext([chat('chat-a')]);
+		const reload = vi.fn(async (_chatId: string) => {});
+		(testContext.current!.conversationCommands as ConversationCommandsRegistry).attach(
+			testConversationCommands({ reload }),
+		);
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Reload first chat' }));
+
+		await waitFor(() => expect(unifiedSessions().quietRefreshChats).toHaveBeenCalledOnce());
+		expect(reload).toHaveBeenCalledExactlyOnceWith('chat-a');
+		expect((testContext.current!.notifications as NotificationsStore).items).toEqual([]);
+	});
+
+	it('reports a failed reload while no conversation is attached', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
 		installContext([chat('chat-a')]);
 		render(AppShell);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Reload first chat' }));
 
-		await waitFor(() => expect(conversationTestPort.reloads).toEqual(['chat-a']));
-		expect(unifiedSessions().quietRefreshChats).toHaveBeenCalledOnce();
-		expect((testContext.current!.notifications as NotificationsStore).items).toEqual([]);
-	});
-
-	it('reports a failed reload while no conversation is attached', async () => {
-		conversationTestPort.attached = false;
-		installContext([chat('chat-a')]);
-		render(AppShell);
-
-		await reloadFirstChatAndExpectFailure();
-
-		expect(conversationTestPort.reloads).toEqual([]);
-		expect(unifiedSessions().quietRefreshChats).not.toHaveBeenCalled();
-	});
-
-	it('reports a failed reload once the conversation is gone instead of waiting forever', async () => {
-		installContext([chat('chat-a')]);
-		render(AppShell);
-		await waitFor(() => expect(conversationTestPort.detach).toBeTypeOf('function'));
-		conversationTestPort.detach!();
-
-		await reloadFirstChatAndExpectFailure();
-
-		expect(conversationTestPort.reloads).toEqual([]);
+		const notifications = testContext.current!.notifications as NotificationsStore;
+		await waitFor(() =>
+			expect(notifications.items.map((item) => item.message)).toContain(
+				m.sidebar_chats_reload_failed({ detail: m.sidebar_chats_reload_view_unavailable() }),
+			),
+		);
 		expect(unifiedSessions().quietRefreshChats).not.toHaveBeenCalled();
 	});
 

@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
-import { conversationTestPort } from './chat-surface-conversation-test-port.js';
+import { testConversationCommands } from '$lib/app/__tests__/conversation-commands-fixture.js';
+import { recordingPanelActions } from '$lib/chat/conversation/__tests__/recording-panel-actions.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import * as m from '$lib/paraglide/messages.js';
@@ -66,7 +68,7 @@ vi.mock('$lib/components/chat/ConversationWorkspace.svelte', async () => ({
 	default: (await import('./ChatSurfaceConversationTestStub.svelte')).default,
 }));
 
-const conversationCommands = new ConversationCommandsRegistry();
+let conversationCommands = new ConversationCommandsRegistry();
 
 function chat(): ChatSessionRecord {
 	return {
@@ -130,9 +132,7 @@ describe('ChatSurface mobile toolbar', () => {
 	afterEach(() => {
 		cleanup();
 		sessions.selectedChat = null;
-		conversationTestPort.attached = true;
-		conversationTestPort.detach = undefined;
-		conversationTestPort.freshSessionChatIds.length = 0;
+		conversationCommands = new ConversationCommandsRegistry();
 		executors.gitAvailable.mockReturnValue(true);
 		vi.clearAllMocks();
 	});
@@ -144,52 +144,53 @@ describe('ChatSurface mobile toolbar', () => {
 			requestShare: vi.fn(), requestProjectPath: vi.fn(), toggleArchive: vi.fn(), configurePreambles: vi.fn(),
 			fork: vi.fn(), reload: vi.fn(),
 		} satisfies WorkspaceChatActions;
+		const openUserMessageNavigator = vi.fn();
+		const freshSessionChatIds: string[] = [];
 		render(ChatSurface, { ...props(), chatActions });
+		conversationCommands.attach(testConversationCommands({
+			openUserMessageNavigator,
+			panelActions: {
+				...recordingPanelActions(() => {}),
+				freshSessionAction: (chatId) => () => freshSessionChatIds.push(chatId),
+			},
+		}));
+		await tick();
 		const menu = screen.getByRole('button', { name: m.sidebar_actions_settings() });
 
 		await fireEvent.click(menu);
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.chat_user_message_navigator_menu() }));
-		expect(conversationTestPort.openNavigator).toHaveBeenCalledOnce();
+		expect(openUserMessageNavigator).toHaveBeenCalledOnce();
 
 		await fireEvent.click(menu);
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.chat_session_fresh() }));
-		expect(conversationTestPort.freshSessionChatIds).toEqual(['chat-1']);
+		expect(freshSessionChatIds).toEqual(['chat-1']);
 
 		await fireEvent.click(menu);
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.sidebar_chats_reload() }));
 		expect(chatActions.reload).toHaveBeenCalledExactlyOnceWith(sessions.selectedChat);
 	});
 
-	it('offers no conversation commands from the current-chat menu while none are attached', async () => {
-		conversationTestPort.attached = false;
+	it('offers conversation commands from the current-chat menu only while a conversation is attached', async () => {
 		sessions.selectedChat = { ...chat(), status: 'running' };
 		render(ChatSurface, props());
-
-		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
-		expect(screen.getByRole('menuitem', { name: m.chat_parent_title() })).toBeTruthy();
-		expect(screen.queryByRole('menuitem', { name: m.chat_user_message_navigator_menu() })).toBeNull();
-		expect(screen.queryByRole('menuitem', { name: m.chat_session_fresh() })).toBeNull();
-	});
-
-	it('drops the conversation commands from the current-chat menu once the conversation detaches', async () => {
-		sessions.selectedChat = { ...chat(), status: 'running' };
-		render(ChatSurface, props());
-		const menu = screen.getByRole('button', { name: m.sidebar_actions_settings() });
-		const openMenu = async () => {
-			await fireEvent.click(menu);
-			return screen.findByRole('menuitem', { name: m.chat_parent_title() });
+		const commandsInMenu = async () => {
+			await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+			await screen.findByRole('menuitem', { name: m.chat_parent_title() });
+			const offered = [m.chat_user_message_navigator_menu(), m.chat_session_fresh()].filter(
+				(name) => screen.queryByRole('menuitem', { name }) !== null,
+			);
+			await fireEvent.keyDown(document, { key: 'Escape' });
+			await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+			return offered;
 		};
 
-		await openMenu();
-		expect(screen.getByRole('menuitem', { name: m.chat_user_message_navigator_menu() })).toBeTruthy();
-		expect(screen.getByRole('menuitem', { name: m.chat_session_fresh() })).toBeTruthy();
-		await fireEvent.keyDown(document, { key: 'Escape' });
-		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-
-		conversationTestPort.detach!();
-		await openMenu();
-		expect(screen.queryByRole('menuitem', { name: m.chat_user_message_navigator_menu() })).toBeNull();
-		expect(screen.queryByRole('menuitem', { name: m.chat_session_fresh() })).toBeNull();
+		expect(await commandsInMenu()).toEqual([]);
+		const detach = conversationCommands.attach(testConversationCommands({
+			panelActions: { ...recordingPanelActions(() => {}), freshSessionAction: () => () => {} },
+		}));
+		expect(await commandsInMenu()).toHaveLength(2);
+		detach();
+		expect(await commandsInMenu()).toEqual([]);
 	});
 
 	it('keeps workspace commands available without a selected chat', async () => {

@@ -73,7 +73,7 @@ interface PendingSurfaceTransfer extends StoredRestoreTarget {
 }
 
 interface SnapshotLoad {
-	readonly requested: ChatLoadMessagesOptions;
+	readonly options: ChatLoadMessagesOptions;
 	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
 	readonly minimumLimit: number;
 	readonly purpose: ChatLoadMessagesOptions['purpose'];
@@ -169,7 +169,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#combineMessages = enabled;
 		if (!enabled) this.#inactiveWindows.clear();
 		const restores = targets.map(({ panel, target }) =>
-			panel.prepareRegroup(enabled, target, pending.get(panel.chatId)?.requested),
+			panel.prepareRegroup(enabled, target, pending.get(panel.chatId)?.options),
 		);
 		for (const restore of restores) restore();
 		for (const [chatId, read] of pending) {
@@ -391,17 +391,13 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const loads = this.#snapshotLoads;
 		const pending = loads.get(chatId);
 		if (pending) {
-			if (options.purpose) pending.requested.purpose = options.purpose;
-			if ((options.minimumLimit ?? 0) > (pending.requested.minimumLimit ?? 0)) {
-				pending.requested.minimumLimit = options.minimumLimit;
-			}
 			const purposeCovered = options.purpose === undefined || pending.purpose === options.purpose;
 			if (pending.minimumLimit >= minimumLimit && purposeCovered) return pending.promise;
-			return pending.promise.then(loaded => loads === this.#snapshotLoads ? this.loadChatSnapshot(chatId, options) : loaded);
+			return pending.promise.then(() => this.loadChatSnapshot(chatId, options));
 		}
 		const { promise, resolve, reject } = Promise.withResolvers<boolean>();
 		const operation: SnapshotLoad = {
-			requested: { ...options },
+			options,
 			minimumLimit,
 			purpose: options.purpose,
 			refreshRequired: false,

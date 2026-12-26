@@ -50,12 +50,11 @@
 	import CommandMenu from '$lib/components/shared/CommandMenu.svelte';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { setTicketChat } from '$lib/context/tickets-context.js';
-	import { browserWorkspace } from '$lib/app/workspace-runtime.js';
-	import { useWorkspaceRuntime, type WorkspacePresentation } from '$lib/app/workspace-runtime.svelte.js';
+	import { createWorkspaceRuntime, type WorkspacePresentation } from '$lib/app/workspace-runtime.svelte.js';
 
 	let props: WorkspacePresentation = $props();
 	const auth = getAuth();
-	const runtime = useWorkspaceRuntime(auth, getLocalSettings(), () => props, browserWorkspace());
+	const runtime = createWorkspaceRuntime(auth, getLocalSettings(), () => props);
 	const services = runtime.workspaceServices;
 
 	setFileImages(runtime.fileImages);

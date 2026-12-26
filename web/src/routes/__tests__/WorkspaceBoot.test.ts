@@ -8,72 +8,47 @@ import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-work
 import type { WorkflowDefinition, WorkflowPublishRequest } from '$shared/workflow-types';
 import { BrowserNotificationsRouter } from '$lib/events/browser-notifications-router.js';
 import { BrowserNotificationCoordinator } from '$lib/notifications/browser-notification-coordinator.js';
-import type { CompletionSoundPreferences } from '$lib/notifications/completion-sound.js';
-import { browserWorkspace, type WorkspaceEnvironment } from '$lib/app/workspace-runtime.js';
-import { WsConnection } from '$lib/ws/connection.svelte.js';
+import * as completionSound from '$lib/notifications/completion-sound.js';
+import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
+import { createWsConnection, WsConnection } from '$lib/ws/connection.svelte.js';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileImageCache } from '$lib/files/images/file-image-cache.svelte.js';
 import WorkspaceRuntimeHarness from './WorkspaceRuntimeHarness.svelte';
 
-type NotificationRouterOptions = ConstructorParameters<typeof BrowserNotificationsRouter>[2];
-type CoordinatorOptions = ConstructorParameters<typeof BrowserNotificationCoordinator>[1];
-type CoordinatorRecord = Pick<BrowserNotificationCoordinator, 'run' | 'destroy'> & {
-	channel: string;
-	options: CoordinatorOptions;
-};
+vi.mock(import('$lib/ws/connection.svelte.js'), { spy: true });
+vi.mock(import('$lib/events/browser-notifications-router.js'), { spy: true });
+vi.mock(import('$lib/notifications/browser-notification-coordinator.js'), { spy: true });
+vi.mock(import('$lib/notifications/completion-sound.js'), { spy: true });
+vi.mock(import('$lib/workflows/workflow-workspace-factory.js'), { spy: true });
+
+const sound = vi.mocked(completionSound);
 
 function createBoot() {
-	const auth = authenticatedStore();
-	const localSettings = new LocalSettingsStore();
+	let ws: WsConnection;
 	let harness: ReturnType<typeof workflowWorkspaceHarness>;
-	const coordinators: CoordinatorRecord[] = [];
-	let routerOptions: NotificationRouterOptions | null = null;
-	function createSocket() {
-		const ws = new WsConnection();
+	const removeUnlock = vi.fn();
+	vi.mocked(createWsConnection).mockImplementation(() => {
+		ws = new WsConnection();
 		ws.isConnected = true;
 		vi.spyOn(ws, 'connect').mockImplementation(() => {});
 		vi.spyOn(ws, 'pause').mockImplementation(() => {});
 		return ws;
-	}
-	let ws: WsConnection;
-	const removeUnlock = vi.fn();
-	const env = {
-		...browserWorkspace(),
-		installCompletionSoundUnlockListeners: vi.fn(() => removeUnlock),
-		createWsConnection: () => (ws = createSocket()),
-		createWorkflowWorkspace: () => {
-			harness = workflowWorkspaceHarness();
-			return harness.workspace;
-		},
-		getSessionStorageItem: () => null,
-		setSessionStorageItem: vi.fn(),
-		getRouteIdentity: () => '/',
-		gotoChat: vi.fn(async () => {}),
-		createRouter: (connection, delivery, options) => {
-			routerOptions = options;
-			return new BrowserNotificationsRouter(connection, delivery, options);
-		},
-		createCoordinator: (channel, options) => {
-			const coordinator = new BrowserNotificationCoordinator(channel, options);
-			coordinator.run = vi.fn(coordinator.run.bind(coordinator));
-			coordinators.push({
-				channel,
-				options,
-				run: coordinator.run,
-				destroy: vi.spyOn(coordinator, 'destroy'),
-			});
-			return coordinator;
-		},
-		playCompletionSound: vi.fn(async (_preferences: CompletionSoundPreferences) => undefined),
-		isCompletionSoundRunning: vi.fn(() => true),
-		unlockCompletionSound: vi.fn(async () => true),
-	} satisfies WorkspaceEnvironment;
+	});
+	vi.mocked(createWorkflowWorkspace).mockImplementation(() => {
+		harness = workflowWorkspaceHarness();
+		return harness.workspace;
+	});
+	sound.installCompletionSoundUnlockListeners.mockReturnValue(removeUnlock);
+	sound.playCompletionSound.mockResolvedValue(undefined);
+	sound.isCompletionSoundRunning.mockReturnValue(true);
+	sound.unlockCompletionSound.mockResolvedValue(true);
 	return {
-		auth, localSettings, coordinators, env, removeUnlock,
+		auth: authenticatedStore(),
+		localSettings: new LocalSettingsStore(),
+		removeUnlock,
 		get ws() { return ws; },
 		get harness() { return harness; },
-		get routerOptions() { return routerOptions; },
 		fileImagesSetOwner: vi.spyOn(FileImageCache.prototype, 'setOwner'),
 		modelCatalogSetOwner: vi.spyOn(ModelCatalogStore.prototype, 'setOwner'),
 		chatSessionsSetOwner: vi.spyOn(ChatSessionsStore.prototype, 'setOwner'),
@@ -84,6 +59,7 @@ function createBoot() {
 let boot: ReturnType<typeof createBoot>;
 
 beforeEach(() => {
+	vi.resetAllMocks();
 	vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
 	boot = createBoot();
 });
@@ -112,25 +88,27 @@ function mountWorkspaceBoot(visible = false) {
 	const view = render(WorkspaceRuntimeHarness, {
 		auth: boot.auth,
 		localSettings: boot.localSettings,
-		env: boot.env,
 		visible,
 	});
 	flushSync();
 	return view;
 }
 
-function notificationRouterOptions(): NotificationRouterOptions {
-	const options = boot.routerOptions;
-	if (!options) throw new Error('Expected browser notification router wiring');
+function notificationRouterOptions() {
+	const [, , options] = vi.mocked(BrowserNotificationsRouter).mock.lastCall!;
 	return options;
 }
 
-function completionCoordinator(): CoordinatorRecord {
-	const coordinator = boot.coordinators.find(
-		(candidate) => candidate.channel === 'garcon-completion-sound',
-	);
-	if (!coordinator) throw new Error('Expected completion sound coordinator wiring');
-	return coordinator;
+function completionCoordinator() {
+	const { calls, results } = vi.mocked(BrowserNotificationCoordinator).mock;
+	const index = calls.findLastIndex(([channel]) => channel === 'garcon-completion-sound');
+	const coordinator: BrowserNotificationCoordinator = results[index].value;
+	return {
+		coordinator,
+		options: calls[index][1],
+		run: vi.spyOn(coordinator, 'run'),
+		destroy: vi.spyOn(coordinator, 'destroy'),
+	};
 }
 
 function manualPublisher() {
@@ -346,7 +324,7 @@ describe('WorkspaceBoot completion sound wiring', () => {
 		router.onTurnFinished('completion:background:turn');
 
 		await vi.waitFor(() =>
-			expect(boot.env.playCompletionSound).toHaveBeenCalledExactlyOnceWith(
+			expect(sound.playCompletionSound).toHaveBeenCalledExactlyOnceWith(
 				{
 					mode: 'default',
 					volume: 0.45,
@@ -374,8 +352,8 @@ describe('WorkspaceBoot completion sound wiring', () => {
 
 		router.onTurnFinished('completion:background:turn');
 
-		expect(boot.env.unlockCompletionSound).not.toHaveBeenCalled();
-		expect(boot.env.playCompletionSound).not.toHaveBeenCalled();
+		expect(sound.unlockCompletionSound).not.toHaveBeenCalled();
+		expect(sound.playCompletionSound).not.toHaveBeenCalled();
 	});
 
 	it('silences a focused tab only when sound is limited to an unfocused app', async () => {
@@ -389,7 +367,7 @@ describe('WorkspaceBoot completion sound wiring', () => {
 		notificationRouterOptions().onTurnFinished('completion:background:turn');
 
 		await vi.waitFor(() => expect(coordinator.run).toHaveBeenCalledOnce());
-		expect(boot.env.playCompletionSound).not.toHaveBeenCalled();
+		expect(sound.playCompletionSound).not.toHaveBeenCalled();
 	});
 
 	it('requires a visible connected workspace, positive volume, before starting audio', () => {
@@ -404,18 +382,17 @@ describe('WorkspaceBoot completion sound wiring', () => {
 		boot.localSettings.completionSoundVolume = 0.45;
 
 		view.unmount();
-		boot.coordinators.length = 0;
 		mountWorkspaceBoot(false);
 		expect(completionCoordinator().options.eligible()).toBe(false);
 	});
 
 	it('skips a refused turn and tries again on the next turn', async () => {
 		mountWorkspaceBoot(true);
-		boot.env.unlockCompletionSound.mockResolvedValueOnce(false);
+		sound.unlockCompletionSound.mockResolvedValueOnce(false);
 		const router = notificationRouterOptions();
 		router.onTurnFinished('refused');
 		router.onTurnFinished('allowed');
-		await vi.waitFor(() => expect(boot.env.playCompletionSound).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(sound.playCompletionSound).toHaveBeenCalledOnce());
 		expect(completionCoordinator().run).toHaveBeenCalledExactlyOnceWith(
 			'allowed',
 			expect.any(Function),
@@ -428,20 +405,20 @@ describe('WorkspaceBoot completion sound wiring', () => {
 		view.unmount();
 		await Promise.resolve();
 		expect(completionCoordinator().run).not.toHaveBeenCalled();
-		expect(boot.env.playCompletionSound).not.toHaveBeenCalled();
+		expect(sound.playCompletionSound).not.toHaveBeenCalled();
 	});
 
 	it('lets another tab play when audio suspends during the first probe', async () => {
 		mountWorkspaceBoot(true);
 		const first = completionCoordinator();
 		mountWorkspaceBoot(true);
-		const second = boot.coordinators[1];
+		const second = completionCoordinator();
 		const play = vi.fn();
-		const probing = first.run('turn', () => play('first'));
-		boot.env.isCompletionSoundRunning.mockReturnValue(false);
+		const probing = first.coordinator.run('turn', () => play('first'));
+		sound.isCompletionSoundRunning.mockReturnValue(false);
 		await probing;
-		boot.env.isCompletionSoundRunning.mockReturnValue(true);
-		await second.run('turn', () => play('second'));
+		sound.isCompletionSoundRunning.mockReturnValue(true);
+		await second.coordinator.run('turn', () => play('second'));
 		expect(play).toHaveBeenCalledExactlyOnceWith('second');
 	});
 
@@ -455,15 +432,15 @@ describe('WorkspaceBoot completion sound wiring', () => {
 		vi.stubGlobal('navigator', { locks: { request } });
 		mountWorkspaceBoot(true);
 		const stalled = notificationRouterOptions();
-		boot.env.playCompletionSound.mockReturnValueOnce(new Promise<undefined>(() => {}));
+		sound.playCompletionSound.mockReturnValueOnce(new Promise<undefined>(() => {}));
 		mountWorkspaceBoot(true);
 		const ready = notificationRouterOptions();
 		for (let turn = 0; turn < 4; turn++) {
-			boot.env.unlockCompletionSound.mockReturnValueOnce(new Promise<boolean>(() => {}));
+			sound.unlockCompletionSound.mockReturnValueOnce(new Promise<boolean>(() => {}));
 			stalled.onTurnFinished(String(turn));
 			ready.onTurnFinished(String(turn));
 		}
-		await vi.waitFor(() => expect(boot.env.playCompletionSound).toHaveBeenCalledTimes(4));
+		await vi.waitFor(() => expect(sound.playCompletionSound).toHaveBeenCalledTimes(4));
 		expect(request).toHaveBeenCalledTimes(4);
 	});
 });
@@ -481,7 +458,7 @@ it('owns the authentication failure handler and sound unlock listeners only whil
 	const reconcile = vi.spyOn(boot.auth, 'reconcile').mockResolvedValue();
 	const view = mountWorkspaceBoot(true);
 	const retry = vi.spyOn(boot.ws, 'retryAfterAuthProbe');
-	expect(boot.env.installCompletionSoundUnlockListeners).toHaveBeenCalledOnce();
+	expect(sound.installCompletionSoundUnlockListeners).toHaveBeenCalledOnce();
 	expect(boot.removeUnlock).not.toHaveBeenCalled();
 	boot.ws.onAuthFailure?.(boot.auth.token, 1006);
 	await Promise.resolve();
