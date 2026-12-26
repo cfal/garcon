@@ -93,10 +93,6 @@ export class TranscriptReconnectReplayState {
 		return replay.buffered.length > 0;
 	}
 
-	reset(): void {
-		this.#active = null;
-	}
-
 	#matches(token: number, chatId: string, transcriptViewId: string): boolean {
 		return this.#active?.token === token
 			&& this.#active.chatId === chatId

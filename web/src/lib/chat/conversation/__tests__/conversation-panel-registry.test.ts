@@ -922,6 +922,20 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it('shows a server notice only in the chat it belongs to', () => {
+		const { cache, registry } = fixture({ getSelectedChatId: () => 'chat-2' });
+		seed(cache);
+		seed(cache, 'chat-2');
+		registry.reconcile([
+			presentation('chat-view:window-left', 'chat-1'),
+			presentation('chat-view:window-right', 'chat-2'),
+		]);
+		registry.appendServerNotice('chat-1', 'error', 'late failure');
+		expect(registry.panel('chat-view:window-left')!.transcript.localNotices).toHaveLength(1);
+		expect(registry.panel('chat-view:window-right')!.transcript.localNotices).toEqual([]);
+		cache.flush();
+	});
+
 	it('keeps notices and resend choices of a live commit that waits for a reconnect replay', () => {
 		const { cache, registry, overlays } = fixture();
 		seed(cache);
