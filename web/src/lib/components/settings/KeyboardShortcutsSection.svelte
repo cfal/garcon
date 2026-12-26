@@ -48,7 +48,7 @@
 		}
 		if (ls.mobileSendKey === 'enter') return ['Enter'];
 		if (ls.mobileSendKey === 'shift-enter') return ['Shift', 'Enter'];
-		return [isMac ? 'Cmd' : 'Ctrl', 'Enter'];
+		return isMac ? ['Cmd', 'Enter'] : null;
 	});
 
 	function setMobileSendKey(value: string): void {
@@ -148,10 +148,14 @@
 	</span>
 {/snippet}
 
-{#snippet shortcutRow(label: string, keys: string[])}
+{#snippet shortcutRow(label: string, keys: string[] | null)}
 	<div class="flex items-center justify-between gap-4 py-2">
 		<div class="text-sm font-medium text-foreground">{label}</div>
-		{@render keyCombo(keys)}
+		{#if keys}
+			{@render keyCombo(keys)}
+		{:else}
+			<span class="text-xs text-muted-foreground">{m.settings_shortcut_send_button()}</span>
+		{/if}
 	</div>
 {/snippet}
 

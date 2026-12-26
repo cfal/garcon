@@ -94,4 +94,46 @@ describe('ComposerMarkdownEditor on Chrome Android', () => {
 			expect(editor.state.doc.textContent).toBe('Draft');
 		},
 	);
+
+	it('does not overwrite ProseMirror compositionEndedAt on keyCode 229 after compositionend', () => {
+		const parsed = parseMarkdown({ source: 'Draft' })!;
+		render(MarkdownEditor, {
+			...parsed,
+			readOnly: false,
+			snippetTrigger: ';;',
+			onChange: vi.fn(),
+			onMention: vi.fn(),
+			onSnippet: () => false,
+			onSourceAction: vi.fn(),
+			onComposerKeydown: vi.fn(),
+			onCompletionKeydown: () => false,
+			onReady: vi.fn(),
+			onLargePaste: vi.fn(),
+			onMarkdownPaste: vi.fn(),
+			onOverflow: vi.fn(),
+		});
+		const dom = screen.getByRole('textbox');
+		const editor = (dom as TiptapEditorHTMLElement).editor!;
+		const input = (editor.view as unknown as { input: { compositionEndedAt: number } }).input;
+
+		dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+		dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+		const endedAtAfterComposition = input.compositionEndedAt;
+		expect(endedAtAfterComposition).toBeGreaterThan(0);
+		expect(endedAtAfterComposition).not.toBe(-2e8);
+
+		for (const key of ['Process', 'Enter']) {
+			const event = new KeyboardEvent('keydown', {
+				key,
+				keyCode: 229,
+				bubbles: true,
+				cancelable: true,
+			});
+			Object.defineProperty(event, 'isTrusted', { value: true });
+			dom.dispatchEvent(event);
+		}
+
+		expect(input.compositionEndedAt).toBe(endedAtAfterComposition);
+		expect(input.compositionEndedAt).not.toBe(-2e8);
+	});
 });

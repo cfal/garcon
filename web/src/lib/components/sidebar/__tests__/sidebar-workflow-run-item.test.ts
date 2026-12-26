@@ -1,9 +1,11 @@
 import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowSidebarAttention, WorkflowSidebarRun } from '$shared/workflow-types';
 import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import SidebarWorkflowRunItemHost from './SidebarWorkflowRunItemHost.svelte';
+import SidebarVirtualSortableChatListHost from './SidebarVirtualSortableChatListHost.svelte';
 import SidebarWorkflowRunItem from '../SidebarWorkflowRunItem.svelte';
 import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 
@@ -840,4 +842,129 @@ describe('SidebarWorkflowRunItem', () => {
 			expect(controls.openRun).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe('mobile workflow run menu trigger', () => {
+	beforeEach(() => {
+		if (!document.elementsFromPoint) {
+			Object.defineProperty(document, 'elementsFromPoint', {
+				configurable: true,
+				value: () => [],
+			});
+		}
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
+		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+			this: HTMLElement,
+		) {
+			return this.dataset.testid === 'virtual-sidebar-viewport'
+				? Number.parseFloat(this.style.height) || 640
+				: 48;
+		});
+		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+			this: HTMLElement,
+		) {
+			const height =
+				this.dataset.testid === 'virtual-sidebar-viewport'
+					? Number.parseFloat(this.style.height) || 640
+					: 48;
+			return new DOMRect(0, 0, 360, height);
+		});
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	async function renderMobileRun() {
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [makeRunRow(makeRun({ status: 'completed', hasUnresolvedAttempts: false }))],
+			workflowControls: {
+				runs: [],
+				runsAvailable: true,
+				toggle: vi.fn(),
+				openRun: vi.fn(),
+				openChat: vi.fn(),
+				chatTitle: () => '',
+				refresh: vi.fn(),
+			} satisfies SidebarWorkflowControls,
+			isMobile: true,
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		await tick();
+		const trigger = document.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')!;
+		expect(trigger).not.toBeNull();
+		return { view, trigger };
+	}
+
+	it('toggles the mobile run menu closed on a second click', async () => {
+		const { trigger } = await renderMobileRun();
+
+		await fireEvent.click(trigger);
+		await screen.findByRole('menu');
+		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+		await fireEvent.click(trigger);
+		await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	});
+
+	it('toggles the mobile run menu closed on a second touch tap', async () => {
+		const { trigger } = await renderMobileRun();
+
+		await fireEvent.pointerDown(trigger, { pointerType: 'touch', button: 0 });
+		await fireEvent.pointerUp(trigger, { pointerType: 'touch', button: 0 });
+		await screen.findByRole('menu');
+		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+		await fireEvent.pointerDown(trigger, { pointerType: 'touch', button: 0 });
+		await fireEvent.pointerUp(trigger, { pointerType: 'touch', button: 0 });
+		await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	});
+
+	it('opens the mobile run menu with ArrowDown on the focused ellipsis trigger', async () => {
+		const { trigger } = await renderMobileRun();
+		trigger.focus();
+
+		await fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+
+		await screen.findByRole('menu');
+		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('opens the menu at the cursor on mobile row right-click without shifting the ellipsis trigger', async () => {
+		const { trigger } = await renderMobileRun();
+		const rowButton = document.querySelector<HTMLElement>('[data-sidebar-workflow-run="run-1"]')!;
+		const inFlowWrapper = trigger.parentElement!;
+		const itemEl = inFlowWrapper.parentElement!;
+		expect(inFlowWrapper.classList.contains('flex')).toBe(true);
+		expect(itemEl.contains(rowButton)).toBe(true);
+		itemEl.getBoundingClientRect = () => new DOMRect(20, 30, 360, 48);
+		const triggerRect = new DOMRect(336, 30, 44, 48);
+		trigger.getBoundingClientRect = () => triggerRect;
+		const triggerClass = trigger.className;
+		const wrapperClass = inFlowWrapper.className;
+		const cursorAnchor = itemEl.querySelector<HTMLElement>(':scope > div[aria-hidden="true"]')!;
+		expect(cursorAnchor).not.toBeNull();
+		const cursorAnchorRect = vi.fn(() => new DOMRect(120, 60, 1, 1));
+		cursorAnchor.getBoundingClientRect = cursorAnchorRect;
+
+		expect(await fireEvent.contextMenu(rowButton, { clientX: 120, clientY: 60 })).toBe(false);
+		await screen.findByRole('menu');
+
+		expect(cursorAnchor.style.left).toBe('100px');
+		expect(cursorAnchor.style.top).toBe('30px');
+		await waitFor(() => expect(cursorAnchorRect).toHaveBeenCalled());
+
+		expect(document.querySelector('[data-slot="dropdown-menu-trigger"]')).toBe(trigger);
+		expect(trigger.getAttribute('aria-expanded')).toBe('true');
+		expect(trigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(wrapperClass);
+		expect(inFlowWrapper.classList.contains('absolute')).toBe(false);
+		expect(trigger.className).toBe(triggerClass);
+		expect(trigger.getBoundingClientRect()).toBe(triggerRect);
+		expect(trigger.tabIndex).toBe(0);
+		expect(trigger.querySelector('svg')).not.toBeNull();
+	});
 });

@@ -319,13 +319,13 @@
 						return false;
 					},
 					compositionend() {
-						lastCompositionEndAt = Date.now();
+						if (appleTouchWebKit) lastCompositionEndAt = Date.now();
 						return false;
 					},
 					keydown(view, event) {
 						if (event.isComposing || view.composing) return true;
 						if (event.keyCode === 229) {
-							if (lastCompositionEndAt !== null) {
+							if (appleTouchWebKit && lastCompositionEndAt !== null) {
 								lastCompositionEndAt = null;
 								clearPmCompositionEndedAt(view);
 							}

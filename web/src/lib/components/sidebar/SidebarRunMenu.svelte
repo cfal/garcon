@@ -83,6 +83,7 @@
 	let menuOpen = $state(false);
 	let rightClickPos = $state<{ x: number; y: number } | null>(null);
 	let isAtCursor = $derived(rightClickPos !== null);
+	let cursorAnchorEl = $state<HTMLDivElement | null>(null);
 	let retainMenuContent = $state(false);
 	let menuFocusReturnTarget: HTMLButtonElement | null = null;
 	const cursorAnchorStyle = $derived(
@@ -107,20 +108,6 @@
 		rightClickPos = { x: event.clientX - rect.left, y: event.clientY - rect.top };
 		menuOpen = true;
 	}
-
-	function handleMobileMenuClick(event: MouseEvent): void {
-		event.stopPropagation();
-		if (busy || !itemEl) return;
-		const target = event.currentTarget as HTMLElement;
-		const itemRect = itemEl.getBoundingClientRect();
-		const btnRect = target.getBoundingClientRect();
-		menuFocusReturnTarget = null;
-		rightClickPos = {
-			x: btnRect.left - itemRect.left,
-			y: btnRect.bottom - itemRect.top,
-		};
-		menuOpen = true;
-	}
 </script>
 
 <DropdownMenu
@@ -138,34 +125,24 @@
 >
 	{#if isMobile}
 		<div class="flex self-stretch">
-			<button
-				type="button"
+			<DropdownMenuTrigger
+				bind:ref={menuTrigger}
 				class={mobileMenuTriggerClass}
-				onclick={handleMobileMenuClick}
-				oncontextmenu={handleRightClick}
 				data-sidebar-touch-drag-ignore
 				data-sidebar-run-menu={run.runId}
 				aria-label={m.sidebar_run_menu({ name: run.name })}
-				aria-haspopup="menu"
-				aria-expanded={menuOpen}
-				data-state={menuOpen ? 'open' : 'closed'}
 				disabled={busy}
+				oncontextmenu={handleRightClick}
 			>
 				<EllipsisVertical class="size-4" />
-			</button>
+			</DropdownMenuTrigger>
 		</div>
-		{#if isAtCursor}
-			<div class="absolute z-20" style={cursorAnchorStyle}>
-				<DropdownMenuTrigger
-					bind:ref={menuTrigger}
-					class="block w-px h-px opacity-0 pointer-events-none"
-					tabindex={-1}
-					data-sidebar-touch-drag-ignore
-					disabled={busy}
-					oncontextmenu={handleRightClick}
-				/>
-			</div>
-		{/if}
+		<div
+			bind:this={cursorAnchorEl}
+			aria-hidden="true"
+			class="pointer-events-none absolute z-20 size-px opacity-0"
+			style={cursorAnchorStyle}
+		></div>
 	{:else}
 		<div
 			class={isAtCursor
@@ -196,6 +173,7 @@
 	{#if isMobile || menuOpen || retainMenuContent}
 		<DropdownMenuContent
 			align={isAtCursor ? 'start' : 'end'}
+			customAnchor={isMobile && isAtCursor ? (cursorAnchorEl ?? undefined) : undefined}
 			getFocusReturnTarget={() => menuFocusReturnTarget}
 		>
 			<SidebarBranchMenuItem

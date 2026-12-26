@@ -299,6 +299,40 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		},
 	);
 
+	it('handles compositionend -> Enter(229) -> immediate Enter (keyCode 13) within 500ms by submitting', () => {
+		const { dom, onSubmit, onComposerKeydown } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
+
+		endComposition(dom);
+		vi.advanceTimersByTime(50);
+		const enter229 = pressEnter(dom, { keyCode: 229 });
+		vi.advanceTimersByTime(30);
+		const enter13 = pressEnter(dom, { keyCode: 13 });
+
+		expect(enter229.defaultPrevented).toBe(false);
+		expect(enter13.defaultPrevented).toBe(true);
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+	});
+
+	it('lets newline Enter replay run after compositionend -> Enter(229) within 500ms', () => {
+		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'none' },
+		});
+
+		endComposition(dom);
+		vi.advanceTimersByTime(50);
+		pressEnter(dom, { keyCode: 229 });
+		vi.advanceTimersByTime(30);
+		pressEnter(dom, { keyCode: 13 });
+
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+		expect(onSubmit).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(300);
+		expect(hardBreakCount(view)).toBe(1);
+	});
+
 	it('handles compositionend -> Enter(229) -> Shift -> Shift+Enter within 500ms by submitting', () => {
 		const { view, dom, onSubmit } = mount('Draft', {
 			preferences: { isMobile: true, mobileSendKey: 'shift-enter' },
