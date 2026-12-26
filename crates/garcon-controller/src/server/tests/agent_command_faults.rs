@@ -1804,6 +1804,8 @@ async fn check_report_delivery(case: &str) {
             .unwrap()
             .unwrap();
         check_steer();
+        assert_eq!(f.provider.resumed.borrow().len(), 1);
+        assert!(service.journal.pending_reports().await.unwrap().is_empty());
     }
     drop(_pin);
     drop(service);
