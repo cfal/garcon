@@ -68,6 +68,7 @@ impl RunContext {
 pub(super) struct Candidate {
     run_only: bool,
     has_prior_receipt: bool,
+    approved_command: bool,
     pub(super) operation_id: String,
     pub(super) action_id: String,
     pub(super) kind: WorkflowOperationKind,
@@ -90,9 +91,14 @@ impl Candidate {
         !self.has_prior_receipt && self.kind.allows_steering(&self.data)
     }
 
-    fn from_record(record: OperationRecord, pending_with_receipt: &BTreeSet<String>) -> Self {
+    fn from_record(
+        record: OperationRecord,
+        pending_with_receipt: &BTreeSet<String>,
+        approved_commands: &BTreeSet<String>,
+    ) -> Self {
         Self {
             has_prior_receipt: pending_with_receipt.contains(&record.id),
+            approved_command: approved_commands.contains(&record.id),
             run_only: record.origin == OperationOrigin::RunOnly,
             operation_id: record.id,
             action_id: record.action_id,
@@ -105,6 +111,7 @@ impl Candidate {
     fn from_admitted(operation: NewOperation) -> Option<Self> {
         operation.kind.launches().then(|| Self {
             has_prior_receipt: false,
+            approved_command: false,
             run_only: false,
             operation_id: operation.id,
             action_id: operation.action_id,
@@ -246,6 +253,7 @@ impl WorkflowDriver {
             commit,
             pending,
             pending_with_receipt,
+            approved_commands,
             signals,
             closable,
         } = match reply {
@@ -396,7 +404,7 @@ impl WorkflowDriver {
         let mut candidates: Vec<Candidate> = pending
             .into_iter()
             .filter(|operation| operation.kind.launches())
-            .map(|op| Candidate::from_record(op, &pending_with_receipt))
+            .map(|op| Candidate::from_record(op, &pending_with_receipt, &approved_commands))
             .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
             .filter(|candidate| !run.pending_bypass.contains_key(&candidate.operation_id))
             .filter(|candidate| {
@@ -760,6 +768,7 @@ impl WorkflowDriver {
         Ok(Some(Prepared {
             signal: signals.get(&candidate.operation_id).cloned(),
             run_only: candidate.run_only,
+            approved_command: candidate.approved_command,
             operation_id: candidate.operation_id,
             kind: candidate.kind,
             data: candidate.data,

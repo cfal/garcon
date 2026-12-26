@@ -211,6 +211,19 @@ impl DefinitionRetirement<'_> {
     }
 }
 
+pub(super) const PENDING_REPORTS: &str = "SELECT id FROM (
+    SELECT id, sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+    AND status IN ('completed','failed','stopped','abandoned')
+    UNION ALL
+    SELECT id, sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+    AND status IN ('active','blocked') AND (status='blocked' OR (
+        coalesce(json_extract(summary_json,'$.pendingDispatch'),0)=0
+        AND json_extract(summary_json,'$.attention.running')=0
+        AND (json_extract(summary_json,'$.attention.failed')>0
+          OR json_extract(summary_json,'$.attention.unknown')>0
+          OR json_extract(summary_json,'$.attention.budgetLimited')>0)))
+    ) ORDER BY sequence";
+
 impl WorkflowJournal {
     pub async fn open(
         workspace_dir: &Path,
@@ -566,14 +579,7 @@ impl WorkflowJournal {
 
     pub async fn pending_reports(&self) -> WorkflowResult<Vec<String>> {
         self.read(|db| {
-            let mut query = db.prepare_cached(
-                "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0 AND
-                 (status IN ('completed','failed','stopped','abandoned') OR
-                 (status='active' AND json_extract(summary_json,'$.attention.running')=0
-                 AND (json_extract(summary_json,'$.attention.failed')>0
-                 OR json_extract(summary_json,'$.attention.unknown')>0
-                 OR json_extract(summary_json,'$.attention.budgetLimited')>0))) ORDER BY sequence",
-            )?;
+            let mut query = db.prepare_cached(PENDING_REPORTS)?;
             Ok(query
                 .query_map([], |row| row.get(0))?
                 .collect::<Result<_, _>>()?)
@@ -620,7 +626,7 @@ impl WorkflowJournal {
     ) -> WorkflowResult<bool> {
         self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
             let summary = runs::run_summary(db, &id)?;
-            if !summary.stalled() || (claimed && summary.journal_version != version) {
+            if claimed && (!summary.stalled() || summary.journal_version != version) {
                 return Ok(false);
             }
             Ok(db.execute(
@@ -651,7 +657,7 @@ impl WorkflowJournal {
         self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
             Ok(db.execute(
                 "UPDATE execution_state SET report_claimed=?1 WHERE id=?2 AND origin_kind='chat'
-                 AND report_claimed<>?1 AND status IN ('completed','failed','stopped','abandoned')",
+                 AND report_claimed<>?1 AND status IN ('completed','failed','blocked','stopped','abandoned')",
                 rusqlite::params![claimed, id],
             )? == 1)
         })
@@ -1081,7 +1087,17 @@ impl WorkflowJournal {
         request: RetryRequest,
     ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
         self.update_run(request.run_id.clone(), move |db, _, now| {
-            journal::retry(db, &request, now)
+            journal::retry(db, &request, false, now)
+        })
+        .await
+    }
+
+    pub async fn retry_approved_command(
+        &self,
+        request: RetryRequest,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        self.update_run(request.run_id.clone(), move |db, _, now| {
+            journal::retry(db, &request, true, now)
         })
         .await
     }

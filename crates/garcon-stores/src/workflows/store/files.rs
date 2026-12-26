@@ -472,12 +472,6 @@ pub(in crate::workflows) fn project(
          UNION ALL SELECT 1 FROM turn_evidence WHERE outcome IS NULL AND detached=0",
         )?
         .exists([id])?;
-    if summary.status == crate::workflows::records::RunStatus::Active && !summary.stalled() {
-        db.execute(
-            "UPDATE execution_state SET report_claimed=0 WHERE id=? AND report_claimed=1",
-            [id],
-        )?;
-    }
     let encoded = serde_json::to_string(&summary)?;
     if !attempts_changed {
         let updated = db.execute(

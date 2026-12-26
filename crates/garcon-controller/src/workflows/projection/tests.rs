@@ -140,6 +140,7 @@ fn summary(status: RunStatus, attention: RunAttention) -> RunSummary {
         bundle_digest: "bundle-digest".into(),
         journal_version: 7,
         attention,
+        pending_dispatch: false,
         budget: BudgetUsage {
             launches_used: 2,
             launch_limit: 10,

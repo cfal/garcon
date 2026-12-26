@@ -1,5 +1,6 @@
 mod attempt;
 mod command;
+pub(super) use command::canonical_input;
 pub(crate) mod dispatch;
 mod evaluation;
 mod observe;

@@ -6,6 +6,7 @@ use garcon_contract::{
 };
 use garcon_stores::workflows::records::{LinkedOperation, SelectionBinding, WorkflowChatRights};
 
+#[derive(PartialEq)]
 pub(crate) enum WorkflowHelp {
     Answer {
         question: String,
@@ -31,7 +32,12 @@ impl WorkflowRunService {
             .run_detail_record(id)
             .await
             .map_err(|_| "Workflow unavailable.")?;
-        if !run.snapshot.chat_rights.as_ref().is_some_and(disclose) {
+        let stored = run
+            .snapshot
+            .chat_rights
+            .as_ref()
+            .ok_or("This workflow has no starting chat.")?;
+        if !disclose(stored) {
             return Err("This chat no longer has access to the workflow details.".into());
         }
         let key = match call {
@@ -108,6 +114,10 @@ impl WorkflowRunService {
             }
             _ => return Err("Unknown workflow operation.".into()),
         };
+        if !disclose(stored) {
+            return Err("This chat no longer has access to the workflow details.".into());
+        }
+        self.driver.rights(stored)?;
         Ok((
             help,
             ScriptApprovalPresentation {
@@ -143,7 +153,30 @@ impl WorkflowRunService {
             let settings = settings.ok_or(missing)?;
             let executor = settings.executor_id.as_deref().ok_or(missing)?;
             let folder = settings.project_path.as_deref().ok_or(missing)?;
-            let command = prompt.ok_or(missing)?;
+            let command = action
+                .and_then(|a| a.script.as_deref())
+                .or(prompt)
+                .ok_or(missing)?;
+            let data = if step.record.origin
+                == garcon_stores::workflows::records::OperationOrigin::RunOnly
+            {
+                Some(serde_json::json!(step.record.data))
+            } else {
+                step.record.data.get("data").cloned()
+            };
+            let input = data
+                .as_ref()
+                .map_or_else(|| "{}".to_owned(), super::super::driver::canonical_input);
+            details.push(format!("GARCON_WORKFLOW_INPUT_JSON: {input}"));
+            if data.is_some()
+                && step
+                    .record
+                    .causes
+                    .iter()
+                    .any(|cause| !matches!(cause, garcon_contract::workflows::WorkflowCause::Entry))
+            {
+                details.push("The command input may include results from earlier steps.".into());
+            }
             details.push(format!("Command: {command}"));
             details.push(format!("Executor: {executor}"));
             details.push(format!("Folder: {folder}"));
@@ -237,16 +270,24 @@ impl WorkflowRunService {
                 })
                 .await
                 .map(|_| Answer::AnswerChildWorkflow(confirmation)),
-            WorkflowHelp::Retry { step, attempt, .. } => self
-                .journal
-                .retry(RetryRequest {
+            WorkflowHelp::Retry {
+                step,
+                attempt,
+                exact,
+            } => {
+                let request = RetryRequest {
                     receipt,
                     run_id: run_id.to_string(),
                     operation_id: step,
                     attempt,
-                })
-                .await
-                .map(|_| Answer::RetryChildWorkflow(confirmation)),
+                };
+                if exact {
+                    self.journal.retry_approved_command(request).await
+                } else {
+                    self.journal.retry(request).await
+                }
+                .map(|_| Answer::RetryChildWorkflow(confirmation))
+            }
         };
         if result.is_ok() {
             self.driver.wake(run_id.as_str());

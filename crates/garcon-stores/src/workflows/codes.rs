@@ -50,6 +50,9 @@ fn parse<T: Copy>(
 }
 
 pub(crate) fn read_run_status(row: &Row<'_>, index: usize) -> rusqlite::Result<RunStatus> {
+    if row.get_ref(index)?.as_str().ok() == Some("blocked") {
+        return Ok(RunStatus::Failed);
+    }
     parse(
         row,
         index,

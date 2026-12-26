@@ -240,6 +240,11 @@ impl Operations {
             session_scope_digest: None,
             presentation,
         };
+        if matches!(write, Write::Help(..)) && !operation.bounded() {
+            return Err(fail(
+                "The question, answer, prompt or input data is too large to show in full. Ask a person to act in the run view.",
+            ));
+        }
         let permit = self
             .ask_with_mode(request, &caller, &operation, mode)
             .await
@@ -342,6 +347,15 @@ impl Operations {
                 (Some(run_id), result.map_err(|_| None))
             }
             Write::Help(run_id, help) => {
+                let (current, presentation) = service
+                    .plan_help(run_id.as_str(), &request.call, |rights| {
+                        &rights.chat_id == chat && self.scope.disclose(rights)
+                    })
+                    .await
+                    .map_err(|message| fail(&message))?;
+                if current != help || presentation != operation.presentation {
+                    return Err(fail(CHANGED));
+                }
                 guard = recheck()?;
                 linked(run_id)?;
                 self.check_request(request)?;

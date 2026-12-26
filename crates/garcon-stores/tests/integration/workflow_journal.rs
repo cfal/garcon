@@ -4367,3 +4367,119 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
 }
 
 mod turns;
+
+#[test]
+fn version_seven_blocked_runs_can_be_stopped_and_deleted() {
+    assert_eq!(WORKFLOW_SCHEMA_VERSION, 7);
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(5);
+    let write = agent(0, "write");
+    h.commit(vec![write.clone()]);
+    h.claim_confirmed(&write.id, "a");
+    h.settle(&write.id, 1, disconnected());
+    h.close();
+    {
+        let db = rusqlite::Connection::open(workspace.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
+        db.execute("UPDATE workflow_runs SET status='blocked',summary_json=json_set(summary_json,'$.status','blocked')", []).unwrap();
+        let journal = workspace
+            .path()
+            .join("workflow-runs")
+            .join(RUN)
+            .join("journal.sqlite");
+        let db = rusqlite::Connection::open(journal).unwrap();
+        let terminal = json!({"kind":"blocked","diagnostic":{"severity":"error","code":"test","message":"Invalid source"}});
+        db.execute(
+            "UPDATE execution_state SET status='blocked',terminal_json=?",
+            [terminal.to_string()],
+        )
+        .unwrap();
+    }
+    let h = Harness::open(workspace.path());
+    assert!(h.opened.active_run_ids.is_empty());
+    assert_eq!(
+        h.block(h.journal.runs(RunFilter::Unarchived, None))
+            .unwrap()
+            .items[0]
+            .status,
+        RunStatus::Failed
+    );
+    let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    assert_eq!(detail.summary.status, RunStatus::Failed);
+    assert!(matches!(detail.terminal, Some(RunTerminal::Failed { .. })));
+    assert_eq!(
+        h.block(h.journal.sidebar_summaries(&CancellationToken::new()))
+            .unwrap()
+            .runs[0]
+            .status,
+        RunStatus::Failed
+    );
+    assert!(h.block(h.journal.attempts(RUN.into(), None)).unwrap().items[0].can_abandon);
+    h.block(h.journal.stop(StopRequest {
+        receipt: receipt("stop"),
+        run_id: RUN.into(),
+    }))
+    .unwrap();
+    h.block(h.journal.reconcile(ReconcileRequest {
+        run_id: RUN.into(),
+        operation_id: write.id,
+        attempt: 1,
+        settlement: Settlement::Succeeded {
+            result: json!({"text": "finished"}),
+            checkpoint: Some(capture("chat-a")),
+        },
+    }))
+    .unwrap();
+    h.block(
+        h.journal
+            .begin_deletion(receipt("delete"), RUN.into(), None),
+    )
+    .unwrap();
+    h.block(h.journal.finish_deletion(receipt("delete")))
+        .unwrap();
+    h.close();
+    let h = Harness::open(workspace.path());
+    assert!(
+        h.block(h.journal.runs(RunFilter::Unarchived, None))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    h.close();
+}
+
+#[test]
+fn sibling_dispatch_and_retry_do_not_repeat_a_stall() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start_with(chat_snapshot());
+    let (a, b, c) = (agent(0, "write"), agent(1, "review"), agent(2, "later"));
+    let pending = || h.block(h.journal.pending_reports()).unwrap();
+    h.commit(vec![a.clone(), b.clone()]);
+    h.claim_confirmed(&a.id, "a");
+    h.settle(&a.id, 1, failed());
+    assert!(pending().is_empty());
+    h.claim_confirmed(&b.id, "b");
+    h.settle(&b.id, 1, failed());
+    assert_eq!(pending(), [RUN]);
+    assert!(
+        h.block(h.journal.claim_stall(RUN.into(), h.version(), true))
+            .unwrap()
+    );
+    h.commit(vec![c.clone()]);
+    h.claim_confirmed(&c.id, "c");
+    h.settle(&c.id, 1, succeeded("chat-c"));
+    assert!(pending().is_empty());
+    h.block(h.journal.retry(RetryRequest {
+        receipt: receipt("retry"),
+        run_id: RUN.into(),
+        operation_id: a.id.clone(),
+        attempt: 1,
+    }))
+    .unwrap();
+    assert!(pending().is_empty());
+    h.claim_confirmed(&a.id, "again");
+    h.settle(&a.id, 2, succeeded("chat-again"));
+    assert!(pending().is_empty());
+    h.close();
+}

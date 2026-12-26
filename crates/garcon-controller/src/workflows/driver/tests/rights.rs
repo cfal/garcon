@@ -641,6 +641,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             garcon_contract::script_permissions::ExecutorScope::Direct;
         let mut remote = super::super::attempt::Prepared {
             run_only: false,
+            approved_command: false,
             operation_id: "remote".into(),
             kind: WorkflowOperationKind::StartAgent,
             signal: None,
@@ -771,6 +772,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             ] {
                 let prepared = super::super::attempt::Prepared {
                     run_only: false,
+                    approved_command: false,
                     operation_id: "step".into(),
                     kind,
                     signal,
@@ -1142,5 +1144,65 @@ workflow(name="Start", inputs={"folder":"project"}, run=run)
             }
             h.close().await;
         }
+    });
+}
+
+#[test]
+fn a_command_retry_approval_after_leaving_bypass_covers_one_attempt() {
+    on_local(async {
+        let h = Harness::open().await;
+        let mut parent = workflow_chat("1700000000000009");
+        parent.entry.permission_mode = PermissionMode::BypassPermissions;
+        let chat_id = parent.id.clone();
+        h.driver.deps.registry.add_chat(parent).unwrap();
+        let mut request = h.start_request(SHELL, 3);
+        request.snapshot.chat_rights = Some(h.driver.workflow_ceiling(&chat_id).unwrap());
+        h.start_run(request).await;
+        h.admission
+            .for_action("print", agent_launch(EXECUTOR, "shell", "shell"));
+        h.driver.wake(RUN);
+        for i in 0..2 {
+            h.until_dispatched(i + 1).await;
+            h.until_attempts("confirmed command", |items| {
+                items.get(i).is_some_and(|a| a.receipt.is_some())
+            })
+            .await;
+            super::command_outcomes::settle(
+                &h,
+                &h.managed.dispatched(i).turn,
+                CommandOutcomeKind::Failed,
+                CommandCapture::Complete,
+                "",
+            );
+            h.until_attempts("failed command", |items| {
+                items[i].status == AttemptStatus::Failed
+            })
+            .await;
+            if i == 0 {
+                set_mode(&h.driver.deps.registry, &chat_id, PermissionMode::Default).unwrap();
+            }
+            let mut actor = receipt(&format!("retry-{i}"));
+            actor.actor = format!("chat:{chat_id}");
+            let request = RetryRequest {
+                receipt: actor,
+                run_id: RUN.into(),
+                operation_id: h.attempts().await[i].operation_id.clone(),
+                attempt: i as u32 + 1,
+            };
+            if i == 0 {
+                h.journal.retry_approved_command(request).await.unwrap();
+            } else {
+                h.journal.retry(request).await.unwrap();
+            }
+            h.driver.wake(RUN);
+        }
+        h.until_attempts("unapproved retry", |items| {
+            items
+                .get(2)
+                .is_some_and(|a| a.status == AttemptStatus::Failed)
+        })
+        .await;
+        assert_eq!(h.managed.count(), 2);
+        h.close().await;
     });
 }

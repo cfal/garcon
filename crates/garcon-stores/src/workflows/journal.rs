@@ -92,14 +92,24 @@ fn operation_state(
     .ok_or_else(|| not_found("The workflow operation does not exist."))
 }
 
-fn set_operation_status(
+pub(super) fn set_operation_status(
     db: &Connection,
     run_id: &str,
     operation_id: &str,
     status: WorkflowOperationStatus,
 ) -> FaultResult<()> {
-    db.prepare_cached("UPDATE workflow_operations SET status = ? WHERE run_id = ? AND id = ?")?
+    let changed = db.prepare_cached("UPDATE workflow_operations SET status = ?1 WHERE run_id = ?2 AND id = ?3 AND status<>?1")?
         .execute(params![status.as_str(), run_id, operation_id])?;
+    if changed != 0
+        && matches!(
+            status,
+            WorkflowOperationStatus::Failed
+                | WorkflowOperationStatus::Unknown
+                | WorkflowOperationStatus::BudgetLimited
+        )
+    {
+        db.execute("UPDATE execution_state SET report_claimed=0 WHERE id=? AND status='active' AND report_claimed=1",[run_id])?;
+    }
     Ok(())
 }
 
@@ -625,6 +635,7 @@ fn fail_on_mismatch(
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
     )?
     .execute(params![serde_json::to_string(&terminal)?, now, run_id])?;
+    turns::detach(db, run_id, RunStatus::Failed, now)?;
     Ok(CommitOutcome::Mismatch {
         version: run_state(db, run_id)?.journal_version,
         operation_id: operation_id.to_owned(),
@@ -1407,6 +1418,7 @@ fn reconcile_settlement(
 pub(crate) fn retry(
     db: &Connection,
     request: &RetryRequest,
+    approved_command: bool,
     now: &str,
 ) -> FaultResult<RetryAdmitted> {
     with_receipt(db, &request.receipt, || {
@@ -1425,10 +1437,6 @@ pub(crate) fn retry(
             return Err(conflict("The attempt is not eligible for retry."));
         }
         db.execute(
-            "UPDATE execution_state SET report_claimed=0 WHERE id=?",
-            [&request.run_id],
-        )?;
-        db.execute(
             "UPDATE workflow_operations SET result_sequence=NULL WHERE id=?",
             [&request.operation_id],
         )?;
@@ -1445,6 +1453,7 @@ pub(crate) fn retry(
             now,
             Some(&request.operation_id),
             &JournalEventKind::RetryAdmitted {
+                approved_command_attempt: approved_command.then_some(next_attempt),
                 operation_id: request.operation_id.clone(),
                 actor: request.receipt.actor.clone(),
             },

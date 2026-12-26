@@ -18,10 +18,14 @@ pub(super) struct ReportWakes {
     ready: tokio::sync::Notify,
     chats: RefCell<HashSet<String>>,
     availability: std::cell::Cell<bool>,
-    claiming: RefCell<HashSet<String>>,
+    claiming: RefCell<HashMap<String, Option<u64>>>,
 }
 
 impl ReportWakes {
+    fn should_wake(&self, id: &str, stall_version: Option<u64>) -> bool {
+        self.claiming.borrow().get(id) != Some(&stall_version)
+    }
+
     pub(super) fn chat(&self, chat: &str) {
         self.chats.borrow_mut().insert(chat.to_owned());
         self.ready.notify_one();
@@ -64,7 +68,8 @@ impl StartedChatSurface {
                             held.borrow_mut().insert(run.id.clone(), chain);
                         }
                         if (run.status != RunStatus::Active || run.stalled())
-                            && !ready.claiming.borrow().contains(&run.id)
+                            && ready
+                                .should_wake(&run.id, run.stalled().then_some(run.journal_version))
                         {
                             ready.chat(chat_id);
                         }
@@ -123,8 +128,10 @@ impl StartedChatSurface {
                     Some((chat, finished)) = deliveries.next(), if !deliveries.is_empty() => {
                         let chat: ChatId = chat;
                         active.remove(&chat);
-                        if let Some(id) = finished {
-                            held.borrow_mut().remove(&id);
+                        if let Some((id, ended)) = finished {
+                            if ended {
+                                held.borrow_mut().remove(&id);
+                            }
                             ready.chat(&chat);
                         } else if again.remove(&chat) {
                             ready.chat(&chat);
@@ -223,7 +230,7 @@ impl Ports {
         stop: &CancellationToken,
         slots: &tokio::sync::Semaphore,
         driver: &ScriptInvocations,
-    ) -> (ChatId, Option<String>) {
+    ) -> (ChatId, Option<(String, bool)>) {
         let Ok(_permit) = slots.acquire().await else {
             return (chat, None);
         };
@@ -247,7 +254,7 @@ impl Ports {
         run: RunDetail,
         stop: &CancellationToken,
         driver: &ScriptInvocations,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         let id = ChatId::parse_str(&run.summary.id).ok()?;
         let rights = run.snapshot.chat_rights?;
         if rights.chat_id != *chat {
@@ -292,6 +299,20 @@ impl Ports {
         }
         let stalled = run.summary.stalled();
         let version = run.summary.journal_version;
+        let fresh = Rc::new(std::cell::Cell::new(true));
+        let subscription = stalled.then(|| {
+            journal.subscribe_run_summary(Rc::new({
+                let fresh = fresh.clone();
+                let target = id.to_string();
+                move |summary| {
+                    if summary.id == target
+                        && (!summary.stalled() || summary.journal_version != version)
+                    {
+                        fresh.set(false);
+                    }
+                }
+            }))
+        });
         let steps = if stalled {
             journal.attention_steps(id.to_string()).await.ok()?
         } else {
@@ -336,12 +357,15 @@ impl Ports {
                                 .is_ok()
                     })
             };
-            self.reports.claiming.borrow_mut().insert(id.to_string());
+            self.reports
+                .claiming
+                .borrow_mut()
+                .insert(id.to_string(), stalled.then_some(version));
             if !self.can_receive_report(chat).await || !valid() || !set_claim(true).await.ok()? {
                 return None;
             }
             claimed = true;
-            if !self.can_receive_report(chat).await || !valid() {
+            if !self.can_receive_report(chat).await || !valid() || !fresh.get() {
                 return None;
             }
             let show = self.scope.disclose(&rights);
@@ -359,12 +383,17 @@ impl Ports {
             }
             let scope = self.scope.clone();
             let sender = id.clone();
+            let rights = rights.clone();
+            let fresh = fresh.clone();
             let guard = ScriptControlCheck::for_reply(
                 ScriptTurnProfile::Unattended,
                 false,
                 chain,
                 move || {
-                    scope.receives(&sender, &rights.chat_id) && (!show || scope.disclose(&rights))
+                    let _subscription = &subscription;
+                    fresh.get()
+                        && scope.receives(&sender, &rights.chat_id)
+                        && (!show || scope.disclose(&rights))
                 },
             );
             Some((content, guard))
@@ -390,7 +419,9 @@ impl Ports {
         match result {
             Ok(true) => {
                 if let Some(content) = row
-                    && let Err(error) = append(&content)
+                    && fresh.get()
+                    && let Err(error) =
+                        append(visible_row(&header, &content, self.scope.disclose(&rights)))
                 {
                     create_logger("workflows").warn(&format!("Cannot show report: {error}"));
                 }
@@ -399,8 +430,12 @@ impl Ports {
                 .warn(&format!("Workflow report dispatch failed: {error}")),
             Ok(false) => {}
         }
-        claimed.then_some(run.summary.id)
+        claimed.then_some((run.summary.id, !stalled))
     }
+}
+
+fn visible_row<'a>(header: &'a str, content: &'a str, disclose: bool) -> &'a str {
+    if disclose { content } else { header }
 }
 
 fn report_header(status: RunStatus, name: String) -> String {
@@ -478,6 +513,17 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stall_claim_never_suppresses_a_final_report_or_a_new_stall() {
+        let wakes = ReportWakes::default();
+        wakes.claiming.borrow_mut().insert("run".into(), Some(4));
+        assert!(!wakes.should_wake("run", Some(4)));
+        assert!(wakes.should_wake("run", Some(5)));
+        assert!(wakes.should_wake("run", None));
+        assert_eq!(visible_row("header", "private", false), "header");
+        assert_eq!(visible_row("header", "private", true), "private");
+    }
+
     #[test]
     fn workflow_report_quotes_the_name_after_the_actual_status() {
         assert_eq!(

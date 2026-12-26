@@ -3,7 +3,7 @@ use garcon_contract::workflows::{
     WORKFLOW_SHELL_OUTPUT_MAX_BYTES, WorkflowTurnResult, WorkflowTurnStatus,
 };
 
-fn settle(
+pub(super) fn settle(
     harness: &Harness,
     turn: &ManagedTurnKey,
     outcome: CommandOutcomeKind,

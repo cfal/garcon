@@ -208,7 +208,7 @@ impl WorkflowDriver {
         for (source, _) in rights.sources() {
             approval |= rights.needs_approval(source, launch)?;
         }
-        if approval {
+        if approval && !(prepared.approved_command && launch.agent_id == "shell") {
             if stored.approved_launches.is_empty() {
                 return Err(APPROVAL);
             }

@@ -253,7 +253,14 @@ workflow(name="Branch", run=run)`;
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({
       value: { questions: [{ question_id: question, text: 'Which branch?', choices: [{ fields: { branch: 'text' } }] }] },
     });
+    const large = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"x"*13000})`;
+    expect(await run(large)).toMatchObject({ error: { message: expect.stringContaining('too large') } });
     const answer = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"topic"})`;
+    expect(await run(answer, workflowDecision(fixture.client, chatId, async () => {
+      await fixture.client.post('/api/v1/workflows/runs/rename', {
+        requestId: crypto.randomUUID(), runId: run_id, name: 'Updated branch',
+      });
+    }))).toMatchObject({ status: 'error', error: { message: expect.stringContaining('changed') } });
     expect(await run(answer, workflowDecision(fixture.client, chatId, approval => {
       expect(approval.operation.details.join(' ')).toContain('Which branch?');
       expect(approval.operation.details.join(' ')).toContain('topic');
@@ -331,15 +338,16 @@ test('a command retry requires approval for the exact attempt even with run_chil
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'command');
     const program = `async def run(wf, inputs):
-    return await wf.run_shell_blocking("exit 7")
+    result = await wf.run_shell_blocking("printf input")
+    return await wf.run_shell_blocking("exit 7", data={"input":result["exit_code"]})
 workflow(name="Command", run=run)`;
     const notice = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
     const started = await run(`return start_child_workflow(source=r"""${program}""")`, workflowDecision(client, chatId));
     const { run_id } = started.value as { run_id: string };
     const input = await withTimeout(notice.received, 10000, () => 'Missing command notice');
     expect(input.lastUserText).toContain('retry_child_workflow');
-    const view = await waitForRunDetail(fixture, run_id, d => d.trace[0]?.status === 'failed');
-    const retry = `return retry_child_workflow("${run_id}", "${view.trace[0].id}", 1)`;
+    const view = await waitForRunDetail(fixture, run_id, d => d.trace[1]?.status === 'failed');
+    const retry = `return retry_child_workflow("${run_id}", "${view.trace[1].id}", 1)`;
     const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
     expect(notice.releaseText(`<garcon-script>\n${retry}\n</garcon-script>`)).toBe(true);
     const refused = await withTimeout(response.received, 10000, () => 'Missing unattended refusal');
@@ -353,6 +361,8 @@ workflow(name="Command", run=run)`;
     const deny = workflowDecision(client, chatId, approval => {
       expect(approval.allowsSession).toBe(false);
       expect(approval.operation.details).toContain('Command: exit 7');
+      expect(approval.operation.details).toContain('GARCON_WORKFLOW_INPUT_JSON: {"input":0}');
+      expect(approval.operation.details.join(' ')).toContain('earlier steps');
     }, 'deny');
     expect(await run(retry, deny)).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });

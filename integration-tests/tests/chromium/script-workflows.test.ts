@@ -122,7 +122,7 @@ for (const command of [false, true]) test(`retry approval shows the failed step 
     const prompt = command ? 'printf failure; exit 7' : 'Review the build';
     if (!command) integration.fakeProviders.openAi.failNextStream({ matchesLastUserText: text => text.includes(prompt) && !text.startsWith('<garcon-') }, 'Build failed');
     const start = `return start_child_workflow(source=r"""async def run(wf, inputs):
-    return await wf.${command ? 'run_shell_blocking' : 'start_chat_blocking'}("${prompt}", name="check")
+    return await wf.${command ? 'run_shell_blocking' : 'start_chat_blocking'}("${prompt}", name="check", data={"target":"build"})
 workflow(name="Command", run=run)""")`;
     const started = await run(start, async () => {
       await feed.getByRole('button', { name: 'Allow once', exact: true }).click();
@@ -135,6 +135,7 @@ workflow(name="Command", run=run)""")`;
       await expect(feed.getByText(`Step ${step}`, { exact: true })).toBeVisible();
       await expect(feed.getByText(`${command ? 'Command' : 'Prompt'}: ${prompt}`, { exact: true })).toBeVisible();
       if (command) {
+        await expect(feed.getByText('GARCON_WORKFLOW_INPUT_JSON: {"target":"build"}', { exact: true })).toBeVisible();
         await expect(feed.getByText(`Executor: ${integration.client.executorId}`, { exact: true })).toBeVisible();
         await expect(feed.getByText(`Folder: ${integration.executionDirs.project}`, { exact: true })).toBeVisible();
       }
