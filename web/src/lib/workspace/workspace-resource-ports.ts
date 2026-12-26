@@ -8,7 +8,7 @@ import type { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 
-type PlacedTerminalSession = Pick<TerminalClientSession, 'metadata' | 'attachmentState'>;
+export type PlacedTerminalSession = Pick<TerminalClientSession, 'metadata' | 'attachmentState'>;
 export type WorkspaceTerminals = Pick<
 	TerminalRegistry,
 	| 'create'

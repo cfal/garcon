@@ -193,7 +193,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			currentProjectExecutorId: () => deps.workspaceContext.currentTarget?.executorId ?? 'local',
 			windowOf: (surfaceId) => this.#presentation.windowOf(surfaceId),
 			defaultActiveId: () => this.defaultActiveId,
-			lastFocusedSurfaceId: () => this.lastFocusedSurfaceId,
+			lastFocusedTerminalId: () => this.#presentation.lastFocusedTerminalId,
 			resolveMobileReturn: (excluding, snapshot, sourceSnapshot) =>
 				this.#presentation.resolveMobileReturn(excluding, snapshot, sourceSnapshot),
 			confirmClose: (request) => this.#confirmClose(request),
@@ -766,6 +766,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		preferredWindowId: WorkspaceWindowId = this.defaultWindowId,
 	): Promise<void> {
 		await this.#terminalPlacement.focusMostRecentOrCreate(preferredWindowId);
+	}
+
+	async focusExecutorTerminalOrCreate(executorId: string): Promise<void> {
+		await this.#terminalPlacement.focusRunningOnExecutorOrCreate(this.defaultWindowId, executorId);
 	}
 
 	async enterMobilePresentation(): Promise<void> {

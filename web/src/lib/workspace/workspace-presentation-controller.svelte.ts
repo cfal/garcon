@@ -98,7 +98,8 @@ export function sameFocusOwner(left: FocusOwner, right: FocusOwner): boolean {
 }
 
 export class WorkspacePresentationController {
-	lastFocusedSurfaceId = $state('');
+	#lastFocusedSurfaceId = $state('');
+	#lastFocusedTerminalId: string | null = null;
 	lastFocusedWindowId = $state<WorkspaceWindowId | null>(null);
 	#focusOwner = $state<FocusOwner>({ kind: 'chat-list' });
 	#focusOwnerRevision = $state(0);
@@ -137,6 +138,20 @@ export class WorkspacePresentationController {
 
 	get layout() {
 		return this.deps.arbiter.layout;
+	}
+
+	get lastFocusedSurfaceId(): string {
+		return this.#lastFocusedSurfaceId;
+	}
+
+	set lastFocusedSurfaceId(surfaceId: string) {
+		this.#lastFocusedSurfaceId = surfaceId;
+		const surface = this.layout.surface(surfaceId);
+		if (surface?.type === 'terminal') this.#lastFocusedTerminalId = surface.terminalId;
+	}
+
+	get lastFocusedTerminalId(): string | null {
+		return this.#lastFocusedTerminalId;
 	}
 
 	get isMobile(): boolean {

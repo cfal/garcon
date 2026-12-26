@@ -106,7 +106,7 @@ it.each(['tab', 'new window', 'replacement', 'launcher'])(
 			currentProjectExecutorId: () => executorId,
 			windowOf: () => layout.defaultWindowId,
 			defaultActiveId: () => CANONICAL_CHAT_SURFACE_ID,
-			lastFocusedSurfaceId: () => CANONICAL_CHAT_SURFACE_ID,
+			lastFocusedTerminalId: () => null,
 			focusSurface: async () => {},
 			present,
 			resolveMobileReturn: () => ({ activeId: CANONICAL_CHAT_SURFACE_ID, returnStack: [] }),

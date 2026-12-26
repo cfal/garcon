@@ -1,7 +1,7 @@
 import { planInWindow, planInNewWindow } from './placement-plans.js';
 import type { PlacementContext } from './placement-context.js';
 import * as m from '$lib/paraglide/messages.js';
-import type { WorkspaceTerminals } from '../workspace-resource-ports.js';
+import type { PlacedTerminalSession, WorkspaceTerminals } from '../workspace-resource-ports.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	TERMINAL_LAUNCHER_ID,
@@ -37,7 +37,7 @@ interface TerminalPlacementServiceDeps extends PlacementContext {
 	currentProjectExecutorId(): string;
 	windowOf(surfaceId: string): WorkspaceWindowId | null;
 	defaultActiveId(): string;
-	lastFocusedSurfaceId(): string;
+	lastFocusedTerminalId(): string | null;
 	resolveMobileReturn(
 		excluding: string | ReadonlySet<string>,
 		snapshot?: WorkspaceLayoutSnapshot,
@@ -370,23 +370,48 @@ export class TerminalPlacementService {
 	}
 
 	async focusMostRecentOrCreate(preferredWindowId: WorkspaceWindowId): Promise<void> {
-		const focused = this.deps.layout.surface(this.deps.lastFocusedSurfaceId());
-		if (focused?.type === 'terminal' && this.deps.terminals.sessions[focused.terminalId]) {
-			await this.open(focused.terminalId, preferredWindowId);
-			return;
-		}
-		let terminal = this.deps.terminals.orderedSessions.at(-1);
 		const executorId =
 			this.creationExecutorId(preferredWindowId) ?? this.deps.currentProjectExecutorId();
+		await this.#focusOrCreate(preferredWindowId, executorId, () => true);
+	}
+
+	async focusRunningOnExecutorOrCreate(
+		preferredWindowId: WorkspaceWindowId,
+		executorId: string,
+	): Promise<void> {
+		await this.#focusOrCreate(
+			preferredWindowId,
+			executorId,
+			({ metadata }) =>
+				metadata.processStatus === 'running' &&
+				this.deps.terminals.executorIdFor(metadata.terminalId) === executorId,
+		);
+	}
+
+	async #focusOrCreate(
+		preferredWindowId: WorkspaceWindowId,
+		executorId: string,
+		accepts: (session: PlacedTerminalSession) => boolean,
+	): Promise<void> {
+		let terminal = this.#mostRecentSession(accepts);
 		if (!terminal && this.deps.terminals.executorInventories[executorId]?.status !== 'ready') {
 			await this.deps.terminals.list(executorId);
-			terminal = this.deps.terminals.orderedSessions.at(-1);
+			terminal = this.#mostRecentSession(accepts);
 		}
 		if (terminal) {
 			await this.open(terminal.metadata.terminalId, preferredWindowId);
 			return;
 		}
 		await this.create(preferredWindowId, `terminal-empty-state:${preferredWindowId}`, executorId);
+	}
+
+	#mostRecentSession(
+		accepts: (session: PlacedTerminalSession) => boolean,
+	): PlacedTerminalSession | undefined {
+		const lastFocusedId = this.deps.lastFocusedTerminalId();
+		const lastFocused = lastFocusedId ? this.deps.terminals.sessions[lastFocusedId] : undefined;
+		if (lastFocused && accepts(lastFocused)) return lastFocused;
+		return this.deps.terminals.orderedSessions.findLast(accepts);
 	}
 
 	async reconcile(

@@ -1915,6 +1915,70 @@ describe('WorkspaceCoordinator', () => {
 		expect(layout.snapshot.unplacedTerminalIds).not.toContain(terminalId);
 	});
 
+	describe('returning to a terminal on mobile', () => {
+		async function mobileHarness() {
+			const harness = createHarness();
+			const { coordinator, terminals } = harness;
+			terminals.executorIdFor.mockImplementation((id) =>
+				id.startsWith('remote') ? 'remote' : 'local',
+			);
+			const add = (
+				id: string,
+				displaySequence: number,
+				processStatus: TerminalMetadata['processStatus'] = 'running',
+			) => {
+				terminals.sessions[id] = {
+					metadata: { ...terminalMetadata(id), displaySequence, processStatus },
+					attachmentState: 'detached',
+				};
+			};
+			await coordinator.enterMobilePresentation();
+			return { ...harness, add };
+		}
+
+		it('returns to the terminal used last instead of the newest one', async () => {
+			const { coordinator, layout, add } = await mobileHarness();
+			add('local-1', 1);
+			add('local-2', 2);
+			await coordinator.openTerminalSession('local-2', 'window-main');
+			await coordinator.openTerminalSession('local-1', 'window-main');
+			await coordinator.focusChat();
+
+			await coordinator.focusMostRecentTerminalOrCreate();
+
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('local-1'));
+		});
+
+		it('prefers a running terminal on the requested executor', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness();
+			add('remote-1', 1);
+			add('remote-2', 2, 'exited');
+			add('local-1', 3);
+			await coordinator.openTerminalSession('local-1', 'window-main');
+			await coordinator.focusChat();
+
+			await coordinator.focusExecutorTerminalOrCreate('remote');
+
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('remote-1'));
+			expect(terminals.create).not.toHaveBeenCalled();
+		});
+
+		it('creates on the requested executor when only other or exited terminals exist', async () => {
+			const { coordinator, layout, terminals, add } = await mobileHarness();
+			add('remote-1', 1, 'exited');
+			add('local-1', 2);
+
+			await coordinator.focusExecutorTerminalOrCreate('remote');
+
+			expect(terminals.create).toHaveBeenCalledExactlyOnceWith(
+				null,
+				expect.any(String),
+				'remote',
+			);
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(terminalSurfaceId('terminal-1'));
+		});
+	});
+
 	it('deletes an exited terminal when its tab closes', async () => {
 		const { coordinator, layout, terminals } = createHarness();
 		const terminalId = 'terminal-exited';
