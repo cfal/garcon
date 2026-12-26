@@ -20,7 +20,7 @@ const APPROVAL_WAIT: Duration = Duration::from_secs(300);
 const MAX_PENDING: usize = 128;
 const MAX_GRANTS: usize = 512;
 const MAX_GRANTS_PER_CHAT: usize = 16;
-const MAX_DETAIL_BYTES: usize = 12 * 1024;
+const MAX_DETAIL_BYTES: usize = 72 * 1024;
 const MAX_DETAIL_LINES: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,13 +80,7 @@ impl ScriptOperation {
             .flatten()
     }
 
-    fn bounded(&self, mode: ScriptApprovalMode) -> bool {
-        let limit = match mode {
-            ScriptApprovalMode::BroaderChat => {
-                MAX_DETAIL_BYTES + garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES
-            }
-            _ => MAX_DETAIL_BYTES,
-        };
+    fn bounded(&self) -> bool {
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.workflow.as_ref().is_none_or(|plan| {
@@ -105,7 +99,7 @@ impl ScriptOperation {
                 .fold(self.presentation.summary.len(), |size, item| {
                     size.saturating_add(item.len())
                 })
-                <= limit
+                <= MAX_DETAIL_BYTES
             && !self.presentation.summary.trim().is_empty()
             && self
                 .presentation
@@ -148,7 +142,7 @@ pub(crate) enum ScriptApprovalMode {
 pub(crate) struct ScriptAuthorization {
     operation: ScriptOperation,
     disclosure: ScriptDisclosure,
-    grant_session: bool,
+    grant_session: Option<ScriptApprovalMode>,
     approval_wait: Duration,
 }
 
@@ -260,7 +254,7 @@ impl ScriptApprovalBroker {
         cancellation: &CancellationToken,
     ) -> Result<ScriptAuthorization, ScriptPolicyError> {
         self.check(policy, cancellation)?;
-        if !operation.bounded(mode) {
+        if !operation.bounded() {
             return Err(ScriptPolicyError::PermissionDenied(None));
         }
         if policy.origin.profile == ScriptTurnProfile::EmitOnly {
@@ -312,7 +306,7 @@ impl ScriptApprovalBroker {
         };
         Ok(ScriptAuthorization {
             operation,
-            grant_session,
+            grant_session: grant_session.then_some(mode),
             approval_wait,
             disclosure: ScriptDisclosure {
                 policy: policy.clone(),
@@ -331,9 +325,12 @@ impl ScriptApprovalBroker {
             return Err(ScriptPolicyError::Stale);
         }
         self.recheck_disclosure(&permit.disclosure)?;
-        if permit.grant_session {
+        if let Some(mode) = permit.grant_session {
+            if mode == ScriptApprovalMode::BroaderChat {
+                permit.operation.presentation.details.pop();
+            }
             permit.disclosure.session_grant =
-                Some(self.grant(&permit.disclosure.policy, operation)?);
+                Some(self.grant(&permit.disclosure.policy, &permit.operation)?);
         }
         Ok(permit.disclosure)
     }

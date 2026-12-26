@@ -5,6 +5,9 @@ import { expect, type Locator, type Page } from 'playwright/test';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
+import { claudeText } from '../../support/fake-claude-model.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
@@ -768,27 +771,53 @@ test('settings search opens Local Script rules on the matching rule', async () =
   }, undefined, { executionBackend: 'local' });
 }, 120_000);
 
-test('the approval card identifies a chat with more permissions and shows the message', async () => {
-  await withChromiumFixture('script-broader-chat', async ({ page, integration }) => {
-    const { client, directAgents, executionDirs } = integration;
-    const caller = integration.newChatId();
-    const target = integration.newChatId();
-    const run = directScriptRunner(integration, caller, 'review');
-    const turn = await client.startChat({
-      ...client.directStartRequest({ chatId: target, content: 'Prepare review', agent: directAgents.openAi, projectPath: executionDirs.project }),
-      permissionMode: 'bypassPermissions',
-    });
-    await client.waitForTurnTerminal(target, turn.turnId);
-    await run('return chat_id()');
-    await page.goto(`${integration.garcon.baseUrl}/chat/${caller}`);
-    const feed = page.locator('[data-chat-feed-content]');
-    const result = await run(`return send_message(recipients="${target}", body="Review changes")`, async () => {
-      await expect(feed.getByText('Script approval required', { exact: true })).toBeVisible();
-      for (const text of [target, directAgents.openAi.agentId, 'default', 'bypassPermissions', 'Review changes']) {
-        await expect(feed).toContainText(text);
+test('the approval card shows a 60 KiB message to sixteen chats with different permissions', async () => {
+  const claude = await startScriptedClaudeTestEnvironment();
+  try {
+    await withChromiumFixture('script-broader-chat', async ({ page, integration }) => {
+      const { client, directAgents, executionDirs } = integration;
+      const caller = integration.newChatId();
+      const target = integration.newChatId();
+      const run = directScriptRunner(integration, caller, 'review');
+      claude.model.scriptTurn([claudeText('Ready')]);
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: target, projectPath: executionDirs.project, command: 'Prepare review', permissionMode: 'bypassPermissions',
+      }));
+      await client.waitForTurnTerminal(target, turn.turnId);
+      const recipients = [target];
+      while (recipients.length < 16) {
+        const chatId = integration.newChatId();
+        const opened = await client.startDirectChat({
+          chatId, content: 'Prepare feedback', agent: directAgents.openAi, projectPath: executionDirs.project,
+        });
+        await client.waitForTurnTerminal(chatId, opened.turnId);
+        recipients.push(chatId);
       }
-      await feed.getByRole('button', { name: 'Deny', exact: true }).click();
+      await run('return chat_id()');
+      await page.goto(`${integration.garcon.baseUrl}/chat/${caller}`);
+      const feed = page.locator('[data-chat-feed-content]');
+      const message = '界'.repeat(20480);
+      const received = claude.model.scriptHeldTurn([claudeText('Reviewed')]);
+      const source = `return send_message(recipients=${JSON.stringify(recipients)}, body="界" * 20480)`;
+      const result = await run(source, async () => {
+        await expect(feed.getByText('Script approval required', { exact: true })).toBeVisible();
+        for (const text of [...recipients, 'claude', 'default', 'bypassPermissions', 'later messages', message]) {
+          await expect(feed).toContainText(text);
+        }
+        await feed.getByRole('button', { name: 'Allow for this session', exact: true }).click();
+      });
+      expect(result.status).toBe('ok');
+      const request = await withTimeout(received.requested, 30_000, () => 'Missing approved message');
+      received.release();
+      expect(request.lastUserText).toBe(`<garcon-message from="${caller}">\n${message}\n</garcon-message>`);
+      const snapshot = await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(caller));
+      expect(snapshot.sessionGrants).toHaveLength(1);
+      expect(JSON.stringify(snapshot.sessionGrants)).not.toContain('界');
+    }, undefined, {
+      serverEnvironment: claude.serverEnvironment,
+      prepareControllerWorkspace: prepareScriptWorkspace({ send_message: 'allow' }),
     });
-    expect(result).toMatchObject({ error: { code: 'USER_DENIED' } });
-  }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ send_message: 'allow' }) });
-}, 90_000);
+  } finally {
+    claude.dispose();
+  }
+}, 180_000);

@@ -350,8 +350,9 @@ approval. An explicit `permission_mode` broader than the caller's is refused.
 Without an explicit mode, `resume_chat` and `resume_child_chat` need approval
 when the target's saved mode is more permissive than the caller's. This also
 applies to forks and steering. An unattended turn must leave the request for
-an attended turn. The comparison applies across agents and excludes
-`reply_parent`.
+an attended turn. For resumes and `send_message`, direct API agents count
+as `default` on both sides because they have no tools. The comparison
+excludes `reply_parent`.
 
 Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
 `get_turn(turn, *, offset?, limit_bytes?)` to read exact turns

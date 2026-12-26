@@ -11,6 +11,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
+    chat_modes::PermissionMode,
     executors::effective_executor_id,
     garcon_agent_result::{AgentChildAdmissionOutcome, AgentChildRejectionReason},
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
@@ -103,7 +104,44 @@ struct MessageTarget {
     thinking_mode: garcon_contract::chat_modes::ThinkingMode,
 }
 
+#[derive(PartialEq, Eq, serde::Serialize)]
+struct MessageSender {
+    chat_id: ChatId,
+    ownership_epoch: String,
+    permission_mode: PermissionMode,
+    comparison_mode: PermissionMode,
+}
+
+fn comparison_mode(agent: &str, mode: PermissionMode) -> PermissionMode {
+    if garcon_contract::agents::direct_api_agent_protocol(agent).is_some() {
+        PermissionMode::Default
+    } else {
+        mode
+    }
+}
+
+impl MessageSender {
+    fn capture(scope: &Scope, id: &ChatId) -> Option<Self> {
+        let entry = scope.chats.get_chat(id)?;
+        Some(Self {
+            chat_id: id.clone(),
+            ownership_epoch: entry.agent_ownership_epoch,
+            permission_mode: entry.permission_mode,
+            comparison_mode: comparison_mode(&entry.agent_id, entry.permission_mode),
+        })
+    }
+}
+
 impl MessageTarget {
+    fn sender(&self) -> MessageSender {
+        MessageSender {
+            chat_id: self.chat_id.clone(),
+            ownership_epoch: self.ownership_epoch.clone(),
+            permission_mode: self.permission_mode,
+            comparison_mode: comparison_mode(&self.agent_id, self.permission_mode),
+        }
+    }
+
     fn summary(&self) -> String {
         format!(
             "{} on {} ({}, {}, {})",
@@ -115,9 +153,8 @@ impl MessageTarget {
         )
     }
 
-    fn recipient_preview(&self, limit: usize) -> String {
+    fn recipient_preview(mut line: String, limit: usize) -> String {
         const MARKER: &str = "… [preview truncated]";
-        let mut line = self.summary();
         if line.len() > limit {
             line.truncate(line.floor_char_boundary(limit - MARKER.len()));
             line.push_str(MARKER);
@@ -591,7 +628,8 @@ impl Operations {
             .ok_or_else(|| refused(request.index))?;
         let from = (!origin.legacy)
             .then(|| {
-                capture_target(&self.scope, &source.chat_id).ok_or_else(|| refused(request.index))
+                MessageSender::capture(&self.scope, &source.chat_id)
+                    .ok_or_else(|| refused(request.index))
             })
             .transpose()?;
         let mut operation = message_operation(
@@ -612,7 +650,7 @@ impl Operations {
             .await?;
         if !(request.prior_disclosure)()
             || from.as_ref().is_some_and(|sender| {
-                capture_target(&self.scope, &sender.chat_id).as_ref() != Some(sender)
+                MessageSender::capture(&self.scope, &sender.chat_id).as_ref() != Some(sender)
             })
             || !self.scope.is_current(origin)
             || !targets
@@ -635,7 +673,7 @@ impl Operations {
                     && disclosed()
                     && scope.is_current(&origin)
                     && from.as_ref().is_none_or(|sender| {
-                        capture_target(&scope, &sender.chat_id).as_ref() == Some(sender)
+                        MessageSender::capture(&scope, &sender.chat_id).as_ref() == Some(sender)
                     })
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
@@ -830,6 +868,8 @@ fn digest(value: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
     Ok(Sha256::digest(garcon_js::json::to_vec(value)?).into())
 }
 
+const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
+
 fn message_operation(
     ordinal: u64,
     index: u32,
@@ -837,7 +877,6 @@ fn message_operation(
     message: &ScriptSendMessage,
     targets: &[MessageTarget],
 ) -> ExecutorResult<ScriptOperation> {
-    const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
     let exact_digest = digest(&(sender, message, targets))?;
     Ok(ScriptOperation {
         request_ordinal: ordinal,
@@ -850,7 +889,12 @@ fn message_operation(
             summary: "Send a message to the listed chats".into(),
             details: targets
                 .iter()
-                .map(|target| target.recipient_preview(RECIPIENT_PREVIEW_BYTES / targets.len()))
+                .map(|target| {
+                    MessageTarget::recipient_preview(
+                        target.summary(),
+                        RECIPIENT_PREVIEW_BYTES / targets.len(),
+                    )
+                })
                 .chain(std::iter::once(if message.hide_sender {
                     "Hide the sending chat".into()
                 } else {

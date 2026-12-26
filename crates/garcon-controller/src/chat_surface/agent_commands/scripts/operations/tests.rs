@@ -1225,11 +1225,33 @@ fn saved_modes_control_script_delivery_across_agents() {
             recipient.permission_mode = *destination;
             for call in &calls {
                 assert_eq!(
-                    messaging::broader_chat(call, &caller, std::slice::from_ref(&recipient)),
+                    messaging::broader_chat(
+                        call,
+                        &caller.sender(),
+                        std::slice::from_ref(&recipient)
+                    ),
                     j > i,
                     "{call:?} from {source:?} to {destination:?}"
                 );
             }
         }
+    }
+    let direct = garcon_contract::agents::DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID;
+    caller.agent_id = direct.into();
+    for call in &calls {
+        assert!(messaging::broader_chat(
+            call,
+            &caller.sender(),
+            std::slice::from_ref(&recipient)
+        ));
+    }
+    recipient.agent_id = direct.into();
+    caller.permission_mode = Plan;
+    for call in &calls {
+        assert!(!messaging::broader_chat(
+            call,
+            &caller.sender(),
+            std::slice::from_ref(&recipient)
+        ));
     }
 }

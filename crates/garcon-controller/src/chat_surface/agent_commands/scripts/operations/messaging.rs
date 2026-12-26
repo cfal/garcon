@@ -359,7 +359,7 @@ pub(super) fn caller_mode_error(
 
 pub(super) fn broader_chat(
     call: &ScriptCall,
-    from: &MessageTarget,
+    from: &MessageSender,
     targets: &[MessageTarget],
 ) -> bool {
     let uses_saved_mode = match call {
@@ -370,16 +370,19 @@ pub(super) fn broader_chat(
         _ => false,
     };
     uses_saved_mode
-        && targets
-            .iter()
-            .any(|to| !provider_mode_is_narrower(from.permission_mode, to.permission_mode))
+        && targets.iter().any(|to| {
+            !provider_mode_is_narrower(
+                from.comparison_mode,
+                comparison_mode(&to.agent_id, to.permission_mode),
+            )
+        })
 }
 
 impl Operations {
     pub(super) fn delivery_approval(
         &self,
         request: &ScriptHostRequest<'_>,
-        from: &MessageTarget,
+        from: &MessageSender,
         targets: &[MessageTarget],
         operation: &mut ScriptOperation,
         message: &str,
@@ -423,23 +426,33 @@ impl Operations {
                 .ok()
                 .flatten()
                 .ok_or_else(refuse)?;
-            let title = &summary.chat.title;
-            *line = format!(
-                "Chat {} ({}, {}): {:?}",
-                target.chat_id,
+            let mode = comparison_mode(&target.agent_id, target.permission_mode);
+            let destination = format!(
+                "{} (counts as {}) — {} — {:?}",
                 target.agent_id,
-                target.permission_mode.as_str(),
-                &title[..title.floor_char_boundary(320)]
+                mode.as_str(),
+                line,
+                summary.chat.title
+            );
+            *line = MessageTarget::recipient_preview(
+                destination,
+                RECIPIENT_PREVIEW_BYTES / targets.len(),
             );
         }
         let sending = matches!(request.call, ScriptCall::SendMessage(_));
-        let body_index = targets.len() + usize::from(sending);
-        details[body_index] = message.to_owned();
+        details.remove(targets.len() + usize::from(sending));
+        let mode = if from.permission_mode == from.comparison_mode {
+            from.permission_mode.as_str().to_owned()
+        } else {
+            format!(
+                "{} (counts as default because this agent has no tools)",
+                from.permission_mode.as_str()
+            )
+        };
         details.insert(
             0,
             format!(
-                "This chat uses {}. The message gives work to a chat with more permissions.",
-                from.permission_mode.as_str()
+                "This chat uses {mode}. The message gives work to a chat with more permissions."
             ),
         );
         if let Some(scope) = operation.session_scope_digest {
@@ -448,6 +461,11 @@ impl Operations {
             let permission = script_policy_permission(&policy.effective, &operation.rules)
                 .map_err(|_| refuse())?;
             let exact = (permission == ScriptPermissionValue::Ask).then_some(scope);
+            details.push(if exact.is_some() {
+                "Session approval covers only this same message from this chat to these chats.".into()
+            } else {
+                "Session approval also covers later messages from this chat to these chats using this operation.".into()
+            });
             let hide_sender =
                 matches!(&request.call, ScriptCall::SendMessage(message) if message.hide_sender);
             let resume = match &request.call {
@@ -461,6 +479,7 @@ impl Operations {
                     .map_err(|_| refuse())?,
             );
         }
+        details.push(message.to_owned());
         Ok(ScriptApprovalMode::BroaderChat)
     }
 
@@ -888,7 +907,7 @@ impl Operations {
         };
         let approval = self.delivery_approval(
             request,
-            &from,
+            &from.sender(),
             std::slice::from_ref(&to),
             &mut operation,
             &command,
