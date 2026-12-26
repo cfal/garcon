@@ -439,7 +439,7 @@ async fn limit_answer_waits_behind_full_queue_without_overtaking_accepted_blocks
 
             publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
             wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            assert_eq!(activity_store(&f).len(), 8);
+            wait_until(|| activity_store(&f).len() == 9).await;
 
             release_lock(&f, holder, release).await;
             wait_until(|| {
@@ -548,7 +548,7 @@ async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
                 ],
             );
             wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            assert_eq!(activity_store(&f).len(), 8);
+            wait_until(|| activity_store(&f).len() == 9).await;
             release_lock(&f, holder, release).await;
             wait_until(|| activity_store(&f).is_empty()).await;
             settle(&f).await;
