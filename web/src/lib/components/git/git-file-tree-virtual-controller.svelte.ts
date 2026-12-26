@@ -6,7 +6,7 @@ import {
 	gitWorkbenchTreeRowKey,
 	type GitWorkbenchTreeRow,
 } from '$lib/git/workbench/git-workbench-tree-rows.js';
-import { currentAnchor } from './git-virtual-list.js';
+import { currentAnchor } from '$lib/virt/virtual-list-anchor.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
 	indexesInRange,

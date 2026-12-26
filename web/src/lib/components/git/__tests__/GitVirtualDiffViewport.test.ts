@@ -139,6 +139,7 @@ const userScrolls: readonly (readonly [string, ViewportInput])[] = [
 	['a pointer press', (viewport) => fireEvent.pointerDown(viewport)],
 	['ArrowDown', (viewport) => fireEvent.keyDown(viewport, { key: 'ArrowDown' })],
 	['PageUp', (viewport) => fireEvent.keyDown(viewport, { key: 'PageUp' })],
+	['the space bar', (viewport) => fireEvent.keyDown(viewport, { key: ' ' })],
 ];
 
 const otherKeys: readonly (readonly [string, ViewportInput])[] = [

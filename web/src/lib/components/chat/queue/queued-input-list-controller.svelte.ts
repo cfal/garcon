@@ -1,9 +1,10 @@
 import { observeTypographyChanges, readTypographyScale } from '$lib/theme/typography.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
+import { currentAnchor } from '$lib/virt/virtual-list-anchor.js';
 import {
+	indexesInRange,
 	virtualItems,
 	type VirtualListSnapshot,
-	type VirtualMutationAnchor,
 	type VirtualResumeTarget,
 } from '$lib/virt/virtual-list-types.js';
 import type { QueueEntry } from '$shared/queue-state';
@@ -22,14 +23,6 @@ export class QueuedInputListController {
 
 	get #estimatedRowHeight(): number {
 		return Math.ceil(44 * Math.max(1, readTypographyScale(document, 'interface')));
-	}
-
-	#currentAnchor(): VirtualMutationAnchor {
-		const position = this.virtual.viewportPosition;
-		const item = position
-			? this.virtual.snapshot.positions.itemAtOffset(position.paintedOffset)
-			: undefined;
-		return item ? { kind: 'item', key: item.key } : { kind: 'none' };
 	}
 
 	prepareForHide(): void {
@@ -53,7 +46,7 @@ export class QueuedInputListController {
 
 	observeTypography(): () => void {
 		return observeTypographyChanges(document, () => {
-			const anchor = this.#currentAnchor();
+			const anchor = currentAnchor(this.virtual);
 			const keys = [...this.#indexById.keys()];
 			const estimatedRowHeight = this.#estimatedRowHeight;
 			this.virtual.apply({
@@ -80,7 +73,7 @@ export class QueuedInputListController {
 			: Object.fromEntries(
 					Object.entries(this.#retained).filter(([, id]) => this.#indexById.has(id)),
 				);
-		const anchor = this.#currentAnchor();
+		const anchor = currentAnchor(this.virtual);
 		const estimatedRowHeight = this.#estimatedRowHeight;
 		this.virtual.apply({
 			kind: changedChat ? 'reset-measurements' : 'update',
@@ -93,10 +86,7 @@ export class QueuedInputListController {
 	items(snapshot: VirtualListSnapshot, entries: ReadonlyMap<string, QueueEntry>) {
 		const range = snapshot.overscanRange;
 		const indexes = range
-			? Array.from(
-					{ length: range.endIndex - range.startIndex + 1 },
-					(_, offset) => range.startIndex + offset,
-				)
+			? indexesInRange(range)
 			: Array.from({ length: Math.min(snapshot.positions.count, 12) }, (_, index) => index);
 		for (const id of Object.values(this.#retained)) {
 			const index = this.#indexById.get(id);

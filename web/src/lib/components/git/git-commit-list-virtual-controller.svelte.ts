@@ -7,7 +7,10 @@ import type {
 	GitHistoryListPosition,
 } from '$lib/git/history/git-history.svelte.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
+import { observeUserScrollIntent } from '$lib/virt/user-scroll-intent.js';
+import { currentAnchor } from '$lib/virt/virtual-list-anchor.js';
 import {
+	indexesInRange,
 	virtualItems as selectVirtualItems,
 	type VirtualItem,
 	type VirtualListSnapshot,
@@ -44,12 +47,7 @@ export function retainedGitHistoryFocusRange(
 	range: VirtualRange | null,
 	focusedIndex: number | undefined,
 ): number[] {
-	const indexes = range
-		? Array.from(
-				{ length: range.endIndex - range.startIndex + 1 },
-				(_, offset) => range.startIndex + offset,
-			)
-		: [];
+	const indexes = indexesInRange(range);
 	if (focusedIndex !== undefined && !indexes.includes(focusedIndex)) indexes.push(focusedIndex);
 	return indexes.sort((left, right) => left - right);
 }
@@ -110,16 +108,13 @@ export class GitCommitListVirtualController {
 		this.#applyVirtualSource('replace');
 		$effect(() =>
 			observeTypographyChanges(document, () => {
-				const position = this.#virt.viewportPosition;
-				const anchor = position
-					? this.#virt.snapshot.positions.itemAtOffset(position.paintedOffset)
-					: undefined;
+				const anchor = currentAnchor(this.#virt);
 				this.#estimatedRowHeight = estimatedCommitRowHeight();
 				this.#virt.apply({
 					kind: 'reset-measurements',
 					keys: this.#virtualCommits.map((commit) => commit.hash),
 					estimates: this.#virtualCommits.map(() => this.#estimatedRowHeight),
-					anchor: anchor ? { kind: 'item', key: anchor.key } : { kind: 'none' },
+					anchor,
 				});
 				this.#virt.remeasureAll();
 			}, ['interface']),
@@ -147,29 +142,7 @@ export class GitCommitListVirtualController {
 		$effect(() => {
 			const viewport = options.viewport;
 			if (!viewport) return;
-			const handleUserScrollIntent = () => this.noteUserScrollIntent();
-			const cancelRestoreForKey = (event: KeyboardEvent) => {
-				if (
-					event.key === 'ArrowDown' ||
-					event.key === 'ArrowUp' ||
-					event.key === 'PageDown' ||
-					event.key === 'PageUp' ||
-					event.key === 'Home' ||
-					event.key === 'End'
-				) {
-					handleUserScrollIntent();
-				}
-			};
-			viewport.addEventListener('wheel', handleUserScrollIntent, { passive: true });
-			viewport.addEventListener('touchstart', handleUserScrollIntent, { passive: true });
-			viewport.addEventListener('pointerdown', handleUserScrollIntent, { passive: true });
-			viewport.addEventListener('keydown', cancelRestoreForKey);
-			return () => {
-				viewport.removeEventListener('wheel', handleUserScrollIntent);
-				viewport.removeEventListener('touchstart', handleUserScrollIntent);
-				viewport.removeEventListener('pointerdown', handleUserScrollIntent);
-				viewport.removeEventListener('keydown', cancelRestoreForKey);
-			};
+			return observeUserScrollIntent(viewport, () => this.noteUserScrollIntent());
 		});
 
 		$effect(() => {
