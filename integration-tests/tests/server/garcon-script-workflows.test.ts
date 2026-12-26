@@ -272,6 +272,11 @@ workflow(name="Branch", run=run)`;
     const large = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"x"*13000})`;
     expect(await run(large)).toMatchObject({ error: { message: expect.stringContaining('too large') } });
     const answer = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"topic"})`;
+    await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
+    expect(await run(answer)).toMatchObject({
+      status: 'error', error: { message: 'This step requires approval that the workflow did not receive.' },
+    });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
     expect(await run(answer, workflowDecision(fixture.client, chatId, async () => {
       await fixture.client.post('/api/v1/workflows/runs/rename', {
         requestId: crypto.randomUUID(), runId: run_id, name: 'Updated branch',
@@ -380,7 +385,7 @@ workflow(name="Command", run=run)`;
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: true }] } });
     await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
     expect(await run(retry)).toMatchObject({
-      status: 'error', error: { message: expect.stringContaining('sets it back to Allow') },
+      status: 'error', error: { message: expect.stringContaining('sets it back to Allow. No retry was counted.') },
     });
     expect((await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${chatId}`)).approval).toBeFalsy();
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ attempt: 1, can_retry: true }] } });
@@ -399,17 +404,70 @@ workflow(name="Command", run=run)`;
     expect(approved.releaseText('Received.')).toBe(true);
     await client.waitForTurnTerminal(chatId, undefined, { afterIndex: marker });
     expect(failedAgain.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 2)`);
-    const next = openAi.holdNext({ matchesLastUserText: text => text.includes('Workflow needs attention') });
-    await client.post('/api/v1/workflows/runs/retry', {
-      requestId: crypto.randomUUID(), runId: run_id, operationId: view.trace[1].id, attempt: 2,
-    });
-    const retried = await withTimeout(next.received, 10000, () => 'Missing notice for the manual command retry');
-    const afterIndex = client.markEvents();
-    expect(next.releaseText('Received.')).toBe(true);
-    await client.waitForTurnTerminal(chatId, undefined, { afterIndex });
-    expect(retried.lastUserText).toContain(`retry_child_workflow("${run_id}", "${view.trace[1].id}", 3)`);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }) });
 }, 60000);
+
+test('a manual command retry still runs after the starting chat leaves bypass', async () => {
+  const environment = await startScriptedCodexTestEnvironment();
+  const { model } = environment;
+  const program = `async def run(wf, inputs):
+    await wf.ask("Continue?", choices=[{"id":"yes"}])
+    return await wf.run_shell_blocking("if test -f tried; then printf recovered; else touch tried; exit 7; fi")
+workflow(name="Retry", run=run)`;
+  model.scriptTurn([codexAssistantMessage(`<garcon-script>\nreturn start_child_workflow(source=r"""${program}""")\n</garcon-script>`)]);
+  const receipt = model.scriptHeldTurn([codexAssistantMessage('Started.')]);
+  const notice = model.scriptHeldTurn([codexAssistantMessage('Waiting for a retry.')]);
+  const report = model.scriptHeldTurn([codexAssistantMessage('Finished.')]);
+  try {
+    await withIntegrationFixture('workflow-manual-retry', async fixture => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      await client.startChat(liveCodexStartRequest({
+        chatId, projectPath: fixture.executionDirs.project,
+        command: 'Run the command', permissionMode: 'bypassPermissions',
+      }));
+      const launch = await withTimeout(receipt.requested, 15000, () => 'Missing bypass launch receipt');
+      const { run_id } = resultFromModelInput(launch.lastUserText).value as { run_id: string };
+      const beforeReceipt = client.markEvents();
+      receipt.release();
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: beforeReceipt });
+      const waiting = await waitForRunDetail(fixture, run_id, d => d.pending.length === 1);
+      await client.post('/api/v1/workflows/runs/decide', {
+        requestId: crypto.randomUUID(), runId: run_id, operationId: waiting.pending[0].operationId, choice: 'yes', fields: {},
+      });
+      const first = await withTimeout(notice.requested, 15000, () => 'Missing command notice');
+      expect(first.lastUserText).toContain('Workflow needs attention.');
+      const cursor = client.markEvents();
+      notice.release();
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      await client.waitForProcessing(chatId, false);
+      const view = await waitForRunDetail(fixture, run_id, d => d.trace[1]?.status === 'failed');
+      expect(view.trace[1].turn).toMatchObject({ kind: 'shell', exitCode: 7 });
+      const patch = { chatId, permissionMode: 'default' };
+      expect(await client.patch('/api/v1/chats/execution-settings', patch)).toMatchObject({ success: true, ...patch });
+      await client.post('/api/v1/workflows/runs/retry', {
+        requestId: crypto.randomUUID(), runId: run_id, operationId: view.trace[1].id, attempt: 1,
+      });
+      const final = await withTimeout(report.requested, 15000, () => 'Missing command report');
+      const afterIndex = client.markEvents();
+      report.release();
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex });
+      expect(final.lastUserText).toContain('Workflow completed.');
+      const done = await waitForRunDetail(fixture, run_id, d => d.run.status === 'completed');
+      expect(done.trace[1].attempts).toHaveLength(2);
+      expect(done.trace[1].turn).toMatchObject({ kind: 'shell', exitCode: 0, output: 'recovered' });
+    }, {
+      serverEnvironment: environment.serverEnvironment,
+      prepareWorkspace: environment.prepareWorkspace,
+      prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }),
+    });
+  } finally {
+    receipt.release();
+    notice.release();
+    report.release();
+    await environment.dispose();
+  }
+}, 90000);
 
 test('revoking launch rights during an answer approval leaves the question open', async () => {
   await withIntegrationFixture('workflow-answer-rights', async fixture => {
@@ -440,7 +498,7 @@ test('revoking launch rights during an answer approval leaves the question open'
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ answer_requests: 'ask' }) });
 }, 60000);
 
-test('a stall steered to a busy chat keeps its row and the final report when the run ends during delivery', async () => {
+test.each(['retained', 'revoked'])('a busy chat gets the stall and final report with access %s during steering', async access => {
   const environment = await startScriptedCodexTestEnvironment();
   const { model } = environment;
   const entered = new Deferred<void>();
@@ -474,6 +532,7 @@ test('a stall steered to a busy chat keeps its row and the final report when the
         requestId: crypto.randomUUID(), runId: run_id, operationId: view.pending[0].operationId, choice: 'yes', fields: {},
       });
       await withTimeout(entered.promise, 15000, () => 'Missing steer');
+      if (access === 'revoked') await setExecutorScriptRules(fixture, 'off');
       await client.post('/api/v1/workflows/runs/stop', { requestId: crypto.randomUUID(), runId: run_id });
       release.resolve(undefined);
       receipt.release();
@@ -482,11 +541,16 @@ test('a stall steered to a busy chat keeps its row and the final report when the
       const rows = async () => (await client.getMessages(chatId)).messages
         .map(({ message }) => message)
         .filter(message => message.type === 'transcript-notice' && message.title === 'Workflow report');
+      const received = () => model.requests().flatMap(request => request.userTexts).join('\n');
+      const header = 'Workflow needs attention. "Review"';
+      const final = 'Workflow stopped. "Review"';
       const end = Date.now() + 15000;
-      while (Date.now() < end && (await rows()).length < 2) await Bun.sleep(20);
+      while (Date.now() < end && ((await rows()).length < 2 || !received().includes(final))) await Bun.sleep(20);
+      expect(received()).toContain(`<garcon-message from="${run_id}">\n${header}`);
+      expect(received()).toContain(`<garcon-message from="${run_id}">\n${final}`);
       expect(await rows()).toMatchObject([
-        { content: expect.stringContaining('Workflow needs attention.') },
-        { content: expect.stringContaining('Workflow stopped.') },
+        { content: access === 'revoked' ? header : expect.stringContaining('retry_child_workflow') },
+        { content: final },
       ]);
     }, {
       serverEnvironment: environment.serverEnvironment,

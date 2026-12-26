@@ -20,7 +20,8 @@ use super::{WorkflowDriver, attempt::Prepared, pass::RunContext, ports::Approved
 
 const UNAVAILABLE: &str = "The workflow could not verify the starting chat's script permissions.";
 const SCOPE: &str = "The target is outside the starting chat's executor scope.";
-const APPROVAL: &str = "This step requires approval that the workflow did not receive.";
+pub(in crate::workflows) const APPROVAL: &str =
+    "This step requires approval that the workflow did not receive.";
 const DENIED: &str = "The starting chat's script permissions forbid this step.";
 
 pub(crate) struct Rights<'a> {
@@ -290,9 +291,6 @@ impl Rights<'_> {
         match self.permission(&[key]) {
             Ok(Value::Allow) => Ok(()),
             Ok(Value::Ask) if self.stored.approved.contains(&key) => Ok(()),
-            Ok(Value::Ask) if key == Key::RunChildChats => Err(
-                "This chat’s rule for running child chats changed after the workflow started. The run waits until a person sets it back to Allow. No retry was counted.",
-            ),
             Ok(Value::Ask) => Err(APPROVAL),
             _ => Err(DENIED),
         }

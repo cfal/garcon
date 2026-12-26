@@ -1,4 +1,5 @@
 use super::*;
+use crate::workflows::driver::rights::{APPROVAL, Rights};
 use garcon_contract::{
     script::{ScriptCall, ScriptObject},
     script_permissions::ScriptApprovalPresentation,
@@ -72,6 +73,7 @@ impl WorkflowRunService {
                 let answer = self
                     .plan_answer(&run, &step, action, choice, fields)
                     .await?;
+                self.driver.rights(stored)?;
                 let question = step
                     .record
                     .data
@@ -102,7 +104,11 @@ impl WorkflowRunService {
                     .check_chat_retry(id.to_owned(), key.clone())
                     .await
                     .map_err(|e| e.message)?;
-                let exact = self.retry_details(&run, &step, action, &mut details)?;
+                let rights = self.driver.rights(stored).map_err(|reason| match reason {
+                    APPROVAL => "This chat’s rule for running child chats changed after the workflow started. The run waits until a person sets it back to Allow. No retry was counted.",
+                    other => other,
+                })?;
+                let exact = Self::retry_details(&rights, &step, action, &mut details)?;
                 (
                     WorkflowHelp::Retry {
                         step: key.clone(),
@@ -117,7 +123,6 @@ impl WorkflowRunService {
         if !disclose(stored) {
             return Err("This chat no longer has access to the workflow details.".into());
         }
-        self.driver.rights(stored)?;
         Ok((
             help,
             ScriptApprovalPresentation {
@@ -129,8 +134,7 @@ impl WorkflowRunService {
     }
 
     fn retry_details(
-        &self,
-        run: &RunDetail,
+        rights: &Rights<'_>,
         step: &LinkedOperation,
         action: Option<&WorkflowAction>,
         details: &mut Vec<String>,
@@ -180,8 +184,6 @@ impl WorkflowRunService {
             details.push(format!("Command: {command}"));
             details.push(format!("Executor: {executor}"));
             details.push(format!("Folder: {folder}"));
-            let stored = run.snapshot.chat_rights.as_ref().ok_or(missing)?;
-            let rights = self.driver.rights(stored)?;
             rights.target(executor)?;
             return Ok(rights.command_needs_approval(executor));
         }
