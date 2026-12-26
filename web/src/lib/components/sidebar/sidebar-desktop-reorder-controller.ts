@@ -1,11 +1,16 @@
 import {
 	dropTargetForElements,
 	monitorForElements,
+	type ElementEventBasePayload,
 } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
 import type { DropTargetRecord, Input } from '@atlaskit/pragmatic-drag-and-drop/types';
-import { isSidebarChatDragData } from './sidebar-pragmatic-dnd';
+import { isSidebarChatDragData, type SidebarChatDragData } from './sidebar-pragmatic-dnd';
 
-type DropHandler = (source: unknown, dropTargets: DropTargetRecord[], input: Input) => void;
+type DropHandler = (
+	source: SidebarChatDragData,
+	dropTargets: DropTargetRecord[],
+	input: Input,
+) => void;
 
 export function bindSidebarDesktopReorder(
 	viewport: HTMLElement,
@@ -23,15 +28,18 @@ export function bindSidebarDesktopReorder(
 			isSidebarChatDragData(source.data) &&
 			source.data.instanceId === options.instanceId,
 	});
+	const relay =
+		(handle: DropHandler) =>
+		({ source, location }: ElementEventBasePayload): void => {
+			if (!isSidebarChatDragData(source.data)) return;
+			handle(source.data, location.current.dropTargets, location.current.input);
+		};
 	const stopMonitor = monitorForElements({
 		canMonitor: ({ source }) =>
 			isSidebarChatDragData(source.data) && source.data.instanceId === options.instanceId,
-		onDrag: ({ source, location }) =>
-			options.preview(source.data, location.current.dropTargets, location.current.input),
-		onDropTargetChange: ({ source, location }) =>
-			options.preview(source.data, location.current.dropTargets, location.current.input),
-		onDrop: ({ source, location }) =>
-			options.finish(source.data, location.current.dropTargets, location.current.input),
+		onDrag: relay(options.preview),
+		onDropTargetChange: relay(options.preview),
+		onDrop: relay(options.finish),
 	});
 	return () => {
 		stopMonitor();

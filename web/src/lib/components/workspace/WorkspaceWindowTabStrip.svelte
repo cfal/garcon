@@ -8,8 +8,6 @@
 		getNotifications,
 		getWorkspaceCoordinator,
 	} from '$lib/context';
-	import type { WorkspaceWindowId, WorkspaceWindowTabState } from '$lib/workspace/surface-types.js';
-	import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import { cn } from '$lib/utils/cn';
 	import {
 		DEFAULT_WINDOW_TAB_MINIMUM_LABELED_WIDTH,
@@ -18,95 +16,40 @@
 	import WorkspaceWindowTabMenu from './WorkspaceWindowTabMenu.svelte';
 	import WorkspaceWindowMenuRoot from './WorkspaceWindowMenuRoot.svelte';
 	import { contextMenuPrimitives } from '$lib/components/ui/menu-primitives.js';
-	import type { WorkspaceWindowSurfaceMenuItems } from './workspace-window-menu-contract.js';
 	import WorkspaceSurfaceIcon from './WorkspaceSurfaceIcon.svelte';
 	import ChatActivityIndicator from '$lib/components/chat/ChatActivityIndicator.svelte';
-	import type { WorkspaceWindowTabMeasure } from './workspace-window-add-layout.js';
 	import {
-		DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
-		type WorkspaceWindowTitlebarMetrics,
-	} from './workspace-window-chrome.js';
-	import { WorkspaceWindowTabStripState } from './workspace-window-tab-strip-state.svelte.js';
+		WorkspaceWindowTabStripState,
+		type WorkspaceWindowTabStripProps,
+	} from './workspace-window-tab-strip-state.svelte.js';
 	import X from '@lucide/svelte/icons/x';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let {
+	let props: WorkspaceWindowTabStripProps = $props();
+	const {
 		windowId,
 		tabs,
 		hiddenSurfaceIds,
 		labelFor,
 		onSelect,
-		onFocus,
 		dnd,
 		isCurrent,
-		titlebarMetrics = DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
-		isChatProcessing = () => false,
-		onVisibleChange,
-		readControlsWidth,
-		onMeasureChange,
+		titlebarMetrics,
+		isChatProcessing,
 		surfaceMenuItems,
-	}: {
-		windowId: WorkspaceWindowId;
-		tabs: WorkspaceWindowTabState;
-		hiddenSurfaceIds: readonly string[];
-		labelFor: (surfaceId: string) => string;
-		onSelect: (surfaceId: string) => void;
-		onFocus?: (surfaceId: string) => void;
-		dnd: WorkspaceWindowDndController;
-		isCurrent: boolean;
-		titlebarMetrics?: WorkspaceWindowTitlebarMetrics;
-		isChatProcessing?: (surfaceId: string) => boolean;
-		onVisibleChange?: (ids: readonly string[]) => void;
-		readControlsWidth: () => number;
-		onMeasureChange?: (measure: WorkspaceWindowTabMeasure | null) => void;
-		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
-	} = $props();
+	} = $derived(props);
 
 	const workspace = getWorkspaceCoordinator();
-	const sessions = getChatSessions();
-	const files = getFileSessions();
-	const browserTabs = getBrowserTabs();
-	const notifications = getNotifications();
 	let tabViewport: HTMLDivElement | null = $state(null);
 	let measurementRail: HTMLDivElement | null = $state(null);
 	const tabStrip = new WorkspaceWindowTabStripState({
 		workspace,
-		sessions,
-		files,
-		browserTabs,
-		notifications,
-		get windowId() {
-			return windowId;
-		},
-		get tabs() {
-			return tabs;
-		},
-		get labelFor() {
-			return labelFor;
-		},
-		get onSelect() {
-			return onSelect;
-		},
-		get onFocus() {
-			return onFocus;
-		},
-		get dnd() {
-			return dnd;
-		},
-		get isCurrent() {
-			return isCurrent;
-		},
-		get titlebarMetrics() {
-			return titlebarMetrics;
-		},
-		get onVisibleChange() {
-			return onVisibleChange;
-		},
-		get readControlsWidth() {
-			return readControlsWidth;
-		},
-		get onMeasureChange() {
-			return onMeasureChange;
+		sessions: getChatSessions(),
+		files: getFileSessions(),
+		browserTabs: getBrowserTabs(),
+		notifications: getNotifications(),
+		get props() {
+			return props;
 		},
 		get tabViewport() {
 			return tabViewport;
@@ -115,7 +58,6 @@
 			return measurementRail;
 		},
 	});
-	tabStrip.watch();
 
 	function tabTreatment(isSelected: boolean, showSelectedBackground: boolean): string {
 		if (!isSelected) return 'text-muted-foreground hover:bg-accent/60 hover:text-foreground';
@@ -174,7 +116,7 @@
 		aria-selected={measurement ? undefined : tabs.activeId === surfaceId}
 		aria-label={measurement ? undefined : labelFor(surfaceId)}
 		aria-describedby={chatIsProcessing ? processingStatusId : undefined}
-		aria-keyshortcuts={!measurement && tabStrip.supportsInlineClose(surfaceId)
+		aria-keyshortcuts={!measurement && tabStrip.hasTabActions(surfaceId)
 			? 'Delete'
 			: undefined}
 		tabindex={measurement ? -1 : tabs.activeId === surfaceId ? 0 : -1}
@@ -191,14 +133,14 @@
 		style:padding-left={tabPaddingInlineStart(renderedLabelMode)}
 		style:padding-right={tabPaddingInlineEnd(
 			renderedLabelMode,
-			tabStrip.supportsInlineClose(surfaceId),
+			tabStrip.hasTabActions(surfaceId),
 		)}
 		title={tabStrip.tooltipFor(surfaceId)}
 		draggable={!measurement && tabStrip.canDrag(surfaceId) ? true : undefined}
 		ondragstart={!measurement ? (event) => tabStrip.startTabDrag(event, surfaceId) : undefined}
-		ondragover={!measurement ? (event) => tabStrip.previewTabDrop(surfaceId, event) : undefined}
+		ondragover={!measurement ? (event) => dnd.handleTabDragOver(windowId, surfaceId, event) : undefined}
 		ondrop={!measurement ? (event) => void tabStrip.commitTabDrop(surfaceId, event) : undefined}
-		ondragend={!measurement ? () => tabStrip.endTabDrag() : undefined}
+		ondragend={!measurement ? () => dnd.endDrag() : undefined}
 		onclick={measurement ? undefined : (event) => tabStrip.clickTab(event, surfaceId)}
 		onfocus={measurement ? undefined : (event) => tabStrip.focusTab(event, surfaceId)}
 		onkeydown={measurement ? undefined : (event) => tabStrip.handleKeydown(event, surfaceId)}
@@ -230,11 +172,11 @@
 				renderedLabelMode === 'icon-only' && 'sr-only',
 			)}>{labelFor(surfaceId)}</span
 		>
-		{#if !measurement && tabStrip.supportsInlineClose(surfaceId) && renderedLabelMode !== 'icon-only'}
+		{#if !measurement && tabStrip.hasTabActions(surfaceId) && renderedLabelMode !== 'icon-only'}
 			<span
 				aria-hidden="true"
 				data-workspace-window-tab-close={surfaceId}
-				data-disabled={tabStrip.isCloseBlocked(surfaceId) ? '' : undefined}
+				data-disabled={workspace.isSurfaceCloseBlocked(surfaceId) ? '' : undefined}
 				class="pointer-events-none absolute right-0.5 top-1/2 z-10 flex -translate-y-1/2 items-center justify-center rounded text-muted-foreground opacity-0 transition-[color,background-color,opacity] group-focus-within/window-tab:pointer-events-auto group-focus-within/window-tab:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/window-tab:pointer-events-auto [@media(hover:hover)_and_(pointer:fine)]:group-hover/window-tab:opacity-100 hover:bg-accent hover:text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground/40"
 				style:height={`${titlebarMetrics.compactControlSizePx}px`}
 				style:width={`${titlebarMetrics.compactControlSizePx}px`}
@@ -248,7 +190,7 @@
 {#snippet tab(surfaceId: string, measurement = false)}
 	{@const renderedLabelMode = measurement ? 'full' : tabStrip.labelModeFor(surfaceId)}
 	{@const showInlineClose =
-		tabStrip.supportsInlineClose(surfaceId) && renderedLabelMode !== 'icon-only'}
+		tabStrip.hasTabActions(surfaceId) && renderedLabelMode !== 'icon-only'}
 	<div
 		class={tabFrameClass(renderedLabelMode)}
 		style:height={`${titlebarMetrics.controlSizePx}px`}
@@ -256,7 +198,7 @@
 		style:min-width={tabMinimumWidth(renderedLabelMode, showInlineClose)}
 		data-window-tab-measure-id={measurement ? surfaceId : undefined}
 	>
-		{#if measurement || tabStrip.singleTabMenuSurfaceId || !tabStrip.hasContextMenu(surfaceId)}
+		{#if measurement || tabStrip.singleTabMenuSurfaceId || !tabStrip.hasTabActions(surfaceId)}
 			{@render tabButton(surfaceId, measurement, {})}
 		{:else}
 			<WorkspaceWindowMenuRoot
@@ -296,7 +238,7 @@
 		aria-label={m.workspace_window_views()}
 		data-workspace-window-tabs={windowId}
 		data-workspace-tab-label-mode={tabStrip.labelMode}
-		ondragover={(event) => tabStrip.previewTabListDrop(event)}
+		ondragover={(event) => dnd.handleTabListDragOver(windowId, event)}
 		ondrop={(event) => void tabStrip.commitTabDrop(null, event)}
 	>
 		{#each tabStrip.displayedSurfaceIds as surfaceId (surfaceId)}

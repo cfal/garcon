@@ -1,115 +1,41 @@
 <script lang="ts">
-	import type { SidebarRowActions } from './sidebar-row-actions.js';
-	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
-	import { onDestroy, onMount } from 'svelte';
 	import { getAppShell, getWorkspaceWindowDnd } from '$lib/context';
 	import SidebarProjectHeaderRow from './SidebarProjectHeaderRow.svelte';
 	import SidebarExecutorHeaderRow from './SidebarExecutorHeaderRow.svelte';
 	import SidebarSectionHeaderRow from './SidebarSectionHeaderRow.svelte';
 	import SidebarVirtualSortableChatRow from './SidebarVirtualSortableChatRow.svelte';
 	import SidebarTreeGuides from './SidebarTreeGuides.svelte';
-	import {
-		showsSidebarTreeGuides,
-		type SidebarVirtualRow,
-	} from '../../sidebar/display/sidebar-virtual-chat-list';
-	import {
-		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		type SidebarDisplayOptions,
-	} from '../../sidebar/display/sidebar-display-options';
-	import type { SidebarWorkflowControls } from '../../sidebar/display/sidebar-workflow-controls';
-	import {
-		type SidebarChatReorderRequest,
-		type SidebarOrderController,
-	} from '$lib/sidebar/display/sidebar-order-controller.svelte';
-	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
+	import { showsSidebarTreeGuides } from '../../sidebar/display/sidebar-virtual-chat-list';
 	import { SidebarWorkspaceChatDragBridge } from './sidebar-workspace-chat-drag-bridge.js';
-	import { SidebarVirtualSortableChatListState } from './sidebar-virtual-sortable-chat-list-state.svelte.js';
+	import {
+		SidebarVirtualSortableChatListState,
+		type SidebarVirtualSortableChatListProps,
+	} from './sidebar-virtual-sortable-chat-list-state.svelte.js';
 
-	interface SidebarVirtualSortableChatListProps {
-		actions: SidebarRowActions;
-		rows: SidebarVirtualRow[];
-		viewportRef: HTMLElement | null;
-		viewportHeight: number;
-		selectedChatId: string | null;
-		currentTime: Date;
-		isMobile: boolean;
-		isFiltered: boolean;
-		isMultiSelectMode?: boolean;
-		isMultiSelected?: (chatId: string) => boolean;
-		displayOptions?: SidebarDisplayOptions;
-		reorder: SidebarOrderController;
-		onPersistReorder: (request: SidebarChatReorderRequest) => void;
-		newWindowEdges: WorkspaceSplitAdmissions;
-		onToggleProjectCollapsed?: (projectKey: string) => void;
-		onNewProjectChat?: (project: NewChatProjectTarget) => void;
-		workflowControls?: SidebarWorkflowControls;
-	}
-
-	let {
+	let props: SidebarVirtualSortableChatListProps = $props();
+	const {
 		actions,
-		rows,
-		viewportRef,
-		viewportHeight,
 		selectedChatId,
 		currentTime,
 		isMobile,
 		isFiltered,
-		isMultiSelectMode = false,
+		isMultiSelectMode,
 		isMultiSelected,
-		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		reorder,
-		onPersistReorder,
+		displayOptions,
 		newWindowEdges,
 		onToggleProjectCollapsed,
 		onNewProjectChat,
 		workflowControls,
-	}: SidebarVirtualSortableChatListProps = $props();
+	} = $derived(props);
 
 	let listWidth = $state(0);
 	const list = new SidebarVirtualSortableChatListState({
 		appShell: getAppShell(),
 		workspaceChatDrag: new SidebarWorkspaceChatDragBridge(getWorkspaceWindowDnd()),
-		get reorder() {
-			return reorder;
-		},
-		get onPersistReorder() {
-			return onPersistReorder;
-		},
-		get enterMultiSelect() {
-			return actions.onEnterMultiSelect;
-		},
-		get workflowControls() {
-			return workflowControls;
-		},
-		get rows() {
-			return rows;
-		},
-		get viewportRef() {
-			return viewportRef;
-		},
-		get viewportHeight() {
-			return viewportHeight;
-		},
-		get selectedChatId() {
-			return selectedChatId;
-		},
-		get isMobile() {
-			return isMobile;
-		},
-		get isFiltered() {
-			return isFiltered;
-		},
-		get isMultiSelectMode() {
-			return isMultiSelectMode;
-		},
-		get displayOptions() {
-			return displayOptions;
+		get props() {
+			return props;
 		},
 	});
-	list.watch();
-	onMount(() => list.observeRecenterRequests());
-	onMount(() => list.observeDevicePixelRatio());
-	onDestroy(() => list.dispose());
 </script>
 
 <div

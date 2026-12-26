@@ -21,7 +21,10 @@ import {
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte';
 import type { WorkspaceWindowTabMeasure } from '../workspace-window-add-layout.js';
-import type { WorkspaceWindowTitlebarMetrics } from '../workspace-window-chrome.js';
+import {
+	DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
+	type WorkspaceWindowTitlebarMetrics,
+} from '../workspace-window-chrome.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { ResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import Host from './WorkspaceWindowTabStripHost.svelte';
@@ -264,7 +267,7 @@ export function createTabStripHarness(
 			onFocus,
 			dnd,
 			isCurrent: options.isCurrent ?? true,
-			titlebarMetrics: options.titlebarMetrics,
+			titlebarMetrics: options.titlebarMetrics ?? DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
 			onVisibleChange,
 			readControlsWidth: options.readControlsWidth ?? ((): number => 0),
 			onMeasureChange,

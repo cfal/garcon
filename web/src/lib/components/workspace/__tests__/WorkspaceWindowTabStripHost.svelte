@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack, type ComponentProps } from 'svelte';
+	import { untrack } from 'svelte';
 	import {
 		setBrowserTabs,
 		setChatSessions,
@@ -16,7 +16,13 @@
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 	import type { NotificationsStore } from '$lib/stores/notifications.svelte';
 	import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
+	import { DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS } from '../workspace-window-chrome.js';
+	import type { WorkspaceWindowTabStripProps } from '../workspace-window-tab-strip-state.svelte.js';
 	import WorkspaceWindowTabStrip from '../WorkspaceWindowTabStrip.svelte';
+
+	type OptionalProps = 'isChatProcessing' | 'titlebarMetrics';
+	type TabStripTestProps = Omit<WorkspaceWindowTabStripProps, OptionalProps> &
+		Partial<Pick<WorkspaceWindowTabStripProps, OptionalProps>>;
 
 	interface FileLookup {
 		get(sessionId: string): Pick<FileViewSession, 'fullPath'> | null;
@@ -55,7 +61,7 @@
 	}: {
 		workspace: StripCoordinator;
 		notifications: Pick<NotificationsStore, 'error'>;
-		strip: ComponentProps<typeof WorkspaceWindowTabStrip>;
+		strip: TabStripTestProps;
 		fileSessions?: FileLookup;
 		browserTabs?: BrowserLookup;
 		chatSessions?: ChatLookup;
@@ -69,18 +75,7 @@
 </script>
 
 <WorkspaceWindowTabStrip
-	windowId={strip.windowId}
-	tabs={strip.tabs}
-	hiddenSurfaceIds={strip.hiddenSurfaceIds}
-	labelFor={strip.labelFor}
-	onSelect={strip.onSelect}
-	onFocus={strip.onFocus}
-	dnd={strip.dnd}
-	isCurrent={strip.isCurrent}
-	titlebarMetrics={strip.titlebarMetrics}
-	isChatProcessing={strip.isChatProcessing}
-	onVisibleChange={strip.onVisibleChange}
-	readControlsWidth={strip.readControlsWidth}
-	onMeasureChange={strip.onMeasureChange}
-	surfaceMenuItems={strip.surfaceMenuItems}
+	isChatProcessing={() => false}
+	titlebarMetrics={DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS}
+	{...strip}
 />

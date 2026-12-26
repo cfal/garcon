@@ -1,75 +1,28 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
-	import { onDestroy, type Snippet } from 'svelte';
 	import type { GitVirtualReviewRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
-	import type { GitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';
-	import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
-	import { GitVirtualDiffViewportState } from './git-virtual-diff-viewport-state.svelte.js';
+	import {
+		GitVirtualDiffViewportState,
+		type GitVirtualDiffViewportProps,
+	} from './git-virtual-diff-viewport-state.svelte.js';
 
-	interface GitVirtualDiffViewportProps {
-		layoutIdentity?: string | null;
-		reviewDocumentId?: string | null;
-		active?: boolean;
-		source: GitVirtualReviewRowSource;
-		pinFileHeaders: boolean;
-		fontSize: number;
-		scrollToRequest: { filePath: string; token: number } | null;
-		overscan?: number;
-		emptyMessage?: string;
-		onBodyDemand: (demand: GitReviewBodyDemand) => void;
-		rowSnippet: Snippet<[GitVirtualReviewRow]>;
-	}
-
-	let {
-		layoutIdentity = null,
-		reviewDocumentId = null,
-		active = true,
+	let props: GitVirtualDiffViewportProps = $props();
+	const {
 		source,
-		pinFileHeaders,
-		fontSize,
-		scrollToRequest,
-		overscan = 18,
 		emptyMessage = 'No files match the current filters.',
-		onBodyDemand,
 		rowSnippet,
-	}: GitVirtualDiffViewportProps = $props();
+	} = $derived(props);
 
 	let viewportRef = $state<HTMLDivElement | null>(null);
 	let focusedViewportElement = $state<Element | null>(null);
 	const diff = new GitVirtualDiffViewportState({
-		get layoutIdentity() {
-			return layoutIdentity;
-		},
-		get reviewDocumentId() {
-			return reviewDocumentId;
-		},
-		get active() {
-			return active;
-		},
-		get source() {
-			return source;
-		},
-		get pinFileHeaders() {
-			return pinFileHeaders;
-		},
-		get fontSize() {
-			return fontSize;
-		},
-		get scrollToRequest() {
-			return scrollToRequest;
-		},
-		get overscan() {
-			return overscan;
-		},
-		get onBodyDemand() {
-			return onBodyDemand;
+		get props() {
+			return props;
 		},
 		get viewportRef() {
 			return viewportRef;
 		},
 	});
-	diff.watch();
-	onDestroy(() => diff.dispose());
 
 	function handleViewportFocusIn(event: FocusEvent): void {
 		focusedViewportElement = event.target instanceof Element ? event.target : null;

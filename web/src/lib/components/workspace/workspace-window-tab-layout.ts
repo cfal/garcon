@@ -38,6 +38,18 @@ export function sameTabPresentation(
 	);
 }
 
+export function naturalTabsWidth(
+	order: readonly string[],
+	widths: ReadonlyMap<string, number>,
+	gap: number,
+): number | null {
+	if (order.some((surfaceId) => !widths.has(surfaceId))) return null;
+	return order.reduce(
+		(sum, surfaceId, index) => sum + (widths.get(surfaceId) ?? 0) + (index > 0 ? gap : 0),
+		0,
+	);
+}
+
 export function resolveWindowTabPresentation(input: WindowTabLayoutInput): WindowTabPresentation {
 	const {
 		order,
@@ -50,14 +62,9 @@ export function resolveWindowTabPresentation(input: WindowTabLayoutInput): Windo
 		iconWidth = DEFAULT_WINDOW_TAB_ICON_WIDTH,
 		trailingReservedWidths,
 	} = input;
-	if (order.some((surfaceId) => !widths.has(surfaceId))) {
+	const naturalWidth = naturalTabsWidth(order, widths, gap);
+	if (naturalWidth === null || naturalWidth <= availableWidth)
 		return { visibleIds: order, labelMode: 'full' };
-	}
-	const total = order.reduce(
-		(sum, surfaceId, index) => sum + (widths.get(surfaceId) ?? 0) + (index > 0 ? gap : 0),
-		0,
-	);
-	if (total <= availableWidth) return { visibleIds: order, labelMode: 'full' };
 
 	const totalGaps = Math.max(0, order.length - 1) * gap;
 	const minimumLabeledTotal = order.reduce(

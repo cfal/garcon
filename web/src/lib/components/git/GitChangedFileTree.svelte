@@ -12,10 +12,10 @@
 		type GitChangedFileTreeRow,
 	} from '$lib/git/review/git-changed-file-tree.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { indexesInRange, currentAnchor } from './git-virtual-list.js';
+	import { currentAnchor } from './git-virtual-list.js';
 	import { statusToIndexStatus } from '$lib/git/review/git-commit-file-status.js';
 	import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-	import { virtualItems as selectVirtualItems } from '$lib/virt/virtual-list-types.js';
+	import { indexesInRange, virtualItems as selectVirtualItems } from '$lib/virt/virtual-list-types.js';
 	import { nativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 
 	interface GitChangedFileTreeProps {

@@ -1,6 +1,9 @@
-import { tick, untrack } from 'svelte';
+import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
-import type { GitVirtualFileHeaderRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
+import type {
+	GitVirtualFileHeaderRow,
+	GitVirtualReviewRow,
+} from '$lib/git/review/git-virtual-review-document.svelte.js';
 import type { GitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';
 import {
@@ -12,9 +15,10 @@ import {
 	markGitReviewViewportReady,
 	pendingGitReviewViewportMilestones,
 } from '$lib/git/review/git-review-performance.js';
-import { indexesInRange, currentAnchor } from './git-virtual-list.js';
+import { currentAnchor } from './git-virtual-list.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
+	indexesInRange,
 	virtualItems as selectVirtualItems,
 	type VirtualRange,
 } from '$lib/virt/virtual-list-types.js';
@@ -22,18 +26,33 @@ import { measureVirtualRow } from './git-virtual-row-measurement.js';
 import { managedWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 import { observeTypographyChanges } from '$lib/theme/typography.js';
 
-interface GitVirtualDiffViewportOptions {
-	get layoutIdentity(): string | null;
-	get reviewDocumentId(): string | null;
-	get active(): boolean;
-	get source(): GitVirtualReviewRowSource;
-	get pinFileHeaders(): boolean;
-	get fontSize(): number;
-	get scrollToRequest(): { filePath: string; token: number } | null;
-	get overscan(): number;
-	get onBodyDemand(): (demand: GitReviewBodyDemand) => void;
-	get viewportRef(): HTMLDivElement | null;
+export interface GitVirtualDiffViewportProps {
+	layoutIdentity?: string | null;
+	reviewDocumentId?: string | null;
+	active?: boolean;
+	source: GitVirtualReviewRowSource;
+	pinFileHeaders: boolean;
+	fontSize: number;
+	scrollToRequest: ScrollRequest | null;
+	overscan?: number;
+	emptyMessage?: string;
+	onBodyDemand: (demand: GitReviewBodyDemand) => void;
+	rowSnippet: Snippet<[GitVirtualReviewRow]>;
 }
+
+interface ScrollRequest {
+	filePath: string;
+	token: number;
+}
+
+interface ServicedScroll {
+	readonly id: string;
+	readonly key: string;
+	readonly fileState: ReturnType<GitVirtualReviewRowSource['fileState']>;
+	readonly start: number;
+}
+
+const scrollRequestId = ({ token, filePath }: ScrollRequest): string => `${token}\0${filePath}`;
 
 const fallbackViewportHeight = 360;
 const scrollTargetTolerance = 0.5;
@@ -45,18 +64,13 @@ export class GitVirtualDiffViewportState {
 	readonly scrollRegionAttachment: Attachment<HTMLElement>;
 
 	#performanceRevision = $state(0);
-	#lastScrollRequestKey = '';
-	#pendingScrollRequestKey = '';
-	#scrollRequestSequence = 0;
-	#servicedScrollRequestId = '';
-	#servicedScrollRequestState: 'pending' | 'resolved' | 'terminal' | null = null;
-	#servicedScrollTargetStart = Number.NaN;
+	#pendingScroll: { readonly key: string } | null = null;
+	#servicedScroll: ServicedScroll | null = null;
 	#completedScrollRequestId = '';
 	#configuredLayoutIdentity: string | null | undefined;
 	#configuredMeasurementKey = '';
 	#configuredOverscan = Number.NaN;
 	#presentedSource: GitVirtualReviewRowSource | null = null;
-	#presentedMeasurementRevision = '';
 	#presentedSyntaxRevision: object | undefined;
 	#scrollIntentRevision = 0;
 	#demandEffectRuns = 0;
@@ -64,13 +78,12 @@ export class GitVirtualDiffViewportState {
 	#virtual: VirtualListController;
 	readonly #completeScrollRequest = (): void => {
 		this.#scrollIntentRevision += 1;
-		if (this.#servicedScrollRequestId)
-			this.#completedScrollRequestId = this.#servicedScrollRequestId;
+		if (this.#servicedScroll) this.#completedScrollRequestId = this.#servicedScroll.id;
 		this.#virtual.cancelOwnedScroll();
 	};
 
 	readonly #rowLineHeight = $derived.by(() =>
-		Math.max(18, Math.round(this.options.fontSize * 1.5)),
+		Math.max(18, Math.round(this.props.fontSize * 1.5)),
 	);
 	readonly #virtualSnapshot = $derived.by(() => this.#virtual.snapshot);
 	readonly #virtualItems = $derived.by(() =>
@@ -83,17 +96,17 @@ export class GitVirtualDiffViewportState {
 	readonly windowStart = $derived(this.#virtualItems[0]?.start ?? 0);
 	readonly renderedVirtualItems = $derived.by(() =>
 		this.#virtualItems.flatMap((virtualItem) => {
-			const row = this.options.source.rowAt(virtualItem.index);
+			const row = this.props.source.rowAt(virtualItem.index);
 			return row ? [{ virtualItem, row }] : [];
 		}),
 	);
 	readonly pinnedFileHeader = $derived.by<GitVirtualFileHeaderRow | null>(() => {
-		if (!this.options.pinFileHeaders) return null;
+		if (!this.props.pinFileHeaders) return null;
 		const firstVisibleIndex = (this.#virtualSnapshot.visibleRange ?? this.#fallbackRange(false))
 			?.startIndex;
 		if (firstVisibleIndex === undefined) return null;
 
-		const source = this.options.source;
+		const source = this.props.source;
 		const filePath = source.filePathAt(firstVisibleIndex);
 		if (!filePath) return null;
 
@@ -105,14 +118,20 @@ export class GitVirtualDiffViewportState {
 	});
 	readonly #demandedFilePaths = $derived.by(() => {
 		const range = this.#virtualSnapshot.visibleRange ?? this.#fallbackRange(false);
-		return range ? this.options.source.filePathsInRange(range.startIndex, range.endIndex + 1) : [];
+		return range ? this.props.source.filePathsInRange(range.startIndex, range.endIndex + 1) : [];
 	});
 
-	constructor(private readonly options: GitVirtualDiffViewportOptions) {
+	constructor(
+		private readonly options: {
+			get props(): GitVirtualDiffViewportProps;
+			get viewportRef(): HTMLDivElement | null;
+		},
+	) {
+		const overscan = () => this.#overscan;
 		this.#virtual = new VirtualListController({
 			initialViewportSize: fallbackViewportHeight,
 			get overscan() {
-				return options.overscan;
+				return overscan();
 			},
 			get measurementAnchor() {
 				return 'geometric' as const;
@@ -125,13 +144,6 @@ export class GitVirtualDiffViewportState {
 			this.#completeScrollRequest();
 			this.#virtual.scrollBy((direction === 'later' ? 1 : -1) * (element.clientHeight / 2));
 		});
-	}
-
-	rowAttachment(key: string): Attachment<HTMLElement> {
-		return this.#virtual.item(key);
-	}
-
-	watch(): void {
 		this.#syncMeasurements();
 		this.#remeasureOnTypographyChange();
 		this.#completeRequestsOnUserScroll();
@@ -139,19 +151,32 @@ export class GitVirtualDiffViewportState {
 		this.#reportViewportMilestones();
 		this.#serviceScrollRequests();
 		this.#traceVisibleRange();
+		onDestroy(() => this.#virtual.destroy());
 	}
 
-	dispose(): void {
-		this.#virtual.destroy();
+	private get props(): GitVirtualDiffViewportProps {
+		return this.options.props;
+	}
+
+	get #active(): boolean {
+		return this.props.active ?? true;
+	}
+
+	get #overscan(): number {
+		return this.props.overscan ?? 18;
+	}
+
+	rowAttachment(key: string): Attachment<HTMLElement> {
+		return this.#virtual.item(key);
 	}
 
 	#syncMeasurements(): void {
 		$effect.pre(() => {
-			const nextSource = this.options.source;
+			const nextSource = this.props.source;
 			const nextMeasurementRevision = nextSource.measurementRevision;
 			const nextSyntaxRevision = nextSource.syntaxRevision;
-			const nextLayoutIdentity = this.options.layoutIdentity;
-			const rowOverscan = this.options.overscan;
+			const nextLayoutIdentity = this.props.layoutIdentity ?? null;
+			const rowOverscan = this.#overscan;
 			const lineHeight = this.#rowLineHeight;
 			untrack(() => {
 				const layoutChanged = this.#configuredLayoutIdentity !== nextLayoutIdentity;
@@ -161,7 +186,6 @@ export class GitVirtualDiffViewportState {
 					this.#presentedSource !== null &&
 					(this.#presentedSource !== nextSource ||
 						this.#presentedSyntaxRevision !== nextSyntaxRevision) &&
-					this.#presentedMeasurementRevision === nextMeasurementRevision &&
 					measurementKey === this.#configuredMeasurementKey;
 				const restoreOffset = presentationOnly
 					? this.#virtual.viewportPosition?.logicalOffset
@@ -170,12 +194,8 @@ export class GitVirtualDiffViewportState {
 
 				if (layoutChanged) {
 					this.#scrollIntentRevision += 1;
-					this.#lastScrollRequestKey = '';
-					this.#pendingScrollRequestKey = '';
-					this.#scrollRequestSequence += 1;
-					this.#servicedScrollRequestId = '';
-					this.#servicedScrollRequestState = null;
-					this.#servicedScrollTargetStart = Number.NaN;
+					this.#pendingScroll = null;
+					this.#servicedScroll = null;
 					this.#completedScrollRequestId = '';
 				}
 
@@ -203,7 +223,6 @@ export class GitVirtualDiffViewportState {
 				this.#configuredLayoutIdentity = nextLayoutIdentity;
 				this.#configuredOverscan = rowOverscan;
 				this.#presentedSource = nextSource;
-				this.#presentedMeasurementRevision = nextMeasurementRevision;
 				this.#presentedSyntaxRevision = nextSyntaxRevision;
 			});
 		});
@@ -214,7 +233,7 @@ export class GitVirtualDiffViewportState {
 			observeTypographyChanges(document, () => {
 				this.#virtual.apply({
 					kind: 'reset-measurements',
-					...this.options.source.buildVirtualMeasurements(this.#rowLineHeight),
+					...this.props.source.buildVirtualMeasurements(this.#rowLineHeight),
 					anchor: currentAnchor(this.#virtual),
 				});
 				this.#virtual.remeasureAll();
@@ -245,38 +264,36 @@ export class GitVirtualDiffViewportState {
 	#publishViewportDemand(): void {
 		$effect(() => {
 			this.#demandEffectRuns += 1;
-			const isActive = this.options.active;
-			const documentId = this.options.reviewDocumentId;
+			const isActive = this.#active;
+			const documentId = this.props.reviewDocumentId;
 			const filePaths = isActive ? this.#demandedFilePaths : [];
 			if (!documentId) return;
 			this.#demandPublications += 1;
-			untrack(() => {
-				traceGitReviewDemand({
-					stage: 'viewport-demand',
-					documentId,
-					kind: 'viewport',
-					fileCount: filePaths.length,
-					firstFile: filePaths[0] ?? null,
-					lastFile: filePaths.at(-1) ?? null,
-				});
-				this.options.onBodyDemand({
-					kind: 'viewport',
-					documentId,
-					filePaths,
-				});
-			});
+			untrack(() => this.#publishDemand({ kind: 'viewport', documentId, filePaths }));
 		});
+	}
+
+	#publishDemand(demand: GitReviewBodyDemand): void {
+		traceGitReviewDemand({
+			stage: 'viewport-demand',
+			documentId: demand.documentId,
+			kind: demand.kind,
+			fileCount: demand.filePaths.length,
+			firstFile: demand.filePaths[0] ?? null,
+			lastFile: demand.filePaths.at(-1) ?? null,
+		});
+		this.props.onBodyDemand(demand);
 	}
 
 	#reportViewportMilestones(): void {
 		$effect(() => {
-			const documentId = this.options.reviewDocumentId;
-			if (!this.options.active || !documentId) return;
+			const documentId = this.props.reviewDocumentId;
+			if (!this.#active || !documentId) return;
 			const revision = this.#performanceRevision;
 			const pending = pendingGitReviewViewportMilestones(documentId);
-			if (!pending || this.options.source.rowCount === 0) return;
+			if (!pending || this.props.source.rowCount === 0) return;
 			const range = this.#virtualSnapshot.visibleRange ?? this.#fallbackRange(false);
-			if (!range || range.startIndex >= this.options.source.rowCount) return;
+			if (!range || range.startIndex >= this.props.source.rowCount) return;
 			const firstRow =
 				pending.firstRow &&
 				this.renderedVirtualItems.some(
@@ -288,11 +305,11 @@ export class GitVirtualDiffViewportState {
 			const viewportReady =
 				pending.viewportReady &&
 				!this.#demandedFilePaths.some(
-					(filePath) => this.options.source.fileState(filePath) === 'pending',
+					(filePath) => this.props.source.fileState(filePath) === 'pending',
 				);
 			if (!firstRow && !viewportReady) return;
 			const frame = requestAnimationFrame(() => {
-				if (this.options.reviewDocumentId !== documentId || !this.options.active) return;
+				if (this.props.reviewDocumentId !== documentId || !this.#active) return;
 				if (firstRow) markGitReviewFirstRow(documentId);
 				if (viewportReady) markGitReviewViewportReady(documentId);
 				this.#performanceRevision = revision + 1;
@@ -303,88 +320,52 @@ export class GitVirtualDiffViewportState {
 
 	#serviceScrollRequests(): void {
 		$effect(() => {
-			const scrollToRequest = this.options.scrollToRequest;
-			if (!scrollToRequest) {
-				this.#pendingScrollRequestKey = '';
-				this.#servicedScrollTargetStart = Number.NaN;
-				this.#scrollRequestSequence += 1;
+			const request = this.props.scrollToRequest;
+			if (!request) {
+				this.#pendingScroll = null;
+				if (this.#servicedScroll) {
+					this.#servicedScroll = { ...this.#servicedScroll, start: Number.NaN };
+				}
 				return;
 			}
-			const isActive = this.options.active;
-			if (!isActive) return;
-			const requestId = `${scrollToRequest.token}\0${scrollToRequest.filePath}`;
-			if (requestId === this.#completedScrollRequestId) return;
-			const targetIndex = this.options.source.fileStart(scrollToRequest.filePath);
+			if (!this.#active) return;
+			const id = scrollRequestId(request);
+			if (id === this.#completedScrollRequestId) return;
+			const { filePath } = request;
+			const targetIndex = this.props.source.fileStart(filePath);
 			if (targetIndex === undefined) return;
-			const targetState = this.options.source.fileState(scrollToRequest.filePath);
-			if (
-				targetState === 'terminal' &&
-				this.#servicedScrollRequestId === requestId &&
-				this.#servicedScrollRequestState === 'pending'
-			) {
-				this.#completedScrollRequestId = requestId;
+			const fileState = this.props.source.fileState(filePath);
+			const serviced = this.#servicedScroll;
+			if (fileState === 'terminal' && serviced?.id === id && serviced.fileState === 'pending') {
+				this.#completedScrollRequestId = id;
 				return;
 			}
-			const requestKey = `${requestId}\0${targetIndex}\0${targetState}`;
-			if (requestKey === this.#pendingScrollRequestKey) return;
-			const targetItem = this.#virtualSnapshot.positions.itemAt(targetIndex);
-			const targetGeometryUnchanged =
-				targetItem !== undefined &&
-				Math.abs(targetItem.start - this.#servicedScrollTargetStart) <= scrollTargetTolerance;
-			if (requestKey === this.#lastScrollRequestKey && targetGeometryUnchanged) return;
+			const key = `${id}\0${targetIndex}\0${fileState}`;
+			if (key === this.#pendingScroll?.key) return;
+			const targetStart = this.#virtualSnapshot.positions.itemAt(targetIndex)?.start;
+			if (
+				key === serviced?.key &&
+				targetStart !== undefined &&
+				Math.abs(targetStart - serviced.start) <= scrollTargetTolerance
+			)
+				return;
 			this.#scrollIntentRevision += 1;
-			this.#pendingScrollRequestKey = requestKey;
-			const requestSequence = ++this.#scrollRequestSequence;
-			const filePath = scrollToRequest.filePath;
-			const documentId = this.options.reviewDocumentId;
+			const pending = (this.#pendingScroll = { key });
 			untrack(() => {
-				if (requestKey !== this.#lastScrollRequestKey && documentId) {
-					traceGitReviewDemand({
-						stage: 'viewport-demand',
-						documentId,
-						kind: 'navigation',
-						fileCount: 1,
-						firstFile: filePath,
-						lastFile: filePath,
-					});
-					this.options.onBodyDemand({
-						kind: 'navigation',
-						documentId,
-						filePaths: [filePath],
-					});
+				const documentId = this.props.reviewDocumentId;
+				if (key !== serviced?.key && documentId) {
+					this.#publishDemand({ kind: 'navigation', documentId, filePaths: [filePath] });
 				}
 				void tick().then(() => {
-					if (
-						requestSequence !== this.#scrollRequestSequence ||
-						this.#pendingScrollRequestKey !== requestKey
-					) {
-						return;
-					}
-					if (!this.options.active) {
-						this.#pendingScrollRequestKey = '';
-						return;
-					}
-					if (
-						!this.options.scrollToRequest ||
-						`${this.options.scrollToRequest.token}\0${this.options.scrollToRequest.filePath}` !==
-							requestId
-					) {
-						this.#pendingScrollRequestKey = '';
-						return;
-					}
-					const scrollElement = this.options.viewportRef;
-					if (!scrollElement) {
-						this.#pendingScrollRequestKey = '';
-						return;
-					}
-					this.#pendingScrollRequestKey = '';
-					this.#lastScrollRequestKey = requestKey;
+					if (this.#pendingScroll !== pending) return;
+					this.#pendingScroll = null;
+					const current = this.props.scrollToRequest;
+					if (!this.#active || !this.options.viewportRef) return;
+					if (!current || scrollRequestId(current) !== id) return;
 					this.#scrollIntentRevision += 1;
-					this.#servicedScrollTargetStart =
-						this.#virtualSnapshot.positions.itemAt(targetIndex)?.start ?? Number.NaN;
+					const start = this.#virtualSnapshot.positions.itemAt(targetIndex)?.start ?? Number.NaN;
+					this.#servicedScroll = { id, key, fileState, start };
 					this.#virtual.scrollToIndex(targetIndex, { align: 'start' });
-					this.#servicedScrollRequestId = requestId;
-					this.#servicedScrollRequestState = targetState;
 				});
 			});
 		});
@@ -392,7 +373,7 @@ export class GitVirtualDiffViewportState {
 
 	#traceVisibleRange(): void {
 		$effect(() => {
-			const isActive = this.options.active;
+			const isActive = this.#active;
 			const scrollElement = this.options.viewportRef;
 			if (!scrollElement || !isGitReviewDemandTraceEnabled()) return;
 			let rangeFrame: number | null = null;
@@ -400,12 +381,12 @@ export class GitVirtualDiffViewportState {
 				const items = this.#virtualItems;
 				traceGitReviewDemand({
 					stage: 'viewport-range',
-					layoutIdentity: this.options.layoutIdentity,
-					documentId: this.options.reviewDocumentId,
+					layoutIdentity: this.props.layoutIdentity ?? null,
+					documentId: this.props.reviewDocumentId ?? null,
 					active: isActive,
 					startIndex: items[0]?.index ?? null,
 					endIndex: items.at(-1)?.index ?? null,
-					rowCount: this.options.source.rowCount,
+					rowCount: this.props.source.rowCount,
 					scrollTop: scrollElement.scrollTop,
 					demandEffectRuns: this.#demandEffectRuns,
 					publications: this.#demandPublications,
@@ -428,17 +409,17 @@ export class GitVirtualDiffViewportState {
 	}
 
 	#fallbackRange(includeOverscan: boolean): VirtualRange | null {
-		if (this.options.source.rowCount === 0) return null;
+		if (this.props.source.rowCount === 0) return null;
 		const offset = Math.max(0, this.options.viewportRef?.scrollTop ?? 0);
 		const viewportHeight = fallbackViewportHeight;
 		const startIndex = this.#virtualSnapshot.positions.itemAtOffset(offset)?.index ?? 0;
 		const endIndex =
 			this.#virtualSnapshot.positions.itemAtOffset(offset + viewportHeight)?.index ??
-			this.options.source.rowCount - 1;
-		const extra = includeOverscan ? Math.max(0, Math.floor(this.options.overscan)) : 0;
+			this.props.source.rowCount - 1;
+		const extra = includeOverscan ? Math.max(0, Math.floor(this.#overscan)) : 0;
 		return {
 			startIndex: Math.max(0, startIndex - extra),
-			endIndex: Math.min(this.options.source.rowCount - 1, endIndex + extra),
+			endIndex: Math.min(this.props.source.rowCount - 1, endIndex + extra),
 		};
 	}
 
@@ -450,7 +431,7 @@ export class GitVirtualDiffViewportState {
 	): void {
 		void tick().then(() => {
 			if (
-				this.options.source !== nextSource ||
+				this.props.source !== nextSource ||
 				nextSource.measurementRevision !== measurementRevision ||
 				this.#scrollIntentRevision !== intentRevision
 			) {
