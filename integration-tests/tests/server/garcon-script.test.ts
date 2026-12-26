@@ -594,9 +594,9 @@ test('committed assistant script returns its captured chat ID to the next provid
 
 const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/gu;
 const LIMIT_RESULT_CODE = 'COMMAND_LIMIT_REACHED';
-const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive.';
+const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.';
 
-test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a watch still arrives and a new message restores 25', async () => {
+test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a watch still arrives without resetting the limit and a new message restores 25', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
     await withIntegrationFixture('garcon-script-command-limit', async (fixture) => {
@@ -638,6 +638,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       const toolBarriers: Array<string | undefined> = [];
       let watchInputText = '';
       let watchResults: Array<Record<string, unknown>> = [];
+      let afterWatchToolResult: string | undefined;
       let secondChain: Array<Record<string, unknown>> = [];
 
       for (let step = 1; step <= 25; step++) {
@@ -708,22 +709,31 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       environment.model.scriptTurn((request) => {
         watchInputText = request.lastUserText;
         watchResults = resultsIn(request);
-        return [claudeText('Watch notice received without new commands.')];
+        return [
+          claudeText('<garcon-script>return 4242</garcon-script>'),
+          claudeToolUse('toolu_after_watch', 'Bash', { command: 'true' }),
+        ];
+      });
+      environment.model.scriptTurn((request) => {
+        afterWatchToolResult = request.toolResults.at(-1)?.toolUseId;
+        return [claudeText('Later block after watch silent')];
       });
       await withTimeout(childRequest.received, 15_000, () => 'Missing child request');
       const watchCursor = client.markEvents();
       expect(childRequest.releaseText('Synthetic child result for watch')).toBe(true);
-      await waitForText('Watch notice received without new commands.', watchCursor, 60_000);
+      await waitForText('Later block after watch silent', watchCursor, 60_000);
       await client.waitForProcessing(chatId, false);
       expect(watchInputText).toContain('<garcon-script-result>');
       expect(watchResults.at(-1)).toMatchObject({ status: 'ok', value: { watch_id: watchId } });
       expect((watchResults.at(-1)!.value as { turns: Array<Record<string, unknown>> }).turns).toEqual([
         expect.objectContaining({ status: 'completed', text: 'Synthetic child result for watch' }),
       ]);
-      expect(environment.model.requests()).toHaveLength(32);
+      expect(afterWatchToolResult).toBe('toolu_after_watch');
+      expect(environment.model.requests()).toHaveLength(33);
       const afterWatch = await transcriptState();
-      expect(afterWatch.uses).toBe(30);
+      expect(afterWatch.uses).toBe(31);
       expect(afterWatch.results).toHaveLength(26);
+      expect(afterWatch.results.filter(result => result.status === 'ok')).toHaveLength(25);
       expect(afterWatch.notices).toHaveLength(1);
 
       for (let step = 1; step <= 25; step++) {
@@ -743,7 +753,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       await client.waitForProcessing(chatId, false);
       expect(secondChain.map(result => result.value)).toEqual(Array.from({ length: 25 }, (_, index) => index + 101));
       expect(secondChain.every(result => result.status === 'ok')).toBe(true);
-      expect(environment.model.requests()).toHaveLength(58);
+      expect(environment.model.requests()).toHaveLength(59);
       const afterSecond = await transcriptState();
       expect(afterSecond.results).toHaveLength(51);
       expect(afterSecond.notices).toHaveLength(1);

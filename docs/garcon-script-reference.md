@@ -573,14 +573,16 @@ The private dictionary commits on success. Prior effects survive later errors.
 
 Between new input a chat can run 25 script blocks, including reading calls.
 One script block counts as one command regardless of how many host calls it
-makes. The next block is not run: Garcon adds one chat notice and, with Script
-on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED` error:
-"Not run: 25 commands used since the last message. Sum up what is done, name
-open helper chats, and wait for a new message. Further blocks get no answer.
-Watch notices and workflow reports still arrive." Later blocks add no notice
-and get no result. Watch notices, workflow reports and script results neither
-count toward nor reset this budget; new input restores it. Turning Script off,
-stopping the chat or revoking its rights suppresses the answer.
+makes. The next script block is not run: Garcon adds one chat notice and, with
+Script on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED`
+error: "Not run: 25 commands used since the last message. Sum up what is done,
+name open helper chats, and wait for a new message. Further blocks get no
+answer. Watch notices and workflow reports still arrive, but allow no further
+blocks." Later blocks add no notice and get no result. Watch notices, workflow
+reports and script results bring no new commands and neither count toward nor
+reset this budget; only new input restores it. If the refused command is an
+old XML command, only the notice appears. Turning Script off, stopping the
+chat or revoking its rights suppresses the answer.
 
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
@@ -601,7 +603,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
-| `COMMAND_LIMIT_REACHED` | Stop emitting blocks. Sum up what is done, name open helper chats and wait for a new message. Further blocks get no answer. |
+| `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 

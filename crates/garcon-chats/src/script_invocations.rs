@@ -45,6 +45,7 @@ const MAX_REQUESTS: usize = 128;
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_COMMANDS_PER_INPUT: usize = 25;
+pub const COMMAND_LIMIT_ERROR_CODE: &str = "COMMAND_LIMIT_REACHED";
 
 pub enum ScriptAdmission {
     Run,
@@ -55,6 +56,7 @@ pub enum ScriptAdmission {
 #[derive(Debug, Default)]
 pub struct ScriptReplyChain {
     commands: Cell<usize>,
+    generation: Cell<u64>,
     lifetime: CancellationToken,
 }
 
@@ -73,13 +75,30 @@ impl ScriptReplyChain {
         ScriptAdmission::Refused
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub fn still_exhausted(&self, generation: u64) -> bool {
+        !self.lifetime.is_cancelled()
+            && self.generation.get() == generation
+            && self.commands.get() > MAX_COMMANDS_PER_INPUT
+    }
+
     pub fn restart_budget(&self) {
         self.commands.set(0);
+        self.generation.set(self.generation.get().saturating_add(1));
     }
 
     pub fn lifetime(&self) -> &CancellationToken {
         &self.lifetime
     }
+}
+
+fn command_limit_message() -> String {
+    format!(
+        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks."
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -289,6 +308,7 @@ struct Pending {
 enum InvocationInput {
     Script(Result<String, ScriptFrameError>),
     Legacy(Box<garcon_contract::garcon_commands::GarconEdgeCommand>),
+    Limit { generation: u64 },
 }
 
 #[derive(Default)]
@@ -411,6 +431,25 @@ impl ScriptInvocations {
         )
     }
 
+    pub fn enqueue_limit_answer(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        invocation_id: &str,
+        ordinal: u64,
+        at: &str,
+        generation: u64,
+        observation: Option<garcon_base::subscription::Subscription>,
+    ) -> bool {
+        self.enqueue_input(
+            origin,
+            invocation_id,
+            ordinal,
+            at,
+            InvocationInput::Limit { generation },
+            observation,
+        )
+    }
+
     fn enqueue_input(
         self: &Rc<Self>,
         origin: &ScriptInvocationOrigin,
@@ -426,11 +465,12 @@ impl ScriptInvocations {
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
         }
+        let limit = matches!(input, InvocationInput::Limit { .. });
         let chat = origin.ledger_key.chat_id();
         let mut chats = self.chats.borrow_mut();
         let spawn = !chats.contains_key(chat);
         let fifo = chats.entry(chat.to_owned()).or_default();
-        if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+        if !limit && fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -634,6 +674,28 @@ impl ScriptInvocations {
                     .ports
                     .legacy(&invocation, *command, &ScriptBudget::new(deadline), signal)
                     .await;
+            }
+            InvocationInput::Limit { generation } => {
+                if current() && origin.reply_chain.still_exhausted(generation) {
+                    let chain = origin.reply_chain.clone();
+                    let guard: ScriptDisclosureGuard =
+                        Rc::new(move || chain.still_exhausted(generation));
+                    let result = ScriptResultEnvelope::failure(
+                        origin.view_id.to_string(),
+                        invocation.ordinal,
+                        diagnostic(
+                            ScriptErrorPhase::Limit,
+                            COMMAND_LIMIT_ERROR_CODE,
+                            &command_limit_message(),
+                        ),
+                        ScriptPersistStatus::Unchanged,
+                    );
+                    return self
+                        .ports
+                        .finish(&invocation, result, None, vec![guard], signal)
+                        .await;
+                }
+                return Ok(());
             }
         };
         let mut evidence = HostEvidence::default();

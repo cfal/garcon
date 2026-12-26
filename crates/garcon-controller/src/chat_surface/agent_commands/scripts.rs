@@ -5,18 +5,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{
-    keyed_lock::LockAborted,
-    log::{Logger, create_logger},
-    subscription::Subscription,
-};
+use garcon_base::{keyed_lock::LockAborted, subscription::Subscription};
 use garcon_chats::{
     agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget, ScriptDisclosureGuard,
-        ScriptHostOutcome, ScriptHostRequest, ScriptInvocation, ScriptInvocationOrigin,
-        ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
+        COMMAND_LIMIT_ERROR_CODE, MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget,
+        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
+        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -31,8 +27,7 @@ use garcon_contract::{
         resolve_script_policy, script_policy_permission,
     },
     script_result::{
-        ScriptErrorPhase, ScriptOutcomeStored, ScriptPersistStatus, ScriptResultEnvelope,
-        ScriptResultError, ScriptResultStatus, ScriptReturnKind,
+        ScriptOutcomeStored, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind,
     },
 };
 use garcon_execution::{
@@ -51,7 +46,7 @@ use garcon_ledger::{
 };
 use garcon_remote_client::executor_manager::ExecutorManager;
 use garcon_stores::settings::SettingsStore;
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::sync::CancellationToken;
 
 use crate::execution::ExecutionHandles;
 use crate::script_permissions::broker::ScriptApprovalBroker;
@@ -65,17 +60,10 @@ use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;
 const COMMAND_LIMIT_NOTICE_TITLE: &str = "Agent commands";
-const COMMAND_LIMIT_ERROR_CODE: &str = "COMMAND_LIMIT_REACHED";
 
 fn command_limit_notice() -> String {
     format!(
         "Garcon did not run this agent command. An agent can run {MAX_COMMANDS_PER_INPUT} commands before the chat receives a new message."
-    )
-}
-
-fn command_limit_message() -> String {
-    format!(
-        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive."
     )
 }
 
@@ -350,7 +338,6 @@ struct Ports {
     coordinator: Rc<ChatExecutionCoordinator>,
     chains: ReplyChains,
     operations: Operations,
-    tasks: TaskTracker,
 }
 
 enum OriginRefusal {
@@ -528,49 +515,6 @@ impl Ports {
             );
         }
         admission
-    }
-
-    fn answer_command_limit(
-        self: &Rc<Self>,
-        origin: &mut ScriptInvocationOrigin,
-        script: &CommittedScript<'_>,
-    ) {
-        let observation = self.observe_script(origin, script.request_ordinal);
-        let invocation = ScriptInvocation {
-            origin: origin.clone(),
-            invocation_id: script.invocation_id.to_owned(),
-            ordinal: script.request_ordinal,
-            at: script.at.to_owned(),
-        };
-        let signal = invocation.origin.reply_chain.lifetime().child_token();
-        if signal.is_cancelled() {
-            return;
-        }
-        let result = ScriptResultEnvelope::failure(
-            invocation.origin.view_id.to_string(),
-            invocation.ordinal,
-            ScriptResultError {
-                phase: ScriptErrorPhase::Limit,
-                code: COMMAND_LIMIT_ERROR_CODE.to_owned(),
-                message: command_limit_message(),
-                line: None,
-                call_index: None,
-                function: None,
-            },
-            ScriptPersistStatus::Unchanged,
-        );
-        let ports = self.clone();
-        self.tasks.spawn_local(async move {
-            let _observation = observation;
-            if ports
-                .finish(&invocation, result, None, Vec::new(), &signal)
-                .await
-                .is_err()
-            {
-                create_logger("chat:script")
-                    .warn("Command limit result could not be recorded or delivered.");
-            }
-        });
     }
 
     fn commit_policy_denials(
@@ -760,12 +704,22 @@ impl ScriptInvocationPorts for Ports {
                 self.operations.usage.suppressed(kind, reason);
             }
         };
+        let mut disclosures = disclosures;
+        if result
+            .error
+            .as_ref()
+            .is_some_and(|error| error.code == COMMAND_LIMIT_ERROR_CODE)
+        {
+            let settings = self.scope.settings.clone();
+            let chat = chat.to_owned();
+            disclosures.push(Rc::new(move || !settings.is_archived(&chat)));
+        }
         let published = self
             .scope
             .publish(
                 origin,
                 signal,
-                || true,
+                || disclosures.iter().all(|guard| guard()),
                 || {
                     let Some(outcome) = result.stored_outcome(
                         &invocation.invocation_id,
@@ -869,7 +823,6 @@ impl ChatScripts {
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
-            tasks: TaskTracker::new(),
             operations: Operations {
                 workflows: Default::default(),
                 feeds: services.feeds,
@@ -947,7 +900,7 @@ impl ChatScripts {
                                 event.view_id,
                             ) {
                                 ScriptAdmission::Run => {
-                                    let queued = match operation {
+                                    let _ = match operation {
                                         CommittedOperation::Script(script) => {
                                             let observation = ports.observe_script(
                                                 &mut origin,
@@ -970,13 +923,20 @@ impl ChatScripts {
                                                 command.command.clone(),
                                             ),
                                     };
-                                    if !queued {
-                                        break;
-                                    }
                                 }
                                 ScriptAdmission::LimitReached => {
                                     if let CommittedOperation::Script(script) = operation {
-                                        ports.answer_command_limit(&mut origin, script);
+                                        let generation = origin.reply_chain.generation();
+                                        let observation = ports
+                                            .observe_script(&mut origin, script.request_ordinal);
+                                        let _ = driver.enqueue_limit_answer(
+                                            &origin,
+                                            script.invocation_id,
+                                            script.request_ordinal,
+                                            script.at,
+                                            generation,
+                                            observation,
+                                        );
                                     }
                                     break;
                                 }
@@ -1119,13 +1079,11 @@ impl ChatScripts {
         self.driver.shutdown();
         self.ports.operations.children.shutdown();
         self.ports.chains.cancel_all();
-        self.ports.tasks.close();
     }
 
     pub(super) async fn drain(&self) {
         self.driver.drain().await;
         self.ports.operations.children.drain().await;
-        self.ports.tasks.wait().await;
     }
 }
 

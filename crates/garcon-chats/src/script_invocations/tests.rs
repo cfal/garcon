@@ -1604,3 +1604,147 @@ async fn failed_steps_show_typed_details_but_refuse_malformed_ones() {
         })
         .await;
 }
+
+const LIMIT_TEXT: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.";
+
+fn exhausted_chain() -> Rc<ScriptReplyChain> {
+    let chain = Rc::new(ScriptReplyChain::default());
+    for _ in 0..MAX_COMMANDS_PER_INPUT {
+        assert!(matches!(chain.admit(), ScriptAdmission::Run));
+    }
+    assert!(matches!(chain.admit(), ScriptAdmission::LimitReached));
+    chain
+}
+
+#[test]
+fn reply_chain_exhaustion_guard_tracks_generation_and_lifetime() {
+    let chain = ScriptReplyChain::default();
+    assert!(!chain.still_exhausted(chain.generation()));
+    for _ in 0..MAX_COMMANDS_PER_INPUT {
+        assert!(matches!(chain.admit(), ScriptAdmission::Run));
+    }
+    let budget_generation = chain.generation();
+    assert!(!chain.still_exhausted(budget_generation));
+    assert!(matches!(chain.admit(), ScriptAdmission::LimitReached));
+    assert!(chain.still_exhausted(budget_generation));
+    assert!(matches!(chain.admit(), ScriptAdmission::Refused));
+    assert!(chain.still_exhausted(budget_generation));
+
+    chain.restart_budget();
+    assert!(!chain.still_exhausted(budget_generation));
+    assert_ne!(chain.generation(), budget_generation);
+    for _ in 0..=MAX_COMMANDS_PER_INPUT {
+        chain.admit();
+    }
+    let next_generation = chain.generation();
+    assert_eq!(next_generation, budget_generation + 1);
+    assert!(chain.still_exhausted(next_generation));
+    assert!(!chain.still_exhausted(budget_generation));
+
+    chain.lifetime().cancel();
+    assert!(!chain.still_exhausted(next_generation));
+}
+
+#[tokio::test]
+async fn limit_answer_queues_beyond_eight_without_overtaking_or_running() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let chain = exhausted_chain();
+            let mut base = origin("synthetic-run");
+            base.reply_chain = chain.clone();
+            let scripts = ScriptInvocations::new(ports.clone());
+
+            assert!(scripts.enqueue(&base, 1, "", Ok("return 1")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            for ordinal in 2..=8 {
+                assert!(scripts.enqueue(&base, ordinal, "", Ok("return 1")));
+            }
+            assert!(!scripts.enqueue(&base, 9, "", Ok("return 9")));
+
+            assert!(scripts.enqueue_limit_answer(
+                &base,
+                "00000000-0000-4000-8000-000000000026",
+                26,
+                "",
+                chain.generation(),
+                None,
+            ));
+            assert_eq!(ports.requests.borrow().len(), 1);
+
+            for _ in 0..8 {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 8);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 9);
+            let ordinals: Vec<u64> = results.iter().map(|(ordinal, _)| *ordinal).collect();
+            assert_eq!(ordinals, vec![1, 2, 3, 4, 5, 6, 7, 8, 26]);
+            let (ordinal, limit) = &results[8];
+            assert_eq!(*ordinal, 26);
+            assert_eq!(limit.status, ScriptResultStatus::Error);
+            assert_eq!(limit.persist_status, ScriptPersistStatus::Unchanged);
+            assert_eq!(limit.value, ScriptReturn::Silent);
+            let error = limit.error.as_ref().unwrap();
+            assert_eq!(error.code, "COMMAND_LIMIT_REACHED");
+            assert_eq!(error.phase, ScriptErrorPhase::Limit);
+            assert_eq!(error.message, LIMIT_TEXT);
+            assert!(limit.to_control_input().is_some());
+            assert_eq!(
+                ports.finished_with_current_disclosures.borrow().as_slice(),
+                [true; 9]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queued_limit_answer_drops_when_budget_restarts_before_it_runs() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let chain = exhausted_chain();
+            let mut base = origin("synthetic-run");
+            base.reply_chain = chain.clone();
+            let scripts = ScriptInvocations::new(ports.clone());
+
+            assert!(scripts.enqueue(&base, 1, "", Ok("return 1")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            assert!(scripts.enqueue_limit_answer(
+                &base,
+                "00000000-0000-4000-8000-000000000026",
+                2,
+                "",
+                chain.generation(),
+                None,
+            ));
+
+            chain.restart_budget();
+            assert!(!chain.still_exhausted(chain.generation().wrapping_sub(1)));
+
+            ports
+                .replies
+                .borrow_mut()
+                .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 1);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].0, 1);
+        })
+        .await;
+}

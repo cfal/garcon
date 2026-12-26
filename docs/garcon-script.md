@@ -110,13 +110,13 @@ Falling through can still leave a transcript outcome. It does not wake a new
 turn on its own. An agent can run 25 commands before the chat receives new
 input. One script block is one command, however many functions it calls, and
 reading calls count. Garcon does not run further ones and shows one notice in
-the chat. With Script on, that first refused block also gets one
+the chat. With Script on, a first refused script block also gets one
 `COMMAND_LIMIT_REACHED` script error telling the agent to sum up, name open
 helper chats and wait for a new message. Later blocks get no notice and no
-answer. Watch notices and workflow reports still arrive; they do not count
-toward the limit or reset it. A script result or a child notification is not
-new input. New input restores the 25 commands. Stop invalidates pending work
-and approvals. Completed effects remain.
+answer. Watch notices and workflow reports still arrive, but allow no further
+blocks; they do not count toward or reset the limit. A script result or a child
+notification is not new input. New input restores the 25 commands. Stop
+invalidates pending work and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
 The chat-private `persist` dictionary is available whenever Script is on. Mutate entries

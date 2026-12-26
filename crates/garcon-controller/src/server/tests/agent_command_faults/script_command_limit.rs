@@ -1,8 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use garcon_chats::script_invocations::MAX_COMMANDS_PER_INPUT;
 use garcon_contract::{chat_types::ChatMessage, script_result::ScriptResultStatus};
-use garcon_ledger::presentation::ledger_row_to_message;
+use garcon_ledger::{
+    contracts::{LedgerRow, LedgerUserInputDetail},
+    presentation::ledger_row_to_message,
+    service::AppendInput,
+};
 
 use super::{
     provider::HeldRun,
@@ -15,7 +19,7 @@ use super::{
 
 const LIMIT: usize = MAX_COMMANDS_PER_INPUT;
 const LIMIT_CODE: &str = "COMMAND_LIMIT_REACHED";
-const LIMIT_MESSAGE: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive.";
+const LIMIT_MESSAGE: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.";
 
 fn activity_store(f: &Fixture) -> Rc<garcon_chats::script_activities::ScriptActivityStore> {
     f.controller.chats().script_activities.clone()
@@ -86,6 +90,13 @@ fn limit_outcome_rows(f: &Fixture) -> Vec<LedgerRow> {
         .collect()
 }
 
+fn invocation_id(row: &LedgerRow) -> String {
+    notice_value(row).unwrap()["invocationId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 fn agent_inputs_with(provider: &Provider, needle: &str) -> Vec<String> {
     let steers = provider.steers.borrow();
     let resumed = provider.resumed.borrow();
@@ -97,18 +108,14 @@ fn agent_inputs_with(provider: &Provider, needle: &str) -> Vec<String> {
         .collect()
 }
 
-fn parse_limit_agent_input(input: &str) -> Value {
+fn assert_limit_agent_input(input: &str) -> u64 {
+    assert!(input.contains(LIMIT_MESSAGE), "{input}");
     let json = input
         .split("<garcon-script-result>\n")
         .nth(1)
         .and_then(|rest| rest.split("\n</garcon-script-result>").next())
         .expect("script result frame");
-    garcon_js::json::from_str(json).unwrap()
-}
-
-fn assert_limit_agent_input(input: &str) -> u64 {
-    assert!(input.contains(LIMIT_MESSAGE), "{input}");
-    let value = parse_limit_agent_input(input);
+    let value: Value = garcon_js::json::from_str(json).unwrap();
     assert_eq!(value["status"], json!("error"));
     assert_eq!(value["persistStatus"], json!("unchanged"));
     assert_eq!(value["error"]["phase"], json!("limit"));
@@ -186,6 +193,85 @@ async fn settle(f: &Fixture) {
         .await
         .unwrap();
     f.ledger.drain_commit_notifications().await;
+}
+
+fn commit_person_input(f: &Fixture, tag: &str) {
+    let ChatMessage::User(input) =
+        message("user-message", AT, &format!("Synthetic person input {tag}"))
+    else {
+        panic!("expected user message");
+    };
+    f.with_writer(CHAT, || {
+        f.ledger.append_input_and_compose(
+            CHAT,
+            AppendInput {
+                view_id: &f.view,
+                detail: &LedgerUserInputDetail {
+                    client_message_id: Some(format!("synthetic-limit-input-{tag}")),
+                    message: input,
+                    attachments: vec![],
+                    steer: false,
+                    preamble_boundary: None,
+                    preamble_prefix_receipt: None,
+                },
+                excluded_ordinals: None,
+                preamble_boundary: None,
+                preambles: &[],
+            },
+        )
+    })
+    .unwrap();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Revocation {
+    BudgetReset,
+    ScriptsOff,
+    Fenced,
+    Archived,
+    Stopped,
+}
+
+const REVOCATIONS: [Revocation; 5] = [
+    Revocation::BudgetReset,
+    Revocation::ScriptsOff,
+    Revocation::Fenced,
+    Revocation::Archived,
+    Revocation::Stopped,
+];
+
+async fn apply_revocation(f: &Fixture, run: &str, revocation: Revocation) {
+    match revocation {
+        Revocation::BudgetReset => commit_person_input(f, "budget-reset"),
+        Revocation::ScriptsOff => {
+            let settings = f.controller.chats().settings.clone();
+            let mut policy = settings.script_policy().unwrap();
+            policy.local_script.limit = serde_json::from_value(json!("off")).unwrap();
+            settings.set_script_policy(policy).await.unwrap();
+        }
+        Revocation::Fenced => f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .registry
+            .runtime_sessions()
+            .fence_script_producer(CHAT, run),
+        Revocation::Archived => {
+            let settings = f.controller.chats().settings.clone();
+            timeout(WAIT, settings.toggle_archive(CHAT))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(settings.is_archived(CHAT));
+        }
+        Revocation::Stopped => {
+            timeout(WAIT, f.execution().stop_active_turn(CHAT))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
 }
 
 #[tokio::test]
@@ -275,12 +361,12 @@ async fn limit_refusal_answers_agent_once_and_stays_silent_until_new_input() {
 }
 
 #[tokio::test]
-async fn limit_answer_survives_a_full_waiting_queue() {
+async fn limit_answer_waits_behind_full_queue_without_overtaking_accepted_blocks() {
     LocalSet::new()
         .run_until(async {
             let (f, provider, _held, _run) = open_limit_fixture().await;
-            publish_blocks(&f, 1..=LIMIT - 8).await;
-            assert_eq!(activity_store(&f).len(), 0);
+            publish_blocks(&f, 1..=(LIMIT - 8)).await;
+            assert_eq!(outcome_rows(&f).len(), LIMIT - 8);
 
             let (holder, release) = hold_chat_mutation_lock(&f).await;
             let waiting: Vec<String> = ((LIMIT - 7)..=LIMIT)
@@ -292,15 +378,12 @@ async fn limit_answer_survives_a_full_waiting_queue() {
 
             publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
             wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            assert_eq!(
-                activity_store(&f).len(),
-                8,
-                "the limit answer must bypass the full eight-block queue"
-            );
+            assert_eq!(activity_store(&f).len(), 8);
 
             release_lock(&f, holder, release).await;
             wait_until(|| {
-                limit_outcome_rows(&f).len() == 1
+                activity_store(&f).is_empty()
+                    && outcome_rows(&f).len() == LIMIT + 1
                     && agent_inputs_with(&provider, LIMIT_CODE).len() == 1
             })
             .await;
@@ -309,63 +392,252 @@ async fn limit_answer_survives_a_full_waiting_queue() {
             let rows = f.rows(CHAT).unwrap();
             let requests = script_notices(&rows, "script-request");
             assert_eq!(requests.len(), LIMIT + 1);
+            let outcomes = outcome_rows(&f);
+            let by_invocation: HashMap<String, u64> = outcomes
+                .iter()
+                .map(|row| (invocation_id(row), row.ordinal))
+                .collect();
+            let limit_ordinal = limit_outcome_rows(&f)[0].ordinal;
+            for request in &requests[(LIMIT - 8)..LIMIT] {
+                let outcome_ordinal = by_invocation[&invocation_id(request)];
+                assert!(
+                    outcome_ordinal < limit_ordinal,
+                    "an accepted block outcome must commit before the limit answer"
+                );
+            }
             let limits = limit_outcome_rows(&f);
             assert_limit_outcome(&limits[0], requests[LIMIT]);
-            let inputs = agent_inputs_with(&provider, LIMIT_CODE);
             assert_eq!(
-                assert_limit_agent_input(&inputs[0]),
+                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
                 requests[LIMIT].ordinal
             );
             assert_eq!(command_limit_notices(&rows).len(), 1);
-            wait_until(|| activity_store(&f).is_empty()).await;
             f.close().await;
         })
         .await;
 }
 
-enum Revocation {
-    ScriptsOff,
-    Fenced,
-}
-
-async fn assert_suppressed_limit_after_revocation(revocation: Revocation) {
+#[tokio::test]
+async fn limit_answer_follows_five_accepted_blocks_from_one_message() {
     LocalSet::new()
-        .run_until(async move {
-            let (f, provider, _held, run) = open_limit_fixture().await;
-            publish_blocks(&f, 1..=LIMIT).await;
+        .run_until(async {
+            let (f, provider, _held, _run) = open_limit_fixture().await;
+            publish_blocks(&f, 1..=(LIMIT - 5)).await;
+
             let (holder, release) = hold_chat_mutation_lock(&f).await;
-            publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
-            wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
-            match revocation {
-                Revocation::ScriptsOff => disable_local_scripts(&f).await,
-                Revocation::Fenced => f
-                    .controller
-                    .chats()
-                    .execution
-                    .runtime
-                    .registry
-                    .runtime_sessions()
-                    .fence_script_producer(CHAT, &run),
-            }
+            let batch: Vec<String> = ((LIMIT - 4)..=(LIMIT + 1))
+                .map(|index| script_request(&format!("return {index}")))
+                .collect();
+            assert_eq!(batch.len(), 6);
+            publish_active_batch(&f, &batch);
+            wait_until(|| {
+                command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1
+                    && activity_store(&f).len() == 6
+            })
+            .await;
             release_lock(&f, holder, release).await;
-            assert!(limit_outcome_rows(&f).is_empty());
-            assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
-            assert_eq!(provider.start_count.get(), 0);
+            wait_until(|| {
+                activity_store(&f).is_empty()
+                    && outcome_rows(&f).len() == LIMIT + 1
+                    && agent_inputs_with(&provider, LIMIT_CODE).len() == 1
+            })
+            .await;
+            settle(&f).await;
+
+            let rows = f.rows(CHAT).unwrap();
+            let requests = script_notices(&rows, "script-request");
+            let outcomes = outcome_rows(&f);
+            let by_invocation: HashMap<String, u64> = outcomes
+                .iter()
+                .map(|row| (invocation_id(row), row.ordinal))
+                .collect();
+            let limits = limit_outcome_rows(&f);
+            assert_eq!(limits.len(), 1);
+            assert_limit_outcome(&limits[0], requests[LIMIT]);
+            for request in &requests[(LIMIT - 5)..LIMIT] {
+                assert!(by_invocation[&invocation_id(request)] < limits[0].ordinal);
+            }
+            assert_eq!(command_limit_notices(&rows).len(), 1);
             f.close().await;
-            assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
-            assert_eq!(provider.start_count.get(), 0);
         })
         .await;
 }
 
 #[tokio::test]
-async fn limit_answer_is_not_sent_when_scripts_turn_off_before_delivery() {
-    assert_suppressed_limit_after_revocation(Revocation::ScriptsOff).await;
+async fn committed_blocks_count_through_first_refusal_when_queue_is_full() {
+    LocalSet::new()
+        .run_until(async {
+            let (f, provider, _held, _run) = open_limit_fixture().await;
+            publish_blocks(&f, 1..=(LIMIT - 9)).await;
+            assert_eq!(outcome_rows(&f).len(), LIMIT - 9);
+
+            let (holder, release) = hold_chat_mutation_lock(&f).await;
+            let waiting: Vec<String> = ((LIMIT - 8)..=(LIMIT - 1))
+                .map(|index| script_request(&format!("return {index}")))
+                .collect();
+            assert_eq!(waiting.len(), 8);
+            publish_active_batch(&f, &waiting);
+            wait_until(|| activity_store(&f).len() == 8).await;
+
+            publish_active_batch(
+                &f,
+                &[
+                    script_request(&format!("return {LIMIT}")),
+                    script_request(&format!("return {}", LIMIT + 1)),
+                ],
+            );
+            wait_until(|| command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1).await;
+            assert_eq!(activity_store(&f).len(), 8);
+            release_lock(&f, holder, release).await;
+            wait_until(|| activity_store(&f).is_empty()).await;
+            settle(&f).await;
+
+            publish_blocks(&f, LIMIT + 2..=(LIMIT + 2)).await;
+            settle(&f).await;
+
+            let rows = f.rows(CHAT).unwrap();
+            let requests = script_notices(&rows, "script-request");
+            assert_eq!(requests.len(), LIMIT + 2);
+            let outcomes = outcome_rows(&f);
+            assert_eq!(outcomes.len(), LIMIT);
+            let answered: BTreeSet<u64> = outcomes
+                .iter()
+                .map(|row| {
+                    notice_value(row).unwrap()["requestOrdinal"]
+                        .as_u64()
+                        .unwrap()
+                })
+                .collect();
+            let mut expected: BTreeSet<u64> = requests[..(LIMIT - 1)]
+                .iter()
+                .map(|row| row.ordinal)
+                .collect();
+            expected.insert(requests[LIMIT].ordinal);
+            assert_eq!(
+                answered, expected,
+                "25 failed to enqueue, 26 hit the limit, 27 was refused"
+            );
+            assert_eq!(command_limit_notices(&rows).len(), 1);
+            let limits = limit_outcome_rows(&f);
+            assert_limit_outcome(&limits[0], requests[LIMIT]);
+            assert_eq!(
+                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
+                requests[LIMIT].ordinal
+            );
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
-async fn limit_answer_is_not_sent_when_producer_rights_are_fenced_before_delivery() {
-    assert_suppressed_limit_after_revocation(Revocation::Fenced).await;
+async fn limit_answer_drops_before_publish_when_state_revokes_while_it_waits() {
+    for revocation in REVOCATIONS {
+        LocalSet::new()
+            .run_until(async move {
+                let (f, provider, _held, run) = open_limit_fixture().await;
+                publish_blocks(&f, 1..=LIMIT).await;
+                let (holder, release) = hold_chat_mutation_lock(&f).await;
+                publish_active_batch(&f, &[script_request(&format!("return {}", LIMIT + 1))]);
+                wait_until(|| {
+                    command_limit_notices(&f.rows(CHAT).unwrap()).len() == 1
+                        && activity_store(&f).len() == 1
+                })
+                .await;
+                timeout(WAIT, apply_revocation(&f, &run, revocation))
+                    .await
+                    .expect("revocation applies while limit answer waits on publish lock");
+
+                release_lock(&f, holder, release).await;
+                wait_until(|| activity_store(&f).is_empty()).await;
+                settle(&f).await;
+                assert_eq!(
+                    limit_outcome_rows(&f).len(),
+                    0,
+                    "{revocation:?} must suppress publication while limit answer waits"
+                );
+                assert_eq!(
+                    outcome_rows(&f).len(),
+                    LIMIT,
+                    "{revocation:?} must not publish an outcome for the refused block"
+                );
+                f.close().await;
+                assert!(
+                    agent_inputs_with(&provider, LIMIT_CODE).is_empty(),
+                    "{revocation:?} must suppress delivery before publish"
+                );
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn queued_limit_answer_delivers_after_run_finishes_without_revocation() {
+    LocalSet::new()
+        .run_until(async {
+            let (f, provider, held, _run) = open_limit_fixture().await;
+            publish_blocks(&f, 1..=LIMIT).await;
+            provider.steer_available.set(false);
+            publish_blocks(&f, LIMIT + 1..=LIMIT + 1).await;
+            wait_until(|| limit_outcome_rows(&f).len() == 1 && activity_store(&f).is_empty()).await;
+            settle(&f).await;
+            assert!(agent_inputs_with(&provider, LIMIT_CODE).is_empty());
+
+            held.finish().unwrap();
+            wait_until(|| agent_inputs_with(&provider, LIMIT_CODE).len() == 1).await;
+            let expected_ordinal =
+                script_notices(&f.rows(CHAT).unwrap(), "script-request")[LIMIT].ordinal;
+            assert_eq!(
+                assert_limit_agent_input(&agent_inputs_with(&provider, LIMIT_CODE)[0]),
+                expected_ordinal
+            );
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn limit_answer_drops_at_delivery_when_state_revokes_after_publish() {
+    for revocation in REVOCATIONS {
+        LocalSet::new()
+            .run_until(async move {
+                let (f, provider, held, run) = open_limit_fixture().await;
+                publish_blocks(&f, 1..=LIMIT).await;
+                provider.steer_available.set(false);
+                publish_blocks(&f, LIMIT + 1..=LIMIT + 1).await;
+                wait_until(|| limit_outcome_rows(&f).len() == 1 && activity_store(&f).is_empty())
+                    .await;
+                settle(&f).await;
+                assert_eq!(limit_outcome_rows(&f).len(), 1);
+                assert!(
+                    agent_inputs_with(&provider, LIMIT_CODE).is_empty(),
+                    "{revocation:?} precondition: answer is queued, not delivered yet"
+                );
+
+                timeout(WAIT, apply_revocation(&f, &run, revocation))
+                    .await
+                    .expect("revocation applies while answer is queued for delivery");
+                if matches!(revocation, Revocation::Stopped) {
+                    let control = super::http_queue::control(&f).await;
+                    if let Some(pause) = control["queue"]["pause"].as_object() {
+                        let (status, _, body) = f
+                            .http(
+                                "POST",
+                                "queue/resume",
+                                json!({"chatId": CHAT, "pauseId": pause["id"]}),
+                            )
+                            .await;
+                        assert_eq!(status, 200, "{body}");
+                    }
+                }
+                held.finish().unwrap();
+                f.close().await;
+                assert!(
+                    agent_inputs_with(&provider, LIMIT_CODE).is_empty(),
+                    "{revocation:?} must drop the already-published answer before delivery"
+                );
+            })
+            .await;
+    }
 }
 
 #[tokio::test]
@@ -395,7 +667,7 @@ async fn scripts_off_at_limit_sends_nothing_even_after_the_run_ends() {
             assert_eq!(status, 202, "{body}");
             let held = timeout(WAIT, held_rx).await.unwrap().unwrap();
             held.steerable().unwrap();
-            publish_blocks(&f, 1..=LIMIT + 5).await;
+            publish_blocks(&f, 1..=(LIMIT + 5)).await;
             let rows = f.rows(CHAT).unwrap();
             assert_eq!(command_limit_notices(&rows).len(), 1);
             assert_eq!(script_notices(&rows, "script-outcome").len(), LIMIT);
