@@ -374,6 +374,13 @@
 	}
 }
 
+@media (any-pointer: coarse) {
+	[data-workspace-window-titlebar],
+	[data-workspace-chat-list] {
+		-webkit-touch-callout: none;
+	}
+}
+
 .safe-viewport-dialog {
 	left: max(1rem, var(--safe-area-inset-left, 0px), calc(var(--app-viewport-offset-left, 0px) + 1rem));
 	right: max(1rem, var(--safe-area-inset-right, 0px), calc(var(--app-viewport-inset-right, 0px) + 1rem));

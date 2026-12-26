@@ -473,6 +473,48 @@ describe('AppShell responsive workspace binding', () => {
 		},
 	);
 
+	it('binds iOS context menu suppression on mount and removes it on unmount', async () => {
+		vi.stubGlobal('CSS', { supports: vi.fn(() => true) });
+		installContext();
+		const chrome = document.createElement('div');
+		document.body.appendChild(chrome);
+		const contextMenuAllowed = () =>
+			chrome.dispatchEvent(
+				new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }),
+			);
+
+		try {
+			expect(contextMenuAllowed()).toBe(true);
+			const view = render(AppShell);
+			await waitFor(() => expect(contextMenuAllowed()).toBe(false));
+
+			view.unmount();
+			expect(contextMenuAllowed()).toBe(true);
+		} finally {
+			chrome.remove();
+		}
+	});
+
+	it('leaves native context menus alone when WebKit touch-callout is unsupported', async () => {
+		vi.stubGlobal('CSS', { supports: vi.fn(() => false) });
+		installContext();
+		const chrome = document.createElement('div');
+		document.body.appendChild(chrome);
+
+		try {
+			const view = render(AppShell);
+			await tick();
+			expect(
+				chrome.dispatchEvent(
+					new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }),
+				),
+			).toBe(true);
+			view.unmount();
+		} finally {
+			chrome.remove();
+		}
+	});
+
 	it('returns focus to the original transcript if the parent picker trigger disappears', async () => {
 		installContext([chat('child')]);
 		render(AppShell);

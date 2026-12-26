@@ -491,7 +491,25 @@ describe('unified sidebar run menu', () => {
 		await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
 
 		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
-		await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 });
+		expect(await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 })).toBe(false);
+		expect(trigger.getAttribute('aria-expanded')).toBe('false');
+		expect(trigger.getAttribute('data-state')).toBe('closed');
+		pending.resolve({ success: true, isPinned: true });
+		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+	});
+
+	it('prevents native right-click without opening a menu on mobile while a pin mutation is pending', async () => {
+		const run = makeRun({ status: 'completed' });
+		renderRun(run, true);
+		const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
+		vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+		const trigger = screen.getByRole('button', { name: 'Run actions' });
+		await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
+
+		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
+		expect(await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 })).toBe(false);
 		expect(trigger.getAttribute('aria-expanded')).toBe('false');
 		expect(trigger.getAttribute('data-state')).toBe('closed');
 		pending.resolve({ success: true, isPinned: true });

@@ -306,7 +306,7 @@
 			aria-current={row.selected ? 'page' : undefined}
 			title={runControlTitle}
 			onclick={() => controls.openRun(run.runId)}
-			oncontextmenu={isMobile ? undefined : onContextMenu}
+			oncontextmenu={onContextMenu}
 		>
 			<span
 				class="col-span-full grid min-w-0 grid-cols-subgrid items-center text-[14px] leading-[1.3]"

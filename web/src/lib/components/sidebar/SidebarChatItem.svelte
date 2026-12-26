@@ -174,7 +174,7 @@
 	});
 
 	function handleRightClick(e: MouseEvent) {
-		if (isMultiSelectMode) return;
+		if (isMultiSelectMode || e.defaultPrevented) return;
 		e.preventDefault();
 		if (!itemEl) return;
 		const rect = itemEl.getBoundingClientRect();
@@ -342,6 +342,7 @@
 					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
 				}}
 				onclick={handleItemClick}
+				oncontextmenu={handleRightClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}
 				aria-current={!isMultiSelectMode && isSelected ? 'page' : undefined}

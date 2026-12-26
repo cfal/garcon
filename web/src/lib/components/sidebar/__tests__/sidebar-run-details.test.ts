@@ -463,7 +463,7 @@ describe('SidebarRunMenu right-click and icons', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
-	it('dismisses right-click menu on Escape and leaves mobile right-click untouched', async () => {
+	it('dismisses right-click menu on Escape and restores the mobile ellipsis trigger after right-click', async () => {
 		const desktop = renderHost(makeRun());
 		const desktopTrigger = desktop.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
 		await fireEvent.contextMenu(desktopTrigger, { clientX: 50, clientY: 30 });
@@ -479,9 +479,39 @@ describe('SidebarRunMenu right-click and icons', () => {
 		desktop.unmount();
 
 		const mobile = renderHost(makeRun(), { isMobile: true });
+		const itemEl = mobile.container.firstElementChild as HTMLElement;
+		vi.spyOn(itemEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 360, 76));
 		const mobileTrigger = mobile.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
-		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 50, clientY: 30 })).toBe(true);
+		const mobileAnchor = mobileTrigger.parentElement as HTMLElement;
+		expect(mobileAnchor.classList.contains('flex')).toBe(true);
+		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+
+		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 90, clientY: 50 })).toBe(false);
+		await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.getAttribute('tabindex')).toBe('-1');
+		expect(mobileAnchor.classList.contains('absolute')).toBe(true);
+		expect(mobileAnchor.classList.contains('flex')).toBe(false);
+		expect(mobileAnchor.style.left).toBe('80px');
+		expect(mobileAnchor.style.top).toBe('30px');
+
+		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(mobileTrigger.getAttribute('tabindex')).toBe('0'));
 		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false');
+		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileAnchor.classList.contains('flex')).toBe(true);
+		expect(mobileAnchor.style.left).toBe('');
+
+		await fireEvent.click(mobileTrigger);
+		await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
+		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
+		expect(mobileAnchor.classList.contains('flex')).toBe(true);
+		expect(mobileAnchor.style.left).toBe('');
 	});
 });
 

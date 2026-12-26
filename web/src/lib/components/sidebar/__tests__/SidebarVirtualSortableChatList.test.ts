@@ -4502,7 +4502,7 @@ describe('workflow rows in the virtual sidebar list', () => {
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
-	it('gives right-click and ellipsis identical items and keeps right-click off links and mobile', async () => {
+	it('gives right-click and ellipsis identical items and keeps right-click off links', async () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: [
 				makeWorkflowRunRow(makeSidebarRun(), { jumpChatIds: ['linked-0', 'linked-1', 'linked-2'] }),
@@ -4552,13 +4552,45 @@ describe('workflow rows in the virtual sidebar list', () => {
 		const mobileAction = document.querySelector<HTMLElement>(
 			'[data-sidebar-workflow-run="run-1"]',
 		)!;
-		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(true);
-		expect(
-			document
-				.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')
-				?.getAttribute('aria-expanded'),
-		).toBe('false');
+		const mobileTrigger = document.querySelector<HTMLElement>(
+			'[data-sidebar-run-menu="run-1"]',
+		)!;
+		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(false);
+		const mobileMenu = await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(within(mobileMenu).getByRole('menuitem', { name: 'Details' })).toBeTruthy();
+		expect(within(mobileMenu).getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+
+		await fireEvent.keyDown(mobileMenu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() =>
+			expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false'),
+		);
+		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+
+		await fireEvent.click(mobileTrigger);
+		await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
+		expect(mobileTrigger.parentElement?.classList.contains('flex')).toBe(true);
 	});
+
+	it.each([false, true])(
+		'applies coarse-pointer touch-callout suppression to virtual rows with isMobile=%s',
+		(isMobile) => {
+			const view = render(SidebarVirtualSortableChatListHost, {
+				rows: makeRows(1),
+				isMobile,
+			});
+			const row = view.container.querySelector<HTMLElement>(
+				'[data-sidebar-virtual-row="chat-0"]',
+			)!;
+			expect(row.className).toContain('any-pointer-coarse:[-webkit-touch-callout:none]');
+			expect(row.className.includes('select-none')).toBe(isMobile);
+			view.unmount();
+		},
+	);
 
 	it('uses hover and focus-visible without focus-within for desktop ellipsis and timestamp', async () => {
 		render(SidebarVirtualSortableChatListHost, {

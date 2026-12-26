@@ -82,7 +82,7 @@
 	}
 	let menuOpen = $state(false);
 	let rightClickPos = $state<{ x: number; y: number } | null>(null);
-	let isAtCursor = $derived(!isMobile && rightClickPos !== null);
+	let isAtCursor = $derived(rightClickPos !== null);
 	let retainMenuContent = $state(false);
 	let menuFocusReturnTarget: HTMLButtonElement | null = null;
 	const cursorAnchorStyle = $derived(
@@ -95,7 +95,11 @@
 	});
 
 	export function handleRightClick(event: MouseEvent): void {
-		if (isMobile || busy) return;
+		if (event.defaultPrevented) return;
+		if (busy) {
+			event.preventDefault();
+			return;
+		}
 		event.preventDefault();
 		if (!itemEl) return;
 		const rect = itemEl.getBoundingClientRect();
@@ -106,10 +110,10 @@
 </script>
 
 <div
-	class={isMobile
-		? 'flex self-stretch'
-		: isAtCursor
-			? 'absolute z-20'
+	class={isAtCursor
+		? 'absolute z-20'
+		: isMobile
+			? 'flex self-stretch'
 			: cn(
 					'absolute z-20',
 					workflowMenuAnchorClass,
@@ -132,17 +136,17 @@
 	>
 		<DropdownMenuTrigger
 			bind:ref={menuTrigger}
-			class={isMobile
-				? mobileMenuTriggerClass
-				: isAtCursor
-					? 'block w-px h-px opacity-0 pointer-events-none'
+			class={isAtCursor
+				? 'block w-px h-px opacity-0 pointer-events-none'
+				: isMobile
+					? mobileMenuTriggerClass
 					: menuTriggerClass}
 			tabindex={isAtCursor ? -1 : 0}
 			data-sidebar-touch-drag-ignore
 			data-sidebar-run-menu={run.runId}
 			aria-label={m.sidebar_run_menu({ name: run.name })}
 			disabled={busy}
-			oncontextmenu={isMobile ? undefined : handleRightClick}
+			oncontextmenu={handleRightClick}
 		>
 			{#if !isAtCursor}
 				<EllipsisVertical class={isMobile ? 'size-4' : 'size-3.5'} />

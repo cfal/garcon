@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkflowSidebarAttention, WorkflowSidebarRun } from '$shared/workflow-types';
 import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import SidebarWorkflowRunItemHost from './SidebarWorkflowRunItemHost.svelte';
+import SidebarWorkflowRunItem from '../SidebarWorkflowRunItem.svelte';
+import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 
 function makeRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
 	return {
@@ -807,4 +809,35 @@ describe('SidebarWorkflowRunItem', () => {
 			slot.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]'),
 		).not.toBeNull();
 	});
+
+	it.each([false, true])(
+		'passes contextmenu to onContextMenu on both desktop and mobile (isMobile=%s)',
+		async (isMobile) => {
+			const onContextMenu = vi.fn((event: MouseEvent) => event.preventDefault());
+			const controls: SidebarWorkflowControls = {
+				runs: [],
+				runsAvailable: true,
+				toggle: vi.fn(),
+				openRun: vi.fn(),
+				openChat: vi.fn(),
+				chatTitle: () => '',
+				refresh: vi.fn(),
+			};
+			const view = render(SidebarWorkflowRunItem, {
+				row: makeRunRow(),
+				controls,
+				layout: 'single-line',
+				isMobile,
+				listWidth: 360,
+				onContextMenu,
+			});
+			const runButton = view.container.querySelector<HTMLButtonElement>(
+				'[data-sidebar-workflow-run="run-1"]',
+			)!;
+
+			expect(await fireEvent.contextMenu(runButton, { clientX: 60, clientY: 20 })).toBe(false);
+			expect(onContextMenu).toHaveBeenCalledTimes(1);
+			expect(controls.openRun).not.toHaveBeenCalled();
+		},
+	);
 });

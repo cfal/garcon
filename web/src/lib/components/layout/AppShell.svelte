@@ -56,6 +56,7 @@
 	import FileDirtyUnloadGuard from '../files/FileDirtyUnloadGuard.svelte';
 	import WorkspaceCloseGuard from '$lib/components/workspace/WorkspaceCloseGuard.svelte';
 	import { bindMobileViewport, bindViewportWidth, measureEffectiveViewportWidth } from './mobile-viewport-binding';
+	import { bindIosContextMenuSuppression } from './suppress-ios-context-menu.js';
 	import { ChatActionController } from '$lib/components/chat/chat-action-controller.svelte';
 	import { ChatActionDialogsState } from '$lib/components/chat/chat-action-dialogs-state.svelte';
 	import AppShellChatDialogs from './AppShellChatDialogs.svelte';
@@ -306,6 +307,8 @@
 		const status = ws.connectionStatus;
 		return untrack(() => wsConnectionNotifications.observe(status));
 	});
+
+	$effect(() => bindIosContextMenuSuppression());
 
 	onMount(() => {
 		void sessions.refreshChats();
