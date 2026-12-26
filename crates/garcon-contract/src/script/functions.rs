@@ -52,18 +52,18 @@ pub enum ScriptFunction {
     StopChildChat,
     DeleteChildChat,
     SendMessage,
-    GetWorkflow,
-    CreateWorkflow,
-    UpdateWorkflow,
-    DeleteWorkflow,
-    ListWorkflows,
+    GetSavedWorkflow,
+    CreateSavedWorkflow,
+    UpdateSavedWorkflow,
+    DeleteSavedWorkflow,
+    ListSavedWorkflows,
     StartChildWorkflow,
     ListChildWorkflows,
     GetChildWorkflow,
     AnswerChildWorkflow,
     RetryChildWorkflow,
     StopChildWorkflow,
-    ListChildren,
+    ListChildChats,
     ListChats,
     SearchTranscripts,
     ReadChat,
@@ -99,18 +99,18 @@ impl ScriptFunction {
     pub const TOP_LEVEL: [Self; 55] = [
         Self::ChatId,
         Self::SendMessage,
-        Self::GetWorkflow,
-        Self::CreateWorkflow,
-        Self::UpdateWorkflow,
-        Self::DeleteWorkflow,
-        Self::ListWorkflows,
+        Self::GetSavedWorkflow,
+        Self::CreateSavedWorkflow,
+        Self::UpdateSavedWorkflow,
+        Self::DeleteSavedWorkflow,
+        Self::ListSavedWorkflows,
         Self::StartChildWorkflow,
         Self::ListChildWorkflows,
         Self::GetChildWorkflow,
         Self::AnswerChildWorkflow,
         Self::RetryChildWorkflow,
         Self::StopChildWorkflow,
-        Self::ListChildren,
+        Self::ListChildChats,
         Self::ReplyParent,
         Self::WatchChildTurns,
         Self::GetChildTurn,
@@ -175,10 +175,10 @@ impl ScriptFunction {
             | Self::StopChat
             | Self::StopChildChat
             | Self::DeleteChildChat => (&["chat_id"], &[]),
-            Self::GetWorkflow => (&["workflow_id"], &[]),
-            Self::CreateWorkflow => (&["source"], &[]),
-            Self::UpdateWorkflow => (&["workflow_id", "source"], &["expected_revision"]),
-            Self::DeleteWorkflow => (&["workflow_id"], &["expected_revision"]),
+            Self::GetSavedWorkflow => (&["workflow_id"], &[]),
+            Self::CreateSavedWorkflow => (&["source"], &[]),
+            Self::UpdateSavedWorkflow => (&["workflow_id", "source"], &["expected_revision"]),
+            Self::DeleteSavedWorkflow => (&["workflow_id"], &["expected_revision"]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id"], &["expected_revision"])
@@ -234,9 +234,9 @@ impl ScriptFunction {
                 ],
             ),
             Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
-            Self::ListWorkflows
+            Self::ListSavedWorkflows
             | Self::ListChildWorkflows
-            | Self::ListChildren
+            | Self::ListChildChats
             | Self::ListPreambles
             | Self::ListSchedules => (&[], &["limit", "offset"]),
             Self::ListAgents => (&[], &["limit", "offset", "executor_id"]),
@@ -497,18 +497,18 @@ impl ScriptFunction {
             Self::StopChildChat => "stop_child_chat",
             Self::DeleteChildChat => "delete_child_chat",
             Self::SendMessage => "send_message",
-            Self::GetWorkflow => "get_workflow",
-            Self::CreateWorkflow => "create_workflow",
-            Self::UpdateWorkflow => "update_workflow",
-            Self::DeleteWorkflow => "delete_workflow",
-            Self::ListWorkflows => "list_workflows",
+            Self::GetSavedWorkflow => "get_saved_workflow",
+            Self::CreateSavedWorkflow => "create_saved_workflow",
+            Self::UpdateSavedWorkflow => "update_saved_workflow",
+            Self::DeleteSavedWorkflow => "delete_saved_workflow",
+            Self::ListSavedWorkflows => "list_saved_workflows",
             Self::StartChildWorkflow => "start_child_workflow",
             Self::ListChildWorkflows => "list_child_workflows",
             Self::GetChildWorkflow => "get_child_workflow",
             Self::AnswerChildWorkflow => "answer_child_workflow",
             Self::RetryChildWorkflow => "retry_child_workflow",
             Self::StopChildWorkflow => "stop_child_workflow",
-            Self::ListChildren => "list_children",
+            Self::ListChildChats => "list_child_chats",
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
@@ -593,16 +593,16 @@ impl ScriptFunction {
             Self::Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => {
                 Some(Key::ReadTickets)
             }
-            Self::CreateWorkflow | Self::UpdateWorkflow | Self::DeleteWorkflow => {
+            Self::CreateSavedWorkflow | Self::UpdateSavedWorkflow | Self::DeleteSavedWorkflow => {
                 Some(Key::Workflows)
             }
             Self::Ticket(_) => Some(Key::WriteTickets),
             Self::ChatId
-            | Self::GetWorkflow
-            | Self::ListWorkflows
+            | Self::GetSavedWorkflow
+            | Self::ListSavedWorkflows
             | Self::ListChildWorkflows
             | Self::GetChildWorkflow
-            | Self::ListChildren
+            | Self::ListChildChats
             | Self::WatchChildTurns
             | Self::GetChildTurn
             | Self::AddRow
@@ -637,18 +637,18 @@ impl ScriptCall {
             Self::StopChildChat(_) => Function::StopChildChat,
             Self::DeleteChildChat(_) => Function::DeleteChildChat,
             Self::SendMessage(_) => Function::SendMessage,
-            Self::GetWorkflow(_) => Function::GetWorkflow,
-            Self::CreateWorkflow(_) => Function::CreateWorkflow,
-            Self::UpdateWorkflow(_) => Function::UpdateWorkflow,
-            Self::DeleteWorkflow(_) => Function::DeleteWorkflow,
-            Self::ListWorkflows { .. } => Function::ListWorkflows,
+            Self::GetSavedWorkflow(_) => Function::GetSavedWorkflow,
+            Self::CreateSavedWorkflow(_) => Function::CreateSavedWorkflow,
+            Self::UpdateSavedWorkflow(_) => Function::UpdateSavedWorkflow,
+            Self::DeleteSavedWorkflow(_) => Function::DeleteSavedWorkflow,
+            Self::ListSavedWorkflows { .. } => Function::ListSavedWorkflows,
             Self::StartChildWorkflow(_) => Function::StartChildWorkflow,
             Self::ListChildWorkflows { .. } => Function::ListChildWorkflows,
             Self::GetChildWorkflow { .. } => Function::GetChildWorkflow,
             Self::AnswerChildWorkflow { .. } => Function::AnswerChildWorkflow,
             Self::RetryChildWorkflow { .. } => Function::RetryChildWorkflow,
             Self::StopChildWorkflow { .. } => Function::StopChildWorkflow,
-            Self::ListChildren { .. } => Function::ListChildren,
+            Self::ListChildChats { .. } => Function::ListChildChats,
             Self::ListChats(_) => Function::ListChats,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,

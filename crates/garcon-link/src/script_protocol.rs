@@ -558,7 +558,7 @@ mod tests {
                 )],
             ),
             (
-                json!({"kind":"list_children", "limit":100, "offset":0}),
+                json!({"kind":"list_child_chats", "limit":100, "offset":0}),
                 vec![("limit", json!(101)), ("offset", json!(u64::MAX))],
             ),
             (

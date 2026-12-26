@@ -118,19 +118,19 @@ pub struct ScriptWorkflowRun {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptGetWorkflow {
+pub struct ScriptGetSavedWorkflow {
     pub workflow_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptCreateWorkflow {
+pub struct ScriptCreateSavedWorkflow {
     pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptUpdateWorkflow {
+pub struct ScriptUpdateSavedWorkflow {
     pub workflow_id: String,
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -139,7 +139,7 @@ pub struct ScriptUpdateWorkflow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptDeleteWorkflow {
+pub struct ScriptDeleteSavedWorkflow {
     pub workflow_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<u32>,

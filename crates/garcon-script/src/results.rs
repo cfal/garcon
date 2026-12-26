@@ -63,16 +63,20 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
-        (Call::GetWorkflow(r), Answer::GetWorkflow(v))
+        (Call::GetSavedWorkflow(r), Answer::GetSavedWorkflow(v))
             if v.workflow.workflow_id == r.workflow_id =>
         {
             direct(v)
         }
-        (Call::CreateWorkflow(_), Answer::CreateWorkflow(v)) => direct(v),
-        (Call::UpdateWorkflow(r), Answer::UpdateWorkflow(v)) if v.workflow_id == r.workflow_id => {
+        (Call::CreateSavedWorkflow(_), Answer::CreateSavedWorkflow(v)) => direct(v),
+        (Call::UpdateSavedWorkflow(r), Answer::UpdateSavedWorkflow(v))
+            if v.workflow_id == r.workflow_id =>
+        {
             direct(v)
         }
-        (Call::DeleteWorkflow(r), Answer::DeleteWorkflow(v)) if v.workflow_id == r.workflow_id => {
+        (Call::DeleteSavedWorkflow(r), Answer::DeleteSavedWorkflow(v))
+            if v.workflow_id == r.workflow_id =>
+        {
             direct(v)
         }
         (Call::StartChildWorkflow(_), Answer::StartChildWorkflow(receipt)) => direct(receipt),
@@ -97,12 +101,12 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(page)
         }
-        (Call::ListWorkflows { limit, .. }, Answer::ListWorkflows(page))
+        (Call::ListSavedWorkflows { limit, .. }, Answer::ListSavedWorkflows(page))
             if page.items.len() <= *limit as usize =>
         {
             direct(page)
         }
-        (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
+        (Call::ListChildChats { limit, offset }, Answer::ListChildChats(page))
             if valid_page(page, *limit, *offset) =>
         {
             direct(page)

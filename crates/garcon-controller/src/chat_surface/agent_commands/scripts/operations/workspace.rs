@@ -271,7 +271,7 @@ fn bind_list(
         ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)).ok()
     });
     let answer = if parent.is_some() {
-        ScriptCallResult::ListChildren(page)
+        ScriptCallResult::ListChildChats(page)
     } else {
         ScriptCallResult::ListChats(page)
     };

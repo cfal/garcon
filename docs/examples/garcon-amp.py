@@ -26,7 +26,7 @@ preamble(
     description="Compare independent design and testing advice.",
     groups={
         "default": {
-            "guidance": "Call consult(batch, task) with a fresh short reference. Save the receipts and wait for both results. The watch notice carries each child's title and complete answer and shows them in one row. When an answer is cut, its next_offset says where read_answer(turn, offset=...) continues. After reading both answers, call cleanup(turns) once with the two saved launch receipts to delete the two specialists. It refuses a child that still works. If interrupted, inspect list_children() before taking further action.",
+            "guidance": "Call consult(batch, task) with a fresh short reference. Save the receipts and wait for both results. The watch notice carries each child's title and complete answer and shows them in one row. When an answer is cut, its next_offset says where read_answer(turn, offset=...) continues. After reading both answers, call cleanup(turns) once with the two saved launch receipts to delete the two specialists. It refuses a child that still works. If interrupted, inspect list_child_chats() before taking further action.",
             "exports": [consult, read_answer, cleanup],
         },
     },

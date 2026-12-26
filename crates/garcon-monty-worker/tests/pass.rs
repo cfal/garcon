@@ -520,18 +520,18 @@ fn conversion_failures_carry_their_type_and_location() {
             Some(ScriptFailureDetail::NumberOperand { name: "str".into() }),
         ),
         (
-            "list_children(limit=None)",
+            "list_child_chats(limit=None)",
             DiagnosticCode::InvalidArgument,
             1,
             1,
             Some(ScriptFailureDetail::CallValueType {
-                function: "list_children".into(),
+                function: "list_child_chats".into(),
                 name: "NoneType".into(),
                 key: false,
             }),
         ),
         (
-            "list_children(limit=1e999)",
+            "list_child_chats(limit=1e999)",
             DiagnosticCode::InvalidArgument,
             1,
             1,

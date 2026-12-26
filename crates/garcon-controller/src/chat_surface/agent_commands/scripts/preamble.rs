@@ -106,7 +106,7 @@ mod tests {
             "return chat_id()",
             "persist['checked']",
             "return send_message",
-            "return list_children",
+            "return list_child_chats",
             "return start_child_chat",
             "return resume_child_chat",
             "return stop_child_chat",
@@ -150,7 +150,7 @@ mod tests {
         }
         assert!(!no_reads.contains("return create_schedule("));
         assert!(no_reads.contains("return add_row("));
-        assert!(no_reads.contains("return list_children"));
+        assert!(no_reads.contains("return list_child_chats"));
         let missing = render(
             true,
             &ScriptPermissions::default(),

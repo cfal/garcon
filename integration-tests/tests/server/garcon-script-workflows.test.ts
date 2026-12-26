@@ -34,7 +34,7 @@ workflow(name="Choose", run=run)`;
     }, decision);
     expect(await run('return start_child_workflow(workflow="Review")')).toMatchObject({
       status: 'error',
-      error: { message: 'No saved workflow matches "Review". Call list_workflows() for the names and IDs.' },
+      error: { message: 'No saved workflow matches "Review". Call list_saved_workflows() for the names and IDs.' },
     });
     const start = `return start_child_workflow(source=r"""${source}""", ref="review")`;
     expect(await run(start, decide('deny', true))).toMatchObject({ status: 'error', error: { message: 'The plan was not approved.' } });
@@ -48,7 +48,7 @@ workflow(name="Choose", run=run)`;
     const other = directScriptRunner(fixture, fixture.newChatId(), 'other workflow');
     expect(await other(get)).toMatchObject({ status: 'error', error: { message: 'No child workflow with this ID. list_child_workflows() shows the ones of this chat.' } });
     await publishWorkflow(client, 'review', 'Review', { 'main.py': source });
-    expect(await run('return list_workflows()')).toMatchObject({ value: { items: [{ workflow_id: 'review', revision: 1 }] } });
+    expect(await run('return list_saved_workflows()')).toMatchObject({ value: { items: [{ workflow_id: 'review', revision: 1 }] } });
     expect(await run('return start_child_workflow(workflow="Review")', decide('allow-once', false))).toMatchObject({ status: 'ok' });
     expect(await run('return start_child_workflow(workflow="review")', workflowDecision(client, chatId, async () => {
       await publishWorkflow(client, 'review', 'Review', { 'main.py': source }, 1);
@@ -117,7 +117,7 @@ test('an immediate workflow waits for the script receipt and cannot close the re
 workflow(name="Instant", run=run)`;
     const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
     const result = await run(`started = start_child_workflow(source=r"""${program}""")
-create_workflow(r"""${source}""")
+create_saved_workflow(r"""${source}""")
 return started`, workflowDecision(client, chatId, async () => {
       const [child] = (await client.listChats()).workflowRuns;
       if (!child) throw new Error('Missing instant workflow');
@@ -192,7 +192,7 @@ test.each(['start', 'change'])('automatic report turns cannot ask anyone to appr
     });
     await withTimeout(report.received, 10000, () => 'Missing report');
     const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-    const attempt = saving ? `return create_workflow(r"""${source}""")` : start;
+    const attempt = saving ? `return create_saved_workflow(r"""${source}""")` : start;
     expect(report.releaseText(`<garcon-script>\n${attempt}\n</garcon-script>`)).toBe(true);
     const received = await (async () => {
       const end = Date.now() + 10000;

@@ -58,7 +58,7 @@ test('independent chats have no parent and their exact turns can be read, resume
     expect(independent?.tags).toContain('review');
     const prompt = (await client.getMessages(id)).messages.find(({ message }) => message.type === 'user-message');
     expect(prompt?.message).toMatchObject({ content: 'Independent review', presentation: { title: 'Review' } });
-    expect(await run('return list_children()')).toMatchObject({ value: { items: [] } });
+    expect(await run('return list_child_chats()')).toMatchObject({ value: { items: [] } });
     expect(await run(`return get_turn(${JSON.stringify(turn)})`)).toMatchObject({
       status: 'ok', value: { status: 'completed', text: 'Independent answer' },
     });

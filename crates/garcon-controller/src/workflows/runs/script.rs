@@ -371,7 +371,7 @@ fn resolve_saved(
         .collect();
     match matches.len() {
         0 => Err(format!(
-            "No saved workflow matches {name:?}. Call list_workflows() for the names and IDs."
+            "No saved workflow matches {name:?}. Call list_saved_workflows() for the names and IDs."
         )),
         1 => Ok(matches.remove(0)),
         _ => Err(format!(

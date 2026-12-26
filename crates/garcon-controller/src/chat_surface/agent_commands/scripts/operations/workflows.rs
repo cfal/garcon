@@ -40,7 +40,9 @@ impl Operations {
         let mut rules: Vec<_> = request.call.function().permission().into_iter().collect();
         let saving = matches!(
             request.call,
-            Call::CreateWorkflow(_) | Call::UpdateWorkflow(_) | Call::DeleteWorkflow(_)
+            Call::CreateSavedWorkflow(_)
+                | Call::UpdateSavedWorkflow(_)
+                | Call::DeleteSavedWorkflow(_)
         );
         let unattended = if saving {
             "This change needs approval, and nobody can answer in this turn."
@@ -78,9 +80,9 @@ impl Operations {
         };
         let mut mode = ScriptApprovalMode::Policy;
         let (write, presentation) = match &request.call {
-            Call::GetWorkflow(r) => {
+            Call::GetSavedWorkflow(r) => {
                 return read(
-                    Answer::GetWorkflow(
+                    Answer::GetSavedWorkflow(
                         service
                             .read_saved(&r.workflow_id, request.signal)
                             .await
@@ -90,9 +92,9 @@ impl Operations {
                     None,
                 );
             }
-            Call::ListWorkflows { limit, offset } => {
+            Call::ListSavedWorkflows { limit, offset } => {
                 return read(
-                    Answer::ListWorkflows(
+                    Answer::ListSavedWorkflows(
                         service
                             .list_saved(*limit, *offset, request.signal)
                             .await
@@ -166,7 +168,9 @@ impl Operations {
                 });
                 return read(Answer::GetChildWorkflow(Box::new(result)), Some(guard));
             }
-            Call::CreateWorkflow(_) | Call::UpdateWorkflow(_) | Call::DeleteWorkflow(_) => {
+            Call::CreateSavedWorkflow(_)
+            | Call::UpdateSavedWorkflow(_)
+            | Call::DeleteSavedWorkflow(_) => {
                 let (change, presentation) = service
                     .plan_saved_change(&request.call, request.signal)
                     .await
@@ -295,9 +299,9 @@ impl Operations {
                             .await
                             .map(|_| {
                                 if head.is_none() {
-                                    Answer::CreateWorkflow(summary)
+                                    Answer::CreateSavedWorkflow(summary)
                                 } else {
-                                    Answer::UpdateWorkflow(summary)
+                                    Answer::UpdateSavedWorkflow(summary)
                                 }
                             })
                     }
@@ -311,7 +315,7 @@ impl Operations {
                         retirement
                             .commit(receipt, summary.revision)
                             .await
-                            .map(|_| Answer::DeleteWorkflow(summary))
+                            .map(|_| Answer::DeleteSavedWorkflow(summary))
                     }
                 };
                 (
@@ -407,7 +411,7 @@ impl Operations {
             Err(None) => (
                 ScriptEffectStatus::Unknown,
                 Err(fail(if saving {
-                    "The saved workflow outcome is unknown. Check list_workflows() before acting again."
+                    "The saved workflow outcome is unknown. Check list_saved_workflows() before acting again."
                 } else {
                     "The workflow outcome is unknown. Check list_child_workflows() before acting again."
                 })),

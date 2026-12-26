@@ -234,10 +234,10 @@ test('a block returns what it read from children that it deletes', async () => {
     const deleted = await run([
       `turns = ${JSON.stringify(children)}`,
       'texts = [get_child_turn(turn)["text"] for turn in turns]',
-      'found = len(list_children()["items"])',
+      'found = len(list_child_chats()["items"])',
       'for turn in turns:',
       '    delete_child_chat(turn["chat_id"])',
-      'return [texts, found, list_children()["items"]]',
+      'return [texts, found, list_child_chats()["items"]]',
     ].join('\n'));
     expect(deleted).toMatchObject({
       status: 'ok',
@@ -358,7 +358,7 @@ for (const [expected, change] of Object.entries(LATER_CHANGES)) {
       });
       const cursor = client.markEvents();
       const block = await blockAtRename(fixture, parent, [
-        `rows = [list_children(), get_child_turn(${JSON.stringify(child)}), read_chat("${child.chat_id}")]`,
+        `rows = [list_child_chats(), get_child_turn(${JSON.stringify(child)}), read_chat("${child.chat_id}")]`,
         `resume_child_chat("${child.chat_id}", "After handoff", ${agent})`,
       ]);
       expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');

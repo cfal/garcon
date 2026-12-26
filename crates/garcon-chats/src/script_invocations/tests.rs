@@ -530,7 +530,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             ports.pause.set(true);
             let child = ChatId::parse_str("1796000000000002").unwrap();
             let current = Rc::new(Cell::new(true));
-            let answer = ScriptCallResult::ListChildren(ScriptChatListPage {
+            let answer = ScriptCallResult::ListChildChats(ScriptChatListPage {
                 items: vec![ScriptChatItem {
                     reference: None,
                     turn_id: None,
@@ -564,11 +564,11 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildren { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
                 ScriptStepReply::Need { index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
@@ -923,7 +923,7 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
                 },
                 ScriptStepReply::Need {
                     index: 0,
-                    call: ScriptCall::ListChildren {
+                    call: ScriptCall::ListChildChats {
                         limit: 0,
                         offset: 0,
                     },
@@ -1127,14 +1127,14 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
         (
             ScriptErrorCode::InvalidArgument,
             Some(Detail::CallValueType {
-                function: "list_children".into(),
+                function: "list_child_chats".into(),
                 name: "NoneType".into(),
                 key: false,
             }),
             Phase::Runtime,
             "INVALID_ARGUMENT",
             "An argument is a `NoneType`, which a call cannot take. Pass strings, numbers, booleans, lists or dictionaries with string keys, and leave an optional argument out instead of passing None.",
-            Some("list_children"),
+            Some("list_child_chats"),
             Some(2),
         ),
         (
@@ -1974,4 +1974,48 @@ async fn limit_entries_do_not_count_toward_caps_for_later_blocks() {
             assert_eq!(ports_b.results.borrow().len(), 129);
         })
         .await;
+}
+
+#[test]
+fn unknown_call_refusal_points_to_instructions_without_name_suggestions() {
+    for name in [
+        "list_children",
+        "get_workflow",
+        "list_workflows",
+        "create_workflow",
+        "update_workflow",
+        "delete_workflow",
+    ] {
+        for (construct, expected_prefix) in [
+            (
+                ScriptSyntaxConstruct::Call,
+                format!("Scripts cannot call `{name}`. "),
+            ),
+            (
+                ScriptSyntaxConstruct::Name,
+                format!("Scripts cannot use the name `{name}`. "),
+            ),
+        ] {
+            let source = format!("return {name}()");
+            let error = step_failure(
+                ScriptErrorCode::Syntax,
+                None,
+                Some(1),
+                Some(ScriptFailureDetail::Syntax {
+                    construct,
+                    name: Some(name.to_owned()),
+                }),
+                0,
+                &source,
+            );
+            assert_eq!(error.code, "SYNTAX");
+            assert_eq!(error.phase, ScriptErrorPhase::Compile);
+            assert_eq!(
+                error.message,
+                format!(
+                    "{expected_prefix}Use the functions and methods in your instructions instead."
+                )
+            );
+        }
+    }
 }

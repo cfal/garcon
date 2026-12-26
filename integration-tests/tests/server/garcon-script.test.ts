@@ -131,7 +131,7 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     const path = join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'script_state.json');
     const saved = await readFile(path, 'utf8');
     const result = await run([
-      'prior = list_children()',
+      'prior = list_child_chats()',
       'created = tickets.create(title="Synthetic single write", project="Synthetic", idempotency_key="only-write")',
       'persist["value"] = created["ticket_id"]',
       'return 1 // 0',
@@ -860,7 +860,7 @@ const cases = [
   },
   {
     name: 'None in argument',
-    source: 'persist["synthetic"] = True\nreturn list_children(limit=None)',
+    source: 'persist["synthetic"] = True\nreturn list_child_chats(limit=None)',
     code: 'INVALID_ARGUMENT', phase: 'runtime', line: 2,
     message: 'An argument is a `NoneType`, which a call cannot take. Pass strings, numbers, booleans, lists or dictionaries with string keys, and leave an optional argument out instead of passing None.',
   },
@@ -1221,7 +1221,7 @@ test('reading children before delegation still commits state and delivers the ch
       const reply = 'Synthetic child ID received.';
       environment.model.scriptTurn([claudeText([
         '<garcon-script>',
-        'prior = list_children()',
+        'prior = list_child_chats()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
         `child = start_child_chat(prompt="${childPrompt}", ref="review-child")`,
         'persist["id"] = child["chat_id"]',

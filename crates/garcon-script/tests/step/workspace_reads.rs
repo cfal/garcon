@@ -518,7 +518,7 @@ fn child_control_receipts_identify_the_same_operation_and_chat() {
 
 #[test]
 fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts() {
-    let mut script = request("return list_children()");
+    let mut script = request("return list_child_chats()");
     let call = next(&script);
     let expected = json!({"items":[{
         "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
@@ -526,7 +526,7 @@ fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts
         "project_path":"/synthetic","tags":[],"pinned":false,"unread":false,"phase":"idle"
     }],"total":1});
     let mut answer = expected.clone();
-    answer["kind"] = json!("list_children");
+    answer["kind"] = json!("list_child_chats");
     remember(&mut script, &call, answer);
     done(&script, expected);
 
@@ -612,7 +612,7 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return add_chat_row('1700000000000001', 'x', {'markdown': True})",
         "return chat_id(chat_id='1700000000000001')",
         "return pin_chat('1700000000000001', chat_id='1700000000000001')",
-        "return list_children({'limit': 1})",
+        "return list_child_chats({'limit': 1})",
         "return create_schedule({'after': '5m'})",
         "return tickets.list({})",
         "return tickets.list(before_number=5)",
@@ -814,10 +814,10 @@ fn richer_list_answers_project_to_python_shapes() {
         "processing_phase is not a ScriptChatItem field"
     );
 
-    let mut child_script = request("return list_children(limit=10)");
+    let mut child_script = request("return list_child_chats(limit=10)");
     let child_call = next(&child_script);
     let child_answer = json!({
-        "kind":"list_children","items":[{
+        "kind":"list_child_chats","items":[{
             "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
             "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
             "unread":false,"archived":true,"phase":"idle"
