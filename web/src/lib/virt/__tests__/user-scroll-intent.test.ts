@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { observeUserScrollIntent, USER_SCROLL_KEYS } from '../user-scroll-intent.js';
+import { observeUserScrollIntent } from '../user-scroll-intent.js';
 
 const pointerEvents = ['wheel', 'touchstart', 'pointerdown'];
+const keys = ['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp'];
 
 it('reports pointer and scroll key input until it is stopped', () => {
 	const element = document.createElement('div');
@@ -9,10 +10,10 @@ it('reports pointer and scroll key input until it is stopped', () => {
 	const stop = observeUserScrollIntent(element, onIntent);
 	const useEverything = () => {
 		for (const type of pointerEvents) element.dispatchEvent(new Event(type));
-		for (const key of USER_SCROLL_KEYS) element.dispatchEvent(new KeyboardEvent('keydown', { key }));
+		for (const key of keys) element.dispatchEvent(new KeyboardEvent('keydown', { key }));
 	};
 	useEverything();
-	expect(onIntent).toHaveBeenCalledTimes(pointerEvents.length + USER_SCROLL_KEYS.size);
+	expect(onIntent).toHaveBeenCalledTimes(pointerEvents.length + keys.length);
 	onIntent.mockClear();
 	stop();
 	useEverything();
