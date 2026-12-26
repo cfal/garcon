@@ -48,7 +48,9 @@
 	const displayTitle = $derived(
 		isOutcome
 			? m.chat_message_inter_agent_sent_title()
-			: m.chat_message_inter_agent_received_title(),
+			: detail.type === 'inter-agent-message-received' && detail.fromRunId && message.title
+				? message.title
+				: m.chat_message_inter_agent_received_title(),
 	);
 	const participantLabel = $derived(
 		isOutcome ? m.chat_message_inter_agent_to() : m.chat_message_inter_agent_from(),

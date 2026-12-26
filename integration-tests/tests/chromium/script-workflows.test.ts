@@ -45,6 +45,7 @@ workflow(name="Release review", run=run)""")`;
       runId: id, operationId: view.pending[0].operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),
     });
     const report = feed.locator('[data-inter-agent-message-direction]');
+    await expect(report).toContainText('Workflow report');
     await expect(report).toContainText('Review complete');
     await expect(report.getByRole('link')).toHaveAttribute('href', new RegExp(id));
     assertNoBrowserErrors();
