@@ -23,6 +23,8 @@ const TWO_TRUNCATED_CLOSABLE_TABS_WIDTH = 178;
 const MAX_DROP_ZONE_NUDGE_PASSES = 3;
 const HYBRID_POINTER_BLINK_SETTINGS =
   '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=6';
+const IPAD_TRACKPAD_BLINK_SETTINGS =
+  '--blink-settings=primaryHoverType=1,availableHoverTypes=3,primaryPointerType=2,availablePointerTypes=6';
 
 function conversationPanel(page: Page, windowId: string): Locator {
   return page.locator(
@@ -2613,6 +2615,114 @@ describe('Chromium workspace windows', () => {
       );
       fixture.assertNoBrowserErrors();
     });
+  });
+
+  test('reveals an inactive tab close control and hover background on a trackpad with touch primary input', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      args: [IPAD_TRACKPAD_BLINK_SETTINGS],
+    });
+    try {
+      await withChromiumFixture(
+        'workspace-tab-trackpad-hover',
+        async (fixture, markPhase) => {
+          const { page } = fixture;
+          const chatId = await createChat(fixture, 'workspace-tab-trackpad-hover');
+          await openChat(fixture, chatId);
+          const windowId = await page
+            .locator('[data-workspace-window-current="true"]')
+            .getAttribute('data-workspace-window-id');
+          if (!windowId) throw new Error('Missing current workspace window.');
+
+          markPhase('opening a second tab so the chat tab becomes inactive');
+          await openWindowTab(page, windowId, 'Open Chat Map');
+          const chatMapTab = page.locator(`[id="${windowId}-tab-singleton:chat-map"]`);
+          const chatTab = page.locator(`[id="${windowId}-tab-chat-view:${windowId}"]`);
+          await browserExpect(chatMapTab).toHaveAttribute('aria-selected', 'true');
+          await browserExpect(chatTab).toHaveAttribute('aria-selected', 'false');
+
+          markPhase('verifying trackpad any-hover and any-pointer media capabilities');
+          expect(
+            await page.evaluate(() => ({
+              hoverHover: matchMedia('(hover: hover)').matches,
+              anyHover: matchMedia('(any-hover: hover)').matches,
+              pointerFine: matchMedia('(pointer: fine)').matches,
+              anyPointerFine: matchMedia('(any-pointer: fine)').matches,
+            })),
+          ).toEqual({
+            hoverHover: false,
+            anyHover: true,
+            pointerFine: false,
+            anyPointerFine: true,
+          });
+
+          markPhase('checking unhovered baseline without tab focus');
+          const closeSelector = `[data-workspace-window-tab-close="chat-view:${windowId}"]`;
+          const closeButton = page.locator(closeSelector);
+          await closeButton.waitFor({ state: 'attached' });
+          await page.evaluate(() => {
+            (document.activeElement as HTMLElement | null)?.blur();
+          });
+          await page.mouse.move(10, 400);
+          const readClose = () =>
+            page.evaluate((selector) => {
+              const close = document.querySelector(selector);
+              if (!close) return null;
+              const styles = getComputedStyle(close);
+              return { opacity: styles.opacity, pointerEvents: styles.pointerEvents };
+            }, closeSelector);
+          const readTabColors = () =>
+            chatTab.evaluate((element) => {
+              const styles = getComputedStyle(element);
+              return { backgroundColor: styles.backgroundColor, color: styles.color };
+            });
+          await page.waitForFunction((selector) => {
+            const close = document.querySelector(selector);
+            if (!close) return false;
+            const styles = getComputedStyle(close);
+            return styles.opacity === '0' && styles.pointerEvents === 'none';
+          }, closeSelector);
+          expect(await readClose()).toEqual({ opacity: '0', pointerEvents: 'none' });
+          expect(await chatTab.evaluate((element) => getComputedStyle(element).userSelect)).toBe(
+            'none',
+          );
+          const baselineColors = await readTabColors();
+
+          markPhase('hovering the inactive tab with any-hover hover and any-pointer fine');
+          await chatTab.hover();
+          await page.waitForFunction((selector) => {
+            const close = document.querySelector(selector);
+            if (!close) return false;
+            const styles = getComputedStyle(close);
+            return styles.opacity === '1' && styles.pointerEvents === 'auto';
+          }, closeSelector);
+          expect(await readClose()).toEqual({ opacity: '1', pointerEvents: 'auto' });
+          await page.waitForFunction(
+            ({ id, baselineBackground, baselineColor }) => {
+              const tab = document.getElementById(id);
+              if (!tab) return false;
+              const styles = getComputedStyle(tab);
+              return (
+                styles.backgroundColor !== baselineBackground &&
+                styles.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                styles.color !== baselineColor
+              );
+            },
+            {
+              id: `${windowId}-tab-chat-view:${windowId}`,
+              baselineBackground: baselineColors.backgroundColor,
+              baselineColor: baselineColors.color,
+            },
+          );
+          fixture.assertNoBrowserErrors();
+        },
+        undefined,
+        {},
+        browser,
+      );
+    } finally {
+      await closeChromiumBrowser(browser);
+    }
   });
 
   test('keeps terminal close controls accessible across touch and narrow tab rails', async () => {

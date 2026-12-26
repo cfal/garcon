@@ -7,6 +7,14 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@custom-variant hover {
+	@media (any-hover: hover) {
+		&:hover {
+			@slot;
+		}
+	}
+}
+
 @theme inline {
 	--text-xs: calc(0.75rem * var(--text-scale, 1));
 	--text-sm: calc(0.875rem * var(--text-scale, 1));
@@ -378,6 +386,11 @@
 	[data-workspace-window-titlebar],
 	[data-workspace-chat-list] {
 		-webkit-touch-callout: none;
+	}
+
+	[data-workspace-window-titlebar] {
+		-webkit-user-select: none;
+		user-select: none;
 	}
 }
 

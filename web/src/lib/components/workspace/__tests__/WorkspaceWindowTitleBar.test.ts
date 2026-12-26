@@ -571,6 +571,12 @@ describe('WorkspaceWindowTitleBar', () => {
 		expect(tablist.closest('header')?.getAttribute('style')).toContain('height: 40px');
 	});
 
+	it('disables text selection on window tab buttons', () => {
+		renderTitleBar(workspaceWindow([chatSurface.id, gitSurface.id], chatSurface.id));
+		expect(screen.getByRole('tab', { name: 'Chat A' }).classList.contains('select-none')).toBe(true);
+		expect(screen.getByRole('tab', { name: 'Git' }).classList.contains('select-none')).toBe(true);
+	});
+
 	it('keeps hover close regions inside the managed tab interaction model', async () => {
 		runtime.surfaces = {
 			[chatSurface.id]: chatSurface,
@@ -598,7 +604,10 @@ describe('WorkspaceWindowTitleBar', () => {
 		expect(fileClose.className).toContain('opacity-0');
 		expect(fileClose.className).toContain('pointer-events-none');
 		expect(fileClose.className).toContain(
-			'[@media(hover:hover)_and_(pointer:fine)]:group-hover/window-tab:opacity-100',
+			'[@media(any-hover:hover)_and_(any-pointer:fine)]:group-hover/window-tab:pointer-events-auto',
+		);
+		expect(fileClose.className).toContain(
+			'[@media(any-hover:hover)_and_(any-pointer:fine)]:group-hover/window-tab:opacity-100',
 		);
 		expect(fileClose.className).toContain('group-focus-within/window-tab:opacity-100');
 		expect(fileClose.closest('[role="tab"]')).toBe(screen.getByRole('tab', { name: 'README.md' }));

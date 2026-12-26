@@ -123,7 +123,7 @@
 		tabindex={measurement ? -1 : tabs.activeId === surfaceId ? 0 : -1}
 		data-workspace-tab-label-mode={measurement ? undefined : renderedLabelMode}
 		class={cn(
-			'relative flex w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-md text-xs',
+			'relative flex w-full min-w-0 select-none items-center gap-1.5 whitespace-nowrap rounded-md text-xs',
 			'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 			renderedLabelMode === 'icon-only' && 'shrink-0 justify-center',
 			tabTreatment(isSelected, showSelectedBackground),
@@ -178,7 +178,7 @@
 				aria-hidden="true"
 				data-workspace-window-tab-close={surfaceId}
 				data-disabled={workspace.isSurfaceCloseBlocked(surfaceId) ? '' : undefined}
-				class="pointer-events-none absolute right-0.5 top-1/2 z-10 flex -translate-y-1/2 items-center justify-center rounded text-muted-foreground opacity-0 transition-[color,background-color,opacity] group-focus-within/window-tab:pointer-events-auto group-focus-within/window-tab:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-hover/window-tab:pointer-events-auto [@media(hover:hover)_and_(pointer:fine)]:group-hover/window-tab:opacity-100 hover:bg-accent hover:text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground/40"
+				class="pointer-events-none absolute right-0.5 top-1/2 z-10 flex -translate-y-1/2 items-center justify-center rounded text-muted-foreground opacity-0 transition-[color,background-color,opacity] group-focus-within/window-tab:pointer-events-auto group-focus-within/window-tab:opacity-100 [@media(any-hover:hover)_and_(any-pointer:fine)]:group-hover/window-tab:pointer-events-auto [@media(any-hover:hover)_and_(any-pointer:fine)]:group-hover/window-tab:opacity-100 hover:bg-accent hover:text-foreground data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground/40"
 				style:height={`${titlebarMetrics.compactControlSizePx}px`}
 				style:width={`${titlebarMetrics.compactControlSizePx}px`}
 			>

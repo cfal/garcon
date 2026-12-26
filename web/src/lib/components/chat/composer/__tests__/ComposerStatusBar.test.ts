@@ -137,6 +137,22 @@ describe('ComposerStatusBar', () => {
 		expect(screen.queryByText('Loading Git status...')).toBeNull();
 	});
 
+	it.each([
+		{ ownsComposer: false, chatMaxWidth: 'none', expected: ['pb-2'], absent: ['lg:pb-4'] },
+		{ ownsComposer: false, chatMaxWidth: 'medium', expected: ['pb-2', 'lg:pb-4'], absent: [] },
+		{ ownsComposer: true, chatMaxWidth: 'none', expected: [], absent: ['pb-2', 'lg:pb-4'] },
+		{ ownsComposer: true, chatMaxWidth: 'medium', expected: [], absent: ['pb-2', 'lg:pb-4'] },
+	] as const)(
+		'applies non-focused quick tray bottom spacing for ownsComposer=$ownsComposer chatMaxWidth=$chatMaxWidth',
+		({ ownsComposer, chatMaxWidth, expected, absent }) => {
+			const { container } = renderBar({ chatMaxWidth, ownsComposer });
+			const dock = container.querySelector('[data-conversation-panel-status-dock]');
+			expect(dock).not.toBeNull();
+			for (const className of expected) expect(dock!.classList.contains(className)).toBe(true);
+			for (const className of absent) expect(dock!.classList.contains(className)).toBe(false);
+		},
+	);
+
 	it('keeps the processing announcement when the spinner no longer fits', async () => {
 		renderBar({ processing: { isVisible: true, status: null, onAbort: vi.fn() } });
 		const row = screen.getByRole('status');

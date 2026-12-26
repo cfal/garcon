@@ -4,6 +4,7 @@
 	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
 	import {
 		CHAT_DOCK_SHELL_BASE_CLASS,
+		CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS,
 		CHAT_MAX_WIDTH_DOCK_SHELL_CLASS,
 		chatDockFrameClass,
 	} from '$lib/chat/conversation/chat-max-width.js';
@@ -34,7 +35,11 @@
 	}: Props = $props();
 
 	const shellClass = $derived(
-		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[chatMaxWidth]),
+		cn(
+			CHAT_DOCK_SHELL_BASE_CLASS,
+			CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[chatMaxWidth],
+			!ownsComposer && CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS[chatMaxWidth],
+		),
 	);
 	const frameClass = $derived(chatDockFrameClass(chatMaxWidth));
 </script>

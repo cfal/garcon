@@ -27,6 +27,28 @@ function contextMenuAllowed(target: EventTarget): boolean {
 	);
 }
 
+function pointerDown(target: EventTarget, button: number): boolean {
+	return target.dispatchEvent(
+		new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button }),
+	);
+}
+
+function collapseCaret(node: Node, offset = 2): Selection {
+	const selection = window.getSelection()!;
+	selection.removeAllRanges();
+	selection.collapse(node, offset);
+	return selection;
+}
+
+function selectTextContents(node: Node): Selection {
+	const range = document.createRange();
+	range.selectNodeContents(node);
+	const selection = window.getSelection()!;
+	selection.removeAllRanges();
+	selection.addRange(range);
+	return selection;
+}
+
 function stubCssSupport(supported: boolean) {
 	const supports = vi.fn(() => supported);
 	vi.stubGlobal('CSS', { supports });
@@ -96,17 +118,23 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(textNode)).toBe(false);
 	});
 
-	it('runs after element bubble handlers and leaves defaultPrevented menus alone', () => {
+	it('runs after element bubble handlers without re-preventing defaultPrevented menus', () => {
 		bind();
-		const getSelection = vi.spyOn(window, 'getSelection');
 		const customMenuHandler = vi.fn((event: Event) => event.preventDefault());
 		const row = attach('<div><button type="button">Custom menu row</button></div>');
 		const button = row.querySelector('button')!;
 		button.addEventListener('contextmenu', customMenuHandler);
+		const event = new MouseEvent('contextmenu', {
+			bubbles: true,
+			cancelable: true,
+			button: 2,
+		});
+		const preventDefault = vi.spyOn(event, 'preventDefault');
 
-		expect(contextMenuAllowed(button)).toBe(false);
+		expect(button.dispatchEvent(event)).toBe(false);
 		expect(customMenuHandler).toHaveBeenCalledTimes(1);
-		expect(getSelection).not.toHaveBeenCalled();
+		expect(preventDefault).toHaveBeenCalledTimes(1);
+		expect(event.defaultPrevented).toBe(true);
 	});
 
 	it('leaves an ancestor custom context menu trigger alone when it prevents default', () => {
@@ -281,14 +309,148 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(chrome)).toBe(false);
 	});
 
-	it('removes the window listener on cleanup', () => {
-		const chrome = attach('<div></div>');
+	it('removes both pointerdown and contextmenu listeners on cleanup', () => {
+		const chrome = attach('<div><button type="button">Chrome</button></div>');
+		const button = chrome.querySelector('button')!;
+		const composer = attach('<div class="ProseMirror" contenteditable="true">Draft text</div>');
 		const cleanup = bindIosContextMenuSuppression(true)!;
 
-		expect(contextMenuAllowed(chrome)).toBe(false);
+		collapseCaret(composer.firstChild!, 3);
+		pointerDown(button, 2);
+		expect(window.getSelection()?.rangeCount).toBe(0);
+		expect(contextMenuAllowed(button)).toBe(false);
+
 		cleanup();
-		expect(contextMenuAllowed(chrome)).toBe(true);
+		const selection = collapseCaret(composer.firstChild!, 3);
+		pointerDown(button, 2);
+		expect(selection.rangeCount).toBe(1);
+		expect(contextMenuAllowed(button)).toBe(true);
 		cleanup();
-		expect(contextMenuAllowed(chrome)).toBe(true);
+		expect(contextMenuAllowed(button)).toBe(true);
+	});
+
+	it('clears collapsed composer carets on capture pointerdown button 2 only on non-exempt targets', () => {
+		bind();
+		const composer = attach('<div class="ProseMirror" contenteditable="true">Draft words</div>');
+		const chrome = attach(
+			'<div><button type="button">Sidebar row</button><div data-workspace-window-titlebar><span>Window tab</span></div></div>',
+		);
+		const rowButton = chrome.querySelector('button')!;
+		const tabLabel = chrome.querySelector('[data-workspace-window-titlebar] span')!;
+		const textarea = attach('<textarea></textarea>');
+		const link = attach('<a href="https://example.test/page">Link</a>');
+		const image = attach('<img alt="Preview" />');
+		const xterm = attach('<div class="xterm"><span>term</span></div>').querySelector('span')!;
+
+		let selection = collapseCaret(composer.firstChild!, 4);
+		expect(selection.rangeCount).toBe(1);
+		pointerDown(rowButton, 0);
+		expect(selection.rangeCount).toBe(1);
+		expect(composer.contains(selection.anchorNode)).toBe(true);
+
+		selection = collapseCaret(composer.firstChild!, 4);
+		expect(pointerDown(rowButton, 2)).toBe(true);
+		expect(selection.rangeCount).toBe(0);
+
+		selection = collapseCaret(composer.firstChild!, 4);
+		pointerDown(tabLabel, 2);
+		expect(selection.rangeCount).toBe(0);
+
+		for (const exemptTarget of [composer, composer.firstChild!, textarea, link, image, xterm]) {
+			selection = collapseCaret(composer.firstChild!, 2);
+			pointerDown(exemptTarget, 2);
+			expect(selection.rangeCount).toBe(1);
+			expect(composer.contains(selection.anchorNode)).toBe(true);
+		}
+	});
+
+	it('keeps non-collapsed text selections intact through capture pointerdown for contextmenu capture', () => {
+		bind();
+		const message = attach('<div><p>Selected message words</p></div>');
+		const paragraph = message.querySelector('p')!;
+		let selection = selectTextContents(paragraph);
+		expect(selection.isCollapsed).toBe(false);
+		expect(selection.toString()).toBe('Selected message words');
+
+		pointerDown(paragraph, 2);
+		expect(selection.rangeCount).toBe(1);
+		expect(selection.isCollapsed).toBe(false);
+		expect(selection.toString()).toBe('Selected message words');
+
+		let capturedText: string | null = null;
+		paragraph.addEventListener(
+			'contextmenu',
+			(event) => {
+				capturedText = window.getSelection()?.toString() ?? null;
+				event.preventDefault();
+			},
+			{ capture: true, once: true },
+		);
+		expect(contextMenuAllowed(paragraph)).toBe(false);
+		expect(capturedText).toBe('Selected message words');
+		expect(window.getSelection()?.rangeCount).toBe(0);
+
+		selection = selectTextContents(paragraph);
+		pointerDown(paragraph, 2);
+		expect(contextMenuAllowed(paragraph)).toBe(true);
+		expect(selection.rangeCount).toBe(1);
+		expect(selection.toString()).toBe('Selected message words');
+	});
+
+	it('clears leftover selection on defaultPrevented contextmenu over chrome only and spares editables', () => {
+		bind();
+		const composer = attach('<div class="ProseMirror" contenteditable="true">Composer text</div>');
+		const chrome = attach(
+			'<div><button type="button">Window tab</button><button type="button">Other tab</button></div>',
+		);
+		const [firstTab, secondTab] = Array.from(chrome.querySelectorAll('button'));
+		for (const tab of [firstTab!, secondTab!]) {
+			tab.addEventListener('contextmenu', (event) => event.preventDefault());
+		}
+
+		let selection = collapseCaret(composer.firstChild!, 5);
+		const removeAllRanges = vi.spyOn(selection, 'removeAllRanges');
+		expect(contextMenuAllowed(firstTab!)).toBe(false);
+		expect(removeAllRanges).toHaveBeenCalledTimes(1);
+		expect(selection.rangeCount).toBe(0);
+
+		selection = selectTextContents(composer);
+		expect(selection.isCollapsed).toBe(false);
+		removeAllRanges.mockClear();
+		expect(contextMenuAllowed(secondTab!)).toBe(false);
+		expect(removeAllRanges).toHaveBeenCalledTimes(1);
+		expect(selection.rangeCount).toBe(0);
+
+		const textarea = attach('<textarea></textarea>');
+		textarea.addEventListener('contextmenu', (event) => event.preventDefault());
+		selection = collapseCaret(composer.firstChild!, 3);
+		expect(contextMenuAllowed(textarea)).toBe(false);
+		expect(selection.rangeCount).toBe(1);
+		expect(composer.contains(selection.anchorNode)).toBe(true);
+
+		composer.addEventListener('contextmenu', (event) => event.preventDefault());
+		selection = selectTextContents(composer);
+		expect(contextMenuAllowed(composer.firstChild!)).toBe(false);
+		expect(selection.rangeCount).toBe(1);
+		expect(selection.toString()).toBe('Composer text');
+	});
+
+	it('clears leftover caret and prevents default on unconsumed non-editable contextmenu', () => {
+		bind();
+		const composer = attach('<div class="ProseMirror" contenteditable="true">Composer draft</div>');
+		const chrome = attach('<div><button type="button">Chrome button</button></div>');
+		const button = chrome.querySelector('button')!;
+		const selection = collapseCaret(composer.firstChild!, 6);
+		const removeAllRanges = vi.spyOn(selection, 'removeAllRanges');
+		const event = new MouseEvent('contextmenu', {
+			bubbles: true,
+			cancelable: true,
+			button: 2,
+		});
+
+		expect(button.dispatchEvent(event)).toBe(false);
+		expect(event.defaultPrevented).toBe(true);
+		expect(removeAllRanges).toHaveBeenCalledTimes(1);
+		expect(selection.rangeCount).toBe(0);
 	});
 });

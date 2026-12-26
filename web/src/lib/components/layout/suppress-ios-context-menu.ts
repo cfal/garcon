@@ -52,15 +52,27 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	if (typeof window === 'undefined') return undefined;
 	if (!(override ?? isIosWebKit())) return undefined;
 
-	function handler(event: MouseEvent): void {
-		if (event.defaultPrevented) return;
+	function handlePointerDown(event: PointerEvent): void {
+		if (event.button !== 2) return;
 		if (targetElement(event.target)?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
-		if (hasSelectionAtTarget(event.target)) return;
-		event.preventDefault();
+		const selection = window.getSelection();
+		if (selection && selection.rangeCount > 0 && selection.isCollapsed) {
+			selection.removeAllRanges();
+		}
 	}
 
-	window.addEventListener('contextmenu', handler);
+	function handleContextMenu(event: MouseEvent): void {
+		if (targetElement(event.target)?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
+		if (!event.defaultPrevented && hasSelectionAtTarget(event.target)) return;
+		const selection = window.getSelection();
+		if (selection && selection.rangeCount > 0) selection.removeAllRanges();
+		if (!event.defaultPrevented) event.preventDefault();
+	}
+
+	window.addEventListener('pointerdown', handlePointerDown, true);
+	window.addEventListener('contextmenu', handleContextMenu);
 	return () => {
-		window.removeEventListener('contextmenu', handler);
+		window.removeEventListener('pointerdown', handlePointerDown, true);
+		window.removeEventListener('contextmenu', handleContextMenu);
 	};
 }
