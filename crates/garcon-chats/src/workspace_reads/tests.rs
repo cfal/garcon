@@ -822,7 +822,8 @@ impl crate::store::RegistryWriter for UnconfirmedSave {
 }
 
 #[tokio::test]
-async fn unscoped_cli_pages_include_chats_with_unconfirmed_saves() {
+async fn unscoped_cli_pages_include_unconfirmed_chats_but_script_search_excludes_them_before_indexing()
+ {
     tokio::task::LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
@@ -846,7 +847,7 @@ async fn unscoped_cli_pages_include_chats_with_unconfirmed_saves() {
             let signal = CancellationToken::new();
             let index = SessionSearch {
                 seen_ids: Default::default(),
-                large: false,
+                large: true,
             };
             let request = SearchTranscriptsRequest {
                 role: None,
@@ -890,6 +891,17 @@ async fn unscoped_cli_pages_include_chats_with_unconfirmed_saves() {
                     search.search.results.len(),
                     usize::from(executor_id.is_none())
                 );
+                let script = script_search_transcripts(
+                    (&registry, &projector, &index),
+                    &request,
+                    access,
+                    1_024,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                assert!(index.seen_ids.borrow().is_empty());
+                assert!(script.results.is_empty());
             }
         })
         .await;

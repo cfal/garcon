@@ -110,7 +110,17 @@ pub fn script_chat_filter(
     Ok((checked_chat_filter(Some(&rest.join(" ")))?, sessions))
 }
 
-fn narrow_session_chats(registry: &ChatRegistry, sessions: &[String], ids: &mut Vec<ChatId>) {
+fn retain_script_chats(
+    registry: &ChatRegistry,
+    access: ChatListAccess<'_>,
+    sessions: &[String],
+    ids: &mut Vec<ChatId>,
+) {
+    if access.executor_id.is_none() {
+        ids.retain(|id| {
+            registry.chat_mutation_durability(id) == crate::store::ChatMutationDurability::Confirmed
+        });
+    }
     if sessions.is_empty() {
         return;
     }
@@ -413,12 +423,7 @@ pub async fn script_chat_list(
         signal,
     )
     .await?;
-    narrow_session_chats(registry, &sessions, &mut ids);
-    if access.executor_id.is_none() {
-        ids.retain(|id| {
-            registry.chat_mutation_durability(id) == crate::store::ChatMutationDurability::Confirmed
-        });
-    }
+    retain_script_chats(registry, access, &sessions, &mut ids);
     let membership = projector.membership_snapshot();
     let total = ids.len() as u64;
     let envelope = serde_json::to_vec(&ScriptChatListPage {

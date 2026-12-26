@@ -21,7 +21,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, narrow_session_chats,
+    ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, retain_script_chats,
     script_chat_filter, select_chats, still_owned,
 };
 use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
@@ -276,7 +276,7 @@ pub async fn search_transcripts(
         (registry, projector, index),
         request,
         filter,
-        &[],
+        None,
         access,
         max_result_bytes,
         signal,
@@ -288,7 +288,7 @@ async fn search_with_filter(
     (registry, projector, index): (&ChatRegistry, &ChatListProjector, &dyn ChatSearchDep),
     request: &SearchTranscriptsRequest,
     filter: ChatFilterSpec,
-    sessions: &[String],
+    script_sessions: Option<&[String]>,
     access: ChatListAccess<'_>,
     max_result_bytes: usize,
     signal: &CancellationToken,
@@ -305,9 +305,13 @@ async fn search_with_filter(
     };
     let (mut candidates, owners) =
         select_chats(registry, projector, &filter, access, order, signal).await?;
-    narrow_session_chats(registry, sessions, &mut candidates);
+    if let Some(sessions) = script_sessions {
+        retain_script_chats(registry, access, sessions, &mut candidates);
+    }
     let mut ids: Vec<_> = candidates.into_iter().map(|id| id.to_string()).collect();
-    if !(is_empty_filter(&filter) && sessions.is_empty()) && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS {
+    if !(is_empty_filter(&filter) && script_sessions.unwrap_or_default().is_empty())
+        && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS
+    {
         return Err(DomainError::new_validation(format!(
             "chat filter selected {} chats; narrow it to {CHAT_SEARCH_MAX_CHAT_IDS} or fewer",
             ids.len()
@@ -415,7 +419,7 @@ pub async fn script_search_transcripts(
         (registry, projector, index),
         request,
         filter,
-        &sessions,
+        Some(&sessions),
         access,
         max_result_bytes,
         signal,
