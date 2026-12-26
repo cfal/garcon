@@ -1,0 +1,209 @@
+{
+  "src/lib/agents/model-catalog-store.svelte.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lib/app/workbench-commands.svelte.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/app/workspace-runtime.svelte.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/app/workspace-services.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/chat-map/chat-map-model.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/conversation/conversation-agent-switch-service.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/conversation/conversation-panel-registry.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/sessions/chat-session-records.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/sessions/chat-sessions.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/tools/tool-display-policy.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/transcript/conversation-feed-items.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/chat/transcript/conversation-viewport-coverage-controller.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat-canvas/canvas-editor-state.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/ConversationPanel.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/ConversationWorkspace.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/composer/ComposerMarkdownEditor.svelte": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/composer/PromptComposer.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/transcript/ConversationFeed.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/transcript/conversation-feed-announcer.ts": {
+    "complexity": {
+      "count": 2
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/components/chat/transcript/conversation-feed-virtual-controller.svelte.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lib/components/files/file-tree-virtual-controller.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/layout/AppShell.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/layout/app-shell-route-sync.svelte.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/components/rich-text/MermaidViewerDialog.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/settings/settings-search.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/components/sidebar/Sidebar.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/components/workflows/WorkflowFixtureForm.svelte": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/workflows/workflow-editor-launch-state.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/workflows/workflow-schedule-update-state.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/components/workspace/WorkspaceRoot.svelte": {
+    "svelte/max-lines-per-block": {
+      "count": 1
+    }
+  },
+  "src/lib/git/commit/commit-controller.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/sidebar/display/sidebar-row-model.ts": {
+    "complexity": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 1
+    }
+  },
+  "src/lib/stores/auth.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/tickets/catalog/tickets-controller.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/virt/virtual-list-transaction.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lib/workflows/drafts/workflow-draft-session.svelte.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/workspace/placement/terminal-placement-service.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/workspace/workspace-layout.svelte.ts": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/lib/workspace/workspace-shortcuts.ts": {
+    "complexity": {
+      "count": 1
+    }
+  }
+}
