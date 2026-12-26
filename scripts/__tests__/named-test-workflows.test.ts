@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '../..');
@@ -15,19 +16,38 @@ type Step = {
   shell?: string;
   if?: unknown;
   'continue-on-error'?: unknown;
+  'working-directory'?: unknown;
 };
+
+type RunDefaults = { shell?: string; 'working-directory'?: string };
 
 type ParsedWorkflow = {
-  defaults?: { run?: { shell?: string } };
-  jobs?: Record<string, { 'runs-on'?: string; steps?: Step[] }>;
+  on?: { push?: { paths?: string[] }; pull_request?: { paths?: string[] } };
+  defaults?: { run?: RunDefaults };
+  jobs?: Record<string, { 'runs-on'?: string; defaults?: { run?: RunDefaults }; steps?: Step[] }>;
 };
 
-const workflows: Record<string, ParsedWorkflow> = Object.fromEntries(
-  ['rust-parity', 'rust-windows', 'rust-macos'].map(name => [
-    name,
-    Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${name}.yml`), 'utf8')) as ParsedWorkflow,
-  ]),
-);
+function readWorkflows(dir: string): Record<string, ParsedWorkflow> {
+  const entries: [string, ParsedWorkflow][] = [];
+  const byName = new Map<string, string>();
+  const files = readdirSync(dir)
+    .filter(file => file.endsWith('.yml') || file.endsWith('.yaml'))
+    .sort();
+  for (const file of files) {
+    const name = file.replace(/\.ya?ml$/, '');
+    const previous = byName.get(name);
+    if (previous !== undefined) {
+      throw new Error(`Duplicate workflow name ${name} in ${previous} and ${file}`);
+    }
+    byName.set(name, file);
+    entries.push([name, Bun.YAML.parse(readFileSync(resolve(dir, file), 'utf8')) as ParsedWorkflow]);
+  }
+  return Object.fromEntries(entries);
+}
+
+const workflowDir = resolve(root, '.github/workflows');
+const workflows = readWorkflows(workflowDir);
+const workflowNames = Object.keys(workflows);
 
 const UNFILTERED: Record<string, string[]> = {
   'rust-parity/rust-parity/Run Rust unit tests': [
@@ -145,6 +165,149 @@ const PINNED_STEPS: Record<string, string[]> = {
     "grep -Fx 'test scheduled_prompts::store::tests::backup_lookup_prefers_utf16_order_over_utf8_byte_order ... ok' \"$log\"",
     "grep -q '^test result: ok\\. 1 passed; 0 failed; 0 ignored;' \"$log\"",
   ],
+  'rust-property-exploration/explore/Build the library tests': [
+    'cargo test --locked --profile ci-test --workspace --lib --no-run',
+  ],
+  'rust-property-exploration/explore/Require property tests in every crate that depends on proptest': [
+    'set -euo pipefail',
+    "manifests=$(grep -l '^proptest' crates/*/Cargo.toml)",
+    'test -n "$manifests"',
+    'for manifest in $manifests; do',
+    '  crate=$(basename "$(dirname "$manifest")")',
+    "  count=$(cargo test --locked --profile ci-test -p \"$crate\" --lib properties:: -- --list | grep -c ': test$' || true)",
+    '  echo "$crate: $count property tests"',
+    '  if [ "$count" -eq 0 ]; then',
+    '    echo "$crate depends on proptest but has no library test in a properties module" >&2',
+    '    exit 1',
+    '  fi',
+    'done',
+  ],
+  'rust-property-exploration/explore/Run the property tests with fresh random seeds': [
+    'set -euo pipefail',
+    'for round in $(seq 1 20); do',
+    '  echo "Round $round"',
+    '  cargo test --locked --profile ci-test --workspace --lib properties::',
+    'done',
+  ],
+  'storage-decision-gate/capture-storage-evidence/Build matched lifecycle capture executables': [
+    "$ErrorActionPreference = 'Stop'",
+    'function Build-TestExecutable($Package, $TargetName, $Kind, [string[]] $TargetArgs) {',
+    '  $manifest = (Resolve-Path -LiteralPath "crates/$Package/Cargo.toml").ProviderPath',
+    '  $artifacts = @(cargo test --locked --release -p $Package @TargetArgs --no-run --message-format=json | ForEach-Object {',
+    '    $message = ConvertFrom-Json -InputObject $_',
+    "    if ($message.reason -eq 'compiler-artifact' -and $message.manifest_path -eq $manifest -and",
+    '        $message.target.name -eq $TargetName -and $message.target.kind -contains $Kind -and',
+    '        $message.profile.test -eq $true -and $message.executable) { $message.executable }',
+    '  })',
+    '  if ($LASTEXITCODE -ne 0) { throw "Cargo failed to build $Package/$TargetName ($LASTEXITCODE)" }',
+    '  if ($artifacts.Count -ne 1 -or -not (Test-Path -LiteralPath $artifacts[0] -PathType Leaf)) {',
+    '    throw "Expected exactly one existing executable in Cargo artifacts for $Package/$TargetName"',
+    '  }',
+    '  (Resolve-Path -LiteralPath $artifacts[0]).ProviderPath',
+    '}',
+    "$controller = Build-TestExecutable 'garcon-controller' 'garcon_controller' 'lib' @('--lib')",
+    "$peer = Build-TestExecutable 'garcon-composition-tests' 'remote_client' 'test' @('--test', 'remote_client')",
+    "$helperTest = 'callback_worker::serve_held_callbacks'",
+    '$helperTests = & $peer --ignored --exact $helperTest --list',
+    'if ($LASTEXITCODE -ne 0 -or $helperTests -notcontains "${helperTest}: test") {',
+    '  throw "The remote_client test executable does not contain $helperTest"',
+    '}',
+    "$evidence = New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')",
+    '$receipt = @{',
+    '  schemaVersion = 1',
+    '  executables = @(',
+    "    @{ role = 'controller-harness'; path = $controller; sha256 = (Get-FileHash -LiteralPath $controller -Algorithm SHA256).Hash.ToLowerInvariant() }",
+    "    @{ role = 'callback-worker'; path = $peer; sha256 = (Get-FileHash -LiteralPath $peer -Algorithm SHA256).Hash.ToLowerInvariant() }",
+    '  )',
+    '}',
+    "$receipt | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence.FullName 'storage-gate-executables.json') -Encoding utf8",
+    'Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Value @(',
+    '  "GARCON_GATE_CONTROLLER_EXE=$controller"',
+    '  "GARCON_GATE_CALLBACK_PEER_EXE=$peer"',
+    ')',
+  ],
+  'storage-decision-gate/capture-storage-evidence/Capture native direct SQLite measurements': [
+    "$ErrorActionPreference = 'Stop'",
+    "$evidence = New-Item -Force -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-gate-evidence')",
+    "$scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'storage-direct-workspace')",
+    "$env:GARCON_GATE_DIRECT_OUTPUT = Join-Path $evidence.FullName 'storage-direct-native.json'",
+    '$env:GARCON_GATE_DIRECT_ROOT = $scratch.FullName',
+    'if ($IsWindows) {',
+    '  $drive = [IO.Path]::GetPathRoot($scratch.FullName).Substring(0, 1)',
+    '  $env:GARCON_GATE_FILESYSTEM = (Get-Volume -DriveLetter $drive).FileSystem',
+    '} else {',
+    '  $env:GARCON_GATE_FILESYSTEM = stat -f -c %T $scratch.FullName',
+    '}',
+    'cargo test --locked --release -p garcon-controller --lib storage_decision_gate::direct::captures_direct_storage -- --ignored --nocapture 2>&1 |',
+    "  Tee-Object -FilePath (Join-Path $evidence.FullName 'storage-direct-native.log')",
+    'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }',
+    '$artifact = Get-Content -Raw $env:GARCON_GATE_DIRECT_OUTPUT | ConvertFrom-Json',
+    "if (-not $artifact.complete -or $artifact.rounds.Count -ne 12) { throw 'Incomplete direct SQLite capture' }",
+  ],
+  'storage-decision-gate/capture-storage-evidence/Capture direct SQLite measurements on a bind mount': [
+    'set -euo pipefail',
+    'evidence="$RUNNER_TEMP/storage-gate-evidence"',
+    'workspace="$RUNNER_TEMP/storage-direct-bind-workspace"',
+    'mkdir "$workspace"',
+    'findmnt --target "$RUNNER_TEMP/storage-direct-workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \\',
+    "  > \"$evidence/storage-direct-native-findmnt.txt\" 2>&1 || echo '::warning::Could not read the native SQLite measurement mount'",
+    'findmnt --target "$workspace" --output SOURCE,MAJ:MIN,FSTYPE,TARGET,OPTIONS \\',
+    "  > \"$evidence/storage-direct-bind-source-findmnt.txt\" 2>&1 || echo '::warning::Could not read the bind-source SQLite measurement mount'",
+    'cargo test --locked --release -p garcon-controller --lib --no-run --message-format=json > "$RUNNER_TEMP/direct-build.jsonl"',
+    "mapfile -t binaries < <(jq -r 'select(.reason == \"compiler-artifact\" and .target.name == \"garcon_controller\" and .profile.test and .executable != null) | .executable' \"$RUNNER_TEMP/direct-build.jsonl\")",
+    'test "${#binaries[@]}" -eq 1',
+    'docker run --rm --user "$(id -u):$(id -g)" \\',
+    '  --mount "type=bind,source=$workspace,target=/workspace" \\',
+    '  --mount "type=bind,source=$evidence,target=/evidence" \\',
+    '  --mount "type=bind,source=${binaries[0]},target=/usr/local/bin/storage-gate,readonly" \\',
+    '  -e GARCON_GATE_DIRECT_ROOT=/workspace -e GARCON_GATE_DIRECT_OUTPUT=/evidence/storage-direct-bind.json \\',
+    '  -e GARCON_GATE_STORAGE_CONTEXT=container-bind -e "GARCON_GATE_FILESYSTEM=$(stat -f -c %T "$workspace")" \\',
+    '  -e "GARCON_GATE_DIRECT_COMMIT=$GITHUB_SHA" -e "GARCON_GATE_DIRECT_RUST=$(rustc --version)" \\',
+    '  -e ImageOS -e ImageVersion ubuntu:26.04 \\',
+    '  /usr/local/bin/storage-gate storage_decision_gate::direct::captures_direct_storage --ignored --nocapture \\',
+    '  2>&1 | tee "$evidence/storage-direct-bind.log"',
+    "jq -e '.complete and (.rounds | length == 12) and .metadata.storageContext == \"container-bind\" and .metadata.bindMount != null' \\",
+    '  "$evidence/storage-direct-bind.json"',
+  ],
+  'storage-decision-gate/capture-storage-evidence/Measure warm inline history scans': [
+    'set -euo pipefail',
+    'scratch="$RUNNER_TEMP"',
+    'if [[ "$RUNNER_OS" == Windows ]]; then scratch=$(cygpath -u "$scratch"); fi',
+    'log="$scratch/storage-gate-evidence/storage-inline-history-scans.log"',
+    'export CARGO_TERM_COLOR=never',
+    'if ! cargo test --locked --release -p garcon-ledger --lib input_composition::measurement::measure_literal_history_scans \\',
+    '  -- --ignored --exact --nocapture --test-threads=1 2>&1 | tee "$log"; then',
+    "  echo '::warning::Warm inline history scan test failed; see storage-inline-history-scans.log'",
+    '  exit 1',
+    'fi',
+    "if ! awk '",
+    '  BEGIN {',
+    '    ms = "[0-9]+[.][0-9][0-9][0-9]"',
+    '    triple = "\\\\(" ms ", " ms ", " ms "\\\\)"',
+    '    extra = "([[:blank:]]+rows_visited[[:blank:]]*[=:][[:blank:]]*[^[:space:]].*)?"',
+    '    measurements = "^(1000|10000|100000) rows, min/median/max ms: compose=" triple " resend=" triple extra "$"',
+    '  }',
+    '  { sub(/\\r$/, ""); sub(/^test input_composition::measurement::measure_literal_history_scans [.][.][.] /, "") }',
+    '  /^test result: ok[.] 1 passed; 0 failed; 0 ignored; 0 measured; / { passed++ }',
+    '  /^[0-9]+ rows, min\\/median\\/max ms: / { rows++; if ($0 ~ measurements) seen[$1]++ }',
+    '  END { exit !(passed == 1 && rows == 3 && seen[1000] == 1 && seen[10000] == 1 && seen[100000] == 1) }',
+    "' \"$log\"; then",
+    "  echo '::warning::Expected one passing history scan test with compose and resend min/median/max at 1k, 10k and 100k'",
+    '  exit 1',
+    'fi',
+  ],
+};
+
+const EXPECTED_STEP_FIELDS: Record<string, Record<string, unknown>> = {
+  'native-app/desktop/Test launcher navigation without debug assertions': { if: "runner.os == 'Linux'", shell: 'bash' },
+  'rust-windows/windows-smoke/Test Windows provider process job ownership': { shell: 'bash' },
+  'rust-windows/windows-smoke/Test provider server descendant custody': { shell: 'bash' },
+  'rust-windows/windows-smoke/Test provider CLI descendant custody': { shell: 'bash' },
+  'rust-windows/windows-smoke/Test provider CLI update descendant custody': { shell: 'bash' },
+  'storage-decision-gate/capture-storage-evidence/Build matched lifecycle capture executables': { if: 'inputs.capture', shell: 'pwsh' },
+  'storage-decision-gate/capture-storage-evidence/Capture native direct SQLite measurements': { if: 'inputs.capture-direct', shell: 'pwsh' },
+  'storage-decision-gate/capture-storage-evidence/Capture direct SQLite measurements on a bind mount': { if: "inputs.capture-direct && runner.os == 'Linux'", shell: 'bash' },
+  'storage-decision-gate/capture-storage-evidence/Measure warm inline history scans': { if: "inputs.capture && inputs.capture-direct && inputs.lifecycle-inline-control == ''", 'continue-on-error': true, shell: 'bash' },
 };
 
 function unquote(token: string): string {
@@ -200,9 +363,24 @@ export function cargoTestProblems(parsed: ParsedWorkflow, label = ''): string[] 
       const pinned = PINNED_STEPS[tableKey];
       if (pinned === undefined && cargoLines.length === 0) return;
 
+      const expectedFields = EXPECTED_STEP_FIELDS[tableKey];
+      if (expectedFields) usedTableKeys.add(tableKey);
+
       if (typeof step.name !== 'string' || !step.name) problems.push(`${stepLabel}: unnamed step runs cargo test`);
-      if (step.if !== undefined) problems.push(`${stepLabel}: cargo test step has an if condition`);
-      if (step['continue-on-error'] !== undefined) problems.push(`${stepLabel}: cargo test step has continue-on-error`);
+      const systemDefaultShell = job['runs-on']?.startsWith('windows') ? 'pwsh' : 'bash';
+      const effectiveShell = step.shell ?? job.defaults?.run?.shell ?? parsed.defaults?.run?.shell ?? systemDefaultShell;
+      for (const field of ['if', 'continue-on-error'] as const) {
+        const expected = expectedFields && Object.hasOwn(expectedFields, field) ? expectedFields[field] : undefined;
+        if (step[field] !== expected) {
+          problems.push(field === 'if'
+            ? `${stepLabel}: cargo test step has an if condition (${String(step[field])}, expected ${String(expected)})`
+            : `${stepLabel}: cargo test step has continue-on-error (${String(step[field])}, expected ${String(expected)})`);
+        }
+      }
+      const expectedShell = expectedFields && Object.hasOwn(expectedFields, 'shell') ? expectedFields.shell : systemDefaultShell;
+      if ((pinned !== undefined || (expectedFields && Object.hasOwn(expectedFields, 'shell'))) && effectiveShell !== expectedShell) {
+        problems.push(`${stepLabel}: shell is ${String(effectiveShell)}, expected ${String(expectedShell)}`);
+      }
 
       if (pinned !== undefined) {
         usedTableKeys.add(tableKey);
@@ -215,8 +393,7 @@ export function cargoTestProblems(parsed: ParsedWorkflow, label = ''): string[] 
 
       const unfiltered = [...(UNFILTERED[tableKey] ?? [])];
       if (UNFILTERED[tableKey]) usedTableKeys.add(tableKey);
-      const shell = step.shell ?? parsed.defaults?.run?.shell ?? (job['runs-on']?.startsWith('windows') ? 'pwsh' : 'bash');
-      const isPowerShell = shell === 'pwsh' || shell === 'powershell';
+      const isPowerShell = effectiveShell === 'pwsh' || effectiveShell === 'powershell';
 
       cargoLines.forEach((lineIdx, position) => {
         const line = lines[lineIdx]!;
@@ -274,7 +451,7 @@ export function cargoTestProblems(parsed: ParsedWorkflow, label = ''): string[] 
   }
 
   if (label) {
-    for (const key of [...Object.keys(UNFILTERED), ...Object.keys(PINNED_STEPS)]) {
+    for (const key of new Set([...Object.keys(UNFILTERED), ...Object.keys(PINNED_STEPS), ...Object.keys(EXPECTED_STEP_FIELDS)])) {
       if (key.startsWith(`${label}/`) && !usedTableKeys.has(key)) {
         problems.push(`table entry did not match a step: ${key}`);
       }
@@ -303,9 +480,15 @@ function bashProblems(lines: string[], overrides: Record<string, unknown> = {}):
 }
 
 test('the real workflows pass the cargo test guard rules without changing any step', () => {
-  for (const name of ['rust-parity', 'rust-windows', 'rust-macos']) {
+  expect(workflowNames.length).toBeGreaterThanOrEqual(20);
+  expect(workflowNames).toEqual(expect.arrayContaining([
+    'native-app', 'rust-dist', 'rust-property-exploration', 'storage-decision-gate',
+    'rust-parity', 'rust-windows', 'rust-macos', 'bombadil', 'docs', 'web-tests',
+  ]));
+  for (const name of workflowNames) {
     expect(cargoTestProblems(workflows[name]!, name), name).toEqual([]);
   }
+  expect(workflows['rust-dist']).toBeDefined();
   expect(workflows['rust-parity']!.jobs!['rust-parity']!.steps!.map(step => step.name)).toContain('Exercise the native worker in both dial directions');
   const nativeWorkerStep = workflows['rust-parity']!.jobs!['rust-parity']!.steps!.find(step => step.name === 'Exercise the native worker in both dial directions');
   expect(nativeWorkerStep?.run).not.toContain('2>&1');
@@ -416,4 +599,350 @@ test.each<[string, Record<string, unknown>, string]>([
   expect(problems.filter(problem => !problem.startsWith('table entry did not match'))).toEqual([
     expect.stringContaining(expected),
   ]);
+});
+
+const LAUNCHER_TESTS = [
+  'platform::tests::preserves_ios_connections_without_enabling_android_or_mobile_switching',
+  'platform::tests::ios_main_changes_from_local_launcher_to_the_confined_deployment',
+  'platform::tests::desktop_and_disabled_main_never_admit_remote_content',
+  'platform::tests::accepts_only_the_local_launcher_routes',
+  'platform::tests::configured_dev_origin_follows_tauri_mode_not_rust_profile',
+  'platform::tests::configured_dev_origin_keeps_launcher_and_ios_navigation_confined',
+];
+
+const GOOD_LAUNCHER_LINES = [
+  'set -eo pipefail',
+  `cargo test --locked --manifest-path native/src-tauri/Cargo.toml --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-no-debug.log"`,
+  `${CHECKER} "$RUNNER_TEMP/platform-no-debug.log" ${LAUNCHER_TESTS.join(' ')}`,
+  `cargo test --locked --manifest-path native/src-tauri/Cargo.toml --features tauri/custom-protocol --config 'profile.test.package.garcon-native.debug-assertions=false' platform::tests | tee "$RUNNER_TEMP/platform-custom-protocol.log"`,
+  `${CHECKER} "$RUNNER_TEMP/platform-custom-protocol.log" ${LAUNCHER_TESTS.join(' ')}`,
+];
+
+function goodLauncherStep(): Step {
+  return {
+    name: 'Test launcher navigation without debug assertions',
+    if: "runner.os == 'Linux'",
+    'working-directory': '.',
+    run: GOOD_LAUNCHER_LINES.join('\n'),
+  };
+}
+
+function checkerProblemsForRun(lines: string[], start: number, end: number, runLabel: string): string[] {
+  const line = lines[start]!;
+  const problems: string[] = [];
+  if (!line.includes('--manifest-path native/src-tauri/Cargo.toml')) {
+    problems.push(`${runLabel} does not pass --manifest-path native/src-tauri/Cargo.toml`);
+  }
+  if (!line.includes('profile.test.package.garcon-native.debug-assertions=false')) {
+    problems.push(`${runLabel} is missing the debug-assertions=false config`);
+  }
+  const checkers = lines.slice(start + 1, end).filter(entry => entry.startsWith(CHECKER));
+  if (checkers.length !== 1) {
+    problems.push(`${runLabel} does not have one checker call`);
+    return problems;
+  }
+  const args = checkers[0]!.split(/\s+/).slice(2).map(unquote);
+  const log = cargoLog(line);
+  if (!log || args[0] !== log) problems.push(`${runLabel} checker does not read its own log`);
+  const got = [...args.slice(1)].sort();
+  const expected = [...LAUNCHER_TESTS].sort();
+  if (got.length !== expected.length || got.some((name, i) => name !== expected[i])) {
+    problems.push(`${runLabel} checker does not require all six platform tests`);
+  }
+  return problems;
+}
+
+function launcherStepProblems(step: Step | undefined): string[] {
+  if (!step || typeof step.run !== 'string') return ['launcher step missing'];
+  const problems: string[] = [];
+  if (step['working-directory'] !== '.') problems.push('launcher step working-directory is not .');
+  const lines = logicalLines(step.run);
+  if (!lines.includes('set -eo pipefail')) problems.push('launcher step is missing set -eo pipefail');
+  const cargoIndexes = lines.map((line, index) => (line.startsWith('cargo test ') ? index : -1)).filter(index => index >= 0);
+  if (cargoIndexes.length !== 2) problems.push('launcher step does not run cargo test twice');
+  cargoIndexes.forEach((start, index) => {
+    const end = index + 1 < cargoIndexes.length ? cargoIndexes[index + 1]! : lines.length;
+    problems.push(...checkerProblemsForRun(lines, start, end, `run ${index + 1}`));
+  });
+  const logs = cargoIndexes.map(index => cargoLog(lines[index]!));
+  if (logs[0] && logs[1] && logs[0] === logs[1]) problems.push('both runs write the same log');
+  return problems;
+}
+
+function launcherStepOf(workflow: ParsedWorkflow): Step | undefined {
+  return workflow.jobs?.['desktop']?.steps?.find(step => step.name === 'Test launcher navigation without debug assertions');
+}
+
+function nativeLauncherWorkflowProblems(workflow: ParsedWorkflow): string[] {
+  const problems = cargoTestProblems(workflow, 'native-app');
+  if (!workflow.on?.push?.paths?.includes('scripts/check-cargo-test-names.ts')) problems.push('push trigger missing checker path');
+  if (!workflow.on?.pull_request?.paths?.includes('scripts/check-cargo-test-names.ts')) problems.push('pull_request trigger missing checker path');
+  problems.push(...launcherStepProblems(launcherStepOf(workflow)));
+  return problems;
+}
+
+function workflowWithLauncherStep(step: Step): ParsedWorkflow {
+  const native = structuredClone(workflows['native-app']!);
+  const steps = native.jobs!['desktop']!.steps!;
+  const index = steps.findIndex(entry => entry.name === 'Test launcher navigation without debug assertions');
+  if (index >= 0) steps[index] = step;
+  else steps.push(step);
+  return native;
+}
+
+test('native-app requires all six launcher navigation tests by name in both runs and triggers on the checker', () => {
+  expect(nativeLauncherWorkflowProblems(workflows['native-app']!)).toEqual([]);
+  expect(launcherStepProblems(goodLauncherStep())).toEqual([]);
+  expect(cargoTestProblems(workflowWithLauncherStep(goodLauncherStep()), 'native-app')).toEqual([]);
+  const step = launcherStepOf(workflows['native-app']!)!;
+  const lines = logicalLines(step.run as string);
+  const cargoLines = lines.filter(line => line.startsWith('cargo test '));
+  expect(cargoLines).toHaveLength(2);
+  expect(cargoLines[0]).not.toContain('tauri/custom-protocol');
+  expect(cargoLines[1]).toContain('tauri/custom-protocol');
+});
+
+test('checker names and pipefail guard works on multiline launcher run blocks', () => {
+  const multiline = goodLauncherStep();
+  const lines = (multiline.run as string).split('\n');
+  const i = lines.findIndex(line => line.startsWith(CHECKER));
+  const headLine = lines[i]!;
+  const names = headLine.split(/\s+/).slice(2);
+  lines.splice(i, 1, `${CHECKER} ${names[0]} ` + '\\', ...names.slice(1).map((name, index) => (index < names.length - 2 ? `  ${name} ` + '\\' : `  ${name}`)));
+  multiline.run = lines.join('\n');
+  expect(launcherStepProblems(multiline)).toEqual([]);
+});
+
+test.each<[string, (lines: string[], step: Step) => void]>([
+  ['drop a name from run 1', lines => {
+    const idx = lines.findIndex(line => line.startsWith(CHECKER));
+    lines[idx] = lines[idx]!.replace(` ${LAUNCHER_TESTS[5]!}`, '');
+  }],
+  ['drop a name from run 2', lines => {
+    const indexes = lines.map((line, i) => (line.startsWith(CHECKER) ? i : -1)).filter(i => i >= 0);
+    const idx = indexes[1]!;
+    lines[idx] = lines[idx]!.replace(` ${LAUNCHER_TESTS[5]!}`, '');
+  }],
+  ['rename a name in run 1', lines => {
+    const idx = lines.findIndex(line => line.startsWith(CHECKER));
+    lines[idx] = lines[idx]!.replace('platform::tests::accepts_only_the_local_launcher_routes', 'platform::tests::renamed_launcher_test');
+  }],
+  ['point run 2 checker at run 1 log', lines => {
+    const indexes = lines.map((line, i) => (line.startsWith(CHECKER) ? i : -1)).filter(i => i >= 0);
+    const firstLog = lines[indexes[0]!]!.split(/\s+/)[2]!;
+    const idx = indexes[1]!;
+    lines[idx] = lines[idx]!.replace(/^(\S+\s+\S+\s+)\S+/, `$1${firstLog}`);
+  }],
+  ['remove working-directory', (lines, step) => { delete step['working-directory']; }],
+  ['use relative manifest path', lines => {
+    const idx = lines.findIndex(line => line.startsWith('cargo test '));
+    lines[idx] = lines[idx]!.replaceAll('--manifest-path native/src-tauri/Cargo.toml', '--manifest-path src-tauri/Cargo.toml');
+  }],
+  ['remove pipefail', lines => { lines.shift(); }],
+  ['drop log from run 1', lines => {
+    const idx = lines.findIndex(line => line.startsWith('cargo test '));
+    lines[idx] = lines[idx]!.replace(/\s*\|\s*tee\s+"[^"]+"/, '');
+  }],
+  ['drop log from run 2', lines => {
+    const indexes = lines.map((line, i) => (line.startsWith('cargo test ') ? i : -1)).filter(i => i >= 0);
+    const idx = indexes[1]!;
+    lines[idx] = lines[idx]!.replace(/\s*\|\s*tee\s+"[^"]+"/, '');
+  }],
+])('launcher step guard refuses: %s', (_, mutate) => {
+  const step = goodLauncherStep();
+  const lines = (step.run as string).split('\n');
+  mutate(lines, step);
+  step.run = lines.join('\n');
+  expect(launcherStepProblems(step)).not.toEqual([]);
+});
+
+test('native-app launcher step with if changed or removed is refused by the workflow guard', () => {
+  const wrongIf = workflowWithLauncherStep({ ...goodLauncherStep(), if: "runner.os == 'macOS'" });
+  expect(cargoTestProblems(wrongIf, 'native-app').some(p => p.includes('has an if condition'))).toBe(true);
+  const noIfStep = goodLauncherStep();
+  delete noIfStep.if;
+  expect(cargoTestProblems(workflowWithLauncherStep(noIfStep), 'native-app').some(p => p.includes('has an if condition'))).toBe(true);
+  expect(cargoTestProblems(workflowWithLauncherStep({ ...goodLauncherStep(), 'continue-on-error': true }), 'native-app').some(p => p.includes('continue-on-error'))).toBe(true);
+});
+
+test('native-app push or pull_request path omission is caught by workflow guard', () => {
+  for (const trigger of ['push', 'pull_request'] as const) {
+    const mutated = structuredClone(workflows['native-app']!);
+    mutated.on![trigger]!.paths = (mutated.on![trigger]!.paths ?? []).filter(path => path !== 'scripts/check-cargo-test-names.ts');
+    expect(nativeLauncherWorkflowProblems(mutated)).toContain(`${trigger} trigger missing checker path`);
+  }
+});
+
+test('rust-dist is scanned from the workflows directory and needs no cargo-test table entries', () => {
+  expect(Object.keys(workflows)).toContain('rust-dist');
+  expect(cargoTestProblems(workflows['rust-dist']!, 'rust-dist')).toEqual([]);
+  for (const table of [UNFILTERED, PINNED_STEPS, EXPECTED_STEP_FIELDS]) {
+    expect(Object.keys(table).some(key => key.startsWith('rust-dist/'))).toBe(false);
+  }
+});
+
+function pinnedWorkflowForLabel(label: string): { workflow: ParsedWorkflow; jobName: string } {
+  const jobName = label.startsWith('rust-property-exploration') ? 'explore' : 'capture-storage-evidence';
+  const steps: Step[] = [];
+  for (const key of Object.keys(PINNED_STEPS)) {
+    if (!key.startsWith(`${label}/`)) continue;
+    steps.push({ name: key.split('/').slice(2).join('/'), run: PINNED_STEPS[key]!.join('\n'), ...(EXPECTED_STEP_FIELDS[key] ?? {}) });
+  }
+  return { workflow: { jobs: { [jobName]: { steps } } }, jobName };
+}
+
+test.each([
+  'rust-property-exploration/explore/Build the library tests',
+  'rust-property-exploration/explore/Require property tests in every crate that depends on proptest',
+  'rust-property-exploration/explore/Run the property tests with fresh random seeds',
+  'storage-decision-gate/capture-storage-evidence/Build matched lifecycle capture executables',
+  'storage-decision-gate/capture-storage-evidence/Capture native direct SQLite measurements',
+  'storage-decision-gate/capture-storage-evidence/Capture direct SQLite measurements on a bind mount',
+  'storage-decision-gate/capture-storage-evidence/Measure warm inline history scans',
+])('pinned whole step %s rejects run edits and missing step', key => {
+  const [label, jobName, ...nameParts] = key.split('/');
+  const stepName = nameParts.join('/');
+  const { workflow } = pinnedWorkflowForLabel(label!);
+  expect(cargoTestProblems(workflow, label!)).toEqual([]);
+  const steps = workflow.jobs![jobName!]!.steps!;
+  steps.find(step => step.name === stepName)!.run = PINNED_STEPS[key]!.join('\n') + '\necho changed';
+  expect(cargoTestProblems(workflow, label!).some(problem => problem.includes('pinned step lines changed'))).toBe(true);
+  const missing = pinnedWorkflowForLabel(label!);
+  missing.workflow.jobs![jobName!]!.steps = missing.workflow.jobs![jobName!]!.steps!.filter(step => step.name !== stepName);
+  expect(cargoTestProblems(missing.workflow, label!)).toEqual([`table entry did not match a step: ${key}`]);
+});
+
+test('storage pinned steps refuse changed if, shell or continue-on-error fields', () => {
+  const storageKeys = Object.keys(EXPECTED_STEP_FIELDS).filter(key => key.startsWith('storage-decision-gate/'));
+  expect(storageKeys).toHaveLength(4);
+  for (const key of storageKeys) {
+    const label = key.split('/')[0]!;
+    const fields = EXPECTED_STEP_FIELDS[key]!;
+    const { workflow } = pinnedWorkflowForLabel(label);
+    const steps = workflow.jobs![key.split('/')[1]!]!.steps!;
+    const target = steps.find(step => step.name === key.split('/').slice(2).join('/'))!;
+    target.if = 'inputs.capture == false';
+    expect(cargoTestProblems(workflow, label).some(p => p.includes('has an if condition'))).toBe(true);
+
+    const shellMutated = pinnedWorkflowForLabel(label).workflow;
+    shellMutated.jobs![key.split('/')[1]!]!.steps!.find(step => step.name === target.name)!.shell = fields.shell === 'pwsh' ? 'bash' : 'pwsh';
+    expect(cargoTestProblems(shellMutated, label).some(p => p.includes('shell'))).toBe(true);
+
+    const coeMutated = pinnedWorkflowForLabel(label).workflow;
+    coeMutated.jobs![key.split('/')[1]!]!.steps!.find(step => step.name === target.name)!['continue-on-error'] = fields['continue-on-error'] === true ? false : true;
+    expect(cargoTestProblems(coeMutated, label).some(p => p.includes('continue-on-error'))).toBe(true);
+  }
+});
+
+test('expected step fields entry fails when its step disappears from the workflow', () => {
+  const problems = cargoTestProblems({ jobs: { desktop: { steps: [] } } }, 'native-app');
+  expect(problems).toEqual([
+    'table entry did not match a step: native-app/desktop/Test launcher navigation without debug assertions',
+  ]);
+});
+
+test('readWorkflows reads both .yml and .yaml files from a directory', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'named-workflows-dir-'));
+  try {
+    writeFileSync(resolve(dir, 'alpha.yml'), 'name: Alpha\njobs: {}\n');
+    writeFileSync(resolve(dir, 'beta.yaml'), 'name: Beta\njobs: {}\n');
+    writeFileSync(resolve(dir, 'ignored.txt'), 'not a workflow');
+    const loaded = readWorkflows(dir);
+    expect(Object.keys(loaded)).toEqual(['alpha', 'beta']);
+    expect(loaded['alpha']).toBeDefined();
+    expect(loaded['beta']).toBeDefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('shell resolution prefers step shell, then job defaults before workflow defaults, then Windows fallback', () => {
+  const bashRun = BASH_LINES.join('\n');
+  const jobPwsh = {
+    defaults: { run: { shell: 'bash' } },
+    jobs: { smoke: { 'runs-on': 'ubuntu-latest', defaults: { run: { shell: 'pwsh' } }, steps: [{ name: 'guard', run: bashRun }] } },
+  };
+  expect(cargoTestProblems(jobPwsh).some(p => p.includes('unpinned cargo test in PowerShell'))).toBe(true);
+
+  const windowsJobBash = {
+    jobs: { smoke: { 'runs-on': 'windows-latest', defaults: { run: { shell: 'bash' } }, steps: [{ name: 'guard', run: bashRun }] } },
+  };
+  expect(cargoTestProblems(windowsJobBash)).toEqual([]);
+
+  const windowsWithoutJobShell = {
+    jobs: { smoke: { 'runs-on': 'windows-latest', steps: [{ name: 'guard', run: bashRun }] } },
+  };
+  expect(cargoTestProblems(windowsWithoutJobShell).some(p => p.includes('unpinned cargo test in PowerShell'))).toBe(true);
+
+  const stepOverridesJob = {
+    jobs: {
+      smoke: {
+        'runs-on': 'windows-latest',
+        defaults: { run: { shell: 'pwsh' } },
+        steps: [{ name: 'guard', shell: 'bash', run: bashRun }],
+      },
+    },
+  };
+  expect(cargoTestProblems(stepOverridesJob)).toEqual([]);
+});
+
+test('every pinned step compares its effective shell against expected shell', () => {
+  const ignoreUnused = (problems: string[]) => problems.filter(p => !p.startsWith('table entry did not match'));
+  const build = (stepFields: Record<string, unknown>, jobDefaults?: { run: { shell: string } }, runsOn = 'windows-latest') =>
+    cargoTestProblems({
+      jobs: { 'windows-smoke': { 'runs-on': runsOn, ...(jobDefaults ? { defaults: jobDefaults } : {}), steps: [{
+        name: 'Test Windows CLI teardown descendant identification',
+        run: PINNED_STEPS['rust-windows/windows-smoke/Test Windows CLI teardown descendant identification']!.join('\n'),
+        ...stepFields,
+      }] } },
+    }, 'rust-windows');
+  expect(ignoreUnused(build({}))).toEqual([]);
+  expect(ignoreUnused(build({ shell: 'bash' }))).not.toEqual([]);
+  expect(ignoreUnused(build({}, { run: { shell: 'bash' } }))).not.toEqual([]);
+  expect(ignoreUnused(build({ shell: 'bash -l {0}' }))).not.toEqual([]);
+  expect(ignoreUnused(cargoTestProblems({ defaults: { run: { shell: 'bash' } }, jobs: { 'windows-smoke': { 'runs-on': 'windows-latest', steps: [{
+    name: 'Test Windows CLI teardown descendant identification',
+    run: PINNED_STEPS['rust-windows/windows-smoke/Test Windows CLI teardown descendant identification']!.join('\n'),
+  }] } } }, 'rust-windows').filter(p => !p.startsWith('table entry did not match')))).not.toEqual([]);
+});
+
+test('launcher step guard refuses dropping the debug-assertions config from either run', () => {
+  for (const runIndex of [0, 1]) {
+    const step = goodLauncherStep();
+    const lines = (step.run as string).split('\n');
+    const cargoIndexes = lines.map((line, i) => (line.startsWith('cargo test ') ? i : -1)).filter(i => i >= 0);
+    const idx = cargoIndexes[runIndex]!;
+    lines[idx] = lines[idx]!.replace(" --config 'profile.test.package.garcon-native.debug-assertions=false'", '');
+    step.run = lines.join('\n');
+    expect(launcherStepProblems(step)).not.toEqual([]);
+  }
+});
+
+test('changing desktop job default shell to bash -l {0} or exploration job default to pwsh is rejected', () => {
+  const nativeDesktopCustom = structuredClone(workflows['native-app']!);
+  const desktop = nativeDesktopCustom.jobs!['desktop']!;
+  desktop.defaults = { ...desktop.defaults, run: { ...desktop.defaults?.run, shell: 'bash -l {0}' } };
+  expect(cargoTestProblems(nativeDesktopCustom, 'native-app').some(p => p.includes('shell is'))).toBe(true);
+
+  const explorationPwsh = structuredClone(workflows['rust-property-exploration']!);
+  const explore = explorationPwsh.jobs!['explore']!;
+  explore.defaults = { ...explore.defaults, run: { ...explore.defaults?.run, shell: 'pwsh' } };
+  expect(cargoTestProblems(explorationPwsh, 'rust-property-exploration').some(p => p.includes('shell is'))).toBe(true);
+});
+
+test('readWorkflows rejects files with the same stem apart from extension', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'named-workflows-dup-'));
+  try {
+    writeFileSync(resolve(dir, 'native-app.yml'), 'name: One\njobs: {}\n');
+    writeFileSync(resolve(dir, 'native-app.yaml'), 'name: Two\njobs: {}\n');
+    expect(() => readWorkflows(dir)).toThrow('Duplicate workflow name native-app');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('launcher step refuses dropping -e from set -eo pipefail', () => {
+  const step = goodLauncherStep();
+  step.run = (step.run as string).replace('set -eo pipefail', 'set -o pipefail');
+  expect(launcherStepProblems(step)).not.toEqual([]);
 });
