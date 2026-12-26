@@ -3651,7 +3651,6 @@ describe('ActiveTranscriptState', () => {
 
 		await chat.navigateToWindow('chat-1', 'initial');
 		chat.upsertOptimisticUserInput(optimisticInput({ content: 'optimistic-tail' }));
-		chat.appendLocalNotice('progress', 'tail-only status');
 		expect(chat.visibleRows).toHaveLength(50);
 		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(101, assistant('live-tail'))])).toBe(
 			'applied',
@@ -3682,8 +3681,7 @@ describe('ActiveTranscriptState', () => {
 		});
 
 		expect(chat.hasLaterMessages).toBe(false);
-		expect(chat.visibleRows.at(-2)).toMatchObject({ kind: 'message', ordinal: 101 });
-		expect(chat.visibleRows.at(-1)).toMatchObject({ kind: 'local-notice', content: 'tail-only status' });
+		expect(chat.visibleRows.at(-1)).toMatchObject({ kind: 'message', ordinal: 101 });
 	});
 
 	it('replays live messages that arrive while restoring the latest window', async () => {

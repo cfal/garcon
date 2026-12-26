@@ -8,6 +8,7 @@ import {
 import { ChatTranscriptCache } from '../chat-transcript-cache.svelte.js';
 import {
 	ConversationTranscriptOverlayStore,
+	EMPTY_TRANSCRIPT_OVERLAY,
 	type ConversationTranscriptOverlayMutation,
 } from '../conversation-transcript-overlay-store.svelte.js';
 import type { LocalNoticeType } from '../local-notice.js';
@@ -39,10 +40,12 @@ export class OverlayBackedTranscript extends ActiveTranscriptState implements Ac
 	constructor(
 		cache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES }),
 		options: ActiveTranscriptStateOptions = {},
-		private readonly overlayChatId = 'chat-1',
 	) {
 		const overlays = new ConversationTranscriptOverlayStore();
-		super(cache, overlays.forChat(overlayChatId), {
+		const activeOverlay = new Proxy(EMPTY_TRANSCRIPT_OVERLAY, {
+			get: (empty, key) => Reflect.get(overlays.viewFor(this.#overlayChatId) ?? empty, key),
+		});
+		super(cache, activeOverlay, {
 			...options,
 			onRecoveredMessages: (chatId, messages) => {
 				this.#apply(overlays.clearEchoedInputs(chatId, messages));
@@ -56,20 +59,24 @@ export class OverlayBackedTranscript extends ActiveTranscriptState implements Ac
 		this.overlays = overlays;
 	}
 
+	get #overlayChatId(): string {
+		return this.activeChatId ?? 'chat-1';
+	}
+
 	setResendCandidates(candidates: readonly ResendCandidate[]): void {
-		this.#apply(this.overlays.replaceResendCandidates(this.overlayChatId, candidates));
+		this.#apply(this.overlays.replaceResendCandidates(this.#overlayChatId, candidates));
 	}
 
 	excludeResendCandidate(ordinal: number): void {
-		this.#apply(this.overlays.excludeResendCandidate(this.overlayChatId, ordinal));
+		this.#apply(this.overlays.excludeResendCandidate(this.#overlayChatId, ordinal));
 	}
 
 	clearResendExclusions(): void {
-		this.#apply(this.overlays.clearResendExclusions(this.overlayChatId));
+		this.#apply(this.overlays.clearResendExclusions(this.#overlayChatId));
 	}
 
 	appendLocalNotice(noticeType: LocalNoticeType, content: string): void {
-		this.#apply(this.overlays.appendLocalNotice(this.overlayChatId, noticeType, content));
+		this.#apply(this.overlays.appendLocalNotice(this.#overlayChatId, noticeType, content));
 	}
 
 	appendServerNotice(chatId: string, noticeType: LocalNoticeType, content: string): void {
@@ -77,7 +84,7 @@ export class OverlayBackedTranscript extends ActiveTranscriptState implements Ac
 	}
 
 	clearLocalNotices(): void {
-		this.#apply(this.overlays.clearNoticesThrough(this.overlayChatId));
+		this.#apply(this.overlays.clearNoticesThrough(this.#overlayChatId));
 	}
 
 	upsertOptimisticUserInput(input: OptimisticUserInput): void {
