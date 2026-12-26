@@ -80,7 +80,7 @@
 	);
 	const rowHeight = $derived(
 		Math.ceil(
-			(SEARCH_RESULT_ROW_HEIGHT - 12 + 12 * densityScale) * Math.max(1, interfaceScale) * uiScale,
+			(SEARCH_RESULT_ROW_HEIGHT - 30 + 30 * densityScale) * Math.max(1, interfaceScale) * uiScale,
 		),
 	);
 	let previousRowHeight = SEARCH_RESULT_ROW_HEIGHT;

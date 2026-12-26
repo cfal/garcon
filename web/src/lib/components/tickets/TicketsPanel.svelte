@@ -280,7 +280,7 @@
 								>{m.tickets_retry()}</button
 							>
 						{:else}
-							<LoaderCircle size={24} class="animate-spin" aria-hidden="true" />
+							<LoaderCircle size="1.5rem" class="animate-spin" aria-hidden="true" />
 							<span class="sr-only">{m.tickets_detail_loading()}</span>
 						{/if}
 					</div>

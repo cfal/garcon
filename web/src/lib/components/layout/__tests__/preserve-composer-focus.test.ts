@@ -62,6 +62,28 @@ describe('preserveComposerFocusOnMouseDown', () => {
 		expect(document.activeElement).toBe(textarea);
 	});
 
+	it('does not cancel mousedown on a plain button inside a draggable row wrapper and restores focus on click', () => {
+		setCoarsePointer(true);
+		const textarea = document.createElement('textarea');
+		textarea.setAttribute('data-composer-plain-input', '');
+		const row = document.createElement('div');
+		row.setAttribute('draggable', 'true');
+		const button = document.createElement('button');
+		row.appendChild(button);
+		document.body.append(textarea, row);
+		textarea.focus();
+
+		const event = new MouseEvent('mousedown', { button: 0, cancelable: true });
+		Object.defineProperty(event, 'currentTarget', { value: button });
+		preserveComposerFocusOnMouseDown(event);
+		expect(event.defaultPrevented).toBe(false);
+
+		button.focus();
+		expect(document.activeElement).toBe(button);
+		restorePendingComposerFocusOnClick();
+		expect(document.activeElement).toBe(textarea);
+	});
+
 	it('clears pending focus restore when a drag starts', () => {
 		setCoarsePointer(true);
 		const textarea = document.createElement('textarea');
