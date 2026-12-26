@@ -1143,7 +1143,12 @@ test('keeps sidebar and tab drags working under coarse pointers while composer i
     await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
 
     await page.evaluate(() => {
-      const record = { sidebarDragStarts: 0, tabDragStarts: 0 };
+      const record = {
+        sidebarDragStarts: 0,
+        tabDragStarts: 0,
+        sidebarClickRetainedFocus: [] as boolean[],
+        tabClickRetainedFocus: [] as boolean[],
+      };
       (window as unknown as Record<string, unknown>).__coarseDragRecord = record;
       document.addEventListener(
         'dragstart',
@@ -1155,6 +1160,17 @@ test('keeps sidebar and tab drags working under coarse pointers while composer i
         },
         true,
       );
+      window.addEventListener('click', (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const retained = Boolean(document.activeElement?.matches('[data-composer-plain-input]'));
+        if (target.closest('[data-workspace-chat-list] [data-sidebar-virtual-row]')) {
+          record.sidebarClickRetainedFocus.push(retained);
+        }
+        if (target.closest('[data-workspace-window-titlebar] [role="tab"]')) {
+          record.tabClickRetainedFocus.push(retained);
+        }
+      });
     });
 
     const secondRow = page.locator(`[data-sidebar-virtual-row="${secondChatId}"][draggable="true"]`).first();
@@ -1177,11 +1193,31 @@ test('keeps sidebar and tab drags working under coarse pointers while composer i
     await secondRow.click();
     await page.waitForURL(new RegExp(`/chat/${secondChatId}$`));
     await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+    const sidebarClickRetainedFocus = await page.evaluate(
+      () =>
+        (
+          (window as unknown as Record<string, { sidebarClickRetainedFocus: boolean[] }>)
+            .__coarseDragRecord
+        ).sidebarClickRetainedFocus,
+    );
+    expect(sidebarClickRetainedFocus).toEqual([true]);
 
     const chatTab = page
       .locator('[data-workspace-window-titlebar] [role="tab"][aria-selected="true"][draggable="true"]')
       .first();
     await chatTab.waitFor({ state: 'visible' });
+    await composer.focus();
+    await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
+    await chatTab.click();
+    const tabClickRetainedFocus = await page.evaluate(
+      () =>
+        (
+          (window as unknown as Record<string, { tabClickRetainedFocus: boolean[] }>)
+            .__coarseDragRecord
+        ).tabClickRetainedFocus,
+    );
+    expect(tabClickRetainedFocus).toEqual([true]);
+
     await composer.focus();
     await page.waitForFunction(() => document.activeElement?.matches('[data-composer-plain-input]'));
 
