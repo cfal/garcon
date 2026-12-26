@@ -47,10 +47,6 @@ pub fn run() {
             host::install_menu(app.handle())?;
             let dev_url = app.config().build.dev_url.clone();
             let navigation_app = app.handle().clone();
-            #[cfg(target_os = "ios")]
-            let new_window_app = app.handle().clone();
-            #[cfg(target_os = "ios")]
-            let new_window_dev_url = dev_url.clone();
             let chooser =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Garcon")
@@ -58,9 +54,14 @@ pub fn run() {
                     .visible(cfg!(mobile))
                     .disable_drag_drop_handler();
             #[cfg(target_os = "ios")]
-            let chooser = chooser
-                .with_input_accessory_view_builder(|_| None)
-                .initialization_script(ios_webview::bridge_script(dev_url.as_ref()));
+            let chooser = if ios_webview::is_ipad() {
+                chooser.with_input_accessory_view_builder(|_| None)
+            } else {
+                chooser
+            };
+            #[cfg(target_os = "ios")]
+            let chooser =
+                chooser.initialization_script(ios_webview::bridge_script(dev_url.as_ref()));
             let chooser = chooser
                 .on_navigation(move |url| {
                     #[cfg(target_os = "ios")]
@@ -78,17 +79,7 @@ pub fn run() {
                     let active = host.active_deployment();
                     platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
                 })
-                .on_new_window(move |url, _| {
-                    #[cfg(target_os = "ios")]
-                    ios_webview::handle_new_window(
-                        &new_window_app,
-                        &url,
-                        new_window_dev_url.as_ref(),
-                    );
-                    #[cfg(not(target_os = "ios"))]
-                    let _ = url;
-                    tauri::webview::NewWindowResponse::Deny
-                })
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                 .build()?;
             #[cfg(target_os = "ios")]
             ios_webview::install(&chooser)?;

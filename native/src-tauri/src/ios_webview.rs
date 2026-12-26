@@ -1,8 +1,8 @@
 use crate::{
-    host::Host,
-    platform::{SingleWebviewNavigation, external_web_url},
-    switcher::Switcher,
+    deployment::Deployment, external_links::destination, host::Host,
+    platform::SingleWebviewNavigation, switcher::Switcher,
 };
+use block2::RcBlock;
 use objc2::{
     MainThreadMarker,
     ffi::class_addMethod,
@@ -11,19 +11,36 @@ use objc2::{
 };
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationOpenExternalURLOptionsKey, UIKeyCommand, UIKeyModifierFlags,
-    UIView, UIViewController,
+    UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication,
+    UIApplicationOpenExternalURLOptionsKey, UIDevice, UIKeyCommand, UIKeyModifierFlags,
+    UITextInputAssistantItem, UIUserInterfaceIdiom, UIView, UIViewController,
 };
-use std::{ffi::CStr, sync::OnceLock};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    ptr::NonNull,
+    sync::OnceLock,
+    time::Instant,
+};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
 const STEER_SELECTOR: &CStr = c"garconNativeSteerOrSubmit:";
 const STEER_ENCODING: &CStr = c"v@:@";
+const ASSISTANT_SELECTOR: &CStr = c"inputAssistantItem";
+const ASSISTANT_ENCODING: &CStr = c"@@:";
+const WRY_WEBVIEW_CLASS: &CStr = c"WryWebView";
 const STEER_EVENT: &str = "window.dispatchEvent(new CustomEvent('garcon-native-key', { detail: { action: 'steer-or-submit' } }));";
 static STEER_APP: OnceLock<AppHandle> = OnceLock::new();
 static STEER_METHOD: OnceLock<()> = OnceLock::new();
+static ASSISTANT_METHOD: OnceLock<()> = OnceLock::new();
 
+thread_local! {
+    static STEER_COMMAND: RefCell<Option<Retained<UIKeyCommand>>> = const { RefCell::new(None) };
+    static STEER_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy)]
 struct ActiveCapture {
     id: u64,
     generation: u64,
@@ -42,23 +59,30 @@ pub(crate) fn bridge_script(dev_url: Option<&Url>) -> String {
     )
 }
 
+pub(crate) fn is_ipad() -> bool {
+    MainThreadMarker::new().is_some_and(idiom_is_ipad)
+}
+
+fn idiom_is_ipad(mtm: MainThreadMarker) -> bool {
+    UIDevice::currentDevice(mtm).userInterfaceIdiom() == UIUserInterfaceIdiom::Pad
+}
+
 pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle().clone();
     window.with_webview(move |platform| {
-        // SAFETY: Tauri returns a live WKWebView, which is a UIView subclass.
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: On the main thread, Tauri returns a live WKWebView UIView subclass.
         let Some(webview) =
             (unsafe { Retained::<UIView>::retain(platform.inner().cast::<UIView>()) })
         else {
             return;
         };
-        let assistant = webview.inputAssistantItem();
-        let groups = NSArray::new();
-        assistant.setLeadingBarButtonGroups(&groups);
-        assistant.setTrailingBarButtonGroups(&groups);
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        // SAFETY: Tauri returns its live hosting UIViewController.
+        if idiom_is_ipad(mtm) {
+            install_input_assistant_override(&webview);
+        }
+        // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
         let Some(controller) = (unsafe {
             Retained::<UIViewController>::retain(
                 platform.view_controller().cast::<UIViewController>(),
@@ -70,13 +94,56 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+fn install_input_assistant_override(webview: &UIView) {
+    if webview.class().name() != WRY_WEBVIEW_CLASS || ASSISTANT_METHOD.get().is_some() {
+        return;
+    }
+    // SAFETY: On the main thread, this adds a new object-returning method to WryWebView.
+    let added = unsafe {
+        let implementation: Imp = std::mem::transmute::<
+            unsafe extern "C-unwind" fn(&AnyObject, Sel) -> *mut UITextInputAssistantItem,
+            Imp,
+        >(persistent_input_assistant);
+        class_addMethod(
+            webview.class() as *const AnyClass as *mut AnyClass,
+            Sel::register(ASSISTANT_SELECTOR),
+            implementation,
+            ASSISTANT_ENCODING.as_ptr(),
+        )
+    };
+    if added.is_true() {
+        let _ = ASSISTANT_METHOD.set(());
+    }
+}
+
+unsafe extern "C-unwind" fn persistent_input_assistant(
+    receiver: &AnyObject,
+    _selector: Sel,
+) -> *mut UITextInputAssistantItem {
+    let Some(superclass) = receiver.class().superclass() else {
+        return std::ptr::null_mut();
+    };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: The main-thread receiver is WryWebView and the superclass getter has @@: encoding.
+    let item: Retained<UITextInputAssistantItem> =
+        unsafe { objc2::msg_send![super(receiver, superclass), inputAssistantItem] };
+    if idiom_is_ipad(mtm) {
+        let groups = NSArray::new();
+        item.setLeadingBarButtonGroups(&groups);
+        item.setTrailingBarButtonGroups(&groups);
+    }
+    Retained::autorelease_return(item)
+}
+
 fn install_key_command(controller: &UIViewController, app: &AppHandle, mtm: MainThreadMarker) {
     let selector = Sel::register(STEER_SELECTOR);
     if STEER_METHOD.get().is_none() {
-        // SAFETY: The class is live, the selector is new, and the IMP signature matches v@:@.
+        // SAFETY: On the main thread, the class is live and the IMP signature matches v@:@.
         let added = unsafe {
             let implementation: Imp = std::mem::transmute::<
-                unsafe extern "C-unwind" fn(&AnyObject, Sel, &UIKeyCommand),
+                unsafe extern "C-unwind" fn(&AnyObject, Sel, Option<&AnyObject>),
                 Imp,
             >(handle_steer_or_submit);
             class_addMethod(
@@ -91,7 +158,7 @@ fn install_key_command(controller: &UIViewController, app: &AppHandle, mtm: Main
         }
     }
     let _ = STEER_APP.set(app.clone());
-    // SAFETY: The selector was registered above with a matching object-argument method.
+    // SAFETY: The main-thread selector has a matching optional object-argument method.
     let command = unsafe {
         UIKeyCommand::keyCommandWithInput_modifierFlags_action(
             &NSString::from_str("\r"),
@@ -101,18 +168,24 @@ fn install_key_command(controller: &UIViewController, app: &AppHandle, mtm: Main
         )
     };
     command.setWantsPriorityOverSystemBehavior(true);
-    controller.addKeyCommand(&command);
+    STEER_COMMAND.with(|current| {
+        *current.borrow_mut() = Some(command);
+    });
+    STEER_ACTIVE.with(|active| active.set(false));
 }
 
 unsafe extern "C-unwind" fn handle_steer_or_submit(
     _receiver: &AnyObject,
     _selector: Sel,
-    _sender: &UIKeyCommand,
+    _sender: Option<&AnyObject>,
 ) {
     dispatch_steer_or_submit();
 }
 
 fn dispatch_steer_or_submit() {
+    if !STEER_ACTIVE.with(Cell::get) {
+        return;
+    }
     let Some(app) = STEER_APP.get() else {
         return;
     };
@@ -120,7 +193,7 @@ fn dispatch_steer_or_submit() {
     let Ok(host) = host.lock() else {
         return;
     };
-    if host.attempt.is_some() || host.chooser_open {
+    if host.attempt.is_some() || host.chooser_open || host.chooser_return_pending {
         return;
     }
     let Some(deployment) = host.active_deployment().cloned() else {
@@ -136,66 +209,120 @@ fn dispatch_steer_or_submit() {
     let _ = window.eval(STEER_EVENT);
 }
 
+fn set_steer_shortcut_active(window: &WebviewWindow, active: bool) {
+    if STEER_ACTIVE.with(Cell::get) == active {
+        return;
+    }
+    let _ = window.with_webview(move |platform| {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
+        let Some(controller) = (unsafe {
+            Retained::<UIViewController>::retain(
+                platform.view_controller().cast::<UIViewController>(),
+            )
+        }) else {
+            return;
+        };
+        STEER_COMMAND.with(|current| {
+            let current = current.borrow();
+            let Some(command) = current.as_ref() else {
+                return;
+            };
+            if active {
+                controller.addKeyCommand(command);
+            } else {
+                controller.removeKeyCommand(command);
+            }
+            STEER_ACTIVE.with(|value| value.set(active));
+        });
+    });
+}
+
+fn defer_main(app: &AppHandle, task: impl FnOnce(AppHandle) + Send + 'static) {
+    let handle = app.clone();
+    let task_handle = handle.clone();
+    drop(tauri::async_runtime::spawn(async move {
+        let _ = handle.run_on_main_thread(move || task(task_handle));
+    }));
+}
+
 pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url>) -> bool {
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
         return false;
     };
-    match crate::platform::single_webview_navigation(host.active_deployment(), url, dev_url) {
+    match crate::platform::single_webview_navigation(
+        host.active_deployment(),
+        host.chooser_return_pending,
+        url,
+        dev_url,
+    ) {
         SingleWebviewNavigation::Allow => true,
         SingleWebviewNavigation::Deny | SingleWebviewNavigation::Ready => false,
         SingleWebviewNavigation::ReturnToChooser => {
-            let Some(generation) = host.clear_active_deployment() else {
+            let Some(generation) = host.stage_chooser_return() else {
+                return false;
+            };
+            let Some(capture) = active_capture(&host) else {
                 return false;
             };
             let Some(launcher) = launcher_url(dev_url) else {
                 return false;
             };
+            let restore_shortcut = STEER_ACTIVE.with(Cell::get);
             drop(host);
-            navigate_to_launcher(app, generation, launcher);
+            navigate_to_launcher(app, capture, generation, launcher, restore_shortcut);
             false
         }
         SingleWebviewNavigation::Reload => {
+            if host.chooser_return_pending {
+                let generation = host.generation;
+                host.cancel_chooser_return(generation);
+            }
+            host.generation += 1;
             let Some(capture) = active_capture(&host) else {
                 return false;
             };
-            let Some(target) = host
-                .windows
-                .get(&capture.id)
-                .map(|window| window.deployment.url().clone())
-            else {
+            let Some(deployment) = host.active_deployment().cloned() else {
                 return false;
             };
+            let restore_shortcut = STEER_ACTIVE.with(Cell::get);
             drop(host);
-            navigate_to_active(app, capture, target);
+            let target = reload_target(app, &deployment);
+            navigate_to_active(app, capture, target, restore_shortcut);
             false
         }
-        SingleWebviewNavigation::OpenExternal => {
+        SingleWebviewNavigation::PromptExternal => {
             let Some(capture) = active_capture(&host) else {
                 return false;
             };
             drop(host);
-            open_external_when_current(app, capture, url.clone(), dev_url.cloned());
+            present_external_prompt(app, capture, url.clone());
+            false
+        }
+        SingleWebviewNavigation::SteerShortcutOn => {
+            host.steer_shortcut_generation += 1;
+            let revision = host.steer_shortcut_generation;
+            let Some(capture) = active_capture(&host) else {
+                return false;
+            };
+            drop(host);
+            update_steer_shortcut(app, capture, revision, true);
+            false
+        }
+        SingleWebviewNavigation::SteerShortcutOff => {
+            host.steer_shortcut_generation += 1;
+            let revision = host.steer_shortcut_generation;
+            let Some(capture) = active_capture(&host) else {
+                return false;
+            };
+            drop(host);
+            update_steer_shortcut(app, capture, revision, false);
             false
         }
     }
-}
-
-pub(crate) fn handle_new_window(app: &AppHandle, url: &Url, dev_url: Option<&Url>) {
-    let host = app.state::<Host>();
-    let Ok(host) = host.lock() else {
-        return;
-    };
-    if crate::platform::single_webview_navigation(host.active_deployment(), url, dev_url)
-        != SingleWebviewNavigation::OpenExternal
-    {
-        return;
-    }
-    let Some(capture) = active_capture(&host) else {
-        return;
-    };
-    drop(host);
-    open_external_when_current(app, capture, url.clone(), dev_url.cloned());
 }
 
 fn active_capture(host: &Switcher) -> Option<ActiveCapture> {
@@ -214,76 +341,227 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
     Url::parse("tauri://localhost/").ok()
 }
 
-fn navigate_to_launcher(app: &AppHandle, generation: u64, launcher: Url) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let current = handle
-            .state::<Host>()
-            .lock()
-            .is_ok_and(|host| host.generation == generation && host.windows.is_empty());
-        if !current {
+fn reload_target(app: &AppHandle, deployment: &Deployment) -> Url {
+    app.get_webview_window("main")
+        .and_then(|window| window.url().ok())
+        .filter(|url| deployment.allows(url))
+        .unwrap_or_else(|| deployment.url().clone())
+}
+
+fn navigate_to_launcher(
+    app: &AppHandle,
+    capture: ActiveCapture,
+    generation: u64,
+    launcher: Url,
+    restore_shortcut: bool,
+) {
+    defer_main(app, move |app| {
+        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+            host.chooser_return_pending
+                && host.generation == generation
+                && host.windows.contains_key(&capture.id)
+        });
+        if !valid {
             return;
         }
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.navigate(launcher);
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        set_steer_shortcut_active(&window, false);
+        if window.navigate(launcher).is_ok() {
+            let _ = app
+                .state::<Host>()
+                .lock()
+                .ok()
+                .and_then(|mut host| host.finalize_chooser_return(generation));
+        } else {
+            let _ = app
+                .state::<Host>()
+                .lock()
+                .is_ok_and(|mut host| host.cancel_chooser_return(generation));
+            if restore_shortcut {
+                set_steer_shortcut_active(&window, true);
+            }
         }
     });
 }
 
-fn navigate_to_active(app: &AppHandle, capture: ActiveCapture, target: Url) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if !active_target_is_current(&handle, &capture, &target) {
-            return;
-        }
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.navigate(target);
-        }
-    });
-}
-
-fn active_target_is_current(app: &AppHandle, capture: &ActiveCapture, target: &Url) -> bool {
-    app.state::<Host>().lock().is_ok_and(|host| {
-        host.generation == capture.generation
-            && host
-                .windows
-                .get(&capture.id)
-                .is_some_and(|window| window.deployment.url() == target)
-    })
-}
-
-fn open_external_when_current(
+fn navigate_to_active(
     app: &AppHandle,
     capture: ActiveCapture,
     target: Url,
-    dev_url: Option<Url>,
+    restore_shortcut: bool,
 ) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let current = handle.state::<Host>().lock().is_ok_and(|host| {
-            host.generation == capture.generation
-                && host.windows.contains_key(&capture.id)
-                && crate::platform::single_webview_navigation(
-                    host.active_deployment(),
-                    &target,
-                    dev_url.as_ref(),
-                ) == SingleWebviewNavigation::OpenExternal
+    defer_main(app, move |app| {
+        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+            !host.chooser_return_pending
+                && host.generation == capture.generation
+                && host
+                    .windows
+                    .get(&capture.id)
+                    .is_some_and(|window| window.deployment.allows(&target))
         });
-        if current {
-            let _ = open_external_url(&target);
+        if !valid {
+            return;
+        }
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        set_steer_shortcut_active(&window, false);
+        if window.navigate(target).is_err() && restore_shortcut {
+            set_steer_shortcut_active(&window, true);
         }
     });
 }
 
-pub(crate) fn open_external_url(url: &Url) -> Result<(), String> {
-    if !external_web_url(url) {
+fn update_steer_shortcut(app: &AppHandle, capture: ActiveCapture, revision: u64, active: bool) {
+    defer_main(app, move |app| {
+        let current = app.state::<Host>().lock().is_ok_and(|host| {
+            host.generation == capture.generation
+                && host.steer_shortcut_generation == revision
+                && host.windows.contains_key(&capture.id)
+        });
+        if !current {
+            return;
+        }
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        if active {
+            let eligible = {
+                let host = app.state::<Host>();
+                let Ok(host) = host.lock() else {
+                    return;
+                };
+                if host.attempt.is_some() || host.chooser_open || host.chooser_return_pending {
+                    return;
+                }
+                let Some(deployment) = host
+                    .windows
+                    .get(&capture.id)
+                    .map(|window| window.deployment.clone())
+                else {
+                    return;
+                };
+                drop(host);
+                window.url().is_ok_and(|url| deployment.allows(&url))
+            };
+            if !eligible {
+                return;
+            }
+        }
+        set_steer_shortcut_active(&window, active);
+    });
+}
+
+fn external_target_is_current(app: &AppHandle, capture: ActiveCapture, target: &Url) -> bool {
+    let host = app.state::<Host>();
+    let Ok(host) = host.lock() else {
+        return false;
+    };
+    if host.chooser_return_pending || host.generation != capture.generation {
+        return false;
+    }
+    let Some(deployment) = host
+        .windows
+        .get(&capture.id)
+        .map(|window| window.deployment.clone())
+    else {
+        return false;
+    };
+    drop(host);
+    let Some(current) = app
+        .get_webview_window("main")
+        .and_then(|window| window.url().ok())
+    else {
+        return false;
+    };
+    destination(&deployment, current.as_str(), target.as_str()).is_some()
+}
+
+fn present_external_prompt(app: &AppHandle, capture: ActiveCapture, target: Url) {
+    if !external_target_is_current(app, capture, &target) {
+        return;
+    }
+    defer_main(app, move |app| {
+        if !external_target_is_current(&app, capture, &target) {
+            return;
+        }
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let handle = app.clone();
+        let _ = window.with_webview(move |platform| {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
+            let Some(controller) = (unsafe {
+                Retained::<UIViewController>::retain(
+                    platform.view_controller().cast::<UIViewController>(),
+                )
+            }) else {
+                return;
+            };
+            if controller.presentedViewController().is_some() {
+                return;
+            }
+            let alert = UIAlertController::alertControllerWithTitle_message_preferredStyle(
+                Some(&NSString::from_str("Open external link?")),
+                Some(&NSString::from_str(target.as_str())),
+                UIAlertControllerStyle::Alert,
+                mtm,
+            );
+            let cancel = UIAlertAction::actionWithTitle_style_handler(
+                Some(&NSString::from_str("Cancel")),
+                UIAlertActionStyle::Cancel,
+                None,
+                mtm,
+            );
+            let open_handle = handle.clone();
+            let open_target = target.clone();
+            let open_action = RcBlock::new(move |_action: NonNull<UIAlertAction>| {
+                let Some(mtm) = MainThreadMarker::new() else {
+                    return;
+                };
+                if !external_target_is_current(&open_handle, capture, &open_target) {
+                    return;
+                }
+                let admitted = open_handle.state::<Host>().lock().is_ok_and(|mut host| {
+                    !host.chooser_return_pending
+                        && host.generation == capture.generation
+                        && host.windows.contains_key(&capture.id)
+                        && host.external_launch_gate.admit(Instant::now())
+                });
+                if admitted {
+                    let _ = open_external_url(&open_target, mtm);
+                }
+            });
+            let open = UIAlertAction::actionWithTitle_style_handler(
+                Some(&NSString::from_str("Open")),
+                UIAlertActionStyle::Default,
+                Some(&open_action),
+                mtm,
+            );
+            alert.addAction(&cancel);
+            alert.addAction(&open);
+            controller.presentViewController_animated_completion(&alert, true, None);
+        });
+    });
+}
+
+fn open_external_url(url: &Url, mtm: MainThreadMarker) -> Result<(), String> {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err("Only external HTTP and HTTPS URLs can be opened.".into());
     }
-    let mtm = MainThreadMarker::new().ok_or("URL opening requires the main thread.")?;
     let url = NSURL::URLWithString(&NSString::from_str(url.as_str()))
         .ok_or("The external URL could not be opened.")?;
     let options = NSDictionary::<UIApplicationOpenExternalURLOptionsKey, AnyObject>::dictionary();
-    // SAFETY: The options dictionary uses the declared key and object types.
+    // SAFETY: On the main thread, the options dictionary uses declared key and object types.
     unsafe {
         UIApplication::sharedApplication(mtm)
             .openURL_options_completionHandler(&url, &options, None)

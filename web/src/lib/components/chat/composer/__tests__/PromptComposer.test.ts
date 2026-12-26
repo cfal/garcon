@@ -66,6 +66,22 @@ async function inputAtCaret(
 	await fireEvent.input(textarea, eventInit);
 }
 
+function mockNativeKeyboard() {
+	const setSteerShortcutActive = vi.fn();
+	window.__GARCON_NATIVE__ = {
+		version: 1,
+		requestServerChooser() {},
+		keyboard: { setSteerShortcutActive },
+	};
+	return setSteerShortcutActive;
+}
+
+function dispatchNativeSteer(): void {
+	window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+		detail: { action: 'steer-or-submit' },
+	}));
+}
+
 function quickSummary(overrides: Partial<GitQuickSummaryReady> = {}): GitQuickSummaryReady {
 	return {
 		status: 'ready',
@@ -414,6 +430,7 @@ describe('PromptComposer focus', () => {
 		resetPromptEditorStub();
 		vi.mocked(snippetsApi.expandSnippet).mockReset();
 		document.querySelector('[data-testid="outside-focus"]')?.remove();
+		delete window.__GARCON_NATIVE__;
 		localStorage.removeItem('composerHeight');
 	});
 
@@ -1020,14 +1037,13 @@ describe('PromptComposer focus', () => {
 	it('routes the native steering action through the focused composer', async () => {
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();
+		mockNativeKeyboard();
 		render(PromptComposerTestHost, { onsubmit, onSteerPreferredSubmit });
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, 'Steer the running turn', 22);
 		textarea.focus();
 
-		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
-			detail: { action: 'steer-or-submit' },
-		}));
+		dispatchNativeSteer();
 
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 		expect(onsubmit).not.toHaveBeenCalled();
@@ -1035,6 +1051,7 @@ describe('PromptComposer focus', () => {
 
 	it('honors the steering preference and composer focus for native actions', async () => {
 		const onSteerPreferredSubmit = vi.fn();
+		const setSteerShortcutActive = mockNativeKeyboard();
 		const { rerender } = render(PromptComposerTestHost, {
 			steerWithCtrlEnter: false,
 			onSteerPreferredSubmit,
@@ -1042,17 +1059,19 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, 'Keep editing', 12);
 		textarea.focus();
-		const dispatch = () => window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
-			detail: { action: 'steer-or-submit' },
-		}));
+		const dispatch = dispatchNativeSteer;
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 		dispatch();
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 
 		await rerender({ steerWithCtrlEnter: true, onSteerPreferredSubmit });
-		textarea.blur();
+		await fireEvent.focusOut(textarea);
+		screen.getByTestId('append-draft').focus();
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 		dispatch();
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 		textarea.focus();
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(true));
 		dispatch();
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 	});
@@ -1060,15 +1079,15 @@ describe('PromptComposer focus', () => {
 	it('does not steer over a completion menu from a native action', async () => {
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();
+		const setSteerShortcutActive = mockNativeKeyboard();
 		render(PromptComposerTestHost, { onsubmit, onSteerPreferredSubmit });
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, '/', 1);
 		await screen.findByText('/compact');
 		textarea.focus();
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 
-		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
-			detail: { action: 'steer-or-submit' },
-		}));
+		dispatchNativeSteer();
 
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 		expect(onsubmit).not.toHaveBeenCalled();
@@ -1076,23 +1095,54 @@ describe('PromptComposer focus', () => {
 
 	it('blocks native steering during composition and while the source is read-only', async () => {
 		const onSteerPreferredSubmit = vi.fn();
+		const setSteerShortcutActive = mockNativeKeyboard();
 		render(PromptComposerTestHost, { onSteerPreferredSubmit });
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await inputAtCaret(textarea, 'Composing text', 14);
 		textarea.focus();
-		const dispatch = () => window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
-			detail: { action: 'steer-or-submit' },
-		}));
+		const dispatch = dispatchNativeSteer;
 
 		await fireEvent.compositionStart(textarea);
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 		dispatch();
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 		await fireEvent.compositionEnd(textarea);
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(true));
 		textarea.readOnly = true;
 		dispatch();
 		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
 		textarea.readOnly = false;
 		dispatch();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+	});
+
+	it('ignores native-key events without the iOS keyboard capability', async () => {
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, { onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Ordinary browser', 16);
+		textarea.focus();
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+	});
+
+	it('resets composition and native activation on chat switch', async () => {
+		const onSteerPreferredSubmit = vi.fn();
+		const setSteerShortcutActive = mockNativeKeyboard();
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedChatId: 'native-composition-a',
+			onSteerPreferredSubmit,
+		});
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'First chat', 10);
+		textarea.focus();
+		await fireEvent.compositionStart(textarea);
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
+
+		await rerender({ selectedChatId: 'native-composition-b', onSteerPreferredSubmit });
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(true));
+		await inputAtCaret(textarea, 'Second chat', 11);
+		dispatchNativeSteer();
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 	});
 

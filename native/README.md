@@ -13,9 +13,9 @@ host disables server connections. Android's navigation callback does not cover
 POST forms or their method-preserving redirects. A tested native request guard
 is required before enabling remote pages. **iOS retains its confined
 single-WebView connection flow** and adds an in-session server switcher, reload,
-and Safari external links. Its iPad keyboard integration uses public UIKit APIs
-to suppress the input accessory and shortcut bars and to deliver Ctrl+Enter to
-the focused composer. The desktop chooser uses separate native windows; it is
+and confirmation-gated Safari external links. Its iPad keyboard integration uses
+public UIKit APIs to suppress the input accessory and shortcut bars and to
+deliver Ctrl+Enter only while the focused composer is eligible. The desktop chooser uses separate native windows; it is
 not assumed to work on mobile. Physical iPad interaction and App Store
 distribution remain unverified. See
 [platform gates and the pinned Android blocker](PLATFORM_READINESS.md) for the
@@ -214,14 +214,17 @@ Windows, macOS, or mobile interaction correctness.
 - Only the bundled launcher can invoke the seven native commands. The remote UI
   has no Tauri command permissions, filesystem/process access, or general network bridge.
 - On desktop/iOS, top-level navigation remains restricted to the selected origin
-  and mount. Linux opens validated external links in its OS browser. iOS opens
-  validated HTTP(S) destinations outside the deployment in Safari and rejects
-  other schemes. Other platforms and same-window external navigation remain
-  blocked. Provider-login popup and callback behavior still requires device
-  validation.
+  and mount. Linux opens validated external links in its OS browser. iOS presents
+  a native confirmation alert for validated cross-origin HTTP(S) destinations
+  and rejects other schemes, same-origin sibling mounts, authentication URLs,
+  and reserved launcher origins. Other platforms and same-window external
+  navigation remain blocked. Wry 0.57.1 drops `on_new_window` handlers on iOS,
+  so provider-login popup and callback behavior still requires device validation.
 - On desktop, the sidebar menu's **Reload** action opens the trusted loading screen and prepares
   a replacement of the requesting window, without a confirmation dialog. On iOS it revisits the
-  active deployment base URL in the same WebView. **Open server** opens the host-owned chooser. Neither action registers a
+  active deployment base URL in the same WebView only when the current URL is
+  unavailable or outside the deployment; otherwise it reloads the current URL.
+  **Open server** opens the host-owned chooser. Neither action registers a
   hotkey; the host does not intercept Ctrl+R, Ctrl+Shift+S or Ctrl+Q. Conventional
   platform editing/system menu behavior is unchanged. The Linux in-window
   menubar is removed and the Windows menubar stays hidden. macOS retains its
@@ -250,11 +253,14 @@ Windows, macOS, or mobile interaction correctness.
   privileged window. Ordinary browsers are unchanged.
 - iOS navigates the original launcher WebView to the selected deployment and
   injects the same narrow chooser/lifecycle adapter without titlebar controls.
-  **Open server** clears only the active deployment and returns that WebView to
-  the local launcher, preserving saved recents and invalidating stale chooser
-  generations. **Reload** navigates to the active deployment base URL on the
-  main thread. Neither action grants remote Tauri IPC permissions. Android
-  connections remain disabled independently.
+  **Open server** stages a return to the local launcher while preserving the
+  active deployment until navigation succeeds, so a failed dispatch can be
+  retried without losing the page. Successful return clears only the active
+  deployment, preserves saved recents, and invalidates stale generations.
+  **Reload** keeps the current allowed URL and falls back to the deployment base
+  URL if the native URL is unavailable or out of scope. Neither action grants
+  remote Tauri IPC permissions. Cancel is unavailable for the single iOS window.
+  Android connections remain disabled independently.
 - Opening never closes or replaces another server window. Each window has its own
   deployment-bound navigation and external-link checks. Closing one window leaves
   the others running; closing the last server window returns to the chooser.
@@ -329,6 +335,17 @@ and failures after successful reveal do not use this loading screen. They can
 still show an engine loading/error page. No per-window loading overlay, custom
 hotkeys, right-click interception or network preflight is installed.
 
+## iOS Loading And Recovery
+
+A failed iOS load remains in the same WebView. **Open server** starts a staged
+launcher return, and a dispatch failure restores the still-active deployment for
+retry. **Reload** uses the current allowed URL when available and otherwise the
+deployment base URL. Native shortcut activation is removed during either
+transition and restored after a failed reload when it was previously active.
+Cancel and Escape cannot hide the only iOS window. Exiting and reopening the app
+remains the recovery path when the WebView itself is unusable. Physical failed
+load, retry, and background/resume behavior still requires device verification.
+
 ## Chooser Contract
 
 The remote page receives an optional, top-frame-only capability:
@@ -354,12 +371,14 @@ a target URL or another window ID. Readiness can reveal only the current candida
 These requests share the WebView-level, not frame-authenticated, caller model;
 a subframe may request a reload of its own containing window or advisory readiness.
 No saved data or navigation authority is returned.
-On iOS, the chooser request clears the active in-memory deployment, preserves the
-saved server selection, advances the generation, and returns the same WebView to
-the bundled or exact development launcher. Reload captures the active deployment
-base URL and its native identity, then revisits it only if that identity and
-generation are still current. Readiness remains an advisory no-op for this
-single-WebView flow. The iOS adapter omits `titlebar`.
+On iOS, the chooser request stages a launcher return while retaining the active
+in-memory deployment. A failed navigation cancels that stage and permits retry;
+successful navigation finalizes the return, clears only active state, preserves
+the saved server selection, and advances the generation. Reload captures the
+current allowed native URL, falling back to the deployment base URL when needed,
+and revisits it only if identity and generation remain current. Readiness
+remains an advisory no-op for this single-WebView flow. The iOS adapter omits
+`titlebar`.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
@@ -447,37 +466,55 @@ retired page are rejected. Opening another window does not revoke a live page.
 
 ## iOS External Links
 
-With an active deployment, an HTTP(S) navigation outside its origin/mount policy
-is denied in the WebView and offered to Safari through the public
-`UIApplication.sharedApplication().openURL_options_completionHandler(...)` API
-on the main thread.
-Requests without an active deployment, launcher-origin requests, credentials,
-and non-HTTP(S) schemes never open externally. The host rechecks the captured
-window identity, generation, and destination policy before dispatch.
-New-window requests always receive `NewWindowResponse::Deny`; their optional
-external dispatch uses the same policy. Tauri 2.12.5 labels `on_new_window`
-unsupported on iOS, so popup and actual Safari behavior require physical device
-verification. External authentication callbacks are not qualified by this URL
-opener.
+An external candidate must come from a currently committed page inside the
+active deployment and pass the same canonical destination validator used by the
+Linux host. Same-origin sibling mounts, authentication/OAuth URLs, credentials,
+encoded or repeated-slash paths, oversized or ambiguous URLs, and non-HTTP(S)
+schemes are denied. Every path on a reserved bundled or exact development
+launcher origin is also denied, apart from the launcher root routes used for
+actual launcher navigation. Navigation-triggered work is deferred to a later
+main-loop turn rather than run re-entrantly from WebKit's policy callback.
+
+A valid cross-origin destination presents a public `UIAlertController` titled
+**Open external link?**, showing the target URL with **Cancel** and **Open**
+actions. An already-presented view controller suppresses duplicate alerts.
+**Open** rechecks the active deployment identity, generation, committed source
+URL, destination, and one-second launch gate before calling public
+`UIApplication.sharedApplication().openURL_options_completionHandler(...)`.
+No navigation callback opens Safari silently.
+
+Wry 0.57.1 drops `new_window_req_handler` on iOS. New-window requests therefore
+remain denied by the portable `.on_new_window(|_, _| NewWindowResponse::Deny)`
+configuration, but cannot be routed through the alert path. Popup, actual
+Safari, alert, and external authentication callback behavior require physical
+device verification.
 
 ## iPadOS Keyboard And Multitasking
 
-Tauri's supported input-accessory builder removes the form accessory view. The
-host also clears the public `UIResponder.inputAssistantItem` leading and trailing
-bar-button groups. A public `UIKeyCommand` for Control+Return is registered on
-the hosting `UIViewController`, with priority over system behavior. Its action
-emits only the fixed `garcon-native-key` event when an active deployment URL is
-loaded. The composer independently requires focus, editable and presented input,
-no IME composition or completion menu, and the existing Ctrl+Enter steering
-preference before using the shared steer-preferred submission path.
+Only iPad installs Tauri's input-accessory suppression. Wry's own `WryWebView`
+class receives a new public-runtime `inputAssistantItem` override that calls the
+superclass implementation and clears leading and trailing bar-button groups on
+every access, preventing WebKit from repopulating them on focus. iPhone retains
+its default accessory view, including the keyboard **Done** button. The class
+name is checked directly; no `WKContentView` lookup is involved.
 
-The implementation adds a uniquely named action through the public Objective-C
-runtime. It does not use private selectors, `WKContentView` discovery, method
-swizzling, or Wry delegate replacement. `UIMenuBuilder` and `canPerformAction`
-remain untouched to preserve native editing behavior. `UIRequiresFullScreen` is
-false and all four iPad orientations are declared for Split View and Stage
-Manager. Source checks do not establish keyboard, context-menu, multitasking, or
-App Store behavior; the physical checks remain in
+A public Control+Return `UIKeyCommand` is created once with priority over system
+behavior, but is added to the hosting `UIViewController` only while the iOS
+bridge reports an eligible focused composer. Blur, dialogs, terminal focus,
+completion menus, read-only state, IME composition, disabled steering, reload,
+and chooser return remove it again. The web predicate covers both plain and
+ProseMirror inputs and uses the existing steer-preferred submission path.
+Ordinary browsers neither subscribe to native-key events nor expose the keyboard
+activation capability.
+
+The implementation adds uniquely named methods through the public Objective-C
+runtime. It does not replace existing implementations, use private selectors,
+perform method swizzling, or replace Wry delegates. `UIMenuBuilder` and
+`canPerformAction` remain untouched to preserve native editing behavior.
+`UIRequiresFullScreen` is false and all four iPad orientations are declared for
+Split View and Stage Manager. Source checks do not establish persistent
+accessory suppression, keyboard, context-menu, multitasking, or App Store
+behavior; the physical checks remain in
 [platform readiness](PLATFORM_READINESS.md#ipados-public-api-qualification).
 
 ## Later Work

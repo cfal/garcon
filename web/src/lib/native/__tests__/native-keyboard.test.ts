@@ -1,7 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	NATIVE_KEYBOARD_EVENT,
+	getNativeKeyboard,
+	nativeComposerInputContains,
 	nativeSteerOrSubmitAllowed,
+	setNativeSteerShortcutActive,
 	subscribeNativeKeyboard,
 	type NativeSteerAdmission,
 } from '../native-keyboard';
@@ -14,6 +17,10 @@ const ready: NativeSteerAdmission = {
 	completionMenuOpen: false,
 	steerWithCtrlEnter: true,
 };
+
+afterEach(() => {
+	delete window.__GARCON_NATIVE__;
+});
 
 describe('native keyboard steering admission', () => {
 	it('accepts only an editable focused composer with steering enabled', () => {
@@ -30,30 +37,60 @@ describe('native keyboard steering admission', () => {
 	])('rejects a blocked native action: %o', (blocked) => {
 		expect(nativeSteerOrSubmitAllowed({ ...ready, ...blocked })).toBe(false);
 	});
+
+	it('targets only the active plain or formatted composer input', () => {
+		const textarea = document.createElement('textarea');
+		const formatted = document.createElement('div');
+		const formattedChild = document.createElement('span');
+		formatted.className = 'ProseMirror';
+		formatted.contentEditable = 'true';
+		formatted.append(formattedChild);
+		expect(nativeComposerInputContains(textarea, textarea)).toBe(true);
+		expect(nativeComposerInputContains(formatted, formattedChild)).toBe(true);
+		expect(nativeComposerInputContains(formatted, textarea)).toBe(false);
+		expect(nativeComposerInputContains(undefined, formatted)).toBe(false);
+	});
 });
 
-describe('native keyboard event receiver', () => {
-	it('handles only the fixed steering action and removes its listener', () => {
-		const target = new EventTarget();
+describe('native keyboard capability', () => {
+	it('ignores synthetic native-key events in ordinary browsers', () => {
 		const steer = vi.fn();
-		const unsubscribe = subscribeNativeKeyboard(target, steer);
+		subscribeNativeKeyboard(window, steer);
+		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+			detail: { action: 'steer-or-submit' },
+		}));
+		expect(steer).not.toHaveBeenCalled();
+		expect(getNativeKeyboard()).toBeNull();
+		setNativeSteerShortcutActive(true);
+	});
+
+	it('subscribes and publishes only through the validated host capability', () => {
+		const steer = vi.fn();
+		const keyboard = {
+			setSteerShortcutActive(active: boolean) {
+				expect(this).toBe(keyboard);
+				steer(active);
+			},
+		};
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard };
+		const unsubscribe = subscribeNativeKeyboard(window, () => steer('event'));
 		for (const event of [
 			new Event(NATIVE_KEYBOARD_EVENT),
 			new CustomEvent(NATIVE_KEYBOARD_EVENT, { detail: null }),
 			new CustomEvent(NATIVE_KEYBOARD_EVENT, { detail: { action: 'reload' } }),
-			new CustomEvent('garcon-other-key', { detail: { action: 'steer-or-submit' } }),
 		]) {
-			target.dispatchEvent(event);
+			window.dispatchEvent(event);
 		}
-		expect(steer).not.toHaveBeenCalled();
-		target.dispatchEvent(
-			new CustomEvent(NATIVE_KEYBOARD_EVENT, { detail: { action: 'steer-or-submit' } }),
-		);
-		expect(steer).toHaveBeenCalledOnce();
+		setNativeSteerShortcutActive(true);
+		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+			detail: { action: 'steer-or-submit' },
+		}));
+		setNativeSteerShortcutActive(false);
+		expect(steer.mock.calls).toEqual([[true], ['event'], [false]]);
 		unsubscribe();
-		target.dispatchEvent(
-			new CustomEvent(NATIVE_KEYBOARD_EVENT, { detail: { action: 'steer-or-submit' } }),
-		);
-		expect(steer).toHaveBeenCalledOnce();
+		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+			detail: { action: 'steer-or-submit' },
+		}));
+		expect(steer).toHaveBeenCalledTimes(3);
 	});
 });

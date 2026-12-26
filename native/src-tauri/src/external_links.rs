@@ -1,12 +1,12 @@
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use crate::deployment::Deployment;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use std::time::{Duration, Instant};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 use url::Url;
 
-#[cfg(any(target_os = "linux", test))]
-fn destination(deployment: &Deployment, source: &str, target: &str) -> Option<Url> {
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
+pub(crate) fn destination(deployment: &Deployment, source: &str, target: &str) -> Option<Url> {
     let source = Url::parse(source).ok()?;
     if !deployment.allows(&source)
         || target.len() > 8192
@@ -42,7 +42,7 @@ fn page_destination(
     destination(&window.deployment, source, target)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 fn is_auth_url(url: &Url) -> bool {
     let auth_segment = |part: &str| {
         matches!(
@@ -89,13 +89,13 @@ fn is_auth_url(url: &Url) -> bool {
             .is_some_and(|fragment| fragment.contains('='))
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 #[derive(Default)]
-struct LaunchGate(Option<Instant>);
+pub(crate) struct LaunchGate(Option<Instant>);
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "ios", test))]
 impl LaunchGate {
-    fn admit(&mut self, now: Instant) -> bool {
+    pub(crate) fn admit(&mut self, now: Instant) -> bool {
         if self
             .0
             .is_some_and(|previous| now.duration_since(previous) < Duration::from_secs(1))
@@ -167,7 +167,7 @@ pub(crate) fn install(window: &tauri::WebviewWindow, window_id: u64) -> tauri::R
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(desktop, not(target_os = "linux")))]
 pub(crate) fn install(_window: &tauri::WebviewWindow, _window_id: u64) -> tauri::Result<()> {
     Ok(())
 }

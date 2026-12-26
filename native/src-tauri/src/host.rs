@@ -42,7 +42,7 @@ pub(crate) fn server_choices(
     host: tauri::State<'_, Host>,
 ) -> Result<ServerChoices, String> {
     launcher(&window)?;
-    locked(host.inner())?.choices()
+    locked(host.inner())?.choices(connection_mode(std::env::consts::OS))
 }
 
 #[tauri::command]
@@ -68,7 +68,11 @@ pub(crate) fn cancel_chooser(
     host: tauri::State<'_, Host>,
 ) -> Result<(), String> {
     launcher(&window)?;
-    let target = locked(host.inner())?.cancel_chooser(generation)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        return Err("The single server window cannot be cancelled.".into());
+    }
+    let target = locked(host.inner())?.cancel_chooser(generation, mode)?;
     window.hide().map_err(|_| "Unable to close the chooser.")?;
     if let Some(remote) = window
         .app_handle()

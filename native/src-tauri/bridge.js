@@ -26,6 +26,19 @@
       },
     }),
   };
+  if (singleWebview) {
+    let steerShortcutActive = false;
+    host.keyboard = Object.freeze({
+      setSteerShortcutActive(active) {
+        if (typeof active !== 'boolean') throw new TypeError('Expected keyboard shortcut state');
+        if (active === steerShortcutActive) return;
+        steerShortcutActive = active;
+        window.location.assign(active
+          ? 'garcon-host://steer-shortcut-on/'
+          : 'garcon-host://steer-shortcut-off/');
+      },
+    });
+  }
   if (!singleWebview) {
     host.titlebar = Object.freeze({
       requestHidden(hidden) {

@@ -69,14 +69,24 @@ test('remote bridge uses host navigation requests, without native command permis
 test('iOS webview enhancements use public extension points without private API swizzling', () => {
   const lib = read('../src-tauri/src/lib.rs');
   const ios = read('../src-tauri/src/ios_webview.rs');
+  expect(lib).toContain('if ios_webview::is_ipad()');
   expect(lib).toContain('.with_input_accessory_view_builder(|_| None)');
+  expect(lib).toContain('.on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)');
   expect(lib).toContain('.initialization_script(ios_webview::bridge_script(');
   expect(lib).toContain('ios_webview::install(&chooser)?');
+  expect(ios).toContain('WRY_WEBVIEW_CLASS');
+  expect(ios).toContain('persistent_input_assistant');
   expect(ios).toContain('setLeadingBarButtonGroups');
   expect(ios).toContain('setTrailingBarButtonGroups');
   expect(ios).toContain('UIKeyCommand::keyCommandWithInput_modifierFlags_action');
   expect(ios).toContain('setWantsPriorityOverSystemBehavior(true)');
+  expect(ios).toContain('controller.addKeyCommand');
+  expect(ios).toContain('controller.removeKeyCommand');
+  expect(ios).toContain('UIAlertController::alertControllerWithTitle_message_preferredStyle');
+  expect(ios).toContain('controller.presentedViewController()');
   expect(ios).toContain('openURL_options_completionHandler');
+  expect(ios).toContain('tauri::async_runtime::spawn');
+  expect(ios).not.toContain('handle_new_window');
   for (const source of [lib, ios]) {
     for (const forbidden of ['WKContentView', 'method_exchangeImplementations', 'valueForKey:', 'setValue:forKey:']) {
       expect(source).not.toContain(forbidden);

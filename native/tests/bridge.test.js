@@ -29,6 +29,7 @@ test('desktop bridge exposes only fixed chooser and titlebar requests on the top
   expect(Object.isFrozen(host)).toBe(true);
   expect(Object.isFrozen(host.titlebar)).toBe(true);
   expect(Object.isFrozen(host.lifecycle)).toBe(true);
+  expect('keyboard' in host).toBe(false);
   host.requestServerChooser();
   host.titlebar.requestHidden(true);
   host.titlebar.requestHidden(false);
@@ -53,6 +54,24 @@ test('iOS bridge exposes chooser and lifecycle without desktop titlebar controls
     'garcon-host://switch-server/', 'garcon-host://reload-server/', 'garcon-host://page-ready/',
   ]);
   expect(fixture(false, true, { singleWebview: true }).window.__GARCON_NATIVE__).toBeUndefined();
+});
+
+test('iOS keyboard bridge deduplicates activation transitions and validates input', () => {
+  const { window, destinations } = fixture(false, false, { singleWebview: true });
+  const keyboard = window.__GARCON_NATIVE__.keyboard;
+  expect(Object.isFrozen(keyboard)).toBe(true);
+  keyboard.setSteerShortcutActive(false);
+  keyboard.setSteerShortcutActive(true);
+  keyboard.setSteerShortcutActive(true);
+  keyboard.setSteerShortcutActive(false);
+  keyboard.setSteerShortcutActive(false);
+  keyboard.setSteerShortcutActive(true);
+  expect(destinations).toEqual([
+    'garcon-host://steer-shortcut-on/',
+    'garcon-host://steer-shortcut-off/',
+    'garcon-host://steer-shortcut-on/',
+  ]);
+  expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
 });
 
 test('iOS bridge never activates on bundled or exact development launcher origins', () => {

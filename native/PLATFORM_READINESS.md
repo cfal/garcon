@@ -105,25 +105,40 @@ The iOS host uses the exact dependencies in `src-tauri/Cargo.lock`: Tauri 2.12.5
 Wry 0.57.1, `objc2` 0.6.5, `objc2-foundation` 0.3.2, `objc2-ui-kit` 0.3.2, and
 `objc2-web-kit` 0.3.2 through Wry. Tauri's
 `WebviewWindowBuilder.with_input_accessory_view_builder` returns no accessory
-view. `PlatformWebview.inner()` and `view_controller()` provide the native
+view only on iPad, leaving iPhone's native **Done** accessory untouched.
+`PlatformWebview.inner()` and `view_controller()` provide the native
 handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
 handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
 the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
 
-The host clears the public input assistant's leading and trailing
-`UIBarButtonItemGroup` arrays. A Control+Return `UIKeyCommand` uses
-`wantsPriorityOverSystemBehavior` and `UIViewController.addKeyCommand`. Its
-uniquely named action is added once with the public Objective-C
-`class_addMethod` runtime API and a matching method signature. No existing
-method is replaced or swizzled, no private selector or `WKContentView` lookup is
-used, and no Wry delegate is replaced. `UIMenuBuilder` and `canPerformAction`
-are deliberately not overridden in this milestone.
+On iPad, a new `inputAssistantItem` method is added only to Wry's named
+`WryWebView` class. It calls the superclass getter and clears leading and
+trailing `UIBarButtonItemGroup` arrays on every access so WebKit cannot
+repopulate them on focus. A Control+Return `UIKeyCommand` uses
+`wantsPriorityOverSystemBehavior`, with matching `addKeyCommand` and
+`removeKeyCommand` transitions driven by the remote bridge's eligible composer
+state. Uniquely named actions are added with the public Objective-C
+`class_addMethod` runtime API and matching signatures. No existing IMP is
+replaced or swizzled, no private selector or `WKContentView` lookup is used, and
+no Wry delegate is replaced. `UIMenuBuilder` and `canPerformAction` are
+deliberately not overridden in this milestone.
 
-Chooser, reload, and external-link requests revalidate active deployment
-identity and generation before main-thread navigation or Safari dispatch.
-External opening uses `UIApplication.openURL:options:completionHandler:` only
-for validated HTTP(S) URLs. Launcher origins, missing active deployments,
-credentials, and other schemes fail closed. New windows remain denied.
+Chooser return is staged until launcher navigation succeeds, preserving the
+active deployment after a failed dispatch for retry. Reload uses the current
+allowed URL with the deployment base as fallback. All navigation-triggered UI
+work is spawned onto a later main-loop turn before calling the main-thread
+runtime, avoiding synchronous WebKit policy-callback re-entrancy. Native shortcut
+activation is removed for chooser return and reload.
+
+External candidates require a committed in-deployment source URL and pass the
+shared canonical cross-origin/auth/length/path validator. A public
+`UIAlertController` with **Cancel** and **Open** requests confirmation, and an
+existing presentation suppresses duplicates. Only **Open** revalidates identity,
+generation, source, destination, and the one-second launch gate before calling
+`UIApplication.openURL:options:completionHandler:`. Reserved launcher origins,
+missing active deployments, credentials, sibling mounts, authentication URLs,
+and other schemes fail closed. Wry 0.57.1 drops `new_window_req_handler` on iOS,
+so new windows remain denied without an external-alert path.
 `UIRequiresFullScreen` is false and all four iPad orientation declarations are
 present. These source and host-policy checks do not establish App Store
 acceptance.
@@ -134,16 +149,26 @@ following in both source and formatted composer modes:
 - Control+Enter follows the steering preference and existing submission gate,
   does not submit during IME composition or an open completion menu, and does
   not steal focus from another control.
-- The form accessory and shortcut bars stay suppressed with hardware and
-  software keyboards, across chat switches, reloads, and background/resume.
+- The iPad form accessory and shortcut bars stay suppressed after first focus,
+  repeated focus changes, chat switches, reloads, and background/resume. An
+  iPhone retains its native keyboard **Done** button.
+- Control+Enter is delivered only to the eligible composer and never steals the
+  shortcut from dialogs, terminal, browser surfaces, completion menus, or IME.
 - Native selection, Copy, Paste, Cut, Undo, Redo, and context menus still work in
   the composer and terminal. Menu behavior remains unmodified and unqualified
   until this check passes.
-- HTTP and HTTPS links open Safari without losing the active deployment;
-  non-web schemes and popups remain blocked. External authentication and return
-  callbacks need separate end-to-end verification.
+- External-link alerts show the target, suppress duplicates, and open Safari
+  only after **Open** revalidates the request and cooldown. **Cancel** and stale
+  alerts never leave the app. Non-web schemes and popups remain blocked, and
+  external authentication and return callbacks need separate verification.
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
+
+Failed loads retain the single WebView. Chooser dispatch failure restores the
+active deployment for retry, and Cancel/Escape cannot hide that window. Exiting
+and reopening the app remains the recovery path when the WebView itself is
+unusable. Physical failed-load, retry, and background/resume behavior remains
+unverified.
 
 The macOS CI simulator build and launch gate must also compile and launch these
 paths. Signing, a device archive, TestFlight, physical-device testing, App Store

@@ -1,6 +1,7 @@
 use crate::{
     connection::{ConnectionAttempt, ConnectionStatus, ConnectionTarget},
     deployment::Deployment,
+    platform::ConnectionMode,
     selection::{SavedServer, ServerSelection},
 };
 use serde::Serialize;
@@ -9,6 +10,10 @@ use std::collections::BTreeMap;
 pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
 pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
 pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
+#[cfg(any(target_os = "ios", test))]
+pub(crate) const STEER_SHORTCUT_ON_REQUEST: &str = "garcon-host://steer-shortcut-on/";
+#[cfg(any(target_os = "ios", test))]
+pub(crate) const STEER_SHORTCUT_OFF_REQUEST: &str = "garcon-host://steer-shortcut-off/";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +64,12 @@ pub(crate) struct Switcher {
     pub attempt: Option<ConnectionAttempt>,
     pub chooser_open: bool,
     pub chooser_focused: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub chooser_return_pending: bool,
+    #[cfg(target_os = "ios")]
+    pub external_launch_gate: crate::external_links::LaunchGate,
+    #[cfg(target_os = "ios")]
+    pub steer_shortcut_generation: u64,
 }
 
 impl Switcher {
@@ -73,6 +84,12 @@ impl Switcher {
             attempt: None,
             chooser_open: true,
             chooser_focused: false,
+            #[cfg(any(target_os = "ios", test))]
+            chooser_return_pending: false,
+            #[cfg(target_os = "ios")]
+            external_launch_gate: crate::external_links::LaunchGate::default(),
+            #[cfg(target_os = "ios")]
+            steer_shortcut_generation: 0,
         }
     }
 
@@ -84,8 +101,29 @@ impl Switcher {
     }
 
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn clear_active_deployment(&mut self) -> Option<u64> {
-        if self.windows.is_empty() {
+    pub(crate) fn stage_chooser_return(&mut self) -> Option<u64> {
+        if self.windows.is_empty() || self.chooser_return_pending {
+            return None;
+        }
+        self.chooser_return_pending = true;
+        self.generation += 1;
+        Some(self.generation)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn cancel_chooser_return(&mut self, generation: u64) -> bool {
+        if !self.chooser_return_pending || self.generation != generation {
+            return false;
+        }
+        self.chooser_return_pending = false;
+        self.generation += 1;
+        true
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn finalize_chooser_return(&mut self, generation: u64) -> Option<u64> {
+        if self.windows.is_empty() || !self.chooser_return_pending || self.generation != generation
+        {
             return None;
         }
         self.windows.clear();
@@ -94,11 +132,12 @@ impl Switcher {
         self.focused_window = None;
         self.chooser_open = true;
         self.chooser_focused = false;
+        self.chooser_return_pending = false;
         self.generation += 1;
         Some(self.generation)
     }
 
-    pub(crate) fn choices(&self) -> Result<ServerChoices, String> {
+    pub(crate) fn choices(&self, mode: ConnectionMode) -> Result<ServerChoices, String> {
         let selection = self.selection.as_ref().map_err(Clone::clone)?;
         let current = self.chooser_source.and_then(|id| self.windows.get(&id));
         Ok(ServerChoices {
@@ -106,7 +145,7 @@ impl Switcher {
             recents: selection.saved_servers(),
             last_url: selection.last_url(),
             current_url: current.map(|window| window.deployment.url().to_string()),
-            can_cancel: self.cancel_target().is_some(),
+            can_cancel: mode != ConnectionMode::SingleWebview && self.cancel_target().is_some(),
             connection: self.attempt.as_ref().map(ConnectionAttempt::status),
         })
     }
@@ -229,7 +268,14 @@ impl Switcher {
         true
     }
 
-    pub(crate) fn cancel_chooser(&mut self, generation: u64) -> Result<u64, String> {
+    pub(crate) fn cancel_chooser(
+        &mut self,
+        generation: u64,
+        mode: ConnectionMode,
+    ) -> Result<u64, String> {
+        if mode == ConnectionMode::SingleWebview {
+            return Err("The single server window cannot be cancelled.".into());
+        }
         self.check_generation(generation)?;
         self.selection.as_ref().map_err(Clone::clone)?;
         let target = self.cancel_target().ok_or("No server page is open.")?;
@@ -371,7 +417,12 @@ mod tests {
         let revision = host.generation;
         assert!(host.retire(a));
         assert!(host.check_generation(revision).is_err());
-        assert!(host.choices().unwrap().current_url.is_none());
+        assert!(
+            host.choices(ConnectionMode::Switcher)
+                .unwrap()
+                .current_url
+                .is_none()
+        );
         assert_eq!(host.cancel_target(), Some(b));
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
@@ -380,13 +431,20 @@ mod tests {
     #[test]
     fn cancelling_the_chooser_fences_queued_admission_before_persistence() {
         let (mut host, directory) = fixture("cancel-chooser");
-        assert!(host.cancel_chooser(host.generation).is_err());
+        assert!(
+            host.cancel_chooser(host.generation, ConnectionMode::Switcher)
+                .is_err()
+        );
         assert_eq!(host.generation, 0);
         let source = open(&mut host, "https://source.test/", None);
         assert!(host.request_chooser(Some(source)));
         let generation = host.generation;
         let saved = std::fs::read(directory.join("servers.json")).unwrap();
-        assert_eq!(host.cancel_chooser(generation).unwrap(), source);
+        assert_eq!(
+            host.cancel_chooser(generation, ConnectionMode::Switcher)
+                .unwrap(),
+            source
+        );
         assert!(
             host.begin(
                 generation,
@@ -402,7 +460,10 @@ mod tests {
             std::fs::read(directory.join("servers.json")).unwrap(),
             saved
         );
-        assert!(host.cancel_chooser(generation).is_err());
+        assert!(
+            host.cancel_chooser(generation, ConnectionMode::Switcher)
+                .is_err()
+        );
         assert!(host.request_chooser(Some(source)));
         assert!(
             host.begin(
@@ -413,7 +474,10 @@ mod tests {
             .is_ok()
         );
         let generation = host.generation;
-        assert!(host.cancel_chooser(generation).is_err());
+        assert!(
+            host.cancel_chooser(generation, ConnectionMode::Switcher)
+                .is_err()
+        );
         assert_eq!(host.generation, generation);
         assert!(host.attempt.is_some());
         drop(host);
@@ -599,22 +663,29 @@ mod tests {
     }
 
     #[test]
-    fn ios_chooser_return_clears_only_active_state_and_fences_old_generations() {
+    fn ios_failed_chooser_return_preserves_active_state_and_allows_retry() {
         let (mut host, directory) = fixture("ios-chooser-return");
         let id = open(&mut host, "https://a.test/mount/", Some("Work"));
-        let recents = host.choices().unwrap().recents;
+        let recents = host.choices(ConnectionMode::Switcher).unwrap().recents;
         let saved = std::fs::read(directory.join("servers.json")).unwrap();
         let generation = host.generation;
-        assert_eq!(
-            host.active_deployment()
-                .map(Deployment::url)
-                .map(|url| url.as_str()),
-            Some("https://a.test/mount/")
-        );
-        assert_eq!(host.clear_active_deployment(), Some(generation + 1));
+        let staged = host.stage_chooser_return().unwrap();
+        assert!(host.chooser_return_pending);
+        assert!(host.windows.contains_key(&id));
+        assert_eq!(host.stage_chooser_return(), None);
+        assert!(host.cancel_chooser_return(staged));
+        assert!(!host.chooser_return_pending);
+        assert!(host.windows.contains_key(&id));
+        assert!(!host.cancel_chooser_return(staged));
+        let retry = host.stage_chooser_return().unwrap();
+        assert!(retry > staged);
+        assert_eq!(host.finalize_chooser_return(staged), None);
+        assert!(host.windows.contains_key(&id));
+        assert_eq!(host.finalize_chooser_return(retry), Some(retry + 1));
         assert!(host.windows.is_empty());
         assert!(host.attempt.is_none());
         assert!(host.chooser_open);
+        assert!(!host.chooser_return_pending);
         assert_eq!(host.chooser_source, None);
         assert_eq!(host.focused_window, None);
         assert!(!host.chooser_focused);
@@ -626,7 +697,7 @@ mod tests {
             )
             .is_err()
         );
-        let choices = host.choices().unwrap();
+        let choices = host.choices(ConnectionMode::Switcher).unwrap();
         assert_eq!(choices.recents.len(), recents.len());
         assert_eq!(choices.recents[0].url, recents[0].url);
         assert_eq!(choices.recents[0].name, recents[0].name);
@@ -636,8 +707,7 @@ mod tests {
             std::fs::read(directory.join("servers.json")).unwrap(),
             saved
         );
-        assert_eq!(host.clear_active_deployment(), None);
-        assert_eq!(host.generation, generation + 1);
+        assert_eq!(host.finalize_chooser_return(retry), None);
         assert!(
             host.begin(
                 host.generation,
@@ -647,6 +717,28 @@ mod tests {
             .is_ok()
         );
         assert!(!host.windows.contains_key(&id));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_cancel_is_unavailable_without_hiding_the_only_server_window() {
+        let (mut host, directory) = fixture("ios-cancel");
+        let id = open(&mut host, "https://a.test/mount/", None);
+        let generation = host.generation;
+        assert!(
+            !host
+                .choices(ConnectionMode::SingleWebview)
+                .unwrap()
+                .can_cancel
+        );
+        assert!(
+            host.cancel_chooser(generation, ConnectionMode::SingleWebview)
+                .is_err()
+        );
+        assert_eq!(host.generation, generation);
+        assert!(host.windows.contains_key(&id));
+        assert!(!host.chooser_open);
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -77,7 +77,9 @@
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
 	import {
+		nativeComposerInputContains,
 		nativeSteerOrSubmitAllowed,
+		setNativeSteerShortcutActive,
 		subscribeNativeKeyboard,
 	} from '$lib/native/native-keyboard.js';
 
@@ -242,7 +244,8 @@
 	let textarea: HTMLTextAreaElement | undefined = $state();
 	let expandedEditor: { open: () => boolean } | undefined = $state();
 	let destroyed = false;
-	let composerIsComposing = false;
+	let composerFocused = $state(false);
+	let composerIsComposing = $state(false);
 	let fileMentionMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let slashCommandMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let handledDraftAppendRequestId = 0;
@@ -434,6 +437,7 @@
 	});
 
 	onDestroy(() => {
+		setNativeSteerShortcutActive(false);
 		destroyed = true;
 		markdown.destroy();
 		projectState.destroy();
@@ -602,21 +606,52 @@
 		else onsubmit();
 	}
 
-	function handleNativeSteerOrSubmit(): void {
-		const target = formattedDraft ? ui.formattedTarget : textarea;
-		if (
-			!nativeSteerOrSubmitAllowed({
-				presented: isVisible && isPresented && !ui.composerEditorOpen,
-				focused: target !== undefined && document.activeElement === target,
-				composing: composerIsComposing,
-				readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
-				completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
-				steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
-			})
-		)
-			return;
-		handleFormSubmit('steer-preferred');
+	function activeNativeInput(): HTMLElement | undefined {
+		return formattedDraft ? ui.formattedTarget : textarea;
 	}
+
+	function nativeSteerAdmission() {
+		return {
+			presented: isVisible && isPresented && !ui.composerEditorOpen,
+			focused: composerFocused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
+			composing: composerIsComposing,
+			readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
+			completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
+			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
+		};
+	}
+
+	function syncNativeInput(): void {
+		composerIsComposing = false;
+		composerFocused = nativeComposerInputContains(activeNativeInput(), document.activeElement);
+	}
+
+	function handleNativeFocus(event: FocusEvent): void {
+		if (!nativeComposerInputContains(activeNativeInput(), event.target)) return;
+		composerFocused = event.type === 'focusin';
+		if (!composerFocused) composerIsComposing = false;
+	}
+
+	function handleNativeComposition(event: CompositionEvent): void {
+		if (!nativeComposerInputContains(activeNativeInput(), event.target)) return;
+		composerIsComposing = event.type === 'compositionstart';
+	}
+
+	function handleNativeSteerOrSubmit(): void {
+		if (nativeSteerOrSubmitAllowed(nativeSteerAdmission())) handleFormSubmit('steer-preferred');
+	}
+
+	$effect(() => {
+		sessions.selectedChatId;
+		formattedDraft;
+		textarea;
+		ui.formattedTarget;
+		syncNativeInput();
+	});
+
+	$effect(() => {
+		setNativeSteerShortcutActive(nativeSteerOrSubmitAllowed(nativeSteerAdmission()));
+	});
 
 	function updateTriggers(value: string, caret: number, composing = false): void {
 		const mode = conversationInput ? 'conversation' : 'literal';
@@ -730,12 +765,10 @@
 		ondragover={(event) => attachmentController.handleDragOver(event)}
 		ondragleave={(event) => attachmentController.handleDragLeave(event)}
 		ondrop={(event) => attachmentController.handleDrop(event)}
-		oncompositionstart={() => {
-			composerIsComposing = true;
-		}}
-		oncompositionend={() => {
-			composerIsComposing = false;
-		}}
+		onfocusin={handleNativeFocus}
+		onfocusout={handleNativeFocus}
+		oncompositionstart={handleNativeComposition}
+		oncompositionend={handleNativeComposition}
 		onpaste={(event) => {
 			attachmentController.handlePaste(event);
 		}}

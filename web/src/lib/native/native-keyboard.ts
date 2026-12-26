@@ -1,5 +1,9 @@
 export const NATIVE_KEYBOARD_EVENT = 'garcon-native-key';
 
+export interface NativeKeyboard {
+	setSteerShortcutActive(active: boolean): void;
+}
+
 export interface NativeSteerAdmission {
 	presented: boolean;
 	focused: boolean;
@@ -20,10 +24,40 @@ export function nativeSteerOrSubmitAllowed(admission: NativeSteerAdmission): boo
 	);
 }
 
+export function nativeComposerInputContains(
+	input: HTMLElement | undefined,
+	target: EventTarget | null,
+): input is HTMLElement {
+	return (
+		input !== undefined &&
+		(input === target ||
+			(typeof (target as Node | null)?.nodeType === 'number' && input.contains(target as Node)))
+	);
+}
+
+function keyboardFor(target: Window): NativeKeyboard | null {
+	const host = target.__GARCON_NATIVE__;
+	const keyboard = host?.keyboard;
+	if (host?.version !== 1 || typeof keyboard?.setSteerShortcutActive !== 'function') return null;
+	return {
+		setSteerShortcutActive: active => keyboard.setSteerShortcutActive(active),
+	};
+}
+
+export function getNativeKeyboard(): NativeKeyboard | null {
+	if (typeof window === 'undefined') return null;
+	return keyboardFor(window);
+}
+
+export function setNativeSteerShortcutActive(active: boolean): void {
+	getNativeKeyboard()?.setSteerShortcutActive(active);
+}
+
 export function subscribeNativeKeyboard(
-	target: EventTarget,
+	target: Window,
 	onSteerOrSubmit: () => void,
 ): () => void {
+	if (!keyboardFor(target)) return () => {};
 	const listener = (event: Event) => {
 		const detail: unknown = (event as CustomEvent<unknown>).detail;
 		if (
