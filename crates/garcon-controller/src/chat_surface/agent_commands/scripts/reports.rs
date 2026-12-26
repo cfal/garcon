@@ -53,16 +53,15 @@ impl StartedChatSurface {
                 let ports = ports.clone();
                 move |run| {
                     if let WorkflowRunOrigin::Chat { chat_id } = &run.origin {
-                        if run.status == RunStatus::Active {
-                            if let Some(chain) = ports
+                        if run.status == RunStatus::Active
+                            && let Some(chain) = ports
                                 .chains
                                 .active
                                 .borrow()
                                 .get(chat_id.as_str())
                                 .and_then(Weak::upgrade)
-                            {
-                                held.borrow_mut().insert(run.id.clone(), chain);
-                            }
+                        {
+                            held.borrow_mut().insert(run.id.clone(), chain);
                         }
                         if (run.status != RunStatus::Active || run.stalled())
                             && !ready.claiming.borrow().contains(&run.id)

@@ -661,7 +661,7 @@ workflow(name="Block after receipt", run=run)
         assert!(h.managed.stops().is_empty());
         let claimed = h.stop().await;
         h.driver.cancel_run(RUN, claimed).await;
-        assert_eq!(h.managed.stops(), [turn.clone()]);
+        assert_eq!(h.managed.stops(), std::slice::from_ref(&turn));
         assert!(!h.run().await.outstanding.can_archive);
         h.managed.emit(
             &turn,
