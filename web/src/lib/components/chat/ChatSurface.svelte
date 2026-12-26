@@ -109,11 +109,7 @@
 
 	async function openTerminal(): Promise<void> {
 		try {
-			if (selectedChat) {
-				await workspace.focusExecutorTerminalOrCreate(selectedChat.executorId ?? 'local');
-			} else {
-				await workspace.focusMostRecentTerminalOrCreate();
-			}
+			await workspace.focusCurrentProjectTerminalOrCreate();
 		} catch (error) {
 			notifications.error(error instanceof Error ? error.message : m.terminal_create_failed());
 		}

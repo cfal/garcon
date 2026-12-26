@@ -103,6 +103,7 @@ it.each(['tab', 'new window', 'replacement', 'launcher'])(
 			commit: (plan) => arbiter.commit(plan),
 			commitDestroyedRemoval: (_id, plan) => arbiter.commit(plan),
 			resolveCurrentProjectPath: async () => ({ executorId, projectPath: '/project' }),
+			resolveProjectTarget: async () => ({ executorId: executorId, projectPath: '/project' }),
 			currentProjectExecutorId: () => executorId,
 			windowOf: () => layout.defaultWindowId,
 			defaultActiveId: () => CANONICAL_CHAT_SURFACE_ID,

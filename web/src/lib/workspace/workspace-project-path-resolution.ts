@@ -30,12 +30,22 @@ export async function resolveProjectPath(
 	const selectedExecutor = executorId ?? effectiveExecutorId(target?.executorId);
 	if (!target || selectedExecutor !== effectiveExecutorId(target.executorId))
 		return { executorId: selectedExecutor, projectPath: null };
+	return resolveProjectTarget(deps, target);
+}
+
+export async function resolveProjectTarget(
+	deps: Pick<ProjectPathResolutionDeps, 'projectResolution'>,
+	target: ProjectTarget,
+): Promise<TerminalCreationTarget> {
 	const lease = deps.projectResolution.retain(target);
 	try {
 		await lease.resolve();
 		const snapshot = lease.snapshot;
 		if (snapshot.kind === 'available')
-			return { executorId: selectedExecutor, projectPath: target.projectPath };
+			return {
+				executorId: effectiveExecutorId(target.executorId),
+				projectPath: target.projectPath,
+			};
 		if (snapshot.kind === 'request-failed') throw new Error(snapshot.message);
 		throw new Error(m.workspace_project_unavailable());
 	} finally {

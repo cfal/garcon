@@ -83,6 +83,7 @@ it.each(['local', remoteId])(
 			commit: (plan) => arbiter.commit(plan),
 			commitDestroyedRemoval: (_id, plan) => arbiter.commit(plan),
 			resolveCurrentProjectPath: async () => ({ executorId: targetExecutor, projectPath: '/project' }),
+			resolveProjectTarget: async () => ({ executorId: targetExecutor, projectPath: '/project' }),
 			currentProjectExecutorId: () => targetExecutor,
 			windowOf: () => layout.defaultWindowId,
 			defaultActiveId: () => CANONICAL_CHAT_SURFACE_ID,

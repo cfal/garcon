@@ -16,6 +16,8 @@ import type { WorkspaceMutationPlan } from '../workspace-transition-arbiter.js';
 import { isCanonicalFirstRunLayout } from '../canonical-layout.js';
 import { requireWorkspaceNewWindowEdge } from '../workspace-split-blocked-error.js';
 import type { TerminalCreationTarget } from '../workspace-project-path-resolution.js';
+import type { ProjectTarget } from '$shared/project-resolution';
+import { effectiveExecutorId } from '$shared/executors';
 
 interface TerminalCloseGuardRequest {
 	surfaceId: string;
@@ -34,6 +36,7 @@ interface TerminalPlacementServiceDeps extends PlacementContext {
 	reservations: Pick<Set<string>, 'add' | 'delete'>;
 	commitDestroyedRemoval(surfaceId: string, mutations: WorkspaceMutationPlan): Promise<boolean>;
 	resolveCurrentProjectPath(executorId?: string): Promise<TerminalCreationTarget>;
+	resolveProjectTarget(target: ProjectTarget): Promise<TerminalCreationTarget>;
 	currentProjectExecutorId(): string;
 	windowOf(surfaceId: string): WorkspaceWindowId | null;
 	defaultActiveId(): string;
@@ -77,8 +80,9 @@ export class TerminalPlacementService {
 		placement: { kind: 'tab' | 'split'; windowId: WorkspaceWindowId },
 		requestKey?: string,
 		executorId?: string,
+		captured?: TerminalCreationTarget,
 	): Promise<string> {
-		const target = this.#windowCreationTarget(placement.windowId, executorId);
+		const target = captured ?? this.#windowCreationTarget(placement.windowId, executorId);
 		this.deps.cancelDrag();
 		if (
 			placement.kind === 'split' &&
@@ -372,37 +376,45 @@ export class TerminalPlacementService {
 	async focusMostRecentOrCreate(preferredWindowId: WorkspaceWindowId): Promise<void> {
 		const executorId =
 			this.creationExecutorId(preferredWindowId) ?? this.deps.currentProjectExecutorId();
-		await this.#focusOrCreate(preferredWindowId, executorId, () => true);
+		if (await this.#focusMostRecent(preferredWindowId, executorId, () => true)) return;
+		await this.create(preferredWindowId, `terminal-empty-state:${preferredWindowId}`, executorId);
 	}
 
-	async focusRunningOnExecutorOrCreate(
-		preferredWindowId: WorkspaceWindowId,
-		executorId: string,
+	async focusRunningOrCreateForProject(
+		windowId: WorkspaceWindowId,
+		project: ProjectTarget,
 	): Promise<void> {
-		await this.#focusOrCreate(
-			preferredWindowId,
+		const executorId = effectiveExecutorId(project.executorId);
+		const focused = await this.#focusMostRecent(
+			windowId,
 			executorId,
 			({ metadata }) =>
 				metadata.processStatus === 'running' &&
 				this.deps.terminals.executorIdFor(metadata.terminalId) === executorId,
 		);
+		if (focused) return;
+		const target = await this.deps.resolveProjectTarget(project);
+		await this.#createAndPlace(
+			{ kind: 'tab', windowId },
+			`terminal-project:${windowId}:${target.projectPath}`,
+			executorId,
+			target,
+		);
 	}
 
-	async #focusOrCreate(
+	async #focusMostRecent(
 		preferredWindowId: WorkspaceWindowId,
 		executorId: string,
 		accepts: (session: PlacedTerminalSession) => boolean,
-	): Promise<void> {
+	): Promise<boolean> {
 		let terminal = this.#mostRecentSession(accepts);
 		if (!terminal && this.deps.terminals.executorInventories[executorId]?.status !== 'ready') {
 			await this.deps.terminals.list(executorId);
 			terminal = this.#mostRecentSession(accepts);
 		}
-		if (terminal) {
-			await this.open(terminal.metadata.terminalId, preferredWindowId);
-			return;
-		}
-		await this.create(preferredWindowId, `terminal-empty-state:${preferredWindowId}`, executorId);
+		if (!terminal) return false;
+		await this.open(terminal.metadata.terminalId, preferredWindowId);
+		return true;
 	}
 
 	#mostRecentSession(

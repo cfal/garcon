@@ -31,7 +31,7 @@ Inspect the executor and directory before opening a terminal, changing files or 
 
 ## Mobile
 
-On narrow screens, use the Chat, Git and Files navigation. **Open Terminal** in the chat menu returns to a running terminal on the chat's machine or starts one there. **Terminal** stays in the bar until you terminate every terminal, and returns to the one you used last; to keep it there all the time, turn it on under **Settings > App > Appearance > Mobile navigation bar**. Other views are available through their menus rather than squeezing the desktop tab strip onto the phone. **Open PRs** in the chat menu shows the [pull requests](/pull-requests/) of the selected project. Return navigation preserves the invoking context where available.
+On narrow screens, use the Chat, Git and Files navigation. **Open Terminal** in the chat menu returns to a running terminal on the chat's machine or starts one there. **Terminal** stays in the bar until you terminate every terminal; to keep it there all the time, turn it on under **Settings > App > Appearance > Mobile navigation bar**. Other views are available through their menus rather than squeezing the desktop tab strip onto the phone. **Open PRs** in the chat menu shows the [pull requests](/pull-requests/) of the selected project. Return navigation preserves the invoking context where available.
 
 Use Canvas list view for structured reading on a small screen. Layout and visual preferences belong to your browser; a phone does not need to mimic your desktop arrangement.
 

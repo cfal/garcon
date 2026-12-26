@@ -24,11 +24,10 @@ const { sessions, executors, workspace, notifications } = vi.hoisted(() => ({
 	} satisfies Pick<ExecutorsStore, 'gitAvailable' | 'isReady'>,
 	workspace: {
 		focusMobileSingleton: vi.fn(async () => {}),
-		focusMostRecentTerminalOrCreate: vi.fn(async () => {}),
-		focusExecutorTerminalOrCreate: vi.fn(async () => {}),
+		focusCurrentProjectTerminalOrCreate: vi.fn(async () => {}),
 	} satisfies Pick<
 		WorkspaceCoordinator,
-		'focusMobileSingleton' | 'focusMostRecentTerminalOrCreate' | 'focusExecutorTerminalOrCreate'
+		'focusMobileSingleton' | 'focusCurrentProjectTerminalOrCreate'
 	>,
 	sessions: {
 		selectedChat: null as ChatSessionRecord | null,
@@ -218,29 +217,20 @@ describe('ChatSurface mobile toolbar', () => {
 		expect(workspace.focusMobileSingleton).toHaveBeenCalledWith('chat-canvas');
 	});
 
-	it.each([
-		{ executorId: 'executor-remote', target: 'executor-remote' },
-		{ executorId: null, target: 'local' },
-	])('opens a terminal on the executor of the chat ($target)', async ({ executorId, target }) => {
-		sessions.selectedChat = { ...chat(), executorId };
-		render(ChatSurface, props());
-		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
-		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_terminal() }));
-		expect(workspace.focusExecutorTerminalOrCreate).toHaveBeenCalledExactlyOnceWith(target);
-		expect(workspace.focusMostRecentTerminalOrCreate).not.toHaveBeenCalled();
-		expect(notifications.error).not.toHaveBeenCalled();
-	});
-
-	it('opens the most recent terminal without a selected chat', async () => {
-		render(ChatSurface, props());
-		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
-		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_terminal() }));
-		expect(workspace.focusMostRecentTerminalOrCreate).toHaveBeenCalledExactlyOnceWith();
-		expect(workspace.focusExecutorTerminalOrCreate).not.toHaveBeenCalled();
-	});
+	it.each([true, false])(
+		'opens a terminal from the menu with a selected chat=%s',
+		async (hasChat) => {
+			sessions.selectedChat = hasChat ? chat() : null;
+			render(ChatSurface, props());
+			await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+			await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_terminal() }));
+			expect(workspace.focusCurrentProjectTerminalOrCreate).toHaveBeenCalledExactlyOnceWith();
+			expect(notifications.error).not.toHaveBeenCalled();
+		},
+	);
 
 	it('reports a terminal that could not be opened', async () => {
-		workspace.focusMostRecentTerminalOrCreate.mockRejectedValueOnce(
+		workspace.focusCurrentProjectTerminalOrCreate.mockRejectedValueOnce(
 			new Error('Executor is offline'),
 		);
 		render(ChatSurface, props());
