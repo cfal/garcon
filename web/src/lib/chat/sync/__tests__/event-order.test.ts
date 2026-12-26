@@ -100,6 +100,9 @@ for (const [type, [fields, selected, otherWindow, background]] of Object.entries
 				};
 				expect(ordered.sort((a, b) => a.order - b.order).map(({ name, id }) => ({ name, id })))
 					.toEqual(expected.split(' ').map(name => ({ name, id: name in expectedIds ? expectedIds[name] : target })));
+				if (type.startsWith('agent-run-')) {
+					expect(registryCalls.terminal).toHaveBeenCalledExactlyOnceWith(target, turnId);
+				}
 			} finally {
 				host.unmount();
 				registry.destroy();

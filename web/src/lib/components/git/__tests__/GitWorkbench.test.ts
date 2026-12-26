@@ -2,7 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitWorkbenchStore } from '$lib/git/workbench/git-workbench.svelte.js';
 import type { GitWorkbenchTarget } from '$lib/git/workbench/git-workbench-types.js';
-import { emptyGitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';
+import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
+import {
+	buildGitVirtualReviewRowSource,
+	emptyGitVirtualReviewRowSource,
+} from '$lib/git/review/git-virtual-review-row-source.js';
 import GitWorkbenchTestHost from './GitWorkbenchTestHost.svelte';
 import {
 	installResizeObserverHarness,
@@ -251,6 +255,144 @@ describe('GitWorkbench', () => {
 		expect(filesPane?.getAttribute('aria-hidden')).toBe('false');
 		expect(panes?.style.gridTemplateColumns).toContain('300px 6px');
 		expect(container.querySelector('[data-git-tree-resizer]')).toBeTruthy();
+	});
+
+	it.each([
+		{ tab: 'unstaged', verb: 'Stage' },
+		{ tab: 'staged', verb: 'Unstage' },
+	] as const)('sends every $verb action to the shown repository', async ({ tab, verb }) => {
+		const target = makeTarget();
+		const wb = makeWorkbenchStub(target);
+		const patch = '@@ -1,2 +1,2 @@\n shared\n-old line\n+new line\n';
+		const path = 'src/a.ts';
+		const reviewed = {
+			path,
+			indexStatus: 'M',
+			workTreeStatus: 'M',
+			category: 'normal' as const,
+			additions: 1,
+			deletions: 1,
+			estimatedRows: 4,
+			bodyState: 'loaded' as const,
+			bodyFingerprint: 'fingerprint',
+			isGenerated: false,
+			isBinary: false,
+			isTooLarge: false,
+		};
+		const node = {
+			path,
+			name: 'a.ts',
+			kind: 'file' as const,
+			indexStatus: 'M',
+			workTreeStatus: 'M',
+			staged: true,
+			hasUnstaged: true,
+			changeKind: 'modified' as const,
+		};
+		Object.assign(wb.files, {
+			activeTab: tab,
+			totalChangedFiles: 1,
+			visibleChangedFiles: 1,
+			filteredTree: [
+				{
+					path: 'src',
+					name: 'src',
+					kind: 'directory',
+					staged: true,
+					hasUnstaged: true,
+					children: [node],
+				},
+			],
+		});
+		Object.assign(wb.review, {
+			rowSource: buildGitVirtualReviewRowSource({
+				summary: {
+					document: { executorId: 'local', instanceId: 'test-instance', documentId: 'document-1' },
+					documentId: 'document-1',
+					project: '/project',
+					context: 5,
+					files: [reviewed],
+					limits: {
+						maxSummaryFiles: 100,
+						maxBodyBatchFiles: 20,
+						maxLoadedRows: 10_000,
+						maxLoadedPatchBytes: 1_000_000,
+						maxFileRows: 1_000,
+						maxFilePatchBytes: 100_000,
+						maxLineBytes: 10_000,
+						maxContextLines: 20,
+						bodyConcurrency: 2,
+					},
+				},
+				visibleFilePaths: [path],
+				fileBodies: {
+					[path]: {
+						patchDigest: 'a'.repeat(64),
+						path,
+						bodyFingerprint: 'fingerprint',
+						bodyState: 'loaded',
+						category: 'normal',
+						isBinary: false,
+						isTooLarge: false,
+						renderedRowCount: 4,
+						patchBytes: patch.length,
+						patch,
+						patchIndex: createGitPatchIndex(patch),
+					},
+				},
+				loadingBodies: new Set(),
+				focusedFilePath: path,
+				diffMode: 'unified',
+				contextLines: 5,
+				interaction: {
+					kind: 'workbench',
+					activeTab: tab,
+					composerState: wb.drafts.commentComposer,
+					selectedLineKeys: new Set(),
+				},
+			}),
+		});
+		const { container } = render(GitWorkbenchTestHost, {
+			props: { target, presentation: 'window-main', wb, diffFontSize: 12 },
+		});
+		const workbench = container.querySelector<HTMLElement>('[data-git-workbench]')!;
+		ResizeObserverHarness.emit(workbench, 1_100);
+		await waitFor(() => expect(workbench.dataset.gitLayout).toBe('wide'));
+		const tree = within(container.querySelector<HTMLElement>('[data-git-files-pane]')!);
+		await fireEvent.click(tree.getByTitle(`${verb} directory`));
+		await fireEvent.click(tree.getByTitle(`${verb} file`));
+		await fireEvent.click(screen.getByTitle(`${verb} hunk`));
+		await fireEvent.click(screen.getAllByTitle(`${verb} line`)[1]!);
+
+		const { staging } = wb;
+		const [used, unused] =
+			tab === 'unstaged'
+				? [
+						[staging.stageDirectory, staging.stageFile, staging.stageHunk, staging.stageLine],
+						[
+							staging.unstageDirectory,
+							staging.unstageFile,
+							staging.unstageHunk,
+							staging.unstageLine,
+						],
+					]
+				: [
+						[
+							staging.unstageDirectory,
+							staging.unstageFile,
+							staging.unstageHunk,
+							staging.unstageLine,
+						],
+						[staging.stageDirectory, staging.stageFile, staging.stageHunk, staging.stageLine],
+					];
+		const file = expect.objectContaining({ filePath: path });
+		expect(used.map((action) => vi.mocked(action).mock.calls)).toEqual([
+			[[target, 'src']],
+			[[target, path]],
+			[[target, file, 0]],
+			[[target, file, 2]],
+		]);
+		for (const action of unused) expect(action).not.toHaveBeenCalled();
 	});
 
 	it('omits duplicate window chrome on desktop and mobile', async () => {

@@ -34,6 +34,7 @@ import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { chatEntry } from '$lib/app/__tests__/fixtures.js';
 import WorkspaceBootHarness from './WorkspaceBootHarness.svelte';
 
 let auth: AuthStore;
@@ -248,6 +249,76 @@ it('initializes authenticated services once per sign-in and tracks server settin
 	expect(connect).toHaveBeenCalledTimes(2);
 	expect(onboarding).toHaveBeenCalledOnce();
 	expect(recovery).toHaveBeenCalledOnce();
+});
+
+it('starts terminals once when their identity arrives while signed out', async () => {
+	vi.useFakeTimers();
+	try {
+		vi.spyOn(WsConnection.prototype, 'connect').mockImplementation(() => {});
+		const initialize = vi.spyOn(TerminalRegistry.prototype, 'initialize').mockResolvedValue();
+		boot();
+		auth.availability = 'reauth-required';
+		flushSync();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(initialize).not.toHaveBeenCalled();
+		auth.availability = 'active';
+		flushSync();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(initialize).toHaveBeenCalledOnce();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it.each(['answers', 'fails'] as const)('keeps newer rows when the history request of a replaced workspace %s late', async (outcome) => {
+	vi.spyOn(WsConnection.prototype, 'connect').mockImplementation(() => {});
+	const connected = vi.spyOn(ChatSessionsStore.prototype, 'setConnected');
+	const reads: PromiseWithResolvers<Response>[] = [];
+	vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+		const response = Promise.withResolvers<Response>();
+		if (/\/chats\/(?:combined-)?messages/.test(String(input))) reads.push(response);
+		return response.promise;
+	}));
+	const chatId = '1788698026082000';
+	const history = (last: number, content: string) => Response.json({
+		chatId, limit: 50, historyState: { kind: 'complete' }, transcriptViewId: 'view', resendCandidates: [],
+		messages: Array.from({ length: last }, (_, index) => ({ ordinal: index + 1, message: {
+			type: 'assistant-message', timestamp: '2026-01-01T00:00:00.000Z', content,
+		} })),
+		lastOrdinal: last, pageOldestOrdinal: 1, pageNewestOrdinal: last, nextBeforeOrdinal: null, hasMore: false,
+	});
+	settings.set('combineToolUseMessages', false);
+	const open = () => {
+		const view = mountDirectly();
+		const sessions = connected.mock.contexts.at(-1);
+		if (!(sessions instanceof ChatSessionsStore)) throw new Error('Expected the chat sessions');
+		sessions.upsertServerChat(chatEntry(chatId));
+		sessions.setSelectedChatId(chatId);
+		flushSync();
+		return view;
+	};
+	const stored = () => new ChatTranscriptCache({ limit: 10 }).hydrate(chatId)?.messages.map(({ ordinal }) => ordinal);
+	vi.useFakeTimers();
+	let second: ReturnType<typeof open> | undefined;
+	try {
+		const first = open();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(reads).toHaveLength(1);
+		void unmount(first);
+		second = open();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(reads).toHaveLength(2);
+		reads[1]!.resolve(history(3, 'new'));
+		await vi.advanceTimersByTimeAsync(1_500);
+		expect(stored()).toEqual([1, 2, 3]);
+		if (outcome === 'answers') reads[0]!.resolve(history(1, 'old'));
+		else reads[0]!.reject(new TypeError('connection closed'));
+		await vi.advanceTimersByTimeAsync(1_500);
+		expect(stored()).toEqual([1, 2, 3]);
+	} finally {
+		if (second) void unmount(second);
+		vi.useRealTimers();
+	}
 });
 
 it('updates the image budget and both editor themes and terminal colors', async () => {

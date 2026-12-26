@@ -39,6 +39,7 @@
 		viewportOverride?: HTMLElement;
 		viewportHeight?: number;
 		onRegisterRecenter?: (callback: () => void) => void;
+		recenterListeners?: Set<() => void>;
 		onRegisterReorder?: (reorder: SidebarOrderController) => void;
 		onPersistReorder?: (request: SidebarChatReorderRequest) => void;
 		onWorkspaceDragEnd?: (chatId: string) => void;
@@ -63,6 +64,7 @@
 		viewportOverride,
 		viewportHeight = 640,
 		onRegisterRecenter,
+		recenterListeners = new Set(),
 		onRegisterReorder,
 		onPersistReorder = () => {},
 		onWorkspaceDragEnd,
@@ -111,7 +113,8 @@
 	setAppShell({
 		onSidebarRecenterRequested(callback: () => void) {
 			onRegisterRecenter?.(callback);
-			return () => {};
+			recenterListeners.add(callback);
+			return () => recenterListeners.delete(callback);
 		},
 	} as never);
 
