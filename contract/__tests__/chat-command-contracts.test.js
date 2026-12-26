@@ -181,8 +181,17 @@ describe("chat command request parsers", () => {
         userMessagePresentation: { origin: "cli", style: "info" },
       }).userMessagePresentation,
     ).toEqual({ origin: "cli", style: "info" });
+    expect(() =>
+      parseSteerCommandRequest({
+        clientRequestId: "request-steer-reply-from",
+        clientMessageId: "message-steer-reply-from",
+        chatId: CHAT_ID,
+        transcriptViewId: TRANSCRIPT_VIEW_ID,
+        content: "stop here",
+        userMessagePresentation: { origin: "cli", replyFrom: CHAT_ID },
+      }),
+    ).toThrow("unsupported field: replyFrom");
   });
-
   it("bounds command correlation identities by UTF-8 byte length", () => {
     const base = {
       clientRequestId: "request-steer",

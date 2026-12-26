@@ -7,7 +7,7 @@ use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     async_user_questions::AsyncQuestionReply,
     chat_modes::{PermissionMode, ThinkingMode},
-    chat_types::{UserMessagePresentation, parse_user_message_presentation},
+    chat_types::{UserMessagePresentation, parse_stored_user_message_presentation},
     transcript_seed::CarriedContext,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
@@ -238,7 +238,7 @@ fn deserialize_presentation<'de, D: Deserializer<'de>>(
     wire: D,
 ) -> Result<Option<UserMessagePresentation>, D::Error> {
     let raw = Value::deserialize(wire)?;
-    parse_user_message_presentation(Some(&raw)).map_err(D::Error::custom)
+    parse_stored_user_message_presentation(Some(&raw)).map_err(D::Error::custom)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -317,4 +317,29 @@ pub trait AgentExecution {
         &self,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Vec<AgentRunningSession>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::{chat_id::ChatId, cli_presentation::CliPresentation};
+
+    #[test]
+    fn reply_from_execution_submission_round_trips() {
+        let submission = AgentExecutionSubmission {
+            client_message_id: Some("reply-message".into()),
+            timestamp: "2026-08-28T00:00:00.000Z".into(),
+            presentation: Some(UserMessagePresentation::ReplyFrom {
+                from_chat_id: Some(ChatId::parse_str("1787974832309199").unwrap()),
+                presentation: Some(CliPresentation::Notice),
+                title: Some("Synthetic reply".into()),
+                collapsed: true,
+            }),
+            question_reply: None,
+            workflow_input_json: None,
+        };
+        let wire = serde_json::to_string(&submission).unwrap();
+        let decoded: AgentExecutionSubmission = garcon_js::json::from_str(&wire).unwrap();
+        assert_eq!(decoded, submission);
+    }
 }

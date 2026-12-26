@@ -20,7 +20,7 @@ const styledReport = 'return reply_parent("Synthetic findings", color="ABCDEF,#1
 const findings = (child: string) => `Reply from child chat ${child}:\nSynthetic findings`;
 
 function isReport(message: ChatMessage): message is UserMessage {
-  return message.type === 'user-message' && message.content.startsWith('Reply from child chat');
+  return message.type === 'user-message' && message.presentation?.replyFrom !== undefined;
 }
 
 function parentReports(client: IntegrationFixture['client'], parent: string) {
@@ -53,7 +53,9 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     }
 
     await report(styledReport);
-    expect(await reports()).toMatchObject([{ content: findings(child.chat_id), presentation: custom }]);
+    expect(await reports()).toMatchObject([{
+      content: findings(child.chat_id), presentation: { ...custom, replyFrom: child.chat_id },
+    }]);
     await report('return reply_parent("Synthetic collapsed findings", collapsible=True)');
     await report('return reply_parent("Synthetic plain findings")');
     const delivered = await reports();
@@ -62,9 +64,13 @@ test('a child report reaches an idle parent with its title, color and collapsed 
       `Reply from child chat ${child.chat_id}:\nSynthetic collapsed findings`,
       `Reply from child chat ${child.chat_id}:\nSynthetic plain findings`,
     ]);
-    expect(delivered[1]).toMatchObject({ presentation: { origin: 'cli', disclosure: 'collapsed' } });
-    expect(delivered[2]?.presentation).toBeUndefined();
+    expect(delivered[1]).toMatchObject({
+      presentation: { origin: 'cli', disclosure: 'collapsed', replyFrom: child.chat_id },
+    });
+    expect(delivered[2]?.presentation).toEqual({ origin: 'cli', replyFrom: child.chat_id });
     expect(openAi.requests().some(request => request.lastUserText.includes(findings(child.chat_id)))).toBe(true);
+    await fixture.restartGarcon();
+    expect(await parentReports(fixture.client, parent)()).toEqual(delivered);
   }, { prepareControllerWorkspace });
 }, 60_000);
 
@@ -156,7 +162,9 @@ test('a styled child report steers a running parent with its title, color and co
         receipt.release();
         expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
-        expect(await parentReports(client, chatId)()).toMatchObject([{ content: findings(launch.chat_id), presentation: custom }]);
+        expect(await parentReports(client, chatId)()).toMatchObject([{
+          content: findings(launch.chat_id), presentation: { ...custom, replyFrom: launch.chat_id },
+        }]);
         model.assertSettled();
       } finally {
         child.releaseText('Synthetic cleanup');

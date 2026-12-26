@@ -366,10 +366,10 @@ pass a start or resume receipt, a watch entry or a child list item with a
   match its parent. Fork lineage alone is insufficient.
   The receipt contains `{turn_id, delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
-  Without options the report is a plain message that starts with
-  `Reply from child chat <id>:`. `type`, `color` and `title` take the same
-  values as `add_row` and style the whole message the way the CLI does,
-  with `notice` as the default type. `collapsible=True` alone sends it
+  The parent agent receives the prefix `Reply from child chat <id>:`.
+  The browser shows the sender and body in the same card as `send_message`.
+  `type`, `color` and `title` take the same values as `add_row`, with
+  `notice` as the default type. `collapsible=True` alone sends the reply
   collapsed without a style.
 
   ```python
