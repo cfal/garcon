@@ -347,8 +347,8 @@ in Default mode can switch among themselves under the normal rule. Only a
 caller running tools in bypass mode on the same executor can skip the extra
 approval. An explicit `permission_mode` broader than the caller's is refused.
 
-Without an explicit mode, `resume_chat` and `resume_child_chat` need approval
-when the target's saved mode is more permissive than the caller's. This also
+`resume_chat` and `resume_child_chat` need approval when the selected agent
+and mode give the target more permissions than the caller. This also
 applies to forks and steering. An unattended turn must leave the request for
 an attended turn. For resumes and `send_message`, direct API agents count
 as `default` on both sides because they have no tools. The comparison

@@ -812,7 +812,10 @@ test('the approval card shows a 60 KiB message to sixteen chats with different p
       expect(request.lastUserText).toBe(`<garcon-message from="${caller}">\n${message}\n</garcon-message>`);
       const snapshot = await client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(caller));
       expect(snapshot.sessionGrants).toHaveLength(1);
-      expect(JSON.stringify(snapshot.sessionGrants)).not.toContain('界');
+      const preview = snapshot.sessionGrants[0]!.operation.details.at(-1)!;
+      expect(preview.startsWith('界')).toBe(true);
+      expect(preview).toContain('preview truncated');
+      expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(3000);
     }, undefined, {
       serverEnvironment: claude.serverEnvironment,
       prepareControllerWorkspace: prepareScriptWorkspace({ send_message: 'allow' }),

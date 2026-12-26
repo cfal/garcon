@@ -130,8 +130,9 @@ Without someone to approve a required request, the call is refused. Legacy XML c
 require an interactive turn for such agent changes.
 Both starts with `copy_history=True` also need `fork_chat`.
 
-When a script resumes a chat without specifying a mode or sends a message,
-Garcon compares the saved modes, even across agents and when steering.
+Garcon compares the caller's saved mode with the mode selected for a resume
+or the recipient's saved mode for a message. This applies across agents and
+when steering.
 From least to most permissive, the modes are `plan`, `default`, `acceptEdits`,
 `manualBypass` and `bypassPermissions`. Direct API agents have no tools, so
 they count as `default` on both sides. A more permissive recipient needs

@@ -73,6 +73,16 @@ pub(crate) struct ScriptOperation {
     pub presentation: ScriptApprovalPresentation,
 }
 
+pub(crate) fn approval_preview(mut text: String) -> String {
+    const LIMIT: usize = 3_000;
+    if text.len() > LIMIT {
+        let marker = format!("… [preview truncated, {} bytes total]", text.len());
+        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
+        text.push_str(&marker);
+    }
+    text
+}
+
 impl ScriptOperation {
     fn session_scope(&self) -> Option<[u8; 32]> {
         (!self.rules.contains(&ScriptPermissionKey::DeleteChildChat))
@@ -326,8 +336,10 @@ impl ScriptApprovalBroker {
         }
         self.recheck_disclosure(&permit.disclosure)?;
         if let Some(mode) = permit.grant_session {
-            if mode == ScriptApprovalMode::BroaderChat {
-                permit.operation.presentation.details.pop();
+            if mode == ScriptApprovalMode::BroaderChat
+                && let Some(message) = permit.operation.presentation.details.last_mut()
+            {
+                *message = approval_preview(std::mem::take(message));
             }
             permit.disclosure.session_grant =
                 Some(self.grant(&permit.disclosure.policy, &permit.operation)?);

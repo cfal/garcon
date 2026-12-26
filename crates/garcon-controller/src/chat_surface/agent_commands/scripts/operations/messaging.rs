@@ -362,20 +362,34 @@ pub(super) fn broader_chat(
     from: &MessageSender,
     targets: &[MessageTarget],
 ) -> bool {
-    let uses_saved_mode = match call {
-        ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
-            input.settings.permission_mode.is_none()
-        }
-        ScriptCall::SendMessage(_) => true,
-        _ => false,
-    };
-    uses_saved_mode
-        && targets.iter().any(|to| {
+    matches!(
+        call,
+        ScriptCall::ResumeChat(_) | ScriptCall::ResumeChildChat(_) | ScriptCall::SendMessage(_)
+    ) && from.needs_approval(targets)
+}
+
+impl MessageSender {
+    fn needs_approval(&self, targets: &[MessageTarget]) -> bool {
+        targets.iter().any(|to| {
             !provider_mode_is_narrower(
-                from.comparison_mode,
+                self.comparison_mode,
                 comparison_mode(&to.agent_id, to.permission_mode),
             )
         })
+    }
+
+    pub(super) fn permits_send(
+        &self,
+        original: &Self,
+        mode: ScriptApprovalMode,
+        targets: &[MessageTarget],
+    ) -> bool {
+        if mode == ScriptApprovalMode::BroaderChat {
+            self == original
+        } else {
+            !self.needs_approval(targets)
+        }
+    }
 }
 
 impl Operations {
@@ -426,18 +440,7 @@ impl Operations {
                 .ok()
                 .flatten()
                 .ok_or_else(refuse)?;
-            let mode = comparison_mode(&target.agent_id, target.permission_mode);
-            let destination = format!(
-                "{} (counts as {}) — {} — {:?}",
-                target.agent_id,
-                mode.as_str(),
-                line,
-                summary.chat.title
-            );
-            *line = MessageTarget::recipient_preview(
-                destination,
-                RECIPIENT_PREVIEW_BYTES / targets.len(),
-            );
+            *line = target.approval_destination(&summary.chat.title, targets.len());
         }
         let sending = matches!(request.call, ScriptCall::SendMessage(_));
         details.remove(targets.len() + usize::from(sending));
@@ -908,7 +911,7 @@ impl Operations {
         let approval = self.delivery_approval(
             request,
             &from.sender(),
-            std::slice::from_ref(&to),
+            std::slice::from_ref(&selected),
             &mut operation,
             &command,
         )?;

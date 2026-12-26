@@ -1255,3 +1255,48 @@ fn saved_modes_control_script_delivery_across_agents() {
         ));
     }
 }
+
+#[test]
+fn ordinary_send_rechecks_relative_permissions_after_a_sender_mode_change() {
+    let mut caller = target(id("1796000000000001"));
+    let recipient = target(id("1796000000000002"));
+    let targets = std::slice::from_ref(&recipient);
+    let original = caller.sender();
+    caller.permission_mode = PermissionMode::AcceptEdits;
+    assert!(
+        caller
+            .sender()
+            .permits_send(&original, ScriptApprovalMode::Policy, targets)
+    );
+    caller.permission_mode = PermissionMode::Plan;
+    assert!(
+        !caller
+            .sender()
+            .permits_send(&original, ScriptApprovalMode::Policy, targets)
+    );
+}
+
+#[test]
+fn long_paths_leave_the_recipient_identity_visible_on_a_full_card() {
+    let title = "界".repeat(80);
+    let mut recipient = target(id("1796000000000001"));
+    recipient.project = "x".repeat(500);
+    for i in 0..MAX_GARCON_MESSAGE_RECIPIENTS {
+        recipient.chat_id = id(&format!("17960000000001{i:02}"));
+        let line = recipient
+            .approval_destination(&format!("{title}omitted"), MAX_GARCON_MESSAGE_RECIPIENTS);
+        assert!(line.starts_with(recipient.chat_id.as_str()));
+        assert!(line.contains(&title));
+        assert!(!line.contains("omitted"));
+        for part in [
+            "synthetic-agent",
+            "default",
+            "synthetic-executor",
+            "synthetic-model",
+            "preview truncated",
+        ] {
+            assert!(line.contains(part));
+        }
+        assert!(line.len() <= 512);
+    }
+}

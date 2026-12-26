@@ -153,6 +153,22 @@ impl MessageTarget {
         )
     }
 
+    fn approval_destination(&self, title: &str, count: usize) -> String {
+        let title: String = title.escape_debug().take(80).collect();
+        let line = format!(
+            "{} \"{}\" — {} (counts as {}) — {} on {} ({}) — {}",
+            self.chat_id,
+            title,
+            self.agent_id,
+            comparison_mode(&self.agent_id, self.permission_mode).as_str(),
+            self.route.model,
+            self.executor_id,
+            self.permission_mode.as_str(),
+            self.project,
+        );
+        Self::recipient_preview(line, RECIPIENT_PREVIEW_BYTES / count)
+    }
+
     fn recipient_preview(mut line: String, limit: usize) -> String {
         const MARKER: &str = "… [preview truncated]";
         if line.len() > limit {
@@ -645,13 +661,17 @@ impl Operations {
         } else {
             ScriptApprovalMode::Policy
         };
+        let sender_current = move |scope: &Scope, targets: &[MessageTarget]| {
+            from.as_ref().is_none_or(|sender| {
+                MessageSender::capture(scope, &sender.chat_id)
+                    .is_some_and(|current| current.permits_send(sender, mode, targets))
+            })
+        };
         let permit = self
             .ask_with_mode(request, &source, &operation, mode)
             .await?;
         if !(request.prior_disclosure)()
-            || from.as_ref().is_some_and(|sender| {
-                MessageSender::capture(&self.scope, &sender.chat_id).as_ref() != Some(sender)
-            })
+            || !sender_current(&self.scope, &targets)
             || !self.scope.is_current(origin)
             || !targets
                 .iter()
@@ -672,9 +692,7 @@ impl Operations {
                     && prior()
                     && disclosed()
                     && scope.is_current(&origin)
-                    && from.as_ref().is_none_or(|sender| {
-                        MessageSender::capture(&scope, &sender.chat_id).as_ref() == Some(sender)
-                    })
+                    && sender_current(&scope, &targets)
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
                             && supports_delivery(&scope, &directory, target, &origin)
