@@ -595,6 +595,7 @@ describe('bindIosContextMenuSuppression', () => {
 		rowButton.addEventListener('pointerdown', (event) => event.stopPropagation());
 		const windowBubbleListener = vi.fn();
 		window.addEventListener('pointerdown', windowBubbleListener, { once: true });
+		cleanups.push(() => window.removeEventListener('pointerdown', windowBubbleListener));
 
 		composer.focus();
 		const selection = collapseCaret(composer.firstChild!, 2);
