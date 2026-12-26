@@ -185,7 +185,7 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let budget = SearchScanBudget::new(self.scan_budget);
+                let budget = SearchScanBudget::new(options.started.into_std(), self.scan_budget);
                 let result = interruptible(connection, reply, retired, &budget, |connection| {
                     search_transcript_index_with(
                         connection,
@@ -249,7 +249,10 @@ fn interruptible<T, E: From<rusqlite::Error>>(
     )?;
     let result = query(db);
     db.progress_handler(0, None::<fn() -> bool>)?;
-    if result.is_ok() && budget.was_used() && (reply.send.is_closed() || retired.is_cancelled()) {
+    if result.is_ok()
+        && budget.should_interrupt()
+        && (reply.send.is_closed() || retired.is_cancelled())
+    {
         return Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
             None,

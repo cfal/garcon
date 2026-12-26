@@ -1,4 +1,5 @@
 use std::{io, path::PathBuf};
+use tokio::time::Instant;
 
 use garcon_contract::chat_search::{
     CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, CHAT_SEARCH_MAX_FAILED_CHAT_DETAILS,
@@ -136,6 +137,8 @@ pub struct ReaderSearch {
     pub snippet_limit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
+    #[serde(skip)]
+    pub started: Instant,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

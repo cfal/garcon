@@ -275,7 +275,7 @@ impl TranscriptSearchService {
         if request.execution_signal.is_cancelled() {
             return Err(SearchServiceError::Timeout);
         }
-        let started = Instant::now();
+        let started = request.search.started;
         let mut lease = self
             .acquire(request.admission_signal, request.execution_signal)
             .await?;

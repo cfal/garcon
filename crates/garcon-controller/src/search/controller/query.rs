@@ -121,6 +121,7 @@ impl TranscriptSearchController {
             .search(TranscriptSearchRequest {
                 search: ReaderSearch {
                     role: options.role,
+                    started: start,
                     query,
                     order,
                     mode,

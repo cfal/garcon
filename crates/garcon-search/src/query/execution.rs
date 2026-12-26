@@ -3,7 +3,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering},
+        atomic::{AtomicU64, Ordering as AtomicOrdering},
     },
     time::{Duration, Instant},
 };
@@ -30,53 +30,33 @@ use crate::schema::{ChunkBodyDecoder, ChunkBodyError, read_counter};
 
 pub const SEARCH_QUERY_MATCH_ROW_LIMIT: usize = 10_000;
 pub(crate) const SEARCH_QUERY_SCAN_BUDGET: Duration = Duration::from_millis(3_500);
+const FIRST_PASS_LIMIT: Duration = Duration::from_millis(350);
+const HYDRATION_BUDGET: Duration = Duration::from_millis(4_500);
 
 #[derive(Clone)]
 pub(crate) struct SearchScanBudget {
     started: Instant,
     duration: Duration,
-    term_deadline: Arc<AtomicU64>,
-    scanning: Arc<AtomicBool>,
-    term_exhausted: Arc<AtomicBool>,
-    used: Arc<AtomicBool>,
+    deadline: Arc<AtomicU64>,
 }
 
 impl SearchScanBudget {
-    pub(crate) fn new(duration: Duration) -> Self {
-        Self {
-            started: Instant::now(),
+    pub(crate) fn new(started: Instant, duration: Duration) -> Self {
+        let budget = Self {
+            started,
             duration,
-            term_deadline: Arc::new(AtomicU64::new(0)),
-            scanning: Arc::new(AtomicBool::new(false)),
-            term_exhausted: Arc::new(AtomicBool::new(false)),
-            used: Arc::new(AtomicBool::new(false)),
-        }
+            deadline: Arc::new(AtomicU64::new(0)),
+        };
+        budget.set_relative(duration);
+        budget
     }
 
     pub(crate) fn should_interrupt(&self) -> bool {
-        self.scanning.load(AtomicOrdering::SeqCst) && self.expire_if_over()
+        nanos(self.started.elapsed()) >= self.deadline.load(AtomicOrdering::Relaxed)
     }
 
-    fn expire_if_over(&self) -> bool {
-        let elapsed = nanos(self.started.elapsed());
-        if elapsed < self.term_deadline.load(AtomicOrdering::SeqCst) {
-            return false;
-        }
-        self.term_exhausted.store(true, AtomicOrdering::SeqCst);
-        self.used.store(true, AtomicOrdering::SeqCst);
-        true
-    }
-
-    pub(crate) fn is_exhausted(&self) -> bool {
-        self.term_exhausted.load(AtomicOrdering::SeqCst)
-    }
-
-    pub(crate) fn was_used(&self) -> bool {
-        self.used.load(AtomicOrdering::SeqCst)
-    }
-
-    fn interrupted_by_budget(&self, error: &rusqlite::Error) -> bool {
-        self.is_exhausted()
+    pub(crate) fn interrupted_by_budget(&self, error: &rusqlite::Error) -> bool {
+        self.should_interrupt()
             && matches!(
                 error,
                 rusqlite::Error::SqliteFailure(error, _)
@@ -84,23 +64,32 @@ impl SearchScanBudget {
             )
     }
 
-    fn start_term(&self, remaining_terms: usize) {
-        let elapsed = self.started.elapsed();
-        let share = self.duration.saturating_sub(elapsed) / remaining_terms as u32;
-        self.term_deadline
-            .store(nanos(elapsed.saturating_add(share)), AtomicOrdering::SeqCst);
-        self.term_exhausted.store(false, AtomicOrdering::SeqCst);
+    fn interrupted_search(&self, error: &SearchError) -> bool {
+        matches!(error, SearchError::Sql(error) if self.interrupted_by_budget(error))
     }
 
-    fn scan(&self, work: impl FnOnce() -> Result<(), SearchError>) -> Result<(), SearchError> {
-        self.scanning.store(true, AtomicOrdering::SeqCst);
-        let result = if self.expire_if_over() {
-            Ok(())
-        } else {
-            work()
-        };
-        self.scanning.store(false, AtomicOrdering::SeqCst);
-        result
+    fn remaining(&self) -> Duration {
+        self.duration.saturating_sub(self.started.elapsed())
+    }
+
+    fn set_relative(&self, duration: Duration) {
+        self.deadline.store(
+            nanos(self.started.elapsed().saturating_add(duration)),
+            AtomicOrdering::Relaxed,
+        );
+    }
+
+    fn stage(&self) {
+        self.set_relative(self.remaining() / 3);
+    }
+
+    fn start_term(&self, remaining_terms: usize, maximum: Duration) {
+        let share = (self.remaining() / remaining_terms as u32).min(maximum);
+        self.set_relative(share);
+    }
+
+    fn hydrate(&self) {
+        self.set_relative(HYDRATION_BUDGET.saturating_sub(self.started.elapsed()));
     }
 }
 
@@ -194,9 +183,12 @@ struct TermMatch {
     rows: Vec<Candidate>,
 }
 
+#[derive(Default)]
 struct TermMatches {
     matches: IndexMap<Key, TermMatch>,
     truncated: bool,
+    budget_cut: bool,
+    progress: usize,
 }
 
 const READ_CHUNK: &str = "SELECT body_zstd, role, timestamp FROM search_chunks WHERE id = ?";
@@ -314,6 +306,13 @@ fn term_matches(
     budget: &SearchScanBudget,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
+    if budget.should_interrupt() {
+        return Ok(TermMatches {
+            truncated: true,
+            budget_cut: true,
+            ..TermMatches::default()
+        });
+    }
     let (source, scope) = if staged {
         (
             "temp.search_scoped_chunks",
@@ -344,64 +343,7 @@ fn term_matches(
          WHERE search_chunks_fts MATCH ? AND search_chunks_fts.rowid BETWEEN ? AND ?
          ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
     ))?;
-    let mut rows = Vec::new();
     let query = format!("body:({})", term.fts_query);
-    let mut scanned = 0;
-    let mut truncated = false;
-    budget.scan(|| {
-        'ranges: for &(start, end) in ranges {
-            let remaining = if role.is_some() {
-                ROLE_SCAN_LIMIT + 1 - scanned
-            } else {
-                SEARCH_QUERY_MATCH_ROW_LIMIT + 1 - rows.len()
-            };
-            let mut hits = match statement.query(params![query, start, end, remaining as i64]) {
-                Ok(hits) => hits,
-                Err(error) if budget.interrupted_by_budget(&error) => {
-                    truncated = true;
-                    break 'ranges;
-                }
-                Err(error) => return Err(error.into()),
-            };
-            loop {
-                let row = match hits.next() {
-                    Ok(Some(row)) => row,
-                    Ok(None) => break,
-                    Err(error) if budget.interrupted_by_budget(&error) => {
-                        truncated = true;
-                        break 'ranges;
-                    }
-                    Err(error) => return Err(error.into()),
-                };
-                if let Some(code) = role {
-                    scanned += 1;
-                    if scanned > ROLE_SCAN_LIMIT {
-                        break 'ranges;
-                    }
-                    if row.get::<_, i64>(5)? != code {
-                        continue;
-                    }
-                }
-                rows.push((
-                    (row.get(1)?, row.get(2)?),
-                    Candidate {
-                        id: row.get(0)?,
-                        ordinal: read_counter(row, 3)?,
-                        rank: row.get(4)?,
-                    },
-                ));
-                if rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT {
-                    break 'ranges;
-                }
-            }
-        }
-        Ok(())
-    })?;
-    truncated |= budget.is_exhausted()
-        || scanned > ROLE_SCAN_LIMIT
-        || rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT;
-    rows.truncate(SEARCH_QUERY_MATCH_ROW_LIMIT);
-
     let mut verify = term
         .literal
         .as_ref()
@@ -410,21 +352,88 @@ fn term_matches(
         })
         .transpose()?;
     let mut matches = IndexMap::<Key, TermMatch>::new();
-    for (key, row) in rows {
-        if let Some((literal, body)) = &mut verify {
-            let (text, _, _) = read_chunk(body, decoder, row.id)?;
-            if literal.first_span(&text).is_none() {
-                continue;
-            }
+    let mut progress = 0;
+    let mut candidates = 0;
+    let mut budget_cut = budget.should_interrupt();
+    'ranges: for &(start, end) in ranges {
+        if budget_cut {
+            break;
         }
-        let group = matches.entry(key).or_insert_with(|| TermMatch {
-            rank: row.rank,
-            rows: Vec::new(),
-        });
-        group.rank = group.rank.min(row.rank);
-        group.rows.push(row);
+        let remaining = if role.is_some() {
+            ROLE_SCAN_LIMIT + 1 - progress
+        } else {
+            SEARCH_QUERY_MATCH_ROW_LIMIT + 1 - candidates
+        };
+        let mut hits = match statement.query(params![query, start, end, remaining as i64]) {
+            Ok(hits) => hits,
+            Err(error) if budget.interrupted_by_budget(&error) => {
+                budget_cut = true;
+                break 'ranges;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        loop {
+            if budget.should_interrupt() {
+                budget_cut = true;
+                break 'ranges;
+            }
+            let row = match hits.next() {
+                Ok(Some(row)) => row,
+                Ok(None) => break,
+                Err(error) if budget.interrupted_by_budget(&error) => {
+                    budget_cut = true;
+                    break 'ranges;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            progress += 1;
+            if let Some(code) = role {
+                if progress > ROLE_SCAN_LIMIT {
+                    break 'ranges;
+                }
+                if row.get::<_, i64>(5)? != code {
+                    continue;
+                }
+            }
+            candidates += 1;
+            if candidates > SEARCH_QUERY_MATCH_ROW_LIMIT {
+                break 'ranges;
+            }
+            let candidate = Candidate {
+                id: row.get(0)?,
+                ordinal: read_counter(row, 3)?,
+                rank: row.get(4)?,
+            };
+            if let Some((literal, body)) = &mut verify {
+                let text = match read_chunk(body, decoder, candidate.id) {
+                    Ok((text, _, _)) => text,
+                    Err(error) if budget.interrupted_search(&error) => {
+                        budget_cut = true;
+                        break 'ranges;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if literal.first_span(&text).is_none() {
+                    continue;
+                }
+            }
+            let key = (row.get(1)?, row.get(2)?);
+            let group = matches.entry(key).or_insert_with(|| TermMatch {
+                rank: candidate.rank,
+                rows: Vec::new(),
+            });
+            group.rank = group.rank.min(candidate.rank);
+            group.rows.push(candidate);
+        }
     }
-    Ok(TermMatches { matches, truncated })
+    let truncated =
+        budget_cut || progress > ROLE_SCAN_LIMIT || candidates > SEARCH_QUERY_MATCH_ROW_LIMIT;
+    Ok(TermMatches {
+        matches,
+        truncated,
+        budget_cut,
+        progress,
+    })
 }
 
 fn by_rank(left: f64, right: f64) -> Ordering {
@@ -491,49 +500,60 @@ fn hydrate(
     terms: &[CompiledSearchTerm<'_>],
     matches: &[TermMatches],
     snippet_limit: usize,
+    budget: &SearchScanBudget,
     decoder: &mut ChunkBodyDecoder,
-) -> Result<Vec<ChatSearchResult>, SearchError> {
+) -> Result<(Vec<ChatSearchResult>, bool), SearchError> {
+    budget.hydrate();
     let mut statement = db.prepare_cached(READ_CHUNK)?;
-    page.iter()
-        .map(|(key, rank)| {
-            let mut rows = IndexMap::new();
-            for term in matches {
-                if let Some(group) = term.matches.get(*key) {
-                    for row in &group.rows {
-                        rows.insert(row.id, row);
-                    }
+    let mut truncated = false;
+    let mut results = Vec::with_capacity(page.len());
+    for (key, rank) in page {
+        let mut rows = IndexMap::new();
+        for term in matches {
+            if let Some(group) = term.matches.get(*key) {
+                for row in &group.rows {
+                    rows.insert(row.id, row);
                 }
             }
-            let mut best: Vec<&Candidate> = Vec::with_capacity(snippet_limit + 1);
-            for &row in rows.values() {
-                best.push(row);
-                best.sort_by(|left, right| {
-                    by_rank(left.rank, right.rank).then_with(|| left.ordinal.cmp(&right.ordinal))
-                });
-                best.truncate(snippet_limit);
+        }
+        let mut best: Vec<&Candidate> = Vec::with_capacity(snippet_limit + 1);
+        for &row in rows.values() {
+            best.push(row);
+            best.sort_by(|left, right| {
+                by_rank(left.rank, right.rank).then_with(|| left.ordinal.cmp(&right.ordinal))
+            });
+            best.truncate(snippet_limit);
+        }
+        let mut snippets = Vec::with_capacity(best.len());
+        for candidate in best {
+            if budget.should_interrupt() {
+                truncated = true;
+                break;
             }
-            let snippets = best
-                .into_iter()
-                .map(|candidate| -> Result<_, SearchError> {
-                    let (body, role, timestamp) =
-                        read_chunk(&mut statement, decoder, candidate.id)?;
-                    Ok(ChatSearchSnippet {
-                        ordinal: candidate.ordinal,
-                        role,
-                        timestamp,
-                        text: snippet(&body, terms),
-                    })
-                })
-                .collect::<Result<_, _>>()?;
-            Ok(ChatSearchResult {
-                chat_id: key.0.clone(),
-                transcript_view_id: key.1.clone(),
-                score: Number(-*rank),
-                matched_message_count: rows.len() as u64,
-                snippets,
-            })
-        })
-        .collect()
+            let (body, role, timestamp) = match read_chunk(&mut statement, decoder, candidate.id) {
+                Ok(chunk) => chunk,
+                Err(error) if budget.interrupted_search(&error) => {
+                    truncated = true;
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            snippets.push(ChatSearchSnippet {
+                ordinal: candidate.ordinal,
+                role,
+                timestamp,
+                text: snippet(&body, terms),
+            });
+        }
+        results.push(ChatSearchResult {
+            chat_id: key.0.clone(),
+            transcript_view_id: key.1.clone(),
+            score: Number(-*rank),
+            matched_message_count: rows.len() as u64,
+            snippets,
+        });
+    }
+    Ok((results, truncated))
 }
 
 fn clamp(value: Option<Number>, default: u64, maximum: u64) -> u64 {
@@ -543,12 +563,92 @@ fn clamp(value: Option<Number>, default: u64, maximum: u64) -> u64 {
         .map_or(default, |value| value.clamp(1.0, maximum as f64) as u64)
 }
 
-pub fn search_transcript_index_v1(
+fn uncovered_status(allowed_count: u64) -> ChatSearchIndexStatus {
+    ChatSearchIndexStatus {
+        indexed_chat_count: 0,
+        pending_chat_count: allowed_count,
+        failed_chat_count: 0,
+        unindexed_chat_count: 0,
+        unsupported_chat_count: 0,
+        results_truncated: false,
+        failed_chats: Vec::new(),
+        failed_chats_omitted_count: 0,
+    }
+}
+
+fn incomplete_result(
+    mode: ChatSearchResultMode,
+    snippet_limit: usize,
+    page: ChatSearchPage,
+    index: ChatSearchIndexStatus,
+) -> SearchIndexResult {
+    let mut index = index;
+    index.results_truncated = true;
+    SearchIndexResult {
+        mode,
+        snippet_limit,
+        results: Vec::new(),
+        page,
+        index,
+    }
+}
+
+fn scan_terms(
     db: &Connection,
+    ranges: &[(i64, i64)],
+    staged: bool,
+    role: Option<i64>,
+    terms: &[CompiledSearchTerm<'_>],
+    budget: &SearchScanBudget,
+    decoder: &mut ChunkBodyDecoder,
+) -> Result<Vec<TermMatches>, SearchError> {
+    let mut matches = Vec::with_capacity(terms.len());
+    let mut unfinished = Vec::new();
+    for (index, term) in terms.iter().enumerate() {
+        budget.start_term(terms.len() - index, FIRST_PASS_LIMIT);
+        let found = match term_matches(db, ranges, staged, role, term, budget, decoder) {
+            Ok(found) => found,
+            Err(error) if budget.interrupted_search(&error) => TermMatches {
+                truncated: true,
+                budget_cut: true,
+                ..TermMatches::default()
+            },
+            Err(error) => return Err(error),
+        };
+        if found.budget_cut {
+            unfinished.push(index);
+        }
+        matches.push(found);
+    }
+    for (position, index) in unfinished.iter().copied().enumerate() {
+        budget.start_term(unfinished.len() - position, SEARCH_QUERY_SCAN_BUDGET);
+        let retry = match term_matches(db, ranges, staged, role, &terms[index], budget, decoder) {
+            Ok(found) => found,
+            Err(error) if budget.interrupted_search(&error) => TermMatches {
+                truncated: true,
+                budget_cut: true,
+                ..TermMatches::default()
+            },
+            Err(error) => return Err(error),
+        };
+        if retry.progress >= matches[index].progress {
+            matches[index] = retry;
+        }
+    }
+    Ok(matches)
+}
+
+pub fn search_transcript_index_v1(
+    db: &mut Connection,
     options: SearchIndexOptions<'_>,
 ) -> Result<SearchIndexResult, SearchError> {
-    let budget = SearchScanBudget::new(SEARCH_QUERY_SCAN_BUDGET);
-    search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default(), &budget)
+    let budget = SearchScanBudget::new(Instant::now(), SEARCH_QUERY_SCAN_BUDGET);
+    let progress = budget.clone();
+    db.progress_handler(1000, Some(move || progress.should_interrupt()))?;
+    let result =
+        search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default(), &budget);
+    db.progress_handler(0, None::<fn() -> bool>)?;
+    result
 }
 
 pub(crate) fn search_transcript_index_with(
@@ -572,9 +672,6 @@ pub(crate) fn search_transcript_index_with(
         }
     }
     let allowed = prepare_allowed(options.allowed_chats)?;
-    stage_allowed(db, &allowed)?;
-    let snapshot = db.unchecked_transaction()?;
-    let mut index = index_status(&snapshot, allowed.len() as u64)?;
     let terms = compile_structured_terms(options.query)?;
     let maximum_limit = if options.mode == ChatSearchResultMode::Prefix {
         CHAT_SEARCH_MAX_PREFIX_SIZE
@@ -594,58 +691,129 @@ pub(crate) fn search_transcript_index_with(
         has_more: false,
         next_offset: None,
     };
-    let results = if allowed.is_empty() || terms.is_empty() {
-        Vec::new()
-    } else {
-        let ranges = candidate_ranges(&snapshot, allowed.len())?;
-        let role = options
-            .role
-            .and_then(|role| crate::schema::role_code(&role.into()));
-        let covered = role.is_some() && crate::schema::has_role_index(&snapshot)?;
-        let staged = (covered
-            || allowed.len() <= MAX_SCOPED_CHATS
-                && ranges.iter().any(|(start, end)| {
-                    end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
-                }))
-            && has_enough_hits_to_stage(&snapshot, &ranges, &terms)?
-            && stage_chunks(&snapshot, role.filter(|_| covered))?;
-        let matches = terms
-            .iter()
-            .enumerate()
-            .map(|(index, term)| {
-                budget.start_term(terms.len() - index);
-                term_matches(
-                    &snapshot,
-                    &ranges,
-                    staged,
-                    role.filter(|_| !staged || !covered),
-                    term,
-                    budget,
-                    decoder,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if staged {
-            snapshot.execute("DELETE FROM temp.search_scoped_chunks", [])?;
+    let mut index = uncovered_status(allowed.len() as u64);
+    if budget.should_interrupt() {
+        return Ok(incomplete_result(options.mode, snippet_limit, page, index));
+    }
+    if let Err(error) = stage_allowed(db, &allowed) {
+        if budget.interrupted_search(&error) {
+            return Ok(incomplete_result(options.mode, snippet_limit, page, index));
         }
-        let ordered = coverage(&matches, &allowed, options.order);
-        page.total = ordered.len() as u64;
-        let start = (offset.min(page.total)) as usize;
-        let end = ((offset + limit).min(page.total)) as usize;
-        let next = offset + (end - start) as u64;
-        page.has_more = next < page.total;
-        page.next_offset = page.has_more.then_some(next);
-        index.results_truncated = matches.iter().any(|matches| matches.truncated);
-        hydrate(
-            &snapshot,
-            &ordered[start..end],
-            &terms,
-            &matches,
-            snippet_limit,
-            decoder,
-        )?
+        return Err(error);
+    }
+    let snapshot = match db.unchecked_transaction() {
+        Ok(snapshot) => snapshot,
+        Err(error) if budget.interrupted_by_budget(&error) => {
+            return Ok(incomplete_result(options.mode, snippet_limit, page, index));
+        }
+        Err(error) => return Err(error.into()),
     };
-    snapshot.commit()?;
+    match index_status(&snapshot, allowed.len() as u64) {
+        Ok(status) => index = status,
+        Err(error) if budget.interrupted_search(&error) => {
+            return Ok(incomplete_result(options.mode, snippet_limit, page, index));
+        }
+        Err(error) => return Err(error),
+    }
+    if allowed.is_empty() || terms.is_empty() {
+        snapshot.commit()?;
+        return Ok(SearchIndexResult {
+            mode: options.mode,
+            snippet_limit,
+            results: Vec::new(),
+            page,
+            index,
+        });
+    }
+
+    let mut staging_cut = false;
+    budget.stage();
+    let ranges = match candidate_ranges(&snapshot, allowed.len()) {
+        Ok(ranges) => ranges,
+        Err(error) if budget.interrupted_by_budget(&error) => {
+            staging_cut = true;
+            vec![(i64::MIN, i64::MAX)]
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let role = options
+        .role
+        .and_then(|role| crate::schema::role_code(&role.into()));
+    let covered = match crate::schema::has_role_index(&snapshot) {
+        Ok(covered) => role.is_some() && covered,
+        Err(error) if budget.interrupted_by_budget(&error) => {
+            staging_cut = true;
+            false
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let eligible = covered
+        || allowed.len() <= MAX_SCOPED_CHATS
+            && ranges.iter().any(|(start, end)| {
+                end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
+            });
+    let mut staged = false;
+    if eligible {
+        match has_enough_hits_to_stage(&snapshot, &ranges, &terms) {
+            Ok(true) => {
+                staged = match stage_chunks(&snapshot, role.filter(|_| covered)) {
+                    Ok(staged) => staged,
+                    Err(error) if budget.interrupted_by_budget(&error) => {
+                        staging_cut = true;
+                        false
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+            }
+            Ok(false) => {}
+            Err(error) if budget.interrupted_by_budget(&error) => {
+                staging_cut = true;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let matches = scan_terms(
+        &snapshot,
+        &ranges,
+        staged,
+        role.filter(|_| !staged || !covered),
+        &terms,
+        budget,
+        decoder,
+    )?;
+    budget.hydrate();
+    if staged {
+        snapshot.execute("DELETE FROM temp.search_scoped_chunks", [])?;
+    } else {
+        snapshot.execute("DROP TABLE IF EXISTS temp.search_scoped_chunks", [])?;
+    }
+    let ordered = coverage(&matches, &allowed, options.order);
+    page.total = ordered.len() as u64;
+    let start = (offset.min(page.total)) as usize;
+    let end = ((offset + limit).min(page.total)) as usize;
+    let next = offset + (end - start) as u64;
+    page.has_more = next < page.total;
+    page.next_offset = page.has_more.then_some(next);
+    index.results_truncated = matches.iter().any(|matches| matches.truncated);
+    let (results, hydration_truncated) = hydrate(
+        &snapshot,
+        &ordered[start..end],
+        &terms,
+        &matches,
+        snippet_limit,
+        budget,
+        decoder,
+    )?;
+    index.results_truncated |= hydration_truncated;
+    let transaction_interrupted =
+        staging_cut || hydration_truncated || matches.iter().any(|found| found.budget_cut);
+    match snapshot.commit() {
+        Ok(()) => {}
+        Err(error)
+            if transaction_interrupted
+                && error.to_string().contains("no transaction is active") => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(SearchIndexResult {
         mode: options.mode,
         snippet_limit,

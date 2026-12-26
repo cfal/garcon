@@ -186,9 +186,9 @@ mod tests {
             .unwrap();
 
         let query = compile_chat_search_query("", None);
-        let search = || {
+        let mut search = || {
             search_transcript_index_v1(
-                &reader,
+                &mut reader,
                 SearchIndexOptions {
                     role: None,
                     query: &query,

@@ -113,6 +113,7 @@ pub(super) fn search_request<'a>(
     TranscriptSearchRequest {
         search: ReaderSearch {
             role: None,
+            started: tokio::time::Instant::now(),
             query: compile_chat_search_query("#731", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
@@ -930,7 +931,7 @@ fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                         let search = next.take().unwrap();
                         ReaderEvent::SearchResult(
                             search_transcript_index_v1(
-                                db.as_ref().unwrap(),
+                                db.as_mut().unwrap(),
                                 SearchIndexOptions {
                                     role: search.role,
                                     query: &search.query,

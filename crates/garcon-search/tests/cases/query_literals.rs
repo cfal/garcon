@@ -9,8 +9,8 @@ use garcon_js::{Number, clock::ManualClock};
 use garcon_search::{
     message_projector::project_search_message,
     query::{
-        SEARCH_QUERY_MATCH_ROW_LIMIT, SearchError, SearchIndexOptions, SearchIndexResult,
-        TranscriptSearchOrder, search_transcript_index_v1,
+        SEARCH_QUERY_MATCH_ROW_LIMIT, SearchIndexOptions, SearchIndexResult, TranscriptSearchOrder,
+        search_transcript_index_v1,
     },
     rows::{HistoricalSearchMessageRow, SearchMessageRowInput},
     schema::{
@@ -113,7 +113,7 @@ impl Index {
     }
 
     fn search_with(
-        &self,
+        &mut self,
         query: &str,
         text_tokens: Option<&[String]>,
         offset: u64,
@@ -121,7 +121,7 @@ impl Index {
         snippet_limit: Option<u64>,
     ) -> SearchIndexResult {
         search_transcript_index_v1(
-            &self.db,
+            &mut self.db,
             SearchIndexOptions {
                 role: None,
                 query: &compile_chat_search_query(query, text_tokens),
@@ -136,7 +136,7 @@ impl Index {
         .unwrap()
     }
 
-    fn search(&self, query: &str) -> SearchIndexResult {
+    fn search(&mut self, query: &str) -> SearchIndexResult {
         self.search_with(query, None, 0, 20, None)
     }
 }
@@ -861,46 +861,19 @@ fn separated_ranges_share_one_newest_first_match_limit() {
 }
 
 #[test]
-fn interrupted_staging_leaves_the_reader_ready_for_a_different_scope() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
+fn row_limited_staging_leaves_the_reader_ready_for_a_different_scope() {
     let mut index = Index::new();
     let mut bodies = vec!["common"; 10_001];
     bodies[0] = "common rare";
     index.add_chat("first", &bodies);
     index.add_chat("second", &bodies);
     let second = index.allowed_chats.pop().unwrap();
-    index.db.progress_handler(20_000, Some(|| true)).unwrap();
     assert_eq!(chats(&index.search("rare")), ["first"]);
     assert!(index.search("absent").results.is_empty());
 
-    let staging = Arc::new(AtomicBool::new(false));
-    let inserting = staging.clone();
-    index
-        .db
-        .authorizer(Some(move |ctx: AuthContext<'_>| {
-            if matches!(
-                ctx.action,
-                AuthAction::Insert {
-                    table_name: "search_scoped_chunks"
-                }
-            ) {
-                inserting.store(true, Ordering::Relaxed);
-            }
-            Authorization::Allow
-        }))
-        .unwrap();
-    index
-        .db
-        .progress_handler(2_000, Some(move || staging.swap(false, Ordering::Relaxed)))
-        .unwrap();
     let query = compile_chat_search_query("common", None);
     let result = search_transcript_index_v1(
-        &index.db,
+        &mut index.db,
         SearchIndexOptions {
             role: None,
             query: &query,
@@ -912,14 +885,8 @@ fn interrupted_staging_leaves_the_reader_ready_for_a_different_scope() {
             snippet_limit: None,
         },
     );
-    assert!(
-        matches!(result, Err(SearchError::Sql(error)) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted))
-    );
-    index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
-    index
-        .db
-        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
+    let result = result.unwrap();
+    assert!(result.index.results_truncated);
     index.allowed_chats = vec![second];
     let next = index.search("common");
     assert_eq!(chats(&next), ["second"]);
@@ -928,7 +895,7 @@ fn interrupted_staging_leaves_the_reader_ready_for_a_different_scope() {
 
 #[test]
 fn rejects_literal_clauses_whose_candidate_tokens_do_not_describe_their_text() {
-    let index = Index::new();
+    let mut index = Index::new();
     let compiled = compile_chat_search_query("#731", None);
     let ChatSearchClauseV1::Literal { tokens, .. } = &compiled.clauses[0] else {
         panic!("a literal clause");
@@ -941,7 +908,7 @@ fn rejects_literal_clauses_whose_candidate_tokens_do_not_describe_their_text() {
         }],
     };
     let error = search_transcript_index_v1(
-        &index.db,
+        &mut index.db,
         SearchIndexOptions {
             role: None,
             query: &query,

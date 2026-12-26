@@ -1,6 +1,8 @@
 use std::{path::Path, time::Duration};
 
-use garcon_contract::chat_search::{ChatSearchResultMode, compile_chat_search_query};
+use garcon_contract::chat_search::{
+    ChatSearchResultMode, ChatSearchRole, compile_chat_search_query,
+};
 use rusqlite::params;
 
 use super::*;
@@ -16,6 +18,16 @@ fn search(
     text: &str,
     allowed_chats: Vec<TranscriptSearchAllowedChat>,
 ) -> Result<SearchIndexResult, WorkerFailure> {
+    search_role(reader, request_id, text, allowed_chats, None)
+}
+
+fn search_role(
+    reader: &mut Reader,
+    request_id: u64,
+    text: &str,
+    allowed_chats: Vec<TranscriptSearchAllowedChat>,
+    role: Option<ChatSearchRole>,
+) -> Result<SearchIndexResult, WorkerFailure> {
     let retired = CancellationToken::new();
     let (send, _receive) = mpsc::channel(1);
     let reply = Reply {
@@ -26,7 +38,8 @@ fn search(
         send,
     };
     let start = ReaderFrame::SearchStart(ReaderSearch {
-        role: None,
+        role,
+        started: tokio::time::Instant::now(),
         query: compile_chat_search_query(text, None),
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
@@ -115,19 +128,29 @@ fn scan_budget_preserves_partial_multi_term_results_and_reader_reuse() {
     seed_filtered_scan(&path);
     let mut reader = Reader {
         db: Some(open_search_read_database(&path).unwrap()),
-        scan_budget: Duration::from_millis(100),
+        scan_budget: Duration::from_nanos(1),
         ..Reader::default()
     };
-    reader.scan_budget = Duration::from_millis(100);
-    let result = search(&mut reader, 1, "\"alpha\" \"rare\"", allowed_chats()).unwrap();
-    assert!(result.index.results_truncated);
-    assert_eq!(result.results.len(), 1);
-    assert_eq!(result.page.total, 1);
-    assert_eq!(result.results[0].chat_id, "chat-001");
+    let mut budget = Duration::from_nanos(1);
+    let result = loop {
+        reader.scan_budget = budget;
+        let result = search(&mut reader, 1, "\"alpha\" \"rare\"", allowed_chats()).unwrap();
+        if !result.results.is_empty() && result.index.results_truncated {
+            break result;
+        }
+        assert!(
+            budget < Duration::from_secs(30),
+            "no partial result: {result:?}"
+        );
+        budget *= 2;
+    };
+    assert_eq!(result.page.total, result.results.len() as u64);
+    assert!(result.page.total <= 12);
     assert!(
-        result.results[0]
-            .snippets
+        result
+            .results
             .iter()
+            .flat_map(|hit| &hit.snippets)
             .all(|snippet| snippet.text.contains("rare") && snippet.text.contains("alpha"))
     );
 
@@ -175,31 +198,192 @@ fn zero_scan_budget_returns_truncated_empty_results() {
 }
 
 #[test]
+fn staging_cut_with_author_filter_falls_back_and_reader_reuse() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    seed_filtered_scan(&path);
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        scan_budget: Duration::from_nanos(1),
+        ..Reader::default()
+    };
+    let attempted = Arc::new(AtomicBool::new(false));
+    let observing = attempted.clone();
+    reader
+        .db
+        .as_mut()
+        .unwrap()
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Insert {
+                    table_name: "search_scoped_chunks"
+                }
+            ) {
+                observing.store(true, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    let mut budget = Duration::from_nanos(1);
+    let mut scope = allowed_chats();
+    scope.push(TranscriptSearchAllowedChat {
+        chat_id: "outside".into(),
+        transcript_view_id: "view".into(),
+        through_ordinal: 200_000,
+    });
+    loop {
+        attempted.store(false, Ordering::Relaxed);
+        reader.scan_budget = budget;
+        let result = search_role(
+            &mut reader,
+            1,
+            "alpha",
+            scope.clone(),
+            Some(ChatSearchRole::Assistant),
+        )
+        .unwrap();
+        let staged = reader
+            .db
+            .as_ref()
+            .unwrap()
+            .prepare("SELECT 1 FROM sqlite_temp_master WHERE name='search_scoped_chunks'")
+            .unwrap()
+            .exists([])
+            .unwrap();
+        if attempted.load(Ordering::Relaxed) && !staged {
+            assert!(result.index.results_truncated || !result.results.is_empty());
+            break;
+        }
+        assert!(budget < Duration::from_secs(30), "staging was not cut");
+        budget *= 2;
+    }
+    reader
+        .db
+        .as_mut()
+        .unwrap()
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    reader.scan_budget = Duration::from_secs(30);
+    let result = search_role(
+        &mut reader,
+        2,
+        "alpha",
+        allowed_chats(),
+        Some(ChatSearchRole::Assistant),
+    )
+    .unwrap();
+    assert!(!result.index.results_truncated);
+    assert_eq!(result.results.len(), 12);
+}
+
+#[test]
+fn literal_cut_and_reader_reuse() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    seed_filtered_scan(&path);
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        scan_budget: Duration::from_nanos(1),
+        ..Reader::default()
+    };
+    let read = Arc::new(AtomicBool::new(false));
+    let observing = read.clone();
+    reader
+        .db
+        .as_mut()
+        .unwrap()
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Read {
+                    table_name: "search_chunks",
+                    column_name: "body_zstd"
+                }
+            ) {
+                observing.store(true, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))
+        .unwrap();
+    let mut unfiltered = allowed_chats();
+    unfiltered.push(TranscriptSearchAllowedChat {
+        chat_id: "outside".into(),
+        transcript_view_id: "view".into(),
+        through_ordinal: 5_000,
+    });
+    let mut budget = Duration::from_nanos(1);
+    loop {
+        read.store(false, Ordering::Relaxed);
+        reader.scan_budget = budget;
+        let result = search(&mut reader, 1, "#alpha", unfiltered.clone()).unwrap();
+        if read.load(Ordering::Relaxed) && result.index.results_truncated {
+            assert!(result.results.is_empty());
+            break;
+        }
+        assert!(
+            budget < Duration::from_secs(30),
+            "literal check was not cut"
+        );
+        budget *= 2;
+    }
+    reader
+        .db
+        .as_mut()
+        .unwrap()
+        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+        .unwrap();
+    reader.scan_budget = Duration::from_secs(30);
+    let result = search(&mut reader, 2, "#alpha", unfiltered).unwrap();
+    assert!(!result.index.results_truncated);
+    assert!(result.results.is_empty());
+}
+
+#[test]
 fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usable() {
+    use rusqlite::hooks::{AuthContext, Authorization};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     let db = open_search_database(&path).unwrap().db;
-    let body = ChunkBodyEncoder::default().encode("marker").unwrap();
+    let body = ChunkBodyEncoder::default().encode("common").unwrap();
     db.execute_batch(
-        "INSERT INTO search_chat_state VALUES ('chat','view','indexed',200,200,NULL,'now')",
+        "INSERT INTO search_chat_state VALUES ('chat','view','indexed',200000,200000,NULL,'now')",
     )
     .unwrap();
     db.execute(
-        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200000)
         INSERT INTO search_chunks SELECT i,'chat','view',i,1,NULL,? FROM n",
         [body],
     )
     .unwrap();
     db.execute_batch(
-        "INSERT INTO search_chunks_fts(rowid,body) SELECT id,'marker' FROM search_chunks",
+        "INSERT INTO search_chunks_fts(rowid,body)
+        SELECT id,CASE WHEN id<=200 THEN 'rare' ELSE 'common' END FROM search_chunks",
     )
     .unwrap();
     let mut reader = Reader {
         db: Some(open_search_read_database(&path).unwrap()),
-        scan_budget: Duration::ZERO,
+        scan_budget: Duration::from_secs(30),
         ..Reader::default()
     };
-    for request_id in [1, 2, 3] {
+    for request_id in [1, 2] {
         let retired = CancellationToken::new();
         let (send, mut receive) = mpsc::channel(1);
         let reply = Reply {
@@ -211,7 +395,8 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         };
         let start = ReaderFrame::SearchStart(ReaderSearch {
             role: None,
-            query: compile_chat_search_query("marker", None),
+            started: tokio::time::Instant::now(),
+            query: compile_chat_search_query("common", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
             offset: 0,
@@ -221,31 +406,66 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         reader
             .process(request_id, ReaderRequest::Search(start), &reply, &retired)
             .unwrap();
-        if request_id == 1 {
-            receive.close();
-        } else if request_id == 2 {
-            retired.cancel();
-        } else {
-            reader.scan_budget = Duration::from_secs(30);
-        }
+        let running = Arc::new(AtomicBool::new(false));
+        let observed = running.clone();
+        reader
+            .db
+            .as_mut()
+            .unwrap()
+            .authorizer(Some(move |_context: AuthContext<'_>| {
+                observed.store(true, Ordering::Relaxed);
+                Authorization::Allow
+            }))
+            .unwrap();
         let frame = ReaderFrame::SearchAllowlistChunk {
             chunk_index: 0,
             done: true,
             allowed_chats: vec![TranscriptSearchAllowedChat {
                 chat_id: "chat".into(),
                 transcript_view_id: "view".into(),
-                through_ordinal: 200,
+                through_ordinal: 200_000,
             }],
         };
-        let result = reader.process(request_id, ReaderRequest::Search(frame), &reply, &retired);
-        if request_id != 3 {
-            assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
-        } else {
-            let Some(ReaderEvent::SearchResult(result)) = result.unwrap() else {
-                panic!("missing search result")
-            };
-            assert!(!result.index.results_truncated);
-            assert_eq!(result.results[0].matched_message_count, 200);
-        }
+        let worker_retired = retired.clone();
+        let reader = &mut reader;
+        let result = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                reader.process(
+                    request_id,
+                    ReaderRequest::Search(frame),
+                    &reply,
+                    &worker_retired,
+                )
+            });
+            while !running.load(Ordering::Relaxed) {
+                std::thread::yield_now();
+            }
+            if request_id == 1 {
+                receive.close();
+            } else {
+                retired.cancel();
+            }
+            worker.join().unwrap()
+        });
+        assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
+        reader
+            .db
+            .as_mut()
+            .unwrap()
+            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+            .unwrap();
     }
+    let result = search(
+        &mut reader,
+        3,
+        "rare",
+        vec![TranscriptSearchAllowedChat {
+            chat_id: "chat".into(),
+            transcript_view_id: "view".into(),
+            through_ordinal: 200_000,
+        }],
+    )
+    .unwrap();
+    assert!(!result.index.results_truncated);
+    assert_eq!(result.results[0].matched_message_count, 200);
 }
