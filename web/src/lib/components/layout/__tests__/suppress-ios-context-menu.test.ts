@@ -27,9 +27,9 @@ function contextMenuAllowed(target: EventTarget): boolean {
 	);
 }
 
-function pointerDown(target: EventTarget, button: number): boolean {
+function pointerDown(target: EventTarget, button: number, ctrlKey = false): boolean {
 	return target.dispatchEvent(
-		new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button }),
+		new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button, ctrlKey }),
 	);
 }
 
@@ -214,9 +214,13 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(selected.firstChild!)).toBe(true);
 		expect(contextMenuAllowed(paragraph)).toBe(true);
 
-		expect(contextMenuAllowed(unrelated)).toBe(false);
-		expect(contextMenuAllowed(unrelated.querySelector('button')!)).toBe(false);
-		expect(contextMenuAllowed(tail)).toBe(false);
+		for (const unrelatedTarget of [unrelated, unrelated.querySelector('button')!, tail]) {
+			const active = selectTextContents(selected);
+			expect(active.isCollapsed).toBe(false);
+			expect(active.toString()).toBe('Selected transcript words');
+			expect(contextMenuAllowed(unrelatedTarget)).toBe(false);
+			expect(active.rangeCount).toBe(0);
+		}
 
 		selection.removeAllRanges();
 		expect(contextMenuAllowed(selected)).toBe(false);
@@ -309,10 +313,11 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(chrome)).toBe(false);
 	});
 
-	it('removes both pointerdown and contextmenu listeners on cleanup', () => {
+	it('removes both pointerdown and contextmenu listeners on cleanup with matching flags', () => {
 		const chrome = attach('<div><button type="button">Chrome</button></div>');
 		const button = chrome.querySelector('button')!;
 		const composer = attach('<div class="ProseMirror" contenteditable="true">Draft text</div>');
+		const removeEventListener = vi.spyOn(window, 'removeEventListener');
 		const cleanup = bindIosContextMenuSuppression(true)!;
 
 		collapseCaret(composer.firstChild!, 3);
@@ -321,6 +326,9 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(button)).toBe(false);
 
 		cleanup();
+		expect(removeEventListener).toHaveBeenCalledWith('pointerdown', expect.any(Function), true);
+		expect(removeEventListener).toHaveBeenCalledWith('contextmenu', expect.any(Function));
+
 		const selection = collapseCaret(composer.firstChild!, 3);
 		pointerDown(button, 2);
 		expect(selection.rangeCount).toBe(1);
@@ -451,6 +459,149 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(button.dispatchEvent(event)).toBe(false);
 		expect(event.defaultPrevented).toBe(true);
 		expect(removeAllRanges).toHaveBeenCalledTimes(1);
+		expect(selection.rangeCount).toBe(0);
+	});
+
+	it.each([
+		['[contenteditable]', '<div class="ProseMirror" contenteditable="true">Draft words</div>'],
+		['.cm-content', '<div class="cm-content" tabindex="0">Code words</div>'],
+	])(
+		'blurs a focused %s editor and clears selection on chrome pointerdown and contextmenu',
+		(_label, html) => {
+			bind();
+			const editor = attach(html);
+			const chrome = attach('<div><button type="button">Chrome row</button></div>');
+			const button = chrome.querySelector('button')!;
+
+			editor.focus();
+			expect(document.activeElement).toBe(editor);
+			const pointerSelection = collapseCaret(editor.firstChild!, 4);
+			pointerDown(button, 2);
+			expect(document.activeElement).not.toBe(editor);
+			expect(pointerSelection.rangeCount).toBe(0);
+
+			editor.focus();
+			expect(document.activeElement).toBe(editor);
+			const contextSelection = collapseCaret(editor.firstChild!, 3);
+			expect(contextMenuAllowed(button)).toBe(false);
+			expect(document.activeElement).not.toBe(editor);
+			expect(contextSelection.rangeCount).toBe(0);
+		},
+	);
+
+	it('treats Ctrl+Click as a secondary pointerdown while leaving plain left click alone', () => {
+		bind();
+		const editor = attach('<div contenteditable="true">Editor text</div>');
+		const button = attach('<button type="button">Chrome</button>');
+
+		editor.focus();
+		let selection = collapseCaret(editor.firstChild!, 4);
+		pointerDown(button, 0, false);
+		expect(document.activeElement).toBe(editor);
+		expect(selection.rangeCount).toBe(1);
+
+		pointerDown(button, 0, true);
+		expect(document.activeElement).not.toBe(editor);
+		expect(selection.rangeCount).toBe(0);
+
+		editor.focus();
+		selection = selectTextContents(editor);
+		expect(selection.isCollapsed).toBe(false);
+		pointerDown(button, 0, false);
+		expect(document.activeElement).toBe(editor);
+		expect(selection.rangeCount).toBe(1);
+
+		pointerDown(button, 0, true);
+		expect(document.activeElement).not.toBe(editor);
+		expect(selection.rangeCount).toBe(0);
+	});
+
+	it('clears non-collapsed editable selections on chrome pointerdown but keeps read-only selections', () => {
+		bind();
+		const button = attach('<button type="button">Chrome tab</button>');
+		const editors = [
+			attach('<div contenteditable="true">Editable content</div>'),
+			attach('<div class="cm-content" tabindex="0">Code content</div>'),
+		];
+
+		for (const editor of editors) {
+			editor.focus();
+			expect(document.activeElement).toBe(editor);
+			const selection = selectTextContents(editor);
+			expect(selection.isCollapsed).toBe(false);
+			pointerDown(button, 2);
+			expect(document.activeElement).not.toBe(editor);
+			expect(selection.rangeCount).toBe(0);
+		}
+
+		const composer = editors[0]!;
+		const paragraph = attach('<p>Read only message text</p>');
+		composer.focus();
+		const readOnlySelection = selectTextContents(paragraph);
+		expect(readOnlySelection.isCollapsed).toBe(false);
+		pointerDown(button, 2);
+		expect(readOnlySelection.rangeCount).toBe(1);
+		expect(readOnlySelection.toString()).toBe('Read only message text');
+		expect(document.activeElement).toBe(composer);
+	});
+
+	it('keeps focus and selection in a focused input for combobox option right-clicks', () => {
+		bind();
+		const input = attach('<input type="text" />');
+		const listbox = attach(
+			'<div role="listbox"><div role="option"><span>Suggestion</span></div></div>',
+		);
+		listbox.addEventListener('pointerdown', (event) => event.preventDefault());
+		const option = listbox.querySelector<HTMLElement>('[role="option"]')!;
+		const optionLabel = option.querySelector('span')!;
+		const paragraph = attach('<p>Reference text</p>');
+
+		input.focus();
+		expect(document.activeElement).toBe(input);
+		const selection = collapseCaret(paragraph.firstChild!, 2);
+		expect(selection.rangeCount).toBe(1);
+		const removeAllRanges = vi.spyOn(selection, 'removeAllRanges');
+		const blur = vi.spyOn(input, 'blur');
+
+		pointerDown(optionLabel, 2);
+		expect(document.activeElement).toBe(input);
+		expect(removeAllRanges).not.toHaveBeenCalled();
+		expect(blur).not.toHaveBeenCalled();
+		expect(selection.rangeCount).toBe(1);
+
+		expect(contextMenuAllowed(optionLabel)).toBe(false);
+		expect(removeAllRanges).not.toHaveBeenCalled();
+		expect(blur).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(input);
+		expect(selection.rangeCount).toBe(1);
+
+		option.addEventListener('contextmenu', (event) => event.preventDefault());
+		expect(contextMenuAllowed(option)).toBe(false);
+		expect(removeAllRanges).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(input);
+
+		const chromeButton = attach('<button type="button">Outside chrome</button>');
+		chromeButton.focus();
+		expect(document.activeElement).toBe(chromeButton);
+		selectTextContents(paragraph);
+		expect(contextMenuAllowed(optionLabel)).toBe(false);
+		expect(window.getSelection()?.rangeCount).toBe(0);
+	});
+
+	it('runs the secondary pointerdown handler in capture phase before stopPropagation', () => {
+		bind();
+		const composer = attach('<div contenteditable="true">Composer draft</div>');
+		const rowButton = attach('<button type="button">Sidebar row</button>');
+		rowButton.addEventListener('pointerdown', (event) => event.stopPropagation());
+		const windowBubbleListener = vi.fn();
+		window.addEventListener('pointerdown', windowBubbleListener, { once: true });
+
+		composer.focus();
+		const selection = collapseCaret(composer.firstChild!, 2);
+		pointerDown(rowButton, 2);
+
+		expect(windowBubbleListener).not.toHaveBeenCalled();
+		expect(document.activeElement).not.toBe(composer);
 		expect(selection.rangeCount).toBe(0);
 	});
 });
