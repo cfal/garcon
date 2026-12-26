@@ -18,7 +18,7 @@ function productionFiles(directory: string): string[] {
 	});
 }
 
-const files = productionFiles('src/lib');
+const files = ['src/lib', 'src/routes'].flatMap(productionFiles);
 const lineCounts = new Map<string, number>();
 
 beforeAll(() => {

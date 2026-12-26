@@ -259,6 +259,15 @@ export default defineConfig(
 		},
 	},
 	{
+		files: ['src/**/*.{ts,svelte}'],
+		ignores: ['src/**/__tests__/**', 'src/**/*.test.ts', 'src/test/**'],
+		rules: {
+			complexity: ['error', 30],
+			'max-lines-per-function': ['error', 150],
+			'svelte/max-lines-per-block': ['error', { script: 300 }],
+		},
+	},
+	{
 		files: ['**/*.svelte'],
 		rules: {
 			'@typescript-eslint/no-unused-expressions': 'off',
