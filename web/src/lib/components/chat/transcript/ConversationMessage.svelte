@@ -278,7 +278,7 @@
 		else localThinkingOpen = next;
 	}
 
-
+	import { stripReplyParentPrefix } from '$shared/user-message-presentation';
 </script>
 
 {#if !shouldHideThinking}
@@ -289,19 +289,45 @@
 		data-chat-message-type={message.type}
 	>
 		{#if asUser && userMessagePresentation?.replyFrom}
-			<InterAgentMessageRow
-				message={asUser}
-				detail={{
-					type: 'inter-agent-message-received',
-					fromChatId: userMessagePresentation.replyFrom,
-				}}
-				{resolveChatReference}
-				{resolveImageFile}
-				fileLinkBasePath={projectBasePath}
-				onLinkNavigate={handleLinkNavigate}
+			<MessageContextMenuShell
+				{isVisible}
+				{forkUpToSeq}
+				{canForkAtMessageNow}
+				{onForkChat}
+				{onClearBefore}
+				{onAppendToDraft}
 				{acquireTransientActivity}
-				{disclosureState}
-			/>
+				onGenerateTitleFromMessage={activeChatContext?.chatId ? onGenerateTitleFromMessage : undefined}
+				messageMenuText={stripReplyParentPrefix(asUser.content, userMessagePresentation.replyFrom)}
+				triggerClass="user-message-context-target chat-message-context-target message-context-menu-trigger relative block min-w-0 max-w-full"
+				presentationStyle={userMessagePresentation?.style}
+			>
+				<InterAgentMessageRow
+					message={asUser}
+					detail={{
+						type: 'inter-agent-message-received',
+						fromChatId: userMessagePresentation.replyFrom,
+					}}
+					{resolveChatReference}
+					{resolveImageFile}
+					fileLinkBasePath={projectBasePath}
+					onLinkNavigate={handleLinkNavigate}
+					{acquireTransientActivity}
+					{disclosureState}
+					alwaysExpanded={localSettings.alwaysExpandCliMessages}
+				/>
+				{#snippet frame(trigger, menuButton, open)}
+					<div
+						class="user-message-row group/message mt-1 flex min-w-0 max-w-full items-stretch gap-0"
+						data-message-menu-open={open ? 'true' : undefined}
+					>
+						{@render trigger()}
+						<div class="user-message-accessory-rail relative w-0 shrink-0 [@media(hover:hover)_and_(pointer:fine)]:w-0">
+							{@render menuButton('bottom-0 right-0')}
+						</div>
+					</div>
+				{/snippet}
+			</MessageContextMenuShell>
 		{:else if asUser}
 			<MessageContextMenuShell
 				{isVisible}

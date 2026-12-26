@@ -33,6 +33,7 @@
 		onLinkNavigate?: (link: MarkdownLinkNavigateEvent) => boolean | void;
 		acquireTransientActivity?: (close: () => void) => () => void;
 		disclosureState?: ConversationDisclosureStatePort;
+		alwaysExpanded?: boolean;
 	}
 
 	let {
@@ -44,6 +45,7 @@
 		onLinkNavigate,
 		acquireTransientActivity,
 		disclosureState,
+		alwaysExpanded = false,
 	}: Props = $props();
 
 	const isOutcome = $derived(detail.type === 'inter-agent-message-outcome');
@@ -74,7 +76,7 @@
 	);
 	const customStyle = $derived(presentation?.style === 'custom' ? presentation.customStyle : null);
 	const bodyDisclosure = $derived(
-		presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
+		isUserReply ? 'collapsed' : presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
 	);
 	const disclosureKind = $derived<'cli-body' | 'notice-body'>(
 		presentation ? 'cli-body' : 'notice-body',
@@ -170,6 +172,7 @@
 				<div class="inter-agent-message-divider -mx-3 mt-2 border-t border-border"></div>
 				<CollapsibleBody
 					disclosure={bodyDisclosure}
+					{alwaysExpanded}
 					expanded={disclosureState?.open(disclosureKind, 'body', false)}
 					onExpandedChange={disclosureState
 						? (expanded) => disclosureState.setOpen(disclosureKind, 'body', expanded, false)

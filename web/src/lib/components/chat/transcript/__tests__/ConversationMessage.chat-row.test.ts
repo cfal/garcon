@@ -1,3 +1,6 @@
+const copyToClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
+vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
+
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -249,6 +252,46 @@ describe('ConversationMessage chat rows', () => {
 		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
 		expect(container.querySelector('article')?.className).toContain('cli-presentation-custom');
 		expect(container.textContent).not.toContain('Reply from child chat');
+	});
+
+	it('keeps message actions on a marked parent reply and copies the body without the prefix', async () => {
+		copyToClipboard.mockClear();
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		render(ConversationMessageHost, {
+			message: new UserMessage(
+				AT,
+				`Reply from child chat ${SOURCE_CHAT_ID}:\nReview the **typed contract**.`,
+				undefined,
+				undefined,
+				{ origin: 'cli', replyFrom },
+			),
+			forkUpToSeq: 7,
+			onForkChat: vi.fn(),
+			onClearBefore: vi.fn(),
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'More message actions' }));
+		expect(await screen.findByRole('menuitem', { name: 'Fork at message' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Copy text' }));
+		expect(copyToClipboard).toHaveBeenCalledWith('Review the **typed contract**.');
+	});
+
+	it('collapses a long parent reply by default and honors alwaysExpandCliMessages', () => {
+		collapsibleLayout.contentHeight = 500;
+		const replyFrom = SOURCE_CHAT_ID as ChatId;
+		const message = new UserMessage(
+			AT,
+			`Reply from child chat ${SOURCE_CHAT_ID}:\nLong **reply**`,
+			undefined,
+			undefined,
+			{ origin: 'cli', replyFrom },
+		);
+		const first = render(ConversationMessageHost, { message });
+		expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+		first.unmount();
+
+		render(ConversationMessageHost, { message, alwaysExpandCliMessages: true });
+		expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 	});
 
 	it('keeps identical-looking text ordinary without the server reply marker', () => {

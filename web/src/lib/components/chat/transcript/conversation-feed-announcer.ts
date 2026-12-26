@@ -153,10 +153,15 @@ export function announcementForAppendedRow(
 		return message.content.length <= 4096 ? message.content : `${message.content.slice(0, 4096)}...`;
 	}
 	if (message instanceof UserMessage && message.presentation?.replyFrom) {
+		const presentation = message.presentation;
+		const label = presentation.style
+			? cliPresentationLabel(presentation.style)
+			: m.chat_message_inter_agent_received_title();
+		const title = presentation.title ? `: ${presentation.title}` : '';
 		const body = plainAnnouncementText(
-			stripReplyParentPrefix(String(message.content ?? ''), message.presentation.replyFrom),
+			stripReplyParentPrefix(String(message.content ?? ''), presentation.replyFrom!),
 		);
-		return `${m.chat_message_inter_agent_received_title()}. ${m.chat_message_inter_agent_from()} ${message.presentation.replyFrom}.${body ? ` ${body}` : ''}`;
+		return `${label}${title}. ${m.chat_message_inter_agent_from()} ${presentation.replyFrom}.${body ? ` ${body}` : ''}`;
 	}
 	if (message instanceof UserMessage && message.presentation?.style) {
 		const label = cliPresentationLabel(message.presentation.style);

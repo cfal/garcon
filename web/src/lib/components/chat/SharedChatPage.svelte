@@ -305,6 +305,7 @@
 								<InterAgentMessageRow
 									{message}
 									detail={{ type: 'inter-agent-message-received', fromChatId: userPresentation.replyFrom }}
+									alwaysExpanded={localSettings.alwaysExpandCliMessages}
 								/>
 							{:else if message instanceof UserMessage}
 								<div class="max-w-[85%] min-w-0">

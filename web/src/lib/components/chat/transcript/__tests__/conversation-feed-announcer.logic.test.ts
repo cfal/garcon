@@ -636,6 +636,18 @@ describe('ConversationFeedAnnouncerState', () => {
 
 		expect(announcement).toBe(`Received Message. From ${fromChatId}. Review complete`);
 		expect(announcement?.match(new RegExp(fromChatId, 'g'))).toHaveLength(1);
+		const styled = announcementForAppendedRow(messageRow('styled', new UserMessage(
+			'',
+			`Reply from child chat ${fromChatId}:\nStyled reply`,
+			undefined,
+			undefined,
+			{
+				origin: 'cli', style: 'custom', title: 'Synthetic review', replyFrom: parseChatId(fromChatId),
+				customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
+			},
+		)), []);
+		expect(styled).toBe(`CLI custom: Synthetic review. From ${fromChatId}. Styled reply`);
+		expect(styled?.match(new RegExp(fromChatId, 'g'))).toHaveLength(1);
 	});
 
 	it('flattens Markdown without exposing formatting punctuation', () => {

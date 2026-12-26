@@ -25,6 +25,25 @@ pub enum UserMessagePresentation {
     },
 }
 
+impl UserMessagePresentation {
+    pub fn with_reply_from(self, from_chat_id: ChatId) -> Self {
+        match self {
+            Self::ReplyFrom {
+                presentation,
+                title,
+                collapsed,
+                ..
+            } => Self::ReplyFrom {
+                from_chat_id: Some(from_chat_id),
+                presentation,
+                title,
+                collapsed,
+            },
+            other => other,
+        }
+    }
+}
+
 impl Serialize for UserMessagePresentation {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
