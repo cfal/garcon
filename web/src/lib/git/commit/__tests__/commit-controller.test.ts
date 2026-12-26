@@ -606,6 +606,38 @@ describe('CommitController', () => {
 		expect(refreshSummary).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		{
+			kind: 'reply',
+			refuse: () =>
+				mockedApi.gitCommitIndex.mockResolvedValueOnce({
+					success: false,
+					error: 'Synthetic hook failed',
+				}),
+		},
+		{
+			kind: 'error',
+			refuse: () =>
+				mockedApi.gitCommitIndex.mockRejectedValueOnce(new Error('Synthetic hook failed')),
+		},
+	])('keeps the message and shows why Git refused a commit ($kind)', async ({ refuse }) => {
+		const files = [fileNode('staged.ts', { staged: true, hasUnstaged: false })];
+		mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(snapshot(files));
+		refuse();
+		const controller = makeController();
+		await setProject(controller, '/project', '/project');
+		await controller.setPresentationVisible(true);
+		controller.message = 'test: refused commit';
+		mockedApi.getGitWorkbenchSnapshot.mockClear();
+
+		await expect(controller.commit()).resolves.toBe(false);
+
+		expect(controller.message).toBe('test: refused commit');
+		expect(controller.lastError).toContain('Synthetic hook failed');
+		expect(controller.isCommitting).toBe(false);
+		expect(mockedApi.getGitWorkbenchSnapshot).toHaveBeenCalledOnce();
+	});
+
 	it('reports a post-commit refresh failure without reclassifying the commit', async () => {
 		const refreshSummary = vi.fn().mockResolvedValue(undefined);
 		mockedApi.getGitWorkbenchSnapshot.mockResolvedValueOnce(

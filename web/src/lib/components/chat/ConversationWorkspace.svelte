@@ -232,6 +232,7 @@
 		controller.executorHandoff.cancel();
 		reloadDialog.dispose();
 		controller.clearHistory.handleChatSwitch(null);
+		chatState.activateChat(null);
 		transcriptCache.flush();
 	});
 

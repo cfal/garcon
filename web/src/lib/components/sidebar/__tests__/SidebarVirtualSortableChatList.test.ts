@@ -2064,6 +2064,19 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(viewport.scrollTop).toBeGreaterThan(rowHeight * 350);
 	});
 
+	it('stops listening for recenter requests when the list is removed', async () => {
+		const listeners = new Set<() => void>();
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: makeRows(500),
+			selectedChatId: 'chat-400',
+			recenterListeners: listeners,
+		});
+		await tick();
+		expect(listeners.size).toBeGreaterThan(0);
+		view.unmount();
+		expect(listeners.size).toBe(0);
+	});
+
 	it('applies a recenter request after the selected chat row hydrates', async () => {
 		const callbacks: Array<() => void> = [];
 		const view = render(SidebarVirtualSortableChatListHost, {

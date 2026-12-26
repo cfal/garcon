@@ -436,6 +436,32 @@ describe('Tickets controller', () => {
 		expect(controller.detail.current?.ticket.id).toBe('G-2');
 	});
 
+	it.each(
+		(['create', 'close', 'fields', 'comment', 'comment-edit'] as const).flatMap((kind) =>
+			['G-1', 'G-2'].map((from) => ({ kind, from })),
+		),
+	)('reopens a saved $kind draft for G-2 while $from is shown', async ({ kind, from }) => {
+		const { controller } = harness([ticket(1), ticket(2)]);
+		controller.setPresentationVisible(true);
+		await vi.waitFor(() => expect(controller.collection).not.toBeNull());
+		controller.select(from);
+		controller.detail.tab = 'activity';
+		const draft = controller.drafts.open(kind, kind === 'create' ? null : { ticket: ticket(2) }, { title: 'Saved' })!;
+		draft.setField(kind === 'create' || kind === 'fields' ? 'title' : 'body', 'Unsaved text');
+
+		controller.openDraft(draft);
+
+		const onTicket = !['create', 'close'].includes(kind);
+		expect(controller.detail.selectedId).toBe(onTicket ? 'G-2' : from);
+		if (kind.startsWith('comment')) expect(controller.detail.tab).toBe('comments');
+		expect({
+			create: controller.createDraft === draft,
+			close: controller.closeDraft === draft,
+			fields: controller.detail.fieldsDraft === draft,
+			'comment-edit': controller.detail.commentEditDraft === draft,
+		}).toEqual({ create: false, close: false, fields: false, 'comment-edit': false, ...(kind === 'comment' ? {} : { [kind]: true }) });
+	});
+
 	it('restores the visible lane for a persisted single-status board', () => {
 		const { controller } = harness([], { layout: 'board', query: { status: 'in-review' } });
 		expect(controller.activeLane).toBe('in-review');

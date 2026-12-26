@@ -407,13 +407,7 @@ export class CommitController implements PortableSingletonController {
 						execute,
 					})
 				: await execute();
-			if (!result.success) {
-				if (this.isCurrentTarget(targetIdentity, generation)) {
-					this.lastError = result.error ?? m.commit_surface_commit_failed();
-					await this.refreshAfterMutation();
-				}
-				return false;
-			}
+			if (!result.success) throw new Error(result.error ?? m.commit_surface_commit_failed());
 			if (this.isCurrentTarget(targetIdentity, generation)) {
 				if (messageRevision === this.#messageRevision) this.message = '';
 				this.lastError = null;
