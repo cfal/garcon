@@ -530,6 +530,7 @@ export function createDeps(chat = createRunningChat()) {
 		setExecutionControlFromLiveUpdate: vi.fn(() => true),
 		setExecutionControlFromRefresh: vi.fn(() => true),
 		isExecutionControlSocketInstanceConfirmed: vi.fn(() => true),
+		suppressSteerNotice: vi.fn(() => ({ discard: vi.fn(), flush: vi.fn() })),
 	};
 	const lifecycle = {
 		currentChatId: chat.id as string | null,

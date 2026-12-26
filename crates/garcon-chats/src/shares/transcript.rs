@@ -385,6 +385,8 @@ fn tool(message: &ToolUseChatMessage, wire: &Value) -> (&'static str, String) {
         ToolUseChatMessage::Exec { .. } => {
             format!("Execute {}\n{}", get("language"), get("code"))
         }
+        ToolUseChatMessage::OpenCodeWait { .. } => "Wait for background work".into(),
+        ToolUseChatMessage::OpenCodeCancel { .. } => "Cancel background work".into(),
         ToolUseChatMessage::Wait { .. } => {
             let mut lines = format!("Wait for execution {}", get("executionId"));
             if let Some(n) = wire.get("yieldTimeMs") {

@@ -10,7 +10,7 @@ use garcon_contract::{
     chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
     chat_id::ChatId,
     error_codes::ErrorCode,
-    queue_state::AutomaticQueuePauseKind,
+    queue_state::{AutomaticQueuePauseKind, PendingSteerOutcome},
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_interface::{domain_error::DomainError, execution::AgentExecutionAdmission};
@@ -154,6 +154,7 @@ pub trait AcceptedInputControls {
         &self,
         chat: &str,
         entry_id: &str,
+        outcome: PendingSteerOutcome,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
     async fn release_steer(
         &self,
@@ -230,8 +231,9 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
         &self,
         chat: &str,
         entry_id: &str,
+        outcome: PendingSteerOutcome,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        ChatExecutionControlOperations::consume_steer(self, chat, entry_id, None).await
+        ChatExecutionControlOperations::consume_steer(self, chat, entry_id, Some(outcome)).await
     }
     async fn release_steer(
         &self,

@@ -60,7 +60,7 @@ async fn releases_an_idle_or_active_session_without_stopping_the_shared_server()
                     .await
                     .unwrap();
                 assert_eq!(
-                    called(&[fixture.client()], OpenCodeRequest::SessionAbort),
+                    called(&[fixture.client()], OpenCodeRequest::SessionQuiesce),
                     0
                 );
                 fixture
@@ -74,11 +74,11 @@ async fn releases_an_idle_or_active_session_without_stopping_the_shared_server()
                     .await
                     .unwrap();
                 assert_eq!(
-                    called(&[fixture.client()], OpenCodeRequest::SessionAbort),
+                    called(&[fixture.client()], OpenCodeRequest::SessionQuiesce),
                     usize::from(active)
                 );
                 if active {
-                    let params = parameters(fixture.client(), OpenCodeRequest::SessionAbort, 0);
+                    let params = parameters(fixture.client(), OpenCodeRequest::SessionQuiesce, 0);
                     assert_eq!(params["sessionID"], "session-1");
                     assert_eq!(params["directory"], "/repo");
                 }
@@ -108,7 +108,7 @@ async fn keeps_failed_native_cleanup_retryable_without_restarting_the_shared_ser
                 .await
                 .unwrap();
             fixture.client().answer(
-                OpenCodeRequest::SessionAbort,
+                OpenCodeRequest::SessionQuiesce,
                 Answer::Reject("abort unavailable".into()),
             );
             let failure = fixture
@@ -123,7 +123,7 @@ async fn keeps_failed_native_cleanup_retryable_without_restarting_the_shared_ser
                 .await
                 .unwrap();
             assert_eq!(
-                called(&[fixture.client()], OpenCodeRequest::SessionAbort),
+                called(&[fixture.client()], OpenCodeRequest::SessionQuiesce),
                 2
             );
             assert!(!fixture.runtime.is_running("session-1"));

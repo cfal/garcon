@@ -26,7 +26,6 @@ fn clears_retired_turn_control_state_when_a_successor_activates() {
     let previous_turn = create_turn("run-previous");
     let successor_turn = create_turn("run-successor");
     let session = OpenCodeSession::new(SessionData {
-        installed_permissions: None,
         status: SessionStatus::Completed,
         aborting: Some(true),
         chat_id: "chat-previous".to_owned(),
@@ -41,7 +40,7 @@ fn clears_retired_turn_control_state_when_a_successor_activates() {
         deferred_terminal: Some(OpenCodeAssistantTerminal::Aborted {
             message_id: "assistant-previous".to_owned(),
         }),
-        pending_steering_revert_message_id: None,
+        pending_steering_cancellations: Default::default(),
         turn: previous_turn,
     });
 

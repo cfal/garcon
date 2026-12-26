@@ -466,7 +466,7 @@ surface each distinct upstream retry schedule while the owning turn remains
 active. Rendered notices and errors now carry their optional title in one
 top-level `title` field; CLI detail is provenance only.
 
-Revision 21 adds OpenCode to the native-fidelity fork providers. Upstream V1
+Revision 21 adds OpenCode to the native-fidelity fork providers. OpenCode
 forks a session server-side at an exclusive message boundary, so the facet
 resolves the anchor row's `providerMeta` identity to the first message to
 exclude and forks the tip when the anchor message is last; an identity the
@@ -483,12 +483,8 @@ or outside the recorded directory — fails genesis adoption with the ordinary
 retryable typed error and creates no view, because a production store
 replacement showed the previous scoped-NotFound-is-absence rule committing a
 permanent false-empty view, the outcome Decision 11 forbids. Restoring the
-source lets a later open import the real history. Compaction: the repair
-landed as #529 supersedes revision 19's disable — pinned V1 automatic
-compaction runs with marker-part routing that adopts OpenCode's marked
-control and continuation parts into the owning turn's route, and a
-successful overflow summary continues the turn; session-latest routing
-remains deleted.
+source lets a later open import the real history. The compaction repair in #529 superseded the earlier
+restriction on automatic compaction.
 
 Revision 19 makes native drift detection activation-only and transient. A
 successful active newest-history load returns before scheduling one bounded
@@ -532,10 +528,7 @@ further ranges. This preserves the existing `(transcriptViewId, ordinal)`
 addressing and adds no opaque cursor. Expanded browser history is never
 trimmed under a reader; revision 39 supersedes the original switch-time
 discard policy with bounded inactive windows for combined tool use. The
-three-minute live-edge prune timer is deleted. Pinned
-OpenCode V1 automatic compaction is disabled because its continuation has no
-immutable operation carrier; session-latest routing is deleted, context
-exhaustion fails visibly, and V2/improved compaction support is deferred.
+three-minute live-edge prune timer is deleted.
 
 Revision 17 states how a producer reaches its sink. The sink was always
 the fence, but nothing said how a runtime obtains one, and the adapter
@@ -2435,7 +2428,10 @@ model context, carryover, or export.
   Codex thread IDs from receivers, thread details, status maps and older
   results (including embedded JSON) receive stable share-local agent labels.
   Publication and upgrade use those labels throughout the title, text, row
-  values and keys. Thread internals are omitted.
+  values and keys. Thread internals are omitted. OpenCode session, shell,
+  command, command-run, image, video and automation-run IDs receive stable
+  share-local background-work labels, numbered by first appearance, wherever
+  they recur in calls, results and text.
   Each question request replaces the previous questions for its tool ID.
   Permission responses use their own occurrence ID. Empty IDs do not identify
   requests. Only an explicit `isSecret: true` marks a question secret, even
@@ -3297,11 +3293,9 @@ relevant-entry definition under the 10.2 obligation.
   use may still activate them. The pinned upstream
   [resume and idle gates](https://github.com/openai/codex/blob/fe74a774532af67b5a4a3dec03ce9469e17f89af/codex-rs/ext/goal/src/runtime.rs#L401-L440)
   honor this feature flag before restoring or continuing a goal.
-- **OpenCode**: part-id dedup at translation; provider errors emit as normal
-  `provider-row`s; real-binary scripted tier retained. A typed
-  `session.status` retry arm is attached only to the session's active turn and
-  emits one titled producer notice per distinct scheduled attempt; busy, idle,
-  foreign-session, duplicate-attempt, and post-terminal statuses emit nothing.
+- **OpenCode** uses the executor user's shared V2 service. Each operation
+  owns its output and retry notices through a route on the shared event
+  stream. Provider errors emit as ordinary `provider-row`s.
   Both history facets use the same supported directory-scoped source and
   translation implementation,
   through occasion-specific wrappers where needed; they remain explicitly
@@ -3311,15 +3305,10 @@ relevant-entry definition under the 10.2 obligation.
   legacy migration exactly as it fails Reload or native-fidelity seeding, so
   adoption creates no false-empty view and a later open retries once the
   source returns.
-  This release does not add unscoped discovery for released directoryless
-  sessions; improved legacy import moves with the eventual V2/support follow-up.
-  Normal execution, previews, and Reload remain directory-scoped. Pinned V1
-  automatic compaction runs with marker-part routing (#529): OpenCode marks
-  its compaction control and continuation parts, the runtime adopts them into
-  the owning turn's route, and a successful summary adds one informational
-  compaction row before the turn continues with user-facing output.
-  Session-latest routing remains forbidden and deleted. The integration has no
-  manual compaction facet. Native-fidelity
+  OpenCode V2 identifies the owning operation through delivered input IDs
+  and assistant steps. Automatic compaction adds one informational boundary
+  before output continues. Manual compaction runs as a separate operation.
+  Native-fidelity
   fork uses the provider's server-side session fork at an exclusive
   message boundary resolved from the anchor row's `providerMeta`; the boundary
   is message-granular, an unpersisted anchor refuses as not settled, and
@@ -3402,7 +3391,7 @@ relevant-entry definition under the 10.2 obligation.
 | Permission response capability rejects | Core abandons the ephemeral claim; no resolved row is appended and the same live occurrence may be retried if its other fences remain valid. |
 | Crash mid-run | No `run-ended` row; restart synthesizes nothing; the transcript simply ends; preceding inputs remain scan-eligible only if no conversational provider output intervened; accepted. |
 | Runtime writes natively after its run ended | A later active newest-history load may send a transient warning when the tail is strictly newer than the integration-emitted watermark; manual reload adopts it. |
-| Pinned OpenCode V1 reaches its context limit | Marker-routed automatic compaction summarizes and continues under the owning operation; a failed summary surfaces as that operation's visible provider failure. No unnamed continuation is routed by session. |
+| Pinned OpenCode V2 reaches its context limit | Operation-scoped automatic compaction summarizes and continues under the owning operation; a failed summary surfaces as that operation's visible provider failure. No unnamed continuation is routed by session. |
 | Commit failure or unknown commit outcome | No broadcast; the chat's ledger fences for writes (4.4). |
 | OS or power failure under `synchronous=NORMAL` | Recent committed-but-unsynced transactions may be lost; process-crash recovery is unaffected; within the accepted-loss posture. |
 | Ledger corruption (`SQLITE_CORRUPT` on open or query) | That chat fences with a typed error; other chats are unaffected; `.recover` is the support path. |
@@ -3480,10 +3469,8 @@ Every deliberate gap, in one place, so it is not "fixed" later:
     the confirmation dialog is the safeguard.
 15. A native-fidelity fork that crashes before target registration may
     orphan a provider artifact; best-effort rollback only.
-16. Pinned OpenCode V1 automatic compaction is adopted through marker-part
-    routing into the owning turn; a compaction OpenCode fails to mark, or
-    whose summary fails, surfaces as that operation's visible failure rather
-    than an unnamed continuation. Released directoryless OpenCode history
+16. OpenCode V2 compaction events belong to a proven operation route.
+    Summary failures surface there. Released directoryless OpenCode history
     remains outside this release's supported migration discovery and is not
     recovered through an unscoped fallback; a recorded session the scoped
     lookup cannot return fails adoption visibly and retryably instead of
@@ -3825,13 +3812,10 @@ The catalog cites this revision, but its inventory is not repeated here.
   appends, and deterministic abort/replacement/eviction/deletion/close races.
   Tall CSS viewport coverage verifies first-response useful context and real
   later anchor demands; no test fabricates a raw or byte producer cutoff.
-- **OpenCode V1 compaction**: the owned process does not force autocompaction
-  off and preserves operator overrides; the session-latest continuation map
-  and plugin remain absent. Scripted fixtures prove threshold and first-turn
-  overflow compaction add one informational boundary through the owning
-  turn's route before continuing with user-facing output, overflow replay
-  inherits operation metadata without duplicating the user row, and
-  interruption during summary and continuation leaves the next turn clean.
+- **OpenCode V2 compaction**. Scripted fixtures prove threshold and
+  first-turn overflow compaction add one boundary before output continues,
+  preserve operation metadata without replaying the user row, and leave
+  the next turn clean after interruption.
 - **Handoff**: the 12.1 ordering (reservation, empty queue, close,
   verified checkpoint, then decision) with fault injection at an
   injected sync/rename seam; crash before the decision restores the
@@ -3987,14 +3971,9 @@ Direct plan without requiring another implementation or migration.
    non-destructive active mutations and prove bounded-cache restoration for a
    cold return. Revision 39 adds bounded inactive combined-tool windows without
    changing that cache fallback.
-6. **Route OpenCode V1 automatic compaction through the owning turn.** Keep
-   the session-latest compaction plugin/map deleted, adopt OpenCode's marked
-   compaction control and continuation parts into the active turn's route
-   (#529), and keep autocompaction unforced on the owned process while
-   preserving operator overrides. An unmarked or failed compaction surfaces
-   as that operation's visible failure. Track V2/improved compaction and
-   directoryless history import as follow-up work, not alternate release
-   paths.
+6. **Route OpenCode V2 compaction through the owning turn.** Require a
+   proven operation route for compaction events and wait for execution
+   settlement before completing manual compaction.
 7. **Close the remaining stabilization inventory.** Complete search, native
    probe, handoff, fork, replay, LRU, duplicate-input, adoption, and migration
    checks recorded in the CTS catalog; remove temporary diagnostics and
@@ -4189,14 +4168,9 @@ Direct plan without requiring another implementation or migration.
     non-combined mode restore the bounded recent cache, including its raw
     earlier-page continuation, and page older rows from the ledger. The
     three-minute live-edge prune timer and its state machine are deleted.
-24. Pinned OpenCode V1 automatic compaction is marker-routed: OpenCode marks
-    its compaction control and continuation parts, the runtime adopts them
-    into the owning turn's route, and a successful summary publishes one
-    informational compaction boundary before the turn continues with
-    user-facing output. An unmarked or failed compaction surfaces as that
-    operation's visible failure. Session-latest continuation routing stays
-    deleted. Native Reload reconstruction and directoryless legacy import
-    remain explicit follow-ups.
+24. OpenCode V2 automatic compaction publishes one informational boundary
+    on the owning turn before its user-facing output continues. A summary
+    failure surfaces on that operation. Manual compaction has its own turn.
 25. Preambles are provider-neutral core composition. The current catalog
     and the chat's explicit ordered selection resolve once at the first
     ordinary input after a lifecycle or selection-change boundary. New

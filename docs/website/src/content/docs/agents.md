@@ -49,7 +49,9 @@ Install Cursor Agent and sign in to its CLI on the executor. `GARCON_CURSOR_BINA
 
 ## OpenCode
 
-Install OpenCode and configure its providers on the execution machine. Its native configuration and session database remain executor-local. OpenCode exposes native compaction. Stop a turn running in Bypass or Accept Edits before choosing a stricter permission mode. In Docker, preserve its XDG data and state volumes rather than assuming a host configuration directory is mounted.
+Install OpenCode CLI 2.6.4 from the `@opencode/cli` package on the execution machine and configure its providers there. Garcon requires exactly this version. Garcon connects to the OpenCode background service, which the OpenCode CLI and OpenCode Desktop share, so it has to be enabled. `opencode service get disabled` prints `false` when it is. If it prints `true`, run `opencode service set disabled false`. Its native configuration and session database remain executor-local. OpenCode exposes native compaction. It supports only the Inherit proxy mode, see [provider proxies](/providers/#provider-proxies). In Docker, preserve its XDG data and state volumes rather than assuming a host configuration directory is mounted.
+
+Accept Edits approves edits inside the project and asks before edits outside it. Only Bypass offers OpenCode tools for cross-session operations, worktree creation, automations, artifact deletion and port forwarding removal, and session moves are disabled in every mode. Choosing **Allow always** saves approval permanently for the whole project, including when you use OpenCode outside Garcon. Stop a turn running in Bypass or Accept Edits before choosing a stricter permission mode.
 
 ## Amp
 

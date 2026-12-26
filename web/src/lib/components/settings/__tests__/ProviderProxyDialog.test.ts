@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
-import { expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import ProviderProxyDialog, { type ProxyTarget } from '../ProviderProxyDialog.svelte';
 
@@ -11,6 +11,74 @@ function fixture(): ProxyTarget {
 		save: vi.fn(),
 	};
 }
+
+function opencode(policy: ProxyTarget['policy']): ProxyTarget {
+	return { label: 'OpenCode · Local', policy, kind: 'opencode', save: vi.fn() };
+}
+
+afterEach(() => {
+	cleanup();
+	document.body.innerHTML = '';
+});
+
+it('offers only Inherit for OpenCode and explains why', async () => {
+	const target = opencode({ mode: 'inherit' });
+	render(ProviderProxyDialog, { props: { target } });
+	await fireEvent.click(screen.getByText('Configure proxy (Inherit)'));
+	await screen.findByText('OpenCode · Local');
+	expect(screen.getByText('Mode · Inherit')).toBeTruthy();
+	expect(screen.queryByRole('combobox')).toBeNull();
+	expect(screen.queryByText('Direct')).toBeNull();
+	expect(screen.queryByText('Custom')).toBeNull();
+	expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull();
+	expect(
+		screen.getByText(
+			'OpenCode uses a shared background service, so Garcon cannot set a proxy for it and only Inherit is available.',
+		),
+	).toBeTruthy();
+	expect(screen.queryByText(/Running processes keep their original settings/)).toBeNull();
+	expect(screen.queryByText(/until the server is idle/)).toBeNull();
+	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+});
+
+it('resets a stored Direct or Custom choice for OpenCode to Inherit', async () => {
+	for (const [mode, label] of [
+		['direct', 'Direct'],
+		['custom', 'Custom'],
+	] as const) {
+		cleanup();
+		const target = opencode(
+			mode === 'direct' ? { mode } : { mode, httpProxy: 'http://original', noProxy: '' },
+		);
+		render(ProviderProxyDialog, { props: { target } });
+		await fireEvent.click(screen.getByText(`Configure proxy (${label})`));
+		await screen.findByText('OpenCode · Local');
+		expect(screen.getByText('Mode · Inherit')).toBeTruthy();
+		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull();
+		expect(
+			screen.getByText(`The saved ${label} choice is not applied. Save to reset it to Inherit.`),
+		).toBeTruthy();
+		const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(save);
+		expect(target.save).toHaveBeenCalledExactlyOnceWith({ mode: 'inherit' });
+	}
+});
+
+it('keeps the mode selector and the general notice for other agents', async () => {
+	const target = fixture();
+	render(ProviderProxyDialog, { props: { target } });
+	await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
+	await screen.findByText('Claude · Local');
+	expect(screen.getByRole('combobox', { name: 'Mode' }).textContent).toContain('Custom');
+	expect(
+		screen.getByText(
+			/New processes use these settings. Running processes keep their original settings/,
+		),
+	).toBeTruthy();
+	expect(screen.queryByText(/shared background service/)).toBeNull();
+});
 
 it('keeps the initial draft and owner through invalidation and validates form submissions', async () => {
 	const target = fixture();

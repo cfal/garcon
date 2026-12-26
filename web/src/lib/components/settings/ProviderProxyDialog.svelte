@@ -31,17 +31,26 @@
 	let noProxy = $state(DEFAULT_NO_PROXY);
 	let saving = $state(false);
 	let error = $state('');
+	const sharedService = $derived(active?.kind === 'opencode');
+	const resetLabel = $derived.by(() => {
+		const stored = active?.policy.mode;
+		return stored && stored !== 'inherit' ? labels[stored] : null;
+	});
 	const draft = $derived(mode === 'custom' ? { mode, httpProxy, httpsProxy, noProxy } : { mode });
 	const validation = $derived(parseProviderProxy(draft));
 	const invalidField = $derived(validation.ok ? null : validation.field);
-	const submission = $derived(validation.ok && !saving && !error ? validation.value : null);
+	const submission = $derived.by<ProviderProxyPolicy | null>(() => {
+		if (!validation.ok || saving || error) return null;
+		if (sharedService && active?.policy.mode === 'inherit') return null;
+		return validation.value;
+	});
 
 	function start() {
 		if (!target) return;
 		active = target;
 		const { policy } = target;
 		const custom = policy.mode === 'custom' ? policy : undefined;
-		mode = policy.mode;
+		mode = target.kind === 'opencode' ? 'inherit' : policy.mode;
 		httpProxy = custom?.httpProxy ?? '';
 		httpsProxy = custom?.httpsProxy ?? '';
 		noProxy = custom?.noProxy ?? DEFAULT_NO_PROXY;
@@ -82,34 +91,50 @@
 		</Dialog.Header>
 		<form onsubmit={submit} class="grid gap-4">
 			<fieldset disabled={saving} class="grid min-w-0 gap-3 text-sm">
-				<Select.Root type="single" value={mode} onValueChange={(value) => {
-					if (value === 'inherit' || value === 'direct' || value === 'custom') mode = value;
-				}}>
-					<Select.Trigger aria-label={m.settings_proxy_mode()} class="w-full text-base">
-						{m.settings_proxy_mode()} · {labels[mode]}
-					</Select.Trigger>
-					<Select.Content>
-						{#each Object.entries(labels) as [value, label] (value)}
-							<Select.Item {value} {label}>{label}</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-				{#if mode === 'custom'}
-					<label for="proxy-http">{m.settings_proxy_http()}</label>
-					<Input id="proxy-http" bind:value={httpProxy} aria-invalid={invalidField === 'httpProxy'} />
-					<label for="proxy-https">{m.settings_proxy_https()}</label>
-					<Input id="proxy-https" bind:value={httpsProxy} aria-invalid={invalidField === 'httpsProxy'} />
-					<label for="proxy-bypass">{m.settings_proxy_bypass()}</label>
-					<Input id="proxy-bypass" bind:value={noProxy} aria-invalid={invalidField === 'noProxy'} />
-					{#if invalidField}
-						<p role="alert" class="text-destructive">{invalidField === 'noProxy' ? m.settings_proxy_list_error() : m.settings_proxy_invalid()}</p>
+				{#if sharedService}
+					<p class="text-base">{m.settings_proxy_mode()} · {labels.inherit}</p>
+				{:else}
+					<Select.Root type="single" value={mode} onValueChange={(value) => {
+						if (value === 'inherit' || value === 'direct' || value === 'custom') mode = value;
+					}}>
+						<Select.Trigger aria-label={m.settings_proxy_mode()} class="w-full text-base">
+							{m.settings_proxy_mode()} · {labels[mode]}
+						</Select.Trigger>
+						<Select.Content>
+							{#each Object.entries(labels) as [value, label] (value)}
+								<Select.Item {value} {label}>{label}</Select.Item>
+							{/each}
+						</Select.Content>
+					</Select.Root>
+					{#if mode === 'custom'}
+						<label for="proxy-http">{m.settings_proxy_http()}</label>
+						<Input id="proxy-http" bind:value={httpProxy} aria-invalid={invalidField === 'httpProxy'} />
+						<label for="proxy-https">{m.settings_proxy_https()}</label>
+						<Input id="proxy-https" bind:value={httpsProxy} aria-invalid={invalidField === 'httpsProxy'} />
+						<label for="proxy-bypass">{m.settings_proxy_bypass()}</label>
+						<Input
+							id="proxy-bypass"
+							bind:value={noProxy}
+							aria-invalid={invalidField === 'noProxy'}
+						/>
+						{#if invalidField}
+							<p role="alert" class="text-destructive">{invalidField === 'noProxy' ? m.settings_proxy_list_error() : m.settings_proxy_invalid()}</p>
+						{/if}
 					{/if}
 				{/if}
 			</fieldset>
-			<p class="text-sm text-muted-foreground">
-				{active?.kind === 'draft' ? m.settings_proxy_shared() : m.settings_proxy_notice()}
-				{#if active?.kind === 'opencode'}{m.settings_proxy_busy()}{/if}
-			</p>
+			<div class="grid gap-1 text-sm text-muted-foreground">
+				{#if sharedService}
+					<p>{m.settings_proxy_service()}</p>
+					{#if resetLabel}
+						<p>{m.settings_proxy_service_reset({ mode: resetLabel })}</p>
+					{/if}
+				{:else if active?.kind === 'draft'}
+					<p>{m.settings_proxy_shared()}</p>
+				{:else}
+					<p>{m.settings_proxy_notice()}</p>
+				{/if}
+			</div>
 			{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 			<Dialog.Footer>
 				<Button type="button" variant="outline" disabled={saving} onclick={requestClose}>{m.common_cancel()}</Button>

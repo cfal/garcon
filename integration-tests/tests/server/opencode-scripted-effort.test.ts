@@ -149,28 +149,28 @@ describeOnLinux('scripted OpenCode thinking effort', () => {
   }[] = [
     {
       name: 'uses the configured effort ceiling instead of default variants',
-      modelConfig: { reasoning_options: [{ type: 'effort', values: ['low'] }] },
+      modelConfig: { capabilities: { reasoning: { supported: true, effort: ['low'] } } },
       thinkingMode: 'max',
       reasoningEffort: 'low',
     },
     {
       name: 'preserves configured variant overrides over generated reasoning options',
       modelConfig: {
-        reasoning_options: [{ type: 'effort', values: ['low', 'medium'] }],
-        variants: { medium: { reasoningEffort: 'low' } },
+        capabilities: { reasoning: { supported: true, effort: ['low', 'medium'] } },
+        variants: [{ id: 'medium', body: { reasoning_effort: 'low' } }],
       },
       thinkingMode: 'high',
       reasoningEffort: 'low',
     },
     {
-      name: 'disables generated reasoning variants with empty options',
-      modelConfig: { reasoning_options: [] },
+      name: 'omits effort when model reasoning is disabled',
+      modelConfig: { capabilities: { reasoning: { supported: false } } },
       thinkingMode: 'high',
       reasoningEffort: undefined,
     },
     {
-      name: 'selects the explicit none variant generated from a native null effort',
-      modelConfig: { reasoning_options: [{ type: 'effort', values: [null, 'low'] }] },
+      name: 'selects the explicit none variant from the native effort list',
+      modelConfig: { capabilities: { reasoning: { supported: true, effort: ['none', 'low'] } } },
       thinkingMode: 'none',
       reasoningEffort: 'none',
     },
@@ -230,8 +230,25 @@ function withScriptedOpenCode(modelConfig?: Record<string, unknown>): Integratio
       if (!modelConfig) return;
       const configPath = openCodePaths(directories).config;
       const config = JSON.parse(await readFile(configPath, 'utf8'));
-      Object.assign(config.provider[OPENCODE_TEST_PROVIDER].models[OPENCODE_TEST_REASONING_MODEL_ID], modelConfig);
-      await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+      const provider = config.provider[OPENCODE_TEST_PROVIDER];
+      const configured = {
+        agents: { title: { disabled: true }, summary: { disabled: true } },
+        providers: {
+          [OPENCODE_TEST_PROVIDER]: {
+            name: provider.name,
+            package: provider.npm,
+            settings: provider.options,
+            models: {
+              [OPENCODE_TEST_REASONING_MODEL_ID]: {
+                name: 'Garcon Fake Reasoning',
+                limit: { context: 100_000, output: 10_000 },
+                ...modelConfig,
+              },
+            },
+          },
+        },
+      };
+      await writeFile(configPath, JSON.stringify(configured), { mode: 0o600 });
     },
   };
 }

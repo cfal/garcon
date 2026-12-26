@@ -1378,8 +1378,8 @@ describe('LocalSettingsStore', () => {
 	it.each([
 		['bash', ['fx-shell-tool-use', 'fx-monitor-tool-use']],
 		['tasks', ['fx-subagent-tool-use']],
-		['provider', ['fx-vision-tool-use', 'fx-install-skill-tool-use']],
-	] as const)('toggles fx tools with the %s group', (id, types) => {
+		['provider', ['fx-vision-tool-use', 'fx-install-skill-tool-use', 'opencode-wait-tool-use', 'opencode-cancel-tool-use']],
+	] as const)('toggles provider tools with the %s group', (id, types) => {
 		const store = createLocalSettingsStore();
 		const group = HIDEABLE_TOOL_GROUPS.find(group => group.id === id)!;
 		store.setToolTypesHidden(group.toolTypes, true);

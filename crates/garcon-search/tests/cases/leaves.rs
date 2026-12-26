@@ -472,6 +472,28 @@ fn indexes_pi_tool_discovery_queries() {
 }
 
 #[test]
+fn indexes_opencode_background_work_controls() {
+    let wait = parsed(json!({
+        "type": "opencode-wait-tool-use", "timestamp": "", "toolId": "wait",
+    }));
+    assert_eq!(
+        fields(&projected(wait), &["role", "body"]),
+        json!({ "role": "tool", "body": "Background work" })
+    );
+    let cancel = parsed(json!({
+        "type": "opencode-cancel-tool-use", "timestamp": "", "toolId": "cancel",
+        "ids": ["job_019c45f7853bXyZa1B2c3D4eF", "ses_019c45f7853aK3mZ9pQwErTyUi"],
+    }));
+    assert_eq!(
+        fields(&projected(cancel), &["role", "body"]),
+        json!({
+            "role": "tool",
+            "body": "job_019c45f7853bXyZa1B2c3D4eF ses_019c45f7853aK3mZ9pQwErTyUi",
+        })
+    );
+}
+
+#[test]
 fn indexes_typed_claude_discovery_and_monitor_parameters() {
     let search = parsed(json!({
         "type": "claude-tool-search-tool-use", "timestamp": "", "toolId": "search",

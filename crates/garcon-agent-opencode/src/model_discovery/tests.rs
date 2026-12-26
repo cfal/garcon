@@ -15,9 +15,10 @@ use crate::{
 use garcon_test_doubles::RecordingLogger;
 
 struct CatalogClient {
+    activating: Cell<bool>,
     configured: bool,
     requests: RefCell<Vec<OpenCodeRequest>>,
-    replies: RefCell<VecDeque<Option<Value>>>,
+    replies: RefCell<VecDeque<Option<OpenCodeSdkResult>>>,
 }
 
 #[async_trait(?Send)]
@@ -28,6 +29,16 @@ impl OpenCodeClient for CatalogClient {
         _: Map<String, Value>,
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
+        if request == OpenCodeRequest::Plugins {
+            return Ok(OpenCodeSdkResult::success(
+                if self.activating.get() {
+                    json!([])
+                } else {
+                    json!([{"id":"fixture"}])
+                },
+                200,
+            ));
+        }
         self.requests.borrow_mut().push(request);
         let reply = self
             .replies
@@ -35,7 +46,7 @@ impl OpenCodeClient for CatalogClient {
             .pop_front()
             .expect("fixture reply");
         if let Some(payload) = reply {
-            return Ok(OpenCodeSdkResult::success(payload, 200));
+            return Ok(payload);
         }
         signal.token().cancelled().await;
         Err(signal.abort_reason().into())
@@ -85,9 +96,15 @@ struct Fixture {
 
 fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -> Fixture {
     let client = Rc::new(CatalogClient {
+        activating: Cell::new(false),
         configured,
         requests: RefCell::default(),
-        replies: RefCell::new(replies.into_iter().collect()),
+        replies: RefCell::new(
+            replies
+                .into_iter()
+                .map(|reply| reply.map(|data| OpenCodeSdkResult::success(data, 200)))
+                .collect(),
+        ),
     });
     let instance = Rc::new(OpenCodeInstance {
         applied_proxy: Default::default(),
@@ -121,6 +138,75 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         clock,
         host,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_partial_catalog_cannot_authorize_an_unknown_variant_or_hide_the_loaded_model() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                host,
+                ..
+            } = fixture(
+                true,
+                [
+                    Some(json!([{"providerID":"builtin","id":"default"}])),
+                    Some(json!([{"providerID":"fixture","id":"a","variants":[{"id":"low"}]}])),
+                ],
+            );
+            client.activating.set(true);
+            assert_eq!(
+                discovery
+                    .resolve_thinking_variant_for_turn(Some("fixture/a"), Some(ThinkingMode::High))
+                    .await,
+                None
+            );
+            assert!(!discovery.cache_is_fresh());
+            assert!(host.cooldown.borrow().is_empty());
+            client.activating.set(false);
+            assert_eq!(
+                discovery
+                    .resolve_thinking_variant_for_turn(Some("fixture/a"), Some(ThinkingMode::High))
+                    .await
+                    .as_deref(),
+                Some("low")
+            );
+            assert!(discovery.cache_is_fresh());
+            assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn default_discovery_waits_for_a_slow_plugin_before_selecting_effort() {
+    let Fixture {
+        client,
+        host: _host,
+        ..
+    } = fixture(true, [Some(catalog())]);
+    client.activating.set(true);
+    let signal = AbortSignal::new();
+    let (catalog, ()) = tokio::join!(
+        read_catalog(
+            client.as_ref(),
+            OpenCodeRequest::ConfigProviders,
+            crate::runtime_options::normalize_open_code_runtime_options(
+                &Default::default(),
+                &tokio_util::task::TaskTracker::new(),
+            )
+            .model_discovery_timeout,
+            &signal
+        ),
+        async {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            client.activating.set(false);
+        }
+    );
+    let (_, ready) = catalog.unwrap();
+    assert!(ready);
+    assert_eq!(client.requests.borrow().len(), 1);
 }
 
 fn catalog() -> Value {
@@ -239,4 +325,141 @@ async fn falls_back_to_provider_list_when_the_sdk_has_no_config_providers_method
         assert_eq!(models.iter().map(|model| model.value.as_str()).collect::<Vec<_>>(), ["fixture/a"]);
         assert_eq!(*client.requests.borrow(), [OpenCodeRequest::ProviderList]);
     }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_catalog_responses_preserve_stale_models_and_start_cooldown() {
+    LocalSet::new()
+        .run_until(async {
+            for failure in [
+                OpenCodeSdkResult::failure(json!({"message":"Unavailable"}), 503),
+                OpenCodeSdkResult::thrown(json!({"message":"Disconnected"})),
+            ] {
+                let Fixture {
+                    discovery,
+                    client,
+                    clock,
+                    host,
+                } = fixture(true, [Some(catalog())]);
+                let models = discovery.get_models().await;
+                clock.advance(21);
+                client.replies.borrow_mut().push_back(Some(failure));
+                assert_eq!(discovery.get_models().await, models);
+                assert_eq!(host.cooldown.borrow().len(), 1);
+                assert!(!discovery.cache_is_fresh());
+                assert_eq!(discovery.declared_thinking_modes("fixture/new").await, None);
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_warming_refresh_preserves_the_catalog_but_does_not_guess_effort() {
+    LocalSet::new()
+        .run_until(async {
+            let partial = json!([{"providerID":"fixture","id":"new","variants":[{"id":"low"}]}]);
+            let Fixture {
+                discovery,
+                client,
+                clock,
+                host: _host,
+            } = fixture(
+                true,
+                [
+                    Some(catalog()),
+                    Some(partial.clone()),
+                    Some(partial),
+                    Some(catalog()),
+                ],
+            );
+            assert_eq!(discovery.get_models().await.len(), 1);
+            clock.advance(21);
+            client.activating.set(true);
+            assert_eq!(
+                discovery
+                    .resolve_thinking_variant_for_turn(
+                        Some("fixture/missing"),
+                        Some(ThinkingMode::High)
+                    )
+                    .await,
+                None
+            );
+            assert!(!discovery.cache_is_fresh());
+            assert_eq!(
+                discovery
+                    .resolve_thinking_variant_for_turn(
+                        Some("fixture/new"),
+                        Some(ThinkingMode::High)
+                    )
+                    .await
+                    .as_deref(),
+                Some("low")
+            );
+            assert_eq!(discovery.models().len(), 2);
+            assert!(
+                discovery
+                    .models()
+                    .iter()
+                    .any(|entry| entry.value == "fixture/a")
+            );
+            client.activating.set(false);
+            assert_eq!(discovery.get_models().await.len(), 1);
+            assert!(discovery.cache_is_fresh());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn explicit_none_tracks_the_current_catalog_after_retirement_and_warmup() {
+    LocalSet::new()
+        .run_until(async {
+            let none = json!([{"providerID":"fixture","id":"a","variants":[{"id":"none"}]}]);
+            let Fixture {
+                discovery,
+                client,
+                host: _host,
+                ..
+            } = fixture(
+                true,
+                [
+                    Some(none.clone()),
+                    Some(json!([])),
+                    Some(none),
+                    Some(catalog()),
+                ],
+            );
+            let resolve = || {
+                discovery
+                    .resolve_thinking_variant_for_turn(Some("fixture/a"), Some(ThinkingMode::None))
+            };
+            assert_eq!(resolve().await, None);
+            assert!(client.requests.borrow().is_empty());
+            discovery.get_models().await;
+            assert_eq!(resolve().await.as_deref(), Some("none"));
+            discovery.invalidate();
+            client.activating.set(true);
+            discovery.get_models().await;
+            client.activating.set(false);
+            assert_eq!(resolve().await.as_deref(), Some("none"));
+            discovery.invalidate();
+            assert_eq!(resolve().await, None);
+            assert_eq!(client.requests.borrow().len(), 4);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn v2_catalog_recognizes_mime_image_inputs() {
+    LocalSet::new()
+        .run_until(async {
+            let payload = json!([
+                {"providerID":"fixture","id":"a","capabilities":{"input":["text","image/png"]}},
+                {"providerID":"fixture","id":"b","capabilities":{"input":["text"]}}
+            ]);
+            let fixture = fixture(true, [Some(payload)]);
+            let models = fixture.discovery.get_models().await;
+            assert_eq!(models[0].supports_images, Some(true));
+            assert_eq!(models[1].supports_images, Some(false));
+        })
+        .await;
 }

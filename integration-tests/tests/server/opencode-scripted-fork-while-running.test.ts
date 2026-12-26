@@ -11,6 +11,7 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
+  OPENCODE_TEST_REASONING_MODEL,
   openCodeNativeSession,
   readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
@@ -26,7 +27,7 @@ const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 
 describeOnLinux('scripted OpenCode fork while running', () => {
   beforeEach(() => {
-    environment = startScriptedOpenCodeTestEnvironment();
+    environment = startScriptedOpenCodeTestEnvironment({ reasoningModel: true });
   });
 
   afterEach(() => {
@@ -40,7 +41,7 @@ describeOnLinux('scripted OpenCode fork while running', () => {
     const firstReply = marker('FIRST_REPLY');
     const secondPrompt = marker('SECOND_PROMPT');
     const secondReply = marker('SECOND_REPLY');
-    testEnvironment.model.scriptTurn([chatCompletionsText(firstReply)]);
+    testEnvironment.model.scriptTurn([{ kind: 'reasoning', text: 'Consider the first response.' }, chatCompletionsText(firstReply)]);
     const heldSecondReply = testEnvironment.model.scriptHeldTurn([
       chatCompletionsText(secondReply),
     ]);
@@ -57,6 +58,7 @@ describeOnLinux('scripted OpenCode fork while running', () => {
         chatId: sourceChatId,
         projectPath: fixture.dirs.project,
         command: firstPrompt,
+        model: OPENCODE_TEST_REASONING_MODEL,
       }));
       await waitForVisibleResponse({
         fixture,
@@ -72,7 +74,10 @@ describeOnLinux('scripted OpenCode fork while running', () => {
         && entry.message.content.includes(firstReply));
       if (!settledReply) throw new Error('OpenCode first reply was not persisted.');
       const sourceNative = await openCodeNativeSession(fixture, sourceChatId);
-      const settledNativeConversation = nativeConversation(readOpenCodeSessionRows(sourceNative));
+      const settledRows = readOpenCodeSessionRows(sourceNative);
+      const replyParts = settledRows.parts.filter(row => row.data.type === 'text' || row.data.type === 'reasoning');
+      expect(replyParts.slice(-2).map(row => row.data.type)).toEqual(['reasoning', 'text']);
+      const settledNativeConversation = nativeConversation(settledRows);
       expect(settledNativeConversation).toEqual([
         ['user', firstPrompt],
         ['assistant', firstReply],
@@ -168,15 +173,12 @@ function nativeConversation(rows: OpenCodeSessionRows): ConversationLine[] {
   const lines: ConversationLine[] = [];
   for (const message of rows.messages) {
     const parts = rows.parts.filter((part) => part.message_id === message.id);
-    if (message.data.role === 'user') {
-      const text = parts
-        .filter((part) => part.data.type === 'text' && part.data.synthetic !== true)
-        .map((part) => typeof part.data.text === 'string' ? part.data.text : '')
-        .join('\n');
+    if (message.data.type === 'user') {
+      const text = typeof message.data.text === 'string' ? message.data.text : '';
       if (text.trim()) lines.push(['user', text]);
       continue;
     }
-    if (message.data.role !== 'assistant') continue;
+    if (message.data.type !== 'assistant') continue;
     for (const part of parts) {
       if (part.data.type === 'text' && typeof part.data.text === 'string'
         && part.data.text.trim()) {

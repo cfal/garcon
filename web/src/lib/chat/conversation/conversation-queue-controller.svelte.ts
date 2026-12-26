@@ -50,6 +50,7 @@ export interface ConversationQueueControllerOptions {
 		| 'getExecutionControl'
 		| 'captureExecutionResponse'
 		| 'isExecutionControlSocketInstanceConfirmed'
+		| 'suppressSteerNotice'
 	>;
 	get acceptedInputs(): Pick<AcceptedInputSubmissionService, 'enqueue' | 'steerQueuedEntry'>;
 }
@@ -310,10 +311,18 @@ export class ConversationQueueController {
 			expectedRevision: entry.revision,
 			expectedReorderRevision,
 		});
+		const releaseSteerNotice = this.options.conversationUi.suppressSteerNotice(
+			entry.id,
+			entry.revision,
+		);
+		let settlement: 'flush' | 'discard' = 'flush';
 
 		try {
 			const result = await submission.submit();
-			if (!this.#hasChat(chatId)) return;
+			if (!this.#hasChat(chatId)) {
+				settlement = 'discard';
+				return;
+			}
 			if (result.control) {
 				response.setExecutionControlFromLiveUpdate(chatId, result.control);
 			}
@@ -322,6 +331,7 @@ export class ConversationQueueController {
 					result.serverInstanceId,
 				);
 			if (!instanceConfirmed) {
+				settlement = 'discard';
 				this.options.chatState.appendLocalNoticeForChat(
 					chatId,
 					'error',
@@ -330,6 +340,7 @@ export class ConversationQueueController {
 				);
 			}
 		} catch (error) {
+			settlement = 'discard';
 			if (!this.#hasChat(chatId)) throw error;
 			const failure = queueEntrySteerFailure(error);
 			if (failure.control) {
@@ -352,6 +363,9 @@ export class ConversationQueueController {
 				'steer',
 			);
 			throw error;
+		} finally {
+			if (settlement === 'discard') releaseSteerNotice.discard();
+			else releaseSteerNotice.flush();
 		}
 	}
 

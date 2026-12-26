@@ -35,6 +35,8 @@ For a native login, open **Configure proxy** under the sign-in controls in **Pro
 
 Custom proxies use CONNECT for HTTPS destinations. Omit credentials and paths. The default bypass list is `localhost,127.0.0.1`. Existing agent processes keep their launch environment. Tools they start may inherit it.
 
+OpenCode offers only **Inherit**. It runs in a shared background service that Garcon cannot set a proxy for, so the service's own proxy settings apply. Every OpenCode turn fails while **Direct** or **Custom** is stored. If one of them is left over from an earlier version, open **Configure proxy** and save to reset it.
+
 **Test** and **Fetch models** protect saved keys when the draft proxy differs. Verify the route before saving or supply an explicit key for the test. A proxy can read unencrypted HTTP traffic.
 
 ## Direct Chat

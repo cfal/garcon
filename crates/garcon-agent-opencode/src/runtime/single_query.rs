@@ -12,7 +12,8 @@ use super::{
         permissions::map_permission_mode,
         prompt::parse_open_code_model,
         sdk_result::{create_open_code_request_scope, throw_open_code_result_error},
-        sse_events::extract_text_parts,
+        sse_events::{OpenCodeAssistantTerminal, assistant_terminal_from_info, extract_text_parts},
+        turn_failure::OPEN_CODE_ABORTED_TURN_FAILURE_MESSAGE,
     },
     sessions::session_params,
     turns::created_session_id,
@@ -92,6 +93,8 @@ impl OpenCodeRuntime {
                     }
                 };
                 assert_current()?;
+                self.listener.start(scope.directory.clone()).await?;
+                assert_current()?;
                 let control = OpenCodeRequestControl {
                     signal: Some(request.signal),
                     timeout: request
@@ -103,7 +106,6 @@ impl OpenCodeRuntime {
                         })
                         .unwrap_or_default(),
                 };
-                let rules = json!(map_permission_mode(&request.permission_mode));
                 let result = self
                     .scoped_request(
                         "OpenCode session create",
@@ -111,7 +113,7 @@ impl OpenCodeRuntime {
                         OpenCodeRequest::SessionCreate,
                         Map::from_iter([(
                             "permission".to_owned(),
-                            rules.clone(),
+                            json!(map_permission_mode(&request.permission_mode)),
                         )]),
                         &scope,
                         control.clone(),
@@ -120,7 +122,6 @@ impl OpenCodeRuntime {
                 let id = created_session_id(&result)?;
                 let reply = async {
                     assert_current()?;
-                    super::turn_permissions::confirm_created_permissions(&result, &rules)?;
                     let model = parse_open_code_model(Some(&request.model));
                     let mut params = session_params(&id);
                     params.insert(
@@ -128,6 +129,7 @@ impl OpenCodeRuntime {
                         json!([{"type": "text", "text": request.prompt}]),
                     );
                     params.insert("tools".to_owned(), json!({"*": false}));
+                    params.insert("permission".into(),json!([{"permission":"*","pattern":"*","action":"deny"}]));
                     if let Some(model) = model {
                         params.insert(
                             "model".to_owned(),
@@ -157,7 +159,18 @@ impl OpenCodeRuntime {
                         .await?;
                     assert_current()?;
                     throw_open_code_result_error(&result, "OpenCode one-shot prompt failed")?;
-                    Ok(extract_text_parts(&result["data"]["parts"]))
+                    match assistant_terminal_from_info(&result["data"]["info"]) {
+                        Some(OpenCodeAssistantTerminal::Finished { .. }) => {
+                            Ok(extract_text_parts(&result["data"]["parts"]))
+                        }
+                        Some(OpenCodeAssistantTerminal::Aborted { .. }) => {
+                            Err(error("Error", OPEN_CODE_ABORTED_TURN_FAILURE_MESSAGE))
+                        }
+                        Some(OpenCodeAssistantTerminal::Failed { error: message, .. }) => {
+                            Err(error("Error", message.as_deref().unwrap_or("OpenCode session failed")))
+                        }
+                        None => Err(error("Error", "OpenCode one-shot prompt did not finish")),
+                    }
                 }
                 .await;
                 self.delete_session_best_effort(id, scope, Some((client, Some(generation))))

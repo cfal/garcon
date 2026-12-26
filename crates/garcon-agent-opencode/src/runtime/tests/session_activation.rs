@@ -46,15 +46,6 @@ struct Starting {
     prompt: HeldReply,
 }
 
-fn confirm_creation(created: oneshot::Sender<Value>) {
-    let rules = crate::permissions::map_permission_mode("default");
-    assert!(
-        created
-            .send(json!({"id":"session-1","permission":rules}))
-            .is_ok()
-    );
-}
-
 fn starting(
     instance: InstanceFixture,
     order: &Order,
@@ -115,7 +106,7 @@ async fn activates_after_admission_and_before_prompt_dispatch() {
                     failure: None,
                 }),
             );
-            confirm_creation(created);
+            created.send(json!({"id": "session-1"})).unwrap();
             let Starting {
                 mut instance,
                 runtime,
@@ -170,7 +161,7 @@ async fn a_clock_that_reads_the_runtime_stamps_a_new_session() {
             clock.runtime.replace(Rc::downgrade(&runtime));
             let published = Published::default();
             let request = published.start("run-default");
-            confirm_creation(created);
+            created.send(json!({"id": "session-1"})).unwrap();
 
             assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
             assert!(runtime.is_running("session-1"));
@@ -192,7 +183,7 @@ async fn start_dispatches_a_held_prompt_before_returning_the_session() {
                 prompt: _prompt,
                 ..
             } = starting;
-            confirm_creation(created);
+            created.send(json!({"id": "session-1"})).unwrap();
 
             assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
             assert_eq!(
@@ -259,7 +250,7 @@ async fn deletes_the_unannounced_session_when_start_fails_before_activation() {
                     failure: Some("execution admission closed"),
                 }),
             );
-            confirm_creation(created);
+            created.send(json!({"id": "session-1"})).unwrap();
             let Starting {
                 instance,
                 runtime,
@@ -324,7 +315,7 @@ async fn fences_session_activation_when_shutdown_crosses_session_creation() {
 
             let shutdown = runtime.shutdown();
             wait_for(|| runtime.get_client_if_initialized().is_none()).await;
-            confirm_creation(created);
+            created.send(json!({"id": "session-1"})).unwrap();
             assert_eq!(
                 start.await.unwrap().unwrap_err().to_string(),
                 "OpenCode server process was retired while the request was in flight"
@@ -337,4 +328,148 @@ async fn fences_session_activation_when_shutdown_crosses_session_creation() {
             assert_eq!(closed.get(), 1);
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_during_delivery_admission_never_dispatches_a_prompt_or_interrupt() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let provider = super::abort::stream_for(&instance);
+            super::abort::connect(&provider);
+            let (entered, wait_entered) = oneshot::channel();
+            let (release, wait_release) = oneshot::channel();
+            let admission = Rc::new(Admission {
+                signal: CancellationToken::new(),
+                entered: RefCell::new(Some(entered)),
+                resume: RefCell::new(Some(wait_release)),
+            });
+            let published = Published::default();
+            let mut start = published.start("held");
+            start.execution.execution_admission = Some(admission);
+            let resume = spawn_local({
+                let runtime = runtime.clone();
+                async move {
+                    runtime
+                        .run_turn(OpenCodeResumeRequest {
+                            agent_session_id: "held-session".into(),
+                            start,
+                        })
+                        .await
+                }
+            });
+            wait_entered.await.unwrap();
+            assert!(runtime.abort("held-session").await);
+            release.send(()).unwrap();
+            assert!(resume.await.unwrap().is_err());
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionAbort),
+                0
+            );
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionPrompt),
+                0
+            );
+            published.assert_terminal("held", None);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+struct HeldAdmission {
+    signal: CancellationToken,
+    release: oneshot::Sender<()>,
+    turn: LocalBoxFuture<'static, ExecutorResult<()>>,
+}
+
+async fn hold_resume(runtime: &Rc<OpenCodeRuntime>) -> ExecutorResult<HeldAdmission> {
+    let (entered, waiting) = oneshot::channel();
+    let (release, resume) = oneshot::channel();
+    let signal = CancellationToken::new();
+    let mut start = request(|_| {});
+    start.execution.execution_admission = Some(Rc::new(Admission {
+        signal: signal.clone(),
+        entered: RefCell::new(Some(entered)),
+        resume: RefCell::new(Some(resume)),
+    }));
+    let owner = runtime.clone();
+    let mut turn = async move {
+        owner
+            .run_turn(OpenCodeResumeRequest {
+                agent_session_id: "held".into(),
+                start,
+            })
+            .await
+    }
+    .boxed_local();
+    tokio::select! {
+        result=waiting=>result?,
+        _=&mut turn=>return Err(error("Error","Resume finished before admission")),
+    }
+    Ok(HeldAdmission {
+        signal,
+        release,
+        turn,
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_drop_releases_the_session_route_and_waiter() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let endpoint = InstanceFixture::new(true);
+            let runtime = runtime(&[&endpoint]);
+            drop(hold_resume(&runtime).await?);
+            let session = runtime
+                .session("held")
+                .ok_or_else(|| error("Error", "Missing session"))?;
+            assert_eq!(session.borrow().status, SessionStatus::Completed);
+            assert!(runtime.routes.idle());
+            assert!(runtime.take_waiter("held").is_none());
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_refuses_delivery_while_abort_is_starting() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let mut endpoint = InstanceFixture::new(true);
+            let runtime = runtime(&[&endpoint]);
+            let mut held = hold_resume(&runtime).await?;
+            let abort = runtime.abort("held");
+            assert!(held.release.send(()).is_ok());
+            assert!(matches!(
+                futures::poll!(&mut held.turn),
+                std::task::Poll::Ready(Err(_))
+            ));
+            assert!(endpoint.requests.try_recv().is_err());
+            abort.await;
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_failure_cannot_take_the_successor_waiter() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let endpoint = InstanceFixture::new(true);
+            let runtime = runtime(&[&endpoint]);
+            let held = hold_resume(&runtime).await?;
+            held.signal.cancel();
+            assert!(runtime.abort("held").await);
+            let successor = hold_resume(&runtime).await?;
+            assert!(held.release.send(()).is_ok());
+            assert!(held.turn.await.is_err());
+            assert!(runtime.state.borrow().turn_waiters.contains_key("held"));
+            drop(successor);
+            runtime.shutdown().await;
+            Ok(())
+        })
+        .await
 }

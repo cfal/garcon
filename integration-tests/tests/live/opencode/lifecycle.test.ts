@@ -35,8 +35,8 @@ describeOnLinux('live OpenCode lifecycle', () => {
         'Use the question tool immediately as your first action.',
         `Ask exactly one single-select question with header "Integration", question "${questionPrompt}", and exactly two options: "Careful" described as "Run the compatibility check." and "Stop" described as "Do not run it.".`,
         'Do not answer the question yourself or use another tool before the user answers.',
-        `Only if the answer is "Careful", use the bash tool exactly once to run exactly \`${command}\`.`,
-        `After bash succeeds, reply with exactly ${replyMarker}.`,
+        `Only if the answer is "Careful", use the shell tool exactly once to run exactly \`${command}\`.`,
+        `After the shell tool succeeds, reply with exactly ${replyMarker}.`,
         'Do not use any other tools.',
       ].join(' ');
       const cursor = fixture.client.markEvents();

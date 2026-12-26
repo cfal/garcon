@@ -133,7 +133,7 @@ targets remain intact; bulk errors do not disable Stop or fall back to Local.
 
 ### Provider proxy policy
 
-For a new native execution process the worker reads `agentProxy.resolve` with an empty request on the current primary lane. This session-scoped reverse read uses the authenticated executor and bound integration ID. Managed Local uses the same path. OpenCode also checks before reusing an idle shared server. A missing override returns Inherit. Failed reads prevent launch and cannot fall back to another executor or lane.
+For a new native execution process the worker reads `agentProxy.resolve` with an empty request on the current primary lane. This session-scoped reverse read uses the authenticated executor and bound integration ID. Managed Local uses the same path. OpenCode checks on every launch, including reuse of a busy connection. Only Inherit can use the executor user's shared service. Direct and Custom fail before dispatch. A missing override returns Inherit. Failed reads prevent launch and cannot fall back to another executor or lane.
 
 Custom endpoints carry the profile's proxy policy with the revisioned endpoint selection, independent of the native setting. Test and Fetch Models carry the validated draft policy. Inherit is evaluated on the receiving worker. Neither the parent environment nor the controller's proxy map crosses the link. See [provider proxies](../providers.md#provider-proxies).
 
@@ -682,7 +682,10 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 [primary delivery](../../crates/garcon-http/src/ws/primary_delivery.rs), and
 [controller composition](../../crates/garcon-controller/src/server.rs).
 
-## Script export files
+## Recent Protocol Revisions
+
+Revision 140 adds the OpenCode V2 background job controls
+`opencode-wait-tool-use` and `opencode-cancel-tool-use`.
 
 Revision 138 lets a Script step reply hold `null` inside a returned value and
 carry a typed `detail` (value type, integer range or the function whose

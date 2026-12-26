@@ -43,10 +43,12 @@ to explicit per-message buttons and a visible Waiting to steer status.
 The controller owns message selection and delivery:
 
 - An explicit Steer selects any queued entry by its stable ID, guarded by its
-  content revision and the observed queue order revision. Successful delivery
-  consumes only that entry. A definite rejection restores its queued status in
-  the same position; an uncertain delivery retains the existing consume and
-  reconciliation behavior.
+  content revision and the observed queue order revision. A definite rejection before the
+  ledger records the input restores its queued status in the same position.
+  Once the input commits, the controller consumes only the selected entry.
+  A subsequent refusal reports `not-sent` and leaves one transcript row.
+  Requeueing the same submission would block the next command. Uncertain
+  delivery retains the existing consume and reconciliation behavior.
 - If the active turn cannot take guidance, or another steer is pending, the
   selected entry becomes a pending steer after the last existing pending steer,
   or before queued turns when no steer is pending. A steer dragged below a

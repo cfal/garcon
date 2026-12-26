@@ -279,6 +279,17 @@ impl OpenCodeGlobalEventListener {
         }
     }
 
+    pub(super) fn ready_signal(&self) -> ExecutorResult<AbortSignal> {
+        let state = self.state.borrow();
+        let attempt = state
+            .attempt
+            .as_ref()
+            .filter(|attempt| attempt.was_ready())
+            .ok_or_else(|| error("Error", "OpenCode event listener is not running"))?;
+        attempt.signal.throw_if_aborted()?;
+        Ok(attempt.signal.clone())
+    }
+
     pub fn wait_for_event(
         self: &Rc<Self>,
         matches: EventMatcher,

@@ -263,3 +263,15 @@ describe('assistant-progress chat messages', () => {
     expect(extractGarconCommands(message)).toBeNull();
   });
 });
+
+it('round trips OpenCode background job controls and rejects incomplete cancellation lists', () => {
+  const base = { timestamp, toolId: 'jobs' };
+  const wait = { ...base, type: 'opencode-wait-tool-use' };
+  const cancel = { ...base, type: 'opencode-cancel-tool-use', ids: ['job-a', 'job-b'] };
+  for (const message of [wait, cancel]) {
+    expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+  }
+  for (const ids of [undefined, [], ['job-a', 3], [' ']]) {
+    expect(parseChatMessage({ ...cancel, ids })).toBeNull();
+  }
+});

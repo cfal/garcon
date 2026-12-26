@@ -47,6 +47,7 @@ import {
   openCodeNativeSession,
   readOpenCodeSessionCount,
   readOpenCodeSessionRows,
+  type OpenCodeNativeSession,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -391,7 +392,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       const source = await openCodeNativeSession(fixture, chatId);
       const sourcePrompt = model.requests()[0]?.lastUserText;
       expectPrefixedPrompt(sourcePrompt, first, chatId);
-      expect(readOpenCodeSessionRows(source).parts.map(({ data }) => data.text)).toContain(sourcePrompt);
+      expect(openCodeUserPrompts(source)).toContain(sourcePrompt);
 
       const receipts = (target: string) => probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, target))
         .filter(({ kind }) => kind === 'user-input')
@@ -419,7 +420,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       await forkAfterSourceSettles(fixture, chatId, forkId);
       const fork = await openCodeNativeSession(fixture, forkId);
       expect(fork.agentSessionId).not.toBe(source.agentSessionId);
-      expect(readOpenCodeSessionRows(fork).parts.map(({ data }) => data.text)).toContain(sourcePrompt);
+      expect(openCodeUserPrompts(fork)).toContain(sourcePrompt);
       await assertHistory(forkId, [first]);
       expect(receipts(forkId)).toEqual(initialReceipts);
 
@@ -458,7 +459,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       const providerInput = model.requests()[0]?.lastUserText;
       if (!providerInput) throw new Error('The pinned model did not receive the source input.');
       expectPrefixedPrompt(providerInput, command, sourceChatId);
-      expect(readOpenCodeSessionRows(native).parts.map(({ data }) => data.text)).toContain(providerInput);
+      expect(openCodeUserPrompts(native)).toContain(providerInput);
       const sourceLedger = transcriptLedgerPath(fixture.dirs.workspace, sourceChatId);
       const sourceRows = probeTranscriptLedger(sourceLedger);
       const sourceInput = sourceRows.find(({ kind }) => kind === 'user-input');
@@ -480,12 +481,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       try {
         const db = new Database(native.databasePath);
         try {
-          const children = db.query<{ id: string }, [string]>('SELECT id FROM session WHERE id != ?').all(native.agentSessionId);
+          const children = db.query<{ id: string }, [string]>('SELECT id FROM session_v2 WHERE id != ?').all(native.agentSessionId);
           expect(children).toHaveLength(1);
           incompleteChild = children[0]!.id;
           const removed = db.query<{ id: string }, [string, string]>(`
-            DELETE FROM part
-            WHERE session_id = ? AND json_extract(data, '$.text') = ?
+            DELETE FROM session_message
+            WHERE session_id = ? AND type = 'user' AND json_extract(data, '$.text') = ?
             RETURNING id
           `).all(incompleteChild, providerInput);
           expect(removed).toHaveLength(1);
@@ -524,7 +525,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       const fork = await openCodeNativeSession(fixture, chatId);
       expect(fork.agentSessionId).not.toBe(incompleteChild);
       expect(fork.agentSessionId).not.toBe(native.agentSessionId);
-      expect(readOpenCodeSessionRows(fork).parts.map(({ data }) => data.text)).toContain(providerInput);
+      expect(openCodeUserPrompts(fork)).toContain(providerInput);
       const forkPage = await client.getMessages(chatId);
       expect(userContents(forkPage.messages)).toEqual([command]);
       expect(applicationTitles(forkPage)).toEqual([[PREAMBLE_TITLE]]);
@@ -641,6 +642,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
     });
   }, 120_000);
 });
+
+function openCodeUserPrompts(native: OpenCodeNativeSession) {
+  return readOpenCodeSessionRows(native).messages
+    .filter(({ data }) => data.type === 'user')
+    .map(({ data }) => data.text);
+}
 
 async function withOpenCodePreambleFixture(
   run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,

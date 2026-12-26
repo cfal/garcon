@@ -14,9 +14,10 @@ use garcon_base::{
     panic_containment::{defer, test_fault},
 };
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use tokio::{sync::oneshot, task::spawn_local};
 
 use super::{
@@ -27,12 +28,15 @@ use super::{
     },
     request_control::with_abortable_timeout,
     sdk_client::{OpenCodeClient, OpenCodeRequest},
+    sdk_result::{OpenCodeSdkResult, throw_open_code_result_error},
     thinking_variant::resolve_open_code_thinking_variant,
 };
-use crate::logging::log_fields;
+use crate::{errors::error_of, logging::log_fields, runtime::UnsupportedServiceProxy};
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
-const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
+const PLUGIN_WARMUP_LIMIT: Duration = Duration::from_secs(5);
+pub(super) const DEFAULT_DISCOVERY_TIMEOUT: Duration =
+    PLUGIN_WARMUP_LIMIT.saturating_add(Duration::from_secs(3));
 
 #[async_trait(?Send)]
 pub trait OpenCodeModelDiscoveryHost {
@@ -54,7 +58,14 @@ pub struct OpenCodeModelDiscoveryOptions {
 
 struct OpenCodeModelCache {
     models: Vec<OpenCodeModelOption>,
-    fetched_at: Option<i64>,
+    freshness: CatalogFreshness,
+}
+
+#[derive(Clone, Copy)]
+enum CatalogFreshness {
+    Warming,
+    Invalidated,
+    Ready(i64),
 }
 
 type PendingModels = Shared<LocalBoxFuture<'static, Vec<OpenCodeModelOption>>>;
@@ -82,8 +93,10 @@ impl OpenCodeModelDiscovery {
     }
 
     pub fn invalidate(&self) {
-        if let Some(cache) = self.cache.borrow_mut().as_mut() {
-            cache.fetched_at = None;
+        if let Some(cache) = self.cache.borrow_mut().as_mut()
+            && matches!(cache.freshness, CatalogFreshness::Ready(_))
+        {
+            cache.freshness = CatalogFreshness::Invalidated;
         }
     }
 
@@ -133,12 +146,14 @@ impl OpenCodeModelDiscovery {
         self: &Rc<Self>,
         model: &str,
     ) -> Option<Vec<ThinkingMode>> {
-        let cached = self.cached_modes(model);
-        if cached.is_some() || self.cache_is_fresh() {
-            return cached;
+        if !self.cache_is_fresh() {
+            self.get_models().await;
         }
-        self.get_models().await;
-        self.cached_modes(model)
+        self.cached_modes(model).or_else(|| {
+            self.cache.borrow().as_ref().and_then(|cache| {
+                matches!(cache.freshness, CatalogFreshness::Warming).then(Vec::new)
+            })
+        })
     }
 
     fn cached_modes(&self, model: &str) -> Option<Vec<ThinkingMode>> {
@@ -152,29 +167,20 @@ impl OpenCodeModelDiscovery {
             .clone()
     }
 
-    pub fn resolve_thinking_variant(
-        &self,
-        model: Option<&str>,
-        thinking_mode: Option<ThinkingMode>,
-    ) -> Option<String> {
-        let declared = model
-            .filter(|model| !model.is_empty())
-            .and_then(|model| self.cached_modes(model));
-        resolve_variant(thinking_mode, declared)
-    }
-
     pub async fn resolve_thinking_variant_for_turn(
         self: &Rc<Self>,
         model: Option<&str>,
         thinking_mode: Option<ThinkingMode>,
     ) -> Option<String> {
-        let Some(model) = model.filter(|model| !model.is_empty()) else {
-            return self.resolve_thinking_variant(model, thinking_mode);
-        };
-        if thinking_mode.is_none_or(|mode| mode == ThinkingMode::None) {
-            return self.resolve_thinking_variant(Some(model), thinking_mode);
+        let mode = thinking_mode?;
+        if mode == ThinkingMode::None && self.cache.borrow().is_none() {
+            return None;
         }
-        resolve_variant(thinking_mode, self.declared_thinking_modes(model).await)
+        let declared = match model.filter(|model| !model.is_empty()) {
+            Some(model) => self.declared_thinking_modes(model).await,
+            None => None,
+        };
+        resolve_variant(Some(mode), declared)
     }
 
     fn host(&self) -> Option<Rc<dyn OpenCodeModelDiscoveryHost>> {
@@ -188,14 +194,12 @@ impl OpenCodeModelDiscovery {
     fn cache_is_fresh(&self) -> bool {
         let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
         let now = self.options.clock.now_ms();
-        self.cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.fetched_at)
-            .is_some_and(|fetched_at| {
-                Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0))
-                    < ttl
-            })
+        self.cache.borrow().as_ref().is_some_and(|cache| {
+            let CatalogFreshness::Ready(fetched_at) = cache.freshness else {
+                return false;
+            };
+            Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0)) < ttl
+        })
     }
 
     async fn load(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
@@ -214,15 +218,28 @@ impl OpenCodeModelDiscovery {
             .await;
         let generation = generation.get().or_else(|| self.instance_generation());
         match result {
-            Ok(models) => {
-                self.cache.replace(Some(OpenCodeModelCache {
-                    models: models.clone(),
-                    fetched_at: Some(self.options.clock.now_ms()),
-                }));
+            Ok(mut catalog) => {
+                if matches!(catalog.freshness, CatalogFreshness::Warming)
+                    && let Some(previous) = self.cache.take()
+                {
+                    let mut merged = indexmap::IndexMap::new();
+                    for mut entry in previous.models {
+                        entry.thinking_modes = None;
+                        merged.insert(entry.value.clone(), entry);
+                    }
+                    for entry in catalog.models {
+                        merged.insert(entry.value.clone(), entry);
+                    }
+                    catalog.models = merged.into_values().collect();
+                }
+                self.cache.replace(Some(catalog));
                 if let Some((host, generation)) = self.host().zip(generation) {
                     host.mark_available(generation);
                 }
-                models
+                self.models()
+            }
+            Err(failure) if error_of::<UnsupportedServiceProxy>(failure.as_ref()).is_some() => {
+                self.models()
             }
             Err(failure) => {
                 let reason = failure.to_string();
@@ -243,34 +260,109 @@ impl OpenCodeModelDiscovery {
         }
     }
 
-    async fn discover(
-        &self,
-        client: Rc<dyn OpenCodeClient>,
-    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+    async fn discover(&self, client: Rc<dyn OpenCodeClient>) -> ExecutorResult<OpenCodeModelCache> {
         let configured = client.supports_config_providers();
         let (operation, label) = if configured {
             (OpenCodeRequest::ConfigProviders, "OpenCode model discovery")
         } else {
             (OpenCodeRequest::ProviderList, "OpenCode provider list")
         };
-        let result = with_abortable_timeout(
-            |signal| async move { client.request(operation, Map::new(), &signal).await },
-            Some(
-                self.options
-                    .discovery_timeout
-                    .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT),
-            ),
+        let timeout = self
+            .options
+            .discovery_timeout
+            .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT);
+        let (result, ready) = with_abortable_timeout(
+            |signal| async move { read_catalog(client.as_ref(), operation, timeout, &signal).await },
+            Some(timeout),
             label,
             None,
         )
         .await?;
-        let providers: Vec<_> = if configured {
-            configured_providers_from_result(&result).iter().collect()
+        throw_open_code_result_error(&result, label)?;
+        let freshness = if ready {
+            CatalogFreshness::Ready(self.options.clock.now_ms())
         } else {
-            connected_providers_from_list_result(&result)
+            CatalogFreshness::Warming
         };
-        Ok(models_from_providers(&providers))
+        let models = if let Some(models) = result["data"].as_array() {
+            models
+                .iter()
+                .filter(|model| model["enabled"] != false)
+                .filter_map(|model| {
+                    let provider = model["providerID"].as_str()?;
+                    let id = model["id"].as_str()?;
+                    let name = model["name"].as_str().unwrap_or(id);
+                    let variants = Value::Object(Map::from_iter(
+                        model["variants"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| Some((v["id"].as_str()?.to_owned(), json!({})))),
+                    ));
+                    Some(OpenCodeModelOption {
+                        value: format!("{provider}/{id}"),
+                        label: format!("{provider}: {name}"),
+                        supports_images: model["capabilities"]["input"].as_array().map(|types| {
+                            types
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .any(|kind| kind.starts_with("image"))
+                        }),
+                        thinking_modes: crate::thinking_variant::thinking_modes_from_variants(
+                            &variants,
+                        )
+                        .or_else(|| Some(Vec::new())),
+                    })
+                })
+                .collect()
+        } else {
+            let providers: Vec<_> = if configured {
+                configured_providers_from_result(&result).iter().collect()
+            } else {
+                connected_providers_from_list_result(&result)
+            };
+            models_from_providers(&providers)
+        };
+        Ok(OpenCodeModelCache { models, freshness })
     }
+}
+
+pub(super) async fn read_catalog(
+    client: &dyn OpenCodeClient,
+    operation: OpenCodeRequest,
+    timeout: Duration,
+    signal: &AbortSignal,
+) -> ExecutorResult<(OpenCodeSdkResult, bool)> {
+    let warmup = async {
+        loop {
+            let plugins = client
+                .request(OpenCodeRequest::Plugins, Map::new(), signal)
+                .await?;
+            throw_open_code_result_error(&plugins, "OpenCode plugin discovery")?;
+            if plugins["data"]
+                .as_array()
+                .is_some_and(|plugins| !plugins.is_empty())
+            {
+                return Ok::<_, Box<dyn std::error::Error>>(());
+            }
+            tokio::select! {
+                biased;
+                () = signal.token().cancelled() => return Err(signal.abort_reason().into()),
+                () = tokio::time::sleep(Duration::from_millis(25)) => {}
+            }
+        }
+    };
+    let budget = (timeout - timeout / 3).min(PLUGIN_WARMUP_LIMIT);
+    let ready = match tokio::time::timeout(budget, warmup).await {
+        Ok(result) => {
+            result?;
+            true
+        }
+        Err(_) => false,
+    };
+    signal.throw_if_aborted()?;
+    let result = client.request(operation, Map::new(), signal).await?;
+    Ok((result, ready))
 }
 
 fn resolve_variant(

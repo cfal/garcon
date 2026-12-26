@@ -42,6 +42,11 @@ export type PendingPermissionRequestUpdate =
 	| PendingPermissionRequest[]
 	| ((previous: PendingPermissionRequest[]) => PendingPermissionRequest[]);
 
+export interface SteerNoticeSuppression {
+	discard(): void;
+	flush(): void;
+}
+
 export type ExecutionResponseReceiver = Pick<ConversationUiPort,
 	'setExecutionControlFromLiveUpdate' | 'setExecutionControlFromRefresh' | 'setTransientFeedFromSnapshot'>;
 
@@ -62,6 +67,7 @@ export interface ConversationUiPort {
 	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): 'current' | 'restart' | null;
 	acceptsExecutionControlSocketObservation(serverInstanceId: string, startedAt: number): boolean;
 	isExecutionControlSocketInstanceConfirmed(serverInstanceId: string): boolean;
+	suppressSteerNotice(entryId: string, revision: number): SteerNoticeSuppression;
 	setExecutionControlFromLiveUpdate(chatId: string, control: ChatExecutionControlState): void;
 	captureExecutionResponse(): ExecutionResponseReceiver;
 	setExecutionControlFromRefresh(chatId: string, control: ChatExecutionControlState): void;
@@ -85,6 +91,10 @@ export class ConversationUiState implements ConversationUiPort {
 	private activeTransientChatId = $state<string | null>(null);
 	#observedChatIds: ReadonlySet<string> = new Set();
 	private readonly executionControlAuthority = new ExecutionControlInstanceAuthority();
+	#suppressedSteerNotices = new Map<string, {
+		count: number;
+		notice?: { chatId: string; kind: 'warning' | 'error'; text: string };
+	}>();
 
 	constructor(
 		private readonly onExecutionControlChanged?: (chatId: string, control: ChatExecutionControlState | null) => void,
@@ -174,6 +184,28 @@ export class ConversationUiState implements ConversationUiPort {
 		return this.executionControlAuthority.isSocketInstanceConfirmed(serverInstanceId);
 	}
 
+	suppressSteerNotice(entryId: string, revision: number): SteerNoticeSuppression {
+		const key = `${entryId}:${revision}`;
+		const suppression = this.#suppressedSteerNotices.get(key) ?? { count: 0 };
+		suppression.count += 1;
+		this.#suppressedSteerNotices.set(key, suppression);
+		let released = false;
+		const settle = (show: boolean) => {
+			if (released) return;
+			released = true;
+			const current = this.#suppressedSteerNotices.get(key);
+			if (!current) return;
+			current.count -= 1;
+			const notice = current.count === 0 ? current.notice : undefined;
+			if (current.count === 0) this.#suppressedSteerNotices.delete(key);
+			if (show && notice) this.onSteerNotice?.(notice.chatId, notice.kind, notice.text);
+		};
+		return {
+			discard: () => settle(false),
+			flush: () => settle(true),
+		};
+	}
+
 	captureExecutionResponse(): ExecutionResponseReceiver {
 		const accepts = this.executionControlAuthority.captureResponseFence();
 		const transientFeeds = this.transientFeedByChatId;
@@ -225,14 +257,19 @@ export class ConversationUiState implements ConversationUiPort {
 		if (!this.onSteerNotice || previous?.serverInstanceId !== control.serverInstanceId) return;
 		for (const dispatch of control.queue.recentlyDispatched) {
 			if (dispatch.steerOutcome !== 'not-sent' && dispatch.steerOutcome !== 'unknown') continue;
+			const kind = dispatch.steerOutcome === 'not-sent' ? 'error' : 'warning';
+			const text = kind === 'error'
+				? m.chat_notice_pending_steer_not_sent()
+				: m.chat_notice_pending_steer_unknown();
+			const suppression = this.#suppressedSteerNotices.get(`${dispatch.entryId}:${dispatch.revision}`);
+			if (suppression) {
+				suppression.notice = { chatId, kind, text };
+				continue;
+			}
 			if (previous.queue.recentlyDispatched.some(item =>
 				item.entryId === dispatch.entryId && item.revision === dispatch.revision
 			)) continue;
-			if (dispatch.steerOutcome === 'not-sent') {
-				this.onSteerNotice(chatId, 'error', m.chat_notice_pending_steer_not_sent());
-			} else {
-				this.onSteerNotice(chatId, 'warning', m.chat_notice_pending_steer_unknown());
-			}
+			this.onSteerNotice(chatId, kind, text);
 		}
 	}
 
