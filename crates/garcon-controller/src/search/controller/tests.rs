@@ -5,6 +5,7 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
+    chat_search::ChatSearchRole,
     chat_types::{AssistantMessage, parse_chat_message},
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
 };
@@ -195,10 +196,19 @@ impl Fixture {
         ids: &[&str],
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<ChatSearchResponse> {
+        self.search_role(ids, signal, None).await
+    }
+
+    async fn search_role(
+        &self,
+        ids: &[&str],
+        signal: Option<&CancellationToken>,
+        role: Option<ChatSearchRole>,
+    ) -> ExecutorResult<ChatSearchResponse> {
         let ids = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         self.controller
             .search(TranscriptSearchOptions {
-                role: None,
+                role,
                 query: "syntheticmarker",
                 text_tokens: None,
                 allowed_chat_ids: &ids,
@@ -791,7 +801,20 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let mut f = Fixture::new(&["first"]);
-                let initial = seed(&f.store, "first", &[message("syntheticmarker first")]).await;
+                let first = LedgerRowDraft {
+                    at: AT.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::ProviderRow {
+                        message: parse_chat_message(&json!({
+                            "type": "user-message",
+                            "timestamp": AT,
+                            "content": "syntheticmarker first",
+                        }))
+                        .unwrap()
+                        .unwrap(),
+                    },
+                };
+                let initial = seed(&f.store, "first", &[first]).await;
                 f.controller.start().await.unwrap();
                 let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
                 resync.wait().await;
@@ -854,6 +877,10 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     activities: f.controller.deps.activities.clone(),
                 });
                 let path = f.workspace().join("transcript-search/index.sqlite");
+                rusqlite::Connection::open(&path)
+                    .unwrap()
+                    .execute_batch("DROP INDEX IF EXISTS search_chunks_role")
+                    .unwrap();
                 let mut build =
                     test_fault::hold(garcon_search::fault_points::ROLE_INDEX_BUILD, &path);
                 f.controller = reopened;
@@ -863,8 +890,10 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
                     .await
                     .unwrap();
-                let result = f.search(&["first"], None).await.unwrap();
-                assert_eq!(result.results[0].matched_message_count, 3);
+                for (role, count) in [(ChatSearchRole::User, 1), (ChatSearchRole::Assistant, 2)] {
+                    let result = f.search_role(&["first"], None, Some(role)).await.unwrap();
+                    assert_eq!(result.results[0].matched_message_count, count);
+                }
                 {
                     let admissions = &mut f.controller.state.borrow_mut().admissions;
                     admissions.indexed.remove("first");
