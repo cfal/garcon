@@ -18,6 +18,7 @@ import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agen
 import type { PreamblesSnapshot } from '$shared/preambles';
 import { localExecutor, remoteExecutor, localScope } from '$lib/executors/__tests__/fixtures';
 import { ModelCatalogStore, type ModelOption } from '$lib/agents/model-catalog-store.svelte';
+import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 import { nativeCatalogAgent } from '../../../../../test/model-catalog';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
@@ -109,7 +110,7 @@ async function renderSubmittableForm(
 		executionPolicy?: 'conversation' | 'literal';
 		supportsImages?: boolean;
 		sendByShiftEnter?: boolean;
-		mobileSendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
 		isMobile?: boolean;
 		keyboardHeight?: number;
 		snippetTrigger?: string;
@@ -954,15 +955,17 @@ describe('NewChatForm', () => {
 		}
 	});
 
-	it('does not submit on Enter on mobile (Enter inserts a newline)', async () => {
+	it('does not submit on Enter or Shift+Enter on mobile by default (newline)', async () => {
 		stubMatchMedia(true);
 		const onStartChat = vi.fn();
-		const messageInput = await renderSubmittableForm(onStartChat);
+		const messageInput = await renderSubmittableForm(onStartChat, { sendByShiftEnter: true });
 
-		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		const plainEnter = await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		const shiftEnter = await fireEvent.keyDown(messageInput, { key: 'Enter', shiftKey: true });
 
 		expect(onStartChat).not.toHaveBeenCalled();
-		expect(notPrevented).toBe(true);
+		expect(plainEnter).toBe(true);
+		expect(shiftEnter).toBe(true);
 	});
 
 	it('submits on Enter on desktop', async () => {
@@ -1008,13 +1011,13 @@ describe('NewChatForm', () => {
 		{ keyboardHeight: 0, submits: true },
 		{ keyboardHeight: 300, submits: false },
 	])(
-		'mobile Shift+Enter with keyboardHeight $keyboardHeight submits: $submits',
+		'mobile Shift+Enter for shift-enter with keyboardHeight $keyboardHeight submits: $submits',
 		async ({ keyboardHeight, submits }) => {
 			stubMatchMedia(true);
 			const onStartChat = vi.fn();
 			const messageInput = await renderSubmittableForm(onStartChat, {
 				isMobile: true,
-				mobileSendByShiftEnter: true,
+				mobileSendKey: 'shift-enter',
 				keyboardHeight,
 			});
 
@@ -1028,17 +1031,23 @@ describe('NewChatForm', () => {
 		},
 	);
 
-	it('submits on Enter in mobile layout when mobileSendByShiftEnter is disabled', async () => {
+	it('submits on Enter and keeps Shift+Enter newline when mobileSendKey is enter', async () => {
 		stubMatchMedia(true);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat, {
 			isMobile: true,
-			mobileSendByShiftEnter: false,
+			mobileSendKey: 'enter',
 			keyboardHeight: 300,
 		});
 
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledTimes(1);
 
+		const shiftNotPrevented = await fireEvent.keyDown(messageInput, {
+			key: 'Enter',
+			shiftKey: true,
+		});
+		expect(shiftNotPrevented).toBe(true);
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 	});
 

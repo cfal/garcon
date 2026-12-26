@@ -44,11 +44,11 @@ describe('settings search', () => {
 			section: 'Appearance',
 		});
 	});
-	it('finds the composer Shift+Enter and steering settings under Shortcuts', () => {
+	it('finds the mobile send key and steering settings under Shortcuts', () => {
 		const entries = settingsSearchEntries();
-		expect(searchSettings(entries, 'Shift+Enter mobile')).toContainEqual({
+		expect(searchSettings(entries, 'mobile layout send key')).toContainEqual({
 			tab: 'shortcuts',
-			label: 'Send by Shift+Enter (mobile layout)',
+			label: 'Send key (mobile layout)',
 			section: 'Shortcuts',
 		});
 		expect(searchSettings(entries, 'Cmd+Enter steer')).toContainEqual({

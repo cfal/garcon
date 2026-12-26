@@ -1,6 +1,8 @@
+import type { MobileSendKey } from './preference-definitions.js';
+
 interface EnterSubmissionParams {
 	sendByShiftEnter: boolean;
-	mobileSendByShiftEnter?: boolean;
+	mobileSendKey?: MobileSendKey;
 	shiftKey: boolean;
 	ctrlKey: boolean;
 	metaKey: boolean;
@@ -17,7 +19,7 @@ interface ComposerEnterActionParams extends EnterSubmissionParams {
 
 interface ComposerEnterPreferences {
 	sendByShiftEnter: boolean;
-	mobileSendByShiftEnter?: boolean;
+	mobileSendKey?: MobileSendKey;
 	steerWithCtrlEnter: boolean;
 	isMobile?: boolean;
 	softKeyboardVisible?: boolean;
@@ -29,11 +31,16 @@ export type ComposerEnterAction = 'submit' | 'steer-preferred' | 'newline';
 export function shouldSubmitOnEnter(params: EnterSubmissionParams): boolean {
 	if (params.isComposing) return false;
 	if (params.ctrlKey || params.metaKey) return false;
-	const effectiveSendByShiftEnter = params.isMobile
-		? (params.mobileSendByShiftEnter ?? true)
-		: params.sendByShiftEnter;
-	if (params.isMobile && effectiveSendByShiftEnter && params.softKeyboardVisible) return false;
-	return effectiveSendByShiftEnter ? params.shiftKey : !params.shiftKey;
+	if (params.isMobile) {
+		const mobileSendKey = params.mobileSendKey ?? 'none';
+		if (mobileSendKey === 'none') return false;
+		if (mobileSendKey === 'shift-enter') {
+			return params.shiftKey && !params.softKeyboardVisible;
+		}
+		return !params.shiftKey;
+	}
+	if (params.sendByShiftEnter && params.softKeyboardVisible) return false;
+	return params.sendByShiftEnter ? params.shiftKey : !params.shiftKey;
 }
 
 export function resolveComposerEnterAction(params: ComposerEnterActionParams): ComposerEnterAction {

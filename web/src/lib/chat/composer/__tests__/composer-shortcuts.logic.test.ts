@@ -27,19 +27,19 @@ describe('shouldSubmitOnEnter', () => {
 			...overrides,
 		});
 
-	it('submits on Enter when sendByShiftEnter is disabled', () => {
+	it('submits on Enter when sendByShiftEnter is disabled in desktop layout', () => {
 		expect(submitOnEnter({ sendByShiftEnter: false })).toBe(true);
 	});
 
-	it('does not submit on Shift+Enter when sendByShiftEnter is disabled', () => {
+	it('does not submit on Shift+Enter when sendByShiftEnter is disabled in desktop layout', () => {
 		expect(submitOnEnter({ sendByShiftEnter: false, shiftKey: true })).toBe(false);
 	});
 
-	it('submits on Shift+Enter when sendByShiftEnter is enabled', () => {
+	it('submits on Shift+Enter when sendByShiftEnter is enabled in desktop layout', () => {
 		expect(submitOnEnter({ sendByShiftEnter: true, shiftKey: true })).toBe(true);
 	});
 
-	it('does not submit on Enter when sendByShiftEnter is enabled', () => {
+	it('does not submit on Enter when sendByShiftEnter is enabled in desktop layout', () => {
 		expect(submitOnEnter({ sendByShiftEnter: true, shiftKey: false })).toBe(false);
 	});
 
@@ -55,90 +55,89 @@ describe('shouldSubmitOnEnter', () => {
 		);
 	});
 
-	it('ignores the mobile Shift+Enter preference in desktop layout', () => {
+	it('ignores mobileSendKey in desktop layout', () => {
 		expect(
 			submitOnEnter({
 				isMobile: false,
 				sendByShiftEnter: false,
-				mobileSendByShiftEnter: true,
-				shiftKey: false,
+				mobileSendKey: 'shift-enter',
 			}),
 		).toBe(true);
 		expect(
 			submitOnEnter({
 				isMobile: false,
 				sendByShiftEnter: true,
-				mobileSendByShiftEnter: false,
+				mobileSendKey: 'enter',
 				shiftKey: true,
 			}),
 		).toBe(true);
 	});
 
-	it('defaults mobile layout to Shift+Enter sending with hardware keyboard and Enter newline', () => {
+	it('defaults mobile layout to newline for both Enter and Shift+Enter (mobileSendKey none)', () => {
 		expect(submitOnEnter({ isMobile: true, sendByShiftEnter: false })).toBe(false);
-		expect(submitOnEnter({ isMobile: true, sendByShiftEnter: false, shiftKey: true })).toBe(true);
+		expect(submitOnEnter({ isMobile: true, sendByShiftEnter: false, shiftKey: true })).toBe(false);
+		expect(submitOnEnter({ isMobile: true, sendByShiftEnter: true, shiftKey: true })).toBe(false);
 		expect(
 			submitOnEnter({
 				isMobile: true,
-				sendByShiftEnter: false,
-				mobileSendByShiftEnter: true,
+				mobileSendKey: 'none',
 				shiftKey: true,
-			}),
-		).toBe(true);
-	});
-
-	it('uses mobileSendByShiftEnter rather than sendByShiftEnter in mobile layout', () => {
-		expect(
-			submitOnEnter({
-				isMobile: true,
-				sendByShiftEnter: true,
-				mobileSendByShiftEnter: false,
-				shiftKey: false,
-			}),
-		).toBe(true);
-		expect(
-			submitOnEnter({
-				isMobile: true,
-				sendByShiftEnter: true,
-				mobileSendByShiftEnter: false,
-				shiftKey: true,
-			}),
-		).toBe(false);
-		expect(
-			submitOnEnter({
-				isMobile: true,
-				sendByShiftEnter: false,
-				mobileSendByShiftEnter: true,
-				shiftKey: false,
+				softKeyboardVisible: false,
 			}),
 		).toBe(false);
 	});
 
-	it('guards auto-capitalized Shift+Enter while the mobile software keyboard is visible', () => {
-		expect(
-			submitOnEnter({
-				isMobile: true,
-				mobileSendByShiftEnter: true,
-				shiftKey: true,
-				softKeyboardVisible: true,
-			}),
-		).toBe(false);
-		expect(
-			submitOnEnter({
-				isMobile: true,
-				mobileSendByShiftEnter: false,
-				shiftKey: false,
-				softKeyboardVisible: true,
-			}),
-		).toBe(true);
+	it('uses Shift+Enter for sending on mobile when mobileSendKey is shift-enter', () => {
+		const base = { isMobile: true, mobileSendKey: 'shift-enter' as const, sendByShiftEnter: false };
+		expect(submitOnEnter({ ...base, shiftKey: false, softKeyboardVisible: false })).toBe(false);
+		expect(submitOnEnter({ ...base, shiftKey: true, softKeyboardVisible: false })).toBe(true);
+		expect(submitOnEnter({ ...base, shiftKey: false, softKeyboardVisible: true })).toBe(false);
+		expect(submitOnEnter({ ...base, shiftKey: true, softKeyboardVisible: true })).toBe(false);
+	});
+
+	it('uses Enter for sending on mobile when mobileSendKey is enter', () => {
+		const base = { isMobile: true, mobileSendKey: 'enter' as const, sendByShiftEnter: false };
+		expect(submitOnEnter({ ...base, shiftKey: false, softKeyboardVisible: false })).toBe(true);
+		expect(submitOnEnter({ ...base, shiftKey: true, softKeyboardVisible: false })).toBe(false);
+		expect(submitOnEnter({ ...base, shiftKey: false, softKeyboardVisible: true })).toBe(true);
+		expect(submitOnEnter({ ...base, shiftKey: true, softKeyboardVisible: true })).toBe(false);
+	});
+
+	it('guards auto-capitalized Shift+Enter with sendByShiftEnter on wide iPad desktop layout too', () => {
+		const base = { isMobile: false, sendByShiftEnter: true, shiftKey: true };
+		expect(submitOnEnter({ ...base, softKeyboardVisible: true })).toBe(false);
+		expect(submitOnEnter({ ...base, softKeyboardVisible: false })).toBe(true);
 		expect(
 			submitOnEnter({
 				isMobile: false,
-				sendByShiftEnter: true,
-				shiftKey: true,
+				sendByShiftEnter: false,
+				shiftKey: false,
 				softKeyboardVisible: true,
 			}),
 		).toBe(true);
+	});
+
+	it('never submits on Enter while composing in any mobileSendKey mode', () => {
+		for (const mobileSendKey of ['none', 'shift-enter', 'enter'] as const) {
+			expect(
+				submitOnEnter({
+					isMobile: true,
+					mobileSendKey,
+					isComposing: true,
+					shiftKey: false,
+					softKeyboardVisible: false,
+				}),
+			).toBe(false);
+			expect(
+				submitOnEnter({
+					isMobile: true,
+					mobileSendKey,
+					isComposing: true,
+					shiftKey: true,
+					softKeyboardVisible: false,
+				}),
+			).toBe(false);
+		}
 	});
 });
 
@@ -179,35 +178,74 @@ describe('resolveComposerEnterAction', () => {
 		expect(resolve({ ctrlKey: true, steerWithCtrlEnter: false, isMobile: true })).toBe('newline');
 	});
 
-	it('supports Ctrl+Enter and Cmd+Enter steering in mobile layout', () => {
-		expect(resolve({ isMobile: true, ctrlKey: true })).toBe('steer-preferred');
-		expect(resolve({ isMobile: true, metaKey: true })).toBe('steer-preferred');
-		expect(resolve({ isMobile: true, ctrlKey: true, isComposing: true })).toBe('newline');
+	it('keeps Enter and Shift+Enter on newline with mobileSendKey none while mod chords send or steer', () => {
+		const base = { isMobile: true, mobileSendKey: 'none' as const, softKeyboardVisible: false };
+		expect(resolve({ ...base })).toBe('newline');
+		expect(resolve({ ...base, shiftKey: true })).toBe('newline');
+		expect(resolve({ ...base, metaKey: true })).toBe('steer-preferred');
+		expect(resolve({ ...base, ctrlKey: true })).toBe('steer-preferred');
+		expect(resolve({ ...base, metaKey: true, steerWithCtrlEnter: false })).toBe('submit');
+	});
+
+	it('applies shift-enter and enter mobileSendKey modes in mobile layout', () => {
+		expect(resolve({ isMobile: true, mobileSendKey: 'shift-enter', shiftKey: true })).toBe(
+			'submit',
+		);
+		expect(resolve({ isMobile: true, mobileSendKey: 'shift-enter', shiftKey: false })).toBe(
+			'newline',
+		);
+		expect(resolve({ isMobile: true, mobileSendKey: 'enter', shiftKey: false })).toBe('submit');
+		expect(resolve({ isMobile: true, mobileSendKey: 'enter', shiftKey: true })).toBe('newline');
+	});
+
+	it('guards auto-capitalized Shift+Enter on wide iPad desktop layout with sendByShiftEnter', () => {
+		const wideIpad = { isMobile: false, sendByShiftEnter: true, softKeyboardVisible: true };
+		expect(resolve({ ...wideIpad, shiftKey: true })).toBe('newline');
+		expect(resolve({ ...wideIpad, shiftKey: false })).toBe('newline');
+		expect(resolve({ ...wideIpad, shiftKey: true, softKeyboardVisible: false })).toBe('submit');
+		expect(resolve({ ...wideIpad, shiftKey: false, ctrlKey: true })).toBe('steer-preferred');
+	});
+
+	it('preserves newlines during composition', () => {
+		expect(resolve({ ctrlKey: true, isComposing: true })).toBe('newline');
 		expect(resolve({ metaKey: true, isComposing: true })).toBe('newline');
 	});
 
-	it('submits Cmd+Enter and preserves Enter layout preferences in New Chat', () => {
+	it('submits Cmd+Enter and respects mobileSendKey in New Chat', () => {
 		const newChat = { allowModEnterSubmit: true, steerWithCtrlEnter: false };
 		expect(resolve({ ...newChat, metaKey: true })).toBe('submit');
 		expect(resolve({ ...newChat, metaKey: true, isMobile: true })).toBe('submit');
-		expect(resolve({ ...newChat, metaKey: true, steerWithCtrlEnter: true })).toBe('submit');
+		expect(resolve({ ...newChat, metaKey: true, isMobile: true, mobileSendKey: 'none' })).toBe(
+			'submit',
+		);
 		expect(resolve({ ...newChat, ctrlKey: true })).toBe('newline');
-		expect(resolve({ ...newChat, isMobile: true })).toBe('newline');
-		expect(resolve({ ...newChat, isMobile: true, shiftKey: true })).toBe('submit');
-		expect(resolve({ ...newChat, isMobile: true, shiftKey: true, softKeyboardVisible: true })).toBe(
+		expect(resolve({ ...newChat, isMobile: true, mobileSendKey: 'none' })).toBe('newline');
+		expect(resolve({ ...newChat, isMobile: true, mobileSendKey: 'none', shiftKey: true })).toBe(
 			'newline',
 		);
+		expect(resolve({ ...newChat, isMobile: true, mobileSendKey: 'enter', shiftKey: false })).toBe(
+			'submit',
+		);
 		expect(
-			resolve({ ...newChat, isMobile: true, mobileSendByShiftEnter: false, shiftKey: false }),
+			resolve({ ...newChat, isMobile: true, mobileSendKey: 'shift-enter', shiftKey: true }),
 		).toBe('submit');
+		expect(
+			resolve({
+				...newChat,
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				shiftKey: true,
+				softKeyboardVisible: true,
+			}),
+		).toBe('newline');
 	});
 });
 
 describe('resolveComposerKeydownAction', () => {
-	it('forwards event modifiers and mobile keyboard visibility to the Enter matrix', () => {
+	it('forwards event modifiers and mobile send preferences to the Enter matrix', () => {
 		const preferences = {
 			sendByShiftEnter: false,
-			mobileSendByShiftEnter: true,
+			mobileSendKey: 'shift-enter' as const,
 			steerWithCtrlEnter: true,
 			isMobile: true,
 		};

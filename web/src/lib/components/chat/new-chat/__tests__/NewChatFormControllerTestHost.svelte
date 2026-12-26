@@ -23,7 +23,7 @@
 		localSettings: {
 			allowDirectChats: false,
 			sendByShiftEnter: false,
-			mobileSendByShiftEnter: true,
+			mobileSendKey: 'none',
 			composerInputMode: 'source',
 			snippetTrigger: ';;',
 		},

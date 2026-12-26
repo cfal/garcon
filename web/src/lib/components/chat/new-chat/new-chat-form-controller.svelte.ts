@@ -39,7 +39,7 @@ export interface NewChatFormControllerOptions {
 		LocalSettingsStore,
 		| 'allowDirectChats'
 		| 'sendByShiftEnter'
-		| 'mobileSendByShiftEnter'
+		| 'mobileSendKey'
 		| 'composerInputMode'
 		| 'snippetTrigger'
 	>;
@@ -198,7 +198,7 @@ export class NewChatFormController {
 			event.key === 'Enter' &&
 			resolveComposerKeydownAction(event, {
 				sendByShiftEnter: this.#options.localSettings.sendByShiftEnter,
-				mobileSendByShiftEnter: this.#options.localSettings.mobileSendByShiftEnter,
+				mobileSendKey: this.#options.localSettings.mobileSendKey,
 				steerWithCtrlEnter: false,
 				isMobile: this.isMobile,
 				softKeyboardVisible: this.#options.appShell.keyboardHeight > 0,

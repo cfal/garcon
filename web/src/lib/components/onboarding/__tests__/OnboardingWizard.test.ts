@@ -192,9 +192,6 @@ describe('OnboardingWizard', () => {
 		await screen.findByRole('heading', { name: 'Writing and behavior' });
 		await fireEvent.click(screen.getByRole('radio', { name: 'Source' }));
 		await fireEvent.click(screen.getByRole('switch', { name: 'Send by Shift+Enter' }));
-		await fireEvent.click(
-			screen.getByRole('switch', { name: 'Send by Shift+Enter (mobile layout)' }),
-		);
 		await fireEvent.click(screen.getByRole('switch', { name: 'Auto-scroll' }));
 		await fireEvent.click(screen.getByRole('switch', { name: 'Reduce motion' }));
 		expect(localSettings.snapshot()).toMatchObject({
@@ -202,7 +199,6 @@ describe('OnboardingWizard', () => {
 			sidebarShowProjectPath: true,
 			chatListDock: 'right',
 			sendByShiftEnter: true,
-			mobileSendByShiftEnter: false,
 			autoScrollToBottom: false,
 			reduceMotion: true,
 		});

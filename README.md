@@ -87,7 +87,7 @@ See [Getting started](https://docs.garconcode.com/getting-started/) for a walkth
 
 ### Steering a running chat
 
-Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter to guide active work where supported. **Waiting to steer** means the guidance is queued. You can edit or remove it while it waits. Restarting the controller clears the queue. See [Queues and steering](https://docs.garconcode.com/queues-and-steering/).
+Queue a follow-up for the next turn or use `/steer` or Ctrl+Enter / Cmd+Enter to guide active work where supported. **Waiting to steer** means the guidance is queued. You can edit or remove it while it waits. Restarting the controller clears the queue. See [Queues and steering](https://docs.garconcode.com/queues-and-steering/).
 
 ## Remote Executors
 

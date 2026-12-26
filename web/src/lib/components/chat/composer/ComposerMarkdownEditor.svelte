@@ -34,16 +34,9 @@
 		planComposerMarkdownBlocks,
 		type ComposerMarkdownBlock,
 	} from './composer-markdown-blocks.js';
+	import { isAppleTouchWebKit } from '$lib/layout/apple-touch-webkit.js';
 
 	type DocumentNode = Editor['state']['doc'];
-
-	function isAppleTouchWebKit(): boolean {
-		if (typeof navigator === 'undefined') return false;
-		return (
-			/Apple Computer/.test(navigator.vendor) &&
-			(/Mobile\/\w+/.test(navigator.userAgent) || navigator.maxTouchPoints > 2)
-		);
-	}
 
 	let {
 		document: documentContent,
@@ -100,7 +93,10 @@
 		appliedViewOptions = viewOptions;
 		const appleTouchWebKit = isAppleTouchWebKit();
 		let lastCompositionEndAt: number | null = null;
-		const handledInDomKeydown = new WeakSet<KeyboardEvent>();
+		const clearPmCompositionEndedAt = (view: Editor['view']) => {
+			const input = (view as typeof view & { input?: { compositionEndedAt?: number } }).input;
+			if (input) input.compositionEndedAt = -2e8;
+		};
 		const extensions = composerMarkdownEditorExtensions();
 		const cache = new ComposerMarkdownCache(composerMarkdownCodec.serialize);
 		let original: readonly DocumentNode[] = [];
@@ -302,13 +298,6 @@
 					'aria-multiline': 'true',
 				}),
 				handleKeyDown(_view, event) {
-					if (handledInDomKeydown.has(event)) {
-						handledInDomKeydown.delete(event);
-						if (event.defaultPrevented) return true;
-						if (event.key === 'Enter')
-							return mountedEditor.commands.command(composerMarkdownNewline);
-						return false;
-					}
 					if (readOnly && event.key === 'Enter') {
 						event.preventDefault();
 						return true;
@@ -334,39 +323,45 @@
 						return false;
 					},
 					keydown(view, event) {
-						if (event.isComposing || view.composing || event.keyCode === 229) return true;
-						if (
+						if (event.isComposing || view.composing) return true;
+						if (event.keyCode === 229) {
+							if (lastCompositionEndAt !== null) {
+								lastCompositionEndAt = null;
+								clearPmCompositionEndedAt(view);
+							}
+							return true;
+						}
+						const appleEnter =
 							appleTouchWebKit &&
 							event.isTrusted &&
 							event.cancelable &&
 							event.key === 'Enter' &&
+							event.keyCode === 13 &&
 							!event.ctrlKey &&
 							!event.altKey &&
-							!event.metaKey
-						) {
-							if (readOnly) {
-								event.preventDefault();
-								return true;
-							}
-							if (
-								lastCompositionEndAt !== null &&
-								Math.abs(Date.now() - lastCompositionEndAt) < 500
-							) {
+							!event.metaKey;
+						if (lastCompositionEndAt !== null) {
+							if (appleEnter && Math.abs(Date.now() - lastCompositionEndAt) < 500) {
 								lastCompositionEndAt = null;
+								clearPmCompositionEndedAt(view);
 								return true;
 							}
-							(
-								view as typeof view & { domObserver?: { forceFlush?: () => void } }
-							).domObserver?.forceFlush?.();
-							if (onCompletionKeydown(event)) {
-								event.preventDefault();
-								return true;
-							}
-							handledInDomKeydown.add(event);
-							onComposerKeydown(event);
-							return event.defaultPrevented;
+							lastCompositionEndAt = null;
 						}
-						return false;
+						if (!appleEnter) return false;
+						if (readOnly) {
+							event.preventDefault();
+							return true;
+						}
+						(
+							view as typeof view & { domObserver?: { forceFlush?: () => void } }
+						).domObserver?.forceFlush?.();
+						if (onCompletionKeydown(event)) {
+							event.preventDefault();
+							return true;
+						}
+						onComposerKeydown(event);
+						return event.defaultPrevented;
 					},
 					paste(view, event) {
 						event.preventDefault();

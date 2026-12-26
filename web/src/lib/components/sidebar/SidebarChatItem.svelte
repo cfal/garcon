@@ -359,6 +359,7 @@
 					data-sidebar-touch-drag-ignore
 					class={mobileMenuTriggerClass}
 					onclick={handleMobileMenuClick}
+					oncontextmenu={handleRightClick}
 					aria-label={m.sidebar_chat_more_actions()}
 				>
 					<EllipsisVertical class="size-4" />

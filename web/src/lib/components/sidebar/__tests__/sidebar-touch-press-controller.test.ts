@@ -438,6 +438,43 @@ describe('sidebar touch press', () => {
 		expect(onSelect).toHaveBeenCalledOnce();
 	});
 
+	it('prevents contextmenu throughout a pending touch press and removes the guard once it ends', () => {
+		vi.useFakeTimers();
+		const { row, onActivate, onSelect, dispose } = setup({ selectable: true });
+		let defaultPreventedAtBubble: boolean | undefined;
+		const bubbleListener = (event: Event) => {
+			defaultPreventedAtBubble = event.defaultPrevented;
+		};
+		row.addEventListener('contextmenu', bubbleListener);
+		try {
+			expect(
+				row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+			).toBe(true);
+			expect(defaultPreventedAtBubble).toBe(false);
+
+			row.dispatchEvent(touch('touchstart', 0));
+			vi.advanceTimersByTime(200);
+			expect(onActivate).not.toHaveBeenCalled();
+			expect(onSelect).not.toHaveBeenCalled();
+
+			defaultPreventedAtBubble = undefined;
+			expect(
+				row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+			).toBe(false);
+			expect(defaultPreventedAtBubble).toBe(true);
+
+			window.dispatchEvent(touch('touchend', 0));
+			defaultPreventedAtBubble = undefined;
+			expect(
+				row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })),
+			).toBe(true);
+			expect(defaultPreventedAtBubble).toBe(false);
+		} finally {
+			row.removeEventListener('contextmenu', bubbleListener);
+			dispose();
+		}
+	});
+
 	it('ignores presses on rows that can neither reorder nor select', () => {
 		const { row, onSelect, onActivate } = setup({ reorderable: false });
 		row.dispatchEvent(touch('touchstart', 0));

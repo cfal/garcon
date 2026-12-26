@@ -34,11 +34,11 @@ function stubCssSupport(supported: boolean) {
 }
 
 afterEach(() => {
-	for (const cleanup of cleanups.splice(0)) cleanup();
-	for (const element of mounted.splice(0)) element.remove();
-	window.getSelection()?.removeAllRanges();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+	for (const cleanup of cleanups.splice(0)) cleanup();
+	for (const element of mounted.splice(0)) element.remove();
+	window.getSelection()?.removeAllRanges?.();
 });
 
 describe('bindIosContextMenuSuppression', () => {
@@ -128,10 +128,6 @@ describe('bindIosContextMenuSuppression', () => {
 		['link descendant', '<a href="https://example.test/item"><span>Open</span></a>'],
 		['image', '<img alt="Preview" />'],
 		['terminal child', '<div class="xterm"><div class="xterm-screen">term</div></div>'],
-		[
-			'data-native-context-menu child',
-			'<div data-native-context-menu><button type="button">Native</button></div>',
-		],
 	])('preserves native context menu for %s', (_label, html) => {
 		bind();
 		const container = attach(html);
@@ -169,21 +165,68 @@ describe('bindIosContextMenuSuppression', () => {
 		expect(contextMenuAllowed(bareAnchor)).toBe(false);
 	});
 
-	it('preserves native context menu during an active non-collapsed page text selection', () => {
+	it('preserves native menu only at the selected text and suppresses unrelated chrome while selected', () => {
 		bind();
-		const paragraph = attach('<p>Selected transcript words</p>');
+		const pane = attach('<div><p><span>Selected transcript words</span> unselected tail</p></div>');
+		const selected = pane.querySelector('span')!;
+		const paragraph = pane.querySelector('p')!;
+		const tail = paragraph.querySelector('span')?.nextSibling as Node;
+		const unrelated = attach(
+			'<div data-workspace-window-titlebar><button type="button">Other pane chrome</button></div>',
+		);
 		const range = document.createRange();
-		range.selectNodeContents(paragraph);
+		range.selectNodeContents(selected);
 		const selection = window.getSelection()!;
 		selection.removeAllRanges();
 		selection.addRange(range);
 
 		expect(selection.isCollapsed).toBe(false);
 		expect(selection.toString()).toBe('Selected transcript words');
+		expect(contextMenuAllowed(selected)).toBe(true);
+		expect(contextMenuAllowed(selected.firstChild!)).toBe(true);
 		expect(contextMenuAllowed(paragraph)).toBe(true);
 
+		expect(contextMenuAllowed(unrelated)).toBe(false);
+		expect(contextMenuAllowed(unrelated.querySelector('button')!)).toBe(false);
+		expect(contextMenuAllowed(tail)).toBe(false);
+
 		selection.removeAllRanges();
-		expect(contextMenuAllowed(paragraph)).toBe(false);
+		expect(contextMenuAllowed(selected)).toBe(false);
+	});
+
+	it('scopes selection exemption through containsNode when ranges are unavailable', () => {
+		bind();
+		const selectedBox = attach('<div>Selected</div>');
+		const otherChrome = attach('<div>Chrome</div>');
+		const containsNode = vi.fn((node: Node, partial?: boolean) => {
+			return partial === true && node === selectedBox;
+		});
+		vi.spyOn(window, 'getSelection').mockReturnValue({
+			isCollapsed: false,
+			toString: () => 'Selected',
+			rangeCount: 0,
+			containsNode,
+		} as unknown as Selection);
+
+		expect(contextMenuAllowed(selectedBox)).toBe(true);
+		expect(contextMenuAllowed(otherChrome)).toBe(false);
+		expect(containsNode).toHaveBeenCalledWith(selectedBox, true);
+	});
+
+	it('falls back to anchor and focus containment when range and containsNode APIs are absent', () => {
+		bind();
+		const selectedBox = attach('<div>Fallback selection</div>');
+		const otherChrome = attach('<div>Other chrome</div>');
+		const getSelection = vi.spyOn(window, 'getSelection');
+		getSelection.mockReturnValue({
+			isCollapsed: false,
+			toString: () => 'Fallback',
+			anchorNode: selectedBox.firstChild,
+			focusNode: selectedBox.firstChild,
+		} as unknown as Selection);
+
+		expect(contextMenuAllowed(selectedBox)).toBe(true);
+		expect(contextMenuAllowed(otherChrome)).toBe(false);
 	});
 
 	it('cancels context menu for collapsed selections', () => {

@@ -1,3 +1,4 @@
+import { NATIVE_SCROLL_SETTLE_DELAY_MS } from '$lib/chat/transcript/conversation-native-scroll-settlement.js';
 import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
@@ -616,6 +617,53 @@ describe('ConversationPanel', () => {
 			(screen.getByRole('button', { name: 'Change project path: /project' }) as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
+	});
+
+	it('keeps feed wheel momentum through nested scrolling and pinch zoom', async () => {
+		const { panel } = makePanel();
+		const attach = vi.spyOn(panel, 'attachPresentation');
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: chat(),
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		await waitFor(() => expect(attach.mock.calls[0]?.[0].getViewport()).toBeTruthy());
+		const port = attach.mock.calls[0]![0];
+		const feed = port.getScrollContainer()!;
+		const activity = vi.spyOn(port.getViewport()!, 'setNativeScrollActivity');
+		const row = feed.appendChild(document.createElement('div'));
+		const nested = row.appendChild(document.createElement('pre'));
+		nested.style.overflowY = 'auto';
+		Object.defineProperties(nested, { clientHeight: { value: 40 }, scrollHeight: { value: 100 } });
+		nested.scrollTop = 20;
+		const wheel = (target: HTMLElement, ctrlKey = false) => {
+			const event = new WheelEvent('wheel', { bubbles: true, deltaY: -10 });
+			Object.defineProperty(event, 'ctrlKey', { value: ctrlKey });
+			target.dispatchEvent(event);
+			expect(activity.mock.calls).toEqual([['coasting']]);
+		};
+		vi.useFakeTimers();
+		vi.stubGlobal('CSS', { supports: (property: string, value: string) =>
+			property === '-webkit-touch-callout' && value === 'none' });
+		try {
+			wheel(row);
+			wheel(row);
+			wheel(nested);
+			wheel(row);
+			wheel(row, true);
+			wheel(nested);
+			vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
+			expect(activity.mock.calls).toEqual([['coasting']]);
+			vi.advanceTimersByTime(1);
+			expect(activity.mock.calls).toEqual([['coasting'], ['idle']]);
+		} finally {
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+			rendered.unmount();
+		}
 	});
 
 	it('keeps the presentation attached when its viewport becomes available', async () => {

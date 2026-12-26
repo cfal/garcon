@@ -5,6 +5,7 @@
 	import PromptComposer from '../PromptComposer.svelte';
 	import ComposerAvailabilityNotice from '../ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
+	import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 	import { chatDockFrameClass } from '$lib/chat/conversation/chat-max-width.js';
 	import AgentsButton from '../../AgentsButton.svelte';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
@@ -102,7 +103,7 @@
 		allowDirectChats?: boolean;
 		reduceMotion?: boolean;
 		sendByShiftEnter?: boolean;
-		mobileSendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
 		isMobile?: boolean;
 		keyboardHeight?: number;
 		inheritsQueuedOwner?: boolean;
@@ -159,7 +160,7 @@
 		allowDirectChats = false,
 		reduceMotion = false,
 		sendByShiftEnter = false,
-		mobileSendByShiftEnter = true,
+		mobileSendKey = 'none',
 		isMobile = false,
 		keyboardHeight = 0,
 		inheritsQueuedOwner = false,
@@ -380,8 +381,8 @@
 		get sendByShiftEnter() {
 			return sendByShiftEnter;
 		},
-		get mobileSendByShiftEnter() {
-			return mobileSendByShiftEnter;
+		get mobileSendKey() {
+			return mobileSendKey;
 		},
 		get steerWithCtrlEnter() {
 			return steerWithCtrlEnter;

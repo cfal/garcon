@@ -833,7 +833,7 @@ describe('formatted composer integration', () => {
 		it('submits Shift+Enter on mobile layout hardware keyboard while keeping Enter newline', async () => {
 			const { editor, onsubmit } = await formatted({
 				source: 'Draft text',
-				testHostProps: { isMobile: true, mobileSendByShiftEnter: true },
+				testHostProps: { isMobile: true, mobileSendKey: 'shift-enter' },
 			});
 			const rich = richEditor(editor);
 
@@ -843,6 +843,27 @@ describe('formatted composer integration', () => {
 
 			trustedEnter(editor, { shiftKey: true });
 			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('keeps Shift+Enter and Enter as newlines in mobile layout by default (mobileSendKey none)', async () => {
+			const { editor, textarea, onsubmit } = await formatted({
+				source: 'Ship **two**',
+				testHostProps: { isMobile: true, sendByShiftEnter: false },
+			});
+			const rich = richEditor(editor);
+
+			trustedEnter(editor, { shiftKey: true });
+			expect(onsubmit).not.toHaveBeenCalled();
+			await act(() => {
+				rich.commands.insertContent('between');
+			});
+			trustedEnter(editor, { shiftKey: false });
+
+			expect(onsubmit).not.toHaveBeenCalled();
+			expect(rich.state.doc.textContent).toContain('between');
+			expect(textarea.value).toContain('between');
+			expect(textarea.value).not.toBe('Ship **two**');
+			expect(textarea.value).toMatch(/Ship \*\*two\*\*[\s\S]*between/);
 		});
 
 		it('steers Cmd+Enter on mobile layout formatted composer without inserting a newline', async () => {

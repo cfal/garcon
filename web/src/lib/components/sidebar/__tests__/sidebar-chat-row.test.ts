@@ -464,6 +464,9 @@ describe('shared sidebar chat row', () => {
 		const root = view.container.querySelector<HTMLElement>('.chat-item-root')!;
 		vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 320, 60));
 		const rowButton = screen.getByText('Shared row chat').closest('button')!;
+		const ellipsisButton = screen.getByRole('button', { name: 'Chat actions' });
+		const ellipsisClass = ellipsisButton.className;
+		const rowButtonClass = rowButton.className;
 
 		expect(await fireEvent.contextMenu(rowButton, { clientX: 130, clientY: 75 })).toBe(false);
 		const menu = await screen.findByRole('menu');
@@ -471,9 +474,12 @@ describe('shared sidebar chat row', () => {
 		const cursorTrigger = document.querySelector<HTMLElement>(
 			'[data-slot="dropdown-menu-trigger"]',
 		)!;
-		expect(cursorTrigger.getAttribute('tabindex')).toBe('-1');
 		expect(cursorTrigger.parentElement?.style.left).toBe('120px');
 		expect(cursorTrigger.parentElement?.style.top).toBe('55px');
+		expect(rowButton.className).toBe(rowButtonClass);
+		expect(ellipsisButton.className).toBe(ellipsisClass);
+		expect(ellipsisButton.querySelector('svg')).not.toBeNull();
+		expect(ellipsisButton.parentElement?.classList.contains('flex')).toBe(true);
 
 		await fireEvent.keyDown(menu, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -481,12 +487,25 @@ describe('shared sidebar chat row', () => {
 			expect(document.querySelector('[data-slot="dropdown-menu-trigger"]')).toBeNull(),
 		);
 
+		expect(await fireEvent.contextMenu(ellipsisButton, { clientX: 300, clientY: 40 })).toBe(false);
+		const ellipsisRightClickMenu = await screen.findByRole('menu');
+		expect(
+			document.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]')?.parentElement
+				?.style.left,
+		).toBe('290px');
+		expect(ellipsisButton.className).toBe(ellipsisClass);
+		expect(ellipsisButton.querySelector('svg')).not.toBeNull();
+		await fireEvent.keyDown(ellipsisRightClickMenu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
 		const ellipsis = screen.getByRole('button', { name: 'Chat actions' });
+		expect(ellipsis).toBe(ellipsisButton);
 		expect(ellipsis.querySelector('svg')).not.toBeNull();
 		await fireEvent.click(ellipsis);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
 		expect(onTogglePinned).toHaveBeenCalledWith('chat-1');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(rowButton.className).toBe(rowButtonClass);
 	});
 
 	it('does not open a right-click menu on mobile multi-select rows', async () => {

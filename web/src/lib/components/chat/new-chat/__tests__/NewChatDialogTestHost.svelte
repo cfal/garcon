@@ -49,7 +49,7 @@
 	setNewChatPromptDrafts(new NewChatPromptDraftStore());
 	setLocalSettings({
 		sendByShiftEnter: false,
-		mobileSendByShiftEnter: true,
+		mobileSendKey: 'none',
 	} as never);
 	setRemoteSettings(createRemoteSettingsStore());
 	setNotifications(createNotificationsStore());

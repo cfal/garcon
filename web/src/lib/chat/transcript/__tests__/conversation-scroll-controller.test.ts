@@ -636,7 +636,7 @@ describe('ConversationScrollController', () => {
 		expect(viewport.setNativeScrollActivity).toHaveBeenLastCalledWith('idle');
 	});
 
-	it('fetches immediately but defers page application through post-touch momentum', async () => {
+	it.each(['native-touch', 'native-wheel'] as const)('defers staged page application through %s momentum', async source => {
 		vi.useFakeTimers();
 		let applied = false;
 		const clock = mutationClock();
@@ -657,13 +657,18 @@ describe('ConversationScrollController', () => {
 			scroller: { clientHeight: 400, scrollTop: 700 },
 		});
 
-		fixture.controller.noteNativeTouchLifecycle('move');
-		fixture.controller.noteUserScrollIntent('earlier', 'native-touch');
+		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('move');
+		else fixture.controller.noteNativeWheelScroll();
+		fixture.controller.noteUserScrollIntent('earlier', source);
 		const request = fixture.controller.requestPage('earlier', 'scroll');
 
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
 		expect(applied).toBe(false);
-		fixture.controller.noteNativeTouchLifecycle('end');
+		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('end');
+		else {
+			fixture.controller.noteNativeWheelScroll();
+			fixture.controller.noteUserScrollIntent('earlier', source);
+		}
 		await vi.advanceTimersByTimeAsync(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
 		expect(applied).toBe(false);
 
@@ -676,7 +681,7 @@ describe('ConversationScrollController', () => {
 		await expect(request).resolves.toBe('loaded');
 		expect(applied).toBe(true);
 		expect(fixture.viewport.setNativeScrollActivity.mock.calls).toEqual([
-			['dragging'],
+			...(source === 'native-touch' ? [['dragging']] : []),
 			['coasting'],
 			['idle'],
 		]);

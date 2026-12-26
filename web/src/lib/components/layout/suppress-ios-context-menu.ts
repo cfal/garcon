@@ -1,3 +1,5 @@
+import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
+
 const NATIVE_CONTEXT_MENU_SELECTOR = [
 	'input',
 	'textarea',
@@ -7,16 +9,7 @@ const NATIVE_CONTEXT_MENU_SELECTOR = [
 	'a[href]',
 	'img',
 	'.xterm',
-	'[data-native-context-menu]',
 ].join(', ');
-
-function isIosWebKit(): boolean {
-	return (
-		typeof CSS !== 'undefined' &&
-		typeof CSS.supports === 'function' &&
-		CSS.supports('-webkit-touch-callout', 'none')
-	);
-}
 
 function targetElement(target: EventTarget | null): Element | null {
 	if (target instanceof Element) return target;
@@ -24,12 +17,35 @@ function targetElement(target: EventTarget | null): Element | null {
 	return null;
 }
 
-function hasPageTextSelection(): boolean {
+function endpointTouchesTarget(target: Node, endpoint: Node | null): boolean {
+	return endpoint !== null && (target.contains(endpoint) || endpoint.contains(target));
+}
+
+function selectionIntersectsTarget(selection: Selection, target: Node): boolean {
+	if (typeof selection.getRangeAt === 'function' && selection.rangeCount > 0) {
+		let checkedRanges = false;
+		for (let index = 0; index < selection.rangeCount; index++) {
+			const range = selection.getRangeAt(index);
+			if (typeof range?.intersectsNode !== 'function') continue;
+			checkedRanges = true;
+			if (range.intersectsNode(target)) return true;
+		}
+		if (checkedRanges) return false;
+	}
+	if (typeof selection.containsNode === 'function') {
+		return selection.containsNode(target, true);
+	}
+	return (
+		endpointTouchesTarget(target, selection.anchorNode) ||
+		endpointTouchesTarget(target, selection.focusNode)
+	);
+}
+
+function hasSelectionAtTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof Node)) return false;
 	const selection = window.getSelection();
 	if (!selection || selection.isCollapsed || selection.toString().length === 0) return false;
-	const { anchorNode, focusNode } = selection;
-	if (!anchorNode || !focusNode) return false;
-	return document.contains(anchorNode) && document.contains(focusNode);
+	return selectionIntersectsTarget(selection, target);
 }
 
 export function bindIosContextMenuSuppression(override?: boolean): (() => void) | undefined {
@@ -39,7 +55,7 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	function handler(event: MouseEvent): void {
 		if (event.defaultPrevented) return;
 		if (targetElement(event.target)?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
-		if (hasPageTextSelection()) return;
+		if (hasSelectionAtTarget(event.target)) return;
 		event.preventDefault();
 	}
 

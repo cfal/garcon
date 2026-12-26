@@ -68,7 +68,7 @@ function mount(
 	const onSteer = vi.fn();
 	const mergedPreferences = {
 		sendByShiftEnter: false,
-		mobileSendByShiftEnter: true,
+		mobileSendKey: 'none' as const,
 		steerWithCtrlEnter: true,
 		isMobile: true,
 		softKeyboardVisible: false,
@@ -102,9 +102,9 @@ function mount(
 	return { editor, view: editor.view, onChange, onComposerKeydown, onSubmit, onSteer, dom };
 }
 
-function pressEnter(
+function pressKey(
 	dom: HTMLElement,
-	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean } = {},
+	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean },
 ): KeyboardEvent {
 	const { trusted = true, ...eventInit } = init;
 	const event = new KeyboardEvent('keydown', {
@@ -119,6 +119,18 @@ function pressEnter(
 	return event;
 }
 
+function pressEnter(
+	dom: HTMLElement,
+	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean } = {},
+): KeyboardEvent {
+	return pressKey(dom, init);
+}
+
+function endComposition(dom: HTMLElement): void {
+	dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+	dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+}
+
 function hardBreakCount(view: EditorView): number {
 	let count = 0;
 	view.state.doc.descendants((node) => {
@@ -128,9 +140,9 @@ function hardBreakCount(view: EditorView): number {
 }
 
 describe('ComposerMarkdownEditor on iPad WebKit', () => {
-	it('submits trusted Enter on iPad mobile layout when Enter-to-send is enabled without inserting a newline', () => {
+	it('submits trusted Enter on iPad when mobileSendKey is enter without inserting a newline', () => {
 		const { view, dom, onComposerKeydown, onSubmit, onSteer, onChange } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 		});
 		const domObserver = (view as unknown as { domObserver: { forceFlush: () => void } })
 			.domObserver;
@@ -153,8 +165,30 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
-	it('submits trusted Shift+Enter on iPad mobile hardware keyboard by default', () => {
-		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft');
+	it('keeps Enter and Shift+Enter on iPad mobile as newlines by default (mobileSendKey none)', () => {
+		const { dom, onComposerKeydown, onSubmit, onChange } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'none', sendByShiftEnter: true },
+		});
+
+		pressEnter(dom);
+		vi.advanceTimersByTime(250);
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onChange).toHaveBeenCalledOnce();
+		const afterFirst = onChange.mock.lastCall?.[0];
+
+		pressEnter(dom, { shiftKey: true });
+		vi.advanceTimersByTime(250);
+		expect(onComposerKeydown).toHaveBeenCalledTimes(2);
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onChange.mock.calls.length).toBeGreaterThan(1);
+		expect(onChange.mock.lastCall?.[0]).not.toBe(afterFirst);
+	});
+
+	it('submits trusted Shift+Enter on iPad mobile hardware keyboard for shift-enter', () => {
+		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'shift-enter', softKeyboardVisible: false },
+		});
 
 		const event = pressEnter(dom, { shiftKey: true });
 
@@ -166,7 +200,7 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 
 	it('submits trusted Enter on iPad desktop layout with hardware keyboard instead of forcing newline', () => {
 		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
-			preferences: { isMobile: false, sendByShiftEnter: false, mobileSendByShiftEnter: true },
+			preferences: { isMobile: false, sendByShiftEnter: false, mobileSendKey: 'shift-enter' },
 		});
 
 		const event = pressEnter(dom, { shiftKey: false });
@@ -178,20 +212,19 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(hardBreakCount(view)).toBe(0);
 	});
 
-	it('delivers newline Enter only once to onComposerKeydown and inserts one newline', () => {
-		const { view, dom, onComposerKeydown, onSubmit } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: true },
+	it('falls back to handleKeyDown once when trusted Enter omits keyCode (keyCode 0)', () => {
+		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 		});
 
-		pressEnter(dom, { shiftKey: false });
-		expect(onComposerKeydown).toHaveBeenCalledOnce();
-		expect(onSubmit).not.toHaveBeenCalled();
+		const event = pressEnter(dom, { keyCode: 0 });
 
+		expect(event.defaultPrevented).toBe(true);
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
 		vi.advanceTimersByTime(1_000);
-
-		expect(onComposerKeydown).toHaveBeenCalledOnce();
-		expect(onSubmit).not.toHaveBeenCalled();
-		expect(hardBreakCount(view)).toBe(1);
+		expect(hardBreakCount(view)).toBe(0);
+		expect(onSubmit).toHaveBeenCalledOnce();
 	});
 
 	it('routes Cmd+Enter on iPad through handleKeyDown to steer or submit without a newline', () => {
@@ -215,32 +248,96 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 		expect(hardBreakCount(submitting.view)).toBe(0);
 	});
 
-	it('suppresses only the first Enter within 500ms after compositionend', () => {
+	it('handles compositionend -> confirming Enter -> immediate newline Enter within 500ms via replay', () => {
 		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'none' },
 		});
 
-		dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-		dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+		endComposition(dom);
 		vi.advanceTimersByTime(100);
-		pressEnter(dom);
+		const confirming = pressEnter(dom);
+		expect(confirming.defaultPrevented).toBe(false);
 		expect(onComposerKeydown).not.toHaveBeenCalled();
 		expect(onSubmit).not.toHaveBeenCalled();
 		expect(hardBreakCount(view)).toBe(0);
 
-		const secondEnter = pressEnter(dom);
-		expect(secondEnter.defaultPrevented).toBe(true);
+		vi.advanceTimersByTime(50);
+		pressEnter(dom);
 		expect(onComposerKeydown).toHaveBeenCalledOnce();
+		expect(onSubmit).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(300);
+		expect(hardBreakCount(view)).toBe(1);
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onComposerKeydown).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ steerWithCtrlEnter: true, steers: true },
+		{ steerWithCtrlEnter: false, steers: false },
+	])(
+		'handles compositionend -> confirming Enter -> immediate Cmd+Enter within 500ms (steers: $steers)',
+		({ steerWithCtrlEnter, steers }) => {
+			const { view, dom, onSubmit, onSteer, onComposerKeydown } = mount('Draft', {
+				preferences: { isMobile: true, mobileSendKey: 'none', steerWithCtrlEnter },
+			});
+
+			endComposition(dom);
+			vi.advanceTimersByTime(100);
+			pressEnter(dom);
+			expect(onSubmit).not.toHaveBeenCalled();
+			expect(onSteer).not.toHaveBeenCalled();
+
+			vi.advanceTimersByTime(50);
+			const cmdEnter = pressEnter(dom, { metaKey: true });
+
+			expect(cmdEnter.defaultPrevented).toBe(true);
+			expect(onSteer).toHaveBeenCalledTimes(steers ? 1 : 0);
+			expect(onSubmit).toHaveBeenCalledTimes(steers ? 0 : 1);
+			expect(onComposerKeydown).toHaveBeenCalledOnce();
+			expect(hardBreakCount(view)).toBe(0);
+		},
+	);
+
+	it('handles compositionend -> Enter(229) -> Shift -> Shift+Enter within 500ms by submitting', () => {
+		const { view, dom, onSubmit } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'shift-enter' },
+		});
+
+		endComposition(dom);
+		vi.advanceTimersByTime(50);
+		pressEnter(dom, { keyCode: 229 });
+		vi.advanceTimersByTime(20);
+		pressKey(dom, { key: 'Shift', keyCode: 16 });
+		vi.advanceTimersByTime(30);
+		const shiftEnter = pressEnter(dom, { shiftKey: true });
+
+		expect(shiftEnter.defaultPrevented).toBe(true);
+		expect(onSubmit).toHaveBeenCalledOnce();
+		expect(hardBreakCount(view)).toBe(0);
+	});
+
+	it('handles compositionend -> non-Enter key a -> submit Enter within 500ms by submitting', () => {
+		const { dom, onSubmit } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
+
+		endComposition(dom);
+		vi.advanceTimersByTime(50);
+		pressKey(dom, { key: 'a', keyCode: 65 });
+		vi.advanceTimersByTime(50);
+		const enter = pressEnter(dom);
+
+		expect(enter.defaultPrevented).toBe(true);
 		expect(onSubmit).toHaveBeenCalledOnce();
 	});
 
 	it('allows Enter to submit once 500ms have elapsed after compositionend', () => {
 		const { dom, onSubmit } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 		});
 
-		dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-		dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+		endComposition(dom);
 		vi.advanceTimersByTime(600);
 		pressEnter(dom);
 
@@ -249,11 +346,11 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 
 	it('never submits during active IME composition or keyCode 229 on iPad', () => {
 		const { dom, onSubmit, onComposerKeydown } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 		});
 
 		pressEnter(dom, { isComposing: true, keyCode: 13 });
-		pressEnter(dom, { key: 'Process', keyCode: 229 });
+		pressEnter(dom, { key: 'Enter', keyCode: 229 });
 		vi.advanceTimersByTime(1_000);
 
 		expect(onSubmit).not.toHaveBeenCalled();
@@ -262,7 +359,7 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 
 	it('keeps untrusted replayed Enter on iPad as a newline without submitting', () => {
 		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 		});
 
 		pressEnter(dom, { trusted: false, shiftKey: true });
@@ -274,7 +371,10 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 	});
 
 	it('consumes readOnly Enter on iPad before newline or submission', () => {
-		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', { readOnly: true });
+		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
+			readOnly: true,
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
 
 		const event = pressEnter(dom);
 
@@ -290,7 +390,7 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 			return true;
 		});
 		const { view, dom, onSubmit, onComposerKeydown } = mount('Draft', {
-			preferences: { isMobile: true, mobileSendByShiftEnter: false },
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
 			onCompletionKeydown,
 		});
 

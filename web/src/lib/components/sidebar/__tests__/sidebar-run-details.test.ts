@@ -482,36 +482,55 @@ describe('SidebarRunMenu right-click and icons', () => {
 		const itemEl = mobile.container.firstElementChild as HTMLElement;
 		vi.spyOn(itemEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 360, 76));
 		const mobileTrigger = mobile.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
-		const mobileAnchor = mobileTrigger.parentElement as HTMLElement;
-		expect(mobileAnchor.classList.contains('flex')).toBe(true);
+		const inFlowWrapper = mobileTrigger.parentElement as HTMLElement;
+		const inFlowWrapperClass = inFlowWrapper.className;
+		const inFlowTriggerClass = mobileTrigger.className;
+		vi.spyOn(mobileTrigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(326, 20, 44, 76));
+		expect(inFlowWrapper.classList.contains('flex')).toBe(true);
+		expect(inFlowWrapper.classList.contains('absolute')).toBe(false);
 		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
 		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileTrigger.tabIndex).toBe(0);
 
 		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 90, clientY: 50 })).toBe(false);
 		await screen.findByRole('menu');
 		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
-		expect(mobileTrigger.getAttribute('tabindex')).toBe('-1');
-		expect(mobileAnchor.classList.contains('absolute')).toBe(true);
-		expect(mobileAnchor.classList.contains('flex')).toBe(false);
-		expect(mobileAnchor.style.left).toBe('80px');
-		expect(mobileAnchor.style.top).toBe('30px');
+		expect(mobileTrigger.getAttribute('data-state')).toBe('open');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileTrigger.tabIndex).toBe(0);
+
+		const cursorTrigger = document.querySelector<HTMLElement>(
+			'[data-slot="dropdown-menu-trigger"]',
+		)!;
+		expect(cursorTrigger).not.toBe(mobileTrigger);
+		const cursorAnchor = cursorTrigger.parentElement as HTMLElement;
+		expect(cursorAnchor.classList.contains('absolute')).toBe(true);
+		expect(cursorAnchor.style.left).toBe('80px');
+		expect(cursorAnchor.style.top).toBe('30px');
 
 		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-		await waitFor(() => expect(mobileTrigger.getAttribute('tabindex')).toBe('0'));
-		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false');
-		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
-		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
-		expect(mobileAnchor.classList.contains('flex')).toBe(true);
-		expect(mobileAnchor.style.left).toBe('');
+		await waitFor(() => expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false'));
+		expect(mobileTrigger.getAttribute('data-state')).toBe('closed');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
 
 		await fireEvent.click(mobileTrigger);
 		await screen.findByRole('menu');
 		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
-		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
-		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
-		expect(mobileAnchor.classList.contains('flex')).toBe(true);
-		expect(mobileAnchor.style.left).toBe('');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		const ellipsisCursorAnchor = document.querySelector<HTMLElement>(
+			'[data-slot="dropdown-menu-trigger"]',
+		)!.parentElement as HTMLElement;
+		expect(ellipsisCursorAnchor.style.left).toBe('316px');
+		expect(ellipsisCursorAnchor.style.top).toBe('76px');
 	});
 });
 

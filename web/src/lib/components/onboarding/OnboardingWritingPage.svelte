@@ -13,7 +13,6 @@
 	] as const;
 	const behaviorOptions = [
 		{ key: 'sendByShiftEnter', label: m.settings_chat_send_by_shift_enter },
-		{ key: 'mobileSendByShiftEnter', label: m.settings_chat_send_by_shift_enter_mobile },
 		{ key: 'autoScrollToBottom', label: m.settings_chat_auto_scroll_to_bottom },
 		{ key: 'reduceMotion', label: m.settings_chat_reduce_motion },
 	] as const;

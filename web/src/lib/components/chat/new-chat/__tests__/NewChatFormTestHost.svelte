@@ -3,6 +3,7 @@
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 	import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
+	import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 	import NewChatForm from '../NewChatForm.svelte';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 	import {
@@ -59,7 +60,7 @@
 		executionPolicy?: 'conversation' | 'literal';
 		allowDirectChats?: boolean;
 		sendByShiftEnter?: boolean;
-		mobileSendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
 		isMobile?: boolean;
 		keyboardHeight?: number;
 		catalogVersion?: number;
@@ -90,7 +91,7 @@
 		composerInputMode = 'source',
 		allowDirectChats = false,
 		sendByShiftEnter = false,
-		mobileSendByShiftEnter = true,
+		mobileSendKey = 'none',
 		isMobile,
 		keyboardHeight = 0,
 		catalogVersion = 0,
@@ -114,7 +115,7 @@
 
 	setLocalSettings({
 		get sendByShiftEnter() { return sendByShiftEnter; },
-		get mobileSendByShiftEnter() { return mobileSendByShiftEnter; },
+		get mobileSendKey() { return mobileSendKey; },
 		get composerInputMode() { return composerInputMode; },
 		get snippetTrigger() {
 			return snippetTrigger;

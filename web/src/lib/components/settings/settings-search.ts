@@ -132,7 +132,7 @@ export function settingsSearchEntries({
 		...[
 			m.settings_tab_shortcuts(),
 			m.settings_chat_send_by_shift_enter(),
-			m.settings_chat_send_by_shift_enter_mobile(),
+			m.settings_chat_mobile_send_key(),
 			m.settings_shortcut_steer_with_ctrl_enter(),
 			m.settings_shortcut_send_message(),
 			m.settings_shortcuts_group_global(),

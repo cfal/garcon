@@ -63,7 +63,7 @@ export const [getTicketSourceNavigation, setTicketSourceNavigation] =
 	createContext<TicketSourceNavigationController>();
 export const [getNavigation, setNavigation] = createContext<NavigationStore>();
 export const [getChatSessions, setChatSessions] = createContext<ChatSessionsStore>();
-export const [getAppShell, setAppShell] = createContext<AppShellStore>();
+export const [getAppShell, setAppShell, hasAppShell] = createContext<AppShellStore>();
 export const [getConversationEvents, setConversationEvents] = createContext<ConversationEvents>();
 export const [getWs, setWs] = createContext<WsConnection>();
 export const [getChatProcessingReconciler, setChatProcessingReconciler] =

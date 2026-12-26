@@ -4555,9 +4555,15 @@ describe('workflow rows in the virtual sidebar list', () => {
 		const mobileTrigger = document.querySelector<HTMLElement>(
 			'[data-sidebar-run-menu="run-1"]',
 		)!;
+		const mobileInFlowWrapper = mobileTrigger.parentElement!;
+		const mobileInFlowWrapperClass = mobileInFlowWrapper.className;
+		const mobileTriggerClass = mobileTrigger.className;
 		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(false);
 		const mobileMenu = await screen.findByRole('menu');
 		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.parentElement).toBe(mobileInFlowWrapper);
+		expect(mobileInFlowWrapper.classList.contains('flex')).toBe(true);
+		expect(mobileInFlowWrapper.classList.contains('absolute')).toBe(false);
 		expect(within(mobileMenu).getByRole('menuitem', { name: 'Details' })).toBeTruthy();
 		expect(within(mobileMenu).getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
 
@@ -4566,14 +4572,17 @@ describe('workflow rows in the virtual sidebar list', () => {
 		await waitFor(() =>
 			expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false'),
 		);
-		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
+		expect(mobileTrigger.tabIndex).toBe(0);
 		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileInFlowWrapper.className).toBe(mobileInFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(mobileTriggerClass);
 
 		await fireEvent.click(mobileTrigger);
 		await screen.findByRole('menu');
 		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
-		expect(mobileTrigger.getAttribute('tabindex')).toBe('0');
-		expect(mobileTrigger.parentElement?.classList.contains('flex')).toBe(true);
+		expect(mobileTrigger.tabIndex).toBe(0);
+		expect(mobileTrigger.parentElement).toBe(mobileInFlowWrapper);
+		expect(mobileInFlowWrapper.classList.contains('flex')).toBe(true);
 	});
 
 	it.each([false, true])(

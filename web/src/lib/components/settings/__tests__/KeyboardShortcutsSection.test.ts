@@ -37,39 +37,87 @@ describe('KeyboardShortcutsSection', () => {
 		});
 	});
 
-	it('renders composer preferences before editable shortcuts and persists switches', async () => {
+	it('renders composer preferences before editable shortcuts and persists settings', async () => {
 		render(KeyboardShortcutsSectionTestHost);
 		const shiftEnter = screen.getByRole('switch', { name: 'Send by Shift+Enter' });
-		const mobileShiftEnter = screen.getByRole('switch', {
-			name: 'Send by Shift+Enter (mobile layout)',
+		const mobileSendKey = screen.getByRole<HTMLSelectElement>('combobox', {
+			name: 'Send key (mobile layout)',
 		});
 		const ctrlEnter = screen.getByRole('switch', { name: 'Steer with Ctrl+Enter or Cmd+Enter' });
 		const firstEditableShortcut = screen.getByRole('group', { name: 'Open expanded composer' });
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('false');
-		expect(mobileShiftEnter.getAttribute('aria-checked')).toBe('true');
+		expect(mobileSendKey.value).toBe('none');
+		expect(screen.getByText(/Android Chrome formatted mode keeps Enter as newline/)).toBeTruthy();
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('true');
 		expect(
-			shiftEnter.compareDocumentPosition(mobileShiftEnter) & Node.DOCUMENT_POSITION_FOLLOWING,
+			shiftEnter.compareDocumentPosition(mobileSendKey) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(
+			mobileSendKey.compareDocumentPosition(ctrlEnter) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 		expect(
 			ctrlEnter.compareDocumentPosition(firstEditableShortcut) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 
 		await fireEvent.click(shiftEnter);
-		await fireEvent.click(mobileShiftEnter);
+		await fireEvent.change(mobileSendKey, { target: { value: 'shift-enter' } });
 		await fireEvent.click(ctrlEnter);
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('true');
-		expect(mobileShiftEnter.getAttribute('aria-checked')).toBe('false');
+		expect(mobileSendKey.value).toBe('shift-enter');
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('false');
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
 		).toMatchObject({
 			sendByShiftEnter: true,
-			mobileSendByShiftEnter: false,
+			mobileSendKey: 'shift-enter',
 			steerWithCtrlEnter: false,
 		});
+	});
+
+	it('shows the desktop send shortcut on desktop layout and tracks desktop Shift+Enter', async () => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sendByShiftEnter: false, mobileSendKey: 'shift-enter' }),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: false });
+		const row = () => screen.getByText('Send message').parentElement!;
+		const keys = () => Array.from(row().querySelectorAll('kbd'), (kbd) => kbd.textContent);
+
+		expect(keys()).toEqual(['Enter']);
+
+		await fireEvent.click(screen.getByRole('switch', { name: 'Send by Shift+Enter' }));
+		expect(keys()).toEqual(['Shift', 'Enter']);
+
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Send key (mobile layout)' }), {
+			target: { value: 'enter' },
+		});
+		expect(keys()).toEqual(['Shift', 'Enter']);
+	});
+
+	it('shows the active mobile send shortcut on mobile layout independently of desktop settings', async () => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sendByShiftEnter: true, mobileSendKey: 'none' }),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: true });
+		const modKey = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+		const row = () => screen.getByText('Send message').parentElement!;
+		const keys = () => Array.from(row().querySelectorAll('kbd'), (kbd) => kbd.textContent);
+		const mobileSelect = screen.getByRole('combobox', { name: 'Send key (mobile layout)' });
+
+		expect(keys()).toEqual([modKey, 'Enter']);
+
+		await fireEvent.change(mobileSelect, { target: { value: 'enter' } });
+		expect(keys()).toEqual(['Enter']);
+
+		await fireEvent.change(mobileSelect, { target: { value: 'shift-enter' } });
+		expect(keys()).toEqual(['Shift', 'Enter']);
+
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
+		).toMatchObject({ sendByShiftEnter: true, mobileSendKey: 'shift-enter' });
 	});
 
 	it('renders and edits the expanded composer opener in the Composer group', async () => {
