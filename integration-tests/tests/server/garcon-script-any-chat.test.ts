@@ -191,7 +191,7 @@ test('caller mode refusal does not disclose whether the target chat exists', asy
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a disconnected target executor without read_chats', async () => {
+test.skipIf(executionBackend() === 'local')('resume names a disconnected target executor without read_chats', async () => {
   await withIntegrationFixture('script-disconnected-target', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const local = await GarconTestClient.connect(fixture.garcon.baseUrl, {
@@ -235,7 +235,6 @@ test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a di
       effects: [],
     });
   }, {
-    executionBackend: 'remote-controller-dials',
     prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'allow', run_chats: 'allow' }, 'all-executors'),
   });
 }, 60_000);
