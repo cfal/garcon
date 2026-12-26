@@ -1896,6 +1896,12 @@ async fn limit_entries_do_not_count_toward_caps_for_later_blocks() {
                 scripts_a.enqueue(&chat_a, 9, "", Ok("return 9")),
                 "seven normal blocks plus a waiting limit answer must accept the next block after new input"
             );
+            assert_eq!(scripts_a.count.get(), 9);
+            assert_eq!(
+                scripts_a.activities.len(),
+                9,
+                "all nine entries, including the limit answer, must be tracked"
+            );
 
             for _ in 0..8 {
                 ports_a
