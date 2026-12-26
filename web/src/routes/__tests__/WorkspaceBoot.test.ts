@@ -401,10 +401,11 @@ describe('WorkspaceBoot completion sound wiring', () => {
 
 	it('ignores late readiness after teardown', async () => {
 		const view = mountWorkspaceBoot(true);
+		const { run } = completionCoordinator();
 		notificationRouterOptions().onTurnFinished('late');
 		view.unmount();
-		await Promise.resolve();
-		expect(completionCoordinator().run).not.toHaveBeenCalled();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(run).not.toHaveBeenCalled();
 		expect(sound.playCompletionSound).not.toHaveBeenCalled();
 	});
 
