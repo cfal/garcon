@@ -264,11 +264,6 @@ fn run_status_folds_store_state_and_attention() {
             WorkflowRunStatus::Abandoned,
         ),
         (
-            RunStatus::Blocked,
-            attention(0, 0, 0, 0, 0),
-            WorkflowRunStatus::NeedsAttention,
-        ),
-        (
             RunStatus::Active,
             attention(1, 0, 0, 1, 0),
             WorkflowRunStatus::NeedsAttention,
@@ -800,7 +795,7 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     assert_eq!(additions.action_ids, ["write", "fix", "probe", "check"]);
     assert!(additions.open_signals.is_empty());
     for status in [
-        RunStatus::Blocked,
+        RunStatus::Failed,
         RunStatus::Stopped,
         RunStatus::Abandoned,
         RunStatus::Completed,
@@ -840,7 +835,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     assert_eq!(view.diagnostic, None);
     for (terminal, expected) in [
         (
-            RunTerminal::Blocked {
+            RunTerminal::Failed {
                 diagnostic: diagnostic("journal-mismatch"),
             },
             diagnostic("journal-mismatch"),
@@ -852,7 +847,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
             diagnostic("runtime-error"),
         ),
     ] {
-        let mut ended = detail(summary(RunStatus::Blocked, RunAttention::default()));
+        let mut ended = detail(summary(RunStatus::Failed, RunAttention::default()));
         ended.terminal = Some(terminal);
         let view = empty_page(ended, &[]);
         assert_eq!(view.diagnostic, Some(expected));
@@ -1040,6 +1035,10 @@ fn completed_results_require_the_exact_event_sequence_and_operation() {
         pending_truncated: false,
         next_cursor: None,
     });
+    assert_eq!(
+        view.trace[4].answered_by.as_deref(),
+        Some("synthetic-approver")
+    );
     assert_eq!(
         view.trace
             .into_iter()

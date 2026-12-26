@@ -172,7 +172,7 @@ fn plan(db: &Connection, sql: &str, parameters: impl rusqlite::Params) -> String
 }
 
 fn live(status: RunStatus) -> bool {
-    matches!(status, RunStatus::Active | RunStatus::Blocked)
+    matches!(status, RunStatus::Active)
 }
 
 fn populate(
@@ -490,11 +490,7 @@ fn fair_cap_prioritizes_live_runs_and_spreads_links() {
     let mut runs = Vec::new();
     for index in 0..50u32 {
         let status = if index % 5 < 2 {
-            if index.is_multiple_of(2) {
-                RunStatus::Active
-            } else {
-                RunStatus::Blocked
-            }
+            RunStatus::Active
         } else {
             RunStatus::Completed
         };

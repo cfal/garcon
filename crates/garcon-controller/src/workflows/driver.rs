@@ -413,7 +413,7 @@ impl WorkflowDriver {
             operations: Vec::new(),
             subscriptions: Vec::new(),
             deliveries: Vec::new(),
-            terminal: Some(RunTerminal::Blocked {
+            terminal: Some(RunTerminal::Failed {
                 diagnostic: WorkflowDiagnostic {
                     message: bounded(&diagnostic.message),
                     ..diagnostic

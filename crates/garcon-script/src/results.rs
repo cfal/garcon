@@ -76,7 +76,9 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(v)
         }
         (Call::StartChildWorkflow(_), Answer::StartChildWorkflow(receipt)) => direct(receipt),
-        (Call::StopChildWorkflow { run_id }, Answer::StopChildWorkflow(receipt))
+        (Call::AnswerChildWorkflow { run_id, .. }, Answer::AnswerChildWorkflow(receipt))
+        | (Call::RetryChildWorkflow { run_id, .. }, Answer::RetryChildWorkflow(receipt))
+        | (Call::StopChildWorkflow { run_id }, Answer::StopChildWorkflow(receipt))
             if run_id == &receipt.run_id =>
         {
             direct(receipt)

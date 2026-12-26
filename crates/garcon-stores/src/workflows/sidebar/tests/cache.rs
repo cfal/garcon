@@ -234,7 +234,7 @@ fn seed_mixed_runs(db: &Connection) {
     );
     insert_unknown_attempt(db, "archived-done", "archived-unknown", 1, None);
     super::insert_simple(db, "live-a", "active", "2026-01-01T00:00:05.000Z", false);
-    super::insert_simple(db, "live-b", "blocked", "2026-01-01T00:00:09.000Z", false);
+    super::insert_simple(db, "live-b", "active", "2026-01-01T00:00:09.000Z", false);
     super::insert_simple(db, "done-a", "completed", "2026-01-01T00:00:08.000Z", false);
     super::insert_simple(db, "done-b", "failed", "2026-01-01T00:00:05.000Z", false);
     super::insert_simple(

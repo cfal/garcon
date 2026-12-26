@@ -567,8 +567,12 @@ impl WorkflowJournal {
     pub async fn pending_reports(&self) -> WorkflowResult<Vec<String>> {
         self.read(|db| {
             let mut query = db.prepare_cached(
-                "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
-                 AND status IN ('completed','failed','stopped','abandoned') ORDER BY sequence",
+                "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0 AND
+                 (status IN ('completed','failed','stopped','abandoned') OR
+                 (status='active' AND json_extract(summary_json,'$.attention.running')=0
+                 AND (json_extract(summary_json,'$.attention.failed')>0
+                 OR json_extract(summary_json,'$.attention.unknown')>0
+                 OR json_extract(summary_json,'$.attention.budgetLimited')>0))) ORDER BY sequence",
             )?;
             Ok(query
                 .query_map([], |row| row.get(0))?
@@ -579,15 +583,22 @@ impl WorkflowJournal {
 
     pub async fn pending_report(&self, id: String) -> WorkflowResult<Option<RunDetail>> {
         let run_id = id.clone();
-        let detail = self.read_run(id.clone(), move |db| {
-            let pending: bool = db.query_row(
-                "SELECT origin_kind='chat' AND report_claimed=0
-                 AND status IN ('completed','failed','stopped','abandoned') FROM execution_state WHERE id=?",
-                [&run_id],
-                |row| row.get(0),
-            )?;
-            if pending { runs::run_detail(db, &run_id) } else { Ok(None) }
-        }).await?;
+        let detail = self
+            .read_run(id.clone(), move |db| {
+                let pending: bool = db.query_row(
+                    "SELECT origin_kind='chat' AND report_claimed=0
+                 FROM execution_state WHERE id=?",
+                    [&run_id],
+                    |row| row.get(0),
+                )?;
+                if !pending {
+                    return Ok(None);
+                }
+                Ok(runs::run_detail(db, &run_id)?.filter(|run| {
+                    run.summary.status != super::records::RunStatus::Active || run.summary.stalled()
+                }))
+            })
+            .await?;
         if detail.is_none() {
             self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
                 db.execute(
@@ -599,6 +610,41 @@ impl WorkflowJournal {
             .await?;
         }
         Ok(detail)
+    }
+
+    pub async fn claim_stall(
+        &self,
+        id: String,
+        version: u64,
+        claimed: bool,
+    ) -> WorkflowResult<bool> {
+        self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
+            let summary = runs::run_summary(db, &id)?;
+            if !summary.stalled() || (claimed && summary.journal_version != version) {
+                return Ok(false);
+            }
+            Ok(db.execute(
+                "UPDATE execution_state SET report_claimed=?1 WHERE id=?2 AND origin_kind='chat'
+                 AND report_claimed<>?1 AND status='active'",
+                rusqlite::params![claimed, id],
+            )? == 1)
+        })
+        .await
+    }
+
+    pub async fn check_chat_retry(&self, id: String, step: String) -> WorkflowResult<()> {
+        self.read_run(id.clone(), move |db| {
+            journal::check_chat_retry(db, &id, &step)
+        })
+        .await
+    }
+
+    pub async fn attention_steps(
+        &self,
+        id: String,
+    ) -> WorkflowResult<Vec<garcon_contract::script::WorkflowStep>> {
+        self.read_run(id.clone(), move |db| journal::attention_steps(db, &id))
+            .await
     }
 
     pub async fn set_report_claimed(&self, id: String, claimed: bool) -> WorkflowResult<bool> {

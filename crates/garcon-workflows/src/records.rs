@@ -42,8 +42,7 @@ pub(crate) fn selection(key: &str, value: &Value) -> Result<Value, String> {
     let invalid = || selection_error(key, value);
     let v = wire(value.clone()).map_err(|_| invalid())?;
     if key == "model" {
-        let model: WorkflowModelSpec =
-            serde_json::from_value(v.clone()).map_err(|_| invalid())?;
+        let model: WorkflowModelSpec = serde_json::from_value(v.clone()).map_err(|_| invalid())?;
         if model.agent_id == "shell" {
             return Err("A model cannot select Shell".into());
         }

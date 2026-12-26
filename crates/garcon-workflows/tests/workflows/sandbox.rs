@@ -482,6 +482,11 @@ fn diagnostics_carry_the_file_and_line() {
 fn declarations_and_inputs_are_validated() {
     for (main, code, fragment) in [
         (
+            "async def run(wf, inputs):\n    async def consume(branch,item): return 1\n    return await wf.each_signal('go',signal='s',schema={},callback=consume,extra=1)\nworkflow(name='w',run=run)",
+            "invalid-declaration",
+            "Unknown step setting extra",
+        ),
+        (
             "await wf.start_chat(name='a', prompt='x', extra=1)",
             "invalid-declaration",
             "Unknown step setting extra",
@@ -1342,8 +1347,14 @@ fn workflow_selection_errors_identify_the_argument_without_its_value() {
         ("model=42", "model must be a record, not a number"),
         ("project={'kind':'private'}", "Invalid project record"),
         ("model={'private':1}", "Invalid model record"),
-        ("project_path='private'", "Unknown step setting project_path"),
-        ("reasoning_effort='private'", "Unknown step setting reasoning_effort"),
+        (
+            "project_path='private'",
+            "Unknown step setting project_path",
+        ),
+        (
+            "reasoning_effort='private'",
+            "Unknown step setting reasoning_effort",
+        ),
     ] {
         let source = run_body(&format!("await wf.start_chat('go', {setting})"));
         let response = validate(

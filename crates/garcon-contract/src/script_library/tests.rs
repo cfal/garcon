@@ -69,6 +69,8 @@ fn rejects_invalid_unused_code_and_declarations() {
     for name in [
         "start_child_workflow",
         "get_child_workflow",
+        "answer_child_workflow",
+        "retry_child_workflow",
         "stop_child_workflow",
         "list_child_workflows",
         "list_workflows",

@@ -137,9 +137,7 @@ pub(crate) fn run_page_view(page: RunPageRecord) -> WorkflowRunDetail {
         (Vec::new(), None)
     };
     let (diagnostic, result) = match detail.terminal {
-        Some(RunTerminal::Blocked { diagnostic } | RunTerminal::Failed { diagnostic }) => {
-            (Some(diagnostic), None)
-        }
+        Some(RunTerminal::Failed { diagnostic }) => (Some(diagnostic), None),
         Some(RunTerminal::Completed { result }) => (None, Some(result)),
         None => (None, None),
     };
@@ -191,7 +189,6 @@ fn run_status(status: RunStatus, attention: &RunAttention) -> WorkflowRunStatus 
         RunStatus::Failed => WorkflowRunStatus::Failed,
         RunStatus::Stopped => WorkflowRunStatus::Stopped,
         RunStatus::Abandoned => WorkflowRunStatus::Abandoned,
-        RunStatus::Blocked => WorkflowRunStatus::NeedsAttention,
         RunStatus::Active
             if attention.unknown > 0 || attention.failed > 0 || attention.budget_limited > 0 =>
         {
@@ -357,6 +354,19 @@ fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
         _ => latest.and_then(|attempt| attempt.receipt.clone()),
     };
     let failed_turn = failed_observation(&operation, latest, evidence.as_ref());
+    let answered_by = evidence.as_ref().and_then(|event| match &event.event {
+        JournalEventKind::Decided {
+            actor,
+            operation_id,
+            ..
+        } if operation_id == &operation.id
+            && Some(event.sequence) == operation.result_sequence
+            && operation.status == WorkflowOperationStatus::Completed =>
+        {
+            Some(actor.clone())
+        }
+        _ => None,
+    });
     let result = operation_result(&operation, &attempts, evidence);
     let turn = failed_turn
         .or_else(|| match operation.kind {
@@ -379,6 +389,7 @@ fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
                 .is_none_or(|receipt| turn.matches_receipt(receipt))
         });
     WorkflowTraceOperation {
+        answered_by,
         resolved_settings,
         receipt,
         turn,

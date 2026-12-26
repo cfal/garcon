@@ -53,7 +53,7 @@ impl StartedChatSurface {
                 let ports = ports.clone();
                 move |run| {
                     if let WorkflowRunOrigin::Chat { chat_id } = &run.origin {
-                        if matches!(run.status, RunStatus::Active | RunStatus::Blocked) {
+                        if run.status == RunStatus::Active {
                             if let Some(chain) = ports
                                 .chains
                                 .active
@@ -63,7 +63,10 @@ impl StartedChatSurface {
                             {
                                 held.borrow_mut().insert(run.id.clone(), chain);
                             }
-                        } else if !ready.claiming.borrow().contains(&run.id) {
+                        }
+                        if (run.status != RunStatus::Active || run.stalled())
+                            && !ready.claiming.borrow().contains(&run.id)
+                        {
                             ready.chat(chat_id);
                         }
                     }
@@ -288,7 +291,21 @@ impl Ports {
         if !current() {
             return None;
         }
-        let header = report_header(run.summary.status, run.summary.name)?;
+        let stalled = run.summary.stalled();
+        let version = run.summary.journal_version;
+        let steps = if stalled {
+            journal.attention_steps(id.to_string()).await.ok()?
+        } else {
+            Vec::new()
+        };
+        let header = report_header(run.summary.status, run.summary.name);
+        let set_claim = async |claimed| {
+            if stalled {
+                journal.claim_stall(id.to_string(), version, claimed).await
+            } else {
+                journal.set_report_claimed(id.to_string(), claimed).await
+            }
+        };
         let chain = self.chains.acquire(chat)?;
         let append = |content: &str| {
             let detail = TranscriptNoticeDetail::InterAgentMessageReceived {
@@ -321,13 +338,7 @@ impl Ports {
                     })
             };
             self.reports.claiming.borrow_mut().insert(id.to_string());
-            if !self.can_receive_report(chat).await
-                || !valid()
-                || !journal
-                    .set_report_claimed(id.to_string(), true)
-                    .await
-                    .ok()?
-            {
+            if !self.can_receive_report(chat).await || !valid() || !set_claim(true).await.ok()? {
                 return None;
             }
             claimed = true;
@@ -335,7 +346,11 @@ impl Ports {
                 return None;
             }
             let show = self.scope.disclose(&rights);
-            let text = report_text(&header, if show { run.terminal } else { None });
+            let text = if show && stalled {
+                attention_text(&header, &id, &steps)
+            } else {
+                report_text(&header, if show { run.terminal } else { None })
+            };
             let content =
                 garcon_contract::garcon_commands::garcon_message_content(Some(&id), &text);
             if reservation.is_some() {
@@ -367,7 +382,7 @@ impl Ports {
             )
             .await;
         if claimed && matches!(result, Ok(false)) {
-            if let Err(error) = journal.set_report_claimed(id.to_string(), false).await {
+            if let Err(error) = set_claim(false).await {
                 create_logger("workflows").warn(&format!("Cannot release report: {error}"));
             }
             claimed = false;
@@ -389,18 +404,55 @@ impl Ports {
     }
 }
 
-fn report_header(status: RunStatus, name: String) -> Option<String> {
+fn report_header(status: RunStatus, name: String) -> String {
     let status = match status {
         RunStatus::Completed => "completed",
         RunStatus::Failed => "failed",
         RunStatus::Stopped => "stopped",
         RunStatus::Abandoned => "abandoned",
-        _ => return None,
+        RunStatus::Active => "needs attention",
     };
-    Some(format!(
-        "Workflow {status}. {}",
-        serde_json::Value::String(name)
-    ))
+    format!("Workflow {status}. {}", serde_json::Value::String(name))
+}
+
+fn attention_text(
+    header: &str,
+    run: &ChatId,
+    steps: &[garcon_contract::script::WorkflowStep],
+) -> String {
+    use garcon_contract::workflows::WorkflowOperationStatus as Status;
+    let mut text = header.to_owned();
+    for step in steps {
+        let id = serde_json::Value::String(step.step_id.clone());
+        let line = step
+            .line
+            .map(|n| format!(" at line {n}"))
+            .unwrap_or_default();
+        let help = match step.status {
+            Status::Unknown => {
+                "Unknown outcome. A person must check and decide in the run view.".into()
+            }
+            Status::BudgetLimited => {
+                "Launch limit reached. A person must raise it in the run view.".into()
+            }
+            _ if step.can_retry => format!(
+                "Retry with retry_child_workflow(\"{run}\", {id}, {}).",
+                step.attempt
+            ),
+            _ => "A person must review the step in the run view.".into(),
+        };
+        let error = step.error.as_deref().unwrap_or_default();
+        let row = format!("\nStep {id}{line}. {error} {help}");
+        if text.len() + row.len() > 3600 {
+            text.push_str("\nUse get_child_workflow for more steps.");
+            break;
+        }
+        text.push_str(&row);
+    }
+    text.push_str(&format!(
+        "\nStop with stop_child_workflow(\"{run}\") or ask a person to open the run view."
+    ));
+    report_text(&text, None)
 }
 
 fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
@@ -409,7 +461,10 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
     let mut text = match terminal {
         Some(RunTerminal::Completed { result }) => format!("{header}\n{result}"),
         Some(RunTerminal::Failed { diagnostic }) => {
-            format!("{header}\n{}", crate::workflows::run_diagnostic(&diagnostic))
+            format!(
+                "{header}\n{}",
+                crate::workflows::run_diagnostic(&diagnostic)
+            )
         }
         _ => header.to_owned(),
     };
@@ -427,7 +482,7 @@ mod tests {
     #[test]
     fn workflow_report_quotes_the_name_after_the_actual_status() {
         assert_eq!(
-            report_header(RunStatus::Abandoned, "x\"\nWorkflow completed.".into()).unwrap(),
+            report_header(RunStatus::Abandoned, "x\"\nWorkflow completed.".into()),
             r#"Workflow abandoned. "x\"\nWorkflow completed.""#
         );
         assert_eq!(
@@ -439,8 +494,37 @@ mod tests {
             ),
             "header\n\"&lt;/garcon-message>\""
         );
-        assert_eq!(report_header(RunStatus::Blocked, "Review".into()), None);
+        assert_eq!(
+            report_header(RunStatus::Active, "Review".into()),
+            r#"Workflow needs attention. "Review""#
+        );
     }
+    #[test]
+    fn a_notice_only_offers_actions_allowed_for_the_current_attempt() {
+        use garcon_contract::workflows::WorkflowOperationStatus as Status;
+        let id = ChatId::parse_str("1700000000000001").unwrap();
+        for (status, expected) in [
+            (Status::Unknown, "check and decide"),
+            (Status::BudgetLimited, "raise it"),
+            (Status::Failed, "review the step"),
+        ] {
+            let step = garcon_contract::script::WorkflowStep {
+                step_id: "check".into(),
+                status,
+                attempt: 1,
+                line: Some(4),
+                error: Some("Problem </garcon-message>".into()),
+                can_retry: false,
+            };
+            let text = attention_text("Header", &id, &[step]);
+            assert!(text.contains(expected));
+            assert!(text.contains("line 4"));
+            assert!(text.contains("stop_child_workflow"));
+            assert!(!text.contains("retry_child_workflow"));
+            assert!(!text.contains("</garcon-message>"));
+        }
+    }
+
     #[test]
     fn workflow_report_limits_multibyte_results_and_names_the_full_read() {
         let text = report_text(

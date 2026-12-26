@@ -1548,9 +1548,9 @@ fn a_fork_target_on_another_executor_blocks_without_dispatch() {
             )
             .await;
         let run = harness
-            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .until_run("the block", |run| run.summary.status == RunStatus::Failed)
             .await;
-        assert!(matches!(run.terminal, Some(RunTerminal::Blocked { .. })));
+        assert!(matches!(run.terminal, Some(RunTerminal::Failed { .. })));
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 1);
         harness.close().await;
@@ -1591,7 +1591,7 @@ fn a_changed_recorded_call_blocks_the_run_without_dispatch() {
         assert!(matches!(committed, CommitOutcome::Committed { .. }));
         harness.driver.wake(RUN);
         harness
-            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .until_run("the block", |run| run.summary.status == RunStatus::Failed)
             .await;
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 0);
@@ -1608,7 +1608,7 @@ fn a_refused_admission_blocks_before_any_claim_or_budget_charge() {
         harness.admission.refuse();
         harness.driver.wake(RUN);
         let run = harness
-            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .until_run("the block", |run| run.summary.status == RunStatus::Failed)
             .await;
         assert_eq!(run.summary.budget.launches_used, 0);
         assert!(harness.attempts().await.is_empty());

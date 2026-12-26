@@ -224,6 +224,7 @@ export interface WorkflowTraceAttempt {
 }
 
 export interface WorkflowTraceOperation {
+  answeredBy?: string;
   resolvedSettings?: WorkflowSettings;
   receipt?: WorkflowTurnReceipt;
   turn?: WorkflowTurnResult;

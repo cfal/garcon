@@ -41,7 +41,7 @@ workflow(name="Choose", run=run)`;
     const id = (result.value as { run_id: string }).run_id;
     expect(await run(start, decide('deny', true))).toMatchObject({ status: 'error', error: { message: 'The plan was not approved.' } });
     const get = `return get_child_workflow("${id}")`;
-    expect(await run(get)).toMatchObject({ value: { name: 'Review', ref: 'review', max_launches: 100, questions: ['Continue?'] } });
+    expect(await run(get)).toMatchObject({ value: { name: 'Review', ref: 'review', max_launches: 100, questions: [{ question_id: expect.any(String), text: 'Continue?', choices: [{ id: 'yes' }] }], steps: [] } });
     const other = directScriptRunner(fixture, fixture.newChatId(), 'other workflow');
     expect(await other(get)).toMatchObject({ status: 'error', error: { message: 'No child workflow with this ID. list_child_workflows() shows the ones of this chat.' } });
     await publishWorkflow(client, 'review', 'Review', { 'main.py': source });
@@ -236,4 +236,117 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
     expect(await run(`return stop_child_workflow("${id}")`, workflowDecision(client, chatId))).toMatchObject({effects:[{status:'rejected'}],error:{message:'The run has already settled.'}});
     expect(await run(`return get_child_workflow("${id}")["result"]`)).toMatchObject({ value: { nested: [null] } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', fork_chat: 'ask' }) });
+}, 60000);
+
+test('an agent answers a typed workflow question once and the run names the chat', async () => {
+  await withIntegrationFixture('workflow-answer', async fixture => {
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'answer');
+    const program = `async def run(wf, inputs):
+    await wf.ask("Which branch?", fields={"branch":"text"})
+    await wf.ask("Continue?", choices=[{"id":"yes"}])
+workflow(name="Branch", run=run)`;
+    const started = await run(`return start_child_workflow(source=r"""${program}""")`);
+    const { run_id } = started.value as { run_id: string };
+    const waiting = await waitForRunDetail(fixture, run_id, d => d.pending.length === 1);
+    const question = waiting.pending[0].operationId;
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({
+      value: { questions: [{ question_id: question, text: 'Which branch?', choices: [{ fields: { branch: 'text' } }] }] },
+    });
+    const answer = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"topic"})`;
+    expect(await run(answer, workflowDecision(fixture.client, chatId, approval => {
+      expect(approval.operation.details.join(' ')).toContain('Which branch?');
+      expect(approval.operation.details.join(' ')).toContain('topic');
+    }))).toMatchObject({ status: 'ok', value: { run_id } });
+    const next = await waitForRunDetail(fixture, run_id, d => d.pending[0]?.prompt === 'Continue?');
+    expect(next.trace[0]).toMatchObject({ answeredBy: `chat:${chatId}`, result: { branch: 'topic' } });
+    expect(await run(answer)).toMatchObject({ status: 'error', error: { message: expect.stringContaining('already') } });
+    expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.startsWith('<garcon-message from='))).toHaveLength(0);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ answer_requests: 'ask' }) });
+}, 60000);
+
+test('a runtime type error sends one failed report with the source line', async () => {
+  await withIntegrationFixture('workflow-type-error', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'type error');
+    const program = `async def run(wf, inputs):
+    value = "private"
+    return await wf.start_chat("Go", model=value)
+workflow(name="Invalid", run=run)`;
+    const report = fixture.fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const started = await run(`return start_child_workflow(source=r"""${program}""")`);
+    const { run_id } = started.value as { run_id: string };
+    const input = await withTimeout(report.received, 10000, () => 'Missing failure report');
+    expect(input.lastUserText).toContain('Workflow failed. "Invalid"\nsource:3:');
+    expect(input.lastUserText).toContain('model must be a record, not text');
+    expect(input.lastUserText).not.toContain('private');
+    expect(report.releaseText('Received.')).toBe(true);
+    await waitForRunDetail(fixture, run_id, d => d.run.status === 'failed');
+    expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.startsWith('<garcon-message from='))).toHaveLength(1);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60000);
+
+test('a retry that fails again sends a second notice and preserves the final report', async () => {
+  await withIntegrationFixture('workflow-stall', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'stall');
+    const program = `async def run(wf, inputs):
+    return await wf.start_chat_blocking("Probe the build", name="probe")
+workflow(name="Probe", run=run)`;
+    const notice = () => openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const receive = async (held: ReturnType<typeof notice>) => {
+      const input = await withTimeout(held.received, 10000, () => 'Missing workflow notice');
+      const cursor = client.markEvents();
+      expect(held.releaseText('Received.')).toBe(true);
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      return input.lastUserText;
+    };
+    const failProbe = () => openAi.failNextStream({ matchesLastUserText: text => text.includes('Probe the build') && !text.startsWith('<garcon-') }, 'Build failed');
+    failProbe();
+    const first = notice();
+    const started = await run(`return start_child_workflow(source=r"""${program}""")`, workflowDecision(client, chatId));
+    const { run_id } = started.value as { run_id: string };
+    const message = await receive(first);
+    expect(message).toContain('Workflow needs attention. "Probe"');
+    const view = await waitForRunDetail(fixture, run_id, d => d.trace[0]?.status === 'failed');
+    const step = view.trace[0].id;
+    expect(message).toContain(`retry_child_workflow("${run_id}", "${step}", 1)`);
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({
+      value: { steps: [{ step_id: step, line: 2, can_retry: true, attempt: 1 }] },
+    });
+    failProbe();
+    const second = notice();
+    expect(await run(`return retry_child_workflow("${run_id}", "${step}", 1)`, workflowDecision(client, chatId))).toMatchObject({ value: { run_id } });
+    expect(await receive(second)).toContain(`retry_child_workflow("${run_id}", "${step}", 2)`);
+    const final = notice();
+    expect(await run(`return stop_child_workflow("${run_id}")`, workflowDecision(client, chatId))).toMatchObject({ value: { run_id } });
+    expect(await receive(final)).toContain('Workflow stopped.');
+    expect(openAi.requests().filter(r => r.lastUserText.startsWith('<garcon-message from='))).toHaveLength(3);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 60000);
+
+test('a command retry stays with a person even when the attempt is retryable', async () => {
+  await withIntegrationFixture('workflow-command-retry', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'command');
+    const program = `async def run(wf, inputs):
+    return await wf.run_shell_blocking("exit 7")
+workflow(name="Command", run=run)`;
+    const notice = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const started = await run(`return start_child_workflow(source=r"""${program}""")`, workflowDecision(client, chatId));
+    const { run_id } = started.value as { run_id: string };
+    const input = await withTimeout(notice.received, 10000, () => 'Missing command notice');
+    const cursor = client.markEvents();
+    expect(notice.releaseText('Received.')).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+    expect(input.lastUserText).not.toContain('retry_child_workflow');
+    expect(input.lastUserText).toContain('person');
+    const view = await waitForRunDetail(fixture, run_id, d => d.trace[0]?.status === 'failed');
+    expect(view.trace[0].attempts[0].canRetry).toBe(true);
+    expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({ value: { steps: [{ can_retry: false }] } });
+    expect(await run(`return retry_child_workflow("${run_id}", "${view.trace[0].id}", 1)`)).toMatchObject({
+      status: 'error', error: { message: expect.stringContaining('person') },
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
 }, 60000);

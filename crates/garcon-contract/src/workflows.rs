@@ -589,6 +589,8 @@ pub struct WorkflowTraceAttempt {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTraceOperation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_settings: Option<WorkflowSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<WorkflowTurnReceipt>,

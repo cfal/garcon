@@ -620,7 +620,7 @@ fn a_full_signal_reply_reaches_four_subscribers_exactly_once() {
         let burst = harness
             .until_run("the complete signal burst or a refusal", |run| {
                 run.summary.attention.awaiting_decision == 256
-                    || run.summary.status == RunStatus::Blocked
+                    || run.summary.status == RunStatus::Failed
             })
             .await;
         assert_eq!(burst.summary.status, RunStatus::Active);

@@ -41,15 +41,21 @@ workflow(name="Release review", run=run)""")`;
     const row = page.locator(`[data-sidebar-workflow-key="run:${id}"]`);
     await expect(row).toHaveAttribute('data-sidebar-row-depth', '1');
     await expect(row).toContainText('Release review');
-    await integration.client.post('/api/v1/workflows/runs/decide', {
-      runId: id, operationId: view.pending[0].operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),
-    });
+    const question = view.pending[0].operationId;
+    expect(await run(`return answer_child_workflow("${id}", "${question}", choice="yes")`, async () => {
+      await expect(feed.getByText('Question: Finish?', { exact: true })).toBeVisible();
+      await expect(feed.getByText(/Answer: .*"choice":"yes"/)).toBeVisible();
+      await feed.getByRole('button', { name: 'Allow once', exact: true }).click();
+    })).toMatchObject({ value: { run_id: id } });
     const report = feed.locator('[data-inter-agent-message-direction]');
     await expect(report).toContainText('Workflow report');
     await expect(report).toContainText('Review complete');
     await expect(report.getByRole('link')).toHaveAttribute('href', new RegExp(id));
+    await report.getByRole('link').click();
+    await page.locator(`[data-workflow-node="${question}"]`).click();
+    await expect(page.locator('[data-workflow-answered-by]')).toContainText(`chat:${chatId}`);
     assertNoBrowserErrors();
-  }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+  }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', answer_requests: 'ask' }) });
 }, 90_000);
 
 test('a saved workflow changes only after approval of its diff', async () => {
@@ -105,3 +111,31 @@ workflow(name="Review", run=run)`;
     assertNoBrowserErrors();
   }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 90_000);
+
+test('retry approval shows the failed chat step and its prompt', async () => {
+  await withChromiumFixture('workflow-retry-card', async ({ page, integration, assertNoBrowserErrors }) => {
+    const chatId = integration.newChatId();
+    const run = directScriptRunner(integration, chatId, 'retry');
+    await run('return list_child_workflows()');
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    const feed = page.locator('[data-chat-feed-content]');
+    const prompt = 'Review the build';
+    integration.fakeProviders.openAi.failNextStream({ matchesLastUserText: text => text.includes(prompt) && !text.startsWith('<garcon-') }, 'Build failed');
+    const start = `return start_child_workflow(source=r"""async def run(wf, inputs):
+    return await wf.start_chat_blocking("${prompt}", name="check")
+workflow(name="Command", run=run)""")`;
+    const started = await run(start, async () => {
+      await feed.getByRole('button', { name: 'Allow once', exact: true }).click();
+    });
+    const { run_id } = started.value as { run_id: string };
+    const detail = await waitForRunDetail(integration, run_id, d => d.trace[0]?.status === 'failed');
+    await expect(feed.locator('[data-inter-agent-message-direction]')).toContainText('Workflow needs attention');
+    const step = detail.trace[0].id;
+    expect(await run(`return retry_child_workflow("${run_id}", "${step}", 1)`, async () => {
+      await expect(feed.getByText(`Step ${step}`, { exact: true })).toBeVisible();
+      await expect(feed.getByText(`Prompt: ${prompt}`, { exact: true })).toBeVisible();
+      await feed.getByRole('button', { name: 'Deny', exact: true }).click();
+    })).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    assertNoBrowserErrors();
+  }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 90000);

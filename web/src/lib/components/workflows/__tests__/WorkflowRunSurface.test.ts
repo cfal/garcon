@@ -706,9 +706,20 @@ describe('WorkflowRunSurface', () => {
 		expect(document.body.textContent).not.toContain('4294967295');
 	});
 
-	it('explains a terminal needs-attention run that has no operations', async () => {
+	it('keeps Stop available while a failed run still has work outstanding', async () => {
+		const session = mount(detail({
+			run: { ...detail().run, status: 'failed' },
+			outstanding: outstanding({ claimedAttempts: 1, canArchive: false }),
+		}));
+		await waitFor(() => expect(document.querySelector('[data-workflow-stop]')).toBeTruthy());
+		expect(screen.queryByRole('button', { name: 'Extend budget' })).toBeNull();
+		session.dispose();
+	});
+
+	it('explains a failed run that has no operations', async () => {
 		const session = mount(
 			detail({
+				run: { ...detail().run, status: 'failed' },
 				diagnostic: {
 					severity: 'error',
 					code: 'WORKFLOW_BUNDLE_UNSUPPORTED',

@@ -8,7 +8,6 @@ pub(crate) fn run_status(status: RunStatus) -> &'static str {
         RunStatus::Active => "active",
         RunStatus::Completed => "completed",
         RunStatus::Failed => "failed",
-        RunStatus::Blocked => "blocked",
         RunStatus::Stopped => "stopped",
         RunStatus::Abandoned => "abandoned",
     }
@@ -58,7 +57,6 @@ pub(crate) fn read_run_status(row: &Row<'_>, index: usize) -> rusqlite::Result<R
             RunStatus::Active,
             RunStatus::Completed,
             RunStatus::Failed,
-            RunStatus::Blocked,
             RunStatus::Stopped,
             RunStatus::Abandoned,
         ],

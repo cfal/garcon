@@ -324,6 +324,8 @@ impl Operations {
             | ScriptCall::ListWorkflows { .. }
             | ScriptCall::ListChildWorkflows { .. }
             | ScriptCall::GetChildWorkflow { .. }
+            | ScriptCall::AnswerChildWorkflow { .. }
+            | ScriptCall::RetryChildWorkflow { .. }
             | ScriptCall::StopChildWorkflow { .. }
             | ScriptCall::ListChildren { .. }
             | ScriptCall::SearchTranscripts(_)
@@ -386,6 +388,8 @@ impl Operations {
                 | ScriptCall::ListWorkflows { .. }
                 | ScriptCall::ListChildWorkflows { .. }
                 | ScriptCall::GetChildWorkflow { .. }
+                | ScriptCall::AnswerChildWorkflow { .. }
+                | ScriptCall::RetryChildWorkflow { .. }
                 | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
                 ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
                 ScriptCall::ListChildren { limit, offset } => {

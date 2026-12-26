@@ -136,7 +136,7 @@ pub(super) fn insert_run(
     validation::id("runId", &request.run_id)?;
     let snapshot = validate_snapshot(&request.snapshot)?;
     let live: u64 = db.query_row(
-        "SELECT count(*) FROM workflow_runs WHERE status IN ('active','blocked')",
+        "SELECT count(*) FROM workflow_runs WHERE status='active'",
         [],
         |row| uint(row, 0),
     )?;
@@ -353,7 +353,7 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
 }
 
 pub(super) fn pending_stop(db: &Connection, run_id: &str, status: RunStatus) -> FaultResult<bool> {
-    Ok(status == RunStatus::Stopped
+    Ok(matches!(status, RunStatus::Stopped | RunStatus::Failed)
         && db
             .prepare_cached(
                 "SELECT 1 FROM turn_evidence t INDEXED BY unresolved_turns
@@ -447,7 +447,7 @@ pub(super) const UNRESOLVED: &str = "((status='unknown' AND late_outcome_json IS
 pub(super) fn can_abandon_sql() -> String {
     format!(
         "EXISTS(SELECT 1 FROM execution_state e WHERE e.id=workflow_attempts.run_id
-        AND e.archived=0 AND e.status IN ('active','blocked','stopped','completed','failed'))
+        AND e.archived=0 AND e.status IN ('active','stopped','completed','failed'))
         AND ({UNRESOLVED} OR (status='failed' AND EXISTS(SELECT 1 FROM workflow_operations o
             WHERE o.id=workflow_attempts.operation_id AND o.kind='get_turn'
               AND o.status='failed' AND o.attempts=workflow_attempts.number)))"
@@ -495,7 +495,7 @@ fn set_status(
 ) -> FaultResult<()> {
     db.execute(
         &format!(
-            "UPDATE execution_state SET status = ?, {column} = ?, updated_at = ? WHERE id = ?"
+            "UPDATE execution_state SET report_claimed=CASE WHEN status='active' THEN 0 ELSE report_claimed END, status = ?, {column} = ?, updated_at = ? WHERE id = ?"
         ),
         params![
             run_status(status),
@@ -514,18 +514,20 @@ pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultRe
             return Err(conflict("An archived run cannot be stopped."));
         }
         let version = match state.status {
-            RunStatus::Active | RunStatus::Blocked => {
+            RunStatus::Active | RunStatus::Failed => {
+                let status = if state.status == RunStatus::Failed {
+                    if outstanding(db, &request.run_id, state.status, false)?.can_archive {
+                        return Err(conflict("The run has already settled."));
+                    }
+                    RunStatus::Failed
+                } else {
+                    RunStatus::Stopped
+                };
                 let mark = RunMark {
                     actor: request.receipt.actor.clone(),
                     at: now.to_owned(),
                 };
-                set_status(
-                    db,
-                    &request.run_id,
-                    RunStatus::Stopped,
-                    "stopped_json",
-                    &mark,
-                )?;
+                set_status(db, &request.run_id, status, "stopped_json", &mark)?;
                 fence_pending(db, &request.run_id)?;
                 super::journal::turns::detach(db, &request.run_id, RunStatus::Stopped, now)?;
                 append_event(
@@ -539,7 +541,7 @@ pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultRe
                 .1
             }
             RunStatus::Stopped => state.journal_version,
-            RunStatus::Completed | RunStatus::Failed | RunStatus::Abandoned => {
+            RunStatus::Completed | RunStatus::Abandoned => {
                 return Err(conflict("The run has already settled."));
             }
         };
@@ -623,7 +625,7 @@ pub(crate) fn archive(
         if !outstanding.can_archive {
             return Err(conflict(if state.archived {
                 "The run is already archived."
-            } else if matches!(state.status, RunStatus::Active | RunStatus::Blocked) {
+            } else if state.status == RunStatus::Active {
                 "Stop the run before archiving it."
             } else if outstanding.claimed_attempts > 0 {
                 "A live workflow attempt must settle before the run can be archived."

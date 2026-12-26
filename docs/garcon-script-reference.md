@@ -456,7 +456,11 @@ return start_child_workflow(source=source, inputs={"branch": "main"}, max_launch
 
 The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
 
-When a run ends, its report arrives automatically in the starting chat. Do not poll for completion.
+When a run ends, its report arrives automatically in the starting chat. Do not poll for completion. A failed step, unknown outcome or launch limit sends one notice when nothing else is running. A question waits silently.
+
+`get_child_workflow(run_id)` lists up to 16 open `questions` with `question_id`, `text` and `choices`. Each choice has an `id` and a `fields` map of names to types. For a question with fields only, omit the choice. Call `answer_child_workflow(run_id, question_id, choice="yes", fields={"branch": "main"})` with the chosen ID and required fields. The first answer wins. A person must approve bypass or choose a new model or project.
+
+The same call lists up to 16 `steps` needing attention with `step_id`, `status`, `attempt`, source `line`, `error` and `can_retry`. Only retry when `can_retry` is true. Call `retry_child_workflow(run_id, step_id, attempt)` with the current attempt. A chat can retry a chat step twice. Only a person can retry commands in the run view. Each retry may repeat side effects. A person must review an unknown outcome or raise a launch limit in the run view. Answer and retry return `run_id`.
 
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 

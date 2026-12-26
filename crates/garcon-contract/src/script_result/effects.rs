@@ -200,6 +200,8 @@ impl ScriptEffect {
                             | Function::UpdateWorkflow
                             | Function::DeleteWorkflow
                             | Function::StartChildWorkflow
+                            | Function::AnswerChildWorkflow
+                            | Function::RetryChildWorkflow
                             | Function::StopChildWorkflow
                             | Function::AddRow
                             | Function::AddChatRow

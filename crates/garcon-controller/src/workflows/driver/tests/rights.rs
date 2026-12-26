@@ -108,10 +108,10 @@ fn chat_workflow_without_stored_rights_blocks_before_dispatch() -> TestResult {
         )?, 1);
         h.driver.wake(RUN);
         let run = h
-            .until_run("missing rights", |r| r.summary.status == RunStatus::Blocked)
+            .until_run("missing rights", |r| r.summary.status == RunStatus::Failed)
             .await;
         assert!(
-            matches!(run.terminal, Some(RunTerminal::Blocked { diagnostic })
+            matches!(run.terminal, Some(RunTerminal::Failed { diagnostic })
             if diagnostic.message == "The run has no verified starting chat permissions.")
         );
         assert_eq!(h.managed.count(), 0);

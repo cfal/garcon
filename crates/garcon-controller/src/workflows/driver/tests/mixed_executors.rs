@@ -452,11 +452,11 @@ workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
             .await;
         let run = harness
             .until_run("scheduled bypass refusal", |run| {
-                run.summary.status == RunStatus::Blocked
+                run.summary.status == RunStatus::Failed
             })
             .await;
-        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
-            panic!("expected a blocked run")
+        let Some(RunTerminal::Failed { diagnostic }) = run.terminal else {
+            panic!("expected a failed run")
         };
         assert_eq!(diagnostic.code, "workflow-admission-refused");
         assert_eq!(diagnostic.message, "Scheduled workflows cannot use bypass.");

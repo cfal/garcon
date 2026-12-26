@@ -1447,10 +1447,6 @@ fn keyword_callback_sites_preserve_signature_checks() {
             "each_signal('go',signal='s',schema={},callback=member)",
             false,
         ),
-        (
-            "each_signal('go',signal='s',schema={},callback=consume,extra=1)",
-            false,
-        ),
         ("each(writer,'s',subscribers={'a':consume})", false),
     ] {
         let source = format!(

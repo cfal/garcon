@@ -309,7 +309,7 @@ impl WorkflowDriver {
                 Ok(CommitOutcome::Mismatch { operation_id, .. }) => {
                     self.retire_waiters(run_id);
                     self.logger.warn(&format!(
-                        "Workflow run {run_id} is blocked: {operation_id} no longer matches its recorded call"
+                        "Workflow run {run_id} failed: {operation_id} no longer matches its recorded call"
                     ));
                     return PassEnd::Done;
                 }

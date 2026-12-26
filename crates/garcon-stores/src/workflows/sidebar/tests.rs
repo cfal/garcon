@@ -231,7 +231,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
     insert_simple(
         &db,
         "blocked-mid",
-        "blocked",
+        "active",
         "2026-01-01T00:00:05.000Z",
         false,
     );

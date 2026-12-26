@@ -85,6 +85,21 @@ pub(crate) fn parse_call(
         Function::UpdateWorkflow => ScriptCall::UpdateWorkflow(options(fields)?),
         Function::DeleteWorkflow => ScriptCall::DeleteWorkflow(options(fields)?),
         Function::StartChildWorkflow => ScriptCall::StartChildWorkflow(Box::new(options(fields)?)),
+        Function::AnswerChildWorkflow => ScriptCall::AnswerChildWorkflow {
+            run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,
+            question_id: fields.remove("question_id")?.as_str()?.to_owned(),
+            choice: fields
+                .remove("choice")
+                .unwrap_or(json!(""))
+                .as_str()?
+                .to_owned(),
+            fields: serde_json::from_value(fields.remove("fields").unwrap_or(json!({}))).ok()?,
+        },
+        Function::RetryChildWorkflow => ScriptCall::RetryChildWorkflow {
+            run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,
+            step_id: fields.remove("step_id")?.as_str()?.to_owned(),
+            attempt: serde_json::from_value(fields.remove("attempt")?).ok()?,
+        },
         Function::StopChildWorkflow => ScriptCall::StopChildWorkflow {
             run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,
         },

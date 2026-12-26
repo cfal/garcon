@@ -298,7 +298,6 @@ pub enum RunStatus {
     Active,
     Completed,
     Failed,
-    Blocked,
     Stopped,
     Abandoned,
 }
@@ -311,6 +310,15 @@ pub struct RunAttention {
     pub failed: u32,
     pub unknown: u32,
     pub budget_limited: u32,
+}
+
+impl RunSummary {
+    pub fn stalled(&self) -> bool {
+        let a = &self.attention;
+        self.status == RunStatus::Active
+            && a.running == 0
+            && (a.failed > 0 || a.unknown > 0 || a.budget_limited > 0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,7 +398,6 @@ pub struct SidebarLink {
 pub enum RunTerminal {
     Completed { result: Value },
     Failed { diagnostic: WorkflowDiagnostic },
-    Blocked { diagnostic: WorkflowDiagnostic },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

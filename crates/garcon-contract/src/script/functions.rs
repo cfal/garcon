@@ -60,6 +60,8 @@ pub enum ScriptFunction {
     StartChildWorkflow,
     ListChildWorkflows,
     GetChildWorkflow,
+    AnswerChildWorkflow,
+    RetryChildWorkflow,
     StopChildWorkflow,
     ListChildren,
     ListChats,
@@ -94,7 +96,7 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 53] = [
+    pub const TOP_LEVEL: [Self; 55] = [
         Self::ChatId,
         Self::SendMessage,
         Self::GetWorkflow,
@@ -105,6 +107,8 @@ impl ScriptFunction {
         Self::StartChildWorkflow,
         Self::ListChildWorkflows,
         Self::GetChildWorkflow,
+        Self::AnswerChildWorkflow,
+        Self::RetryChildWorkflow,
         Self::StopChildWorkflow,
         Self::ListChildren,
         Self::ReplyParent,
@@ -210,6 +214,8 @@ impl ScriptFunction {
                 ],
             ),
             Self::GetChildWorkflow => (&["run_id"], &["offset", "limit_bytes"]),
+            Self::AnswerChildWorkflow => (&["run_id", "question_id"], &["choice", "fields"]),
+            Self::RetryChildWorkflow => (&["run_id", "step_id", "attempt"], &[]),
             Self::StopChildWorkflow => (&["run_id"], &[]),
             Self::ResumeChat | Self::ResumeChildChat => (
                 &["chat_id", "prompt"],
@@ -499,6 +505,8 @@ impl ScriptFunction {
             Self::StartChildWorkflow => "start_child_workflow",
             Self::ListChildWorkflows => "list_child_workflows",
             Self::GetChildWorkflow => "get_child_workflow",
+            Self::AnswerChildWorkflow => "answer_child_workflow",
+            Self::RetryChildWorkflow => "retry_child_workflow",
             Self::StopChildWorkflow => "stop_child_workflow",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
@@ -552,6 +560,7 @@ impl ScriptFunction {
             Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChats),
             Self::WatchTurns | Self::GetTurn => Some(Key::ReadChats),
             Self::StartChildWorkflow
+            | Self::RetryChildWorkflow
             | Self::StopChildWorkflow
             | Self::StartChildChat
             | Self::ResumeChildChat
@@ -571,7 +580,9 @@ impl ScriptFunction {
             | Self::UnpinChat
             | Self::SetChatTags => Some(Key::ManageChats),
             Self::ArchiveChat | Self::UnarchiveChat => Some(Key::ArchiveChat),
-            Self::AnswerPermission | Self::AnswerQuestion => Some(Key::AnswerRequests),
+            Self::AnswerPermission | Self::AnswerQuestion | Self::AnswerChildWorkflow => {
+                Some(Key::AnswerRequests)
+            }
             Self::ForkChat => Some(Key::ForkChat),
             Self::ReplyParent => Some(Key::ReplyParent),
             Self::CreateSchedule
@@ -634,6 +645,8 @@ impl ScriptCall {
             Self::StartChildWorkflow(_) => Function::StartChildWorkflow,
             Self::ListChildWorkflows { .. } => Function::ListChildWorkflows,
             Self::GetChildWorkflow { .. } => Function::GetChildWorkflow,
+            Self::AnswerChildWorkflow { .. } => Function::AnswerChildWorkflow,
+            Self::RetryChildWorkflow { .. } => Function::RetryChildWorkflow,
             Self::StopChildWorkflow { .. } => Function::StopChildWorkflow,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
