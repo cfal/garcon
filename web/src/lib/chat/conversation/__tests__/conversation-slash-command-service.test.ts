@@ -484,6 +484,27 @@ describe('ConversationSlashCommandService', () => {
 		);
 	});
 
+	it.each(['/rename Synthetic title', '/in 1h', '/fork'])('clears only the notices shown before %s', async (text) => {
+		const { deps, noticesByChatId, clearLocalNoticesForChat } = createDeps();
+		deps.modelCatalog.supportsFork.mockReturnValue(true);
+		const chat = createChat({ status: 'running', isProcessing: true });
+		deps.sessions.byId[chat.id] = chat;
+		deps.chatState.appendLocalNoticeForChat(chat.id, 'error', 'earlier failure');
+		await submitCommand(new ConversationSlashCommandService(deps), chat, text);
+		expect(clearLocalNoticesForChat).toHaveBeenCalledExactlyOnceWith(chat.id, 1);
+		expect(noticesByChatId[chat.id]).toHaveLength(text.startsWith('/rename') ? 1 : 2);
+	});
+
+	it('leaves notices alone for text that is not a command', () => {
+		const { deps, clearLocalNoticesForChat } = createDeps();
+		const chat = createChat();
+		const result = new ConversationSlashCommandService(deps).dispatchSubmission({
+			chatId: chat.id, chat, text: 'Synthetic message', images: [], ownsComposer: true,
+		});
+		expect(result.kind).toBe('continue');
+		expect(clearLocalNoticesForChat).not.toHaveBeenCalled();
+	});
+
 	it('restores rename text and attachments when rename fails', async () => {
 		const { deps, composerState } = createDeps();
 		const image = new File(['image'], 'test.png', { type: 'image/png' });
