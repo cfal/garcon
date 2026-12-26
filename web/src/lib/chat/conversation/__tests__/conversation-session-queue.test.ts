@@ -106,7 +106,7 @@ describe('ConversationSessionController', () => {
 		expect(deps.composerState.inputText).toBe('');
 		expect(deps.composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
 		expect(deps.chatState.localNotices[0]).toMatchObject({
-			noticeType: 'error',
+			noticeType: 'warning',
 			content:
 				'Could not confirm whether the message was added to the queue. Check the queue before sending it again.',
 		});
@@ -497,6 +497,7 @@ describe('ConversationSessionController', () => {
 				model: 'sonnet',
 			},
 		);
+		expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledExactlyOnceWith('chat-1');
 
 		expect(mockCreateQueuedInput).toHaveBeenCalledTimes(2);
 		expect(mockCreateQueuedInput.mock.calls[1][0]).toEqual(mockCreateQueuedInput.mock.calls[0][0]);

@@ -16,9 +16,27 @@ import { startChat } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
 import { AssistantMessage } from '$shared/chat-types';
+import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
 import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 describe('ConversationSessionController', () => {
+	it.each(['/rename Synthetic title', '/in 1h'])('clears only the notices that were shown when %s was sent', async (text) => {
+		const { deps } = createDeps(createRunningChat());
+		const controller = new ConversationSessionController(deps);
+		const policyWrite = Promise.withResolvers<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		deps.chatState.appendLocalNoticeForChat('chat-1', 'error', 'earlier failure');
+		deps.composerState.inputText = text;
+		const submission = controller.submitForChat('chat-1');
+		deps.chatState.appendLocalNoticeForChat('chat-1', 'error', 'arrived while waiting');
+		policyWrite.resolve();
+		await submission;
+		expect(deps.chatState.localNotices.map((notice) => notice.content)).toEqual([
+			'arrived while waiting',
+			...(text.startsWith('/in') ? ['Enter the prompt to schedule after the duration.'] : []),
+		]);
+	});
+
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
 		'preserves source without interpreting controls while policy is unknown through %s',
 		async (submit) => {

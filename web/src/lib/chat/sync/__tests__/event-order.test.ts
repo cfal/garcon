@@ -31,7 +31,7 @@ const events = {
 	'chat-session-created': [{}, ...all('refresh')],
 	'chat-execution-control-updated': [{ control: emptyChatExecutionControlState('server') }, ...all('control')],
 	'chat-operational-notice': [{ timestamp, noticeType: 'info', content: 'notice' }, ...all('notice')],
-	'ws-fault': [{ error: 'error' }, ...all('local')],
+	'ws-fault': [{ error: 'error' }, ...all('notice')],
 	'chat-title-updated': [{ title: 'title' }, ...all('patch')],
 	'chat-activity-updated': [{ activityStatus: 'working' }, ...all('patch')],
 	'chat-project-path-updated': [{ projectPath: '/new', effectiveProjectKey: '/new', previousProjectPath: '/old' }, ...all('patch')],
@@ -96,6 +96,7 @@ for (const [type, [fields, selected, otherWindow, background]] of Object.entries
 				});
 				const expectedIds: Record<string, string | undefined> = {
 					refresh: undefined, navigate: 'chat-b', local: chatId,
+					...(type === 'ws-fault' ? { notice: chatId } : {}),
 				};
 				expect(ordered.sort((a, b) => a.order - b.order).map(({ name, id }) => ({ name, id })))
 					.toEqual(expected.split(' ').map(name => ({ name, id: name in expectedIds ? expectedIds[name] : target })));

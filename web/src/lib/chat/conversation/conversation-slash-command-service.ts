@@ -248,14 +248,6 @@ export class ConversationSlashCommandService {
 	}
 
 	dispatchSubmission(input: SlashCommandInput): SlashCommandSubmissionResolution {
-		const { chatState } = this.deps;
-		const shownNotices = chatState.noticeRevisionForChat(input.chatId);
-		const resolution = this.#resolveSubmission(input);
-		if (resolution.kind === 'handled') chatState.clearLocalNoticesForChat(input.chatId, shownNotices);
-		return resolution;
-	}
-
-	#resolveSubmission(input: SlashCommandInput): SlashCommandSubmissionResolution {
 		const policy = input.executionPolicy ?? 'conversation';
 		if (policy === 'literal' && !isLiteralAppCommand(input.text)) {
 			return { kind: 'continue', content: input.text };

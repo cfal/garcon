@@ -55,6 +55,7 @@ describe('ConversationSessionController', () => {
 
 		await controller.handleAbort();
 
+		expect(deps.chatState.clearLocalNoticesForChat).not.toHaveBeenCalled();
 		expect(deps.conversationUi.setExecutionControlFromLiveUpdate).toHaveBeenCalledWith(
 			'chat-1',
 			control,
@@ -79,6 +80,7 @@ describe('ConversationSessionController', () => {
 
 		await controller.handleInterruptAndSendForChat('chat-1');
 
+		expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledExactlyOnceWith('chat-1');
 		expect(mockInterruptAndSendChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: 'chat-1',

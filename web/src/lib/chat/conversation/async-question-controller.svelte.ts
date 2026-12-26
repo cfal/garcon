@@ -21,7 +21,10 @@ export function asyncQuestionDraftKey(target: AsyncQuestionTarget, ordinal: numb
 
 export class AsyncQuestionController {
 	readonly #drafts = new SvelteMap<string, AsyncQuestionDraft>();
-	constructor(private readonly send = submitAsyncQuestionReply) {}
+	constructor(
+		private readonly send = submitAsyncQuestionReply,
+		private readonly onSend: (chatId: string) => void = () => {},
+	) {}
 
 	get(key: string): AsyncQuestionDraft | undefined {
 		return this.#drafts.get(key);
@@ -88,6 +91,7 @@ export class AsyncQuestionController {
 		if (entry?.status === 'sending') return;
 		const pending: AsyncQuestionDraft = { ...entry, target, status: 'sending' };
 		if (!this.#set(key, pending)) return;
+		this.onSend(target.chatId);
 		const reply: AsyncQuestionReply = {
 			questionId: question.id,
 			question: question.prompt,

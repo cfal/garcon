@@ -545,6 +545,7 @@ export class ConversationSessionController {
 		const caller = automatic ? 'automatic-start' : 'composer';
 		const chat = { ...original };
 		const transcript = deps.chatState.captureSubmissionTranscript(chatId);
+		const shownNotices = deps.chatState.noticeRevisionForChat(chatId);
 		const draft = deps.composerState.draftSnapshot(chatId);
 		const text = automatic?.text ?? draft.text;
 		const files = [...(automatic?.images ?? draft.attachments)];
@@ -566,6 +567,7 @@ export class ConversationSessionController {
 		const resolution = entry.kind === 'command'
 			? this.#dispatchCommand(captured.context, entry, files)
 			: { kind: 'continue' as const, content: entry.text };
+		if (resolution.kind === 'handled') deps.chatState.clearLocalNoticesForChat(chatId, shownNotices);
 		const { handoff, context } = captured;
 		const plan = planAfterCommand({
 			resolution,

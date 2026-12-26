@@ -88,7 +88,7 @@ describe('event router integration', () => {
 		expect(stores.sessions.quietRefreshChats).toHaveBeenCalledOnce();
 	});
 
-	it('routes ws-fault through dispatcher + handler without a chat ID', () => {
+	it('ignores ws-fault while no chat is selected', () => {
 		const defaults = createStores();
 		const stores = createStores({
 			lifecycle: {
@@ -103,7 +103,7 @@ describe('event router integration', () => {
 
 		renderRouterWithRawMessages([{ type: 'ws-fault', error: 'socket failed' }], stores);
 
-		expect(stores.chatState.appendLocalNotice).toHaveBeenCalledWith('error', 'socket failed');
+		expect(stores.panels.appendServerNotice).not.toHaveBeenCalled();
 	});
 
 	it('routes operational notices by their own chat identity', () => {
@@ -332,7 +332,7 @@ describe('event router integration', () => {
 	it('commits waiting rows before a socket fault notice', () => {
 		const stores = createStores();
 		renderRouterWithRawMessages([liveRow(), { type: 'ws-fault', error: 'fault' }], stores).unmount();
-		expect(vi.mocked(stores.panels.applyCommittedBatch)).toHaveBeenCalledBefore(vi.mocked(stores.panels.appendLocalNotice));
+		expect(vi.mocked(stores.panels.applyCommittedBatch)).toHaveBeenCalledBefore(vi.mocked(stores.panels.appendServerNotice));
 	});
 
 	it('reloads the selected chat when live messages expose a seq gap', () => {

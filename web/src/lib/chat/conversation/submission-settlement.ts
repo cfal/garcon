@@ -60,7 +60,7 @@ export async function settleSubmissionFailure(
 
 	deps.chatState.appendLocalNoticeForChat(
 		context.chatId,
-		'error',
+		outcomeUnknown ? 'warning' : 'error',
 		outcomeUnknown ? options.unknownNotice : options.rejectedNotice(error),
 	);
 	if (outcomeUnknown && options.refreshControl) void options.refreshControl();

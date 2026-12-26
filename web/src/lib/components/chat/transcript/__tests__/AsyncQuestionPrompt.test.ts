@@ -13,21 +13,23 @@ const key = asyncQuestionDraftKey(target, 3, question.id);
 
 function fixture() {
 	const send = vi.fn().mockResolvedValue('steer' as const);
-	const controller = new AsyncQuestionController(send);
+	const onSend = vi.fn();
+	const controller = new AsyncQuestionController(send, onSend);
 	const panel = { controller, identity: target, excludedResendOrdinals: [2], canReply: (): boolean => true, canSubmit: (): boolean => true, recordedAnswer: () => undefined } satisfies AsyncQuestionPanelPort;
-	return { send, controller, panel };
+	return { send, onSend, controller, panel };
 }
 
 afterEach(cleanup);
 
 it('preselects but never auto-submits and sends one independent answer', async () => {
-	const { panel, send } = fixture();
+	const { panel, send, onSend } = fixture();
 	render(AsyncQuestionPrompt, { question, ordinal: 3, panel });
 	expect((screen.getByRole('radio', { name: 'Staging' }) as HTMLInputElement).checked).toBe(true);
 	expect(send).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
 	await tick();
 	expect(send).toHaveBeenCalledWith(target, { questionId: 'q1', question: question.prompt, answer: 'Staging', source: { chatId: 'chat', transcriptViewId: 'view', ordinal: 3 } }, [2]);
+	expect(onSend).toHaveBeenCalledExactlyOnceWith('chat');
 	expect(screen.getByText('Sent to active turn')).toBeTruthy();
 	expect(screen.getByRole('button', { name: 'Reply again' })).toBeTruthy();
 });

@@ -15,7 +15,10 @@ export function requestTurnStop(deps: TurnStopDeps, chatId: string): Promise<voi
 }
 
 export function requestInterruptAndSend(deps: TurnStopDeps, chatId: string): Promise<void> {
-	return stopTurn(deps, chatId, interruptAndSendChat);
+	return stopTurn(deps, chatId, (request) => {
+		deps.chatState.clearLocalNoticesForChat(chatId);
+		return interruptAndSendChat(request);
+	});
 }
 
 function stopTurn(
