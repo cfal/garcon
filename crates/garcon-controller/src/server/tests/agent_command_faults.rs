@@ -1755,33 +1755,39 @@ async fn check_report_delivery(case: &str) {
         timeout(WAIT, f.close()).await.unwrap();
         return;
     }
-    if !busy {
-        assert!(
-            f.provider
-                .resumed
-                .borrow()
-                .last()
-                .unwrap()
-                .starts_with(&format!("<garcon-message from=\"{id}\">\nWorkflow "))
+    let check_steer = || {
+        let steers = f.provider.steers.borrow();
+        assert_eq!(steers.len(), 1);
+        assert_eq!(steers[0].chat_id, CHAT);
+        assert_eq!(
+            steers[0].input,
+            format!(
+                "<garcon-message from=\"{id}\">\nWorkflow completed. \"Synthetic sidebar\"\n\"Private result\"\n</garcon-message>"
+            )
         );
-    }
-    assert_eq!(
-        rows.contains("Private result"),
-        matches!(
-            case,
-            "idle"
-                | "new-model"
-                | "offline"
-                | "busy"
-                | "stop"
-                | "damaged"
-                | "missing"
-                | "stale"
-                | "archived"
-                | "refused"
-        ),
-        "{case}"
+    };
+    let disclosed = matches!(
+        case,
+        "idle"
+            | "new-model"
+            | "offline"
+            | "busy"
+            | "stop"
+            | "damaged"
+            | "missing"
+            | "stale"
+            | "archived"
+            | "refused"
     );
+    assert_eq!(rows.contains("Private result"), disclosed, "{case}");
+    if busy {
+        check_steer();
+    } else {
+        let resumed = f.provider.resumed.borrow();
+        let input = resumed.last().unwrap();
+        assert!(input.starts_with(&format!("<garcon-message from=\"{id}\">\nWorkflow ")));
+        assert_eq!(input.contains("Private result"), disclosed, "{case}");
+    }
     assert_eq!(inputs.get(), 0);
     assert_eq!(
         f.provider.resumed.borrow().len(),
@@ -1793,6 +1799,11 @@ async fn check_report_delivery(case: &str) {
     );
     if let Some(release) = release {
         release.send(()).unwrap();
+        timeout(WAIT, f.execution().wait_for_dispatches())
+            .await
+            .unwrap()
+            .unwrap();
+        check_steer();
     }
     drop(_pin);
     drop(service);
