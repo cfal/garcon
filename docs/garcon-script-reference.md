@@ -433,6 +433,8 @@ The `workflows` rule controls all three writes. Ask shows the source, changes or
 
 ## Child workflows
 
+Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs.
+
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
 
 Use `list_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.

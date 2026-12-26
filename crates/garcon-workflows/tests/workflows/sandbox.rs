@@ -483,8 +483,8 @@ fn declarations_and_inputs_are_validated() {
     for (main, code, fragment) in [
         (
             "await wf.start_chat(name='a', prompt='x', extra=1)",
-            "syntax",
-            "Syntax",
+            "invalid-declaration",
+            "Unknown step setting extra",
         ),
         (
             "await wf.start_chat(name='a', prompt='x', permission_mode='root')",
@@ -1332,4 +1332,61 @@ fn model_input_defaults_share_the_workflow_field_count_limit() {
         .input_defaults
         .insert("extra".into(), serde_json::from_value(choice).unwrap());
     assert!(Bundle::capture(&bundle, &Limits::SERVER).is_err());
+}
+
+#[test]
+fn workflow_selection_errors_identify_the_argument_without_its_value() {
+    for (setting, expected) in [
+        ("model='private'", "model must be a record, not text"),
+        ("project=None", "project must be a record, not None"),
+        ("model=42", "model must be a record, not a number"),
+        ("project={'kind':'private'}", "Invalid project record"),
+        ("model={'private':1}", "Invalid model record"),
+        ("project_path='private'", "Unknown step setting project_path"),
+        ("reasoning_effort='private'", "Unknown step setting reasoning_effort"),
+    ] {
+        let source = run_body(&format!("await wf.start_chat('go', {setting})"));
+        let response = validate(
+            &WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: bundle_of(&[("main.py", &source)]),
+            },
+            &Interrupt::new(),
+        );
+        let error = &response.diagnostics[0];
+        assert_eq!(error.source.as_ref().unwrap().line, 3);
+        assert!(error.message.contains(expected), "{error:?}");
+        assert!(!error.message.contains("private"));
+    }
+}
+
+#[test]
+fn computed_model_is_checked_at_the_step() {
+    let source = run_body("value = 'private'\nawait wf.start_chat('go', model=value)");
+    let result = evaluate_with(&source, Limits::SERVER, &Interrupt::new());
+    assert!(result.operations.is_empty());
+    let error = &result.diagnostics[0];
+    assert_eq!(error.source.as_ref().unwrap().line, 4);
+    assert!(error.message.contains("model must be a record, not text"));
+    assert!(error.message.contains("create_model_spec"));
+    assert!(!error.message.contains("private"));
+}
+
+#[test]
+fn literal_project_record_is_a_fixed_destination() {
+    let source = run_body(
+        "await wf.start_chat('go', project={'kind':'project','executor_id':'remote','project_path':'/work'})",
+    );
+    let response = validate(
+        &WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle: bundle_of(&[("main.py", &source)]),
+        },
+        &Interrupt::new(),
+    );
+    assert!(response.diagnostics.is_empty(), "{response:?}");
+    let program = response.program.unwrap();
+    let settings = &program.actions[0].settings;
+    assert!(!settings.dynamic_project);
+    assert_eq!(settings.project_path.as_deref(), Some("/work"));
 }

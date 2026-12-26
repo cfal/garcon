@@ -408,7 +408,9 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
     const HINT: &str = "…\nUse get_child_workflow for the full outcome.";
     let mut text = match terminal {
         Some(RunTerminal::Completed { result }) => format!("{header}\n{result}"),
-        Some(RunTerminal::Failed { diagnostic }) => format!("{header}\n{}", diagnostic.message),
+        Some(RunTerminal::Failed { diagnostic }) => {
+            format!("{header}\n{}", crate::workflows::run_diagnostic(&diagnostic))
+        }
         _ => header.to_owned(),
     };
     text = text.replace("</garcon-message>", "&lt;/garcon-message>");

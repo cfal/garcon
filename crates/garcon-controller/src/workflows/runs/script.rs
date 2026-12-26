@@ -71,6 +71,13 @@ pub(super) fn diagnostic(d: &WorkflowDiagnostic, entry: Option<&str>) -> String 
     format!("{}: {}", location(d.source.as_ref(), entry), d.message)
 }
 
+pub(crate) fn run_diagnostic(d: &WorkflowDiagnostic) -> String {
+    match &d.source {
+        Some(source) => format!("source:{}: {}", source.line, d.message),
+        None => d.message.clone(),
+    }
+}
+
 fn summary(
     run: &RunSummary,
     rights: &WorkflowChatRights,
@@ -288,7 +295,7 @@ pub(crate) fn child_details(
     run.chat_ids = ids.into_iter().take(100).collect();
     run.launches = view.budget.launches_used;
     run.max_launches = view.budget.max_launches;
-    run.error = view.diagnostic.map(|d| short(d.message));
+    run.error = view.diagnostic.as_ref().map(|d| short(run_diagnostic(d)));
     run.questions = view
         .pending
         .into_iter()

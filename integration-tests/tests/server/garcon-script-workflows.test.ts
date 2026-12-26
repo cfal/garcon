@@ -95,6 +95,11 @@ test('refused workflow actions name their source line before a run exists', asyn
 workflow(name="Inspect", run=run)`;
     const result = await run(`return start_child_workflow(source=r"""${program}""")`);
     expect(result).toMatchObject({ status: 'error', error: { message: 'source:2: wf.read_chat needs read_chats, which this chat does not have.' } });
+    const wrong = program.replace('wf.read_chat("1700000000000001")', 'wf.start_chat_blocking("Review", agent_id="claude", model="private")');
+    expect(await run(`return start_child_workflow(source=r"""${wrong}""")`)).toMatchObject({
+      status: 'error',
+      error: { message: 'source:2: model must be a record, not text. Use model=create_model_spec(executor_id=..., agent_id="claude", model="haiku") or a model input.' },
+    });
     expect(await run('return list_child_workflows()')).toMatchObject({ value: { total: 0 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
 }, 60000);
