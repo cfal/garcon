@@ -20,21 +20,15 @@ function previewResponse(overrides: Partial<WorkflowPreviewResponse> = {}): Work
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
 function fakeSession() {
-	const previews: { maxLaunches: number; journalVersion: number; signal: AbortSignal; reply: ReturnType<typeof deferred<WorkflowPreviewResponse>> }[] = [];
+	const previews: { maxLaunches: number; journalVersion: number; signal: AbortSignal; reply: ReturnType<typeof Promise.withResolvers<WorkflowPreviewResponse>> }[] = [];
 	const session = {
 		run: { journalVersion: 3 } as WorkflowRun,
 		active: true as boolean,
 		actionsLocked: false as boolean,
 		detail: { budget: { launchesUsed: 5, maxLaunches: 5 } } as WorkflowRunDetail,
 		previewBudget: vi.fn((maxLaunches: number, journalVersion: number, signal: AbortSignal) => {
-			const reply = deferred<WorkflowPreviewResponse>();
+			const reply = Promise.withResolvers<WorkflowPreviewResponse>();
 			previews.push({ maxLaunches, journalVersion, signal, reply });
 			return reply.promise;
 		}),

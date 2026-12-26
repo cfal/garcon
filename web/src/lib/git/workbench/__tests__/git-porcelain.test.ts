@@ -20,14 +20,6 @@ vi.mock('$lib/api/git.js', async (importOriginal) => ({
 const gitApi = await import('$lib/api/git.js');
 const getGitConflictDetails = vi.mocked(gitApi.getGitConflictDetails);
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function makeConflictDetails(path: string): GitConflictDetails {
 	const content = {
 		content: path,
@@ -77,7 +69,7 @@ describe('GitPorcelainState stash actions', () => {
 	it.each(stashActions)(
 		'%s submits the selector and commit chosen when the action started',
 		async (method, request) => {
-			const gate = deferred<void>();
+			const gate = Promise.withResolvers<void>();
 			vi.mocked(gitApi[request]).mockResolvedValueOnce({ success: true });
 			vi.mocked(gitApi.getGitStashes).mockResolvedValue({ stashes: [] });
 			const porcelain = createState({
@@ -99,8 +91,8 @@ describe('GitPorcelainState stash actions', () => {
 	);
 
 	it('retains loading and abort ownership until the mutation refresh settles', async () => {
-		const refreshEntered = deferred<void>();
-		const finishRefresh = deferred<void>();
+		const refreshEntered = Promise.withResolvers<void>();
+		const finishRefresh = Promise.withResolvers<void>();
 		vi.mocked(gitApi.gitCreateStash).mockResolvedValueOnce({ success: true });
 		vi.mocked(gitApi.getGitStashes).mockResolvedValueOnce({ stashes: [] });
 		const porcelain = createState({
@@ -176,7 +168,7 @@ describe('GitPorcelainState conflict details', () => {
 	});
 
 	it('ignores a direct stash load after reset', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof gitApi.getGitStashes>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitStashes>>>();
 		vi.mocked(gitApi.getGitStashes).mockReturnValueOnce(pending.promise);
 		const porcelain = createState();
 		const loading = porcelain.loadStashes({ executorId: 'remote', projectPath: '/project' });
@@ -198,7 +190,7 @@ describe('GitPorcelainState conflict details', () => {
 	});
 
 	it('does not clear a new stash draft after an old mutation completes', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof gitApi.gitCreateStash>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.gitCreateStash>>>();
 		vi.mocked(gitApi.gitCreateStash).mockReturnValueOnce(pending.promise);
 		const porcelain = createState();
 		porcelain.stashMessage = 'Original stash';
@@ -212,8 +204,8 @@ describe('GitPorcelainState conflict details', () => {
 	});
 
 	it('keeps the newest selection when requests resolve out of order', async () => {
-		const first = deferred<GitConflictDetails>();
-		const second = deferred<GitConflictDetails>();
+		const first = Promise.withResolvers<GitConflictDetails>();
+		const second = Promise.withResolvers<GitConflictDetails>();
 		getGitConflictDetails
 			.mockImplementationOnce(() => first.promise)
 			.mockImplementationOnce(() => second.promise);
@@ -240,7 +232,7 @@ describe('GitPorcelainState conflict details', () => {
 	});
 
 	it('does not restore conflict details after reset', async () => {
-		const request = deferred<GitConflictDetails>();
+		const request = Promise.withResolvers<GitConflictDetails>();
 		getGitConflictDetails.mockImplementationOnce(() => request.promise);
 		const porcelain = createState();
 

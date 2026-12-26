@@ -38,6 +38,7 @@
 		SessionAgentId,
 	} from '$lib/chat/sessions/chat-session-types';
 	import type { ModelCatalogStore, ModelOption } from '$lib/agents/model-catalog-store.svelte';
+	import { findModelForSelection } from '../../../../../test/model-catalog';
 	import type { GitQuickSummaryReady } from '$lib/api/git.js';
 	import type { RecentAgentSetting, RemoteSettingsSnapshot } from '$shared/settings';
 	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
@@ -300,8 +301,12 @@
 		return modelOptionsByAgent[agentId] ?? [];
 	}
 
-	function modelForSelection(agentId: string, model: string): ModelOption | null {
-		return modelOptionsFor(agentId).find((option) => option.value === model) ?? null;
+	function modelForSelection(
+		agentId: string,
+		model: string,
+		endpointId?: string | null,
+	): ModelOption | null {
+		return findModelForSelection(modelOptionsFor(agentId), model, endpointId);
 	}
 
 	const selectedChat = $derived<ChatSessionRecord>({

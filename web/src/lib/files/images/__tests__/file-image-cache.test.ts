@@ -14,14 +14,6 @@ const target: FileImageTarget = {
 };
 const result = { blob: new Blob(['pixels'], { type: 'image/png' }), revision: 'v1:first' };
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((finish) => {
-		resolve = finish;
-	});
-	return { promise, resolve };
-}
-
 describe('FileImageCache', () => {
 	const caches: FileImageCache[] = [];
 	function setup(budgetBytes = 64 * MiB) {
@@ -77,7 +69,7 @@ describe('FileImageCache', () => {
 
 	it('bounds in-flight reads and decodes and removes cancelled pending loads', async () => {
 		const { cache, read, decode } = setup();
-		const blocked = deferred<{ width: number; height: number }>();
+		const blocked = Promise.withResolvers<{ width: number; height: number }>();
 		decode.mockReturnValue(blocked.promise);
 		const leases = Array.from({ length: 8 }, (_, index) =>
 			cache.acquire({ ...target, filePath: `${index}.png` }),
@@ -102,7 +94,7 @@ describe('FileImageCache', () => {
 
 	it('aborts cold reads only after the last lease releases and fences late responses', async () => {
 		const { cache, read } = setup();
-		const pending = deferred<typeof result>();
+		const pending = Promise.withResolvers<typeof result>();
 		read.mockReturnValueOnce(pending.promise);
 		const first = cache.acquire(target);
 		const second = cache.acquire(target);
@@ -119,7 +111,7 @@ describe('FileImageCache', () => {
 
 	it('revokes an unpublished candidate when decoding finishes after release', async () => {
 		const { cache, decode } = setup();
-		const pending = deferred<{ width: number; height: number }>();
+		const pending = Promise.withResolvers<{ width: number; height: number }>();
 		decode.mockReturnValueOnce(pending.promise);
 		const lease = cache.acquire(target);
 		const loading = lease.ensureCurrent();
@@ -134,8 +126,8 @@ describe('FileImageCache', () => {
 
 	it('rejects late responses after clearing and leaves a replacement request intact', async () => {
 		const { cache, read } = setup();
-		const firstRead = deferred<typeof result>();
-		const nextRead = deferred<typeof result>();
+		const firstRead = Promise.withResolvers<typeof result>();
+		const nextRead = Promise.withResolvers<typeof result>();
 		read.mockReturnValueOnce(firstRead.promise).mockReturnValueOnce(nextRead.promise);
 		const old = cache.acquire(target);
 		const oldLoading = old.ensureCurrent();
@@ -334,7 +326,7 @@ describe('FileImageCache', () => {
 		await vi.advanceTimersByTimeAsync(30_000);
 		revision.mockResolvedValue({ status: 'ready', revision: 'v1:changed' });
 		read.mockResolvedValue({ ...result, revision: 'v1:changed-again' });
-		const pending = deferred<{ width: number; height: number }>();
+		const pending = Promise.withResolvers<{ width: number; height: number }>();
 		decode.mockReturnValueOnce(pending.promise);
 		const refresh = lease.ensureCurrent();
 		await tick();
@@ -354,7 +346,7 @@ describe('FileImageCache', () => {
 		await lease.ensureCurrent();
 		const image = lease.image;
 		await vi.advanceTimersByTimeAsync(30_000);
-		const pending = deferred<Awaited<ReturnType<typeof getFileRevision>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof getFileRevision>>>();
 		revision.mockReturnValueOnce(pending.promise);
 		const refresh = lease.ensureCurrent();
 		lease.release();

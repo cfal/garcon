@@ -10,16 +10,6 @@ function provider() {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T | PromiseLike<T>) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('SurfaceFrameBridge', () => {
 	afterEach(() => vi.useRealTimers());
 
@@ -72,7 +62,7 @@ describe('SurfaceFrameBridge', () => {
 
 	it('applies retained focus only after renderer attachment completes', async () => {
 		const bridge = new SurfaceFrameBridge();
-		const attachment = deferred<void>();
+		const attachment = Promise.withResolvers<void>();
 		const renderer = provider();
 		renderer.attach.mockReturnValueOnce(attachment.promise);
 		bridge.provideRenderer(renderer);
@@ -99,7 +89,7 @@ describe('SurfaceFrameBridge', () => {
 
 	it('cancels a delayed renderer activation when the frame deactivates', async () => {
 		const bridge = new SurfaceFrameBridge();
-		const attachment = deferred<void>();
+		const attachment = Promise.withResolvers<void>();
 		const renderer = provider();
 		renderer.attach.mockReturnValueOnce(attachment.promise);
 		bridge.provideRenderer(renderer);

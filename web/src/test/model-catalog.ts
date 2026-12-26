@@ -1,4 +1,8 @@
-import type { AgentMetadata, ModelOption } from '$lib/agents/model-catalog-store.svelte';
+import {
+	ModelCatalogStore,
+	type AgentMetadata,
+	type ModelOption,
+} from '$lib/agents/model-catalog-store.svelte';
 import type { AgentCatalogEntry } from '$shared/agents';
 import { PERMISSION_MODE_VALUES } from '$shared/chat-modes';
 import type { ResolvedModelSelection } from '$shared/start-selection';
@@ -15,8 +19,10 @@ export function nativeCatalogAgent(id: string, models: ModelOption[] = []): Agen
 	};
 }
 
-function matchesModel(entry: ModelOption, model: string): boolean {
-	return entry.value === model || entry.rawModel === model;
+function catalogForModels(models: readonly ModelOption[]): ModelCatalogStore {
+	const catalog = new ModelCatalogStore();
+	catalog.agentModels = { claude: [...models] };
+	return catalog;
 }
 
 export function findModelForSelection(
@@ -24,19 +30,7 @@ export function findModelForSelection(
 	model: string,
 	modelEndpointId?: string | null,
 ): ModelOption | null {
-	if (modelEndpointId === null) {
-		return models.find((entry) => !entry.endpointId && matchesModel(entry, model)) ?? null;
-	}
-	if (modelEndpointId !== undefined) {
-		return models.find(
-			(entry) => entry.endpointId === modelEndpointId && matchesModel(entry, model),
-		) ?? null;
-	}
-	return (
-		models.find((entry) => entry.value === model) ??
-		models.find((entry) => !entry.endpointId && entry.rawModel === model) ??
-		null
-	);
+	return catalogForModels(models).getModelForSelection('claude', model, modelEndpointId);
 }
 
 export function resolveModelSelection(
@@ -44,14 +38,11 @@ export function resolveModelSelection(
 	model: string,
 	modelEndpointId?: string | null,
 ): ResolvedModelSelection | null {
-	const selected = findModelForSelection(models, model, modelEndpointId);
-	if (!selected && modelEndpointId) return null;
-	return {
-		model: selected?.rawModel ?? model,
-		apiProviderId: selected?.apiProviderId ?? null,
-		modelEndpointId: selected?.endpointId ?? null,
-		modelProtocol: selected?.protocol ?? null,
-	};
+	const catalog = catalogForModels(models);
+	if (typeof modelEndpointId === 'string') {
+		return catalog.selectionFor('claude', model, modelEndpointId);
+	}
+	return catalog.selectionFor('claude', model, modelEndpointId);
 }
 
 export function modelValueForSelection(
@@ -59,5 +50,5 @@ export function modelValueForSelection(
 	model: string,
 	modelEndpointId?: string | null,
 ): string {
-	return findModelForSelection(models, model, modelEndpointId)?.value ?? model;
+	return catalogForModels(models).selectionValueFor('claude', model, modelEndpointId);
 }

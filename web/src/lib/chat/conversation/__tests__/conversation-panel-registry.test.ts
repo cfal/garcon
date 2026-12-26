@@ -100,14 +100,6 @@ function seed(cache: ChatTranscriptCache, chatId = 'chat-1'): void {
 	cache.replace(chatId, 'view-1', [message(1)], 1, null);
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function port(
 	target: ConversationPanelPresentationPort['captureRestoreTarget'] extends () => infer T
 		? T
@@ -1063,7 +1055,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('hands admission hydration to a retained duplicate when its loader is removed', async () => {
-		const release = deferred<void>();
+		const release = Promise.withResolvers<void>();
 		const loadTranscriptSnapshot = vi.fn(
 			async (transcript, chatId: string, _options: ChatLoadMessagesOptions) => {
 				const epoch = transcript.beginSnapshotLoad();
@@ -1229,7 +1221,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('keeps a required refresh when regrouping an invalidated snapshot', async () => {
-		const held = deferred<void>();
+		const held = Promise.withResolvers<void>();
 		const requests: ChatLoadMessagesOptions[] = [];
 		const { registry, cache } = fixture({
 			loadTranscriptSnapshot: async (transcript, chatId, options) => {
@@ -1270,7 +1262,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('shares selected-chat revalidation with duplicate-panel restoration', async () => {
-		const loading = deferred<void>();
+		const loading = Promise.withResolvers<void>();
 		const loadTranscriptSnapshot = vi.fn(
 			async (transcript, chatId: string, _options: ChatLoadMessagesOptions) => {
 				await loading.promise;
@@ -1377,7 +1369,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('retains rendered rows until a replacement snapshot installs atomically', async () => {
-		const replacement = deferred<void>();
+		const replacement = Promise.withResolvers<void>();
 		const loadTranscriptSnapshot = vi.fn(async (transcript, chatId: string) => {
 			await replacement.promise;
 			transcript.transcriptCache.replace(chatId, 'view-2', [message(2)], 2, null);
@@ -1666,7 +1658,7 @@ describe('ConversationPanelRegistry', () => {
 	);
 
 	it('never restarts an existing snapshot for presentation', async () => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		const loadTranscriptSnapshot = vi.fn(async (transcript: ActiveTranscriptState, chatId: string) => {
 			await refresh.promise;
 			transcript.setFromPage(chatId, { transcriptViewId: 'view-1', messages: [message(1)], lastOrdinal: 1,
@@ -1830,7 +1822,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it.each(['replacement', 'new submission', 'deletion'] as const)('preserves newer presentation across an ordinary snapshot and %s', async change => {
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		const { cache, registry, overlays } = fixture({ loadTranscriptSnapshot: () => refresh.promise });
 		const chatId = 'chat-1', timestamp = '2026-08-30T00:00:00.000Z';
 		mountAttachedPanel(cache, registry, presentation('chat-view:window-left', chatId)).installInitialSnapshot();
@@ -2114,8 +2106,8 @@ describe('ConversationPanelRegistry', () => {
 	it.each([false, true])(
 		'rejects obsolete refreshes before retrying on swapped transcripts (retention: %s)',
 		async (retain) => {
-			const originalRelease = deferred<void>();
-			const retryRelease = deferred<void>();
+			const originalRelease = Promise.withResolvers<void>();
+			const retryRelease = Promise.withResolvers<void>();
 			const attempts = new Map<string, number>();
 			const outcomes: {
 				chatId: string;
@@ -2314,7 +2306,7 @@ describe('ConversationPanelRegistry', () => {
 		});
 		const token = registry.beginReconnectReplay('chat-1', 'view-1');
 		expect(registry.applyReconnectReplayPage(token, 'chat-1', batch(2))).toBe('applied');
-		const gate = deferred<ReturnType<typeof batch>>();
+		const gate = Promise.withResolvers<ReturnType<typeof batch>>();
 		const continuation = gate.promise.then((page) =>
 			registry.applyReconnectReplayPage(token, 'chat-1', page),
 		);
@@ -2694,7 +2686,7 @@ describe('ConversationPanelRegistry', () => {
 		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
 		const panel = registry.panel('chat-view:window-left');
 		if (!panel) throw new Error('Expected panel');
-		const firstJump = deferred<typeof result>();
+		const firstJump = Promise.withResolvers<typeof result>();
 		const jump = vi
 			.spyOn(panel.scroll, 'jumpToMessageRow')
 			.mockImplementationOnce(() => firstJump.promise)

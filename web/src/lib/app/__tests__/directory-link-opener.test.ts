@@ -11,12 +11,9 @@ import {
 	type WorkspaceLayoutStore,
 } from '$lib/workspace/workspace-layout.svelte.js';
 import { DirectoryLinkOpener } from '../directory-link-opener.js';
+import { remoteFilesExecutor } from './fixtures';
 
 const REMOTE = remoteExecutor.id;
-const remoteFilesExecutor = {
-	...remoteExecutor,
-	executorServices: { ...remoteExecutor.executorServices, files: true },
-};
 const EXECUTOR_UNAVAILABLE = 'Files are unavailable on this executor.';
 const BEHIND_DIALOG = 'Opened Files in another view. Close this dialog to see it.';
 

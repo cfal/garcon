@@ -21,16 +21,6 @@ vi.mock('$lib/api/git.js', () => ({
 
 import { getRemoteStatus, gitPush } from '$lib/api/git.js';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((promiseResolve, promiseReject) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	});
-	return { promise, resolve, reject };
-}
-
 function makeRemoteStatus(branch: string): GitRemoteStatus {
 	return {
 		hasRemote: true,
@@ -62,8 +52,8 @@ describe('GitRepositoryController', () => {
 
 	describe('remote status loading', () => {
 		it('ignores stale remote status responses after a newer fetch starts', async () => {
-			const stale = deferred<GitRemoteStatus>();
-			const current = deferred<GitRemoteStatus>();
+			const stale = Promise.withResolvers<GitRemoteStatus>();
+			const current = Promise.withResolvers<GitRemoteStatus>();
 			vi.mocked(getRemoteStatus)
 				.mockReturnValueOnce(stale.promise)
 				.mockReturnValueOnce(current.promise);
@@ -95,7 +85,7 @@ describe('GitRepositoryController', () => {
 		});
 
 		it('ignores remote status responses invalidated by project reset', async () => {
-			const stale = deferred<GitRemoteStatus>();
+			const stale = Promise.withResolvers<GitRemoteStatus>();
 			vi.mocked(getRemoteStatus).mockReturnValueOnce(stale.promise);
 
 			controller.resetForProject(
@@ -187,7 +177,7 @@ describe('GitRepositoryController', () => {
 		});
 
 		it('does not publish an accepted action from the previous project', async () => {
-			const action = deferred<{ success: boolean }>();
+			const action = Promise.withResolvers<{ success: boolean }>();
 			vi.mocked(gitPush).mockReturnValueOnce(action.promise);
 			const pending = controller.handlePush({ executorId: 'local', projectPath: '/project' });
 
@@ -209,7 +199,7 @@ describe('GitRepositoryController', () => {
 			async (transition) => {
 				const project = { executorId: 'remote', projectPath: '/project' };
 				controller.resetForProject(project, { deferMetadata: true });
-				const push = deferred<Awaited<ReturnType<typeof gitPush>>>();
+				const push = Promise.withResolvers<Awaited<ReturnType<typeof gitPush>>>();
 				vi.mocked(gitPush).mockReturnValueOnce(push.promise);
 				const onMutationError = vi.fn();
 				const onChanged = vi.fn();

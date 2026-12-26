@@ -28,16 +28,6 @@ function queue(entries: QueueEntry[], overrides: Partial<ChatQueueState> = {}): 
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function renderDialog(initialQueue: ChatQueueState) {
 	const onCreate = vi.fn().mockResolvedValue(undefined);
 	const onReplace = vi.fn().mockResolvedValue(undefined);
@@ -165,7 +155,7 @@ describe('QueuedInputEditorDialog', () => {
 	});
 
 	it('locks a departed draft while queue-as-new is pending', async () => {
-		const pendingCreate = deferred<void>();
+		const pendingCreate = Promise.withResolvers<void>();
 		const { component, onCreate } = renderDialog(queue([entry(0)]));
 		onCreate.mockReturnValueOnce(pendingCreate.promise);
 		await editMessage();
@@ -302,7 +292,7 @@ describe('QueuedInputEditorDialog', () => {
 	});
 
 	it('locks the editor while a replacement is pending', async () => {
-		const pendingSave = deferred<void>();
+		const pendingSave = Promise.withResolvers<void>();
 		const { onReplace } = renderDialog(queue([entry(0)]));
 		onReplace.mockReturnValueOnce(pendingSave.promise);
 		await editMessage();
@@ -345,7 +335,7 @@ describe('QueuedInputEditorDialog', () => {
 	});
 
 	it('ignores a late save result after a newer editor session begins', async () => {
-		const pendingSave = deferred<void>();
+		const pendingSave = Promise.withResolvers<void>();
 		const { component, onReplace } = renderDialog(queue([entry(0), entry(1)]));
 		onReplace.mockReturnValueOnce(pendingSave.promise);
 		await editMessage(0);

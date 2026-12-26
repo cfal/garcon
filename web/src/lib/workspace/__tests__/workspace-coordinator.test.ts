@@ -66,16 +66,6 @@ import type { WorkspaceWorkflows } from '../workspace-resource-ports';
 import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';
 import { TerminalLayoutBinding } from '../terminal-layout-binding.js';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function terminalMetadata(terminalId: string): TerminalMetadata {
 	return {
 		terminalId,
@@ -334,7 +324,7 @@ describe('tiling chats', () => {
 	});
 
 	it('leaves all panes alone while a file is being closed', async () => {
-		const guard = deferred<boolean>();
+		const guard = Promise.withResolvers<boolean>();
 		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
 		await coordinator.placeFileSession('edited', { type: 'window', windowId: 'window-files' });
 		const closing = coordinator.closeSurface(fileSurfaceId('edited'));
@@ -491,7 +481,7 @@ describe('WorkspaceCoordinator', () => {
 	it.each(['tab', 'window', 'other-windows', 'mobile'] as const)(
 		'awaits Canvas preservation before closing %s',
 		async (kind) => {
-			const admission = deferred<(() => void) | null>();
+			const admission = Promise.withResolvers<(() => void) | null>();
 			const release = vi.fn();
 			const canvas = { prepareClose: vi.fn(() => admission.promise) } satisfies Pick<
 				CanvasController,
@@ -1070,7 +1060,7 @@ describe('WorkspaceCoordinator', () => {
 	it.each(['source', 'destination'] as const)(
 		'does not swap a %s reserved by a pending close',
 		async (reserved) => {
-			const confirmation = deferred<boolean>();
+			const confirmation = Promise.withResolvers<boolean>();
 			const { coordinator, layout } = createHarness({
 				confirmDestructive: () => confirmation.promise,
 			});
@@ -1482,7 +1472,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('rejects reuse when the committed Chat owner becomes reserved before placement', async () => {
-		const confirmation = deferred<boolean>();
+		const confirmation = Promise.withResolvers<boolean>();
 		const confirmDestructive = vi.fn(() => confirmation.promise);
 		const { coordinator, layout } = createHarness({ confirmDestructive });
 		await coordinator.showChatInCurrentWindow('chat-a');
@@ -1506,7 +1496,7 @@ describe('WorkspaceCoordinator', () => {
 	it.each(['center', 'left'] as const)(
 		'reports a failed run drop without moving focus while a pending close reserves its window (%s)',
 		async (zone) => {
-			const confirmation = deferred<boolean>();
+			const confirmation = Promise.withResolvers<boolean>();
 			const { workspace: workflows } = workflowWorkspaceHarness();
 			const { coordinator, layout } = createHarness({
 				confirmDestructive: () => confirmation.promise,
@@ -1828,8 +1818,8 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('serializes dialog replacements without stacking and revalidates each occupant', async () => {
-		const firstConfirmation = deferred<boolean>();
-		const secondConfirmation = deferred<boolean>();
+		const firstConfirmation = Promise.withResolvers<boolean>();
+		const secondConfirmation = Promise.withResolvers<boolean>();
 		const confirmations = [firstConfirmation, secondConfirmation];
 		const confirmDestructive = vi.fn(() => confirmations.shift()!.promise);
 		const { coordinator, files, layout } = createHarness({ confirmDestructive });
@@ -1850,7 +1840,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('cancels a pending dialog replacement when responsive presentation changes', async () => {
-		const confirmation = deferred<boolean>();
+		const confirmation = Promise.withResolvers<boolean>();
 		const confirmDestructive = vi.fn(() => confirmation.promise);
 		const { coordinator, layout, appShell } = createHarness({ confirmDestructive });
 		await coordinator.placeFileSession('one', { type: 'dialog' });
@@ -1998,7 +1988,7 @@ describe('WorkspaceCoordinator', () => {
 		});
 
 		it('keeps the project of the chat when the selection changes while listing', async () => {
-			const listed = deferred<void>();
+			const listed = Promise.withResolvers<void>();
 			const options: { currentProjectTarget: ProjectTarget; projectResolution: ProjectResolver } = {
 				currentProjectTarget: remoteProject('/work/a'),
 				projectResolution: availableProjects(),
@@ -2054,7 +2044,7 @@ describe('WorkspaceCoordinator', () => {
 		});
 
 		it('keeps the project of each chat when the selection changes during creation', async () => {
-			const ready = deferred<void>();
+			const ready = Promise.withResolvers<void>();
 			const options: { currentProjectTarget: ProjectTarget; projectResolution: ProjectResolver } = {
 				currentProjectTarget: remoteProject('/work/a'),
 				projectResolution: availableProjects(ready.promise),
@@ -2144,7 +2134,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('joins remote deletion while cleaning up an exited terminal tab', async () => {
-		const deletion = deferred<void>();
+		const deletion = Promise.withResolvers<void>();
 		const terminate = vi.fn(() => deletion.promise);
 		const { coordinator, layout, terminals } = createHarness({ terminate });
 		const terminalId = 'terminal-cleanup-remote-race';
@@ -2198,7 +2188,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('rejects tab moves while explicit terminal termination owns the destructive reservation', async () => {
-		const termination = deferred<void>();
+		const termination = Promise.withResolvers<void>();
 		const terminate = vi.fn(() => termination.promise);
 		const { coordinator, layout, terminals } = createHarness({ terminate });
 		const terminalId = 'terminal-1';
@@ -2387,7 +2377,7 @@ describe('WorkspaceCoordinator', () => {
 			surfaceFrames: frames,
 			initialActiveSurfaceId: 'singleton:git',
 		});
-		const gitAttachment = deferred<void>();
+		const gitAttachment = Promise.withResolvers<void>();
 		const attachGit = vi.fn(() => gitAttachment.promise);
 		const focusGit = vi.fn();
 		const retry = coordinator.retryPresentation('singleton:git', 'window-main');
@@ -3191,7 +3181,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('skips windows whose active surface is reserved while cycling', async () => {
-		const confirmation = deferred<boolean>();
+		const confirmation = Promise.withResolvers<boolean>();
 		const { coordinator } = createHarness({
 			confirmDestructive: () => confirmation.promise,
 			fileEditor: { prepareRendererTransfer: vi.fn() },
@@ -3931,7 +3921,7 @@ describe('WorkspaceCoordinator', () => {
 			chatId: 'chat-1',
 			projectPath: '/workspace',
 		};
-		const projectReady = deferred<void>();
+		const projectReady = Promise.withResolvers<void>();
 		let snapshot: ProjectResolutionSnapshot = { kind: 'resolving' };
 		const lease = {
 			target,
@@ -4132,7 +4122,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('honors the requested window when reconciliation places a terminal during creation', async () => {
-		const creation = deferred<string>();
+		const creation = Promise.withResolvers<string>();
 		const { coordinator, terminals, layout } = createHarness();
 		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
@@ -4159,7 +4149,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('falls back when a terminal destination collapses during creation', async () => {
-		const creation = deferred<string>();
+		const creation = Promise.withResolvers<string>();
 		const { coordinator, terminals, layout } = createHarness();
 		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
@@ -4180,7 +4170,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('does not create desktop window topology when a New Terminal crosses into mobile', async () => {
-		const creation = deferred<string>();
+		const creation = Promise.withResolvers<string>();
 		const { coordinator, terminals, layout } = createHarness();
 		terminals.create.mockReturnValue(creation.promise);
 
@@ -4234,7 +4224,7 @@ describe('WorkspaceCoordinator', () => {
 	});
 
 	it('keeps the launcher reserved until a created terminal replaces it', async () => {
-		const creation = deferred<string>();
+		const creation = Promise.withResolvers<string>();
 		const { coordinator, terminals, layout } = createHarness({ includePortableTabs: false });
 		await coordinator.reconcileTerminals([], { deriveLauncher: true });
 		terminals.create.mockImplementation(() => creation.promise);
@@ -4516,7 +4506,7 @@ describe('live workflow draft close guards', () => {
 		async (kind) => {
 			const windowId = kind === 'tabs' ? 'window-main' : 'window-files';
 			const { workflows, deps, coordinator, layout, second, write } = await setup(windowId);
-			const capture = deferred<WorkflowCaptureResponse>();
+			const capture = Promise.withResolvers<WorkflowCaptureResponse>();
 			deps.manifest = {
 				documents: () => [],
 				resolveRoot: async () => '/project',
@@ -4578,7 +4568,7 @@ describe('live workflow draft close guards', () => {
 	});
 
 	it.each(['decline', 'throw'])('releases the canvas and reservations on %s', async (outcome) => {
-		const admission = deferred<(() => void) | null>();
+		const admission = Promise.withResolvers<(() => void) | null>();
 		const release = vi.fn();
 		const { coordinator, workflows, first, layout } = await setup('window-files', {
 			prepareClose: () => admission.promise,
@@ -4820,7 +4810,7 @@ describe('closing all other tabs', () => {
 	});
 
 	it('does not start when the tab to keep is already closing', async () => {
-		const guard = deferred<boolean>();
+		const guard = Promise.withResolvers<boolean>();
 		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
 		await coordinator.placeFileSession('kept', { type: 'window', windowId: 'window-files' });
 		const before = layout.snapshot;
@@ -5012,7 +5002,7 @@ describe('responsive window merging', () => {
 		expect(windowCountOf(layout.snapshot)).toBe(2);
 	});
 	it('defers a merge while a close guard owns a source and succeeds after cancellation', async () => {
-		const guard = deferred<boolean>();
+		const guard = Promise.withResolvers<boolean>();
 		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
 		await coordinator.placeFileSession('guarded', { type: 'window', windowId: 'window-files' });
 		const closing = coordinator.closeSurface(fileSurfaceId('guarded'));
@@ -5717,7 +5707,7 @@ describe('placement destinations', () => {
 	});
 
 	it('refuses placement while a close reserves all windows', async () => {
-		const confirmation = deferred<boolean>();
+		const confirmation = Promise.withResolvers<boolean>();
 		const { coordinator, terminals } = createHarness({ confirmDestructive: () => confirmation.promise });
 		await coordinator.placeFileSession('dirty', { type: 'window', windowId: 'window-files' });
 		const closing = coordinator.closeWindow('window-files');
@@ -5903,7 +5893,7 @@ describe.each([
 	it.each(['before', 'queued'])(
 		'respects a close reservation %s and releases it on refusal',
 		async (timing) => {
-			const confirmation = deferred<boolean>();
+			const confirmation = Promise.withResolvers<boolean>();
 			const { coordinator, workspaceInteractionGate, layout, drop } = setup({
 				confirmDestructive: () => confirmation.promise,
 			});
@@ -5987,7 +5977,7 @@ describe.each([
 	});
 
 	it('preserves the related action result when the source is reserved before commit', async () => {
-		const confirmation = deferred<boolean>();
+		const confirmation = Promise.withResolvers<boolean>();
 		const { coordinator, layout, related } = setup({
 			confirmDestructive: () => confirmation.promise,
 		});

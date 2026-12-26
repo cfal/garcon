@@ -2,17 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { GitReviewBodyScheduler } from '$lib/git/review/git-review-body-scheduler.js';
 import { unownedGitReviewLoadingPaths } from '$lib/git/review/git-review-demand-trace.js';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 describe('GitReviewBodyScheduler', () => {
 	it('retains bounded bootstrap deferrals when the viewport moves without cancelling speculation', async () => {
-		const held = deferred<string[]>();
+		const held = Promise.withResolvers<string[]>();
 		const calls: Array<{ paths: string[]; purpose: string }> = [];
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 4,
@@ -38,7 +30,7 @@ describe('GitReviewBodyScheduler', () => {
 	it.each(['navigation', 'viewport'] as const)(
 		'retries a deferred prefetch %s target on the visible lane',
 		async (demand) => {
-			const held = deferred<string[]>();
+			const held = Promise.withResolvers<string[]>();
 			const calls: Array<{ paths: string[]; purpose: string }> = [];
 			const loading = new Set<string>();
 			const unowned: string[][] = [];
@@ -74,7 +66,7 @@ describe('GitReviewBodyScheduler', () => {
 	);
 
 	it('preserves loading ownership throughout cancelled prefetch promotion', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const loading = new Set<string>();
 		const unowned: string[][] = [];
 		const scheduler: GitReviewBodyScheduler<string> = new GitReviewBodyScheduler({
@@ -103,7 +95,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('publishes cancellation once, including after the aborted lane settles', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const onLoadingChange = vi.fn();
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 4,
@@ -130,7 +122,7 @@ describe('GitReviewBodyScheduler', () => {
 	it.each(['visible', 'prefetch'] as const)(
 		'accepts renewed demand for a published file while its %s batch is unfinished',
 		async (purpose) => {
-			const held = deferred<string>();
+			const held = Promise.withResolvers<string>();
 			const calls: string[][] = [];
 			const onResult = vi.fn();
 			const onLoadingChange = vi.fn();
@@ -163,7 +155,7 @@ describe('GitReviewBodyScheduler', () => {
 	);
 
 	it('cancels remaining batch work when only an already-published file is retained', () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		let publishBatch!: (result: string, paths: string[]) => void;
 		let batchSignal!: AbortSignal;
 		const scheduler = new GitReviewBodyScheduler({
@@ -186,8 +178,8 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('keeps loading ownership when a result callback renews the same path', async () => {
-		const held = deferred<string>();
-		const renewed = deferred<string>();
+		const held = Promise.withResolvers<string>();
+		const renewed = Promise.withResolvers<string>();
 		let publishBatch!: (result: string, paths: string[]) => void;
 		const onLoadingChange = vi.fn();
 		const scheduler: GitReviewBodyScheduler<string> = new GitReviewBodyScheduler({
@@ -216,7 +208,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('keeps navigation ahead of subsequent viewport demand', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const calls: string[][] = [];
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 4,
@@ -237,7 +229,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('retains navigation learned after the active batch lost viewport demand', async () => {
-		const held = deferred<string[]>();
+		const held = Promise.withResolvers<string[]>();
 		const calls: string[][] = [];
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 4,
@@ -259,7 +251,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('promotes navigation out of a cancelled hidden prefetch batch', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const calls: Array<{ paths: string[]; purpose: string }> = [];
 		const onResult = vi.fn();
 		const scheduler = new GitReviewBodyScheduler({
@@ -287,7 +279,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('keeps selected work while dropping obsolete visible queues and hidden speculation', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const calls: Array<{ paths: string[]; signal: AbortSignal }> = [];
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 4,
@@ -313,7 +305,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 	it('publishes incrementally, retries only retained deferrals as singletons, and never republishes', async () => {
 		type Result = { deferred: string[] };
-		const batch = deferred<Result>();
+		const batch = Promise.withResolvers<Result>();
 		const results: string[][] = [];
 		const calls: string[][] = [];
 		const loading = new Set<string>();
@@ -361,7 +353,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('fences partial callbacks after cancellation and recovers demand renewed before settlement', async () => {
-		const held = deferred<string>();
+		const held = Promise.withResolvers<string>();
 		const onResult = vi.fn();
 		const calls: string[][] = [];
 		let publishOld!: (result: string, paths: string[]) => void;
@@ -391,7 +383,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('rejects deferred singletons without looping and prioritizes queued navigation', async () => {
-		const held = deferred<string[]>();
+		const held = Promise.withResolvers<string[]>();
 		const calls: string[][] = [];
 		const onError = vi.fn();
 		const scheduler = new GitReviewBodyScheduler<string[]>({
@@ -415,8 +407,8 @@ describe('GitReviewBodyScheduler', () => {
 		expect(calls).toEqual([['first'], ['c'], ['a', 'b'], ['a'], ['b']]);
 	});
 	it('publishes the visible file before a delayed prefetch batch', async () => {
-		const visible = deferred<string>();
-		const prefetch = deferred<string>();
+		const visible = Promise.withResolvers<string>();
+		const prefetch = Promise.withResolvers<string>();
 		const results: string[] = [];
 		const calls: Array<{ paths: string[]; purpose: string }> = [];
 		const scheduler = new GitReviewBodyScheduler({
@@ -445,7 +437,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('promotes queued prefetch paths into the visible lane', async () => {
-		const firstPrefetch = deferred<string>();
+		const firstPrefetch = Promise.withResolvers<string>();
 		const calls: Array<{ paths: string[]; purpose: string }> = [];
 		const onDispatch = vi.fn();
 		const scheduler = new GitReviewBodyScheduler({
@@ -471,7 +463,7 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('does not duplicate an active prefetch when it becomes visible', () => {
-		const prefetch = deferred<string>();
+		const prefetch = Promise.withResolvers<string>();
 		const load = vi.fn(() => prefetch.promise);
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 1,
@@ -495,8 +487,8 @@ describe('GitReviewBodyScheduler', () => {
 	});
 
 	it('cancels speculative work without interrupting the visible lane', async () => {
-		const visible = deferred<string>();
-		const prefetch = deferred<string>();
+		const visible = Promise.withResolvers<string>();
+		const prefetch = Promise.withResolvers<string>();
 		const loadingChanges: Array<{ paths: string[]; loading: boolean }> = [];
 		const scheduler = new GitReviewBodyScheduler({
 			maxBatchFiles: 1,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import {
 	AgentRunFailedMessage,
 	AgentRunFinishedMessage,
@@ -34,7 +35,6 @@ import {
 	parseClientWsMessage,
 } from '$shared/ws-requests';
 import { CHAT_STOP_OUTCOMES, ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage, ErrorMessage, PermissionRequestMessage } from '$shared/chat-types';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 
 const chatViewMessage = {
 	ordinal: 1,
@@ -63,42 +63,6 @@ function emptyExecutionControl(version = 4, serverInstanceId = 'server-instance-
 		},
 		version,
 		updatedAt: '2026-07-18T00:00:00.000Z',
-	};
-}
-
-function makeSettingsSnapshot(
-	overrides: Partial<RemoteSettingsSnapshot> = {},
-): RemoteSettingsSnapshot {
-	return {
-		version: 2,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-		...overrides,
 	};
 }
 
@@ -542,7 +506,9 @@ describe('parseServerWsMessage', () => {
 				chatId: 'c-1',
 			}),
 		).toBeNull();
-		const settingsSnapshot = makeSettingsSnapshot({
+		const settingsSnapshot = makeRemoteSettingsSnapshot({
+			version: 2,
+			recentAgentSettings: [],
 			ui: {
 				appIdentity: { title: 'Garcon - Work' },
 				hiddenBashCommandPatterns: [{ pattern: 'git *', mode: 'glob' }],

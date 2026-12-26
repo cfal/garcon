@@ -21,16 +21,6 @@ vi.mock('$lib/api/chats.js', () => ({
 	updateExecutionSettings: vi.fn(),
 }));
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 function chat(): ChatSessionRecord {
 	return {
 		id: 'chat-1',
@@ -339,8 +329,8 @@ describe('ConversationSettingsController', () => {
 			async (firstAccepted, secondAccepted) => {
 				type Response = Awaited<ReturnType<typeof updateChatModel>> &
 					ExecutionSettingsPatchResponse;
-				const first = deferred<Response>();
-				const second = deferred<Response>();
+				const first = Promise.withResolvers<Response>();
+				const second = Promise.withResolvers<Response>();
 				vi.mocked(updateChatModel)
 					.mockReturnValueOnce(first.promise)
 					.mockReturnValueOnce(second.promise);
@@ -437,8 +427,8 @@ describe('ConversationSettingsController', () => {
 
 	it('rejects a mode queued during lost model reconciliation instead of writing to the old route', async () => {
 		const { controller, sessions, agentState, chatState } = createHarness();
-		const refreshStarted = deferred<void>();
-		const refresh = deferred<void>();
+		const refreshStarted = Promise.withResolvers<void>();
+		const refresh = Promise.withResolvers<void>();
 		vi.mocked(updateChatModel).mockRejectedValueOnce(new TypeError('Synthetic lost reply'));
 		sessions.quietRefreshChats.mockImplementationOnce(async () => {
 			refreshStarted.resolve();
@@ -494,7 +484,7 @@ describe('ConversationSettingsController', () => {
 
 	it('reconciles a newer choice made while the previous authoritative refresh is pending', async () => {
 		const { controller, sessions, agentState } = createHarness();
-		const refresh = deferred<void>();
+		const refresh = Promise.withResolvers<void>();
 		sessions.quietRefreshChats.mockImplementationOnce(async () => {
 			await refresh.promise;
 			sessions.selectedChat.model = 'sonnet';
@@ -512,7 +502,7 @@ describe('ConversationSettingsController', () => {
 
 	it('keeps confirmed values independent across overlapping setting groups', async () => {
 		const { controller, sessions, agentState } = createHarness();
-		const model = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+		const model = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
 		vi.mocked(updateChatModel).mockReturnValueOnce(model.promise);
 		vi.mocked(updateExecutionSettings).mockRejectedValueOnce(
 			new Error('Synthetic permission rejection'),
@@ -562,7 +552,7 @@ describe('ConversationSettingsController', () => {
 			isActive: false,
 			agentOwnershipEpoch: 'epoch-1',
 		};
-		const stale = deferred<ChatListResponse>();
+		const stale = Promise.withResolvers<ChatListResponse>();
 		const latest: ChatListResponse = {
 			sessions: [{ ...entry, permissionMode: 'bypassPermissions' }],
 			total: 1,
@@ -610,8 +600,8 @@ describe('ConversationSettingsController', () => {
 	});
 
 	it('serializes settings requests and ignores a superseded response', async () => {
-		const first = deferred<ExecutionSettingsPatchResponse>();
-		const second = deferred<ExecutionSettingsPatchResponse>();
+		const first = Promise.withResolvers<ExecutionSettingsPatchResponse>();
+		const second = Promise.withResolvers<ExecutionSettingsPatchResponse>();
 		vi.mocked(updateExecutionSettings)
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
@@ -637,8 +627,8 @@ describe('ConversationSettingsController', () => {
 	});
 
 	it('keeps pending settings and the rollback baseline when the conversation controller is replaced', async () => {
-		const first = deferred<ExecutionSettingsPatchResponse>();
-		const second = deferred<ExecutionSettingsPatchResponse>();
+		const first = Promise.withResolvers<ExecutionSettingsPatchResponse>();
+		const second = Promise.withResolvers<ExecutionSettingsPatchResponse>();
 		vi.mocked(updateExecutionSettings)
 			.mockReturnValueOnce(first.promise)
 			.mockReturnValueOnce(second.promise);
@@ -660,7 +650,7 @@ describe('ConversationSettingsController', () => {
 	it.each(['model', 'permission', 'thinking', 'agentSettings'] as const)(
 		'keeps a late %s failure out of another chat composer',
 		async (setting) => {
-			const pending = deferred<never>();
+			const pending = Promise.withResolvers<never>();
 			vi.mocked(updateChatModel).mockReturnValueOnce(pending.promise);
 			vi.mocked(updateExecutionSettings).mockReturnValueOnce(pending.promise);
 			const { controller, sessions, agentState, chatState } = createHarness();
@@ -694,7 +684,7 @@ describe('ConversationSettingsController', () => {
 	it.each(['model', 'permission', 'thinking'] as const)(
 		'ignores a superseded %s failure before sending the newer request',
 		async (setting) => {
-			const pending = deferred<never>();
+			const pending = Promise.withResolvers<never>();
 			vi.mocked(updateChatModel).mockReturnValueOnce(pending.promise);
 			vi.mocked(updateExecutionSettings).mockReturnValueOnce(pending.promise).mockResolvedValue({
 				success: true,
@@ -728,7 +718,7 @@ describe('ConversationSettingsController', () => {
 	);
 
 	it('does not roll back settings across a durable ownership change', async () => {
-		const pending = deferred<never>();
+		const pending = Promise.withResolvers<never>();
 		vi.mocked(updateChatModel).mockReturnValueOnce(pending.promise);
 		const { controller, sessions, agentState } = createHarness();
 		controller.handleModelChange('sonnet');
@@ -743,8 +733,8 @@ describe('ConversationSettingsController', () => {
 	});
 
 	it('keeps submission pending until a successful write and its authoritative refresh settle', async () => {
-		const request = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
-		const refresh = deferred<void>();
+		const request = Promise.withResolvers<Awaited<ReturnType<typeof updateChatModel>>>();
+		const refresh = Promise.withResolvers<void>();
 		vi.mocked(updateChatModel).mockReturnValueOnce(request.promise);
 		const { controller, sessions } = createHarness();
 		sessions.quietRefreshChats.mockReturnValueOnce(refresh.promise);

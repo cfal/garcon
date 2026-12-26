@@ -6,7 +6,6 @@ import {
 	mockForkRunChat,
 	mockCreateQueuedInput,
 	mockSteerChat,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -516,7 +515,7 @@ describe('ConversationSessionController', () => {
 				},
 			],
 		});
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 		mockSteerChat.mockReturnValueOnce(pending.promise);
 		const newer = { ...emptyControl(), version: control.version + 1 };
 		submittingUi.getExecutionControl.mockReturnValue(newer);
@@ -566,7 +565,7 @@ describe('ConversationSessionController', () => {
 			ui.confirmExecutionControlSocketInstance('first');
 			const previous = { ...emptyControl(), serverInstanceId: 'first' };
 			ui.setExecutionControlFromRefresh(chatId, previous);
-			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 			mockSteerChat.mockReturnValueOnce(pending.promise);
 			deps.composerState.inputText = '/steer guidance';
 			const submit = new ConversationSessionController({
@@ -694,7 +693,7 @@ describe('ConversationSessionController', () => {
 
 	it('does not overwrite newer composer text after a definitive steering failure', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 		deps.composerState.inputText = '/steer Keep the current turn';
 		deps.composerState.clearAfterSubmit.mockImplementation(() => {
 			deps.composerState.inputText = '';
@@ -716,7 +715,7 @@ describe('ConversationSessionController', () => {
 
 	it('does not restore an older failed steer after a newer steer succeeds', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const first = deferred<Awaited<ReturnType<typeof steerChat>>>();
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 		deps.composerState.clearAfterSubmit.mockImplementation(() => {
 			deps.composerState.inputText = '';
 			deps.composerState.contentRevision += 1;
@@ -747,7 +746,7 @@ describe('ConversationSessionController', () => {
 
 	it('does not restore steering after the user types and deletes newer text', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 		deps.composerState.inputText = '/steer first';
 		deps.composerState.clearAfterSubmit.mockImplementation(() => {
 			deps.composerState.inputText = '';
@@ -771,7 +770,7 @@ describe('ConversationSessionController', () => {
 
 	it('does not append a failed steer notice to a newly selected chat', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 		deps.composerState.inputText = '/steer first';
 		deps.composerState.clearAfterSubmit.mockImplementation(() => {
 			deps.composerState.inputText = '';
@@ -818,7 +817,7 @@ describe('ConversationSessionController', () => {
 		async (echo) => {
 			const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
 			const { cache, registry, panel, selected, timestamp, output } = mountedTranscriptFixture();
-			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 			mockSteerChat.mockImplementation(() => pending.promise);
 			deps.composerState.inputText = '/steer guidance';
 			const submit = new ConversationSessionController({
@@ -885,7 +884,7 @@ describe('ConversationSessionController', () => {
 			const loadTranscriptSnapshot = vi.fn(async () => {});
 			const { chatId, transcriptViewId, timestamp, output, cache, registry, panel, selected } =
 				mountedTranscriptFixture(loadTranscriptSnapshot);
-			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof steerChat>>>();
 			mockSteerChat.mockImplementation(() => pending.promise);
 			deps.composerState.inputText = '/steer guidance';
 			const submit = new ConversationSessionController({

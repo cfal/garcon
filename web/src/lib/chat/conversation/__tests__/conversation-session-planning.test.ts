@@ -5,7 +5,6 @@ import {
 	mockRunChat,
 	mockCreateQueuedInput,
 	mockSteerChat,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -23,8 +22,8 @@ describe('ConversationSessionController', () => {
 			for (const change of ['ownership', 'executor', 'agent', 'selection', 'draft', 'revocation']) {
 				const { deps } = createDeps();
 				const controller = new ConversationSessionController(deps);
-				const write = deferred<void>();
-				const settings = deferred<boolean>();
+				const write = Promise.withResolvers<void>();
+				const settings = Promise.withResolvers<boolean>();
 				const chat = deps.sessions.byId['chat-1'];
 				deps.composerState.inputText = stage === 'slash' ? '/fork continue' : 'original';
 				if (stage === 'preflight') trackScriptPolicyWrite(chat.id, write.promise);
@@ -82,7 +81,7 @@ describe('ConversationSessionController', () => {
 			});
 			const { deps } = createDeps(chat);
 			const controller = new ConversationSessionController(deps);
-			const settings = deferred<boolean>();
+			const settings = Promise.withResolvers<boolean>();
 			vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
 			deps.composerState.inputText = 'Original A prompt';
 			mockRunChat.mockResolvedValueOnce({
@@ -140,7 +139,7 @@ describe('ConversationSessionController', () => {
 			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
 			const controller = new ConversationSessionController(deps);
 			deps.composerState.inputText = 'Keep this prompt until policy settles';
-			const policyWrite = deferred<void>();
+			const policyWrite = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('chat-1', policyWrite.promise);
 			mockRunChat.mockResolvedValueOnce({
 				success: true,
@@ -172,7 +171,7 @@ describe('ConversationSessionController', () => {
 			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
 			const controller = new ConversationSessionController(deps);
 			deps.composerState.inputText = 'Original prompt';
-			const policyWrite = deferred<void>();
+			const policyWrite = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('chat-1', policyWrite.promise);
 			const submission = controller.submitForChat('chat-1');
 			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
@@ -197,7 +196,7 @@ describe('ConversationSessionController', () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = 'Original prompt';
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		const submission = controller.submitForChat('chat-1');
 		deps.sessions.byId['chat-1'] = {
@@ -215,7 +214,7 @@ describe('ConversationSessionController', () => {
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = 'Queue once';
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		mockCreateQueuedInput.mockResolvedValueOnce({
 			success: true,
@@ -247,7 +246,7 @@ describe('ConversationSessionController', () => {
 			);
 			const controller = new ConversationSessionController(deps);
 			deps.composerState.inputText = 'Steer once';
-			const policyWrite = deferred<void>();
+			const policyWrite = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('chat-1', policyWrite.promise);
 			mockSteerChat.mockResolvedValueOnce({
 				success: true,
@@ -285,7 +284,7 @@ describe('ConversationSessionController', () => {
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = command;
 		deps.ws.sendMessage = vi.fn(() => true);
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('123', policyWrite.promise);
 		const isFork = command.startsWith('/fork');
 		const response = {
@@ -319,7 +318,7 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId[other.id] = other;
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = '/handoff continue from A';
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		const submission = controller.submitForChat('chat-1');
 		const otherAttachment = new File(['B attachment'], 'b.txt');
@@ -341,7 +340,7 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId[other.id] = other;
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = 'Steer from A';
-		const policyWrite = deferred<void>();
+		const policyWrite = Promise.withResolvers<void>();
 		trackScriptPolicyWrite('chat-1', policyWrite.promise);
 		const submission = controller.submitComposerWithSteerPreference('chat-1');
 		deps.sessions.selectedChatId = other.id;
@@ -360,7 +359,7 @@ describe('ConversationSessionController', () => {
 			const { deps } = createDeps(createRunningChat({ id: '123' }));
 			deps.sessions.selectedChatId = 'other';
 			const controller = new ConversationSessionController(deps);
-			const policyWrite = deferred<void>();
+			const policyWrite = Promise.withResolvers<void>();
 			trackScriptPolicyWrite('123', policyWrite.promise);
 			mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('456') });
 			const fork = controller.forkChat('123');

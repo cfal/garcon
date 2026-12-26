@@ -37,14 +37,6 @@ function candidate(
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((promiseResolve) => {
-		resolve = promiseResolve;
-	});
-	return { promise, resolve };
-}
-
 function createSession(options: {
 	kind?: 'git' | 'git-history' | 'git-compare' | 'commit';
 	canChangeTarget?: () => boolean;
@@ -116,7 +108,7 @@ describe('GitTargetSessionController', () => {
 	});
 
 	it('fences held same-path discovery when switching executors', async () => {
-		const local = deferred<{ targets: GitTargetCandidate[] }>();
+		const local = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		api.getGitTargetCandidates
 			.mockReturnValueOnce(local.promise)
 			.mockResolvedValueOnce({ targets: [candidate('/repo', { branch: 'remote' })] });
@@ -180,7 +172,7 @@ describe('GitTargetSessionController', () => {
 	});
 
 	it('does not publish discovery that resolves while project identity is pending', async () => {
-		const load = deferred<{ targets: GitTargetCandidate[] }>();
+		const load = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		let signal: AbortSignal | undefined;
 		api.getGitTargetCandidates
 			.mockImplementationOnce((_projectPath, options) => {
@@ -221,7 +213,7 @@ describe('GitTargetSessionController', () => {
 	});
 
 	it('aborts discovery and closes dialogs for a definitive unavailable project', async () => {
-		const load = deferred<{ targets: GitTargetCandidate[] }>();
+		const load = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		let signal: AbortSignal | undefined;
 		api.getGitTargetCandidates.mockImplementationOnce((_projectPath, options) => {
 			signal = options?.signal ?? undefined;
@@ -338,7 +330,7 @@ describe('GitTargetSessionController', () => {
 	);
 
 	it('does not apply a manual target refresh after project identity fails', async () => {
-		const recovery = deferred<{ targets: GitTargetCandidate[] }>();
+		const recovery = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		api.getGitTargetCandidates.mockResolvedValueOnce({ targets: [candidate('/project')] });
 		const { session, changes } = createSession({});
 		setProject(session, '/project', 'chat-project');
@@ -581,7 +573,7 @@ describe('GitTargetSessionController', () => {
 		await session.refreshForInvalidation('/first', version);
 		api.getGitTargetCandidates.mockClear();
 		changes.length = 0;
-		const result = deferred<{ targets: GitTargetCandidate[] }>();
+		const result = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		api.getGitTargetCandidates.mockImplementation(
 			(_target, options) =>
 				new Promise((resolve, reject) => {
@@ -664,7 +656,7 @@ describe('GitTargetSessionController', () => {
 			const version = invalidations.markChanged('remote');
 			api.getGitTargetCandidates.mockClear();
 			changes.length = 0;
-			const result = deferred<{ targets: GitTargetCandidate[] }>();
+			const result = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 			api.getGitTargetCandidates.mockReturnValueOnce(result.promise);
 			setProject(session, '/repo', '/repo', 'remote', 'instance-b');
 			session.setPresentationVisible(true);
@@ -691,8 +683,8 @@ describe('GitTargetSessionController', () => {
 	);
 
 	it('keeps same-path pending invalidations separate across executors', async () => {
-		const local = deferred<{ targets: GitTargetCandidate[] }>();
-		const remote = deferred<{ targets: GitTargetCandidate[] }>();
+		const local = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
+		const remote = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		const { session, changes } = createSession({});
 		setProject(session, '/repo');
 		session.setPresentationVisible(true);
@@ -757,8 +749,8 @@ describe('GitTargetSessionController', () => {
 
 	it('retains invalidations arriving after checkout while its reconciliation is pending', async () => {
 		const invalidations = new GitProjectInvalidationStore();
-		const entered = deferred<void>();
-		const release = deferred<void>();
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		const { session, changes } = createSession({
 			invalidationVersion: (executorId) => invalidations.version(executorId),
 			runMutation: async (_surface, executorId, _projectPath, _key, execute) => {
@@ -882,7 +874,7 @@ describe('GitTargetSessionController', () => {
 	});
 
 	it('aborts discovery and closes dialogs on hide and dispose', async () => {
-		const load = deferred<{ targets: GitTargetCandidate[] }>();
+		const load = Promise.withResolvers<{ targets: GitTargetCandidate[] }>();
 		api.getGitTargetCandidates.mockReturnValueOnce(load.promise);
 		const { session } = createSession({});
 		setProject(session, '/chat');

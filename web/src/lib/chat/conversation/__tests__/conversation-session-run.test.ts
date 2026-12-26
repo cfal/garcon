@@ -2,7 +2,6 @@ import {
 	mockGetChatExecutionControl,
 	mockRunChat,
 	mockCreateQueuedInput,
-	deferred,
 	flushPromises,
 	createRunningChat,
 	emptyControl,
@@ -17,7 +16,7 @@ import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 
 describe('ConversationSessionController', () => {
 	it('keeps an optimistic user message until the committed ledger echo arrives', async () => {
-		const accepted = deferred<{
+		const accepted = Promise.withResolvers<{
 			success: true;
 			commandType: string;
 			clientRequestId: string;
@@ -66,9 +65,9 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('blocks a second direct submission until the first admission can enter queue mode', async () => {
-		const firstRequest = deferred<Awaited<ReturnType<typeof runChat>>>();
-		const processingSnapshot = deferred<unknown>();
-		const processingSnapshotRequested = deferred<void>();
+		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
+		const processingSnapshot = Promise.withResolvers<unknown>();
+		const processingSnapshotRequested = Promise.withResolvers<void>();
 		mockRunChat.mockReturnValueOnce(firstRequest.promise);
 		const { deps } = createDeps();
 		deps.requestProcessingSnapshot.mockImplementationOnce(() => {
@@ -126,7 +125,7 @@ describe('ConversationSessionController', () => {
 	});
 
 	it('claims direct admission before a pending control refresh settles', async () => {
-		const controlRefresh = deferred<Awaited<ReturnType<typeof getChatExecutionControl>>>();
+		const controlRefresh = Promise.withResolvers<Awaited<ReturnType<typeof getChatExecutionControl>>>();
 		mockGetChatExecutionControl.mockReturnValueOnce(controlRefresh.promise);
 		mockRunChat.mockResolvedValueOnce({
 			success: true,
@@ -253,7 +252,7 @@ describe('ConversationSessionController', () => {
 			const file = new File(['attachment'], 'image.png', { type: 'image/png' });
 			composer.inputText = text;
 			composer.images = [file];
-			const reading = deferred<FileReader>();
+			const reading = Promise.withResolvers<FileReader>();
 			const spy = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementationOnce(function (this: FileReader) {
 				reading.resolve(this);
 			});
@@ -291,7 +290,7 @@ describe('ConversationSessionController', () => {
 		const { deps } = createDeps();
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = 'original';
-		const snapshot = deferred<never>();
+		const snapshot = Promise.withResolvers<never>();
 		deps.requestProcessingSnapshot.mockReturnValueOnce(snapshot.promise);
 		mockRunChat.mockResolvedValueOnce({
 			success: true, commandType: 'agent-run', clientRequestId: 'request', chatId: 'chat-1',
@@ -359,8 +358,8 @@ describe('ConversationSessionController', () => {
 	it.each(['local', '22222222-2222-4222-8222-222222222222'])(
 		'settles an unavailable rejection before refreshing the captured %s project',
 		async (executorId) => {
-			const pending = deferred<Awaited<ReturnType<typeof runChat>>>();
-			const refresh = deferred<void>();
+			const pending = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
+			const refresh = Promise.withResolvers<void>();
 			mockRunChat.mockReturnValueOnce(pending.promise);
 			const { deps } = createDeps(createRunningChat({ executorId }));
 			deps.onProjectUnavailable.mockReturnValueOnce(refresh.promise);
@@ -406,7 +405,7 @@ describe('ConversationSessionController', () => {
 		expect(await controller.submitForChat('chat-1')).toBe('rejected');
 		deps.composerState.inputText = 'edited';
 		deps.composerState.contentRevision++;
-		const settings = deferred<boolean>();
+		const settings = Promise.withResolvers<boolean>();
 		vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
 		const edited = controller.submitForChat('chat-1');
 		deps.chatState.getCursorForChat.mockReturnValue({ transcriptViewId: 'second', lastOrdinal: 0 });

@@ -24,16 +24,6 @@ vi.mock('$lib/api/git.js', () => ({
 const gitApi = await import('$lib/api/git.js');
 const mockedApi = vi.mocked(gitApi);
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 function fileNode(path: string, overrides: Partial<GitTreeNode> = {}): GitTreeNode {
 	const name = path.split('/').pop() ?? path;
 	const staged = overrides.staged ?? false;
@@ -224,7 +214,7 @@ describe('CommitController', () => {
 				context: project,
 				message: 'Offline',
 			});
-			const replacement = deferred<GitWorkbenchSnapshotReady>();
+			const replacement = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 			mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(replacement.promise);
 			const reads = mockedApi.getGitWorkbenchSnapshot.mock.calls.length;
 			const recovery = controller.setProjectState({
@@ -273,8 +263,8 @@ describe('CommitController', () => {
 		await controller.setProjectState({ kind: 'available', project });
 		await controller.setPresentationVisible(true);
 		controller.message = 'Retained draft';
-		const oldMessage = deferred<{ message: string }>();
-		const newMessage = deferred<{ message: string }>();
+		const oldMessage = Promise.withResolvers<{ message: string }>();
+		const newMessage = Promise.withResolvers<{ message: string }>();
 		mockedApi.generateCommitMessage
 			.mockReturnValueOnce(oldMessage.promise)
 			.mockReturnValueOnce(newMessage.promise);
@@ -359,8 +349,8 @@ describe('CommitController', () => {
 	});
 
 	it('shows tree loading immediately while opening', async () => {
-		const summary = deferred<void>();
-		const tree = deferred<GitWorkbenchSnapshotReady>();
+		const summary = Promise.withResolvers<void>();
+		const tree = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 		mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(tree.promise);
 		const controller = makeController({
 			refreshSummary: vi.fn().mockReturnValue(summary.promise),
@@ -386,7 +376,7 @@ describe('CommitController', () => {
 	});
 
 	it('waits for queued staging before committing', async () => {
-		const stage = deferred<{ success: boolean }>();
+		const stage = Promise.withResolvers<{ success: boolean }>();
 		mockedApi.gitStagePaths.mockReturnValueOnce(stage.promise);
 		mockedApi.getGitWorkbenchSnapshot
 			.mockResolvedValueOnce(
@@ -446,7 +436,7 @@ describe('CommitController', () => {
 	});
 
 	it('does not overwrite a user edit while generating on the captured node', async () => {
-		const generated = deferred<{ message: string }>();
+		const generated = Promise.withResolvers<{ message: string }>();
 		mockedApi.generateCommitMessage.mockReturnValueOnce(generated.promise);
 		const controller = makeController();
 		await controller.setProjectState({
@@ -499,7 +489,7 @@ describe('CommitController', () => {
 
 	it('includes a root file named __proto__ in selection and staging errors', async () => {
 		mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(snapshot([fileNode('__proto__')]));
-		const stage = deferred<{ success: boolean }>();
+		const stage = Promise.withResolvers<{ success: boolean }>();
 		mockedApi.gitStagePaths.mockReturnValueOnce(stage.promise);
 		const controller = makeController();
 		await setProject(controller, '/project', '/project');
@@ -516,7 +506,7 @@ describe('CommitController', () => {
 	});
 
 	it('stops queued staging after uncertainty while retaining selections and commit text', async () => {
-		const staging = deferred<{ success: boolean }>();
+		const staging = Promise.withResolvers<{ success: boolean }>();
 		mockedApi.gitStagePaths.mockReturnValueOnce(staging.promise);
 		const controller = makeController();
 		await setProject(controller, '/project', '/project');
@@ -552,7 +542,7 @@ describe('CommitController', () => {
 	});
 
 	it('does not publish a generated message into a newly selected project', async () => {
-		const generated = deferred<{ message: string }>();
+		const generated = Promise.withResolvers<{ message: string }>();
 		mockedApi.generateCommitMessage.mockReturnValueOnce(generated.promise);
 		const controller = makeController();
 		await setProject(controller, '/project-a', '/project-a');
@@ -575,7 +565,7 @@ describe('CommitController', () => {
 	});
 
 	it('cancels a pre-accept commit when queued staging retargets', async () => {
-		const stage = deferred<{ success: boolean }>();
+		const stage = Promise.withResolvers<{ success: boolean }>();
 		mockedApi.gitStagePaths.mockReturnValueOnce(stage.promise);
 		const controller = makeController();
 		await setProject(controller, '/project-a', '/project-a');
@@ -654,7 +644,7 @@ describe('CommitController', () => {
 	});
 
 	it('settles staging before the silent refresh finishes', async () => {
-		const refresh = deferred<GitWorkbenchSnapshotReady>();
+		const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 		mockedApi.getGitWorkbenchSnapshot
 			.mockResolvedValueOnce(
 				snapshot([fileNode('unstaged.ts', { staged: false, hasUnstaged: true })]),
@@ -683,8 +673,8 @@ describe('CommitController', () => {
 	});
 
 	it('generates after staging without waiting for the silent refresh', async () => {
-		const stage = deferred<{ success: boolean }>();
-		const refresh = deferred<GitWorkbenchSnapshotReady>();
+		const stage = Promise.withResolvers<{ success: boolean }>();
+		const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 		mockedApi.gitStagePaths.mockReturnValueOnce(stage.promise);
 		mockedApi.getGitWorkbenchSnapshot
 			.mockResolvedValueOnce(
@@ -808,7 +798,7 @@ describe('CommitController', () => {
 	});
 
 	it('keeps the existing tree visible during manual refresh', async () => {
-		const refresh = deferred<GitWorkbenchSnapshotReady>();
+		const refresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 		mockedApi.getGitWorkbenchSnapshot
 			.mockResolvedValueOnce(
 				snapshot([fileNode('staged.ts', { staged: true, hasUnstaged: false })]),
@@ -880,7 +870,7 @@ describe('CommitController', () => {
 			await controller.target.selectTarget(target);
 			controller.message = `Draft ${index}`;
 		}
-		const fresh = deferred<GitWorkbenchSnapshotReady>();
+		const fresh = Promise.withResolvers<GitWorkbenchSnapshotReady>();
 		mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(fresh.promise);
 		const restore = controller.target.selectTarget(targets[0]);
 		await vi.waitFor(() => expect(controller.message).toBe('Draft 0'));
@@ -892,7 +882,7 @@ describe('CommitController', () => {
 	});
 
 	it('does not publish a generated message after invalidation retargets the same chat', async () => {
-		const generation = deferred<{ message: string }>();
+		const generation = Promise.withResolvers<{ message: string }>();
 		mockedApi.generateCommitMessage.mockReturnValueOnce(generation.promise);
 		const project = targetCandidate('/project');
 		const worktree = targetCandidate('/repo/worktree', {

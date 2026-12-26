@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import {
 	executorPinnedProjectPaths,
 	togglePinnedProjectPathOptimistically,
 } from '$lib/project-paths/pinned-project-path-settings.js';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 
 vi.mock('$lib/api/settings.js', () => ({
 	getRemoteSettings: vi.fn(),
@@ -14,58 +14,6 @@ vi.mock('$lib/api/settings.js', () => ({
 const settingsApi = await import('$lib/api/settings.js');
 const mockedSettingsApi = vi.mocked(settingsApi);
 
-function makeSnapshot(overrides: Partial<RemoteSettingsSnapshot> = {}): RemoteSettingsSnapshot {
-	return {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-		...overrides,
-	};
-}
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('pinned project path settings', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -74,7 +22,7 @@ describe('pinned project path settings', () => {
 	it('applies sorted optimistic pinned paths before persistence resolves', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: {
 					pinnedProjectPaths: ['/workspace/zeta'],
 					browseStartPath: '',
@@ -82,7 +30,7 @@ describe('pinned project path settings', () => {
 				},
 			}),
 		);
-		const pending = deferred<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
 		mockedSettingsApi.updateRemoteSettings.mockReturnValueOnce(pending.promise);
 
 		const updatePromise = togglePinnedProjectPathOptimistically(store, '/workspace/alpha');
@@ -100,7 +48,7 @@ describe('pinned project path settings', () => {
 
 		pending.resolve({
 			success: true,
-			settings: makeSnapshot({
+			settings: makeRemoteSettingsSnapshot({
 				version: 2,
 				paths: {
 					pinnedProjectPaths: ['/workspace/alpha', '/workspace/zeta'],
@@ -116,7 +64,7 @@ describe('pinned project path settings', () => {
 
 	it('rolls back the optimistic snapshot when persistence fails', async () => {
 		const store = new RemoteSettingsStore();
-		const previous = makeSnapshot({
+		const previous = makeRemoteSettingsSnapshot({
 			paths: {
 				pinnedProjectPaths: ['/workspace/zeta'],
 				browseStartPath: '',
@@ -137,19 +85,19 @@ describe('pinned project path settings', () => {
 		const executorId = '22222222-2222-4222-8222-222222222222';
 		const otherId = '33333333-3333-4333-8333-333333333333';
 		const store = new RemoteSettingsStore();
-		const snap = makeSnapshot();
+		const snap = makeRemoteSettingsSnapshot();
 		snap.paths.byExecutor = {
 			[executorId]: { defaultPath: '/default', recentPaths: ['/old'], pinnedPaths: [] },
 			[otherId]: { recentPaths: [], pinnedPaths: ['/other'] },
 		};
 		store.applySnapshot(snap);
-		const pending = deferred<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
 		mockedSettingsApi.updateRemoteSettings.mockReturnValueOnce(pending.promise);
 		const updating = togglePinnedProjectPathOptimistically(store, '/pin', { executorId });
 		await Promise.resolve();
 		expect(mockedSettingsApi.updateRemoteSettings).toHaveBeenCalledWith({ paths: { byExecutor: { [executorId]: { pinnedPaths: ['/pin'] } } } });
 		expect(store.snapshot?.paths.byExecutor).toEqual({ ...snap.paths.byExecutor, [executorId]: { ...snap.paths.byExecutor[executorId], pinnedPaths: ['/pin'] } });
-		const current = makeSnapshot({ version: 2, paths: { ...snap.paths, byExecutor: {
+		const current = makeRemoteSettingsSnapshot({ version: 2, paths: { ...snap.paths, byExecutor: {
 			[executorId]: { defaultPath: '/default', recentPaths: ['/new', '/old'], pinnedPaths: ['/pin'] },
 			[otherId]: { recentPaths: [], pinnedPaths: ['/other-new'] },
 		} } });
@@ -160,7 +108,7 @@ describe('pinned project path settings', () => {
 
 	it('reads the pins of the requested executor only', () => {
 		const executorId = '22222222-2222-4222-8222-222222222222';
-		const snap = makeSnapshot({
+		const snap = makeRemoteSettingsSnapshot({
 			paths: { pinnedProjectPaths: ['/local-pin'], browseStartPath: '', recentProjectPaths: [] },
 		});
 		snap.paths.byExecutor = { [executorId]: { recentPaths: ['/recent'], pinnedPaths: ['/worker-pin'] } };

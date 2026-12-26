@@ -23,13 +23,6 @@ function setup(options: { lists?: Parameters<typeof fakeBrowserApi>[0] } = {}) {
 	registries.push(registry);
 	return { connection, executors, api, registry };
 }
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((settle) => (resolve = settle));
-	return { promise, resolve };
-}
-
 const localRef = { executorId: 'local', runtimeId: 'runtime-1', tabId: 'tab-1' };
 
 const still = {
@@ -53,7 +46,7 @@ describe('BrowserTabRegistry', () => {
 		await registry.list('local');
 		const refreshed = vi.fn();
 		const detach = registry.attachViewer(localRef, vi.fn(), undefined, refreshed);
-		const pending = deferred<ReturnType<typeof browserList>>();
+		const pending = Promise.withResolvers<ReturnType<typeof browserList>>();
 		api.list.mockImplementationOnce(() => pending.promise);
 		connection.setConnected(false);
 		connection.setConnected(true);
@@ -70,7 +63,7 @@ describe('BrowserTabRegistry', () => {
 
 	it('replaces a delayed inventory on reconnect', async () => {
 		const { registry, connection, api } = setup();
-		const pending = deferred<ReturnType<typeof browserList>>();
+		const pending = Promise.withResolvers<ReturnType<typeof browserList>>();
 		api.list
 			.mockImplementationOnce(() => pending.promise)
 			.mockResolvedValueOnce(browserList({ tabs: [] }));
@@ -86,7 +79,7 @@ describe('BrowserTabRegistry', () => {
 	it('prunes closed versions after churn without reviving stale replies', async () => {
 		const { registry, connection, api } = setup();
 		await registry.list('local');
-		const pending = deferred<ReturnType<typeof browserList>>();
+		const pending = Promise.withResolvers<ReturnType<typeof browserList>>();
 		api.list.mockImplementationOnce(() => pending.promise);
 		const listing = registry.list('local');
 		const writes = vi.spyOn(Map.prototype, 'set');
@@ -121,7 +114,7 @@ describe('BrowserTabRegistry', () => {
 		const { registry, connection, api } = setup();
 		api.list.mockResolvedValueOnce(browserList({ tabs: [browserTab()] }));
 		await registry.list('local');
-		const pending = deferred<{ runtimeId: string; tab: ReturnType<typeof browserTab> }>();
+		const pending = Promise.withResolvers<{ runtimeId: string; tab: ReturnType<typeof browserTab> }>();
 		api.navigate.mockImplementationOnce(() => pending.promise);
 		const navigation = registry.navigate(localRef, { kind: 'reload' });
 		connection.receive({ type: 'browser-tab-closed', ...localRef, reason: 'closed' });
@@ -147,7 +140,7 @@ describe('BrowserTabRegistry', () => {
 	it('does not retire a newer runtime for a late list', async () => {
 		const { connection, registry, api } = setup();
 		await registry.list('local');
-		const pending = deferred<ReturnType<typeof browserList>>();
+		const pending = Promise.withResolvers<ReturnType<typeof browserList>>();
 		api.list.mockImplementationOnce(() => pending.promise);
 		const listing = registry.list('local');
 		connection.receive({
@@ -206,7 +199,7 @@ describe('BrowserTabRegistry', () => {
 
 	it('keeps tab events that arrive while a list is in flight', async () => {
 		const { connection, registry, api } = setup();
-		const pending = deferred<ReturnType<typeof browserList>>();
+		const pending = Promise.withResolvers<ReturnType<typeof browserList>>();
 		api.list.mockImplementationOnce(() => pending.promise);
 		const listing = registry.list('local');
 		connection.receive({
@@ -344,7 +337,7 @@ describe('BrowserTabRegistry', () => {
 		const peer = vi.fn();
 		const detachPeer = registry.attachViewer(localRef, peer);
 		const bitmap = { width: 10, height: 10, close: vi.fn() };
-		const retry = deferred<typeof bitmap>();
+		const retry = Promise.withResolvers<typeof bitmap>();
 		const decodeFrame = vi.fn()
 			.mockImplementationOnce(() => new Promise(() => {}))
 			.mockReturnValueOnce(retry.promise)
@@ -474,7 +467,7 @@ describe('BrowserTabRegistry', () => {
 			connection.receive({ ...result, retryable: true });
 			expect(api.list).not.toHaveBeenCalled();
 			expect(registry.tabError(localRef)).toBeNull();
-			const stale = deferred<ReturnType<typeof browserList>>();
+			const stale = Promise.withResolvers<ReturnType<typeof browserList>>();
 			api.list.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(browserList({ tabs: [] }));
 			const previous = registry.list('local');
 			connection.receive(result);

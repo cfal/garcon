@@ -18,16 +18,6 @@ vi.mock('$lib/api/script-permissions', () => ({
 
 const remoteId = '00000000-0000-4000-8000-000000000001';
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((done, fail) => {
-		resolve = done;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
-
 function workspace(limit: ScriptLimit): WorkspaceScriptPolicySnapshot {
 	return {
 		policyRevision: 'workspace-1',
@@ -87,7 +77,7 @@ describe('NewChatScriptPermissionsState', () => {
 	});
 
 	it('loads Local limits without making the launch choice wait for them', async () => {
-		const pending = deferred<WorkspaceScriptPolicySnapshot>();
+		const pending = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
 		vi.mocked(getWorkspaceScriptPolicy).mockReturnValueOnce(pending.promise);
 		const permissions = new NewChatScriptPermissionsState();
 		permissions.setValue('off');
@@ -115,8 +105,8 @@ describe('NewChatScriptPermissionsState', () => {
 	});
 
 	it('aborts and fences stale limits across executor switches', async () => {
-		const local = deferred<WorkspaceScriptPolicySnapshot>();
-		const remote = deferred<ExecutorScriptPolicySnapshot>();
+		const local = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		const remote = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
 		vi.mocked(getWorkspaceScriptPolicy).mockReturnValueOnce(local.promise);
 		vi.mocked(getExecutorScriptPolicy).mockReturnValueOnce(remote.promise);
 		const permissions = new NewChatScriptPermissionsState();
@@ -200,7 +190,7 @@ describe('NewChatScriptPermissionsState', () => {
 	);
 
 	it('revalidates on open and applies changed limits after retaining the draft ceiling', async () => {
-		const refreshed = deferred<WorkspaceScriptPolicySnapshot>();
+		const refreshed = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
 		vi.mocked(getWorkspaceScriptPolicy)
 			.mockResolvedValueOnce(workspace('standard'))
 			.mockReturnValueOnce(refreshed.promise);
@@ -219,7 +209,7 @@ describe('NewChatScriptPermissionsState', () => {
 	});
 
 	it('does not start or accept work after disposal', async () => {
-		const pending = deferred<WorkspaceScriptPolicySnapshot>();
+		const pending = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
 		vi.mocked(getWorkspaceScriptPolicy).mockReturnValueOnce(pending.promise);
 		const permissions = new NewChatScriptPermissionsState();
 		permissions.selectExecutor('local');

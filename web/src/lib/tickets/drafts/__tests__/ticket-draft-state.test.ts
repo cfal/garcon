@@ -69,15 +69,6 @@ function storage(): Storage {
 		clear: () => entries.clear(),
 	} satisfies Storage;
 }
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((done) => {
-		resolve = done;
-	});
-	return { promise, resolve };
-}
-
 const drafts: TicketDraftState[] = [];
 function memoryRecovery() {
 	const tab = storage();
@@ -230,7 +221,7 @@ describe('ticket draft state', () => {
 		}
 	});
 	it('freezes once, prevents duplicate submission, and clears only after confirmed success', async () => {
-		const saved = deferred<TicketWriteResult>();
+		const saved = Promise.withResolvers<TicketWriteResult>();
 		const { draft, api, onConfirmed } = harness();
 		draft.setField('body', 'Synthetic text');
 		api.mutate.mockImplementation(() => saved.promise);
@@ -449,7 +440,7 @@ describe('ticket recovery partitions', () => {
 		'reconciles a detached known failure without exposing suspended recovery (suspended=%s)',
 		async (suspended) => {
 			const recovery = memoryRecovery();
-			const held = deferred<void>();
+			const held = Promise.withResolvers<void>();
 			const store = new TicketDraftStore({
 				recovery,
 				api: {

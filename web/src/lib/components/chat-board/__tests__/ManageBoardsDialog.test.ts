@@ -17,14 +17,6 @@ const second: ChatBoard = {
 	columns: [],
 };
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 async function setup() {
 	let current: ChatBoardCatalog = { revision: 1, boards: [first, second] };
 	const api = {
@@ -168,7 +160,7 @@ describe('ManageBoardsDialog', () => {
 			name: 'By stage',
 			columns: [],
 		};
-		const currentResponse = deferred<ChatBoardCatalog>();
+		const currentResponse = Promise.withResolvers<ChatBoardCatalog>();
 		const { api, controller, invalidations } = await setup();
 		controller.setPresentationVisible(true);
 		api.load.mockImplementationOnce(() => currentResponse.promise);
@@ -203,7 +195,7 @@ describe('ManageBoardsDialog', () => {
 			name: 'Short lived',
 			columns: [],
 		};
-		const currentResponse = deferred<ChatBoardCatalog>();
+		const currentResponse = Promise.withResolvers<ChatBoardCatalog>();
 		const { api, controller, invalidations } = await setup();
 		controller.setPresentationVisible(true);
 		api.load.mockImplementationOnce(() => currentResponse.promise);

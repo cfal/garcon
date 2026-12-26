@@ -185,16 +185,6 @@ function snapshotRequiredResponse(
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-		resolve = resolvePromise;
-		reject = rejectPromise;
-	});
-	return { promise, resolve, reject };
-}
-
 async function flushUntil(predicate: () => boolean): Promise<void> {
 	for (let attempt = 0; attempt < 50; attempt += 1) {
 		if (predicate()) return;
@@ -652,7 +642,7 @@ describe('ChatReconnectCoordinator', () => {
 	])('restarts a snapshot fenced by reconnect (cached: $cached, rejects: $rejects)', async ({ cached, rejects }) => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(2);
-		const held = deferred<CompleteChatHistoryResponse>();
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages').mockReturnValueOnce(held.promise).mockResolvedValue(page(2));
 		if (cached) cache.replaceFromPage('chat-1', page(1));
 		try {
@@ -686,9 +676,9 @@ describe('ChatReconnectCoordinator', () => {
 	it('refreshes beyond live commits discarded after a snapshot overtakes replay', async () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, messages, page } = snapshotRecoveryFixture(3);
-		const oldSnapshot = deferred<CompleteChatHistoryResponse>();
-		const replacementSnapshot = deferred<CompleteChatHistoryResponse>();
-		const replay = deferred<Record<string, unknown>>();
+		const oldSnapshot = Promise.withResolvers<CompleteChatHistoryResponse>();
+		const replacementSnapshot = Promise.withResolvers<CompleteChatHistoryResponse>();
+		const replay = Promise.withResolvers<Record<string, unknown>>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages')
 			.mockReturnValueOnce(oldSnapshot.promise).mockReturnValueOnce(replacementSnapshot.promise)
 			.mockResolvedValue(page(3));
@@ -728,7 +718,7 @@ describe('ChatReconnectCoordinator', () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, messages, page } = snapshotRecoveryFixture(2);
 		cache.replaceFromPage('chat-1', page(1));
-		const replay = deferred<Record<string, unknown>>();
+		const replay = Promise.withResolvers<Record<string, unknown>>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages').mockResolvedValueOnce(page(1)).mockResolvedValue(page(2));
 		const deps = createReconnectDeps();
 		deps.sendRequest.mockImplementation(async request => 'chatId' in request
@@ -785,7 +775,7 @@ describe('ChatReconnectCoordinator', () => {
 	it.each([true, false])('retries a rejected hidden snapshot after reconnect (revealed before rejection: %s)', async (revealBeforeRejection) => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(2);
-		const held = deferred<CompleteChatHistoryResponse>();
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages').mockReturnValueOnce(held.promise).mockResolvedValue(page(2));
 		cache.replaceFromPage('chat-1', page(1));
 		try {
@@ -823,7 +813,7 @@ describe('ChatReconnectCoordinator', () => {
 	it.each(['removed', 'fenced'] as const)('propagates a replacement snapshot failure after a %s loader rejects', async reason => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
-		const held = deferred<CompleteChatHistoryResponse>();
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
 		const failure = new Error('Replacement snapshot failed');
 		const read = vi.spyOn(chatsApi, 'getChatMessages').mockReturnValueOnce(held.promise).mockRejectedValue(failure);
 		cache.replaceFromPage('chat-1', page(1));
@@ -951,7 +941,7 @@ describe('ChatReconnectCoordinator', () => {
 			},
 		]);
 
-		const heldContinuation = deferred<Record<string, unknown>>();
+		const heldContinuation = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps();
 		let subscribeCount = 0;
 		deps.sendRequest.mockImplementation(async (rawRequest: object) => {
@@ -1193,7 +1183,7 @@ describe('ChatReconnectCoordinator', () => {
 			const chatId = 'chat-1', clientMessageId = 'own';
 			conversationUi.confirmExecutionControlSocketInstance('previous', 10);
 			const deps = createReconnectDeps();
-			const response = deferred<Record<string, unknown>>();
+			const response = Promise.withResolvers<Record<string, unknown>>();
 			deps.sendRequest.mockReturnValueOnce(response.promise);
 			const current = controlState(true, 'successor');
 			const getExecutionControl = vi.fn(async () => ({ control: current }));
@@ -1235,7 +1225,7 @@ describe('ChatReconnectCoordinator', () => {
 			const chatId = 'chat-1', clientMessageId = 'own';
 			conversationUi.confirmExecutionControlSocketInstance('first', 10);
 			const deps = createReconnectDeps();
-			const response = deferred<Record<string, unknown>>();
+			const response = Promise.withResolvers<Record<string, unknown>>();
 			deps.sendRequest.mockReturnValueOnce(response.promise);
 			const getExecutionControl = vi.fn(async (): Promise<{ control: ChatExecutionControlState }> => { throw new Error('reconnecting'); });
 			const coordinator = new ChatReconnectCoordinator({ ...deps, conversationUi, getExecutionControl });
@@ -1276,7 +1266,7 @@ describe('ChatReconnectCoordinator', () => {
 			const coordinator = new ChatReconnectCoordinator({ ...deps, conversationUi, getExecutionControl });
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
-			const query = deferred<Record<string, unknown>>(), replay = deferred<Record<string, unknown>>();
+			const query = Promise.withResolvers<Record<string, unknown>>(), replay = Promise.withResolvers<Record<string, unknown>>();
 			deps.sendRequest.mockImplementation(request => 'type' in request && request.type === 'reconnect-state-query' ? query.promise : replay.promise);
 			clock.mockReturnValue(15);
 			const reconnect = coordinator.handleConnectionState(true);
@@ -1369,7 +1359,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('protects every parked background chat before awaiting the first replay', async () => {
-		const heldFirstReplay = deferred<Record<string, unknown>>();
+		const heldFirstReplay = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps({
 			backgroundCursors: [
 				{ chatId: 'chat-2', transcriptViewId: 'generation-2', lastOrdinal: 2 },
@@ -1452,8 +1442,8 @@ describe('ChatReconnectCoordinator', () => {
 		await coordinator.handleConnectionState(true);
 		conversationUi.setTransientFeedFromSnapshot(transientFeed('chat-1', 'generation-selected'));
 		await coordinator.handleConnectionState(false);
-		const authority = deferred<Record<string, unknown>>();
-		const replay = deferred<Record<string, unknown>>();
+		const authority = Promise.withResolvers<Record<string, unknown>>();
+		const replay = Promise.withResolvers<Record<string, unknown>>();
 		deps.sendRequest.mockImplementation(request => {
 			if ('type' in request && request.type === 'reconnect-state-query') return authority.promise;
 			return replay.promise;
@@ -1487,7 +1477,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('resumes the selected chat without waiting for control-state reconciliation', async () => {
-		const controlState = deferred<Record<string, unknown>>();
+		const controlState = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps();
 		const coordinator = new ChatReconnectCoordinator(deps);
 		await coordinator.handleConnectionState(true);
@@ -1519,7 +1509,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('completes global reconciliation while the selected resume is pending', async () => {
-		const selectedSubscribe = deferred<Record<string, unknown>>();
+		const selectedSubscribe = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps({ runningIds: ['chat-1'] });
 		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
 			async (request: Record<string, unknown>) => {
@@ -1734,7 +1724,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('does not apply fallback results that straddle a newer socket epoch', async () => {
-		const firstFallback = deferred<{ control: ChatExecutionControlState }>();
+		const firstFallback = Promise.withResolvers<{ control: ChatExecutionControlState }>();
 		const conversationUi = new ConversationUiState();
 		conversationUi.confirmExecutionControlSocketInstance('server-a');
 		conversationUi.setExecutionControlFromLiveUpdate('chat-1', controlState(true, 'server-a'));
@@ -1823,7 +1813,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('does not block transcript resume on the reconnect control-state request', async () => {
-		const heldControlState = deferred<Record<string, unknown>>();
+		const heldControlState = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps({
 			selectedChatId: 'chat-1',
 			controlChatIds: ['chat-2'],
@@ -2063,7 +2053,7 @@ describe('ChatReconnectCoordinator', () => {
 		]);
 		const activeTranscript = panels.panel('chat-view:window-left')?.transcript;
 		if (!activeTranscript) throw new Error('Expected a rendered conversation panel.');
-		const heldContinuation = deferred<Record<string, unknown>>();
+		const heldContinuation = Promise.withResolvers<Record<string, unknown>>();
 		const baseDeps = createReconnectDeps();
 		let subscribeCount = 0;
 		baseDeps.sendRequest.mockImplementation(async (rawRequest: object) => {
@@ -2296,8 +2286,8 @@ describe('ChatReconnectCoordinator', () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, messages, page } = snapshotRecoveryFixture(3);
 		cache.replaceFromPage('chat-1', page(1));
-		const snapshot = deferred<CompleteChatHistoryResponse>();
-		const replay = deferred<Record<string, unknown>>();
+		const snapshot = Promise.withResolvers<CompleteChatHistoryResponse>();
+		const replay = Promise.withResolvers<Record<string, unknown>>();
 		const read = vi.spyOn(chatsApi, 'getChatMessages')
 			.mockReturnValueOnce(snapshot.promise).mockResolvedValue(page(2));
 		const deps = createReconnectDeps({ selectedChatId: '' });
@@ -2478,7 +2468,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('[TLV5-REPLAY.06-WEB-UNIT-01] abandons a partial replay on disconnect and restarts with a fresh watermark', async () => {
-		const heldContinuation = deferred<Record<string, unknown>>();
+		const heldContinuation = Promise.withResolvers<Record<string, unknown>>();
 		const deps = createReconnectDeps();
 		let subscribeCount = 0;
 		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
@@ -2674,7 +2664,7 @@ describe('ChatReconnectCoordinator', () => {
 			windowId: 'window-left', snapshotAdmission: 'admitted' } as const;
 		panels.reconcile([visible]);
 		const deps = createReconnectDeps();
-		const held = deferred<Record<string, unknown>>();
+		const held = Promise.withResolvers<Record<string, unknown>>();
 		const subscribed: string[] = [];
 		deps.sendRequest.mockImplementation(async request => {
 			if (!('chatId' in request)) return reconnectStateResponse();
@@ -2716,7 +2706,7 @@ describe('ChatReconnectCoordinator', () => {
 			cache.replace(chatId, 'view', [{ ordinal: 1, message: new AssistantMessage(TS, 'row-1') }], 1, null);
 		}
 		const deps = createReconnectDeps({ selectedChatId: '', backgroundCursors: cursors });
-		const held = deferred<Record<string, unknown>>();
+		const held = Promise.withResolvers<Record<string, unknown>>();
 		const subscribed: string[] = [];
 		deps.sendRequest.mockImplementation(async request => {
 			if (!('chatId' in request)) return reconnectStateResponse();
@@ -2843,7 +2833,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('discards stale reconnect responses when a newer reconnect begins', async () => {
-		const firstSubscribe = deferred<Record<string, unknown>>();
+		const firstSubscribe = Promise.withResolvers<Record<string, unknown>>();
 		let subscribeCount = 0;
 		const deps = createReconnectDeps();
 		(deps.sendRequest as ReturnType<typeof vi.fn>).mockImplementation(
@@ -2879,7 +2869,7 @@ describe('ChatReconnectCoordinator', () => {
 	});
 
 	it('discards a stale queue refresh after a newer reconnect begins', async () => {
-		const firstQueue = deferred<Record<string, unknown>>();
+		const firstQueue = Promise.withResolvers<Record<string, unknown>>();
 		let queueQueryCount = 0;
 		const deps = createReconnectDeps({ runningIds: ['chat-1'] });
 		const coordinator = new ChatReconnectCoordinator(deps);

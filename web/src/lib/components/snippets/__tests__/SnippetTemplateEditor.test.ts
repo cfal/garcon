@@ -14,12 +14,6 @@ vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
 		.default,
 }));
 
-function deferredRefinement() {
-	let resolve!: (value: RefinePromptResponse) => void;
-	const promise = new Promise<RefinePromptResponse>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
 async function openCreateForm() {
 	const add = await screen.findByRole('button', { name: 'Add snippet' });
 	await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
@@ -85,7 +79,7 @@ describe('Snippet template editor', () => {
 	});
 
 	it('cancels refinement before Escape can close the form and blocks every save path', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(SnippetsSectionTestHost);
 		const { dialog, name, template } = await openCreateForm();
@@ -108,7 +102,7 @@ describe('Snippet template editor', () => {
 	});
 
 	it('closes the expanded editor before cancelling its pending refinement', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(SnippetsSectionTestHost);
 		const { dialog, template } = await openCreateForm();
@@ -132,7 +126,7 @@ describe('Snippet template editor', () => {
 	it.each(['close button', 'backdrop'] as const)(
 		'aborts refinement when the form closes from the %s',
 		async (closeAction) => {
-			const pending = deferredRefinement();
+			const pending = Promise.withResolvers<RefinePromptResponse>();
 			vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 			render(SnippetsSectionTestHost);
 			const { template } = await openCreateForm();
@@ -165,7 +159,7 @@ describe('Snippet template editor', () => {
 	);
 
 	it('aborts explicit form closure and cannot apply a result after reopening', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(SnippetsSectionTestHost);
 		const first = await openCreateForm();
@@ -186,7 +180,7 @@ describe('Snippet template editor', () => {
 	});
 
 	it('aborts refinement when the snippets surface unmounts', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(SnippetsSectionTestHost, { showSection: true });
 		const { template } = await openCreateForm();

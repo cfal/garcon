@@ -37,16 +37,6 @@ vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
 	};
 });
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((promiseResolve, promiseReject) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	});
-	return { promise, resolve, reject };
-}
-
 async function flushPromises(): Promise<void> {
 	await Promise.resolve();
 	await Promise.resolve();
@@ -387,8 +377,8 @@ describe('GitHistoryController', () => {
 	it('loads newly visible files after the active visible request without waiting for prefetch', async () => {
 		const files = Array.from({ length: 9 }, (_, index) => commitFile(`file-${index}.ts`));
 		const firstBodyCandidates = files.slice(0, 8).map((file) => file.path);
-		const firstVisible = deferred<ReturnType<typeof bodiesForPaths>>();
-		const prefetch = deferred<ReturnType<typeof bodiesForPaths>>();
+		const firstVisible = Promise.withResolvers<ReturnType<typeof bodiesForPaths>>();
+		const prefetch = Promise.withResolvers<ReturnType<typeof bodiesForPaths>>();
 		vi.mocked(getGitCommitSnapshot).mockResolvedValue(
 			snapshot('abcdef123', 'fp-a', { files, firstBodyCandidates }),
 		);
@@ -423,7 +413,7 @@ describe('GitHistoryController', () => {
 	});
 
 	it('still aborts an active body batch when leaving commit details', async () => {
-		const pendingBody = deferred<ReturnType<typeof body>>();
+		const pendingBody = Promise.withResolvers<ReturnType<typeof body>>();
 		vi.mocked(getGitCommitSnapshot).mockResolvedValue(snapshot('abcdef123'));
 		vi.mocked(getGitCommitFileBodies).mockReturnValueOnce(pendingBody.promise);
 		const history = new GitHistoryController();
@@ -514,7 +504,7 @@ describe('GitHistoryController', () => {
 	});
 
 	it('aborts a local comparison when returning to the commit list', async () => {
-		const pending = deferred<GitComparisonSnapshotReady>();
+		const pending = Promise.withResolvers<GitComparisonSnapshotReady>();
 		vi.mocked(getGitComparisonSnapshot).mockReturnValueOnce(pending.promise);
 		const history = new GitHistoryController();
 		history.resetForProject({ executorId: 'local', projectPath: '/project' });
@@ -539,7 +529,7 @@ describe('GitHistoryController', () => {
 	});
 
 	it('ignores stale commit snapshots after selecting another commit', async () => {
-		const stale = deferred<ReturnType<typeof snapshot>>();
+		const stale = Promise.withResolvers<ReturnType<typeof snapshot>>();
 		vi.mocked(getGitCommitSnapshot)
 			.mockReturnValueOnce(stale.promise)
 			.mockResolvedValueOnce(snapshot('bbbbbbb123', 'fp-b'));

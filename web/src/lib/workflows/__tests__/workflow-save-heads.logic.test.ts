@@ -22,10 +22,6 @@ function detail(definitionId: string, revision: number): WorkflowDefinitionRespo
 	return { definition, revisions: [definition] };
 }
 
-function deferred<T>() {
-	return Promise.withResolvers<T>();
-}
-
 async function settle(): Promise<void> {
 	await Promise.resolve();
 	await Promise.resolve();
@@ -73,7 +69,7 @@ describe('workflow save heads', () => {
 	it('coalesces observers into one load and starts a post-call read for a refresh', async () => {
 		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -103,7 +99,7 @@ describe('workflow save heads', () => {
 	it('bounds concurrent lookups and starts queued definitions as slots free', async () => {
 		const replies = new Map<string, PromiseWithResolvers<WorkflowDefinitionResponse>>();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id) => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.set(id, reply);
 			return reply.promise;
 		});
@@ -130,7 +126,7 @@ describe('workflow save heads', () => {
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((_id, _cursor, signal) => {
 			signals.push(signal);
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -174,7 +170,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('revalidates a primed head and exposes checking while the refresh is pending', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => reply.promise);
 		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
 		heads.prime([head('a', 1)]);
@@ -231,7 +227,7 @@ describe('workflow save heads', () => {
 	it('reuses a primed head that overlaps an active load and cancels a queued load', async () => {
 		const replies = new Map<string, PromiseWithResolvers<WorkflowDefinitionResponse>>();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id) => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.set(id, reply);
 			return reply.promise;
 		});
@@ -260,7 +256,7 @@ describe('workflow save heads', () => {
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id, _cursor, signal) => {
 			signals.push(signal);
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -289,7 +285,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('resolves pending refreshes with null when invalidated', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((_id, _cursor, signal) => {
 			signals.push(signal);
@@ -368,7 +364,7 @@ describe('workflow save heads', () => {
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id, _cursor, signal) => {
 			signals.push(signal);
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -410,7 +406,7 @@ describe('workflow save heads', () => {
 	it.each(['load', 'refresh'])(
 		'keeps a fresh prime after an invalidated %s resolves',
 		async (kind) => {
-			const pending = deferred<WorkflowDefinitionResponse>();
+			const pending = Promise.withResolvers<WorkflowDefinitionResponse>();
 			const heads = new WorkflowSaveHeads(api({ detail: () => pending.promise }));
 			if (kind === 'load') heads.observe('a');
 			else void heads.refresh('a');
@@ -429,7 +425,7 @@ describe('workflow save heads', () => {
 	);
 
 	it('isolates invalidations by owner and verifies equality on a trailing refresh', async () => {
-		const pending = deferred<WorkflowDefinitionResponse>();
+		const pending = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const detailSpy = vi
 			.fn<WorkflowDefinitionApi['detail']>(async (id) => detail(id, 2))
 			.mockReturnValueOnce(pending.promise);
@@ -467,7 +463,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('aborts lookups on dispose and ignores later calls', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((_id, _cursor, signal) => {
 			signals.push(signal);
@@ -495,7 +491,7 @@ describe('workflow save heads', () => {
 	it('coalesces concurrent refreshes into one trailing read and reads again for later refreshes', async () => {
 		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -531,7 +527,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('keeps a higher revision prime during a pending refresh and hides it until success', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => reply.promise);
 		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
 		heads.prime([head('a', 2)]);
@@ -551,7 +547,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('reports unavailable when an active refresh fails after a confirmed prime', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => reply.promise);
 		const heads = new WorkflowSaveHeads(api({ detail: detailSpy }));
 		heads.prime([head('a', 1)]);
@@ -568,7 +564,7 @@ describe('workflow save heads', () => {
 	it('ignores a late pre-save load result for a refresh confirmed after the save', async () => {
 		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -594,7 +590,7 @@ describe('workflow save heads', () => {
 	it('keeps a pre-review refresh from satisfying a later refresh call', async () => {
 		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -618,7 +614,7 @@ describe('workflow save heads', () => {
 	it('keeps trailing refreshes within the lookup concurrency bound', async () => {
 		const pending: { id: string; reply: PromiseWithResolvers<WorkflowDefinitionResponse> }[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((id) => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			pending.push({ id, reply });
 			return reply.promise;
 		});
@@ -649,7 +645,7 @@ describe('workflow save heads', () => {
 	it('upgrades a queued load to refresh without an extra read', async () => {
 		const replies: PromiseWithResolvers<WorkflowDefinitionResponse>[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>(() => {
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -678,7 +674,7 @@ describe('workflow save heads', () => {
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((_id, _cursor, signal) => {
 			signals.push(signal);
-			const reply = deferred<WorkflowDefinitionResponse>();
+			const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -699,7 +695,7 @@ describe('workflow save heads', () => {
 	});
 
 	it('resolves active and trailing refreshes on dispose during refresh', async () => {
-		const reply = deferred<WorkflowDefinitionResponse>();
+		const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const signals: AbortSignal[] = [];
 		const detailSpy = vi.fn<WorkflowDefinitionApi['detail']>((_id, _cursor, signal) => {
 			signals.push(signal);

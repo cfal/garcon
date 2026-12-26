@@ -68,14 +68,6 @@ function body(path: string): GitReviewFileBody {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 function bodyResponse(documentId: string, paths: readonly string[]) {
 	return {
 		status: 'ready' as const,
@@ -127,7 +119,7 @@ function addedSyntaxSegments(controller: GitDiffDocumentController) {
 describe('GitDiffDocumentController', () => {
 	it('retries an incrementally published error before the original batch settles', async () => {
 		const controller = new GitDiffDocumentController();
-		const held = deferred<ReturnType<typeof bodyResponse>>();
+		const held = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		let publish!: Parameters<GitDiffDocumentBodyLoader>[4];
 		const loadBodies = vi.fn<GitDiffDocumentBodyLoader>(
 			async (_snapshot, paths, _purpose, _signal, partial) => {
@@ -192,7 +184,7 @@ describe('GitDiffDocumentController', () => {
 		'recovers %s demand after an incremental prefetch exceeds its budget',
 		async (kind) => {
 			const controller = new GitDiffDocumentController();
-			const held = deferred<ReturnType<typeof bodyResponse>>();
+			const held = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 			let publish!: Parameters<GitDiffDocumentBodyLoader>[4];
 			let prefetchSignal!: AbortSignal;
 			const loadBodies = vi.fn<GitDiffDocumentBodyLoader>(
@@ -246,7 +238,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('publishes a newly selected prefetched body with the visible budget', async () => {
 		const controller = new GitDiffDocumentController();
-		const held = deferred<ReturnType<typeof bodyResponse>>();
+		const held = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		let publish!: Parameters<GitDiffDocumentBodyLoader>[4];
 		try {
 			controller.open(
@@ -286,7 +278,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('cancels bootstrap neighbors when a same-document refresh settles while hidden', async () => {
 		const controller = new GitDiffDocumentController();
-		const held = deferred<ReturnType<typeof bodyResponse>>();
+		const held = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const signals: AbortSignal[] = [];
 		const snapshot = {
 			project: '/project',
@@ -326,7 +318,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('preserves both lanes during incremental publication and fences a replaced document', async () => {
 		const controller = new GitDiffDocumentController();
-		const held = deferred<ReturnType<typeof bodyResponse>>();
+		const held = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		let publish!: (result: ReturnType<typeof bodyResponse>, paths: string[]) => void;
 		try {
 			controller.open(
@@ -608,7 +600,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('rejects stale demand and deduplicates repeated matching demand', async () => {
 		const controller = new GitDiffDocumentController();
-		const pending = deferred<ReturnType<typeof bodyResponse>>();
+		const pending = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const loadBodies = vi.fn(() => pending.promise);
 		controller.open(
 			{
@@ -686,8 +678,8 @@ describe('GitDiffDocumentController', () => {
 
 	it('protects an active prefetch response when its file becomes visible', async () => {
 		const controller = new GitDiffDocumentController();
-		const visible = deferred<ReturnType<typeof bodyResponse>>();
-		const prefetch = deferred<ReturnType<typeof bodyResponse>>();
+		const visible = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
+		const prefetch = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const constrainedLimits = { ...limits, maxLoadedRows: 6 };
 		const loadBodies = vi
 			.fn()
@@ -727,7 +719,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('applies a demanded body after stopping an over-budget prefetch response', async () => {
 		const controller = new GitDiffDocumentController();
-		const prefetch = deferred<ReturnType<typeof bodyResponse>>();
+		const prefetch = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const constrainedLimits = { ...limits, maxLoadedRows: 6 };
 		const loadBodies = vi.fn(
 			(_snapshot: unknown, requested: Array<{ path: string }>, purpose: string) =>
@@ -861,7 +853,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('starts a selected lazy body after the initial body batch settles', async () => {
 		const controller = new GitDiffDocumentController();
-		const initial = deferred<ReturnType<typeof bodyResponse>>();
+		const initial = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const loadBodies = vi.fn(async (_snapshot, files: Array<{ path: string }>) => {
 			if (loadBodies.mock.calls.length === 1) return initial.promise;
 			return bodyResponse(
@@ -1117,7 +1109,7 @@ describe('GitDiffDocumentController', () => {
 
 	it('evicts a speculative body when the selected body arrives later', async () => {
 		const controller = new GitDiffDocumentController();
-		const visible = deferred<ReturnType<typeof bodyResponse>>();
+		const visible = Promise.withResolvers<ReturnType<typeof bodyResponse>>();
 		const loadBodies = vi.fn(
 			async (_snapshot, requested: Array<{ path: string }>, purpose: string) => {
 				if (purpose === 'visible') return visible.promise;

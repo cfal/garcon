@@ -101,16 +101,6 @@ function revisionSnapshotWithFile(): GitComparisonSnapshotReady {
 	};
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((promiseResolve, promiseReject) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	});
-	return { promise, resolve, reject };
-}
-
 describe('GitComparisonController', () => {
 	beforeEach(() => vi.clearAllMocks());
 
@@ -462,7 +452,7 @@ describe('GitComparisonController', () => {
 	});
 
 	it('aborts and closes an in-flight comparison from the dialog close action', async () => {
-		const pending = deferred<GitComparisonSnapshotReady>();
+		const pending = Promise.withResolvers<GitComparisonSnapshotReady>();
 		vi.mocked(getGitComparisonSnapshot).mockReturnValue(pending.promise);
 		const comparison = new GitComparisonController();
 		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
@@ -497,7 +487,7 @@ describe('GitComparisonController', () => {
 	});
 
 	it('restarts an in-flight snapshot when the context setting changes', async () => {
-		const first = deferred<GitComparisonSnapshotReady>();
+		const first = Promise.withResolvers<GitComparisonSnapshotReady>();
 		const second = {
 			...workingTreeSnapshot(),
 			documentId: 'comparison-doc-new-context',

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import * as events from '$shared/ws-events';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture';
 import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
@@ -8,48 +8,6 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub';
 import { subscribeWorkspaceEvents } from '../workspace-router';
 import { TranscriptSearchStatusController } from '../transcript-search-status-controller';
-
-function makeSnapshot(overrides: Partial<RemoteSettingsSnapshot> = {}): RemoteSettingsSnapshot {
-	return {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-		...overrides,
-	};
-}
 
 describe('workspace event routing over the socket', () => {
 	it('delivers validated pushes immediately once per subscriber', () => {
@@ -77,7 +35,7 @@ describe('workspace event routing over the socket', () => {
 		const onStatus = vi.fn();
 		const status = new TranscriptSearchStatusController(fixture.ws, onStatus);
 		status.start();
-		const snapshot = makeSnapshot({ version: 2 });
+		const snapshot = makeRemoteSettingsSnapshot({ version: 2 });
 		const frames = [
 			new events.ApiProvidersInvalidatedMessage(),
 			{ type: 'chat-boards-invalidated', revision: 7, reason: 'reordered' },

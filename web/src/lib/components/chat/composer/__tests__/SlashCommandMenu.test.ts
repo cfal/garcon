@@ -18,14 +18,6 @@ const baseProps = {
 };
 const mockedGetSlashCommands = vi.mocked(getSlashCommands);
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((resolvePromise) => {
-		resolve = resolvePromise;
-	});
-	return { promise, resolve };
-}
-
 describe('SlashCommandMenu', () => {
 	it('grows described command rows with Interface text', async () => {
 		const view = render(SlashCommandMenuTestHost, {
@@ -53,7 +45,7 @@ describe('SlashCommandMenu', () => {
 	});
 
 	it('refetches commands for a new executor and discards the old executor response', async () => {
-		const stale = deferred<Awaited<ReturnType<typeof getSlashCommands>>>();
+		const stale = Promise.withResolvers<Awaited<ReturnType<typeof getSlashCommands>>>();
 		mockedGetSlashCommands.mockReturnValueOnce(stale.promise).mockResolvedValueOnce([
 			{ name: 'remote-command', source: 'command' },
 		]);
@@ -69,7 +61,7 @@ describe('SlashCommandMenu', () => {
 	});
 
 	it('refetches for a replacement instance with identical executor and project strings', async () => {
-		const stale = deferred<Awaited<ReturnType<typeof getSlashCommands>>>();
+		const stale = Promise.withResolvers<Awaited<ReturnType<typeof getSlashCommands>>>();
 		mockedGetSlashCommands.mockReturnValueOnce(stale.promise).mockResolvedValueOnce([
 			{ name: 'current-command', source: 'command' },
 		]);
@@ -487,7 +479,7 @@ describe('SlashCommandMenu', () => {
 	});
 
 	it('restarts discovery aborted by a pending project transition', async () => {
-		const first = deferred<Awaited<ReturnType<typeof getSlashCommands>>>();
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof getSlashCommands>>>();
 		mockedGetSlashCommands
 			.mockReturnValueOnce(first.promise)
 			.mockResolvedValueOnce([{ name: 'recovered-command', source: 'command' }]);

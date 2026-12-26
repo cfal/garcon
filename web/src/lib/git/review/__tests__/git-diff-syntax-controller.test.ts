@@ -22,16 +22,6 @@ interface Deferred<T> {
 	reject(reason: unknown): void;
 }
 
-function deferred<T>(): Deferred<T> {
-	let resolve!: (value: T) => void;
-	let reject!: (reason: unknown) => void;
-	const promise = new Promise<T>((promiseResolve, promiseReject) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	});
-	return { promise, resolve, reject };
-}
-
 function file(path: string, fingerprint = `fingerprint:${path}`): GitReviewFileSummary {
 	return {
 		path,
@@ -138,7 +128,7 @@ describe('GitDiffSyntaxController demand', () => {
 	});
 
 	it('waits for the scheduled work slot before importing the highlighter', async () => {
-		const workSlot = deferred<void>();
+		const workSlot = Promise.withResolvers<void>();
 		const loadHighlighter = vi.fn(async () => ({
 			highlightGitDiffFile: vi.fn(
 				async () =>
@@ -187,7 +177,7 @@ describe('GitDiffSyntaxController demand', () => {
 	});
 
 	it('deduplicates duplicate viewport and navigation demand', async () => {
-		const pending = deferred<GitDiffSyntaxAttempt>();
+		const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 		const highlighter = vi.fn((_value: GitDiffSyntaxFileInput) => pending.promise);
 		const controller = new GitDiffSyntaxController(dependencies(highlighter));
 		const fileValue = file('a.ts');
@@ -207,7 +197,7 @@ describe('GitDiffSyntaxController demand', () => {
 		const order: string[] = [];
 		const highlighter = vi.fn((value: GitDiffSyntaxFileInput) => {
 			order.push(value.file.path);
-			const pending = deferred<GitDiffSyntaxAttempt>();
+			const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 			attempts.set(value.file.path, pending);
 			return pending.promise;
 		});
@@ -233,7 +223,7 @@ describe('GitDiffSyntaxController demand', () => {
 
 describe('GitDiffSyntaxController stale work', () => {
 	it('fences exact-patch replacement even when the filesystem fingerprint is unchanged', async () => {
-		const pending = deferred<GitDiffSyntaxAttempt>();
+		const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 		const highlighter = vi.fn(async (value: GitDiffSyntaxFileInput) => highlighted(value));
 		highlighter.mockImplementationOnce(() => pending.promise);
 		const controller = new GitDiffSyntaxController(dependencies(highlighter));
@@ -250,7 +240,7 @@ describe('GitDiffSyntaxController stale work', () => {
 		expect(controller.results['a.ts']?.cacheKey).toContain('b'.repeat(64));
 	});
 	it('retains active syntax work across rapid viewport changes without recomputing it', async () => {
-		const pending = deferred<GitDiffSyntaxAttempt>();
+		const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 		const highlighter = vi.fn(async (value: GitDiffSyntaxFileInput) => highlighted(value));
 		highlighter.mockImplementationOnce(() => pending.promise);
 		const controller = new GitDiffSyntaxController(dependencies(highlighter));
@@ -265,7 +255,7 @@ describe('GitDiffSyntaxController stale work', () => {
 		expect(controller.results['a.ts']).toBeDefined();
 	});
 	it('does not publish an aborted result even when its document and fingerprint still match', async () => {
-		const pending = deferred<GitDiffSyntaxAttempt>();
+		const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 		let signal: AbortSignal | undefined;
 		const highlighter = vi.fn((_value: GitDiffSyntaxFileInput, active: AbortSignal) => {
 			signal = active;
@@ -284,7 +274,7 @@ describe('GitDiffSyntaxController stale work', () => {
 		expect(controller.results).toEqual({});
 	});
 	it('discards a result after document replacement', async () => {
-		const pending = deferred<GitDiffSyntaxAttempt>();
+		const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 		const highlighter = vi.fn((_value: GitDiffSyntaxFileInput) => pending.promise);
 		const controller = new GitDiffSyntaxController(dependencies(highlighter));
 		const fileA = file('a.ts');
@@ -303,7 +293,7 @@ describe('GitDiffSyntaxController stale work', () => {
 	it('discards a result after body fingerprint replacement and accepts the new key', async () => {
 		const attempts: Deferred<GitDiffSyntaxAttempt>[] = [];
 		const highlighter = vi.fn((_value: GitDiffSyntaxFileInput) => {
-			const pending = deferred<GitDiffSyntaxAttempt>();
+			const pending = Promise.withResolvers<GitDiffSyntaxAttempt>();
 			attempts.push(pending);
 			return pending.promise;
 		});

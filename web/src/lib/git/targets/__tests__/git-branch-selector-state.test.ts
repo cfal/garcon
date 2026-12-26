@@ -13,16 +13,6 @@ const NAME_ASC = { key: 'name', direction: 'asc' } as const;
 const UPDATED_ASC = { key: 'updated', direction: 'asc' } as const;
 const UPDATED_DESC = { key: 'updated', direction: 'desc' } as const;
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (reason?: unknown) => void;
-	const promise = new Promise<T>((promiseResolve, promiseReject) => {
-		resolve = promiseResolve;
-		reject = promiseReject;
-	});
-	return { promise, resolve, reject };
-}
-
 function expectRefRequest(
 	projectPath: string,
 	query: string,
@@ -190,8 +180,8 @@ describe('GitBranchSelectorState', () => {
 	});
 
 	it('aborts superseded branch loads and publishes only the latest response', async () => {
-		const stale = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
-		const current = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
+		const stale = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
+		const current = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
 		vi.mocked(getGitRefs).mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise);
 
 		const staleLoad = branchSelector.searchBranchRefs('/project', 'old');
@@ -235,7 +225,7 @@ describe('GitBranchSelectorState', () => {
 	] as const)('silently aborts a branch load on %s', async (_name, cancel) => {
 		const surfaceError = vi.fn();
 		branchSelector = new GitBranchSelectorState({ surfaceError });
-		const pending = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
 		vi.mocked(getGitRefs).mockReturnValueOnce(pending.promise);
 		const load = branchSelector.searchBranchRefs('/project');
 		const signal = requestSignal(0);
@@ -251,9 +241,9 @@ describe('GitBranchSelectorState', () => {
 	});
 
 	it('uses independent request controllers for branch and new-branch refs', async () => {
-		const branchRequest = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
-		const newBranchRequest = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
-		const nextNewBranchRequest = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
+		const branchRequest = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
+		const newBranchRequest = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
+		const nextNewBranchRequest = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
 		vi.mocked(getGitRefs)
 			.mockReturnValueOnce(branchRequest.promise)
 			.mockReturnValueOnce(newBranchRequest.promise)
@@ -289,7 +279,7 @@ describe('GitBranchSelectorState', () => {
 		const surfaceError = vi.fn();
 		branchSelector = new GitBranchSelectorState({ surfaceError });
 		branchSelector.newBranchProjectPath = '/project';
-		const pending = deferred<Awaited<ReturnType<typeof getGitRefs>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof getGitRefs>>>();
 		vi.mocked(getGitRefs).mockReturnValueOnce(pending.promise);
 		const load = branchSelector.searchNewBranchRefs('base');
 		const signal = requestSignal(0);

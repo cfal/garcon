@@ -6,7 +6,6 @@ import {
 	mockCreateQueuedInput,
 	mockSteerChat,
 	mockScheduleChatPrompt,
-	deferred,
 	createRunningChat,
 	createDraftStartup,
 	createServerEntry,
@@ -201,7 +200,7 @@ describe('ConversationSessionController', () => {
 	it('does not accept a tag mutation while a draft start is in flight', async () => {
 		const { deps } = createDeps(createRunningChat({ status: 'draft', orderGroup: null }));
 		deps.sessions.startupByChatId = { 'chat-1': createDraftStartup() };
-		const request = deferred<Awaited<ReturnType<typeof startChat>>>();
+		const request = Promise.withResolvers<Awaited<ReturnType<typeof startChat>>>();
 		mockStartChat.mockReturnValueOnce(request.promise);
 		const controller = new ConversationSessionController(deps);
 		deps.composerState.inputText = 'Synthetic initial prompt';

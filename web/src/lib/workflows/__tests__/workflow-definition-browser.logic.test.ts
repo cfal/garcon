@@ -42,10 +42,6 @@ function validation(inputs: WorkflowSchema): WorkflowValidateResponse {
 	};
 }
 
-function deferred<T>() {
-	return Promise.withResolvers<T>();
-}
-
 async function flush(): Promise<void> {
 	for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
 }
@@ -141,7 +137,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				bundle: (digest) => {
-					const reply = deferred<WorkflowBundleResponse>();
+					const reply = Promise.withResolvers<WorkflowBundleResponse>();
 					replies.set(digest, reply);
 					return reply.promise;
 				},
@@ -168,7 +164,7 @@ describe('workflow definition browser', () => {
 	});
 
 	it('keeps an explicit revision selection made while detail is loading', async () => {
-		const detailReply = deferred<WorkflowDefinitionResponse>();
+		const detailReply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const browser = new WorkflowDefinitionBrowser(api({ detail: () => detailReply.promise }));
 		const loading = browser.selectDefinition('a');
 		const explicit = revision('a', 1);
@@ -189,7 +185,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				detail: (id) => {
-					const reply = deferred<WorkflowDefinitionResponse>();
+					const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 					pending.set(id, reply);
 					return reply.promise;
 				},
@@ -215,7 +211,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				detail: (id, cursor) => {
-					const reply = deferred<WorkflowDefinitionResponse>();
+					const reply = Promise.withResolvers<WorkflowDefinitionResponse>();
 					pending.set(`${id}:${cursor ?? 'head'}`, reply);
 					return reply.promise;
 				},
@@ -253,7 +249,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				bundle: (digest) => {
-					const reply = deferred<WorkflowBundleResponse>();
+					const reply = Promise.withResolvers<WorkflowBundleResponse>();
 					replies.set(digest, reply);
 					return reply.promise;
 				},
@@ -278,7 +274,7 @@ describe('workflow definition browser', () => {
 			api({
 				validate: (_, signal) => {
 					signals.push(signal);
-					const reply = deferred<WorkflowValidateResponse>();
+					const reply = Promise.withResolvers<WorkflowValidateResponse>();
 					replies.push(reply);
 					return reply.promise;
 				},
@@ -312,7 +308,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				bundle: (digest) => {
-					const reply = deferred<WorkflowBundleResponse>();
+					const reply = Promise.withResolvers<WorkflowBundleResponse>();
 					bundles.set(digest, reply);
 					return reply.promise;
 				},
@@ -380,7 +376,7 @@ describe('workflow definition browser', () => {
 	});
 
 	it('clears selection while detail is loading and discards the late response', async () => {
-		const detailReply = deferred<WorkflowDefinitionResponse>();
+		const detailReply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const browser = new WorkflowDefinitionBrowser(api({ detail: () => detailReply.promise }));
 		const loading = browser.selectDefinition('a');
 		expect(browser.loadingRevisions).toBe(true);
@@ -405,7 +401,7 @@ describe('workflow definition browser', () => {
 		const browser = new WorkflowDefinitionBrowser(
 			api({
 				bundle: (digest) => {
-					const reply = deferred<WorkflowBundleResponse>();
+					const reply = Promise.withResolvers<WorkflowBundleResponse>();
 					bundles.set(digest, reply);
 					return reply.promise;
 				},
@@ -451,8 +447,8 @@ describe('workflow definition browser', () => {
 	});
 
 	it('aborts an in-flight list request when a first-page refresh starts', async () => {
-		const first = deferred<WorkflowDefinitionsResponse>();
-		const second = deferred<WorkflowDefinitionsResponse>();
+		const first = Promise.withResolvers<WorkflowDefinitionsResponse>();
+		const second = Promise.withResolvers<WorkflowDefinitionsResponse>();
 		const signals: AbortSignal[] = [];
 		const list = vi.fn<WorkflowDefinitionApi['list']>((_cursor, signal) => {
 			signals.push(signal);
@@ -474,8 +470,8 @@ describe('workflow definition browser', () => {
 	});
 
 	it('ignores overlapping history pages and refreshes past an in-flight page', async () => {
-		const moreReply = deferred<WorkflowDefinitionsResponse>();
-		const refreshReply = deferred<WorkflowDefinitionsResponse>();
+		const moreReply = Promise.withResolvers<WorkflowDefinitionsResponse>();
+		const refreshReply = Promise.withResolvers<WorkflowDefinitionsResponse>();
 		const signals: AbortSignal[] = [];
 		const list = vi.fn<WorkflowDefinitionApi['list']>((cursor, signal) => {
 			signals.push(signal);
@@ -561,7 +557,7 @@ describe('workflow definition browser', () => {
 	});
 
 	it('aborts in-flight work on dispose and ignores late results', async () => {
-		const detailReply = deferred<WorkflowDefinitionResponse>();
+		const detailReply = Promise.withResolvers<WorkflowDefinitionResponse>();
 		const browser = new WorkflowDefinitionBrowser(api({ detail: () => detailReply.promise }));
 		const loading = browser.selectDefinition('a');
 		browser.dispose();

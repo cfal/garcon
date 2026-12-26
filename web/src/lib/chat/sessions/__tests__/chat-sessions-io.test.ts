@@ -46,16 +46,6 @@ function archivedState(chatId: string, isArchived = true): SetChatOrderStateResp
 	return { success: true, chatId, isArchived, isPinned: false, orderGroup: isArchived ? "archived" : "normal", changed: true };
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 async function flushMicrotasks(): Promise<void> {
 	for (let remaining = 20; remaining > 0; remaining -= 1) {
 		await Promise.resolve();
@@ -147,8 +137,8 @@ describe('ChatSessionsStore IO', () => {
 	it.each([false, true])(
 		'requires an applied post-request order snapshot (follow-up succeeds: %s)',
 		async (succeeds) => {
-			const oldFetch = deferred<ChatListResponse>();
-			const freshFetch = deferred<ChatListResponse>();
+			const oldFetch = Promise.withResolvers<ChatListResponse>();
+			const freshFetch = Promise.withResolvers<ChatListResponse>();
 			const fetchChats = vi
 				.fn<typeof listChats>()
 				.mockReturnValueOnce(oldFetch.promise)
@@ -183,7 +173,7 @@ describe('ChatSessionsStore IO', () => {
 	);
 
 	it('does not confirm order using a superseded fetch whose replacement fails', async () => {
-		const discarded = deferred<ChatListResponse>();
+		const discarded = Promise.withResolvers<ChatListResponse>();
 		const fetchChats = vi
 			.fn<typeof listChats>()
 			.mockReturnValueOnce(discarded.promise)
@@ -203,7 +193,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('converges on changed parentage after an older roster fetch without changing selection', async () => {
 		const store = new ChatSessionsStore();
-		const first = deferred<ChatListResponse>();
+		const first = Promise.withResolvers<ChatListResponse>();
 		const original = makeServerSession({ id: 'child' });
 		store.upsertFromServer([original]);
 		store.setSelectedChatId('child');
@@ -239,7 +229,7 @@ describe('ChatSessionsStore IO', () => {
 			},
 		});
 		const assigned = { ...child, parentChatId: '1783725900000202' };
-		const refresh = deferred<ChatListResponse>();
+		const refresh = Promise.withResolvers<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>().mockReturnValueOnce(refresh.promise);
 		const store = new ChatSessionsStore({ listChats: fetchChats });
 		store.upsertFromServer([assigned]);
@@ -259,7 +249,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('runs a follow-up fetch when refresh is requested during an in-flight fetch', async () => {
 		const store = new ChatSessionsStore();
-		const first = deferred<ChatListResponse>();
+		const first = Promise.withResolvers<ChatListResponse>();
 		const staleSessions = [makeServerSession({ id: 'stale', title: 'Stale' })];
 		const freshSessions = [makeServerSession({ id: 'fresh', title: 'Fresh' })];
 		mockListChats
@@ -287,8 +277,8 @@ describe('ChatSessionsStore IO', () => {
 
 	it.each([false, true])('preserves accepted startup across an older list response (empty: %s)', async (empty) => {
 		const store = new ChatSessionsStore();
-		const beforeSession = deferred<ChatListResponse>();
-		const afterSession = deferred<ChatListResponse>();
+		const beforeSession = Promise.withResolvers<ChatListResponse>();
+		const afterSession = Promise.withResolvers<ChatListResponse>();
 		const started = makeServerSession({ canReloadFromNativeHistory: true });
 		mockListChats
 			.mockReturnValueOnce(beforeSession.promise)
@@ -336,7 +326,7 @@ describe('ChatSessionsStore IO', () => {
 	it('does not let an older list response overwrite a newer project binding', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ projectPath: '/workspace/a' })]);
-		const stale = deferred<ChatListResponse>();
+		const stale = Promise.withResolvers<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(stale.promise);
 
 		const refresh = store.quietRefreshChats();
@@ -357,7 +347,7 @@ describe('ChatSessionsStore IO', () => {
 	it('fences an older list response across an observed A/B/A binding sequence', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ projectPath: '/workspace/a' })]);
-		const stale = deferred<ChatListResponse>();
+		const stale = Promise.withResolvers<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(stale.promise);
 
 		const refresh = store.quietRefreshChats();
@@ -377,8 +367,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('projects an archive at the front of the archived list until refresh reconciles it', async () => {
-		const archive = deferred<SetChatOrderStateResponse>();
-		const refresh = deferred<ChatListResponse>();
+		const archive = Promise.withResolvers<SetChatOrderStateResponse>();
+		const refresh = Promise.withResolvers<ChatListResponse>();
 		mockSetChatArchived.mockReturnValue(archive.promise);
 		mockListChats.mockReturnValue(refresh.promise);
 		const store = new ChatSessionsStore();
@@ -548,8 +538,8 @@ describe('ChatSessionsStore IO', () => {
 
 	it('keeps an acknowledged archive when a tag response settles during failed reconciliation', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const archive = deferred<SetChatOrderStateResponse>();
-		const refresh = deferred<ChatListResponse>();
+		const archive = Promise.withResolvers<SetChatOrderStateResponse>();
+		const refresh = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(refresh.promise)
 			.mockRejectedValueOnce(new Error('follow-up refresh failed'));
@@ -586,7 +576,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('uses the final failed follow-up refresh when preserving an acknowledged archive', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const staleRefresh = deferred<ChatListResponse>();
+		const staleRefresh = Promise.withResolvers<ChatListResponse>();
 		mockListChats
 			.mockReturnValueOnce(staleRefresh.promise)
 			.mockRejectedValueOnce(new Error('follow-up refresh failed'));
@@ -614,8 +604,8 @@ describe('ChatSessionsStore IO', () => {
 
 	it('preserves newer server truth when a later coalesced refresh fails', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const firstRefresh = deferred<ChatListResponse>();
-		const secondArchive = deferred<SetChatOrderStateResponse>();
+		const firstRefresh = Promise.withResolvers<ChatListResponse>();
+		const secondArchive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) =>
 			chatId === 'first'
 				? Promise.resolve(archivedState("first"))
@@ -662,8 +652,8 @@ describe('ChatSessionsStore IO', () => {
 
 	it('preserves newer server truth for an early-settling bulk archive', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const firstArchive = deferred<SetChatOrderStateResponse>();
-		const secondArchive = deferred<SetChatOrderStateResponse>();
+		const firstArchive = Promise.withResolvers<SetChatOrderStateResponse>();
+		const secondArchive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) =>
 			chatId === 'first' ? firstArchive.promise : secondArchive.promise,
 		);
@@ -709,7 +699,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('preserves a newer single-chat server response after a bulk member settles', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const secondArchive = deferred<SetChatOrderStateResponse>();
+		const secondArchive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) =>
 			chatId === 'first'
 				? Promise.resolve(archivedState("first"))
@@ -739,8 +729,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('keeps a newer optimistic archive when disjoint operations settle in reverse order', async () => {
-		const firstArchive = deferred<SetChatOrderStateResponse>();
-		const secondArchive = deferred<SetChatOrderStateResponse>();
+		const firstArchive = Promise.withResolvers<SetChatOrderStateResponse>();
+		const secondArchive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) =>
 			chatId === 'first' ? firstArchive.promise : secondArchive.promise,
 		);
@@ -796,8 +786,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('waits for every bulk archive result before one recovery refresh', async () => {
-		const first = deferred<SetChatOrderStateResponse>();
-		const second = deferred<SetChatOrderStateResponse>();
+		const first = Promise.withResolvers<SetChatOrderStateResponse>();
+		const second = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) => {
 			return chatId === 'first' ? first.promise : second.promise;
 		});
@@ -839,7 +829,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('keeps unarchive placement unchanged until the mutation reconciles', async () => {
-		const unarchive = deferred<SetChatOrderStateResponse>();
+		const unarchive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockReturnValue(unarchive.promise);
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', orderGroup: 'normal' })],
@@ -870,7 +860,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('retains archive ownership while a removed chat is restored', async () => {
-		const archive = deferred<SetChatOrderStateResponse>();
+		const archive = Promise.withResolvers<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockReturnValue(archive.promise);
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })],
@@ -963,8 +953,8 @@ describe('ChatSessionsStore IO', () => {
 		{ source: 'event', initialTitle: 'Renamed' },
 		{ source: 'response', initialTitle: 'Renamed' },
 	])('fences an older list after a title $source (previous title: $initialTitle)', async ({ source, initialTitle }) => {
-		const staleList = deferred<ChatListResponse>();
-		const freshList = deferred<ChatListResponse>();
+		const staleList = Promise.withResolvers<ChatListResponse>();
+		const freshList = Promise.withResolvers<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>()
 			.mockReturnValueOnce(staleList.promise)
 			.mockReturnValueOnce(freshList.promise);
@@ -1007,8 +997,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('reconciles a delayed rename response instead of replacing a newer title', async () => {
-		const renameResponse = deferred<Awaited<ReturnType<typeof updateSessionName>>>();
-		const refreshedList = deferred<ChatListResponse>();
+		const renameResponse = Promise.withResolvers<Awaited<ReturnType<typeof updateSessionName>>>();
+		const refreshedList = Promise.withResolvers<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>().mockReturnValueOnce(refreshedList.promise);
 		const store = new ChatSessionsStore({
 			updateSessionName: () => renameResponse.promise,
@@ -1035,7 +1025,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not refetch when the rename event already installed the confirmed title', async () => {
-		const renameResponse = deferred<Awaited<ReturnType<typeof updateSessionName>>>();
+		const renameResponse = Promise.withResolvers<Awaited<ReturnType<typeof updateSessionName>>>();
 		const store = new ChatSessionsStore({ updateSessionName: () => renameResponse.promise });
 		store.upsertFromServer([makeServerSession()]);
 
@@ -1049,7 +1039,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not restore a chat deleted while its rename was in flight', async () => {
-		const renameResponse = deferred<Awaited<ReturnType<typeof updateSessionName>>>();
+		const renameResponse = Promise.withResolvers<Awaited<ReturnType<typeof updateSessionName>>>();
 		const store = new ChatSessionsStore({ updateSessionName: () => renameResponse.promise });
 		store.upsertFromServer([makeServerSession()]);
 
@@ -1099,7 +1089,7 @@ describe('ChatSessionsStore IO', () => {
 	it('runs a follow-up refresh when an older chat-list fetch overlaps a tag mutation', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ id: 'chat-1', tags: ['existing'] })]);
-		const staleFetch = deferred<ChatListResponse>();
+		const staleFetch = Promise.withResolvers<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(staleFetch.promise).mockResolvedValueOnce({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
 			workflowRuns: [],
@@ -1141,8 +1131,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('retains a reconciliation fence until a post-settlement chat-list read succeeds', async () => {
-		const staleFetch = deferred<ChatListResponse>();
-		const mutation = deferred<{
+		const staleFetch = Promise.withResolvers<ChatListResponse>();
+		const mutation = Promise.withResolvers<{
 			success: true;
 			chatId: string;
 			tags: string[];
@@ -1227,7 +1217,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not let a pre-settlement list response replace acknowledged tags', async () => {
-		const staleFetch = deferred<ChatListResponse>();
+		const staleFetch = Promise.withResolvers<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(staleFetch.promise)
 			.mockRejectedValueOnce(new Error('refresh failed'));
@@ -1265,8 +1255,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not let a pre-recovery list response replace confirmed tags', async () => {
-		const staleFetch = deferred<ChatListResponse>();
-		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
+		const staleFetch = Promise.withResolvers<ChatListResponse>();
+		const recovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(staleFetch.promise)
 			.mockRejectedValueOnce(new Error('refresh failed'));
@@ -1370,7 +1360,7 @@ describe('ChatSessionsStore IO', () => {
 				currentTags: ['approved', 'ready'],
 			},
 		);
-		const mutation = deferred<never>();
+		const mutation = Promise.withResolvers<never>();
 		const listChats = vi.fn().mockRejectedValue(new Error('refresh failed'));
 		const store = new ChatSessionsStore({
 			replaceChatTags: vi.fn(() => mutation.promise),
@@ -1393,14 +1383,14 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('marks every tag writer pending and enters recovery after an unknown outcome', async () => {
-		const mutation = deferred<{
+		const mutation = Promise.withResolvers<{
 			success: true;
 			chatId: string;
 			tags: string[];
 			addedTags: string[];
 			removedTags: string[];
 		}>();
-		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
+		const recovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
 		const store = new ChatSessionsStore({
 			replaceChatTags: () => mutation.promise,
 			recoverChatTags: () => recovery.promise,
@@ -1422,7 +1412,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('coalesces durability recovery and rejects writers while confirmation is required', async () => {
-		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
+		const recovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
 		const recoverChatTags = vi.fn(() => recovery.promise);
 		const unknown = new ApiError(503, 'Confirmation required', 'CHAT_TAG_SAVE_UNKNOWN');
 		const replaceChatTags = vi.fn().mockRejectedValue(unknown);
@@ -1443,9 +1433,9 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not use a list refresh to settle a newer durability outcome', async () => {
-		const firstRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
-		const secondRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
-		const listRefresh = deferred<ChatListResponse>();
+		const firstRecovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
+		const secondRecovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
+		const listRefresh = Promise.withResolvers<ChatListResponse>();
 		const recoverChatTags = vi.fn()
 			.mockReturnValueOnce(firstRecovery.promise)
 			.mockReturnValueOnce(secondRecovery.promise);
@@ -1489,7 +1479,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('treats a transport failure after dispatch as an unknown tag outcome', async () => {
-		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
+		const recovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
 		const recoverChatTags = vi.fn(() => recovery.promise);
 		const applyChatTagDelta = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
 		const store = new ChatSessionsStore({ applyChatTagDelta, recoverChatTags });
@@ -1506,9 +1496,9 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('requires another recovery response after a newer unknown tag outcome', async () => {
-		const firstRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
-		const secondRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
-		const secondMutation = deferred<never>();
+		const firstRecovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
+		const secondRecovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
+		const secondMutation = Promise.withResolvers<never>();
 		const recoverChatTags = vi.fn()
 			.mockImplementationOnce(() => firstRecovery.promise)
 			.mockImplementationOnce(() => secondRecovery.promise);
@@ -1571,7 +1561,7 @@ describe('ChatSessionsStore IO', () => {
 			error: new ApiMutationOutcomeUnknownError('Invalid chat tag mutation response'),
 		},
 	])('fences writers and starts recovery after $name', async ({ error }) => {
-		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
+		const recovery = Promise.withResolvers<{ success: true; chatId: string; tags: string[] }>();
 		const recoverChatTags = vi.fn(() => recovery.promise);
 		const applyChatTagDelta = vi.fn().mockRejectedValue(error);
 		const replaceChatTags = vi.fn();
@@ -1598,8 +1588,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('keeps the pending tag projection until every concurrent writer settles', async () => {
-		const firstMutation = deferred<never>();
-		const secondMutation = deferred<never>();
+		const firstMutation = Promise.withResolvers<never>();
+		const secondMutation = Promise.withResolvers<never>();
 		const applyChatTagDelta = vi.fn()
 			.mockImplementationOnce(() => firstMutation.promise)
 			.mockImplementationOnce(() => secondMutation.promise);
@@ -1618,7 +1608,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not install an older tag response after newer server reconciliation', async () => {
-		const mutation = deferred<{
+		const mutation = Promise.withResolvers<{
 			success: true;
 			chatId: string;
 			tags: string[];
@@ -1682,7 +1672,7 @@ describe('ChatSessionsStore IO', () => {
 		{ sourceExecutor: '00000000-0000-4000-8000-000000000001', executorId: undefined, projectPath: '/local' },
 		{ sourceExecutor: 'local', executorId: '00000000-0000-4000-8000-000000000001', projectPath: '/repo' },
 	])('publishes the accepted handoff project binding before list refresh: $sourceExecutor', async ({ sourceExecutor, executorId, projectPath }) => {
-		const refresh = deferred<ChatListResponse>();
+		const refresh = Promise.withResolvers<ChatListResponse>();
 		const store = new ChatSessionsStore({ listChats: () => refresh.promise });
 		store.upsertFromServer([makeServerSession({ executorId: sourceExecutor, projectPath: '/repo' })]);
 		const bindingChanged = vi.fn();
@@ -1751,8 +1741,8 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('coalesces remembered selection writes while a write is in flight', async () => {
-		const first = deferred<{ success: true; lastSelectedChatId: string | null }>();
-		const second = deferred<{ success: true; lastSelectedChatId: string | null }>();
+		const first = Promise.withResolvers<{ success: true; lastSelectedChatId: string | null }>();
+		const second = Promise.withResolvers<{ success: true; lastSelectedChatId: string | null }>();
 		const setLastSelected = vi
 			.fn()
 			.mockReturnValueOnce(first.promise)

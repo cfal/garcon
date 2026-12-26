@@ -60,6 +60,9 @@ export default defineConfig({
 				test: {
 					name: 'ui',
 					environment: 'happy-dom',
+					environmentOptions: {
+						happyDOM: { settings: { navigation: { disableChildPageNavigation: true } } },
+					},
 					exclude: ['src/**/*.logic.test.ts'],
 					globals: true,
 					hookTimeout: 30_000,

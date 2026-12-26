@@ -55,16 +55,6 @@ const gitApi = await import('$lib/api/git.js');
 const review = vi.mocked(await import('$lib/git/review/git-review-documents.js'));
 const mockedApi = vi.mocked(gitApi);
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 function makeReviewSummary(
 	paths: string[] = ['a.ts'],
 	overrides: Partial<GitReviewDocumentSummary> = {},
@@ -301,7 +291,7 @@ describe('GitWorkbenchStore', () => {
 	describe('snapshot loading', () => {
 		it('keeps the newest of three refreshes busy after obsolete requests complete', async () => {
 			await wb.setTarget(makeTarget());
-			const requests = Array.from({ length: 3 }, () => deferred<GitWorkbenchSnapshotResponse>());
+			const requests = Array.from({ length: 3 }, () => Promise.withResolvers<GitWorkbenchSnapshotResponse>());
 			for (const request of requests)
 				mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(request.promise);
 			const refreshes = requests.map(() => wb.refresh({ reason: 'manual' }));
@@ -341,7 +331,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('reports initial loading until the first snapshot resolves', async () => {
-			const snapshot = deferred<GitWorkbenchSnapshotResponse>();
+			const snapshot = Promise.withResolvers<GitWorkbenchSnapshotResponse>();
 			mockedApi.getGitWorkbenchSnapshot.mockReturnValueOnce(snapshot.promise);
 
 			expect(wb.isInitialLoadPending).toBe(false);
@@ -389,7 +379,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('aborts and ignores stale snapshots when target changes', async () => {
-			const staleSnapshot = deferred<GitWorkbenchSnapshotResponse>();
+			const staleSnapshot = Promise.withResolvers<GitWorkbenchSnapshotResponse>();
 			const currentTree = [makeTreeFile('new.ts')];
 			mockedApi.getGitWorkbenchSnapshot
 				.mockReturnValueOnce(staleSnapshot.promise)
@@ -533,7 +523,7 @@ describe('GitWorkbenchStore', () => {
 
 		it('ignores stale freshness responses after target changes', async () => {
 			const staleFingerprint =
-				deferred<Awaited<ReturnType<typeof gitApi.getGitWorkingTreeFingerprint>>>();
+				Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitWorkingTreeFingerprint>>>();
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(
 					makeWorkbenchSnapshot({
@@ -582,7 +572,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('does not run freshness polling while a local hunk stage mutation is reconciling', async () => {
-			const stageResult = deferred<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
+			const stageResult = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(
 					makeWorkbenchSnapshot({
@@ -618,8 +608,8 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('ignores an in-flight freshness response after a local mutation begins', async () => {
-			const freshness = deferred<Awaited<ReturnType<typeof gitApi.getGitWorkingTreeFingerprint>>>();
-			const stageResult = deferred<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
+			const freshness = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitWorkingTreeFingerprint>>>();
+			const stageResult = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(
 					makeWorkbenchSnapshot({
@@ -655,8 +645,8 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('suppresses body fingerprint mismatch while a local mutation is reconciling', async () => {
-			const bodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
-			const stageResult = deferred<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
+			const bodyLoad = Promise.withResolvers<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
+			const stageResult = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.gitStageHunk>>>();
 			mockedApi.getGitWorkbenchSnapshot
 				.mockResolvedValueOnce(
 					makeWorkbenchSnapshot({
@@ -697,7 +687,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('keeps body fingerprint mismatch as a stale signal outside local mutations', async () => {
-			const bodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
+			const bodyLoad = Promise.withResolvers<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValueOnce(
 				makeWorkbenchSnapshot({
 					firstBodyCandidates: ['a.ts'],
@@ -743,7 +733,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('clears local mutation reconciliation state when the target resets', async () => {
-			const mutation = deferred<boolean>();
+			const mutation = Promise.withResolvers<boolean>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValueOnce(
 				makeWorkbenchSnapshot({
 					workbenchFingerprint: 'v1:old',
@@ -901,8 +891,8 @@ describe('GitWorkbenchStore', () => {
 		it('loads newly visible files after the active visible request without waiting for prefetch', async () => {
 			const paths = Array.from({ length: 9 }, (_, index) => `file-${index}.ts`);
 			const firstBodyCandidates = paths.slice(0, 8);
-			const firstVisible = deferred<ReturnType<typeof makeReviewBodies>>();
-			const prefetch = deferred<ReturnType<typeof makeReviewBodies>>();
+			const firstVisible = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
+			const prefetch = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
 				makeWorkbenchSnapshot({
 					root: paths.map((path) => makeTreeFile(path)),
@@ -940,7 +930,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('rejects stale viewport demand and deduplicates the current visible range', async () => {
-			const pending = deferred<ReturnType<typeof makeReviewBodies>>();
+			const pending = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
 				makeWorkbenchSnapshot({
 					root: [makeTreeFile('initial.ts'), makeTreeFile('visible.ts')],
@@ -1049,8 +1039,8 @@ describe('GitWorkbenchStore', () => {
 
 		it('keeps the selected body when a speculative body consumes the aggregate budget first', async () => {
 			const paths = ['selected.ts', 'prefetch.ts'];
-			const visible = deferred<ReturnType<typeof makeReviewBodies>>();
-			const prefetch = deferred<ReturnType<typeof makeReviewBodies>>();
+			const visible = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
+			const prefetch = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
 				makeWorkbenchSnapshot({
 					root: paths.map((path) => makeTreeFile(path)),
@@ -1082,7 +1072,7 @@ describe('GitWorkbenchStore', () => {
 
 		it('applies a demanded body after stopping an over-budget prefetch response', async () => {
 			const paths = ['initial.ts', 'blocked.ts', 'visible.ts'];
-			const prefetch = deferred<ReturnType<typeof makeReviewBodies>>();
+			const prefetch = Promise.withResolvers<ReturnType<typeof makeReviewBodies>>();
 			mockedApi.getGitWorkbenchSnapshot.mockResolvedValue(
 				makeWorkbenchSnapshot({
 					root: paths.map((path) => makeTreeFile(path)),
@@ -1177,7 +1167,7 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('ignores aborted body loads after tab changes', async () => {
-			const staleBodyLoad = deferred<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
+			const staleBodyLoad = Promise.withResolvers<Awaited<ReturnType<typeof review.getGitReviewFileBodies>>>();
 			const root = [
 				{
 					...makeTreeFile('a.ts'),
@@ -2276,10 +2266,10 @@ describe('GitWorkbenchStore', () => {
 		});
 
 		it('aborts and ignores stale history loads when the selected file changes', async () => {
-			const firstHistory = deferred<Awaited<ReturnType<typeof gitApi.getGitFileHistory>>>();
-			const firstBlame = deferred<Awaited<ReturnType<typeof gitApi.getGitBlame>>>();
-			const secondHistory = deferred<Awaited<ReturnType<typeof gitApi.getGitFileHistory>>>();
-			const secondBlame = deferred<Awaited<ReturnType<typeof gitApi.getGitBlame>>>();
+			const firstHistory = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitFileHistory>>>();
+			const firstBlame = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitBlame>>>();
+			const secondHistory = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitFileHistory>>>();
+			const secondBlame = Promise.withResolvers<Awaited<ReturnType<typeof gitApi.getGitBlame>>>();
 			const oldCommit = {
 				hash: 'old',
 				author: 'A',

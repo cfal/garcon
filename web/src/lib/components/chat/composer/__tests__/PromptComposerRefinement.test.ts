@@ -22,17 +22,6 @@ vi.mock('$lib/components/prompt-editor/PromptEditor.svelte', async () => ({
 		.default,
 }));
 
-interface DeferredRefinement {
-	promise: Promise<RefinePromptResponse>;
-	resolve: (value: RefinePromptResponse) => void;
-}
-
-function deferredRefinement(): DeferredRefinement {
-	let resolve!: (value: RefinePromptResponse) => void;
-	const promise = new Promise<RefinePromptResponse>((done) => (resolve = done));
-	return { promise, resolve };
-}
-
 function compactTextarea(): HTMLTextAreaElement {
 	return screen.getAllByRole('textbox')[0] as HTMLTextAreaElement;
 }
@@ -83,7 +72,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('cancels a pending transform when the same chat switches to literal execution', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { rerender } = render(PromptComposerTestHost, { selectedChatId: 'chat-handoff' });
 		const textarea = await typeDraft('Source draft');
@@ -99,7 +88,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('locks compact draft mutations and cancellation preserves text and attachments', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
 		const { container } = render(PromptComposerTestHost, {
@@ -212,7 +201,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('discards a result after external draft mutation or a chat switch', async () => {
-		const stale = deferredRefinement();
+		const stale = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(stale.promise);
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-refine-stale',
@@ -225,7 +214,7 @@ describe('PromptComposer prompt refinement', () => {
 		expect(textarea.value).toContain('Appended review block');
 		expect(textarea.value).not.toBe('Stale result');
 
-		const switched = deferredRefinement();
+		const switched = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(switched.promise);
 		await fireEvent.click(screen.getByRole('button', { name: 'Refine prompt' }));
 		const [, options] = vi.mocked(refinementApi.refinePrompt).mock.calls[1];
@@ -239,7 +228,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('locks the expanded editor, keeps Close independent, and applies after closing', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		const { container } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-refine-expanded-close',
@@ -277,7 +266,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('does not reopen snippet surfaces when the expanded editor closes during refinement', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, { selectedChatId: 'chat-refine-expanded-trigger' });
 		const textarea = await typeDraft('Expanded source');
@@ -302,7 +291,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('gives expanded Escape precedence, then lets compact Escape cancel', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, { selectedChatId: 'chat-refine-expanded-escape' });
 		const textarea = await typeDraft('Escape source');
@@ -330,7 +319,7 @@ describe('PromptComposer prompt refinement', () => {
 	});
 
 	it('cancels from expanded composer without closing it and restores editability', async () => {
-		const pending = deferredRefinement();
+		const pending = Promise.withResolvers<RefinePromptResponse>();
 		vi.mocked(refinementApi.refinePrompt).mockReturnValueOnce(pending.promise);
 		render(PromptComposerTestHost, { selectedChatId: 'chat-refine-expanded-cancel' });
 		await typeDraft('Cancel source');

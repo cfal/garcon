@@ -22,17 +22,6 @@ function readySummary(overrides: Partial<GitQuickSummaryReady> = {}): GitQuickSu
 		...overrides,
 	};
 }
-
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((res, rej) => {
-		resolve = res;
-		reject = rej;
-	});
-	return { promise, resolve, reject };
-}
-
 type GetSummary = (
 	project: GitProjectTarget,
 	options?: ApiFetchOptions,
@@ -223,8 +212,8 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('aborts only work whose final rendered project lease disappears', async () => {
-		const first = deferred<GitQuickSummaryResponse>();
-		const second = deferred<GitQuickSummaryResponse>();
+		const first = Promise.withResolvers<GitQuickSummaryResponse>();
+		const second = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi.fn<GetSummary>(({ projectPath: project }) =>
 			project === '/first' ? first.promise : second.promise,
 		);
@@ -259,8 +248,8 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('aborts stale work and leaves the next project unclassified', async () => {
-		const first = deferred<GitQuickSummaryResponse>();
-		const second = deferred<GitQuickSummaryResponse>();
+		const first = Promise.withResolvers<GitQuickSummaryResponse>();
+		const second = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi
 			.fn<GetSummary>()
 			.mockReturnValueOnce(first.promise)
@@ -288,7 +277,7 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('aborts an in-flight summary refresh when destroyed', async () => {
-		const pending = deferred<GitQuickSummaryResponse>();
+		const pending = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi.fn<GetSummary>().mockReturnValue(pending.promise);
 		const store = new GitQuickSummaryStore({ getSummary });
 		showProject(store, '/project');
@@ -522,7 +511,7 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('lets a slow summary finish across multiple polls and visibility refreshes', async () => {
-		const pending = deferred<GitQuickSummaryResponse>();
+		const pending = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi.fn<GetSummary>().mockReturnValue(pending.promise);
 		const store = new GitQuickSummaryStore({ getSummary });
 		showProject(store, '/project');
@@ -542,8 +531,8 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('coalesces mutations during a read into one follow-up, even across a poll', async () => {
-		const first = deferred<GitQuickSummaryResponse>();
-		const second = deferred<GitQuickSummaryResponse>();
+		const first = Promise.withResolvers<GitQuickSummaryResponse>();
+		const second = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi
 			.fn<GetSummary>()
 			.mockReturnValueOnce(first.promise)
@@ -579,7 +568,7 @@ describe('GitQuickSummaryStore', () => {
 	)(
 		'fences the old response on %s with a %s follow-up',
 		async (action, phase) => {
-			const pending = deferred<GitQuickSummaryResponse>();
+			const pending = Promise.withResolvers<GitQuickSummaryResponse>();
 			const getSummary = vi.fn<GetSummary>().mockReturnValue(pending.promise);
 			const store = new GitQuickSummaryStore({ getSummary });
 			showProject(store, '/project');
@@ -609,8 +598,8 @@ describe('GitQuickSummaryStore', () => {
 	);
 
 	it('awaits the post-mutation summary when a mutation joins an active read', async () => {
-		const first = deferred<GitQuickSummaryResponse>();
-		const second = deferred<GitQuickSummaryResponse>();
+		const first = Promise.withResolvers<GitQuickSummaryResponse>();
+		const second = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi
 			.fn<GetSummary>()
 			.mockReturnValueOnce(first.promise)
@@ -641,8 +630,8 @@ describe('GitQuickSummaryStore', () => {
 	it.each(['success', 'failure'] as const)(
 		'keeps a replacement read active when an obsolete read settles with %s',
 		async (outcome) => {
-			const obsolete = deferred<GitQuickSummaryResponse>();
-			const replacement = deferred<GitQuickSummaryResponse>();
+			const obsolete = Promise.withResolvers<GitQuickSummaryResponse>();
+			const replacement = Promise.withResolvers<GitQuickSummaryResponse>();
 			const getSummary = vi
 				.fn<GetSummary>()
 				.mockReturnValueOnce(obsolete.promise)
@@ -682,7 +671,7 @@ describe('GitQuickSummaryStore', () => {
 	);
 
 	it('resets the debounce deadline and preserves the latest scheduled reason', async () => {
-		const pending = deferred<GitQuickSummaryResponse>();
+		const pending = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi
 			.fn<GetSummary>()
 			.mockResolvedValueOnce(readySummary())
@@ -709,7 +698,7 @@ describe('GitQuickSummaryStore', () => {
 	});
 
 	it('retains the stopped debounce when an active read finishes before the settling window', async () => {
-		const pending = deferred<GitQuickSummaryResponse>();
+		const pending = Promise.withResolvers<GitQuickSummaryResponse>();
 		const getSummary = vi
 			.fn<GetSummary>()
 			.mockReturnValueOnce(pending.promise)

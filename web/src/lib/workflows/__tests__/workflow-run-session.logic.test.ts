@@ -126,16 +126,6 @@ function idempotentRunServer() {
 	return { state, addOperation, requestIds: () => addOperation.mock.calls.map(([request]) => request.requestId) };
 }
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	let reject!: (error: unknown) => void;
-	const promise = new Promise<T>((done, fail) => {
-		resolve = done;
-		reject = fail;
-	});
-	return { promise, resolve, reject };
-}
-
 function harness(
 	api: Partial<WorkflowRunApi> = {},
 	receipts?: WorkflowRunReceipts,
@@ -298,7 +288,7 @@ describe('workflow run session', () => {
 			pending: [],
 			outstanding: outstanding({ unknownAttempts: 2, canAbandon: true }),
 		});
-		const read = deferred<WorkflowRunDetail>();
+		const read = Promise.withResolvers<WorkflowRunDetail>();
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValueOnce(before).mockReturnValueOnce(read.promise);
 		const abandon = vi.fn<WorkflowRunApi['abandon']>().mockRejectedValue(
 			new ApiError(409, 'The attempt is no longer outstanding.', 'WORKFLOW_CONFLICT'),
@@ -615,9 +605,9 @@ describe('workflow run session', () => {
 	});
 
 	it('coalesces overlapping reloads, skips polls while loading and aborts on dispose', async () => {
-		const replies: { signal: AbortSignal; reply: ReturnType<typeof deferred<WorkflowRunDetail>> }[] = [];
+		const replies: { signal: AbortSignal; reply: ReturnType<typeof Promise.withResolvers<WorkflowRunDetail>> }[] = [];
 		const getRun = vi.fn<WorkflowRunApi['getRun']>((_runId, _cursor, signal) => {
-			const reply = deferred<WorkflowRunDetail>();
+			const reply = Promise.withResolvers<WorkflowRunDetail>();
 			replies.push({ signal, reply });
 			return reply.promise;
 		});
@@ -854,16 +844,16 @@ describe('workflow run session', () => {
 	});
 
 	it.each([
-		['a late acknowledgement', (reply: ReturnType<typeof deferred<WorkflowRunResponse>>) =>
+		['a late acknowledgement', (reply: ReturnType<typeof Promise.withResolvers<WorkflowRunResponse>>) =>
 			reply.resolve({ run: run({ journalVersion: 4, status: 'running' }) })],
-		['a late definite rejection', (reply: ReturnType<typeof deferred<WorkflowRunResponse>>) =>
+		['a late definite rejection', (reply: ReturnType<typeof Promise.withResolvers<WorkflowRunResponse>>) =>
 			reply.reject(new ApiError(409, 'This replay position is already recorded.', 'WORKFLOW_CONFLICT'))],
 	])('never lets %s for request A release replacement request B', async (_label, settleA) => {
 		const storage = memoryRunReceiptStorage();
 		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
-		const replies: ReturnType<typeof deferred<WorkflowRunResponse>>[] = [];
+		const replies: ReturnType<typeof Promise.withResolvers<WorkflowRunResponse>>[] = [];
 		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => {
-			const reply = deferred<WorkflowRunResponse>();
+			const reply = Promise.withResolvers<WorkflowRunResponse>();
 			replies.push(reply);
 			return reply.promise;
 		});
@@ -960,7 +950,7 @@ describe('workflow run session', () => {
 		let owner: string | null = null;
 		const storage = memoryRunReceiptStorage();
 		const receipts = new WorkflowRunReceipts(storage, () => owner);
-		const reply = deferred<WorkflowRunResponse>();
+		const reply = Promise.withResolvers<WorkflowRunResponse>();
 		const archive = vi.fn<WorkflowRunApi['archive']>(() => reply.promise);
 		const head = detail({ run: run({ status: 'stopped' }), pending: [], outstanding: outstanding({ canArchive: true }) });
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(head);
@@ -994,8 +984,8 @@ describe('workflow run session', () => {
 	it('does not resurrect archive eligibility from a same-version read that began before Archive', async () => {
 		const before = detail({ run: run({ status: 'stopped' }), pending: [], outstanding: outstanding({ canArchive: true }) });
 		const after = { ...before, run: { ...before.run, archived: true }, outstanding: outstanding() };
-		const earlierRead = deferred<WorkflowRunDetail>();
-		const laterRead = deferred<WorkflowRunDetail>();
+		const earlierRead = Promise.withResolvers<WorkflowRunDetail>();
+		const laterRead = Promise.withResolvers<WorkflowRunDetail>();
 		const getRun = vi.fn<WorkflowRunApi['getRun']>()
 			.mockResolvedValueOnce(before).mockReturnValueOnce(earlierRead.promise).mockReturnValueOnce(laterRead.promise);
 		const archive = vi.fn<WorkflowRunApi['archive']>().mockResolvedValue({ run: after.run });
@@ -1176,8 +1166,8 @@ describe('workflow run session', () => {
 	});
 
 	it('sends Stop while a committed decision acknowledgement is pending and never lets the late reply revive the run', async () => {
-		const decisionReply = deferred<WorkflowRunResponse>();
-		const stopReply = deferred<WorkflowRunResponse>();
+		const decisionReply = Promise.withResolvers<WorkflowRunResponse>();
+		const stopReply = Promise.withResolvers<WorkflowRunResponse>();
 		const decide = vi.fn<WorkflowRunApi['decide']>(() => decisionReply.promise);
 		const stop = vi.fn<WorkflowRunApi['stop']>(() => stopReply.promise);
 		const { session } = harness({ decide, stop });
@@ -1204,7 +1194,7 @@ describe('workflow run session', () => {
 	});
 
 	it('fences other actions while Stop is in flight', async () => {
-		const stopReply = deferred<WorkflowRunResponse>();
+		const stopReply = Promise.withResolvers<WorkflowRunResponse>();
 		const stop = vi.fn<WorkflowRunApi['stop']>(() => stopReply.promise);
 		const { session, api } = harness({ stop });
 		sessions.push(session);
@@ -1224,7 +1214,7 @@ describe('workflow run session', () => {
 		const storage = memoryRunReceiptStorage();
 		let owner = 'owner-a';
 		const receipts = new WorkflowRunReceipts(storage, () => owner);
-		const reply = deferred<WorkflowRunResponse>();
+		const reply = Promise.withResolvers<WorkflowRunResponse>();
 		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => reply.promise);
 		const stale = harness({ addOperation }, receipts);
 		await stale.session.refresh();

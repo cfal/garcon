@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
 import { tick, type ComponentProps } from 'svelte';
 import { loadComposerMarkdownEditor } from '../../composer/composer-markdown-editor-loader.js';
 import NewChatFormTestHost from './NewChatFormTestHost.svelte';
@@ -8,7 +9,6 @@ import * as gitApi from '$lib/api/git';
 import * as filesApi from '$lib/api/files';
 import { ApiError } from '$lib/api/client';
 import { validateStart, type ValidateStartResponse } from '$lib/api/chats';
-import type { RemoteSettingsSnapshot } from '$shared/settings';
 import * as snippetsApi from '$lib/api/snippets';
 import * as clientChatId from '$shared/client-chat-id';
 import * as preamblesApi from '$lib/api/chat-preambles';
@@ -78,81 +78,6 @@ vi.mock('$shared/client-chat-id', () => ({
 	createClientChatId: vi.fn(() => '1787471053739199'),
 }));
 
-function deferred<T>() {
-	let resolve!: (value: T) => void;
-	const promise = new Promise<T>((res) => {
-		resolve = res;
-	});
-	return { promise, resolve };
-}
-
-type SnapshotOverrides = Partial<Omit<RemoteSettingsSnapshot, 'paths' | 'executionDefaults'>> & {
-	paths?: Partial<RemoteSettingsSnapshot['paths']>;
-	executionDefaults?: {
-		global?: Partial<RemoteSettingsSnapshot['executionDefaults']['global']>;
-		byAgent?: RemoteSettingsSnapshot['executionDefaults']['byAgent'];
-	};
-};
-
-function makeSnapshot(overrides: SnapshotOverrides = {}): RemoteSettingsSnapshot {
-	const snapshot: RemoteSettingsSnapshot = {
-		version: 1,
-		features: {
-			transcriptSearch: { enabled: false },
-		},
-		ui: {},
-		uiEffective: {},
-		paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
-		pinnedChatIds: [],
-		recentAgentSettings: [
-			{
-				agentId: 'claude',
-				model: 'opus',
-				apiProviderId: null,
-				modelEndpointId: null,
-				modelProtocol: null,
-			},
-		],
-		executionDefaults: {
-			global: {
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				agentSettingsById: {},
-			},
-			byAgent: {},
-		},
-		projectBasePath: '/workspace',
-		telegram: {
-			botTokenAvailable: false,
-			botUsername: null,
-			botFirstName: null,
-			recipientUsername: null,
-			recipientDisplayName: null,
-			recipientLinked: false,
-			pendingLink: false,
-			linkUrl: null,
-		},
-	};
-	return {
-		...snapshot,
-		...overrides,
-		paths: {
-			...snapshot.paths,
-			...(overrides.paths ?? {}),
-		},
-		executionDefaults: {
-			global: {
-				...snapshot.executionDefaults.global,
-				...(overrides.executionDefaults?.global ?? {}),
-			},
-			byAgent: {
-				...snapshot.executionDefaults.byAgent,
-				...(overrides.executionDefaults?.byAgent ?? {}),
-			},
-		},
-	};
-}
-
 function stubMatchMedia(matches: boolean): void {
 	vi.stubGlobal(
 		'matchMedia',
@@ -169,7 +94,7 @@ function stubMatchMedia(matches: boolean): void {
 async function renderLoadedForm(props: ComponentProps<typeof NewChatFormTestHost> = {}) {
 	validate.mockResolvedValue({ valid: true, isGitRepo: false });
 	vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-		makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+		makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 	);
 	const view = render(NewChatFormTestHost, props);
 	await waitFor(() => {
@@ -267,7 +192,7 @@ describe('NewChatForm', () => {
 		async (executor) => {
 			stubMatchMedia(false);
 			validate.mockResolvedValue({ valid: true, isGitRepo: false });
-			vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+			vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 			const onStartChat = vi.fn();
 			render(NewChatFormTestHost, {
 				onStartChat,
@@ -405,7 +330,7 @@ describe('NewChatForm', () => {
 		});
 		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
 		policyChanged = true;
-		remoteSettings.applySnapshot(makeSnapshot({ version: 2 }));
+		remoteSettings.applySnapshot(makeRemoteSettingsSnapshot({ version: 2 }));
 		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		await waitFor(() => expect(save.disabled).toBe(true));
 		expect(editor.isConnected).toBe(true);
@@ -452,7 +377,7 @@ describe('NewChatForm', () => {
 			target: { value: 'ask' },
 		});
 		revalidating = true;
-		remoteSettings.applySnapshot(makeSnapshot({ version: 2, pinnedChatIds: ['1700000000000001'] }));
+		remoteSettings.applySnapshot(makeRemoteSettingsSnapshot({ version: 2, pinnedChatIds: ['1700000000000001'] }));
 		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		await waitFor(() => expect(save.disabled).toBe(true));
 		expect(editor.isConnected).toBe(true);
@@ -496,7 +421,7 @@ describe('NewChatForm', () => {
 			target: { value: 'ask' },
 		});
 		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
-		remoteSettings.applyOptimisticSnapshot(makeSnapshot({ pinnedChatIds: ['1700000000000001'] }));
+		remoteSettings.applyOptimisticSnapshot(makeRemoteSettingsSnapshot({ pinnedChatIds: ['1700000000000001'] }));
 		await tick();
 		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		expect(vi.mocked(getWorkspaceScriptPolicy)).toHaveBeenCalledTimes(readsBeforeChange);
@@ -543,7 +468,7 @@ describe('NewChatForm', () => {
 	it('explains why a copied direct agent cannot start when direct chats are disabled', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		const onStartChat = vi.fn();
 		render(NewChatFormTestHost, { allowDirectChats: false, onStartChat, seed: {
 			prefill: 'Synthetic scheduled prompt',
@@ -561,7 +486,7 @@ describe('NewChatForm', () => {
 
 	it('connects the formatted New Chat input to the shared Markdown editor', async () => {
 		stubMatchMedia(false);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		render(NewChatFormTestHost, { composerInputMode: 'formatted' });
 		await waitFor(() => expect(loadComposerMarkdownEditor).toHaveBeenCalled());
 	});
@@ -571,7 +496,7 @@ describe('NewChatForm', () => {
 		['formatted', 'literal'],
 	] as const)('keeps %s / %s input in the source editor', async (composerInputMode, executionPolicy) => {
 		stubMatchMedia(false);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		render(NewChatFormTestHost, { composerInputMode, executionPolicy });
 		await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull());
 		expect(loadComposerMarkdownEditor).not.toHaveBeenCalled();
@@ -580,7 +505,7 @@ describe('NewChatForm', () => {
 	it('retains cached selection and text while catalog failure blocks click and Enter until retry', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
 		const onStartChat = vi.fn();
 		const onRetryCatalog = vi.fn(async () => {});
 		const view = render(NewChatFormTestHost, { onStartChat, onRetryCatalog });
@@ -643,12 +568,12 @@ describe('NewChatForm', () => {
 	it('reveals the form after settings and loads preamble data independently', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const validation = deferred<ValidateStartResponse>();
+		const validation = Promise.withResolvers<ValidateStartResponse>();
 		validate.mockReturnValue(validation.promise);
-		const catalog = deferred<PreamblesSnapshot>();
-		const preview = deferred<PreambleSelectionPreviewResponse>();
+		const catalog = Promise.withResolvers<PreamblesSnapshot>();
+		const preview = Promise.withResolvers<PreambleSelectionPreviewResponse>();
 		const loadPreambles = vi.fn(() => catalog.promise);
 		vi.mocked(preamblesApi.preambleSelectionPreview).mockReturnValueOnce(preview.promise);
 
@@ -693,7 +618,7 @@ describe('NewChatForm', () => {
 	it('refreshes previews when the catalog is newer and after later revisions', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(preamblesApi.preambleSelectionPreview)
@@ -722,10 +647,10 @@ describe('NewChatForm', () => {
 	it('refreshes a stale preview that resolves after the catalog loads', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		const firstPreview = deferred<PreambleSelectionPreviewResponse>();
+		const firstPreview = Promise.withResolvers<PreambleSelectionPreviewResponse>();
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockReturnValueOnce(firstPreview.promise)
 			.mockResolvedValueOnce(previewResponse(2, 'e767feba-8cbf-4ec4-9b16-f907bcb40836', 'Current'));
@@ -749,7 +674,7 @@ describe('NewChatForm', () => {
 	it('refreshes the preview after an invalidation without loading the catalog', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const firstId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
@@ -799,7 +724,7 @@ describe('NewChatForm', () => {
 			created = true;
 			return { name: 'fresh', path: projectPath, type: 'directory' };
 		});
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({
 			paths: { recentProjectPaths: ['/workspace'], byExecutor: {} },
 			recentAgentSettings: [{
 				agentId: 'claude', model: 'opus', executorId: executor.id,
@@ -843,7 +768,7 @@ describe('NewChatForm', () => {
 	it('reveals the replacement form after reopening while the current path is invalid', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate
 			.mockResolvedValue({
@@ -881,7 +806,7 @@ describe('NewChatForm', () => {
 	it('summarizes eligible preambles with responsive overflow counts', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const projectedPreambles = [
@@ -929,11 +854,11 @@ describe('NewChatForm', () => {
 	it('clears all preambles immediately without submitting the form', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const preambleId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
-		const clearedPreview = deferred<PreambleSelectionPreviewResponse>();
+		const clearedPreview = Promise.withResolvers<PreambleSelectionPreviewResponse>();
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockResolvedValueOnce(previewResponse(1, preambleId, 'Repository conventions'))
 			.mockReturnValueOnce(clearedPreview.promise);
@@ -976,7 +901,7 @@ describe('NewChatForm', () => {
 	it('retries a failed automatic preamble preview without opening the picker', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const preambleId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
@@ -1009,7 +934,7 @@ describe('NewChatForm', () => {
 
 	it('keeps path focus after the initial prompt focus has been delivered', async () => {
 		stubMatchMedia(false);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		vi.useFakeTimers();
 		try {
 			render(NewChatFormTestHost);
@@ -1052,7 +977,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 				recentAgentSettings: [
 					{
@@ -1099,7 +1024,7 @@ describe('NewChatForm', () => {
 	});
 
 	it('shows a centered spinner and hides the composer until settings load', async () => {
-		const pending = deferred<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
 		vi.mocked(settingsApi.getRemoteSettings).mockReturnValueOnce(pending.promise);
 
 		const { container } = render(NewChatFormTestHost);
@@ -1116,7 +1041,7 @@ describe('NewChatForm', () => {
 		expect(hiddenFormContainer?.contains(messageInput)).toBe(true);
 
 		pending.resolve(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 			}),
 		);
@@ -1140,7 +1065,7 @@ describe('NewChatForm', () => {
 	});
 
 	it('does not add bottom padding outside the shared composer bar', () => {
-		const pending = deferred<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
 		vi.mocked(settingsApi.getRemoteSettings).mockReturnValueOnce(pending.promise);
 
 		render(NewChatFormTestHost);
@@ -1151,7 +1076,7 @@ describe('NewChatForm', () => {
 
 	it('renders agent thinking as a toolbar button instead of a combobox', async () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 
 		render(NewChatFormTestHost);
@@ -1177,7 +1102,7 @@ describe('NewChatForm', () => {
 	it('lets a pin start drafting immediately without admitting a pending or invalid path', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({
 			paths: { recentProjectPaths: ['/workspace/project'], pinnedProjectPaths: ['/workspace/other'] },
 		}));
 		const onStartChat = vi.fn();
@@ -1186,7 +1111,7 @@ describe('NewChatForm', () => {
 		await fireEvent.input(prompt, { target: { value: 'Synthetic first message' } });
 		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
 		await waitFor(() => expect(send.disabled).toBe(false));
-		const validation = deferred<ValidateStartResponse>();
+		const validation = Promise.withResolvers<ValidateStartResponse>();
 		validate.mockReturnValue(validation.promise);
 		const pin = screen.getByRole('button', { name: '/workspace/other' });
 		pin.focus();
@@ -1208,7 +1133,7 @@ describe('NewChatForm', () => {
 
 	it('does not treat a focused pin as a selection when executor discovery revalidates the path', async () => {
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({
 			paths: { recentProjectPaths: ['/workspace/project'], pinnedProjectPaths: ['/workspace/other'] },
 		}));
 		let executors!: ExecutorsStore;
@@ -1216,7 +1141,7 @@ describe('NewChatForm', () => {
 		const marker = '[data-slot="project-path-field"] .text-status-success-foreground';
 		await waitFor(() => expect(document.querySelector(marker)).toBeTruthy());
 		const pin = screen.getByRole('button', { name: '/workspace/other' });
-		const validation = deferred<ValidateStartResponse>();
+		const validation = Promise.withResolvers<ValidateStartResponse>();
 		validate.mockClear().mockReturnValue(validation.promise);
 		pin.focus();
 		executors.applySnapshot([{ ...localExecutor, instanceId: 'discovered-instance' }]);
@@ -1230,9 +1155,9 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const pending = deferred<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.updateRemoteSettings>>>();
 		vi.mocked(settingsApi.updateRemoteSettings).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 
@@ -1268,7 +1193,7 @@ describe('NewChatForm', () => {
 
 		pending.resolve({
 			success: true,
-			settings: makeSnapshot({
+			settings: makeRemoteSettingsSnapshot({
 				version: 2,
 				paths: {
 					recentProjectPaths: ['/workspace/project'],
@@ -1283,7 +1208,7 @@ describe('NewChatForm', () => {
 
 	it('opens the worktree picker as a separate dialog when the project is a git repo', async () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 			}),
 		);
@@ -1333,7 +1258,7 @@ describe('NewChatForm', () => {
 			{ value: 'default', label: 'Default' },
 			...(discovered ? [{ value: 'sample-model-high', label: 'Sample model (High)' }] : []),
 		]);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({
 			recentAgentSettings: [{
 				executorId: remoteExecutor.id, agentId: 'antigravity', model: initial,
 				apiProviderId: null, modelEndpointId: null, modelProtocol: null,
@@ -1368,7 +1293,7 @@ describe('NewChatForm', () => {
 			{ value: 'default', label: 'Default' },
 			{ value: 'worker-model', label: 'Worker model' },
 		]);
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot({
 			recentAgentSettings: [{
 				executorId: localExecutor.id, agentId: 'antigravity', model: 'local-only',
 				apiProviderId: null, modelEndpointId: null, modelProtocol: null,
@@ -1384,7 +1309,7 @@ describe('NewChatForm', () => {
 
 	it('opens the model selector at recents when multiple recent targets exist', async () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'claude',
@@ -1420,7 +1345,7 @@ describe('NewChatForm', () => {
 	it('hides direct agents and direct recents when direct chats are disabled', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1460,7 +1385,7 @@ describe('NewChatForm', () => {
 	it('shows grouped direct agents when direct chats are enabled', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1495,7 +1420,7 @@ describe('NewChatForm', () => {
 	it('reconciles an open direct selection when direct chats are disabled', async () => {
 		stubMatchMedia(false);
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				recentAgentSettings: [
 					{
 						agentId: 'direct-openai-compatible',
@@ -1537,7 +1462,7 @@ describe('NewChatForm', () => {
 	});
 
 	it('opens the model selector at the selected model when only one recent target exists', async () => {
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 
 		render(NewChatFormTestHost);
 
@@ -1682,7 +1607,7 @@ describe('NewChatForm', () => {
 			.mockReset()
 			.mockReturnValueOnce(PROSPECTIVE_CHAT_ID)
 			.mockReturnValueOnce(RESEEDED_CHAT_ID);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -1960,7 +1885,7 @@ describe('NewChatForm', () => {
 	it('keeps the focused composer action when path validation finishes', async () => {
 		stubMatchMedia(false);
 		await renderSubmittableForm(vi.fn());
-		const validation = deferred<ValidateStartResponse>();
+		const validation = Promise.withResolvers<ValidateStartResponse>();
 		validate.mockClear().mockReturnValueOnce(validation.promise);
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
 			target: { value: '/workspace/next' },
@@ -1980,7 +1905,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();
 		await renderSubmittableForm(onStartChat);
-		const pendingValidation = deferred<ValidateStartResponse>();
+		const pendingValidation = Promise.withResolvers<ValidateStartResponse>();
 		const validationCallCount = validate.mock.calls.length;
 		validate.mockReturnValueOnce(pendingValidation.promise);
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
@@ -2003,11 +1928,11 @@ describe('NewChatForm', () => {
 
 	it('cancels a pending snippet when the execution policy becomes literal', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		const { rerender } = render(NewChatFormTestHost);
 		await waitFor(() => expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull());
@@ -2032,7 +1957,7 @@ describe('NewChatForm', () => {
 		catalog.agentMetadata = { claude: nativeCatalogAgent('claude', models) };
 		catalog.agentModels = { claude: models };
 		catalog.lastValidatedAt = Date.now();
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		await renderLoadedForm({ catalog });
 		const input = screen.getByPlaceholderText<HTMLTextAreaElement>('How can I help you today?');
@@ -2069,7 +1994,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		const onStartChat = vi.fn();
 		const { container, rerender } = render(NewChatFormTestHost, { onStartChat });
@@ -2097,7 +2022,7 @@ describe('NewChatForm', () => {
 
 	it('does not apply a pending expansion after the project path changes', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -2126,7 +2051,7 @@ describe('NewChatForm', () => {
 
 	it('keeps the composer editable and cancels a pending expansion when the user types', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -2170,7 +2095,7 @@ describe('NewChatForm', () => {
 
 	it('accepts a pasted image and cancels a pending expansion', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -2213,7 +2138,7 @@ describe('NewChatForm', () => {
 
 	it('ignores an unsupported pasted image without cancelling a pending expansion', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat, { supportsImages: false });
@@ -2254,7 +2179,7 @@ describe('NewChatForm', () => {
 
 	it('lets another form control cancel a pending expansion with Escape', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -2352,7 +2277,7 @@ describe('NewChatForm', () => {
 
 	it('ignores files picked while a snippet expansion is pending', async () => {
 		stubMatchMedia(false);
-		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
@@ -2387,7 +2312,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValue(
-			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
 		try {
 			const messageInput = await renderSubmittableForm(onStartChat);
@@ -2434,7 +2359,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: {
 					recentProjectPaths: ['/local-project'],
 					pinnedProjectPaths: ['/local-project'],
@@ -2492,7 +2417,7 @@ describe('NewChatForm', () => {
 	it('closes the file browser when the executor changes', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		render(NewChatFormTestHost, {
 			executorSnapshots: [
 				localExecutor,
@@ -2548,7 +2473,7 @@ describe('NewChatForm', () => {
 	it('places the caret at the start of a prefilled draft on opening', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		render(NewChatFormTestHost, { seed: { prefill: 'Prefilled scheduled prompt' } });
 		const prompt = await screen.findByPlaceholderText<HTMLTextAreaElement>(
 			'How can I help you today?',
@@ -2569,9 +2494,9 @@ describe('NewChatForm', () => {
 			return new Promise(() => {});
 		});
 		try {
-			const settings = deferred<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
+			const settings = Promise.withResolvers<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
 			vi.mocked(settingsApi.getRemoteSettings).mockReturnValueOnce(settings.promise);
-			const validation = deferred<ValidateStartResponse>();
+			const validation = Promise.withResolvers<ValidateStartResponse>();
 			validate.mockReturnValue(validation.promise);
 			const view = render(NewChatFormTestHost, {
 				seed: { project: { executorId: 'local', projectPath: '/workspace/project' } },
@@ -2581,7 +2506,7 @@ describe('NewChatForm', () => {
 			const callsAfterClose = vi.mocked(validate).mock.calls.length;
 			expect(limitsSignal?.aborted).toBe(true);
 
-			settings.resolve(makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
+			settings.resolve(makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
 			validation.resolve({ valid: true, isGitRepo: false });
 			await settings.promise;
 			await validation.promise;
@@ -2598,7 +2523,7 @@ describe('NewChatForm', () => {
 	it('waits for a blocking layer to close before focusing the prompt', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
-		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeRemoteSettingsSnapshot());
 		let unblock!: () => void;
 		const blocker = document.createElement('div');
 		document.body.append(blocker);
@@ -2666,7 +2591,7 @@ describe('New Chat executor pin scope', () => {
 		try {
 			validate.mockResolvedValue({ valid: true, isGitRepo: false });
 			vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-				makeSnapshot({
+				makeRemoteSettingsSnapshot({
 					paths: {
 						recentProjectPaths: ['/same'],
 						pinnedProjectPaths: ['/same'],
@@ -2715,7 +2640,7 @@ describe('New Chat executor pin scope', () => {
 	it('focuses the prompt on a remote pin choice, not on its later validation', async () => {
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: {
 					recentProjectPaths: ['/same'],
 					pinnedProjectPaths: ['/same'],
@@ -2736,7 +2661,7 @@ describe('New Chat executor pin scope', () => {
 		expect(screen.queryByRole('button', { name: 'Local: /same' })).toBeNull();
 		const remotePin = screen.getByRole('button', { name: 'Worker: /same' });
 		expect(remotePin.getAttribute('aria-pressed')).toBe('false');
-		const validation = deferred<ValidateStartResponse>();
+		const validation = Promise.withResolvers<ValidateStartResponse>();
 		validate.mockReturnValue(validation.promise);
 		await fireEvent.click(remotePin);
 		await waitFor(() => expect(document.activeElement).toBe(prompt));
@@ -2761,7 +2686,7 @@ describe('New Chat executor pin scope', () => {
 	});
 
 	it('updates live pins and disables offline, disabled and removed owners without selecting Local', async () => {
-		const snapshot = makeSnapshot({
+		const snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				pinnedProjectPaths: ['/local'],
 				byExecutor: {
@@ -2813,7 +2738,7 @@ describe('New Chat executor pin scope', () => {
 
 	it('retains the picker trigger after selecting the only executor with pins', async () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({
+			makeRemoteSettingsSnapshot({
 				paths: {
 					byExecutor: { [remoteExecutor.id]: { recentPaths: [], pinnedPaths: ['/worker/pin'] } },
 				},
@@ -2839,7 +2764,7 @@ describe('New Chat executor pin scope', () => {
 	});
 
 	it('retains the focused picker trigger when a live update removes the final other pin', async () => {
-		const snapshot = makeSnapshot({
+		const snapshot = makeRemoteSettingsSnapshot({
 			paths: {
 				pinnedProjectPaths: ['/local'],
 				byExecutor: { [remoteExecutor.id]: { recentPaths: [], pinnedPaths: ['/worker/pin'] } },
@@ -2872,7 +2797,7 @@ describe('New Chat executor pin scope', () => {
 
 	it('adds no picker trigger for a workspace with only local pins', async () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
-			makeSnapshot({ paths: { pinnedProjectPaths: ['/local'] } }),
+			makeRemoteSettingsSnapshot({ paths: { pinnedProjectPaths: ['/local'] } }),
 		);
 		render(NewChatFormTestHost);
 		await screen.findByRole('button', { name: '/local' });
