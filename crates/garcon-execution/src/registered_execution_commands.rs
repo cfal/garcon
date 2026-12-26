@@ -37,16 +37,12 @@ pub fn append_control_receipt(
     let Some(receipt) = &entry.input.receipt else {
         return Ok(());
     };
-    let refreshed = match entry.script_guard.clone() {
-        Some(mut guard) => guard.refresh_reply()?,
-        None => None,
-    };
     notices.append_notice(
         chat_id,
         &transcript_view_id(&entry.input.transcript_view_id)?,
         TranscriptNoticeInput {
             title: Some(&receipt.title),
-            content: refreshed.as_deref().unwrap_or(&receipt.content),
+            content: &receipt.content,
             detail: Some(&receipt.detail),
             at: Some(&entry.input.created_at),
         },

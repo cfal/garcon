@@ -9,7 +9,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
 use garcon_contract::workflows::{WorkflowRunOrigin, WorkflowRunOriginKind};
 use garcon_js::{Clock, clock::to_iso_string};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::private_sqlite::worker::{Class, Refused, Worker};
@@ -569,31 +569,28 @@ impl WorkflowJournal {
         self.read(move |db| indexed_summary(db, &run_id)).await
     }
 
-    pub async fn claim_report(&self) -> WorkflowResult<Option<String>> {
-        loop {
-            let next: Option<String> = self.read(|db| {
-                Ok(db.query_row(
-                    "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
-                     AND status IN ('completed','failed','stopped','abandoned') ORDER BY sequence LIMIT 1",
-                    [],
-                    |row| row.get(0),
-                ).optional()?)
-            }).await?;
-            let Some(id) = next else { return Ok(None) };
-            let run_id = id.clone();
-            let claimed = self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
-                let pending: bool = db.query_row(
-                    "SELECT origin_kind='chat' AND report_claimed=0
-                     AND status IN ('completed','failed','stopped','abandoned') FROM execution_state WHERE id=?",
-                    [&run_id], |row| row.get(0),
-                )?;
-                db.execute("UPDATE execution_state SET report_claimed=report_claimed OR ? WHERE id=?", rusqlite::params![pending, run_id])?;
-                Ok(pending)
-            }).await?;
-            if claimed {
-                return Ok(Some(id));
-            }
-        }
+    pub async fn pending_reports(&self) -> WorkflowResult<Vec<String>> {
+        self.read(|db| {
+            let mut query = db.prepare_cached(
+                "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+                 AND status IN ('completed','failed','stopped','abandoned') ORDER BY sequence",
+            )?;
+            Ok(query
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?)
+        })
+        .await
+    }
+
+    pub async fn set_report_claimed(&self, id: String, claimed: bool) -> WorkflowResult<bool> {
+        self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
+            Ok(db.execute(
+                "UPDATE execution_state SET report_claimed=?1 WHERE id=?2 AND origin_kind='chat'
+                 AND report_claimed<>?1 AND status IN ('completed','failed','stopped','abandoned')",
+                rusqlite::params![claimed, id],
+            )? == 1)
+        })
+        .await
     }
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {

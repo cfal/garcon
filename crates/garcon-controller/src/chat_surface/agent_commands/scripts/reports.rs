@@ -1,5 +1,6 @@
 use super::*;
 use crate::chat_surface::StartedChatSurface;
+use futures::{StreamExt, stream::FuturesUnordered};
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
     chat_id::ChatId, transcript_notice_details::TranscriptNoticeDetail,
@@ -9,6 +10,12 @@ use garcon_stores::workflows::{
     records::{RunDetail, RunStatus, RunTerminal, WorkflowChatRights},
     service::WorkflowJournal,
 };
+use std::{collections::HashSet, time::Duration};
+
+enum Delivery {
+    Retry,
+    Finished(String),
+}
 
 impl StartedChatSurface {
     pub(crate) fn workflow_reports(
@@ -51,27 +58,98 @@ impl StartedChatSurface {
                     }
                 }
             }));
-            while !stop.is_cancelled() {
-                match journal.claim_report().await {
-                    Ok(Some(id)) => {
-                        let _chain = held.borrow_mut().remove(&id);
-                        match journal.run(id).await {
-                            Ok(Some(run)) => ports.send_report(run, &stop).await,
-                            Ok(None) => {}
-                            Err(error) => create_logger("workflows")
-                                .warn(&format!("Cannot load claimed report: {error}")),
-                        }
+            let _idle = ports.coordinator.on_chat_idle({
+                let ready = ready.clone();
+                move |_| {
+                    ready.notify_one();
+                    Ok(())
+                }
+            });
+            let _control = ports.coordinator.on_execution_control_updated({
+                let ready = ready.clone();
+                move |_, control| {
+                    if control.pause.is_none() {
+                        ready.notify_one();
                     }
-                    result => {
-                        if let Err(error) = result {
-                            create_logger("workflows")
-                                .warn(&format!("Cannot claim workflow report: {error}"));
-                            tokio::select! { _=stop.cancelled()=>break, _=tokio::time::sleep(std::time::Duration::from_secs(5))=>continue }
+                    Ok(())
+                }
+            });
+            let _settings = ports.scope.settings.on_change(Rc::new({
+                let ready = ready.clone();
+                move |_| {
+                    ready.notify_one();
+                    Ok(())
+                }
+            }));
+            let _authority = ports.scope.chats.subscribe(Rc::new({
+                let ready = ready.clone();
+                move |change| {
+                    if matches!(
+                        change,
+                        RegistryEvent::ChatScriptAuthorityUpdated(_)
+                            | RegistryEvent::ChatScriptPermissionsUpdated(_)
+                    ) {
+                        ready.notify_one();
+                    }
+                    Ok(())
+                }
+            }));
+            let _availability = ports.scope.executors.on_availability_changed(Rc::new({
+                let ready = ready.clone();
+                move |_, _| ready.notify_one()
+            }));
+            let mut active = HashSet::new();
+            let slots = tokio::sync::Semaphore::new(4);
+            let mut deliveries = FuturesUnordered::new();
+            let mut slow = tokio::time::interval(Duration::from_secs(5));
+            let mut retry = HashSet::new();
+            while !stop.is_cancelled() {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    Some((chat, outcome)) = deliveries.next(), if !deliveries.is_empty() => {
+                        active.remove(&chat);
+                        match outcome {
+                            Some(Delivery::Finished(id)) => {
+                                held.borrow_mut().remove(&id);
+                                ready.notify_one();
+                            }
+                            Some(Delivery::Retry) => {retry.insert(chat);}
+                            None => {}
                         }
-                        tokio::select! { _=stop.cancelled()=>break, _=ready.notified()=>{} }
+                        continue;
+                    }
+                    _ = ready.notified() => {},
+                    _ = slow.tick() => retry.clear(),
+                }
+                let Ok(ids) = journal.pending_reports().await else {
+                    continue;
+                };
+                let registry = ports.scope.chats.snapshot();
+                held.borrow_mut().retain(|id, _| {
+                    registry
+                        .workflow_runs
+                        .get(id.as_str())
+                        .is_some_and(|run| run.parent_chat_id.is_some())
+                });
+                let mut pending = HashMap::<ChatId, Vec<String>>::new();
+                for id in ids {
+                    if let Some(chat) = registry
+                        .workflow_runs
+                        .get(id.as_str())
+                        .and_then(|r| r.parent_chat_id.as_ref())
+                        && !active.contains(chat)
+                        && !retry.contains(chat)
+                        && !ports.scope.settings.is_archived(chat)
+                    {
+                        pending.entry(chat.clone()).or_default().push(id);
                     }
                 }
+                for (chat, ids) in pending {
+                    active.insert(chat.clone());
+                    deliveries.push(ports.send_report(&journal, chat, ids, &stop, &slots));
+                }
             }
+            while deliveries.next().await.is_some() {}
         }
     }
 }
@@ -100,84 +178,156 @@ impl Scope {
 }
 
 impl Ports {
-    async fn send_report(&self, run: RunDetail, stop: &CancellationToken) {
-        let (Ok(id), Some(rights)) = (ChatId::parse_str(&run.summary.id), run.snapshot.chat_rights)
-        else {
-            return;
+    async fn send_report(
+        &self,
+        journal: &WorkflowJournal,
+        chat: ChatId,
+        ids: Vec<String>,
+        stop: &CancellationToken,
+        slots: &tokio::sync::Semaphore,
+    ) -> (ChatId, Option<Delivery>) {
+        let Ok(_permit) = slots.acquire().await else {
+            return (chat, None);
         };
-        let chat = rights.chat_id.clone();
-        if !self.scope.receives(&id, &chat) {
-            return;
+        for id in ids {
+            if stop.is_cancelled() {
+                break;
+            }
+            let Ok(Some(run)) = journal.run(id.clone()).await else {
+                continue;
+            };
+            let outcome = self
+                .scope
+                .chat_lock
+                .run_exclusive(
+                    &format!("chat:{chat}"),
+                    || self.report_locked(journal, &chat, run, stop),
+                    Some(stop),
+                )
+                .await
+                .unwrap_or(None);
+            return (chat, outcome);
+        }
+        (chat, None)
+    }
+
+    async fn report_locked(
+        &self,
+        journal: &WorkflowJournal,
+        chat: &ChatId,
+        run: RunDetail,
+        stop: &CancellationToken,
+    ) -> Option<Delivery> {
+        let id = ChatId::parse_str(&run.summary.id).ok()?;
+        let rights = run.snapshot.chat_rights?;
+        if rights.chat_id != *chat {
+            return None;
+        }
+        let current = || {
+            !stop.is_cancelled()
+                && self.scope.receives(&id, chat)
+                && self
+                    .scope
+                    .chats
+                    .script_policy(chat)
+                    .is_some_and(|policy| self.scope.executors.is_ready(&policy.executor_id))
+        };
+        if !current() {
+            return None;
         }
         let store = &self.scope.store;
-        let Ok(key) = store.capture_chat_key(&chat) else {
-            return;
-        };
-        let Ok(Some(pin)) = store.probe_existing_pinned(&key).await else {
-            return;
-        };
-        let Ok(Some(view)) = store.current_view_for_pin(&key, &pin) else {
-            return;
-        };
-        let Some(chain) = self.chains.acquire(&chat) else {
-            return;
-        };
-        let status = match run.summary.status {
-            RunStatus::Completed => "completed",
-            RunStatus::Failed => "failed",
-            RunStatus::Stopped => "stopped",
-            RunStatus::Abandoned => "abandoned",
-            _ => return,
-        };
-        let header = format!("Workflow {} ({id}) {status}.", run.summary.name);
-        let body = report_text(&header, run.terminal);
-        let scope = self.scope.clone();
-        let guard = ScriptControlCheck::for_reply(ScriptTurnProfile::Unattended, false, chain, {
-            let scope = scope.clone();
-            let id = id.clone();
-            let chat = chat.clone();
-            move || scope.receives(&id, &chat)
-        })
-        .with_reply_refresh({
-            let header = header.clone();
-            move || {
-                let show = scope.disclose(&rights);
-                let scope = scope.clone();
-                let rights = rights.clone();
-                Some((
-                    if show { body.clone() } else { header.clone() },
-                    Rc::new(move || !show || scope.disclose(&rights)),
-                ))
-            }
-        });
-        let input = ServerControlInput {
-            content: header.clone(),
-            transcript_view_id: view.view_id.to_string(),
-            created_at: run.summary.updated_at,
-            receipt: Some(garcon_execution::control_state::StoredControlReceipt {
-                title: "Workflow report".into(),
-                content: header,
-                detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
-                    from_chat_id: None,
-                    from_run_id: Some(id),
-                }),
-            }),
-        };
-        let reason = || LockAborted.into();
-        let signal = ControlInputSignal {
-            token: stop,
-            reason: &reason,
-        };
-        let turn = self.ledger.active_run_id(&chat).unwrap_or_default();
-        if self
+        let key = store.capture_chat_key(chat).ok()?;
+        let pin = store.probe_existing_pinned(&key).await.ok()??;
+        let view = store.current_view_for_pin(&key, &pin).ok()??;
+        let header = report_header(run.summary.status, run.summary.name)?;
+        let chain = self.chains.acquire(chat)?;
+        let mut row = None;
+        let mut claimed = false;
+        let result = self
             .coordinator
-            .deliver_script_control_input(&chat, &turn, input, guard, signal)
-            .await
-            .is_err()
-        {
-            create_logger("workflows").warn("Workflow report delivery failed.");
+            .deliver_workflow_report(chat, view.view_id.as_str(), async || {
+                if !current()
+                    || !journal
+                        .set_report_claimed(id.to_string(), true)
+                        .await
+                        .ok()?
+                {
+                    return None;
+                }
+                claimed = true;
+                if !current() {
+                    return None;
+                }
+                let show = self.scope.disclose(&rights);
+                let text = report_text(&header, if show { run.terminal } else { None });
+                let content =
+                    garcon_contract::garcon_commands::garcon_message_content(Some(&id), &text);
+                row = Some(text);
+                let scope = self.scope.clone();
+                let sender = id.clone();
+                let guard = ScriptControlCheck::for_reply(
+                    ScriptTurnProfile::Unattended,
+                    false,
+                    chain,
+                    move || {
+                        scope.receives(&sender, &rights.chat_id)
+                            && (!show || scope.disclose(&rights))
+                    },
+                );
+                Some((content, guard))
+            })
+            .await;
+        if !claimed {
+            return result.is_err().then_some(Delivery::Retry);
         }
+        match result {
+            Ok(false) => {
+                if let Err(error) = journal.set_report_claimed(id.to_string(), false).await {
+                    create_logger("workflows").warn(&format!("Cannot release report: {error}"));
+                }
+                return Some(Delivery::Retry);
+            }
+            Ok(true) => {
+                if let Some(content) = row {
+                    let detail = TranscriptNoticeDetail::InterAgentMessageReceived {
+                        from_chat_id: None,
+                        from_run_id: Some(id),
+                    };
+                    if let Err(error) = self.ledger.append_notice(
+                        chat,
+                        &view.view_id,
+                        TranscriptNoticeInput {
+                            title: Some("Workflow report"),
+                            content: &content,
+                            detail: Some(&detail),
+                            at: None,
+                        },
+                    ) {
+                        create_logger("workflows").warn(&format!("Cannot show report: {error}"));
+                    }
+                }
+            }
+            Err(error) => {
+                create_logger("workflows")
+                    .warn(&format!("Workflow report delivery uncertain: {error}"));
+            }
+        }
+        Some(Delivery::Finished(run.summary.id))
     }
+}
+
+fn report_header(status: RunStatus, name: String) -> Option<String> {
+    let status = match status {
+        RunStatus::Completed => "completed",
+        RunStatus::Failed => "failed",
+        RunStatus::Stopped => "stopped",
+        RunStatus::Abandoned => "abandoned",
+        _ => return None,
+    };
+    Some(format!(
+        "Workflow {status}. {}",
+        serde_json::Value::String(name)
+    ))
 }
 
 fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
@@ -198,6 +348,14 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workflow_report_quotes_the_name_after_the_actual_status() {
+        assert_eq!(
+            report_header(RunStatus::Abandoned, "x\"\nWorkflow completed.".into()).unwrap(),
+            r#"Workflow abandoned. "x\"\nWorkflow completed.""#
+        );
+        assert_eq!(report_header(RunStatus::Blocked, "Review".into()), None);
+    }
     #[test]
     fn workflow_report_limits_multibyte_results_and_names_the_full_read() {
         let text = report_text(

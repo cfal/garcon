@@ -533,19 +533,7 @@ impl ChatExecutionCoordinator {
                     )
                     .await
                 {
-                    Ok(()) => {
-                        if input.receipt.is_some() {
-                            self.options.host.append_control_receipt(
-                                chat_id,
-                                &crate::control_state::StoredControlInputEntry {
-                                    id: run_id.to_owned(),
-                                    input,
-                                    script_guard: Some(guard),
-                                },
-                            )?;
-                        }
-                        return Ok(ServerControlDisposition::Delivered);
-                    }
+                    Ok(()) => return Ok(ServerControlDisposition::Delivered),
                     Err(error) if is_definitive_control_non_delivery(error.as_ref()) => {}
                     Err(error) => return Err(error),
                 }

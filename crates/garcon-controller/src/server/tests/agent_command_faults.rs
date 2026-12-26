@@ -1220,122 +1220,309 @@ fn activity_probe(fixture: &Fixture) -> (NativeTranscriptActivity, Rc<RefCell<Ve
 
 #[tokio::test]
 async fn workflow_report_continues_an_idle_or_busy_chat_without_new_user_input() {
-    use garcon_contract::{chat_id::ChatId, workflows::WorkflowRunOrigin};
-    use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
     LocalSet::new()
         .run_until(async {
-            for case in ["idle", "busy", "handoff", "moved", "disabled"] {
-                let busy = case == "busy";
-                let provider = Rc::new(Provider::default());
-                provider.steering_enabled.set(true);
-                provider.steer_available.set(true);
-                let f = Fixture::open_using(true, provider).await;
-                grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
-                let release = if busy {
-                    Some(http_queue::start_held_run(&f).await.1)
-                } else {
-                    None
-                };
-                let inputs = Rc::new(std::cell::Cell::new(0));
-                let _input = f.ledger.subscribe_input_committed(Rc::new({
-                    let inputs = inputs.clone();
-                    move |_, _| inputs.set(inputs.get() + 1)
-                }));
-                let service = f
-                    .controller
-                    .resources
-                    .workflows
-                    .as_ref()
-                    .unwrap()
-                    .run_service()
-                    .unwrap();
-                let parent = ChatId::parse_str(CHAT).unwrap();
-                let id = ChatId::parse_str("1783725900000124").unwrap();
-                let mut request = super::workflow_routes::sidebar_start(&id);
-                let mut rights = service.driver.capture_rights(&parent).unwrap();
-                match case {
-                    "handoff" => rights.epoch = "old".into(),
-                    "moved" => rights.source.executor_id = "prior".into(),
-                    "disabled" => script_policy_denials::disable_local_scripts(&f).await,
-                    _ => {}
-                }
-                request.snapshot.chat_rights = Some(rights);
-                let started = service
-                    .journal
-                    .start_run(
-                        WorkflowRunOrigin::Chat {
-                            chat_id: parent.clone(),
-                        },
-                        request,
-                    )
-                    .await
-                    .unwrap();
-                service
-                    .registry
-                    .register_workflow_run(
-                        id.clone(),
-                        garcon_chats::registry_contracts::WorkflowRunEntry {
-                            definition_id: None,
-                            parent_chat_id: Some(parent),
-                            title: "Review".into(),
-                            executor_id: "local".into(),
-                            project_path: "/synthetic".into(),
-                        },
-                    )
-                    .await
-                    .unwrap();
-                service
-                    .journal
-                    .commit(
-                        id.to_string(),
-                        JournalCommit {
-                            expected_version: started.run.journal_version,
-                            operations: vec![],
-                            subscriptions: vec![],
-                            deliveries: vec![],
-                            terminal: Some(RunTerminal::Completed {
-                                result: json!("Private result"),
-                            }),
-                        },
-                    )
-                    .await
-                    .unwrap();
-                let _pin = probe_fixture_writer(&f.store, CHAT).await;
-                let rows = timeout(WAIT, async {
-                    loop {
-                        let rows = serde_json::to_string(&f.rows(CHAT).unwrap()).unwrap();
-                        if rows.contains("fromRunId")
-                            && (if busy {
-                                !f.provider.steers.borrow().is_empty()
-                            } else {
-                                !f.provider.resumed.borrow().is_empty()
-                            })
-                        {
-                            break rows;
-                        }
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                })
-                .await
-                .unwrap_or_else(|_| panic!("workflow report missing for {case}"));
-                assert_eq!(rows.matches("fromRunId").count(), 1);
-                assert!(rows.contains(id.as_str()) && rows.contains("completed"));
-                assert_eq!(
-                    rows.contains("Private result"),
-                    matches!(case, "idle" | "busy"),
-                    "{case}"
-                );
-                assert_eq!(inputs.get(), 0);
-                assert_eq!(f.provider.resumed.borrow().len(), 1);
-                if let Some(release) = release {
-                    release.send(()).unwrap();
-                }
-                drop(_pin);
-                drop(service);
-                timeout(WAIT, f.close())
-                    .await
-                    .unwrap_or_else(|_| panic!("close {case}"));
+            for case in [
+                "idle",
+                "busy",
+                "handoff",
+                "moved",
+                "disabled",
+                "stop",
+                "archived",
+                "deleted",
+                "failed",
+                "missing",
+                "uncertain",
+                "refused",
+            ] {
+                check_report_delivery(case).await;
             }
         })
         .await;
+}
+
+async fn check_report_delivery(case: &str) {
+    use garcon_contract::{chat_id::ChatId, workflows::WorkflowRunOrigin};
+    use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
+    let busy = case == "busy";
+    let provider = Rc::new(Provider::default());
+    provider.steering_enabled.set(true);
+    provider
+        .steer_available
+        .set(busy || matches!(case, "uncertain" | "refused"));
+    provider.steer_outcome_unknown.set(case == "uncertain");
+    provider.reject_steer.set(case == "refused");
+    let f = Fixture::open_using(true, provider).await;
+    grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
+    let mut release = if busy || matches!(case, "stop" | "uncertain" | "refused") {
+        Some(http_queue::start_held_run(&f).await.1)
+    } else {
+        None
+    };
+    let inputs = Rc::new(std::cell::Cell::new(0));
+    let _input = f.ledger.subscribe_input_committed(Rc::new({
+        let inputs = inputs.clone();
+        move |_, _| inputs.set(inputs.get() + 1)
+    }));
+    let service = f
+        .controller
+        .resources
+        .workflows
+        .as_ref()
+        .unwrap()
+        .run_service()
+        .unwrap();
+    let parent = ChatId::parse_str(CHAT).unwrap();
+    let id = ChatId::parse_str("1783725900000124").unwrap();
+    let mut rights = service.driver.capture_rights(&parent).unwrap();
+    match case {
+        "moved" => rights.source.executor_id = "prior".into(),
+        "disabled" => script_policy_denials::disable_local_scripts(&f).await,
+        _ => {}
+    }
+    let start = async |id: &ChatId| {
+        let mut request = super::workflow_routes::sidebar_start(id);
+        request.snapshot.chat_rights = Some(rights.clone());
+        let started = service
+            .journal
+            .start_run(
+                WorkflowRunOrigin::Chat {
+                    chat_id: parent.clone(),
+                },
+                request,
+            )
+            .await
+            .unwrap();
+        service
+            .registry
+            .register_workflow_run(
+                id.clone(),
+                garcon_chats::registry_contracts::WorkflowRunEntry {
+                    definition_id: None,
+                    parent_chat_id: Some(parent.clone()),
+                    title: "Review".into(),
+                    executor_id: "local".into(),
+                    project_path: "/synthetic".into(),
+                },
+            )
+            .await
+            .unwrap();
+        started.run.journal_version
+    };
+    if matches!(case, "archived" | "deleted" | "handoff" | "missing") {
+        service
+            .settings
+            .set_archived(CHAT.into(), true, |_| true)
+            .await
+            .unwrap();
+    }
+    let previous = "1783725900000123";
+    if case == "missing" {
+        start(&ChatId::parse_str(previous).unwrap()).await;
+        let mut receipt = super::workflow_routes::sidebar_start(previous).receipt;
+        receipt.operation_id = "stop-previous".into();
+        service
+            .journal
+            .stop(garcon_stores::workflows::records::StopRequest {
+                receipt,
+                run_id: previous.into(),
+            })
+            .await
+            .unwrap();
+    }
+    let expected_version = start(&id).await;
+    service
+        .journal
+        .commit(
+            id.to_string(),
+            JournalCommit {
+                expected_version,
+                operations: vec![],
+                subscriptions: vec![],
+                deliveries: vec![],
+                terminal: Some(if case == "failed" {
+                    RunTerminal::Failed {
+                        diagnostic: garcon_contract::workflows::WorkflowDiagnostic {
+                            code: "TEST".into(),
+                            message: "Failure details".into(),
+                            severity: garcon_contract::workflows::WorkflowSeverity::Error,
+                            source: None,
+                        },
+                    }
+                } else {
+                    RunTerminal::Completed {
+                        result: json!("Private result"),
+                    }
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    if case == "missing" {
+        let path = f
+            ._root
+            .path()
+            .join("workspace/workflow-runs")
+            .join(previous)
+            .join("journal.sqlite");
+        std::fs::rename(&path, path.with_extension("offline")).unwrap();
+        assert_eq!(
+            service.journal.pending_reports().await.unwrap(),
+            [previous, id.as_str()]
+        );
+        service
+            .settings
+            .set_archived(CHAT.into(), false, |_| true)
+            .await
+            .unwrap();
+    }
+    if matches!(case, "uncertain" | "refused") {
+        timeout(WAIT, async {
+            while f.provider.steers.borrow().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        release.take().unwrap().send(()).unwrap();
+        if case == "uncertain" {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
+            assert_eq!(f.provider.steers.borrow().len(), 1);
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            f.close().await;
+            return;
+        }
+    }
+    if matches!(case, "stop" | "archived" | "handoff" | "deleted") {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            service.journal.pending_reports().await.unwrap(),
+            [id.to_string()],
+            "{case}"
+        );
+        assert!(
+            f.execution()
+                .read_chat_execution_control(CHAT)
+                .await
+                .unwrap()
+                .control_entries
+                .is_empty()
+        );
+        if case == "stop" {
+            let (status, _, body) = f
+                .http(
+                    "POST",
+                    "stop",
+                    json!({"chatId":CHAT,"clientRequestId":"stop-report","agentId":AGENT}),
+                )
+                .await;
+            assert_eq!(status, 200, "{body}");
+            release.take().unwrap().send(()).unwrap();
+        } else {
+            if case == "deleted" {
+                service
+                    .registry
+                    .remove_chat(
+                        &parent,
+                        garcon_chats::store::ChatRemovalReason::UserDeletion,
+                    )
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert!(f.provider.resumed.borrow().is_empty());
+                f.close().await;
+                return;
+            }
+            if case == "handoff" {
+                let project = service
+                    .registry
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .project_path
+                    .clone();
+                service
+                    .registry
+                    .install_agent_ownership(
+                        CHAT,
+                        None,
+                        project,
+                        garcon_chats::store::ChatRegistryPatch {
+                            agent_ownership_epoch: Some(uuid::Uuid::new_v4().to_string()),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            service
+                .settings
+                .set_archived(CHAT.into(), false, |_| true)
+                .await
+                .unwrap();
+        }
+    }
+    let _pin = probe_fixture_writer(&f.store, CHAT).await;
+    let rows = timeout(WAIT, async {
+        loop {
+            let rows = serde_json::to_string(&f.rows(CHAT).unwrap()).unwrap();
+            if rows.contains("fromRunId")
+                && (if busy {
+                    !f.provider.steers.borrow().is_empty()
+                } else {
+                    !f.provider.resumed.borrow().is_empty()
+                })
+            {
+                break rows;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("workflow report missing for {case}"));
+    assert_eq!(rows.matches("fromRunId").count(), 1);
+    assert!(
+        rows.contains(id.as_str())
+            && rows.contains(if case == "failed" {
+                "Failure details"
+            } else {
+                "completed"
+            }),
+        "{case}"
+    );
+    if !busy {
+        assert!(
+            f.provider
+                .resumed
+                .borrow()
+                .last()
+                .unwrap()
+                .starts_with(&format!("<garcon-message from=\"{id}\">\nWorkflow "))
+        );
+    }
+    assert_eq!(
+        rows.contains("Private result"),
+        matches!(
+            case,
+            "idle" | "busy" | "stop" | "missing" | "archived" | "refused"
+        ),
+        "{case}"
+    );
+    assert_eq!(inputs.get(), 0);
+    assert_eq!(
+        f.provider.resumed.borrow().len(),
+        if matches!(case, "stop" | "refused") {
+            2
+        } else {
+            1
+        }
+    );
+    if let Some(release) = release {
+        release.send(()).unwrap();
+    }
+    drop(_pin);
+    drop(service);
+    timeout(WAIT, f.close())
+        .await
+        .unwrap_or_else(|_| panic!("close {case}"));
 }

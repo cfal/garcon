@@ -135,7 +135,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         Call::ListWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
         Call::StartChildWorkflow => (
             "(workflow='Review', inputs={'branch': 'main'})",
-            "Choose a saved workflow by ID or exact name or pass source with the complete workflow and registration. Keep run_id. The default limit is 100 starts, resumes, forks and commands.",
+            "Choose a saved workflow by ID or exact name or pass source with the complete workflow and registration. Keep run_id. The final report arrives automatically. Do not poll. The default limit is 100 starts, resumes, forks and commands.",
         ),
         Call::ListChildWorkflows => (
             "(limit=5)",

@@ -128,9 +128,13 @@ impl Harness {
     }
 
     fn start_with(&self, snapshot: RunSnapshot) {
+        self.start_with_origin(snapshot, WorkflowRunOrigin::Manual);
+    }
+
+    fn start_with_origin(&self, snapshot: RunSnapshot, origin: WorkflowRunOrigin) {
         let source = bundle("x = 1");
         self.block(self.journal.start_run(
-            WorkflowRunOrigin::Manual,
+            origin,
             StartRunRequest {
                 receipt: receipt("start"),
                 run_id: RUN.into(),
@@ -1141,7 +1145,12 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
 fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start(5);
+    harness.start_with_origin(
+        snapshot(5),
+        WorkflowRunOrigin::Chat {
+            chat_id: garcon_contract::chat_id::ChatId::parse_str("1783725900000124").unwrap(),
+        },
+    );
     let (write, later) = (agent(0, "write"), agent(1, "later"));
     harness.commit(vec![write.clone(), later.clone()]);
     harness.claim_confirmed(&write.id, "a");
@@ -1162,6 +1171,15 @@ fn abandonment_is_bound_to_the_unknown_attempt_and_fences_late_outcomes() {
     );
     let abandoned = abandon("abandon", version).unwrap();
     assert_eq!(abandon("abandon", version).unwrap(), abandoned);
+    assert_eq!(
+        harness.block(harness.journal.pending_reports()).unwrap(),
+        [RUN]
+    );
+    assert!(
+        harness
+            .block(harness.journal.set_report_claimed(RUN.into(), true))
+            .unwrap()
+    );
     let run = harness
         .block(harness.journal.run(RUN.into()))
         .unwrap()

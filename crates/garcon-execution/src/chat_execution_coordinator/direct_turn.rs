@@ -377,6 +377,107 @@ impl ChatExecutionCoordinator {
         view: &str,
         on_reserved: ControlRunReserved<'_>,
     ) -> ExecutionOperationResult<()> {
+        let (reservation, options) = self.prepare_control_run(chat, view, on_reserved).await?;
+        let owner = self.owned();
+        let content = content.to_owned();
+        self.track_dispatch(Box::pin(async move {
+            if let Err(error) = owner
+                .run_direct(&reservation, &content, options, None, None)
+                .await
+            {
+                owner
+                    .logger
+                    .error(&format!("queue: Server control turn failed: {error}"));
+            }
+            Ok(())
+        }));
+        Ok(())
+    }
+
+    pub async fn deliver_workflow_report(
+        &self,
+        chat: &ChatId,
+        view: &str,
+        claim: impl AsyncFnOnce() -> Option<(String, crate::control_state::ScriptControlCheck)>,
+    ) -> ExecutionOperationResult<bool> {
+        let control = self.controls.read(chat).await?;
+        if control.pause.is_some() || self.is_drain_suppressed(chat) {
+            return Ok(false);
+        }
+        if self.owns_execution(chat) {
+            let deadline = garcon_base::interactive_deadline::interactive_deadline();
+            let Some(target) = self
+                .steer_input
+                .capture_control_target(chat, Some(deadline))
+                .await
+                .filter(|target| target.provider_target.is_some())
+            else {
+                return Ok(false);
+            };
+            let Some((text, guard)) = claim().await else {
+                return Ok(false);
+            };
+            return match self
+                .steer_input
+                .deliver_script_control(chat, &text, view, &target, &guard)
+                .await
+            {
+                Ok(()) => Ok(true),
+                Err(error)
+                    if crate::control_input_delivery::is_definitive_control_non_delivery(
+                        error.as_ref(),
+                    ) || error.is::<garcon_base::keyed_lock::LockAborted>()
+                        || crate::execution_errors::execution_domain_error(error.as_ref())
+                            .is_some_and(|e| {
+                                matches!(
+                                    e.code,
+                                    ErrorCode::STEER_PROVIDER_REJECTED
+                                        | ErrorCode::VALIDATION_FAILED
+                                )
+                            }) =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        if has_pending_turn_input(&control) {
+            return Ok(false);
+        }
+        let (reservation, mut options) = self
+            .prepare_control_run(chat, view, Box::new(|_| Ok(())))
+            .await?;
+        let Some((text, guard)) = claim().await else {
+            self.release_direct_turn(&reservation).await?;
+            return Ok(false);
+        };
+        options.script_profile = guard.provenance().0;
+        options.script_control_guard = Some(guard);
+        options.literal_script_reply = true;
+        let refused = Rc::new(Cell::new(false));
+        let _failed = self.on_direct_dispatch_failed({
+            let refused = refused.clone();
+            let id = options.turn_id.clone();
+            move |_, turn, certainty, _| {
+                if turn.turn_id == id {
+                    refused.set(certainty == DirectDispatchCertainty::Definite);
+                }
+                Ok(())
+            }
+        });
+        match self.run_reserved_turn(reservation, text, options).await {
+            Ok(()) => Ok(true),
+            Err(_) if refused.get() => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn prepare_control_run(
+        &self,
+        chat: &ChatId,
+        view: &str,
+        on_reserved: ControlRunReserved<'_>,
+    ) -> ExecutionOperationResult<(DirectTurnReservation, RunAgentTurnOptions)> {
         if !self.options.host.queue_settings_current(chat) {
             return Err(control_input_blocked_error().into());
         }
@@ -453,20 +554,7 @@ impl ChatExecutionCoordinator {
                 };
             }
         };
-        let owner = self.owned();
-        let content = content.to_owned();
-        self.track_dispatch(Box::pin(async move {
-            if let Err(error) = owner
-                .run_direct(&reservation, &content, options, None, None)
-                .await
-            {
-                owner
-                    .logger
-                    .error(&format!("queue: Server control turn failed: {error}"));
-            }
-            Ok(())
-        }));
-        Ok(())
+        Ok((reservation, options))
     }
 
     fn release_direct_owner(

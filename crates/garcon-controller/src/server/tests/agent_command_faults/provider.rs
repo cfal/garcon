@@ -470,6 +470,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steering_enabled: Cell<bool>,
     pub(super) steer_available: Cell<bool>,
     pub(super) steer_outcome_unknown: Cell<bool>,
+    pub(super) reject_steer: Cell<bool>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
@@ -1035,6 +1036,12 @@ impl AgentSteering for Provider {
     ) -> ExecutorResult<AgentSteerResult> {
         assert!(request.target.is_some());
         self.steers.borrow_mut().push(request);
+        if self.reject_steer.get() {
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::NotSent,
+                message: "Synthetic refused steer".into(),
+            });
+        }
         if self.steer_outcome_unknown.get() {
             return Ok(AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::Unknown,

@@ -454,6 +454,8 @@ return start_child_workflow(source=source, inputs={"branch": "main"}, max_launch
 
 The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
 
+When a run ends, its report arrives automatically in the starting chat. Do not poll for completion.
+
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 
 `title` names a run and `ref` labels it for later lookup. The default `max_launches` is 100. Starts, resumes, forks and commands each count. A person can raise the limit in the run view. Use the same setting names as `start_child_chat` for the executor, project, agent, provider, endpoint, model, effort, permission mode and script permissions. A setting in a step takes precedence. Model and project inputs use script names such as `executor_id` and `project_path`.

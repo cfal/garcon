@@ -128,6 +128,35 @@ workflow(name="Inspect", inputs={"text":"text"}, run=run)`;
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
 }, 60000);
 
+test('workflow reports continue the same 25-command allowance', async () => {
+  await withIntegrationFixture('workflow-command-limit', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    let turn = openAi.holdNext({ lastUserText: 'Begin reviews' });
+    await client.startDirectChat({ chatId, content: 'Begin reviews', projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+    await withTimeout(turn.received, 10000, () => 'Missing initial turn');
+    const command = `<garcon-script>\nreturn start_child_workflow(source=r"""${source}""")\n</garcon-script>`;
+    for (let i = 1; i <= 25; i++) {
+      const answer = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      expect(turn.releaseText(command)).toBe(true);
+      const input = await withTimeout(answer.received, 10000, () => `Missing result ${i}`);
+      const { run_id } = resultFromModelInput(input.lastUserText).value as { run_id: string };
+      const cursor = client.markEvents();
+      expect(answer.releaseText('Waiting for the report.')).toBe(true);
+      await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+      turn = openAi.holdNext({ matchesLastUserText: text => text.startsWith(`<garcon-message from="${run_id}">\nWorkflow stopped.`) });
+      await client.post('/api/v1/workflows/runs/stop', { requestId: crypto.randomUUID(), runId: run_id });
+      await withTimeout(turn.received, 10000, () => `Missing report ${i}`);
+    }
+    const cursor = client.markEvents();
+    expect(turn.releaseText(command)).toBe(true);
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor });
+    const page = await client.getMessages(chatId, { limit: 200 });
+    expect(page.messages.filter(({ message }) => message.type === 'transcript-notice' && message.title === 'Agent commands')).toHaveLength(1);
+    expect((await client.listChats()).workflowRuns).toHaveLength(25);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 120000);
+
 test.each(['start', 'change'])('automatic report turns cannot ask anyone to approve a workflow %s', async action => {
   await withIntegrationFixture('workflow-automatic', async fixture => {
     const saving = action === 'change';

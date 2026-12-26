@@ -470,7 +470,7 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 .unwrap();
             assert!(run.is_unsaved && run.published.is_none());
             let id = ChatId::parse_str(&run.run_id).unwrap();
-            assert_eq!(service.journal.claim_report().await.unwrap(), None);
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
             service
                 .journal
                 .stop(garcon_stores::workflows::records::StopRequest {
@@ -499,9 +499,18 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             );
             assert_eq!(service.run_view(&run.run_id).await.unwrap().name, "Review");
             assert_eq!(
-                service.journal.claim_report().await.unwrap(),
-                Some(run.run_id.clone())
+                service.journal.pending_reports().await.unwrap(),
+                vec![run.run_id.clone()]
             );
+            let claim = |value| {
+                service
+                    .journal
+                    .set_report_claimed(run.run_id.clone(), value)
+            };
+            assert!(claim(true).await.unwrap());
+            assert!(!claim(true).await.unwrap());
+            assert!(claim(false).await.unwrap());
+            assert!(claim(true).await.unwrap());
             rusqlite::Connection::open(harness.dir.path().join("workflows.sqlite"))
                 .unwrap()
                 .execute(
@@ -520,7 +529,7 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(service.journal.claim_report().await.unwrap(), None);
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
             service
                 .registry
                 .remove_chat(&parent, ChatRemovalReason::UserDeletion)
@@ -543,7 +552,7 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 .await
                 .unwrap();
             assert_eq!(replay.run_id, run.run_id);
-            assert_eq!(service.journal.claim_report().await.unwrap(), None);
+            assert!(service.journal.pending_reports().await.unwrap().is_empty());
             assert_eq!(
                 service.registry.snapshot().workflow_runs[&id].parent_chat_id,
                 None

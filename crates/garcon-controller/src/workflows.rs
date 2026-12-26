@@ -329,6 +329,7 @@ impl WorkflowFeatures {
         if let Some(service) = &self.run_service
             && let Err(error) = service.recover_registry().await
         {
+            self.reports_stop.cancel();
             create_logger("workflows").warn(&format!("Workflow registry recovery failed: {error}"));
         }
     }
