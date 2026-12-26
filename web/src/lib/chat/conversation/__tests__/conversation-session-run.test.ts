@@ -465,7 +465,7 @@ describe('ConversationSessionController', () => {
 		expect(deps.composerState.inputText).toBe('');
 		expect(deps.sessions.applyProcessingEvent).not.toHaveBeenCalledWith('chat-1', false);
 		expect(deps.chatState.localNotices[0]).toMatchObject({
-			noticeType: 'error',
+			noticeType: 'warning',
 			content:
 				'Message delivery could not be confirmed. Check the conversation before sending it again.',
 		});

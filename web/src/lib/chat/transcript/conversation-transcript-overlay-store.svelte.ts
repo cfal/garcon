@@ -51,6 +51,10 @@ export interface CommittedOverlayBatch {
 	readonly noticeRevision: number;
 }
 
+function outlastsNewMessages(notice: OverlayNotice): boolean {
+	return notice.source === 'steer' || (notice.source === 'local' && notice.noticeType === 'error');
+}
+
 function feedMutation(feedStructureChanged: boolean): ConversationTranscriptOverlayMutation {
 	return { feedStructureChanged };
 }
@@ -129,8 +133,12 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		return feedMutation(true);
 	}
 
-	clearNoticesThrough(revision = this.#noticeRevision, preserve?: 'steer'): ConversationTranscriptOverlayMutation {
-		const next = this.#notices.filter((notice) => notice.revision > revision || notice.source === preserve);
+	clearNoticesThrough(revision = this.#noticeRevision): ConversationTranscriptOverlayMutation {
+		return this.#keepNotices((notice) => notice.revision > revision);
+	}
+
+	#keepNotices(keep: (notice: OverlayNotice) => boolean): ConversationTranscriptOverlayMutation {
+		const next = this.#notices.filter(keep);
 		if (next.length === this.#notices.length) return feedMutation(false);
 		this.#notices = next;
 		return feedMutation(true);
@@ -271,7 +279,9 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 	}
 
 	applyCommittedBatch(batch: CommittedOverlayBatch): ConversationTranscriptOverlayMutation {
-		const notices = this.clearNoticesThrough(batch.noticeRevision, 'steer');
+		const notices = this.#keepNotices(
+			(notice) => notice.revision > batch.noticeRevision || outlastsNewMessages(notice),
+		);
 		const echoes = this.clearEchoedInputs(batch.messages);
 		this.publishSnapshotResendCandidates(batch.resendCandidates, batch);
 		return feedMutation(notices.feedStructureChanged || echoes.feedStructureChanged);

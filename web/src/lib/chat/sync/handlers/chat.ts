@@ -25,6 +25,7 @@ export function handleChatAborted({ chatId, outcome, intent }: ChatSessionStoppe
 	}
 }
 
-export function handleWsError(msg: WsFaultMessage, ports: ChatSyncPorts) {
-	appendNotice(ports, 'error', msg.error || m.chat_notice_websocket_error());
+export function handleWsError(msg: WsFaultMessage, { sessions, panels }: ChatSyncPorts) {
+	if (!sessions.selectedChatId) return;
+	panels.appendServerNotice(sessions.selectedChatId, 'error', msg.error || m.chat_notice_websocket_error());
 }

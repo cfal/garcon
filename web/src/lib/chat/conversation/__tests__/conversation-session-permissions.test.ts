@@ -146,6 +146,7 @@ describe('ConversationSessionController', () => {
 			}),
 		);
 		expect(mockRunChat.mock.calls[0][0]).not.toHaveProperty('permissionConfirmation');
+		expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledExactlyOnceWith('chat-1');
 		expect(deps.lifecycleForChat).toHaveBeenCalledWith('chat-1');
 		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-1');
 	});
@@ -188,6 +189,16 @@ describe('ConversationSessionController', () => {
 			);
 		},
 	);
+
+	it('only warns when the delivery of a plan approval is uncertain', async () => {
+		const { deps } = createDeps(createRunningChat());
+		mockRunChat.mockRejectedValue(new TypeError('connection closed'));
+		new ConversationSessionController(deps).handleExitPlanModeForChat(
+			'chat-1', 'plan-exit-1', 'bypass', 'Use the approved design.',
+		);
+		await vi.waitFor(() => expect(deps.chatState.localNotices[0]).toMatchObject({ noticeType: 'warning' }));
+		mockRunChat.mockReset();
+	});
 
 	it('leaves the chat list alone when a plan approval fails for another reason', async () => {
 		const { deps } = createDeps(createRunningChat());

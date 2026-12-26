@@ -2722,6 +2722,33 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it.each(['hidden', 'moving'] as const)('keeps the reading position of a %s chat valid when tool calls are combined', async (kind) => {
+		const { cache, registry } = fixture();
+		seed(cache);
+		const left = 'chat-view:window-left';
+		const right = 'chat-view:window-right';
+		registry.reconcile([presentation(left, 'chat-1')]);
+		registry.panel(left)!.attachPresentation(
+			port({ kind: 'row', transcriptViewId: 'view-1', ordinal: 1, viewportOffset: -11 }),
+		);
+		if (kind === 'hidden') registry.reconcile([]);
+		else {
+			registry.prepareChatSurfaceTransfer({
+				sourceSurfaceId: left, destinationSurfaceId: right, chatId: 'chat-1',
+			}).publish();
+		}
+		registry.setCombineMessages(true);
+		const destination = kind === 'hidden' ? left : right;
+		registry.reconcile([presentation(destination, 'chat-1')]);
+		const panel = registry.panel(destination)!;
+		const jump = vi.spyOn(panel.scroll, 'jumpToMessageRow').mockResolvedValue('completed');
+		panel.attachPresentation(port({ kind: 'end' }));
+		await vi.waitFor(() => expect(jump).toHaveBeenCalledOnce());
+		expect(jump.mock.calls[0]![1]).toEqual({ viewportOffset: -11, presentation: 'regrouped-row' });
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('defers a detached row restore until its presentation attaches', async () => {
 		const { cache, registry } = fixture();
 		seed(cache);

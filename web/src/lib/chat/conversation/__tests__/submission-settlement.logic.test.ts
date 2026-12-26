@@ -90,7 +90,7 @@ describe('settleSubmissionFailure', () => {
 				expect(onRejected).toHaveBeenCalledTimes(failure.outcome === 'rejected' ? 1 : 0);
 				expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
 					'chat-1',
-					'error',
+					failure.outcome === 'unknown' ? 'warning' : 'error',
 					failure.outcome === 'unknown' ? 'unknown notice' : 'rejected notice',
 				);
 			});

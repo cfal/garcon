@@ -160,10 +160,18 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	setCombineMessages(enabled: boolean): void {
 		if (this.#combineMessages === enabled) return;
+		const regrouped = (target: ConversationPanelRestoreTarget): ConversationPanelRestoreTarget =>
+			enabled && target.kind === 'row' ? { ...target, kind: 'group-summary', fromRow: true } : target;
 		const targets = [...this.#panels.values()].map(panel => ({
 			panel,
-			target: panel.captureRestoreTarget(),
+			target: regrouped(panel.captureRestoreTarget()),
 		}));
+		for (const [surfaceId, stored] of this.#restoreTargets) {
+			this.#restoreTargets.set(surfaceId, { ...stored, target: regrouped(stored.target) });
+		}
+		for (const [surfaceId, transfer] of this.#pendingSurfaceTransfers) {
+			this.#pendingSurfaceTransfers.set(surfaceId, { ...transfer, target: regrouped(transfer.target) });
+		}
 		const pending = this.#snapshotLoads;
 		this.#snapshotLoads = new Map();
 		this.#combineMessages = enabled;

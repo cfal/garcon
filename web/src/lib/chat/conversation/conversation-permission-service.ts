@@ -177,6 +177,7 @@ export class ConversationPermissionService {
 				expectedAgentId: chat.agentId,
 				expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? undefined,
 			});
+			deps.chatState.clearLocalNoticesForChat(chatId);
 			const pendingReply = deps.trackTurnReply(chatId);
 			void submission
 				.submit()
@@ -192,10 +193,11 @@ export class ConversationPermissionService {
 						);
 					}
 					if (!deps.sessions.byId[chatId]) return;
+					const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 					deps.chatState.appendLocalNoticeForChat(
 						chatId,
-						'error',
-						error instanceof CommandOutcomeUnknownError
+						outcomeUnknown ? 'warning' : 'error',
+						outcomeUnknown
 							? m.chat_notice_delivery_outcome_unconfirmed()
 							: m.chat_notice_failed_resume_plan({ detail: errorDetail(error) }),
 					);

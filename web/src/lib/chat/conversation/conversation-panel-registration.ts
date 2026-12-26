@@ -179,11 +179,7 @@ export class PanelRegistration implements ConversationPanelRegistration {
 	}
 
 	prepareRegroup(enabled: boolean, target: ConversationPanelRestoreTarget, restart?: ChatLoadMessagesOptions): () => void {
-		const restoreEpoch = this.#beginRestore(
-			target.kind === 'row' && enabled
-				? { ...target, kind: 'group-summary', fromRow: true }
-				: target,
-		);
+		const restoreEpoch = this.#beginRestore(target);
 		const intentUnchanged = this.scroll.resetForGrouping();
 		const wasLoading = this.transcript.isLoadingMessages;
 		this.transcript.regroup(this.chatId, enabled);

@@ -127,6 +127,27 @@ describe('ConversationTranscriptOverlayStore', () => {
 		expect(view.resendCandidates).toEqual([candidate(3)]);
 	});
 
+	it('keeps errors about the user\'s own actions when new messages arrive', () => {
+		const overlays = new ConversationTranscriptOverlayStore();
+		overlays.appendLocalNotice('chat-1', 'info', 'local info');
+		overlays.appendLocalNotice('chat-1', 'error', 'failed command');
+		overlays.appendServerNotice('chat-1', 'error', 'failed turn');
+		const batch = {
+			chatId: 'chat-1',
+			transcriptViewId: 'synthetic-view',
+			lastOrdinal: 1,
+			messages: [echoed('other', 1)],
+			resendCandidates: [],
+			noticeRevision: overlays.noticeRevisionFor('chat-1'),
+		};
+		overlays.applyCommittedBatch(batch);
+		const view = overlays.forChat('chat-1');
+		expect(view.notices.map((notice) => notice.content)).toEqual(['failed command']);
+
+		overlays.upsertOptimisticInput('chat-1', optimistic('next'), 1);
+		expect(view.notices).toEqual([]);
+	});
+
 	it('follows only its own queued steer across edits and dispatch before echo', () => {
 		const overlays = new ConversationTranscriptOverlayStore();
 		const chatId = 'chat-1';

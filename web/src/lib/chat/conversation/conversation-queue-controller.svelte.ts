@@ -188,6 +188,7 @@ export class ConversationQueueController {
 			: chat;
 		if (!owner || !expectedQueueDestination || !matchesQueueOwner(owner, current))
 			throw new ApiError(409, m.chat_queue_draft_destination_changed(), 'STALE_CHAT_OWNERSHIP');
+		this.options.chatState.clearLocalNoticesForChat(chatId);
 		const response = this.options.conversationUi.captureExecutionResponse();
 		const submission = this.options.acceptedInputs.enqueue({
 			chatId,

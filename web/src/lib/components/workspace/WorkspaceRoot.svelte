@@ -121,7 +121,7 @@
 		(chatId, control) => conversationPanels.reconcileQueuedSteers(chatId, control),
 		(chatId, kind, text) => conversationPanels.appendLocalNotice(chatId, kind, text, 'steer'),
 	);
-	const asyncQuestions = new AsyncQuestionController();
+	const asyncQuestions = new AsyncQuestionController(undefined, (chatId) => conversationPanels.clearNotices(chatId));
 	setAsyncQuestionController(asyncQuestions);
 	setConversationUi(conversationUi);
 	const conversationLifecycles = new ConversationLifecycleRegistry({
