@@ -145,12 +145,16 @@ return started`, async () => {
       const [child] = (await client.listChats()).workflowRuns;
       if (!child) throw new Error('Missing instant workflow');
       await waitForRunDetail(fixture, child.runId, detail => detail.run.status === 'completed');
-      expect(await Promise.race([report.received, Bun.sleep(150)])).toBeUndefined();
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
     });
     const { run_id } = result.value as { run_id: string };
     const input = await withTimeout(report.received, 10000, () => 'Missing instant report');
     expect(input.lastUserText).toBe(`<garcon-message from="${run_id}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
+    const requests = openAi.requests().map(request => request.lastUserText);
+    const receipt = requests.findIndex(text => text.startsWith('<garcon-script-result>') &&
+      (resultFromModelInput(text).value as { run_id: string }).run_id === run_id);
+    expect(receipt).toBeGreaterThanOrEqual(0);
+    expect(requests.indexOf(input.lastUserText)).toBeGreaterThan(receipt);
     expect(report.releaseText('Received.')).toBe(true);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 60000);
@@ -244,7 +248,7 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
       expect(approval.operation.details).toContain('Title: Check package');
       expect(approval.operation.workflow?.steps).toMatchObject([
         { folder: project.project_path, text: 'First', addsData: true, scripts: null, route: null },
-        { alternatives: [expect.stringContaining(project.project_path), expect.stringContaining(other)], addsData: true, text: 'printf hello' },
+        { alternatives: [`${client.executorId} · ${project.project_path}`, `${client.executorId} · ${other}`], addsData: true, text: 'printf hello' },
         { folder: project.project_path, text: 'pwd' },
         { resume: true, text: 'Written during the run' },
       ]);
