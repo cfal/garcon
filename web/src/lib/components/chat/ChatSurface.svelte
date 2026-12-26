@@ -9,6 +9,7 @@
 		getWorkspaceCoordinator,
 		getModelCatalog,
 		getConversationCommands,
+		getNotifications,
 		type WorkspaceChatActions,
 	} from '$lib/context';
 	import ConversationWorkspace from './ConversationWorkspace.svelte';
@@ -17,6 +18,7 @@
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { canUseForkAction } from '$lib/chat/actions/fork-at-message-action.js';
 	import { resolveChatSurfacePresentation } from './chat-surface-presentation.js';
+	import * as m from '$lib/paraglide/messages.js';
 
 	const noopChatActions: WorkspaceChatActions = {
 		requestDelete() {},
@@ -56,6 +58,7 @@
 	const executors = getExecutors();
 	const workspace = getWorkspaceCoordinator();
 	const conversationCommands = getConversationCommands();
+	const notifications = getNotifications();
 	const transcriptCache =
 		untrack(() => providedTranscriptCache) ??
 		new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
@@ -103,6 +106,14 @@
 		if (conversationWorkspacePresented) return;
 		untrack(() => prepareConversationHide?.());
 	});
+
+	async function openTerminal(): Promise<void> {
+		try {
+			await workspace.focusMostRecentTerminalOrCreate();
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.terminal_create_failed());
+		}
+	}
 </script>
 
 <div class="relative flex h-full flex-col" inert={!isInteractive}>
@@ -121,6 +132,7 @@
 					canForkNow={canForkSelectedChatNow}
 					shadow
 					onOpenUserMessageNavigator={conversationCommands.current?.openUserMessageNavigator}
+					onOpenTerminal={() => void openTerminal()}
 					onOpenGitHistory={gitAvailable
 						? () => void gitViews.openHistory({ presentation: 'mobile' })
 						: undefined}

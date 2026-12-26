@@ -22,6 +22,7 @@
 		HOVER_CAPABLE_MEDIA_QUERY,
 		type ChatListDock,
 	} from '$lib/layout/desktop-layout.js';
+	import { withMobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
 
 	const lazyWorkflowModal = () => import('../workflows/WorkflowModal.svelte');
 	const lazySettings = () => import('../settings/Settings.svelte');
@@ -40,6 +41,7 @@
 		getLocalSettings,
 		getNotifications,
 		getSidebarSearch,
+		getTerminalRegistry,
 		getWorkspaceCoordinator,
 		getWorkflowWorkspace,
 		getConversationCommands,
@@ -88,6 +90,7 @@
 	const notifications = getNotifications();
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
+	const terminals = getTerminalRegistry();
 	const workflows = getWorkflowWorkspace();
 	const conversationCommands = getConversationCommands();
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
@@ -200,6 +203,11 @@
 		}
 		return 'chat';
 	});
+	const mobileNavigationExtras = $derived(
+		terminals.orderedSessions.length > 0
+			? withMobileNavigationExtra(localSettings.mobileNavigationExtras, 'terminal', true)
+			: localSettings.mobileNavigationExtras,
+	);
 	const hidesMobileTabBar = $derived(
 		mobileActiveDescriptor
 			? SURFACE_KINDS[surfaceKind(mobileActiveDescriptor)].phoneNavigation !== 'tab-bar'
@@ -805,7 +813,7 @@
 			{#if isMobile && !mobileKeyboardVisible && !hidesMobileTabBar}
 				<BottomTabBar
 					activeItem={mobileActiveTab}
-					extras={localSettings.mobileNavigationExtras}
+					extras={mobileNavigationExtras}
 					onTabChange={handleMobileTabChange}
 					onMenuClick={mobileDrawer.toggle}
 				/>

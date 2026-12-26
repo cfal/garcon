@@ -7,7 +7,7 @@ Terminals are interactive shells on an executor. Use them for tests, builds, log
 
 ## Open a terminal
 
-Open Terminal from a workspace window's add menu or the terminal launcher. Select the host and directory, and confirm the target label before typing. A remote terminal runs with the worker account's privileges and installed tools.
+Open Terminal from a workspace window's add menu or the terminal launcher. On a phone, choose **Open Terminal** in the chat menu. Select the host and directory, and confirm the target label before typing. A remote terminal runs with the worker account's privileges and installed tools.
 
 Place the terminal beside the chat or Git view. Use multiple terminals for separate long-running jobs, while keeping their machine and directory labels visible. Terminal sessions are not coding-agent turns and do not use an API provider model.
 

@@ -28,6 +28,14 @@ import type {
 	SidebarSortMode,
 } from '$lib/sidebar/display/preference-definitions.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
+import type {
+	TerminalClientSession,
+	TerminalRegistry,
+} from '$lib/terminal/sessions/terminal-registry.svelte';
+
+export class AppShellTerminalsState implements Pick<TerminalRegistry, 'orderedSessions'> {
+	orderedSessions = $state.raw<TerminalClientSession[]>([]);
+}
 
 export class AppShellLocalSettingsState implements Pick<
 	LocalSettingsStore,

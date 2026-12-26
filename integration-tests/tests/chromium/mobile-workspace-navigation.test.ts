@@ -186,6 +186,75 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
   });
 }, 120_000);
 
+test('opens a terminal from the mobile chat menu and keeps its tab while it is running', async () => {
+  await withChromiumFixture('mobile-terminal-navigation', async (fixture, markPhase) => {
+    const { page, integration } = fixture;
+    const chatId = integration.newChatId();
+    const started = await integration.client.startDirectChat({
+      chatId,
+      content: 'mobile terminal',
+      projectPath: integration.dirs.project,
+      agent: integration.directAgents.openAi,
+    });
+    await integration.client.waitForTurnTerminal(chatId, started.turnId);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
+    const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+    const chatTab = navigation.getByRole('button', { name: 'Chat', exact: true });
+    const terminalTab = navigation.getByRole('button', { name: 'Terminal', exact: true });
+    const chatMenu = page.locator('[data-mobile-current-chat-menu]').getByRole('button');
+    const terminal = page.locator('[data-workspace-surface-id^="terminal:"]').filter({ visible: true });
+    const openFromMenu = async () => {
+      await chatMenu.click();
+      await page.getByRole('menuitem', { name: 'Open Terminal', exact: true }).click();
+      await terminal.waitFor();
+    };
+    await chatTab.waitFor();
+    expect(await terminalTab.count()).toBe(0);
+
+    markPhase('starting a terminal from the chat menu');
+    await openFromMenu();
+    await terminalTab.waitFor();
+    expect(await terminalTab.getAttribute('aria-current')).toBe('page');
+    const surfaceId = await terminal.getAttribute('data-workspace-surface-id');
+    await terminal.getByRole('status', { name: 'Attached', exact: true }).waitFor();
+    await terminal.locator('.xterm-helper-textarea').focus();
+    await page.keyboard.type('echo mobile-$((40+2))');
+    await page.keyboard.press('Enter');
+    await terminal.locator('.xterm-rows').getByText('mobile-42').first().waitFor();
+
+    markPhase('returning to the same terminal from its tab and from the menu');
+    await chatTab.click();
+    await chatMenu.waitFor();
+    await terminalTab.click();
+    await terminal.waitFor();
+    expect(await terminal.getAttribute('data-workspace-surface-id')).toBe(surfaceId);
+    await chatTab.click();
+    await openFromMenu();
+    expect(await terminal.getAttribute('data-workspace-surface-id')).toBe(surfaceId);
+
+    markPhase('restoring the tab after a reload');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await terminalTab.waitFor();
+
+    markPhase('keeping the tab after leaving a running terminal');
+    await terminalTab.click();
+    await terminal.getByRole('button', { name: 'Exit terminal', exact: true }).click();
+    await chatMenu.waitFor();
+    await terminalTab.click();
+    await terminal.waitFor();
+    expect(await terminal.getAttribute('data-workspace-surface-id')).toBe(surfaceId);
+
+    markPhase('removing the tab when the terminal is terminated');
+    await terminal.getByRole('button', { name: 'View actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Terminate', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminate', exact: true }).click();
+    await terminalTab.waitFor({ state: 'detached' });
+    await chatTab.waitFor();
+    fixture.assertNoBrowserErrors();
+  });
+}, 120_000);
+
 test('keeps mobile workspace commands reachable before selecting a chat', async () => {
   await withChromiumFixture('mobile-workspace-navigation-empty', async ({ page, integration }) => {
     await page.setViewportSize({ width: 320, height: 844 });

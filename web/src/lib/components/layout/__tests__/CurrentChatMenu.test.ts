@@ -180,6 +180,7 @@ describe('CurrentChatMenu', () => {
 	});
 
 	it('renders mobile workspace commands before chat actions and invokes each callback', async () => {
+		const openTerminal = vi.fn();
 		const openHistory = vi.fn();
 		const openCompare = vi.fn();
 		const openTickets = vi.fn();
@@ -188,6 +189,7 @@ describe('CurrentChatMenu', () => {
 		const openPullRequests = vi.fn();
 		render(CurrentChatMenu, {
 			...props(),
+			onOpenTerminal: openTerminal,
 			onOpenGitHistory: openHistory,
 			onOpenGitCompare: openCompare,
 			onOpenTickets: openTickets,
@@ -210,6 +212,7 @@ describe('CurrentChatMenu', () => {
 		const tickets = screen.getByRole('menuitem', { name: m.workspace_open_tickets() });
 		expect(items.indexOf(tickets)).toBe(items.indexOf(compare) + 1);
 		for (const label of [
+			m.workspace_open_terminal(),
 			m.workspace_open_chat_map(),
 			m.workspace_open_chat_canvas(),
 			m.workspace_open_pull_requests(),
@@ -229,6 +232,7 @@ describe('CurrentChatMenu', () => {
 		await fireEvent.click(screen.getByRole('menuitem', { name: m.workspace_open_tickets() }));
 		expect(openTickets).toHaveBeenCalledOnce();
 		for (const [label, callback] of [
+			[m.workspace_open_terminal(), openTerminal],
 			[m.workspace_open_chat_map(), openChatMap],
 			[m.workspace_open_chat_canvas(), openCanvas],
 			[m.workspace_open_pull_requests(), openPullRequests],
@@ -243,6 +247,7 @@ describe('CurrentChatMenu', () => {
 		render(CurrentChatMenu, { ...props(), isMobileLayout: false });
 		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_chat_more_actions() }));
 
+		expect(screen.queryByRole('menuitem', { name: m.workspace_open_terminal() })).toBeNull();
 		expect(screen.queryByRole('menuitem', { name: m.workspace_open_git_history() })).toBeNull();
 		expect(screen.queryByRole('menuitem', { name: m.workspace_open_git_compare() })).toBeNull();
 		expect(screen.queryByRole('menuitem', { name: m.workspace_open_tickets() })).toBeNull();
