@@ -1,4 +1,4 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	ActiveTranscriptState,
@@ -134,13 +134,10 @@ describe('ActiveTranscriptState', () => {
 
 	afterEach(() => vi.restoreAllMocks());
 
-	it.each([
-		{ target: 'initial', shared: false }, { target: 'row', shared: false },
-		{ target: 'initial', shared: true }, { target: 'row', shared: true },
-	] as const)('retires echoes during $target navigation before returning to an echo-less latest page (shared: $shared)', async ({ target, shared }) => {
+	it.each([{ target: 'initial' }, { target: 'row' }] as const)('retires echoes during $target navigation before returning to an echo-less latest page', async ({ target }) => {
 		const cache = new ChatTranscriptCache({ limit: 100 });
 		const overlays = new ConversationTranscriptOverlayStore();
-		const chat = new ActiveTranscriptState(cache, shared ? overlays.forChat('chat-1') : null, {
+		const chat = new ActiveTranscriptState(cache, overlays.forChat('chat-1'), {
 			onRecoveredMessages: (chatId, messages) => { overlays.clearEchoedInputs(chatId, messages); },
 		});
 		const latest = assistantEntries(951, 1000);
@@ -148,8 +145,7 @@ describe('ActiveTranscriptState', () => {
 			lastOrdinal: 1000, pageOldestOrdinal: 951, nextBeforeOrdinal: 951, hasMore: true,
 		});
 		const pending = optimisticInput({ placement: 'live-tail' });
-		if (shared) overlays.upsertOptimisticInput('chat-1', pending, 1000);
-		else chat.upsertOptimisticUserInput(pending);
+		overlays.upsertOptimisticInput('chat-1', pending, 1000);
 		const echo = entry(1, user('guidance', { clientMessageId: pending.clientMessageId }));
 		vi.mocked(getChatMessages).mockImplementation(async request => ({
 			chatId: 'chat-1', limit: request.limit ?? 50,
@@ -173,22 +169,18 @@ describe('ActiveTranscriptState', () => {
 		}
 	});
 
-	it.each([
-		{ direction: 'earlier', shared: false }, { direction: 'later', shared: false },
-		{ direction: 'earlier', shared: true }, { direction: 'later', shared: true },
-	] as const)('retires an optimistic echo from an applied $direction page (shared: $shared)', async ({ direction, shared }) => {
+	it.each([{ direction: 'earlier' }, { direction: 'later' }] as const)('retires an optimistic echo from an applied $direction page', async ({ direction }) => {
 		const cache = new ChatTranscriptCache({ limit: 100 });
 		const overlays = new ConversationTranscriptOverlayStore();
 		const observe = vi.fn((chatId: string, messages: readonly TranscriptMessage[]) => {
 			overlays.clearEchoedInputs(chatId, messages);
 		});
-		const chat = new ActiveTranscriptState(cache, shared ? overlays.forChat('chat-1') : null, { onRecoveredMessages: observe });
+		const chat = new ActiveTranscriptState(cache, overlays.forChat('chat-1'), { onRecoveredMessages: observe });
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(2, assistant('response'))], {
 			lastOrdinal: 3, pageOldestOrdinal: 2, pageNewestOrdinal: 2, nextBeforeOrdinal: 2, hasMore: true,
 		});
 		chat.hasLaterMessages = true;
-		if (shared) overlays.upsertOptimisticInput('chat-1', optimisticInput(), 3);
-		else chat.upsertOptimisticUserInput(optimisticInput());
+		overlays.upsertOptimisticInput('chat-1', optimisticInput(), 3);
 		observe.mockClear();
 		const echo = entry(direction === 'earlier' ? 1 : 3, user('guidance', { clientMessageId: 'msg-1' }));
 		vi.mocked(getChatMessages).mockImplementation(async request => ({
@@ -207,7 +199,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('reuses message projections until their transcript changes', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('Synthetic first response'))], {
 			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
 		});
@@ -228,7 +220,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps question and subagent projections stable when appending unrelated output', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const answer = user('Synthetic answer', { questionReply: {
 			questionId: 'question', question: 'Synthetic question', answer: 'Synthetic answer',
 		} });
@@ -253,7 +245,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('indexes an appended answer and pairs a new subagent call with its earlier retained result', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const result = new ToolResultMessage(TS, 'tool', {}, false);
 		const unrelated = new ToolResultMessage(TS, 'other', {}, false);
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, result), entry(2, unrelated)], {
@@ -270,7 +262,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not scan earlier history for optimistic echoes when no input is pending', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const message = user('Synthetic earlier input', { clientMessageId: 'earlier-input' });
 		const readEarlierMessage = vi.fn(() => message);
 		const messages = [
@@ -291,8 +283,8 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('shares immutable ledger entries across split panels without per-panel proxies', () => {
-		const first = new ActiveTranscriptState();
-		const second = new ActiveTranscriptState();
+		const first = new OverlayBackedTranscript();
+		const second = new OverlayBackedTranscript();
 		const original = entry(1, assistant('Synthetic first response'));
 		const appended = entry(2, assistant('Synthetic second response'));
 		for (const chat of [first, second]) {
@@ -312,7 +304,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('starts with an empty generation cursor', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 
 		expect(chat.getCursor()).toEqual({ transcriptViewId: '', lastOrdinal: 0 });
 		expect(chat.chatMessages).toEqual([]);
@@ -324,14 +316,14 @@ describe('ActiveTranscriptState', () => {
 			{ ordinal: 1, content: 'first', attachmentNames: [] },
 			{ ordinal: 2, content: 'second', attachmentNames: ['image.png'] },
 		];
-		const beforeRestart = new ActiveTranscriptState();
+		const beforeRestart = new OverlayBackedTranscript();
 		beforeRestart.setResendCandidates(candidates);
 
 		beforeRestart.excludeResendCandidate(1);
 		expect(beforeRestart.resendCandidates.map((candidate) => candidate.ordinal)).toEqual([2]);
 		expect(beforeRestart.excludedResendOrdinals).toEqual([1]);
 
-		const afterRestart = new ActiveTranscriptState();
+		const afterRestart = new OverlayBackedTranscript();
 		afterRestart.setResendCandidates(candidates);
 		expect(afterRestart.excludedResendOrdinals).toEqual([]);
 		expect(afterRestart.resendCandidates.map((candidate) => candidate.ordinal)).toEqual([1, 2]);
@@ -359,7 +351,7 @@ describe('ActiveTranscriptState', () => {
 			chatId: 'chat-1',
 			messages: [],
 		});
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 
 		await chat.loadMessages('chat-1');
 
@@ -380,7 +372,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('records applied feed mutations by provenance without counting duplicates', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, assistant('hello'))]);
 		const liveRevision = chat.feedMutationClock.dataRevision;
@@ -420,7 +412,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('applies same-generation messages by ordinal and ignores duplicates', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 
 		expect(
 			applyMessages(chat, 'chat-1', 'generation-1', [
@@ -440,7 +432,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('retains a bottom-pinned live transcript without mutation-time compaction', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messageCount = ACTIVE_TRANSCRIPT_RETENTION_LIMIT + 51;
 
 		applyMessages(chat,
@@ -460,7 +452,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('bounds oversized generation replacements to the recent message window', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-old', [entry(1, assistant('original'))], {
 			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
 		});
@@ -480,7 +472,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('bounds oversized snapshot pages to the recent message window', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messageCount = ACTIVE_TRANSCRIPT_RETENTION_LIMIT + 25;
 		const messages = Array.from({ length: messageCount }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
@@ -501,7 +493,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-UX.05-WEB-UNIT-01] retains expanded live-edge history while selected', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const initial = Array.from({ length: ACTIVE_TRANSCRIPT_RETENTION_LIMIT }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
 		);
@@ -532,7 +524,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-UX.02-WEB-UNIT-01] preserves both loaded edges while detached live history grows', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const initial = Array.from({ length: ACTIVE_TRANSCRIPT_RETENTION_LIMIT }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
 		);
@@ -592,7 +584,7 @@ describe('ActiveTranscriptState', () => {
 		pageOldestOrdinal,
 		pageNewestOrdinal,
 	}) => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -626,7 +618,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.04-WEB-UNIT-01] rejects a later page that overlaps the loaded interval', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 50), {
 			lastOrdinal: 100,
 			pageOldestOrdinal: 1,
@@ -678,7 +670,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-UX.01-WEB-UNIT-01] grows one loaded interval across repeated bidirectional paging', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const total = 400;
 		seedTranscript(chat,
 			'chat-1',
@@ -730,7 +722,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not publish an earlier page to the cache if hidden after transport completes', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(51, 100), {
 			lastOrdinal: 100, pageOldestOrdinal: 51, nextBeforeOrdinal: 51, hasMore: true,
 		});
@@ -750,7 +742,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('stages a fetched earlier page until its application gate opens', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const current = assistantEntries(51, 100);
 		seedTranscript(chat, 'chat-1', 'generation-1', current, {
 			lastOrdinal: 100,
@@ -804,7 +796,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('stages a fetched later page until its application gate opens', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const current = assistantEntries(1, 50);
 		seedTranscript(chat, 'chat-1', 'generation-1', current, {
 			lastOrdinal: 100,
@@ -859,7 +851,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('discards a fetched page whose application gate is invalidated', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const current = assistantEntries(51, 100);
 		seedTranscript(chat, 'chat-1', 'generation-1', current, {
 			lastOrdinal: 100,
@@ -895,7 +887,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.09-WEB-UNIT-01] crosses several hidden raw budgets before delivering visible earlier rows', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(2_001, 2_050), {
 			lastOrdinal: 2_050,
 			pageOldestOrdinal: 2_001,
@@ -951,7 +943,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.09-WEB-UNIT-03] fills one later-page action across sparse raw budgets before mutating the interval', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 50), {
 			lastOrdinal: 2_000,
 			pageOldestOrdinal: 1,
@@ -1002,7 +994,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.09-WEB-UNIT-04] [TLV5-L09.03-WEB-UNIT-01] marks only the active newest request across trailing hidden raw budgets', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const revisionBeforeLoad = chat.feedMutationClock.dataRevision;
 		vi.mocked(getChatMessages)
 			.mockResolvedValueOnce({
@@ -1062,7 +1054,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-L09.03-WEB-BACKGROUND-01] [TLV5-L09.03-WEB-PREVIEW-01] [TLV5-PAGE.09-WEB-BACKGROUND-01] [TLV5-PAGE.09-WEB-WINDOW-PREVIEW-01] fills a rendered panel across hidden raw budgets without activation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		vi.mocked(getChatMessages)
 			.mockResolvedValueOnce({
 				chatId: 'chat-1',
@@ -1116,7 +1108,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.10-WEB-UNIT-01] rejects a stalled raw continuation before mutating the loaded interval', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(251, 300), {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 251,
@@ -1156,7 +1148,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('[TLV5-PAGE.09-WEB-UNIT-02] resumes a hidden-only earlier continuation after chat switch', async () => {
 		const transcriptCache = new ChatTranscriptCache({ limit: 50 });
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(251, 300), {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 251,
@@ -1239,7 +1231,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-UX.03-WEB-UNIT-01] keeps the loaded later edge when earlier paging expands a detached window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -1273,7 +1265,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('fails an earlier page that claims more history without advancing', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(51, assistant('message-51'))], {
 			lastOrdinal: 100,
 			pageOldestOrdinal: 51,
@@ -1301,7 +1293,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('fails an empty earlier page that still claims more history', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(51, assistant('message-51'))], {
 			lastOrdinal: 100,
 			pageOldestOrdinal: 51,
@@ -1324,7 +1316,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('[TLV5-PAGE.06-WEB-UNIT-01] retains an earlier failure while its explicit retry is loading', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(51, assistant('message-51'))], {
 			lastOrdinal: 100,
 			pageOldestOrdinal: 51,
@@ -1362,7 +1354,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('invalidates an earlier page when gap recovery replaces the loaded window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -1406,7 +1398,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('signals generation changes without replacing the current generation', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('old'))]);
 
 		const result = applyMessages(chat, 'chat-1', 'generation-2', [entry(1, assistant('fresh'))]);
@@ -1432,7 +1424,7 @@ describe('ActiveTranscriptState', () => {
 	])(
 		'does not acknowledge an optimistic input from $name',
 		({ transcriptViewId, ordinal, expectedResult }) => {
-			const chat = new ActiveTranscriptState();
+			const chat = new OverlayBackedTranscript();
 			applyMessages(chat, 'chat-1', 'generation-1', [entry(1, assistant('current'))]);
 			chat.upsertOptimisticUserInput(optimisticInput());
 
@@ -1447,7 +1439,7 @@ describe('ActiveTranscriptState', () => {
 	);
 
 	it('places a new optimistic input after the durable tail despite timestamp skew', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [
 			entry(1, new AssistantMessage('2099-01-01T00:00:00.000Z', 'durable tail')),
 		]);
@@ -1464,7 +1456,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves optimistic submission order despite timestamp skew', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		chat.upsertOptimisticUserInput(optimisticInput({
 			clientMessageId: 'msg-first',
 			content: 'first submitted',
@@ -1487,7 +1479,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('places durable rows between the optimistic submissions they separate', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [
 			entry(1, new AssistantMessage('2099-01-01T00:00:00.000Z', 'durable first')),
 		]);
@@ -1521,7 +1513,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('updates an optimistic retry without changing its submission position', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		chat.upsertOptimisticUserInput(optimisticInput({
 			clientMessageId: 'msg-first',
 			content: 'first submitted',
@@ -1549,7 +1541,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps a later optimistic submission after an earlier durable echo', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, assistant('durable tail'))]);
 		chat.upsertOptimisticUserInput(optimisticInput({
 			clientMessageId: 'msg-first',
@@ -1577,7 +1569,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves optimistic gaps while durable echoes and provider rows interleave', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, assistant('durable tail'))]);
 		for (const [clientMessageId, content] of [
 			['msg-a', 'submitted a'],
@@ -1634,7 +1626,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('renders local messages as transient display-only rows', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
 
 		chat.appendLocalNotice('progress', 'local status');
@@ -1646,19 +1638,8 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.visibleRows.at(-1)).toMatchObject({ kind: 'local-notice', noticeType: 'error' });
 	});
 
-	it('clears transient local messages when new server messages apply', () => {
-		const chat = new ActiveTranscriptState();
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
-		chat.appendLocalNotice('progress', 'local status');
-		chat.appendLocalNotice('error', 'local error');
-
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('next'))]);
-
-		expect(chat.visibleRows.map(rowContentOf)).toEqual(['server', 'next']);
-	});
-
 	it('clears transient local messages when an optimistic user input is submitted', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
 		chat.appendLocalNotice('warning', 'Chat interrupted by user.');
 		const noticeBottomRowId = chat.visibleRows.at(-1)?.id;
@@ -1680,7 +1661,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('marks an optimistic row awaiting delivery until the request comes back', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
 		chat.upsertOptimisticUserInput(optimisticInput());
 
@@ -1692,19 +1673,9 @@ describe('ActiveTranscriptState', () => {
 		expect(pendingRow()).not.toHaveProperty('inputStatus');
 	});
 
-	it('keeps transient local messages when replay only overlaps existing server messages', () => {
-		const chat = new ActiveTranscriptState();
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
-		chat.appendLocalNotice('error', 'local error');
-
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('duplicate'))]);
-
-		expect(chat.visibleRows.map(rowContentOf)).toEqual(['server', 'local error']);
-	});
-
 	it('detects same-generation gaps without advancing the cursor', () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('server'))]);
 
 		const result = applyMessages(chat, 'chat-1', 'generation-1', [entry(3, assistant('later'))]);
@@ -1717,7 +1688,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps the current transcript visible while a changed generation reloads', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, user('old'))]);
 		chat.appendLocalNotice('error', 'local error');
 
@@ -1729,7 +1700,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('renders repeated durable user rows as distinct transcript occurrences', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 
 		applyMessages(chat, 'chat-1', 'generation-1', [
 			entry(1, user('once', { clientRequestId: 'req-1' })),
@@ -1741,7 +1712,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('exposes canonical durable and optimistic display row identities', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, user('durable'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -1763,7 +1734,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('fences old snapshot work and buffered rows without blanking the replacement presentation', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, user('Synthetic original'))], {
 			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
 		});
@@ -1782,7 +1753,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('buffers live same-generation messages while a snapshot is loading', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const epoch = chat.beginSnapshotLoad();
 
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('live'))]);
@@ -1802,7 +1773,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('merges a contiguous buffered suffix past a sparse snapshot ceiling', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const current = assistantEntries(177, 226);
 		seedTranscript(chat, 'chat-1', 'generation-1', current, {
 			lastOrdinal: 226,
@@ -1852,39 +1823,14 @@ describe('ActiveTranscriptState', () => {
 		);
 	});
 
-	it('preserves notices created after buffered live messages across successful snapshots', () => {
-		const chat = new ActiveTranscriptState();
-		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-		chat.appendLocalNotice('warning', 'stale notice');
-		const epoch = chat.beginSnapshotLoad();
-
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('live'))]);
-		chat.appendLocalNotice('error', 'newer notice');
-		const result = chat.setFromPage(
-			'chat-1',
-			page({ messages: [entry(1, assistant('existing'))], lastOrdinal: 1 }),
-			epoch,
-		);
-
-		expect(result).toBe('applied');
-		expect(chat.chatMessages.map(contentOf)).toEqual(['existing', 'live']);
-		expect(chat.visibleRows.map(rowContentOf)).toEqual(['existing', 'live', 'newer notice']);
-	});
-
 	it('applies buffered live messages when a snapshot load fails', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		chat.appendLocalNotice('warning', 'stale notice');
 		let rejectSnapshot!: (reason: Error) => void;
 		vi.mocked(getChatMessages).mockReturnValueOnce(
 			new Promise((_resolve, reject) => {
@@ -1897,12 +1843,11 @@ describe('ActiveTranscriptState', () => {
 		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('live'))])).toBe(
 			'applied',
 		);
-		chat.appendLocalNotice('error', 'newer notice');
 		rejectSnapshot(new Error('snapshot unavailable'));
 
 		await expect(snapshotLoad).rejects.toThrow('snapshot unavailable');
 		expect(chat.chatMessages.map(contentOf)).toEqual(['existing', 'live']);
-		expect(chat.visibleRows.map(rowContentOf)).toEqual(['existing', 'live', 'newer notice']);
+		expect(chat.visibleRows.map(rowContentOf)).toEqual(['existing', 'live']);
 		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-1', lastOrdinal: 2 });
 		expect(chat.feedMutationClock.lastRevisionByKind['live-append']).toBeGreaterThan(
 			revisionBeforeLiveMessage,
@@ -1915,7 +1860,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves buffered live messages across overlapping snapshot loads', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -1961,49 +1906,8 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-1', lastOrdinal: 2 });
 	});
 
-	it('preserves notices created after a superseding snapshot starts', async () => {
-		const chat = new ActiveTranscriptState();
-		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-		let resolveFirstSnapshot!: (value: Awaited<ReturnType<typeof getChatMessages>>) => void;
-		let resolveSecondSnapshot!: (value: Awaited<ReturnType<typeof getChatMessages>>) => void;
-		vi.mocked(getChatMessages)
-			.mockReturnValueOnce(
-				new Promise((resolve) => {
-					resolveFirstSnapshot = resolve;
-				}),
-			)
-			.mockReturnValueOnce(
-				new Promise((resolve) => {
-					resolveSecondSnapshot = resolve;
-				}),
-			);
-
-		const firstLoad = chat.loadMessages('chat-1');
-		const secondLoad = chat.loadMessages('chat-1');
-		resolveFirstSnapshot({
-			chatId: 'chat-1',
-			limit: 50,
-			...page({ messages: [entry(1, assistant('existing'))], lastOrdinal: 1 }),
-		});
-		await firstLoad;
-		chat.appendLocalNotice('error', 'newer notice');
-		resolveSecondSnapshot({
-			chatId: 'chat-1',
-			limit: 50,
-			...page({ messages: [entry(1, assistant('existing'))], lastOrdinal: 1 }),
-		});
-
-		await secondLoad;
-		expect(chat.visibleRows.map(rowContentOf)).toEqual(['existing', 'newer notice']);
-	});
-
 	it('clears loading state when switching away from an active snapshot load', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -2034,7 +1938,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not let a stale snapshot failure overwrite the active chat load state', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('one'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -2071,7 +1975,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('surfaces buffered same-generation gaps during snapshot load', () => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const epoch = chat.beginSnapshotLoad();
 
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(5, assistant('later'))]);
@@ -2092,7 +1996,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not install a stale snapshot when buffered messages indicate a new generation', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'current-generation', [entry(1, assistant('current'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -2120,7 +2024,7 @@ describe('ActiveTranscriptState', () => {
 	it.each(['initial', 'latest'] as const)(
 		'preserves snapshot reload ownership when %s navigation races a generation change',
 		async (target) => {
-			const chat = new ActiveTranscriptState();
+			const chat = new OverlayBackedTranscript();
 			seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('current'))], {
 				lastOrdinal: 1,
 				pageOldestOrdinal: 1,
@@ -2179,7 +2083,7 @@ describe('ActiveTranscriptState', () => {
 	);
 
 	it('keeps an optimistic row until its durable client-message echo arrives', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		chat.upsertOptimisticUserInput(optimisticInput());
 
 		expect(chat.optimisticUserInputs).toEqual([optimisticInput()]);
@@ -2193,62 +2097,8 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.displayMessages.map(contentOf)).toEqual(['durable']);
 	});
 
-	it('applies buffered reconnect metadata with its exact live batch', () => {
-		const chat = new ActiveTranscriptState();
-		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('initial'))], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-		chat.appendLocalNotice('warning', 'notice before replay');
-		const replayCandidate = { ordinal: 2, content: 'replay candidate', attachmentNames: [] };
-		const liveCandidate = { ordinal: 3, content: 'live candidate', attachmentNames: ['live.txt'] };
-		const token = chat.beginReconnectReplay('chat-1', 'generation-1');
-
-		expect(
-			chat.applyReconnectReplayPage(
-				token,
-				'chat-1',
-				'generation-1',
-				[entry(2, assistant('replayed'))],
-				2,
-				2,
-				[replayCandidate],
-			),
-		).toBe('applied');
-		chat.appendLocalNotice('warning', 'notice before live batch');
-		expect(
-			chat.applyMessages('chat-1', 'generation-1', [entry(3, assistant('live'))], 3, 3, [
-				liveCandidate,
-			]),
-		).toBe('applied');
-		chat.appendLocalNotice('error', 'notice after live batch');
-
-		expect(chat.entries.map((message) => message.ordinal)).toEqual([1, 2]);
-		expect(chat.resendCandidates).toEqual([replayCandidate]);
-		expect(chat.localNotices.map((notice) => notice.content)).toEqual([
-			'notice before live batch',
-			'notice after live batch',
-		]);
-
-		expect(chat.finishReconnectReplay(token, 'chat-1')).toBe('applied');
-		expect(
-			chat.entries.map((message) => ({
-				ordinal: message.ordinal,
-				content: contentOf(message.message),
-			})),
-		).toEqual([
-			{ ordinal: 1, content: 'initial' },
-			{ ordinal: 2, content: 'replayed' },
-			{ ordinal: 3, content: 'live' },
-		]);
-		expect(chat.resendCandidates).toEqual([liveCandidate]);
-		expect(chat.localNotices.map((notice) => notice.content)).toEqual(['notice after live batch']);
-	});
-
-	it('preserves an expanded detached interval through reconnect replay and buffered live rows', async () => {
-		const chat = new ActiveTranscriptState();
+	it('preserves an expanded detached interval as live rows append', async () => {
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(201, 400), {
 			lastOrdinal: 400,
 			pageOldestOrdinal: 201,
@@ -2272,17 +2122,13 @@ describe('ActiveTranscriptState', () => {
 		await expect(chat.loadEarlierPage('chat-1')).resolves.toBe('loaded');
 		chat.revealAllLoadedMessages();
 
-		const replayToken = chat.beginReconnectReplay('chat-1', 'generation-1');
-		expect(chat.applyReconnectReplayPage(
-			replayToken,
+		expect(applyMessages(
+			chat,
 			'chat-1',
 			'generation-1',
 			assistantEntries(401, 425, (ordinal) =>
 				ordinal === 425 ? 'equal-content' : `message-${ordinal}`,
 			),
-			401,
-			425,
-			[],
 		)).toBe('applied');
 		expect(applyMessages(
 			chat,
@@ -2291,7 +2137,6 @@ describe('ActiveTranscriptState', () => {
 			assistantEntries(426, 427),
 		)).toBe('applied');
 
-		expect(chat.finishReconnectReplay(replayToken, 'chat-1')).toBe('applied');
 		expect(chat.entries.map((message) => message.ordinal)).toEqual(
 			Array.from({ length: 277 }, (_, index) => index + 151),
 		);
@@ -2307,7 +2152,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves an expanded detached prefix when a same-view snapshot overlaps it', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(201, 400), {
 			lastOrdinal: 400,
 			pageOldestOrdinal: 201,
@@ -2396,7 +2241,7 @@ describe('ActiveTranscriptState', () => {
 	])(
 		'preserves immutable ordinal occurrences across a $name same-view snapshot',
 		({ current, snapshot, expected, expectedLoadedThrough, hasLaterMessages }) => {
-			const chat = new ActiveTranscriptState();
+			const chat = new OverlayBackedTranscript();
 			seedTranscript(chat,
 				'chat-1',
 				'generation-1',
@@ -2445,7 +2290,7 @@ describe('ActiveTranscriptState', () => {
 	);
 
 	it('merges an expanded prefix, overlapping snapshot, and buffered live suffix by ordinal', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(201, 400), {
 			lastOrdinal: 400,
 			pageOldestOrdinal: 201,
@@ -2505,7 +2350,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('continues earlier paging from the retained prefix after a same-view snapshot', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(201, 400), {
 			lastOrdinal: 400,
 			pageOldestOrdinal: 201,
@@ -2583,7 +2428,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('bridges every gap between a retained interval and a disjoint same-view snapshot', async () => {
 		const repeatedContent = 'same-text-different-ordinal';
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -2668,7 +2513,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('bridges a disjoint snapshot and live rows buffered behind the retained interval', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -2765,7 +2610,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps a fresh earlier request active after a snapshot invalidates its predecessor', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(201, 400), {
 			lastOrdinal: 400,
 			pageOldestOrdinal: 201,
@@ -2847,56 +2692,14 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.pageStates.earlier.status).toBe('idle');
 	});
 
-	it('retires an obsolete reconnect replay when a replacement snapshot installs', () => {
-		const chat = new ActiveTranscriptState();
-		seedTranscript(chat, 'chat-1', 'generation-old', [entry(1, assistant('old'))], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-		const replayToken = chat.beginReconnectReplay('chat-1', 'generation-old');
-		expect(chat.applyReconnectReplayPage(
-			replayToken,
-			'chat-1',
-			'generation-old',
-			[entry(2, assistant('old replay'))],
-			2,
-			2,
-			[],
-		)).toBe('applied');
-
-		const snapshotEpoch = chat.beginSnapshotLoad();
-		expect(chat.setFromPage(
-			'chat-1',
-			page({
-				transcriptViewId: 'generation-new',
-				messages: [entry(1, assistant('replacement'))],
-				lastOrdinal: 1,
-			}),
-			snapshotEpoch,
-		)).toBe('applied');
-		expect(applyMessages(
-			chat,
-			'chat-1',
-			'generation-new',
-			[entry(2, assistant('replacement live'))],
-		)).toBe('applied');
-
-		expect(chat.chatMessages.map(contentOf)).toEqual(['replacement', 'replacement live']);
-		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-new', lastOrdinal: 2 });
-		expect(chat.finishReconnectReplay(replayToken, 'chat-1')).toBe('stale');
-	});
-
-	it('preserves live rows buffered before a same-view snapshot retires reconnect replay', () => {
-		const chat = new ActiveTranscriptState();
+	it('preserves live rows buffered before a same-view snapshot installs', () => {
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('initial'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		const replayToken = chat.beginReconnectReplay('chat-1', 'generation-1');
 		const snapshotEpoch = chat.beginSnapshotLoad();
 
 		expect(applyMessages(
@@ -2917,18 +2720,16 @@ describe('ActiveTranscriptState', () => {
 
 		expect(chat.chatMessages.map(contentOf)).toEqual(['initial', 'live during snapshot']);
 		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-1', lastOrdinal: 2 });
-		expect(chat.finishReconnectReplay(replayToken, 'chat-1')).toBe('stale');
 	});
 
 	it('preserves replacement-view live rows buffered before its snapshot installs', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-old', [entry(1, assistant('old'))], {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		const replayToken = chat.beginReconnectReplay('chat-1', 'generation-old');
 		const snapshotEpoch = chat.beginSnapshotLoad();
 
 		expect(applyMessages(
@@ -2952,75 +2753,17 @@ describe('ActiveTranscriptState', () => {
 			'replacement live',
 		]);
 		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-new', lastOrdinal: 2 });
-		expect(chat.finishReconnectReplay(replayToken, 'chat-1')).toBe('stale');
-	});
-
-	it('keeps reconnect replay active when a snapshot installation is stale', () => {
-		const chat = new ActiveTranscriptState();
-		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('initial'))], {
-			lastOrdinal: 1,
-			pageOldestOrdinal: 1,
-			nextBeforeOrdinal: null,
-			hasMore: false,
-		});
-		const replayToken = chat.beginReconnectReplay('chat-1', 'generation-1');
-		const staleSnapshotEpoch = chat.beginSnapshotLoad();
-		const currentSnapshotEpoch = chat.beginSnapshotLoad();
-
-		expect(chat.setFromPage(
-			'chat-1',
-			page({
-				transcriptViewId: 'generation-1',
-				messages: [entry(1, assistant('stale snapshot'))],
-				lastOrdinal: 1,
-			}),
-			staleSnapshotEpoch,
-		)).toBe('stale');
-		chat.abortSnapshotLoad(currentSnapshotEpoch);
-		expect(chat.applyReconnectReplayPage(
-			replayToken,
-			'chat-1',
-			'generation-1',
-			[entry(2, assistant('replayed'))],
-			2,
-			2,
-			[],
-		)).toBe('applied');
-		expect(chat.finishReconnectReplay(replayToken, 'chat-1')).toBe('applied');
-
-		expect(chat.chatMessages.map(contentOf)).toEqual(['initial', 'replayed']);
-		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-1', lastOrdinal: 2 });
-	});
-
-	it('clears optimistic rows when a snapshot replaces the transcript view', () => {
-		const chat = new ActiveTranscriptState();
-		applyMessages(chat, 'chat-1', 'generation-1', [entry(1, assistant('current'))]);
-		chat.upsertOptimisticUserInput(optimisticInput());
-		const epoch = chat.beginSnapshotLoad();
-
-		expect(chat.setFromPage(
-			'chat-1',
-			page({
-				transcriptViewId: 'generation-2',
-				messages: [entry(1, assistant('reloaded'))],
-				lastOrdinal: 1,
-			}),
-			epoch,
-		)).toBe('applied');
-
-		expect(chat.optimisticUserInputs).toEqual([]);
-		expect(chat.chatMessages.map(contentOf)).toEqual(['reloaded']);
 	});
 
 	it('persists and activates generation-scoped transcript windows', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		applyMessages(chat, 'chat-1', 'generation-1', [
 			entry(1, user('first')),
 			entry(2, assistant('second')),
 		]);
 		chat.transcriptCache.flush();
 
-		const restored = new ActiveTranscriptState();
+		const restored = new OverlayBackedTranscript();
 		const result = restored.activateChat('chat-1');
 
 		expect(result).toEqual({ count: 2, stale: false });
@@ -3042,7 +2785,7 @@ describe('ActiveTranscriptState', () => {
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 
 		chat.activateChat('chat-1');
 
@@ -3064,7 +2807,7 @@ describe('ActiveTranscriptState', () => {
 			nextBeforeOrdinal: 101,
 			hasMore: true,
 		});
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 
 		chat.activateChat('chat-1');
 
@@ -3085,7 +2828,7 @@ describe('ActiveTranscriptState', () => {
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 
 		chat.activateChat('chat-1');
 
@@ -3104,7 +2847,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not narrow a partial window while checking for loaded earlier rows', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messages = Array.from({ length: 51 }, (_, index) =>
 			entry(index + 50, assistant(`message-${index + 50}`)),
 		);
@@ -3125,7 +2868,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps every explicitly revealed row visible as live messages append', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messages = Array.from({ length: 175 }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
 		);
@@ -3155,7 +2898,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves a partially expanded visible start across a same-view snapshot', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 200), {
 			lastOrdinal: 200,
 			pageOldestOrdinal: 1,
@@ -3192,7 +2935,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('preserves a partially expanded visible start through transient row settlement', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 200), {
 			lastOrdinal: 200,
 			pageOldestOrdinal: 1,
@@ -3227,7 +2970,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not re-arm expanded-window growth from replacement-generation count slack', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3281,7 +3024,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('retains expanded-window growth across a same-generation snapshot', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messages = Array.from({ length: 175 }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
 		);
@@ -3315,7 +3058,7 @@ describe('ActiveTranscriptState', () => {
 	it.each([0, 20])(
 		'permanently completes an initially loaded %i-message snapshot before later growth',
 		(messageCount) => {
-			const chat = new ActiveTranscriptState();
+			const chat = new OverlayBackedTranscript();
 			chat.activateChat('chat-1');
 			const epoch = chat.beginSnapshotLoad();
 			chat.setFromPage(
@@ -3349,7 +3092,7 @@ describe('ActiveTranscriptState', () => {
 	);
 
 	it('bounds the first loaded window when a switched chat is not cached yet', () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const messages = Array.from({ length: 100 }, (_, index) =>
 			entry(index + 1, assistant(`message-${index + 1}`)),
 		);
@@ -3374,7 +3117,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('loads only the first page for initial-prompt navigation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3414,7 +3157,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('pages forward from the initial window until it rejoins the live transcript', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3491,7 +3234,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('chases live messages that arrive while paging forward from the initial window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3570,7 +3313,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('coalesces concurrent forward page requests for the detached window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3625,7 +3368,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps a failed later page directional and retryable', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3676,7 +3419,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps the reconnect cursor behind an unseen initial-window server head', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3720,7 +3463,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps the latest window when Bottom supersedes a pending Initial request', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const latestWindow = Array.from({ length: 50 }, (_, index) =>
 			entry(index + 51, assistant(`latest-${index + 51}`)),
 		);
@@ -3760,7 +3503,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('discards a pending window navigation after explicit invalidation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const latestWindow = Array.from({ length: 50 }, (_, index) =>
 			entry(index + 51, assistant(`latest-${index + 51}`)),
 		);
@@ -3800,7 +3543,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps the initial window when Initial supersedes a pending Bottom request', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3850,7 +3593,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('ignores a stale Bottom rejection after Initial restores the existing initial window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3884,7 +3627,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('keeps live messages in the latest cache while viewing the initial page', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3908,7 +3651,6 @@ describe('ActiveTranscriptState', () => {
 
 		await chat.navigateToWindow('chat-1', 'initial');
 		chat.upsertOptimisticUserInput(optimisticInput({ content: 'optimistic-tail' }));
-		chat.appendLocalNotice('progress', 'tail-only status');
 		expect(chat.visibleRows).toHaveLength(50);
 		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(101, assistant('live-tail'))])).toBe(
 			'applied',
@@ -3943,7 +3685,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('replays live messages that arrive while restoring the latest window', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -3989,8 +3731,8 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.getCursor()).toEqual({ transcriptViewId: 'generation-1', lastOrdinal: 101 });
 	});
 
-	it('keeps the newest resend candidates when live rows overtake a latest-window response', async () => {
-		const chat = new ActiveTranscriptState();
+	it('keeps live rows that overtake a latest-window response', async () => {
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4006,16 +3748,6 @@ describe('ActiveTranscriptState', () => {
 		chat.hasEarlierMessages = false;
 		chat.hasLaterMessages = true;
 		chat.visibleMessageCount = 50;
-		const responseCandidate = {
-			ordinal: 45,
-			content: 'candidate captured with the response',
-			attachmentNames: [],
-		};
-		const liveCandidate = {
-			ordinal: 101,
-			content: 'candidate published with the live row',
-			attachmentNames: ['live.txt'],
-		};
 		let resolveLatest!: (value: Awaited<ReturnType<typeof getChatMessages>>) => void;
 		vi.mocked(getChatMessages).mockReturnValueOnce(
 			new Promise((resolve) => {
@@ -4024,16 +3756,7 @@ describe('ActiveTranscriptState', () => {
 		);
 
 		const latest = chat.navigateToWindow('chat-1', 'latest');
-		expect(
-			chat.applyMessages(
-				'chat-1',
-				'generation-1',
-				[entry(101, assistant('live'))],
-				101,
-				101,
-				[liveCandidate],
-			),
-		).toBe('applied');
+		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(101, assistant('live'))])).toBe('applied');
 		resolveLatest({
 			chatId: 'chat-1',
 			limit: 50,
@@ -4044,19 +3767,17 @@ describe('ActiveTranscriptState', () => {
 				lastOrdinal: 100,
 				pageOldestOrdinal: 51,
 				hasMore: true,
-				resendCandidates: [responseCandidate],
 			}),
 		});
 
 		await expect(latest).resolves.toBe('loaded');
 		expect(chat.entries.at(-1)).toMatchObject({ ordinal: 101, message: { content: 'live' } });
-		expect(chat.resendCandidates).toEqual([liveCandidate]);
 	});
 
 	it.each([
 		{
 			name: 'add',
-			mutate: (chat: ActiveTranscriptState) =>
+			mutate: (chat: OverlayBackedTranscript) =>
 				chat.upsertOptimisticUserInput(
 					optimisticInput({
 						clientMessageId: 'msg-2',
@@ -4075,19 +3796,19 @@ describe('ActiveTranscriptState', () => {
 		},
 		{
 			name: 'update',
-			mutate: (chat: ActiveTranscriptState) =>
+			mutate: (chat: OverlayBackedTranscript) =>
 				chat.upsertOptimisticUserInput(optimisticInput({ content: 'updated' })),
 			expected: [optimisticInput({ content: 'updated' })],
 		},
 		{
 			name: 'clear',
-			mutate: (chat: ActiveTranscriptState) => chat.clearOptimisticUserInput('chat-1', 'msg-1'),
+			mutate: (chat: OverlayBackedTranscript) => chat.clearOptimisticUserInput('chat-1', 'msg-1'),
 			expected: [],
 		},
 	])(
 		'preserves an optimistic-input $name while restoring the latest window',
 		async ({ mutate, expected }) => {
-			const chat = new ActiveTranscriptState();
+			const chat = new OverlayBackedTranscript();
 			seedTranscript(chat,
 				'chat-1',
 				'generation-1',
@@ -4130,7 +3851,7 @@ describe('ActiveTranscriptState', () => {
 	);
 
 	it('discards an earlier page invalidated by explicit navigation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const latestWindow = Array.from({ length: 50 }, (_, index) =>
 			entry(index + 51, assistant(`message-${index + 51}`)),
 		);
@@ -4182,7 +3903,7 @@ describe('ActiveTranscriptState', () => {
 			nextBeforeOrdinal: null,
 			hasMore: false,
 		});
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4222,7 +3943,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('lets a new chat paginate while the previous chat page request is still pending', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4304,7 +4025,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('loads a new chat initial page while the previous chat page request is pending', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4375,7 +4096,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('rejects an old page after switching away and back to the same chat generation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const latestWindow = Array.from({ length: 50 }, (_, index) =>
 			entry(index + 51, assistant(`chat-1-message-${index + 51}`)),
 		);
@@ -4457,7 +4178,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('does not share or apply a page request from a replaced generation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4532,7 +4253,7 @@ describe('ActiveTranscriptState', () => {
 	});
 
 	it('detaches an earlier-page request when a buffered batch changes generation', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const latestWindow = Array.from({ length: 50 }, (_, index) =>
 			entry(index + 51, assistant(`message-${index + 51}`)),
 		);
@@ -4614,7 +4335,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('keeps loaded earlier selected messages while the shared cache stays windowed', () => {
 		const transcriptCache = new ChatTranscriptCache({ limit: 2 });
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 
 		seedTranscript(chat,
 			'chat-1',
@@ -4634,7 +4355,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('parks committed rows buffered by an obsolete snapshot and rejects its late result', () => {
 		const transcriptCache = new ChatTranscriptCache({ limit: 2 });
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 1), {
 			lastOrdinal: 1,
 			pageOldestOrdinal: 1,
@@ -4659,7 +4380,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('[TLV5-UX.17-WEB-UNIT-04] discards an expanded interval on chat switch and restores only the exact bounded tail', () => {
 		const transcriptCache = new ChatTranscriptCache({ limit: 3 });
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 		seedTranscript(chat,
 			'chat-1',
 			'generation-1',
@@ -4686,7 +4407,7 @@ describe('ActiveTranscriptState', () => {
 
 	it('retains the durable uncompacted carryover notice across chat switches', () => {
 		const transcriptCache = new ChatTranscriptCache({ limit: 3 });
-		const chat = new ActiveTranscriptState(transcriptCache);
+		const chat = new OverlayBackedTranscript(transcriptCache);
 		const notice = new TranscriptNoticeMessage(
 			TS,
 			'Earlier chat history was small enough to carry over as context.',
@@ -4704,67 +4425,6 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.activateChat('chat-1')).toEqual({ count: 2, stale: false });
 		expect(chat.entries).toEqual([entry(1, assistant('source answer')), entry(2, notice)]);
 	});
-});
-
-describe('server notices', () => {
-	it('appends immediately for the active chat', () => {
-		const chat = new ActiveTranscriptState();
-		chat.activateChat('chat-1');
-
-		chat.appendServerNotice('chat-1', 'warning', 'active warning');
-
-		expect(chat.localNotices.map((notice) => notice.content)).toEqual(['active warning']);
-	});
-
-	it('retains a background notice and surfaces it exactly once on activation', () => {
-		const chat = new ActiveTranscriptState();
-		chat.activateChat('chat-1');
-
-		chat.appendServerNotice('chat-2', 'warning', 'background warning');
-		expect(chat.localNotices).toEqual([]);
-
-		chat.activateChat('chat-2');
-		expect(chat.localNotices.map((notice) => [notice.noticeType, notice.content])).toEqual([
-			['warning', 'background warning'],
-		]);
-
-		chat.activateChat('chat-1');
-		expect(chat.localNotices).toEqual([]);
-		chat.activateChat('chat-2');
-		expect(chat.localNotices).toEqual([]);
-	});
-
-	it('never surfaces a notice in another chat during rapid switching', () => {
-		const chat = new ActiveTranscriptState();
-		chat.activateChat('chat-1');
-		chat.activateChat('chat-2');
-
-		chat.appendServerNotice('chat-1', 'error', 'late failure for chat-1');
-		expect(chat.localNotices).toEqual([]);
-
-		chat.activateChat('chat-3');
-		expect(chat.localNotices).toEqual([]);
-
-		chat.activateChat('chat-1');
-		expect(chat.localNotices.map((notice) => [notice.noticeType, notice.content])).toEqual([
-			['error', 'late failure for chat-1'],
-		]);
-	});
-
-	it('bounds retained notices per background chat to the newest entries', () => {
-		const chat = new ActiveTranscriptState();
-		chat.activateChat('chat-1');
-		for (let index = 0; index < 10; index += 1) {
-			chat.appendServerNotice('chat-2', 'warning', `notice-${index}`);
-		}
-
-		chat.activateChat('chat-2');
-
-		expect(chat.localNotices.map((notice) => notice.content)).toEqual(
-			Array.from({ length: 8 }, (_, index) => `notice-${index + 2}`),
-		);
-	});
-
 });
 
 describe('Garcon Script orphan request window', () => {
@@ -4809,7 +4469,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('reveals buffered earlier rows and merges the orphan without a network fetch', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		const entries = [
 			requestEntry(),
 			...assistantEntries(6, 119),
@@ -4828,7 +4488,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('stops after a validated response spans the target ordinal and applies the contiguous prefix', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 275)], {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 300,
@@ -4854,7 +4514,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('preserves a prepended prefix when a live row appends during the load', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 225)], {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 300,
@@ -4892,7 +4552,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('caps sparse non-combined raw pages at five responses and merges a fifth-page request', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 60)], {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 300,
@@ -4913,7 +4573,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('reports cap-reached when a sparse request would need a sixth raw response', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 30)], {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 300,
@@ -4931,7 +4591,7 @@ describe('Garcon Script orphan request window', () => {
 	});
 
 	it('cancels a held sparse page when the active chat changes', async () => {
-		const chat = new ActiveTranscriptState();
+		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', view, [resultEntry(300)], {
 			lastOrdinal: 300,
 			pageOldestOrdinal: 300,

@@ -8,6 +8,7 @@ import {
 	type ChatLoadMessagesOptions,
 	type ChatRestoreResult,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
+import { EMPTY_TRANSCRIPT_OVERLAY } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import type { LocalNoticeSource, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import type { OptimisticUserInput, QueuedSteerReceipt } from '$lib/chat/transcript/optimistic-user-input.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
@@ -25,7 +26,7 @@ export class CurrentConversationPanelTranscript implements ActiveTranscriptPort 
 		},
 	) {
 		this.transcriptCache = options.panels.transcriptCache;
-		this.#fallback = new ActiveTranscriptState(this.transcriptCache, null, {
+		this.#fallback = new ActiveTranscriptState(this.transcriptCache, EMPTY_TRANSCRIPT_OVERLAY, {
 			onRecoveredMessages: options.panels.observeRecoveredMessages,
 			onSnapshotResendCandidates: (chatId, candidates, frontier) => {
 				options.panels.publishSnapshotResendCandidates(chatId, candidates, frontier);

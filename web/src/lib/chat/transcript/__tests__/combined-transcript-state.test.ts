@@ -1,4 +1,4 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	AssistantMessage,
@@ -58,7 +58,7 @@ function wideAnchorInterval(): TranscriptMessage[] {
 function fixture(combined = true) {
 	const cache = new ChatTranscriptCache({ limit: 100 });
 	caches.add(cache);
-	const transcript = new ActiveTranscriptState(cache, null, {
+	const transcript = new OverlayBackedTranscript(cache, {
 		combineMessages: combined,
 	});
 	cleanups.push(() => transcript.clearMessages());
@@ -2154,7 +2154,7 @@ describe('combined transcript intervals', () => {
 
 	it('prevents reverse-order peer snapshots from regressing the shared receipt cache', async () => {
 		const { transcript: first, cache } = fixture();
-		const second = new ActiveTranscriptState(cache, null, { combineMessages: true });
+		const second = new OverlayBackedTranscript(cache, { combineMessages: true });
 		cleanups.push(() => second.clearMessages());
 		second.activateChat(chatId);
 		const response = Promise.withResolvers<TranscriptAnchorPage>();

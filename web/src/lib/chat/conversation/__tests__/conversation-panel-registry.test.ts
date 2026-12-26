@@ -922,6 +922,82 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it('shows a server notice only in the chat it belongs to', () => {
+		const { cache, registry } = fixture({ getSelectedChatId: () => 'chat-2' });
+		seed(cache);
+		seed(cache, 'chat-2');
+		registry.reconcile([
+			presentation('chat-view:window-left', 'chat-1'),
+			presentation('chat-view:window-right', 'chat-2'),
+		]);
+		registry.appendServerNotice('chat-1', 'error', 'late failure');
+		expect(registry.panel('chat-view:window-left')!.transcript.localNotices).toHaveLength(1);
+		expect(registry.panel('chat-view:window-right')!.transcript.localNotices).toEqual([]);
+		cache.flush();
+	});
+
+	it('keeps notices and resend choices of a live commit that waits for a reconnect replay', () => {
+		const { cache, registry, overlays } = fixture();
+		seed(cache);
+		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
+		const overlay = overlays.forChat('chat-1');
+		const commit = (ordinal: number) => ({
+			chatId: 'chat-1', transcriptViewId: 'view-1', messages: [message(ordinal)],
+			firstOrdinal: ordinal, lastOrdinal: ordinal, resendCandidates: [candidate(ordinal)],
+			noticeRevision: registry.noticeRevisionFor('chat-1'),
+		});
+		const shown = () => overlay.notices.map((notice) => notice.content);
+		registry.appendLocalNotice('chat-1', 'warning', 'before replay');
+		const token = registry.beginReconnectReplay('chat-1', 'view-1');
+		expect(registry.applyReconnectReplayPage(token, 'chat-1', commit(2))).toBe('applied');
+		registry.appendLocalNotice('chat-1', 'warning', 'before live commit');
+		registry.applyCommittedBatch(commit(3));
+		registry.appendLocalNotice('chat-1', 'warning', 'after live commit');
+
+		expect(overlay.resendCandidates).toEqual([candidate(2)]);
+		expect(shown()).toEqual(['before live commit', 'after live commit']);
+		expect(registry.finishReconnectReplay(token, 'chat-1')).toBe('applied');
+		expect(overlay.resendCandidates).toEqual([candidate(3)]);
+		expect(shown()).toEqual(['after live commit']);
+		cache.flush();
+	});
+
+	it('keeps the newest resend choices and clears old progress when a live commit overtakes the latest page', async () => {
+		const { cache, registry, overlays } = fixture();
+		const rows = (first: number, last: number) =>
+			Array.from({ length: last - first + 1 }, (_, index) => message(first + index));
+		cache.replace('chat-1', 'view-1', rows(51, 100), 100, 51);
+		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
+		const { transcript } = registry.panel('chat-view:window-left')!;
+		const overlay = overlays.forChat('chat-1');
+		const response = (first: number, last: number, resendCandidates: ResendCandidate[] = []) => ({
+			chatId: 'chat-1', limit: 50, historyState: { kind: 'complete' as const }, transcriptViewId: 'view-1',
+			messages: rows(first, last), lastOrdinal: 100, pageOldestOrdinal: first, pageNewestOrdinal: last,
+			nextBeforeOrdinal: first === 1 ? null : first, hasMore: first !== 1, resendCandidates,
+		});
+		const latest = Promise.withResolvers<ReturnType<typeof response>>();
+		vi.spyOn(chatsApi, 'getChatMessages')
+			.mockResolvedValueOnce(response(1, 50))
+			.mockReturnValueOnce(latest.promise);
+		await expect(transcript.navigateToWindow('chat-1', 'initial')).resolves.toBe('loaded');
+		registry.appendLocalNotice('chat-1', 'progress', 'old progress');
+		expect(transcript.visibleRows.at(-1)).toMatchObject({ kind: 'message', ordinal: 50 });
+
+		const returning = transcript.navigateToWindow('chat-1', 'latest');
+		registry.applyCommittedBatch({
+			chatId: 'chat-1', transcriptViewId: 'view-1', messages: [message(101)],
+			firstOrdinal: 101, lastOrdinal: 101, resendCandidates: [candidate(101)],
+			noticeRevision: registry.noticeRevisionFor('chat-1'),
+		});
+		latest.resolve(response(51, 100, [candidate(45)]));
+
+		await expect(returning).resolves.toBe('loaded');
+		expect(transcript.visibleRows.at(-1)).toMatchObject({ kind: 'message', ordinal: 101 });
+		expect(overlay.resendCandidates).toEqual([candidate(101)]);
+		registry.destroy();
+		cache.flush();
+	});
+
 	it.each(['abort', 'abort-all', 'supersede'] as const)('fences snapshots when %s discards buffered live commits', operation => {
 		const { cache, registry } = fixture();
 		seed(cache);

@@ -1,10 +1,12 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import {
+	OverlayBackedTranscript,
+	seedTranscript,
+} from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getChatMessages } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { AssistantMessage } from '$shared/chat-types';
 import type { ChatHistoryResponse, CompleteChatHistoryResponse } from '$shared/chat-view';
-import { ActiveTranscriptState } from '../active-transcript-state.svelte.js';
 
 vi.mock('$lib/api/chats.js', () => ({ getChatMessages: vi.fn() }));
 const target = { chatId: '1000000000000001', transcriptViewId: 'view-one', ordinal: 100 };
@@ -28,7 +30,7 @@ function page(): CompleteChatHistoryResponse {
 	};
 }
 function fixture() {
-	const transcript = new ActiveTranscriptState();
+	const transcript = new OverlayBackedTranscript();
 	seedTranscript(transcript, target.chatId, target.transcriptViewId, [row(1000)], {
 		lastOrdinal: 1000,
 		pageOldestOrdinal: 1000,

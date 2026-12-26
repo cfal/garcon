@@ -128,20 +128,4 @@ describe('transcript reconnect replay state', () => {
 			expect(replay.finish(token, 'chat-1')).toBe('stale');
 		},
 	);
-
-	it('drops buffered work when the owning transcript state resets', () => {
-		const applied: TranscriptBufferedBatch[] = [];
-		const replay = new TranscriptReconnectReplayState((_chatId, appliedBatch) => {
-			applied.push(appliedBatch);
-			return 'applied';
-		});
-		const token = replay.begin('chat-1', 'view-1');
-		expect(replay.buffer('chat-1', batch(2, 'discarded'))).toBe(true);
-
-		replay.reset();
-
-		expect(replay.finish(token, 'chat-1')).toBe('stale');
-		expect(applied).toEqual([]);
-		expect(replay.buffer('chat-1', batch(3, 'ordinary'))).toBe(false);
-	});
 });

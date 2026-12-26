@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+	import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
@@ -9,7 +9,6 @@
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 	import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
-	import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -41,7 +40,7 @@
 
 	interface Props {
 		scriptPolicyTarget?: LiveScriptPolicyTarget;
-		transcript?: ActiveTranscriptState;
+		transcript?: OverlayBackedTranscript;
 		isVisible?: boolean;
 		onCoverageChange?: () => void;
 		onViewportPortChange?: (port: ConversationViewportPort | null) => void;
@@ -92,7 +91,7 @@
 	const initialChatContext = untrack(() => chatContext);
 	const pendingPermissions: PendingPermissionRequest[] = [];
 
-	const chatState = untrack(() => transcript ?? new ActiveTranscriptState());
+	const chatState = untrack(() => transcript ?? new OverlayBackedTranscript());
 	function replaceThinkingTranscript(viewId: string): void {
 		seedTranscript(chatState, 'chat-1', viewId, [
 			{ ordinal: 1, message: new ThinkingMessage('2026-07-01T00:00:00.000Z', 'Synthetic thinking body') },

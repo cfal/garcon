@@ -2,14 +2,11 @@ import type { ChatMessage } from '$shared/chat-types';
 import type { ChatHistoryState, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import { ActiveTranscriptRowIndex } from './active-transcript-row-index.svelte.js';
 import { displayLocalNotices } from './degraded-history-notice.js';
-import type { LocalNoticeRow, LocalNoticeType } from './local-notice.js';
+import type { LocalNoticeRow } from './local-notice.js';
 import type { OptimisticUserInput } from './optimistic-user-input.js';
 import { ConversationFeedMutationState } from './conversation-feed-mutation-state.svelte.js';
 import type { ConversationTranscriptOverlayView } from './conversation-transcript-overlay-store.svelte.js';
-import { TranscriptNoticeFeed } from './transcript-notice-feed.svelte.js';
-import { TranscriptOptimisticInputs } from './transcript-optimistic-inputs.svelte.js';
 import { idlePageState, type TranscriptPageDirection, type TranscriptPageState } from './transcript-page-progress.js';
-import { TranscriptResendCandidates } from './transcript-resend-candidates.svelte.js';
 import {
 	echoedClientMessageIds,
 	hasEarlierTranscriptRowsToReveal,
@@ -56,13 +53,9 @@ export class ActiveTranscriptPresentationState {
 	loadError = $state<string | null>(null);
 	historyState = $state<ChatHistoryState>({ kind: 'complete' });
 
-	#standaloneResend?: TranscriptResendCandidates;
-	#standaloneNotices?: TranscriptNoticeFeed;
-	#standaloneOptimisticInputs?: TranscriptOptimisticInputs;
 	protected readonly feedMutations = new ConversationFeedMutationState();
 	protected expandedVisibleStartOrdinal: number | null = null;
 
-	readonly #sharedOverlay: ConversationTranscriptOverlayView | null;
 	#chatMessages = $derived(this.entries.map((entry) => entry.message));
 	#echoedClientMessageIds = $derived(echoedClientMessageIds(this.entries));
 	#visibleOptimisticInputs = $derived.by(() => {
@@ -74,18 +67,18 @@ export class ActiveTranscriptPresentationState {
 	#displayLocalNotices = $derived(
 		displayLocalNotices(this.hasLaterMessages, this.historyState, this.localNotices),
 	);
-	#displayRows = $derived(transcriptDisplayRows({
+	#displayRows = $derived.by(() => transcriptDisplayRows({
 		entries: this.entries,
 		transcriptViewId: this.transcriptViewId,
 		optimisticInputs: this.visibleOptimisticInputs,
-		optimisticAfterOrdinals: this.optimisticAfterOrdinals,
+		optimisticAfterOrdinals: this.overlay.optimisticAfterOrdinals,
 		notices: this.#displayLocalNotices,
 	}));
 	#visibleRows = $derived.by(() => this.combineMessages ? this.#displayRows : visibleTranscriptRows({
 		entries: this.entries,
 		transcriptViewId: this.transcriptViewId,
 		optimisticInputs: this.visibleOptimisticInputs,
-		optimisticAfterOrdinals: this.optimisticAfterOrdinals,
+		optimisticAfterOrdinals: this.overlay.optimisticAfterOrdinals,
 		notices: this.#displayLocalNotices,
 		visibleCount: this.visibleMessageCount,
 	}));
@@ -93,70 +86,24 @@ export class ActiveTranscriptPresentationState {
 
 	combineMessages = $state(false);
 
-	constructor(sharedOverlay: ConversationTranscriptOverlayView | null, combineMessages = false) {
+	constructor(private readonly overlay: ConversationTranscriptOverlayView, combineMessages = false) {
 		this.combineMessages = combineMessages;
-		this.#sharedOverlay = sharedOverlay;
-	}
-
-	protected get usesSharedOverlay(): boolean {
-		return this.#sharedOverlay !== null;
-	}
-
-	protected get resend(): TranscriptResendCandidates {
-		return this.#standaloneResend ??= new TranscriptResendCandidates();
-	}
-
-	protected get notices(): TranscriptNoticeFeed {
-		return this.#standaloneNotices ??= new TranscriptNoticeFeed();
-	}
-
-	protected get optimisticInputs(): TranscriptOptimisticInputs {
-		return this.#standaloneOptimisticInputs ??= new TranscriptOptimisticInputs(() => {
-			this.growExpandedVisibleWindow();
-			this.feedMutations.record('presentation-structure');
-		});
-	}
-
-	protected get noticeRevision(): number {
-		return this.#sharedOverlay?.noticeRevision ?? this.notices.revision;
-	}
-
-	private get optimisticAfterOrdinals(): ReadonlyMap<string, number> {
-		return (
-			this.#sharedOverlay?.optimisticAfterOrdinals ??
-			this.optimisticInputs.afterOrdinalByClientMessageId
-		);
 	}
 
 	get localNotices(): readonly (LocalNoticeRow & { revision: number })[] {
-		return this.#sharedOverlay?.notices ?? this.notices.rows;
+		return this.overlay.notices;
 	}
 
 	get optimisticUserInputs(): readonly OptimisticUserInput[] {
-		return this.#sharedOverlay?.optimisticInputs ?? this.optimisticInputs.rows;
+		return this.overlay.optimisticInputs;
 	}
 
 	get resendCandidates(): readonly ResendCandidate[] {
-		return this.#sharedOverlay?.includedResendCandidates ?? this.resend.included;
+		return this.overlay.includedResendCandidates;
 	}
 
 	get excludedResendOrdinals(): readonly number[] {
-		return this.#sharedOverlay?.excludedResendOrdinals ?? this.resend.excludedOrdinals;
-	}
-
-	setResendCandidates(candidates: readonly ResendCandidate[]): void {
-		if (this.#sharedOverlay) return;
-		this.resend.replace(candidates);
-	}
-
-	excludeResendCandidate(ordinal: number): void {
-		if (this.#sharedOverlay) return;
-		this.resend.exclude(ordinal);
-	}
-
-	clearResendExclusions(): void {
-		if (this.#sharedOverlay) return;
-		this.resend.clearExclusions();
+		return this.overlay.excludedResendOrdinals;
 	}
 
 	get chatMessages(): ChatMessage[] {
@@ -193,48 +140,6 @@ export class ActiveTranscriptPresentationState {
 
 	get visibleOptimisticInputs(): OptimisticUserInput[] {
 		return this.#visibleOptimisticInputs;
-	}
-
-	appendLocalNotice(noticeType: LocalNoticeType, content: string): void {
-		if (this.#sharedOverlay) return;
-		this.notices.append(noticeType, content);
-		this.growExpandedVisibleWindow();
-		this.feedMutations.record('presentation-structure');
-	}
-
-	appendServerNotice(chatId: string, noticeType: LocalNoticeType, content: string): void {
-		if (this.#sharedOverlay) return;
-		if (chatId === this.activeChatId) this.appendLocalNotice(noticeType, content);
-		else this.notices.retain(chatId, noticeType, content);
-	}
-
-	protected drainServerNotices(chatId: string): void {
-		if (this.#sharedOverlay || !this.notices.drain(chatId)) return;
-		this.growExpandedVisibleWindow();
-		this.feedMutations.record('presentation-structure');
-	}
-
-	clearLocalNotices(throughRevision?: number): void {
-		if (this.#sharedOverlay || !this.notices.clearThrough(throughRevision)) return;
-		this.growExpandedVisibleWindow();
-		this.feedMutations.record('presentation-structure');
-	}
-
-	upsertOptimisticUserInput(input: OptimisticUserInput): void {
-		if (this.#sharedOverlay) return;
-		this.clearLocalNotices();
-		if (this.#echoedClientMessageIds.has(input.clientMessageId)) return;
-		this.optimisticInputs.upsert(input, this.lastOrdinal);
-	}
-
-	markOptimisticUserInputDelivered(chatId: string, clientMessageId: string): void {
-		if (this.#sharedOverlay) return;
-		this.optimisticInputs.markDelivered(chatId, clientMessageId);
-	}
-
-	clearOptimisticUserInput(chatId: string, clientMessageId: string): void {
-		if (this.#sharedOverlay) return;
-		this.optimisticInputs.clear(chatId, clientMessageId);
 	}
 
 	revealEarlierLoadedRows(): boolean {

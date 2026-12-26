@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import PromptComposer from '../PromptComposer.svelte';
@@ -26,7 +27,6 @@
 		setChatDrafts,
 	} from '$lib/context';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
-	import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { AppShellStore } from '$lib/stores/app-shell.svelte';
@@ -196,7 +196,7 @@
 			composer.draftRestoreRequest = { chatId, requestId: 0 };
 		});
 	});
-	const transcript = new ActiveTranscriptState();
+	const transcript = new OverlayBackedTranscript();
 
 	export function getComposerContentRevision(): number {
 		return composer.contentRevision;

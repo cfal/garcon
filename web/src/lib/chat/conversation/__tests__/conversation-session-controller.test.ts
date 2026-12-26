@@ -37,7 +37,7 @@ import {
 } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
-import { ActiveTranscriptState, type ChatLoadMessagesOptions } from '$lib/chat/transcript/active-transcript-state.svelte.js';
+import { type ChatLoadMessagesOptions } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { AssistantMessage, type ChatMessage } from '$shared/chat-types';
 import type { CompleteChatHistoryResponse } from '$shared/chat-view';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
@@ -50,6 +50,7 @@ import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { OptimisticUserInput } from '$lib/chat/transcript/optimistic-user-input.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationUiState } from '../conversation-ui-state.svelte.js';
+import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 describe('ConversationSessionController', () => {
 	const turnReplyActions = ['start', 'run', 'fork-run', 'self-handoff', 'plan approval'] as const;
@@ -760,7 +761,7 @@ describe('ConversationSessionController', () => {
 	it('retries a panel through its shared snapshot loader without using the selected projection', async () => {
 		const { deps } = createDeps();
 		deps.sessions.selectedChatId = 'chat-2';
-		const panelTranscript = new ActiveTranscriptState();
+		const panelTranscript = new OverlayBackedTranscript();
 		panelTranscript.activateChat('chat-1');
 		const panelLoad = vi.spyOn(panelTranscript, 'loadMessages').mockResolvedValue([]);
 		const loadPanelSnapshot = vi.fn(async (options: ChatLoadMessagesOptions) => {

@@ -51,6 +51,7 @@ import {
 	type TranscriptAnchorRequest,
 	type TranscriptAnchorResponse,
 } from '$shared/transcript-anchor-page';
+import { OverlayBackedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 
 vi.mock('$lib/api/chats.js', () => ({
 	getChatMessages: vi.fn(),
@@ -722,7 +723,7 @@ export class TranscriptPagingHarness {
 	}
 
 	standalone(): ActiveTranscriptState {
-		const transcript = new ActiveTranscriptState(this.cache, null, {
+		const transcript = new OverlayBackedTranscript(this.cache, {
 			combineMessages: this.mode === 'combined',
 		});
 		this.#standalone.push(transcript);

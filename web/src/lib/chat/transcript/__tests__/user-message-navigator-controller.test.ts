@@ -1,8 +1,10 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import {
+	OverlayBackedTranscript,
+	seedTranscript,
+} from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, UserMessage, type ChatMessage } from '$shared/chat-types';
 import type { TranscriptMessage } from '$shared/chat-view';
-import { ActiveTranscriptState } from '../active-transcript-state.svelte.js';
 import {
 	UserMessageNavigatorController,
 	type UserMessageNavigatorOptions,
@@ -28,7 +30,7 @@ function assistant(content: string) {
 }
 
 function setup(messages: TranscriptMessage[] = [entry(1, user('first'))]) {
-	const transcript = new ActiveTranscriptState();
+	const transcript = new OverlayBackedTranscript();
 	seedTranscript(transcript, 'chat-1', 'generation-1', messages, {
 		lastOrdinal: messages.at(-1)?.ordinal ?? 0,
 		pageOldestOrdinal: messages[0]?.ordinal ?? 0,
@@ -203,7 +205,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('opens during initial loading and adopts the first generation for the chat', () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		transcript.activateChat('chat-1');
 		transcript.beginSnapshotLoad();
 		const controller = new UserMessageNavigatorController({
@@ -231,7 +233,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('shows an empty draft without waiting for a transcript generation', () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		transcript.activateChat('chat-1');
 		const controller = new UserMessageNavigatorController({
 			transcript,
@@ -250,7 +252,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('jumps to an optimistic input before a transcript view is established', async () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		transcript.activateChat('chat-1');
 		transcript.upsertOptimisticUserInput({
 			chatId: 'chat-1',
@@ -281,7 +283,7 @@ describe('UserMessageNavigatorController', () => {
 	});
 
 	it('exposes an initial load failure and retries the active chat', async () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		transcript.activateChat('chat-1');
 		transcript.loadStatus = 'error';
 		const reloadTranscript = vi.fn(async () => undefined);

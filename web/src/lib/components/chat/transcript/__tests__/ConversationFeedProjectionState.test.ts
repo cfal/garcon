@@ -1,10 +1,9 @@
-import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { OverlayBackedTranscript, seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it } from 'vitest';
 import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, GarconScriptToolUseMessage, GarconScriptUpdateMessage, GrepToolUseMessage, ReadToolUseMessage, ThinkingMessage, ToolResultMessage, UserMessage } from '$shared/chat-types';
 import { CommandOutputMessage, CommandResultMessage, TranscriptNoticeMessage, type ChatMessage } from '$shared/chat-types';
 import { parseServerWsMessage } from '$shared/ws-events';
 import {
-	ActiveTranscriptState,
 	type ChatDisplayRow,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ConversationFeedMutationClock } from '$lib/chat/transcript/conversation-feed-mutations.js';
@@ -85,7 +84,7 @@ describe('ConversationFeedProjectionState', () => {
 	it.each([120, 3000])('retains the tool alias index on a visible receiver append after %i ledger entries', (count) => {
 		const chatId = 'chat-1';
 		const transcriptViewId = 'generation-1';
-		const transcript = new ActiveTranscriptState(undefined, null, { combineMessages: true });
+		const transcript = new OverlayBackedTranscript(undefined, { combineMessages: true });
 		const history = Array.from({ length: count }, (_, index) => {
 			const toolId = `read-${Math.floor(index / 3)}`;
 			const message = index % 3 === 0 ? new ReadToolUseMessage(TS, toolId, '/synthetic')
@@ -523,7 +522,7 @@ describe('ConversationFeedProjectionState', () => {
 	});
 
 	it('extends a retained transcript incrementally below the retention limit', () => {
-		const transcript = new ActiveTranscriptState();
+		const transcript = new OverlayBackedTranscript();
 		const projections = new ConversationFeedProjectionState();
 		const initialCount = ACTIVE_TRANSCRIPT_RETENTION_LIMIT - 1;
 		const deepEntries = Array.from({ length: initialCount }, (_, index) => ({
