@@ -242,6 +242,7 @@ impl HostEvidence {
 
 #[async_trait(?Send)]
 pub trait ScriptInvocationPorts {
+    fn on_scripts_idle(&self, _chat: &str) {}
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool;
     fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
@@ -468,6 +469,10 @@ impl ScriptInvocations {
         true
     }
 
+    pub fn has_scripts(&self, chat: &str) -> bool {
+        self.chats.borrow().contains_key(chat)
+    }
+
     pub fn discard_source(&self, chat: &str) {
         self.discard(chat, None);
     }
@@ -558,6 +563,8 @@ impl ScriptInvocations {
                 };
                 let Some(pending) = fifo.pending.pop_front() else {
                     chats.remove(chat);
+                    drop(chats);
+                    self.ports.on_scripts_idle(chat);
                     return;
                 };
                 let signal = if pending.observation.is_some() {

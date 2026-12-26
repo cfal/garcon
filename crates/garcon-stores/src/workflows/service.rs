@@ -582,6 +582,22 @@ impl WorkflowJournal {
         .await
     }
 
+    pub async fn pending_report(&self, id: String) -> WorkflowResult<Option<RunDetail>> {
+        self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
+            let pending: bool = db.query_row(
+                "SELECT origin_kind='chat' AND report_claimed=0
+                 AND status IN ('completed','failed','stopped','abandoned') FROM execution_state WHERE id=?",
+                [&id],
+                |row| row.get(0),
+            )?;
+            if pending {
+                return runs::run_detail(db, &id);
+            }
+            db.execute("UPDATE execution_state SET report_claimed=report_claimed WHERE id=?", [&id])?;
+            Ok(None)
+        }).await
+    }
+
     pub async fn set_report_claimed(&self, id: String, claimed: bool) -> WorkflowResult<bool> {
         self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
             Ok(db.execute(

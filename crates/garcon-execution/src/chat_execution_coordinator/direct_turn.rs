@@ -377,7 +377,9 @@ impl ChatExecutionCoordinator {
         view: &str,
         on_reserved: ControlRunReserved<'_>,
     ) -> ExecutionOperationResult<()> {
-        let (reservation, options) = self.prepare_control_run(chat, view, on_reserved).await?;
+        let (reservation, options) = self
+            .prepare_control_run(chat, view, on_reserved, None)
+            .await?;
         let owner = self.owned();
         let content = content.to_owned();
         self.track_dispatch(Box::pin(async move {
@@ -398,14 +400,17 @@ impl ChatExecutionCoordinator {
         &self,
         chat: &ChatId,
         view: &str,
-        claim: impl AsyncFnOnce() -> Option<(String, crate::control_state::ScriptControlCheck)>,
+        claim: impl AsyncFnOnce(bool) -> Option<(String, crate::control_state::ScriptControlCheck)>,
     ) -> ExecutionOperationResult<bool> {
+        let deadline = garcon_base::performance_clock::performance_now_ms() + 2_000.0;
         let control = self.controls.read(chat).await?;
-        if control.pause.is_some() || self.is_drain_suppressed(chat) {
+        if control.pause.is_some()
+            || self.is_drain_suppressed(chat)
+            || has_pending_turn_input(&control)
+        {
             return Ok(false);
         }
         if self.owns_execution(chat) {
-            let deadline = garcon_base::interactive_deadline::interactive_deadline();
             let Some(target) = self
                 .steer_input
                 .capture_control_target(chat, Some(deadline))
@@ -414,7 +419,7 @@ impl ChatExecutionCoordinator {
             else {
                 return Ok(false);
             };
-            let Some((text, guard)) = claim().await else {
+            let Some((text, guard)) = claim(false).await else {
                 return Ok(false);
             };
             return match self
@@ -441,35 +446,18 @@ impl ChatExecutionCoordinator {
                 Err(error) => Err(error),
             };
         }
-        if has_pending_turn_input(&control) {
-            return Ok(false);
-        }
         let (reservation, mut options) = self
-            .prepare_control_run(chat, view, Box::new(|_| Ok(())))
+            .prepare_control_run(chat, view, Box::new(|_| Ok(())), Some(deadline))
             .await?;
-        let Some((text, guard)) = claim().await else {
+        let Some((text, guard)) = claim(true).await else {
             self.release_direct_turn(&reservation).await?;
             return Ok(false);
         };
         options.script_profile = guard.provenance().0;
         options.script_control_guard = Some(guard);
         options.literal_script_reply = true;
-        let refused = Rc::new(Cell::new(false));
-        let _failed = self.on_direct_dispatch_failed({
-            let refused = refused.clone();
-            let id = options.turn_id.clone();
-            move |_, turn, certainty, _| {
-                if turn.turn_id == id {
-                    refused.set(certainty == DirectDispatchCertainty::Definite);
-                }
-                Ok(())
-            }
-        });
-        match self.run_reserved_turn(reservation, text, options).await {
-            Ok(()) => Ok(true),
-            Err(_) if refused.get() => Ok(false),
-            Err(error) => Err(error),
-        }
+        self.run_reserved_turn(reservation, text, options).await?;
+        Ok(true)
     }
 
     async fn prepare_control_run(
@@ -477,6 +465,7 @@ impl ChatExecutionCoordinator {
         chat: &ChatId,
         view: &str,
         on_reserved: ControlRunReserved<'_>,
+        deadline: Option<f64>,
     ) -> ExecutionOperationResult<(DirectTurnReservation, RunAgentTurnOptions)> {
         if !self.options.host.queue_settings_current(chat) {
             return Err(control_input_blocked_error().into());
@@ -508,7 +497,7 @@ impl ChatExecutionCoordinator {
             }
             self.options
                 .project_admission
-                .assert_available(chat, None)
+                .assert_available(chat, deadline)
                 .await?;
             let selection = self
                 .options

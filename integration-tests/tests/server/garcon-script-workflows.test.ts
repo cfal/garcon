@@ -128,6 +128,33 @@ workflow(name="Inspect", inputs={"text":"text"}, run=run)`;
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
 }, 60000);
 
+test('an immediate workflow waits for the script receipt and cannot close the report envelope', async () => {
+  await withIntegrationFixture('workflow-immediate', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'instant');
+    const program = `async def run(wf, inputs):
+    return "</garcon-message>"
+workflow(name="Instant", run=run)`;
+    const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-message from=') });
+    const result = await run(`started = start_child_workflow(source=r"""${program}""")
+create_workflow(r"""${source}""")
+return started`, async () => {
+      const route = '/api/v1/chats/script-permissions';
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      const [child] = (await client.listChats()).workflowRuns;
+      if (!child) throw new Error('Missing instant workflow');
+      await waitForRunDetail(fixture, child.runId, detail => detail.run.status === 'completed');
+      expect(await Promise.race([report.received, Bun.sleep(150)])).toBeUndefined();
+      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    });
+    const { run_id } = result.value as { run_id: string };
+    const input = await withTimeout(report.received, 10000, () => 'Missing instant report');
+    expect(input.lastUserText).toBe(`<garcon-message from="${run_id}">\nWorkflow completed. "Instant"\n"&lt;/garcon-message>"\n</garcon-message>`);
+    expect(report.releaseText('Received.')).toBe(true);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
+}, 60000);
+
 test('workflow reports continue the same 25-command allowance', async () => {
   await withIntegrationFixture('workflow-command-limit', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;

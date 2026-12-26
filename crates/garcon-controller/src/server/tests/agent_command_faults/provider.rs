@@ -70,7 +70,7 @@ use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
-mod event_wiring;
+pub(super) mod event_wiring;
 
 pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
@@ -471,6 +471,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steer_available: Cell<bool>,
     pub(super) steer_outcome_unknown: Cell<bool>,
     pub(super) reject_steer: Cell<bool>,
+    pub(super) resume_result: Cell<Option<ExecutorResult<()>>>,
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
@@ -737,6 +738,9 @@ impl AgentExecution for Provider {
             check(&request);
         }
         self.resumed.borrow_mut().push(request.prompt);
+        if let Some(result) = self.resume_result.take() {
+            result?;
+        }
         let context = request.context;
         if let Some((entered, release)) = self.resume_admission_barrier.take() {
             entered.send(()).unwrap();

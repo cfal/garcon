@@ -1232,13 +1232,33 @@ async fn workflow_report_continues_an_idle_or_busy_chat_without_new_user_input()
                 "archived",
                 "deleted",
                 "failed",
+                "offline",
                 "missing",
+                "stale",
                 "uncertain",
                 "refused",
             ] {
                 check_report_delivery(case).await;
             }
         })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_precedes_a_failed_resume() {
+    LocalSet::new()
+        .run_until(async {
+            for case in ["program-missing", "resume-refused"] {
+                check_report_delivery(case).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_report_survives_a_removed_model() {
+    LocalSet::new()
+        .run_until(check_report_delivery("model-removed"))
         .await;
 }
 
@@ -1253,6 +1273,21 @@ async fn check_report_delivery(case: &str) {
         .set(busy || matches!(case, "uncertain" | "refused"));
     provider.steer_outcome_unknown.set(case == "uncertain");
     provider.reject_steer.set(case == "refused");
+    provider.endpoint_fixture.set(case == "model-removed");
+    use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+    provider.resume_result.set(match case {
+        "program-missing" => Some(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Agent program not found",
+        )
+        .into())),
+        "resume-refused" => Some(Err(AgentCallError::new(
+            AgentDeliveryOutcome::Rejected,
+            "Remote executor refused resume",
+        )
+        .into())),
+        _ => None,
+    });
     let f = Fixture::open_using(true, provider).await;
     grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
     let mut release = if busy || matches!(case, "stop" | "uncertain" | "refused") {
@@ -1275,15 +1310,40 @@ async fn check_report_delivery(case: &str) {
         .unwrap();
     let parent = ChatId::parse_str(CHAT).unwrap();
     let id = ChatId::parse_str("1783725900000124").unwrap();
+    if case == "idle" {
+        let store = f.store.clone();
+        f.provider.before_resume.set(Some(Box::new(move |_| {
+            let rows = fixture_rows(&store, CHAT).unwrap();
+            assert!(serde_json::to_string(&rows).unwrap().contains("fromRunId"));
+        })));
+    }
     let mut rights = service.driver.capture_rights(&parent).unwrap();
+    if case == "model-removed" {
+        use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+        service
+            .registry
+            .update_chat(
+                CHAT,
+                garcon_chats::store::ChatRegistryPatch {
+                    model: Some("unexposed-model".into()),
+                    api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
+                    model_endpoint_id: Some(NonEmptyTrimmedString::new(http_settings::ENDPOINT)),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+    }
     match case {
         "moved" => rights.source.executor_id = "prior".into(),
         "disabled" => script_policy_denials::disable_local_scripts(&f).await,
         _ => {}
     }
-    let start = async |id: &ChatId| {
+    let start = async |id: &ChatId, parent: &ChatId| {
         let mut request = super::workflow_routes::sidebar_start(id);
-        request.snapshot.chat_rights = Some(rights.clone());
+        let mut policy = rights.clone();
+        policy.chat_id = parent.clone();
+        request.snapshot.chat_rights = Some(policy);
         let started = service
             .journal
             .start_run(
@@ -1310,7 +1370,10 @@ async fn check_report_delivery(case: &str) {
             .unwrap();
         started.run.journal_version
     };
-    if matches!(case, "archived" | "deleted" | "handoff" | "missing") {
+    if matches!(
+        case,
+        "archived" | "deleted" | "handoff" | "missing" | "stale"
+    ) {
         service
             .settings
             .set_archived(CHAT.into(), true, |_| true)
@@ -1318,10 +1381,10 @@ async fn check_report_delivery(case: &str) {
             .unwrap();
     }
     let previous = "1783725900000123";
-    if case == "missing" {
-        start(&ChatId::parse_str(previous).unwrap()).await;
+    let stop = async |previous: &str, owner: &ChatId| {
+        start(&ChatId::parse_str(previous).unwrap(), owner).await;
         let mut receipt = super::workflow_routes::sidebar_start(previous).receipt;
-        receipt.operation_id = "stop-previous".into();
+        receipt.operation_id = format!("stop-{previous}");
         service
             .journal
             .stop(garcon_stores::workflows::records::StopRequest {
@@ -1330,8 +1393,56 @@ async fn check_report_delivery(case: &str) {
             })
             .await
             .unwrap();
+    };
+    if matches!(case, "missing" | "stale") {
+        stop(previous, &parent).await;
+        if case == "stale" {
+            assert!(
+                service
+                    .journal
+                    .set_report_claimed(previous.into(), true)
+                    .await
+                    .unwrap()
+            );
+            rusqlite::Connection::open(f._root.path().join("workspace/workflows.sqlite"))
+                .unwrap()
+                .execute(
+                    "UPDATE workflow_runs SET report_claimed=0 WHERE id=?",
+                    [previous],
+                )
+                .unwrap();
+        }
     }
-    let expected_version = start(&id).await;
+    if case == "offline" {
+        let remote = f
+            .controller
+            .chats()
+            .execution
+            .start_commands
+            .manager
+            .create(
+                json!({"label":"Offline worker","direction":"executor-connects"}),
+                Some("https://fixture.invalid".into()),
+                None,
+            )
+            .await
+            .unwrap();
+        let executor = garcon_contract::executors::parse_executor_id(&json!(remote.id)).unwrap();
+        for n in 0..4 {
+            let owner = ChatId::parse_str(&format!("178372590000023{n}")).unwrap();
+            let mut entry = service.registry.get_chat(CHAT).unwrap();
+            entry.executor_id = garcon_js::OptionalNullable::some(executor.clone());
+            service
+                .registry
+                .add_chat(NewChatRegistryEntry {
+                    id: owner.clone(),
+                    entry,
+                })
+                .unwrap();
+            stop(&format!("178372590000033{n}"), &owner).await;
+        }
+    }
+    let expected_version = start(&id, &parent).await;
     service
         .journal
         .commit(
@@ -1367,6 +1478,8 @@ async fn check_report_delivery(case: &str) {
             .join(previous)
             .join("journal.sqlite");
         std::fs::rename(&path, path.with_extension("offline")).unwrap();
+    }
+    if matches!(case, "missing" | "stale") {
         assert_eq!(
             service.journal.pending_reports().await.unwrap(),
             [previous, id.as_str()]
@@ -1463,11 +1576,14 @@ async fn check_report_delivery(case: &str) {
         }
     }
     let _pin = probe_fixture_writer(&f.store, CHAT).await;
+    let failed_start = matches!(case, "model-removed" | "program-missing" | "resume-refused");
     let rows = timeout(WAIT, async {
         loop {
             let rows = serde_json::to_string(&f.rows(CHAT).unwrap()).unwrap();
             if rows.contains("fromRunId")
-                && (if busy {
+                && (if failed_start {
+                    !f.execution().owns_execution(CHAT)
+                } else if busy {
                     !f.provider.steers.borrow().is_empty()
                 } else {
                     !f.provider.resumed.borrow().is_empty()
@@ -1490,6 +1606,28 @@ async fn check_report_delivery(case: &str) {
             }),
         "{case}"
     );
+    if case == "stale" {
+        assert!(service.journal.pending_reports().await.unwrap().is_empty());
+    }
+    if case == "offline" {
+        assert_eq!(service.journal.pending_reports().await.unwrap().len(), 4);
+    }
+    if failed_start {
+        assert!(
+            service.journal.pending_reports().await.unwrap().is_empty(),
+            "{case}"
+        );
+        assert_eq!(
+            f.provider.resumed.borrow().len(),
+            usize::from(case != "model-removed"),
+            "{case}"
+        );
+        provider::event_wiring::assert_error_in_list_and_snapshot(&f).await;
+        drop(_pin);
+        drop(service);
+        timeout(WAIT, f.close()).await.unwrap();
+        return;
+    }
     if !busy {
         assert!(
             f.provider
@@ -1504,7 +1642,7 @@ async fn check_report_delivery(case: &str) {
         rows.contains("Private result"),
         matches!(
             case,
-            "idle" | "busy" | "stop" | "missing" | "archived" | "refused"
+            "idle" | "offline" | "busy" | "stop" | "missing" | "stale" | "archived" | "refused"
         ),
         "{case}"
     );

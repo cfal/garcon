@@ -332,6 +332,7 @@ impl Scope {
 }
 
 struct Ports {
+    reports: Rc<reports::ReportWakes>,
     scope: Rc<Scope>,
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
@@ -621,6 +622,10 @@ fn merge_operations<'a>(
 
 #[async_trait(?Send)]
 impl ScriptInvocationPorts for Ports {
+    fn on_scripts_idle(&self, chat: &str) {
+        self.reports.chat(chat);
+    }
+
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
         self.scope.is_current(origin)
     }
@@ -801,6 +806,7 @@ impl ChatScripts {
             usage.clone(),
         ));
         let ports = Rc::new(Ports {
+            reports: Default::default(),
             scope: scope.clone(),
             ledger: ledger.clone(),
             coordinator: execution.runtime.coordinator.clone(),
