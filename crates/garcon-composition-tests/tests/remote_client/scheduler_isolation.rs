@@ -92,6 +92,7 @@ impl ScheduledPromptValidation for SchedulerPorts {
         _: &str,
         _: &NewChatScheduledPromptTarget,
         _: &[PreambleId],
+        _: &[PreambleId],
     ) -> ExecutorResult<()> {
         panic!("fixture uses default preambles")
     }

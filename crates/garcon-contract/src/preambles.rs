@@ -790,14 +790,18 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     let mut snippet_names = HashSet::new();
     for item in items {
         let preamble = if let Some(message) = catalog.text_errors.get(item["id"].as_str()?) {
-            if message.trim().is_empty() || item["content"] != "" || item.get("script").is_some() {
+            if message.trim().is_empty() || item.get("script").is_some() {
                 return None;
             }
-            let mut row = item.clone();
-            row["content"] = "unavailable".into();
-            let mut preamble = normalize_stored_preamble(&row)?;
-            preamble.definition.content.clear();
-            preamble
+            if item["content"] == "" {
+                let mut row = item.clone();
+                row["content"] = "unavailable".into();
+                let mut preamble = normalize_stored_preamble(&row)?;
+                preamble.definition.content.clear();
+                preamble
+            } else {
+                normalize_stored_preamble(item)?
+            }
         } else if item["script"] == "" {
             let reason = catalog.script_errors.get(item["id"].as_str()?)?;
             if reason.trim().is_empty() {
@@ -945,6 +949,11 @@ mod tests {
         let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
         assert_eq!(snapshot.revision, 2);
         assert_eq!(snapshot.preambles[0].definition.title, "Synthetic");
+        catalog["textErrors"] = json!({(snapshot.preambles[0].id.clone()): "Combined limit"});
+        assert_eq!(
+            normalize_preambles_snapshot(&catalog).unwrap().preambles,
+            snapshot.preambles
+        );
         for (key, value) in [
             ("revision", json!(2.5)),
             ("extra", Value::Null),

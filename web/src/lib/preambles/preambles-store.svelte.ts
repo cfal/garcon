@@ -38,7 +38,9 @@ export class PreamblesStore extends RevisionedCatalogStore<PreamblesSnapshot> {
 	}
 
 	get preambles() {
-		return this.snapshot?.preambles ?? [];
+		const { preambles = [], textErrors } = this.snapshot ?? {};
+		if (!textErrors) return preambles;
+		return preambles.map((entry) => textErrors[entry.id] ? { ...entry, content: '' } : entry);
 	}
 
 	async create(definition: PreambleDefinitionInput): Promise<PreamblesSnapshot> {

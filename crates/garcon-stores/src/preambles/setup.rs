@@ -21,6 +21,9 @@ pub async fn initialize_preamble_store(
             ));
         }
     }
+    if store.read_only_reason().is_some() {
+        return Ok(store);
+    }
     let bundles = match bundled::definitions() {
         Ok(bundles) => bundles,
         Err(error) => {

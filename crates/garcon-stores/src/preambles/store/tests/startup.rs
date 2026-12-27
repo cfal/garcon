@@ -60,7 +60,11 @@ async fn restored_matching_text_cannot_break_the_whole_catalog() {
             for _ in 0..2 {
                 let store = root.open().await;
                 assert_eq!(store.snapshot().preambles[0].definition, large);
-                assert!(store.snapshot().text_errors.contains_key(REMOTE));
+                assert!(store.snapshot().text_errors[REMOTE].contains("combined"));
+                assert_eq!(
+                    store.snapshot().preambles[1].definition.content,
+                    "b".repeat(32000)
+                );
             }
         })
         .await;
@@ -80,11 +84,14 @@ async fn startup_flush_precedes_rename_and_deletion() {
             let store = root.open().await;
             assert_eq!(store.snapshot().preambles[0].definition.content, "Content");
             assert_eq!(fs::read_to_string(&pending).await.unwrap(), "Content");
+            let error = store
+                .remove(LOCAL.into(), 0, no_references())
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(
-                store
-                    .remove(LOCAL.into(), 1, no_references())
-                    .await
-                    .is_err()
+                error.contains("flush") && error.contains("preambles.json"),
+                "{error}"
             );
             drop(failure);
             root.open().await;
@@ -154,14 +161,18 @@ async fn valid_manual_edit_beats_invalid_pending_and_preserves_other_kind() {
 }
 
 #[tokio::test]
-async fn shipped_install_skips_foreign_and_pending_files() {
+async fn shipped_install_replaces_only_abandoned_writes() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let bundles = bundled::definitions().unwrap();
-            for (i, name) in ["content.txt.new", "script.py.new", "notes"]
-                .iter()
-                .enumerate()
+            for (i, name) in [
+                "content.txt.new",
+                ".script.py.new.123.11111111-1111-4111-8111-111111111111.tmp",
+                "notes",
+            ]
+            .iter()
+            .enumerate()
             {
                 let dir = root.path().join("preambles").join(&bundles[i].id);
                 fs::create_dir_all(&dir).await.unwrap();
@@ -170,17 +181,23 @@ async fn shipped_install_skips_foreign_and_pending_files() {
             let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
                 .await
                 .unwrap();
-            assert_eq!(store.snapshot().preambles.len(), bundles.len() - 3);
-            assert_eq!(
-                fs::read_to_string(
+            assert_eq!(store.snapshot().preambles.len(), bundles.len() - 1);
+            assert!(
+                !store
+                    .snapshot()
+                    .preambles
+                    .iter()
+                    .any(|p| p.id == bundles[2].id)
+            );
+            assert!(
+                !fs::try_exists(
                     root.path()
                         .join("preambles")
                         .join(&bundles[0].id)
                         .join("content.txt.new")
                 )
                 .await
-                .unwrap(),
-                "Foreign"
+                .unwrap()
             );
         })
         .await;
@@ -346,6 +363,104 @@ async fn failed_bundled_write_skips_only_that_entry() {
                     .iter()
                     .any(|entry| entry.id == bundles[1].id)
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unreadable_pending_blocks_hand_edit_and_repair() {
+    LocalSet::new()
+        .run_until(async {
+            let root = Workspace::create().await;
+            fs::write(root.file("content.txt"), "Edited").await.unwrap();
+            fs::create_dir(root.file("content.txt.new")).await.unwrap();
+            let store = root.open().await;
+            assert!(store.snapshot().text_errors.contains_key(LOCAL));
+            assert_eq!(store.revision(), 1);
+            assert!(root.edit(preamble(LOCAL).definition).await.is_err());
+            assert_eq!(
+                fs::read_to_string(root.file("content.txt")).await.unwrap(),
+                "Edited"
+            );
+            assert!(fs::try_exists(root.file("content.txt.new")).await.unwrap());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn repair_replaces_uncommitted_pending_without_publishing_empty_text() {
+    LocalSet::new()
+        .run_until(async {
+            let root = Workspace::create().await;
+            fs::remove_file(root.file("content.txt")).await.unwrap();
+            fs::write(root.file("content.txt.new"), "").await.unwrap();
+            let failure = fail_next_directory_sync(&root.dir());
+            assert!(root.edit(preamble(LOCAL).definition).await.is_err());
+            drop(failure);
+            assert!(!fs::try_exists(root.file("content.txt")).await.unwrap());
+            fs::write(root.file("content.txt.new"), "Discard")
+                .await
+                .unwrap();
+            root.edit(preamble(LOCAL).definition).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(root.file("content.txt")).await.unwrap(),
+                "Content"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn hand_edit_publishes_only_the_written_revision_and_keeps_pending_on_error() {
+    LocalSet::new()
+        .run_until(async {
+            for rename in [false, true] {
+                let root = Workspace::create().await;
+                fs::write(root.file("content.txt"), "Edited").await.unwrap();
+                fs::write(root.file("content.txt.new"), "Discard")
+                    .await
+                    .unwrap();
+                let writer = Rc::new(FaultWriter {
+                    rename,
+                    write_started: Notify::new(),
+                    release_write: Notify::new(),
+                });
+                writer.release_write.notify_one();
+                let store = PreambleStore::open_with_writer(root.0.path(), writer)
+                    .await
+                    .unwrap();
+                assert_eq!(store.revision(), 1 + u64::from(rename));
+                assert!(fs::try_exists(root.file("content.txt.new")).await.unwrap());
+                let error = store
+                    .remove(LOCAL.into(), 0, no_references())
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("save") && error.contains("preambles.json"),
+                    "{error}"
+                );
+                assert_eq!(root.open().await.revision(), 2);
+                assert!(!fs::try_exists(root.file("content.txt.new")).await.unwrap());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn oversized_body_changes_are_detected_by_metadata() {
+    LocalSet::new()
+        .run_until(async {
+            let root = Workspace::create().await;
+            let file = fs::File::create(root.file("content.txt")).await.unwrap();
+            for (length, revision) in [(300_000, 2), (300_001, 3)] {
+                file.set_len(length).await.unwrap();
+                for _ in 0..2 {
+                    let store = root.open().await;
+                    assert!(store.snapshot().text_errors[LOCAL].contains("too large"));
+                    assert_eq!(store.revision(), revision);
+                }
+            }
         })
         .await;
 }

@@ -731,7 +731,11 @@ fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
 #[test]
 fn unavailable_text_can_stay_selected_but_cannot_be_added() {
     let mut catalog = snapshot([preamble(A, "Broken", "", Value::Null)]);
-    catalog.text_errors.insert(A.into(), "Missing file".into());
+    catalog.preambles[0].definition.content = "Preserved for editing".into();
+    catalog
+        .text_errors
+        .insert(A.into(), "Combined limit".into());
+    assert!(default_ordered_preamble_ids(&catalog, &for_chat("example", &[])).is_empty());
     let saved = selection(&[A]);
     let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
     assert!(resolved.eligible.is_empty());

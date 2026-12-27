@@ -121,6 +121,18 @@ describe('PreamblesSection', () => {
 		expect(document.getElementById('preamble-enabled')?.getAttribute('aria-checked')).toBe('true');
 	});
 
+	it('opens the retained text when the combined limit is exceeded', async () => {
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 2,
+				preambles: [globalPreamble('large', 'Large', 'Keep this text')],
+				textErrors: { large: 'Combined limit exceeded' },
+			},
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Large' }));
+		expect(await screen.findByDisplayValue('Keep this text')).toBeTruthy();
+	});
+
 	it('names the reason on the row of a script that no longer works', () => {
 		const outdated = { ...globalPreamble('old', 'Old team', ''), script: 'removed_call()' };
 		render(PreamblesSectionTestHost, {
