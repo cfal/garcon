@@ -463,7 +463,12 @@ impl PreambleStore {
             normalized.retain(|preamble| !known.contains(preamble.id.as_str()));
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            (file.revision, normalized.len(), normalized.len().min(slots))
+            let install = if file.revision == JsSafeU64::MAX.get() {
+                0
+            } else {
+                normalized.len().min(slots)
+            };
+            (file.revision, normalized.len(), install)
         });
         normalized.truncate(install);
         if install > 0 {

@@ -104,6 +104,45 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
     assert!(calls > 0, "{source}");
 }
 
+const BLOCK_GUIDANCE: &str = "End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.";
+
+#[test]
+fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {
+    use garcon_contract::{
+        preambles::render_preamble_content,
+        template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
+    };
+    let values = RuntimeTemplateValues {
+        chat_id: CHAT,
+        ..TEMPLATE_VALIDATION_VALUES
+    };
+    for (name, _, source) in PREAMBLES {
+        let parsed = parse_library(source).unwrap();
+        for group in parsed.groups.values() {
+            assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
+            if name == "garcon-schedule" {
+                assert_eq!(group.guidance.matches("{{").count(), 1);
+                assert!(group.guidance.contains(r"\{{chat_id}}"));
+            } else if name == "garcon-captain" {
+                assert!(group.guidance.contains("{{chat_id}}"));
+                assert!(group.guidance.contains("{{current_date}}"));
+            } else {
+                assert!(!group.guidance.contains("{{"), "{name}");
+            }
+            let rendered = render_preamble_content(&group.guidance, &values).unwrap();
+            if name == "garcon-schedule" {
+                assert!(rendered.contains("{{chat_id}} expands to this chat's ID"));
+            }
+            let without_literal_example = if name == "garcon-schedule" {
+                rendered.replace("{{chat_id}}", "")
+            } else {
+                rendered
+            };
+            assert!(!without_literal_example.contains("{{"), "{name}");
+        }
+    }
+}
+
 #[test]
 fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
     let mut examples = 0;

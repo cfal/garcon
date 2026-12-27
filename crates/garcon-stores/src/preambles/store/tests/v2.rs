@@ -114,6 +114,34 @@ async fn installs_missing_bundled_preambles_in_one_revision_and_makes_restart_re
 }
 
 #[tokio::test]
+async fn defers_bundled_installation_when_the_revision_is_exhausted() {
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let original = catalog
+                .seed(
+                    json!({"version":2,"revision":JsSafeU64::MAX.get(),"preambles":[],"retiredPreambleIds":[]}),
+                )
+                .await;
+            let store = catalog.open().await;
+            let result = store
+                .install_bundled(&[bundle(A)], date_parse(EPOCH).unwrap(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                result,
+                BundledPreambleInstallResult {
+                    installed: 0,
+                    deferred: 1
+                }
+            );
+            assert_eq!(store.snapshot(), snapshot(JsSafeU64::MAX.get(), vec![]));
+            assert_eq!(catalog.bytes().await, original);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_new_entries() {
     LocalSet::new()
         .run_until(async {

@@ -26,7 +26,7 @@ pub async fn initialize_preamble_store(
         .await?;
     if installation.deferred > 0 {
         create_logger("preambles").warn(&format!(
-            "{} bundled preamble(s) could not be installed because the catalog is full",
+            "{} bundled preamble(s) could not be installed in the current catalog",
             installation.deferred
         ));
     }
