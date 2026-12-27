@@ -40,6 +40,6 @@ export function isUnknownChatTagOutcome(error: unknown): boolean {
 		return isIntermediaryResponse(error);
 	}
 	return (
-		error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')
+		error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.name === 'NetworkError')
 	) || error instanceof TypeError;
 }

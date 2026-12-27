@@ -9,6 +9,8 @@ import {
 	ApiError,
 	isIntermediaryResponse,
 	publicApiFetch,
+	parseApiResponse,
+	readResponseJson,
 	getAuthToken,
 	setAuthToken,
 	clearAuthToken,
@@ -347,5 +349,33 @@ describe('API client helpers', () => {
 		expect(timeoutSpy).toHaveBeenNthCalledWith(1, 5_000);
 		expect(timeoutSpy).toHaveBeenNthCalledWith(2, 6_000);
 		expect(timeoutSpy).toHaveBeenNthCalledWith(3, 7_000);
+	});
+});
+
+describe.each([apiFetch, publicApiFetch])('request abort classification', fetchRequest => {
+	it('distinguishes unowned aborts from caller cancellation', async () => {
+		const abort = new DOMException('Fetch aborted', 'AbortError');
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort));
+		await expect(fetchRequest('/', { timeoutMs: null })).rejects.toMatchObject({ name: 'NetworkError' });
+		await expect(fetchRequest('/', { signal: AbortSignal.abort() })).rejects.toBe(abort);
+	});
+
+	it.each([200, 503])('preserves timeout identity reading status %i', async status => {
+		const timeout = new AbortController();
+		vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+		const response = new Response(null, { status });
+		vi.spyOn(response, 'json').mockRejectedValue(new DOMException('Fetch aborted', 'AbortError'));
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+		const result = await fetchRequest('/');
+		const reason = new DOMException('expired', 'TimeoutError');
+		timeout.abort(reason);
+		await expect(parseApiResponse(result)).rejects.toBe(reason);
+		await expect(readResponseJson(result)).rejects.toBe(reason);
+	});
+
+	it('normalizes a WebKit timeout with an abort reason', async () => {
+		vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('Fetch aborted', 'AbortError')));
+		await expect(fetchRequest('/')).rejects.toMatchObject({ name: 'TimeoutError' });
 	});
 });
