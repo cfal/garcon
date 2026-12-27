@@ -1,6 +1,28 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { mount, tick, unmount, type Component } from 'svelte';
+import { page } from '$app/state';
+import { setAppShell, setNotifications } from '$lib/context';
+import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
+import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
+import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
+import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
+import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
+import { canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
+import type {
+	ChatViewSurfaceId,
+	WorkspaceLayoutSnapshot,
+	WorkspaceWindowId,
+} from '$lib/workspace/surface-types.js';
+import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { bindAppShellRoute } from '$lib/components/layout/app-shell-route-sync.svelte.js';
+import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';
+
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadComposerMarkdownEditor } from '../composer-markdown-editor-loader.js';
+import type { ComposerCaretEndTarget } from '../prompt-composer-focus-delivery.svelte.js';
+import { chatDraftStorageKey } from '$lib/utils/local-persistence.js';
 import PromptComposerTestHost from './PromptComposerTestHost.svelte';
 import {
 	parseComposerMarkdownInWorker,
@@ -10,7 +32,8 @@ import {
 	parseComposerMarkdown,
 	serializeComposerMarkdownPaste,
 } from '../composer-markdown-parser.js';
-import type { TiptapEditorHTMLElement } from '@tiptap/core';
+import type { Editor, TiptapEditorHTMLElement } from '@tiptap/core';
+import { Selection, TextSelection } from '@tiptap/pm/state';
 import { MarkdownManager } from '@tiptap/markdown';
 import { composerMarkdownEditorExtensions } from '../composer-markdown-extensions.js';
 import { configureComposerMarkdown } from '../composer-markdown.js';
@@ -19,6 +42,54 @@ import * as commandsApi from '$lib/api/commands.js';
 import * as filesApi from '$lib/api/files.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 import { NATIVE_KEYBOARD_EVENT } from '$lib/native/native-keyboard.js';
+import {
+	clearPendingComposerFocus,
+	preserveComposerFocusOnMouseDown,
+	restorePendingComposerFocusOnClick,
+} from '$lib/components/layout/preserve-composer-focus.js';
+
+interface RouteSyncStubState {
+	sessions: ChatSessionsStore;
+	composerState: ComposerState;
+	chatDrafts: ChatDraftStore;
+	workspace: {
+		layout: { readonly snapshot: WorkspaceLayoutSnapshot };
+		currentWindowId: WorkspaceWindowId;
+		isMobile: boolean;
+		composerAnchorSurfaceId: ChatViewSurfaceId | null;
+	};
+	workflows: { ownerReady: boolean };
+	singletons: Record<string, never>;
+}
+
+const routeSyncOverride = vi.hoisted(() => ({
+	current: null as unknown,
+}));
+
+vi.mock('$lib/context', async (importOriginal) => {
+	const orig = await importOriginal<typeof import('$lib/context')>();
+	const current = () => routeSyncOverride.current as RouteSyncStubState | null;
+	return {
+		...orig,
+		getChatSessions: () => current()?.sessions ?? orig.getChatSessions(),
+		getComposerState: () => current()?.composerState ?? orig.getComposerState(),
+		getChatDrafts: () => current()?.chatDrafts ?? orig.getChatDrafts(),
+		getWorkspaceCoordinator: () => current()?.workspace ?? orig.getWorkspaceCoordinator(),
+		getWorkflowWorkspace: () => current()?.workflows ?? orig.getWorkflowWorkspace(),
+		getSingletonSurfaces: () => current()?.singletons ?? orig.getSingletonSurfaces(),
+	};
+});
+
+vi.mock('$lib/api/chats.js', async (importOriginal) => {
+	const orig = await importOriginal<typeof import('$lib/api/chats.js')>();
+	return {
+		...orig,
+		setLastSelectedChat: vi.fn(async (chatId: string | null) => ({
+			success: true as const,
+			lastSelectedChatId: chatId,
+		})),
+	};
+});
 
 vi.mock('../composer-markdown-worker.js', () => ({
 	parseComposerMarkdownInWorker: vi.fn(),
@@ -35,6 +106,7 @@ beforeAll(async () => {
 	await loadComposerMarkdownEditor();
 });
 afterEach(() => {
+	routeSyncOverride.current = null;
 	cleanup();
 	vi.clearAllMocks();
 	delete window.__GARCON_NATIVE__;
@@ -504,23 +576,29 @@ describe('formatted composer integration', () => {
 		expect(textarea.value).toBe('Review\n\nAppended review block!');
 		expect(document.activeElement).toBe(textarea);
 	});
-	it.each(['deleted text', 'hard break'])('resets rich history and focus delivery after clearing an empty draft with %s', async (content) => {
-		const { editor, textarea, rerender } = await formatted({ source: 'old draft' });
-		const previous = richEditor(editor);
-		previous.commands.clearContent(true);
-		if (content === 'hard break') previous.commands.setHardBreak();
-		await fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
-		const current = screen.getByRole('textbox', { name: 'Formatted message' });
-		expect(current).not.toBe(editor);
-		expect(previous.isDestroyed).toBe(true);
-		expect(richEditor(current).commands.undo()).toBe(false);
-		expect(richEditor(current).getJSON()).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
-		expect(textarea.value).toBe('');
-		expect(document.querySelector('textarea')).toBe(textarea);
-		screen.getByRole('button', { name: 'Clear draft' }).focus();
-		await rerender({ focusRequestToken: 1 });
-		await waitFor(() => expect(document.activeElement).toBe(current));
-	});
+	it.each(['deleted text', 'hard break'])(
+		'resets rich history and focus delivery in place after clearing an empty draft with %s',
+		async (content) => {
+			const { editor, textarea, rerender } = await formatted({ source: 'old draft' });
+			const previous = richEditor(editor);
+			previous.commands.clearContent(true);
+			if (content === 'hard break') previous.commands.setHardBreak();
+			await fireEvent.click(screen.getByRole('button', { name: 'Clear draft' }));
+			const current = screen.getByRole('textbox', { name: 'Formatted message' });
+			expect(current).toBe(editor);
+			expect(previous.isDestroyed).toBe(false);
+			expect(richEditor(current).commands.undo()).toBe(false);
+			expect(richEditor(current).getJSON()).toEqual({
+				type: 'doc',
+				content: [{ type: 'paragraph' }],
+			});
+			expect(textarea.value).toBe('');
+			expect(document.querySelector('textarea')).toBe(textarea);
+			screen.getByRole('button', { name: 'Clear draft' }).focus();
+			await rerender({ focusRequestToken: 1 });
+			await waitFor(() => expect(document.activeElement).toBe(current));
+		},
+	);
 	it.each(['button', 'request'])('cancels pending formatting through expanded-editor %s entry', async (entry) => {
 		const { textarea, rerender } = await formatted();
 		await selectMode('source');
@@ -1168,5 +1246,1926 @@ describe('formatted composer integration', () => {
 		const event = new MouseEvent('click', { bubbles: true, cancelable: true });
 		link.dispatchEvent(event);
 		expect(event.defaultPrevented).toBe(true);
+	});
+});
+
+function insertViaHandleTextInput(view: Editor['view'], text: string): void {
+	const { from, to } = view.state.selection;
+	const handled = view.someProp('handleTextInput', (handler) =>
+		handler(view, from, to, text, () => view.state.tr.insertText(text, from, to)),
+	);
+	if (!handled) view.dispatch(view.state.tr.insertText(text, from, to));
+}
+
+function domSetParagraphText(view: Editor['view'], text: string): void {
+	const paragraph = view.dom.querySelector('p')!;
+	let node = Array.from(paragraph.childNodes).find(
+		(child): child is Text => child.nodeType === Node.TEXT_NODE,
+	);
+	if (node) node.data = text;
+	else {
+		node = document.createTextNode(text);
+		paragraph.replaceChildren(node);
+	}
+	document.getSelection()?.collapse(node, text.length);
+}
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const settle = (ms = 40) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+function dispatchComposition(
+	target: HTMLElement,
+	type: string,
+	data?: string,
+	cancelable = false,
+): void {
+	const event = new CompositionEvent(type, { bubbles: true, cancelable });
+	if (data !== undefined) Object.defineProperty(event, 'data', { value: data });
+	target.dispatchEvent(event);
+}
+
+function stubCoarsePointer(): () => void {
+	const originalMatchMedia = window.matchMedia;
+	window.matchMedia = ((query: string) =>
+		query === '(pointer: coarse)'
+			? {
+					matches: true,
+					media: query,
+					onchange: null,
+					addListener() {},
+					removeListener() {},
+					addEventListener() {},
+					removeEventListener() {},
+					dispatchEvent: () => false,
+				}
+			: originalMatchMedia.call(window, query)) as typeof window.matchMedia;
+	return () => {
+		window.matchMedia = originalMatchMedia;
+	};
+}
+
+function monitorComposerFocus(expected: HTMLElement) {
+	const blurEvents: string[] = [];
+	const samples: Element[] = [];
+	const recordSample = () => {
+		if (document.activeElement) samples.push(document.activeElement);
+		if (!expected.isConnected) blurEvents.push('editor disconnected from DOM');
+	};
+	const onFocusLoss = (event: Event) => {
+		blurEvents.push(`${event.type}: ${(event.target as Element | null)?.tagName ?? 'unknown'}`);
+	};
+	const observer = new MutationObserver(() => {
+		recordSample();
+	});
+	observer.observe(document.body, {
+		subtree: true,
+		childList: true,
+		attributes: true,
+		characterData: true,
+	});
+	window.addEventListener('focusout', onFocusLoss, true);
+	window.addEventListener('blur', onFocusLoss, true);
+	return {
+		recordSample,
+		blurEvents,
+		samples,
+		stop() {
+			observer.disconnect();
+			window.removeEventListener('focusout', onFocusLoss, true);
+			window.removeEventListener('blur', onFocusLoss, true);
+		},
+	};
+}
+
+async function mountSwitchBase(
+	drafts: Record<string, string>,
+	initialSource = 'Alpha',
+	chatId = 'chat-a',
+) {
+	vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+		parseComposerMarkdown(request),
+	);
+	const onsubmit = vi.fn();
+	const onSteerPreferredSubmit = vi.fn();
+	const rendered = render(PromptComposerTestHost, {
+		selectedChatId: chatId,
+		selectedStatus: 'running',
+		initialDrafts: drafts,
+		onsubmit,
+		onSteerPreferredSubmit,
+	});
+	const textarea = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+	await fireEvent.input(textarea, { target: { value: initialSource } });
+	await selectMode('formatted');
+	const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+	await waitFor(() => expect(document.activeElement).toBe(editor));
+	return { ...rendered, editor, textarea, onsubmit, onSteerPreferredSubmit };
+}
+
+async function mountFormattedChat(
+	source: string,
+	chatId = 'chat-a',
+	initialDrafts: Record<string, string> = {},
+) {
+	return mountSwitchBase({ [chatId]: source, ...initialDrafts }, source, chatId);
+}
+
+async function mountAWithB(bDraft: string, holdSource?: string) {
+	const base = await mountSwitchBase({ 'chat-a': 'Alpha', 'chat-b': bDraft });
+	const pending = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+	if (holdSource !== undefined) {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) =>
+			request.source === holdSource
+				? pending.promise
+				: Promise.resolve(parseComposerMarkdown(request)),
+		);
+	}
+	return { ...base, plain: base.textarea, pending };
+}
+
+async function pendingSwitchB(draft = 'Beta base') {
+	const mounted = await mountAWithB(draft, draft);
+	mounted.editor.focus();
+	await mounted.rerender({ selectedChatId: 'chat-b' });
+	await settle();
+	return mounted;
+}
+
+describe('persistent formatted chat switches', () => {
+	it('keeps the exact same .ProseMirror focused across chat A -> empty chat B with no unfocused interval', async () => {
+		const { editor, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+			'chat-b': '',
+		});
+		const monitor = monitorComposerFocus(editor);
+		try {
+			const rerenderPromise = rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			monitor.recordSample();
+			await rerenderPromise;
+			monitor.recordSample();
+			await tick();
+			monitor.recordSample();
+			for (let frame = 0; frame < 3; frame += 1) {
+				await Promise.resolve();
+				monitor.recordSample();
+				await nextFrame();
+				monitor.recordSample();
+			}
+
+			expect(monitor.blurEvents).toEqual([]);
+			expect(monitor.samples.length).toBeGreaterThan(5);
+			expect(monitor.samples.every((node) => node === editor)).toBe(true);
+			expect(document.activeElement).toBe(editor);
+			expect(richEditor(editor).state.doc.textContent).toBe('');
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+		} finally {
+			monitor.stop();
+		}
+	});
+
+	it('keeps the exact same .ProseMirror focused while non-empty chat B draft parses asynchronously', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+			'chat-b': 'Beta **two**',
+		});
+		const workerB = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) =>
+			request.source.startsWith('Beta')
+				? workerB.promise
+				: Promise.resolve(parseComposerMarkdown(request)),
+		);
+
+		const monitor = monitorComposerFocus(editor);
+		try {
+			const rerenderPromise = rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			monitor.recordSample();
+			await rerenderPromise;
+			monitor.recordSample();
+
+			for (let frame = 0; frame < 3; frame += 1) {
+				await Promise.resolve();
+				monitor.recordSample();
+				await nextFrame();
+				monitor.recordSample();
+				expect(document.activeElement).toBe(editor);
+				expect(editor.isConnected).toBe(true);
+			}
+
+			workerB.resolve(parseComposerMarkdown({ source: 'Beta **two**' }));
+			await workerB.promise;
+			await act(() => tick());
+			await nextFrame();
+			monitor.recordSample();
+
+			expect(monitor.blurEvents).toEqual([]);
+			expect(monitor.samples.length).toBeGreaterThan(5);
+			expect(monitor.samples.every((node) => node === editor)).toBe(true);
+			expect(document.activeElement).toBe(editor);
+			expect(editor.textContent).toContain('Beta two');
+			expect(textarea.value).toBe('Beta **two**');
+			expect(textarea.closest('[hidden]')).not.toBeNull();
+		} finally {
+			monitor.stop();
+		}
+	});
+
+	it('never focuses the hidden textarea during a shell focus request on a formatted chat switch', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha one', 'chat-a', {
+			'chat-b': 'Beta two',
+		});
+		editor.focus({ preventScroll: true });
+		expect(document.activeElement).toBe(editor);
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await rerender({ selectedChatId: 'chat-b', focusRequestToken: 1, selectedStatus: 'running' });
+
+		await waitFor(() => expect(richEditor(editor).state.doc.textContent).toBe('Beta two'));
+		expect(document.activeElement).toBe(editor);
+		expect(textarea.closest('[hidden]')).not.toBeNull();
+	});
+
+	it('does not cancel mouse mousedown or steal focus mid-hold on a draggable row, restores on mouseup/click across switch, and disarms on dragstart', async () => {
+		const restoreCoarsePointer = stubCoarsePointer();
+		let row: HTMLDivElement | null = null;
+		try {
+			const { editor, rerender } = await mountFormattedChat('Alpha one', 'chat-a', {
+				'chat-b': 'Beta two',
+			});
+			const originalProseMirror = editor;
+			row = document.createElement('div');
+			row.setAttribute('draggable', 'true');
+			row.tabIndex = 0;
+			const button = document.createElement('button');
+			button.type = 'button';
+			row.appendChild(button);
+			document.body.appendChild(row);
+
+			const makeMousePointerDown = () => {
+				const event = new PointerEvent('pointerdown', {
+					pointerType: 'mouse',
+					button: 0,
+					bubbles: true,
+				});
+				Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+				Object.defineProperty(event, 'pointerId', { value: 11 });
+				Object.defineProperty(event, 'button', { value: 0 });
+				return event;
+			};
+			button.dispatchEvent(makeMousePointerDown());
+
+			button.addEventListener('mousedown', (event) => preserveComposerFocusOnMouseDown(event));
+			let pendingSwitch: Promise<unknown> = Promise.resolve();
+			button.addEventListener('click', () => {
+				pendingSwitch = rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+				restorePendingComposerFocusOnClick();
+			});
+
+			const down = new MouseEvent('mousedown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+			});
+			button.dispatchEvent(down);
+			expect(down.defaultPrevented).toBe(false);
+
+			button.focus();
+			expect(document.activeElement).toBe(button);
+
+			button.dispatchEvent(
+				new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }),
+			);
+			expect(document.activeElement).toBe(editor);
+
+			button.click();
+			await pendingSwitch;
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(originalProseMirror);
+			expect(document.activeElement).toBe(originalProseMirror);
+
+			for (let frame = 0; frame < 3; frame += 1) {
+				await Promise.resolve();
+				expect(document.activeElement).toBe(originalProseMirror);
+				await nextFrame();
+				expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(
+					originalProseMirror,
+				);
+				expect(document.activeElement).toBe(originalProseMirror);
+			}
+
+			await waitFor(() =>
+				expect(richEditor(originalProseMirror).state.doc.textContent).toBe('Beta two'),
+			);
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(originalProseMirror);
+			expect(document.activeElement).toBe(originalProseMirror);
+
+			button.dispatchEvent(makeMousePointerDown());
+			button.dispatchEvent(
+				new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }),
+			);
+			button.focus();
+			expect(document.activeElement).toBe(button);
+			row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true }));
+			button.dispatchEvent(
+				new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }),
+			);
+			restorePendingComposerFocusOnClick();
+			expect(document.activeElement).toBe(button);
+		} finally {
+			row?.remove();
+			clearPendingComposerFocus();
+			restoreCoarsePointer();
+		}
+	});
+
+	it('cancels touch-synthesized mousedown on a draggable row with zero blur and keeps ProseMirror focused across switch', async () => {
+		const restoreCoarsePointer = stubCoarsePointer();
+		let row: HTMLDivElement | null = null;
+		try {
+			const { editor, rerender } = await mountFormattedChat('Alpha one', 'chat-a', {
+				'chat-b': 'Beta two',
+			});
+			const originalProseMirror = editor;
+			const focusLosses: string[] = [];
+			editor.addEventListener('blur', () => focusLosses.push('blur'));
+			editor.addEventListener('focusout', () => focusLosses.push('focusout'));
+
+			row = document.createElement('div');
+			row.setAttribute('draggable', 'true');
+			const button = document.createElement('button');
+			button.type = 'button';
+			row.appendChild(button);
+			document.body.appendChild(row);
+
+			button.addEventListener('mousedown', (event) => preserveComposerFocusOnMouseDown(event));
+			let pendingSwitch: Promise<unknown> = Promise.resolve();
+			button.addEventListener('click', () => {
+				pendingSwitch = rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+				restorePendingComposerFocusOnClick();
+			});
+
+			button.dispatchEvent(new Event('touchstart', { bubbles: true, cancelable: true }));
+			button.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true }));
+			const webkitDown = new MouseEvent('mousedown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+			});
+			button.dispatchEvent(webkitDown);
+			expect(webkitDown.defaultPrevented).toBe(true);
+			expect(document.activeElement).toBe(originalProseMirror);
+			expect(focusLosses).toEqual([]);
+
+			button.click();
+			await pendingSwitch;
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(originalProseMirror);
+			expect(document.activeElement).toBe(originalProseMirror);
+			expect(focusLosses).toEqual([]);
+
+			const touchDown = new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true });
+			Object.defineProperty(touchDown, 'pointerType', { value: 'touch' });
+			button.dispatchEvent(touchDown);
+			button.dispatchEvent(new Event('touchstart', { bubbles: true, cancelable: true }));
+			const touchUp = new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true });
+			Object.defineProperty(touchUp, 'pointerType', { value: 'touch' });
+			button.dispatchEvent(touchUp);
+			button.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true }));
+			const capDown = new MouseEvent('mousedown', {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+			});
+			Object.defineProperty(capDown, 'sourceCapabilities', {
+				value: { firesTouchEvents: true },
+			});
+			button.dispatchEvent(capDown);
+			expect(capDown.defaultPrevented).toBe(true);
+			expect(document.activeElement).toBe(originalProseMirror);
+			expect(focusLosses).toEqual([]);
+
+			await waitFor(() =>
+				expect(richEditor(originalProseMirror).state.doc.textContent).toBe('Beta two'),
+			);
+		} finally {
+			row?.remove();
+			clearPendingComposerFocus();
+			restoreCoarsePointer();
+		}
+	});
+
+	it('never restores chat A history via undo after switching to chat B', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha base', 'chat-a', {
+			'chat-b': 'Beta body',
+		});
+		const rich = richEditor(editor);
+		await act(() => {
+			rich.commands.insertContent(' ALPHA_ONLY');
+		});
+		expect(textarea.value).toContain('ALPHA_ONLY');
+		expect(rich.can().undo()).toBe(true);
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() => expect(editor.textContent).toContain('Beta body'));
+
+		expect(richEditor(editor).can().undo()).toBe(false);
+		expect(richEditor(editor).commands.undo()).toBe(false);
+		await fireEvent.keyDown(editor, { key: 'z', ctrlKey: true });
+		await fireEvent.keyDown(editor, { key: 'z', metaKey: true });
+
+		expect(editor.textContent).toContain('Beta body');
+		expect(editor.textContent).not.toContain('Alpha');
+		expect(editor.textContent).not.toContain('ALPHA_ONLY');
+		expect(textarea.value).not.toContain('Alpha');
+	});
+
+	it('buffers immediate user typing during pending switch without submitting and writes only to chat B', async () => {
+		const { editor, textarea, onsubmit, onSteerPreferredSubmit, rerender } =
+			await mountFormattedChat('Alpha base', 'chat-a', { 'chat-b': 'Beta base' });
+		const pendingB = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) =>
+			request.source === 'Beta base'
+				? pendingB.promise
+				: Promise.resolve(parseComposerMarkdown(request)),
+		);
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		expect(document.activeElement).toBe(editor);
+		expect(editor.getAttribute('contenteditable')).toBe('true');
+
+		await act(() => insertViaHandleTextInput(richEditor(editor).view, 'x'));
+
+		expect(textarea.value).toBe('Beta basex');
+		expect(editor.getAttribute('contenteditable')).toBe('true');
+		const sendButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		expect(sendButton.disabled).toBe(true);
+		await fireEvent.click(sendButton);
+		await fireEvent.keyDown(editor, { key: 'Enter' });
+		await fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true });
+		await fireEvent.keyDown(editor, { key: 'Enter', metaKey: true });
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+
+		pendingB.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+		await pendingB.promise;
+		await waitFor(() => expect(textarea.value).toBe('Beta basex'));
+		expect(editor.textContent).toContain('Beta basex');
+		expect(editor.textContent).not.toContain('Alpha');
+		await waitFor(() => expect(sendButton.disabled).toBe(false));
+
+		await rerender({ selectedChatId: 'chat-a', selectedStatus: 'running' });
+		await waitFor(() => expect(textarea.value).toBe('Alpha base'));
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() => expect(textarea.value).toBe('Beta basex'));
+	});
+
+	it('ignores stale worker parse for chat B arriving after switching onward to chat C', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha base', 'chat-a', {
+			'chat-b': 'Beta base',
+			'chat-c': 'Gamma **third**',
+		});
+		const pendingB = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) => {
+			if (request.source === 'Beta base') return pendingB.promise;
+			return Promise.resolve(parseComposerMarkdown(request));
+		});
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		expect(document.activeElement).toBe(editor);
+		await rerender({ selectedChatId: 'chat-c', selectedStatus: 'running' });
+
+		await waitFor(() => expect(editor.textContent).toContain('Gamma third'));
+		pendingB.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+		await pendingB.promise;
+		await act(() => tick());
+
+		expect(editor.textContent).toContain('Gamma third');
+		expect(editor.textContent).not.toContain('Beta');
+		expect(textarea.value).toBe('Gamma **third**');
+		expect(document.activeElement).toBe(editor);
+	});
+
+	it('switches formatted -> source -> formatted and falls back to source for non-markdown chats cleanly', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+			'chat-b': 'Beta **two**',
+		});
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() => expect(editor.textContent).toContain('Beta two'));
+		expect(textarea.value).toBe('Beta **two**');
+
+		await selectMode('source');
+		expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+		expect(textarea.value).toBe('Beta **two**');
+
+		await selectMode('formatted');
+		const nextEditor = await screen.findByRole('textbox', { name: 'Formatted message' });
+		await waitFor(() => expect(nextEditor.textContent).toContain('Beta two'));
+
+		await rerender({
+			executionPolicy: 'literal',
+			selectedChatId: 'chat-b',
+			selectedStatus: 'running',
+		});
+		await waitFor(() =>
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull(),
+		);
+		expect(textarea.value).toBe('Beta **two**');
+	});
+});
+
+describe('switch replacement and empty draft regressions', () => {
+	it.each([
+		{ label: 'with active IME composition', withIme: true },
+		{ label: 'without IME composition', withIme: false },
+	])(
+		'resolves a same-chat restoreDraftIfRevision $label during a pending switch instead of hanging',
+		async ({ withIme }) => {
+			const restoredSource = 'Rejected **draft** restored';
+			const { editor, textarea, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+				'chat-b': 'Beta base',
+			});
+			const pendingBeta = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+			let betaCalls = 0;
+			vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) => {
+				if (request.source === 'Beta base' || request.source === 'Beta baseka') {
+					betaCalls += 1;
+					return pendingBeta.promise;
+				}
+				return Promise.resolve(parseComposerMarkdown(request));
+			});
+			const restoreSpy = vi
+				.spyOn(ComposerState.prototype, 'restoreDraft')
+				.mockImplementation(function (this: ComposerState, chatId: string) {
+					this.restoreDraftIfRevision(chatId, this.draftRevision(chatId), restoredSource, []);
+				});
+			try {
+				await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+				await waitFor(() => expect(betaCalls).toBe(1));
+				expect(sendButtonDisabled()).toBe(true);
+				expect(document.activeElement).toBe(editor);
+
+				if (withIme) {
+					dispatchComposition(editor, 'compositionstart');
+					domSetParagraphText(richEditor(editor).view, 'ka');
+					await waitFor(() => expect(textarea.value).toBe('Beta baseka'));
+					expect(richEditor(editor).view.composing).toBe(true);
+				}
+
+				await act(() => {
+					fireEvent.click(screen.getByTestId('restore-draft'));
+				});
+				dispatchComposition(editor, 'compositionend', 'ka');
+
+				await waitFor(() => expect(sendButtonDisabled()).toBe(false));
+				await waitFor(() => expect(editor.textContent).toContain('Rejected draft restored'));
+				expect(richEditor(editor).state.doc.textContent).toBe('Rejected draft restored');
+				expect(textarea.value).toBe(restoredSource);
+				expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+				expect(richEditor(editor).view.composing).toBe(false);
+				expect(document.activeElement).toBe(editor);
+
+				await act(() => insertViaHandleTextInput(richEditor(editor).view, '!'));
+				await waitFor(() => expect(textarea.value).toBe('Rejected **draft** restored!'));
+
+				pendingBeta.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+				await pendingBeta.promise;
+				await settle(60);
+				expect(textarea.value).toBe('Rejected **draft** restored!');
+				expect(editor.textContent).toContain('Rejected draft restored!');
+			} finally {
+				restoreSpy.mockRestore();
+			}
+		},
+	);
+
+	it('keeps empty chat B text out of empty chat C across consecutive empty switches on the same ProseMirror node', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+			'chat-b': '',
+			'chat-c': '',
+		});
+		const monitor = monitorComposerFocus(editor);
+		try {
+			await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			await waitFor(() => expect(richEditor(editor).state.doc.textContent).toBe(''));
+			expect(textarea.value).toBe('');
+
+			await act(() => insertViaHandleTextInput(richEditor(editor).view, 'typed in B'));
+			await waitFor(() => expect(textarea.value).toBe('typed in B'));
+			expect(richEditor(editor).state.doc.textContent).toBe('typed in B');
+
+			await rerender({ selectedChatId: 'chat-c', selectedStatus: 'running' });
+			await waitFor(() => expect(textarea.value).toBe(''));
+			await settle();
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+			expect(richEditor(editor).state.doc.textContent).toBe('');
+			expect(editor.textContent).toBe('');
+			expect(document.activeElement).toBe(editor);
+			expect(monitor.blurEvents).toEqual([]);
+		} finally {
+			monitor.stop();
+		}
+	});
+
+	it('keeps an empty-draft first visit mounted and focused when a restore request arrives after $effect.pre', async () => {
+		const { editor, textarea, rerender } = await mountFormattedChat('Alpha **one**', 'chat-a', {
+			'chat-b': '',
+		});
+		const monitor = monitorComposerFocus(editor);
+		try {
+			await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			await tick();
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+			expect(richEditor(editor).state.doc.textContent).toBe('');
+			expect(document.activeElement).toBe(editor);
+
+			await act(() => {
+				fireEvent.click(screen.getByTestId('restore-draft'));
+			});
+			await tick();
+			await settle();
+
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+			expect(richEditor(editor).state.doc.textContent).toBe('');
+			expect(textarea.value).toBe('');
+			expect(document.activeElement).toBe(editor);
+			expect(monitor.blurEvents).toEqual([]);
+
+			await act(() => insertViaHandleTextInput(richEditor(editor).view, 'fresh'));
+			await waitFor(() => expect(textarea.value).toBe('fresh'));
+		} finally {
+			monitor.stop();
+		}
+	});
+
+	function sendButtonDisabled(): boolean {
+		return screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled;
+	}
+});
+
+describe('pending switch input buffering and guard rails', () => {
+	it('keeps Beta base alongside typed x, pasted text, and Shift+Enter across an A -> B -> A -> B round trip', async () => {
+		const { textarea, editor, onsubmit, onSteerPreferredSubmit, rerender } = await mountAWithB(
+			'Beta base',
+			'Beta base',
+		);
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() =>
+			expect(
+				(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
+			).toBe(true),
+		);
+
+		expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+		expect(editor.getAttribute('contenteditable')).toBe('true');
+		expect(document.activeElement).toBe(editor);
+		expect(
+			(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
+		).toBe(true);
+
+		await act(() => insertViaHandleTextInput(richEditor(editor).view, 'x'));
+		const transfer = new DataTransfer();
+		transfer.setData('text/plain', 'pasted');
+		await fireEvent.paste(editor, { clipboardData: transfer });
+		await fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
+		await waitFor(() => expect(textarea.value).toContain('pasted'));
+		await act(() => tick());
+
+		expect(textarea.value).toContain('Beta base');
+		expect(textarea.value).toContain('x');
+		expect(textarea.value).toContain('pasted');
+		expect(textarea.value).toContain('\n');
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+
+		await rerender({ selectedChatId: 'chat-a', selectedStatus: 'running' });
+		await act(() => tick());
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() => expect(textarea.value).toContain('pasted'));
+
+		expect(textarea.value).toContain('Beta base');
+		expect(textarea.value).toContain('x');
+		expect(textarea.value).toContain('pasted');
+	});
+
+	it('appends buffered input to source textarea and focuses textarea when worker returns null', async () => {
+		const { textarea, editor, pending, rerender } = await mountAWithB('Beta base', 'Beta base');
+
+		await rerender({ selectedChatId: 'chat-b' });
+		await rerender({ focusRequestToken: 1 });
+		await waitFor(() =>
+			expect(document.activeElement?.classList.contains('ProseMirror')).toBe(true),
+		);
+		await act(() => insertViaHandleTextInput(richEditor(editor).view, 'x'));
+		await waitFor(() => expect(textarea.value).toContain('Beta basex'));
+		expect(document.activeElement).not.toBe(document.body);
+
+		vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(null);
+		pending.resolve(null);
+		await pending.promise;
+		await waitFor(() => expect(document.activeElement).toBe(textarea));
+
+		expect(textarea.value).toContain('Beta base');
+		expect(textarea.value).toContain('Beta basex');
+		expect(document.activeElement).toBe(textarea);
+		expect(textarea.closest('[hidden]')).toBeNull();
+	});
+
+	it('falls back to textarea and focuses it for an unparseable reference-link draft', async () => {
+		const refSource = 'see [ref]\n\n[ref]: https://example.test/path';
+		const { rerender } = await mountAWithB(refSource, undefined);
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+
+		const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await waitFor(() => expect(document.activeElement).toBe(plain));
+		expect(plain.value).toBe(refSource);
+		expect(plain.closest('[hidden]')).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+	});
+
+	it('focuses textarea when an oversized >32KB draft loads lazily mid-switch', async () => {
+		const bigKey = chatDraftStorageKey('chat-b');
+		try {
+			vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+				parseComposerMarkdown(request),
+			);
+			const rendered = render(PromptComposerTestHost, {
+				selectedChatId: 'chat-a',
+				selectedStatus: 'running',
+				initialDrafts: { 'chat-a': 'Alpha' },
+				onsubmit: vi.fn(),
+			});
+			const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+			await fireEvent.input(plain, { target: { value: 'Alpha' } });
+			await selectMode('formatted');
+			const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+			await waitFor(() => expect(document.activeElement).toBe(editor));
+
+			localStorage.setItem(bigKey, 'z'.repeat(33_000));
+			await rendered.rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			const stillProseMirror = screen.queryByRole('textbox', { name: 'Formatted message' });
+			expect(stillProseMirror).toBe(editor);
+			expect(document.activeElement).toBe(editor);
+
+			const clickPromise = fireEvent.click(screen.getByTestId('restore-draft'));
+			editor.focus({ preventScroll: true });
+			await clickPromise;
+			await waitFor(() => expect(document.activeElement).toBe(plain));
+			expect(plain.value.length).toBe(33_000);
+			expect(plain.closest('[hidden]')).toBeNull();
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+		} finally {
+			localStorage.removeItem(bigKey);
+		}
+	});
+
+	it('restores Formatted mode after tab is hidden and revealed mid-parse', async () => {
+		const { rerender, pending } = await mountAWithB('Beta **base**', 'Beta **base**');
+
+		await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+		await fireEvent.click(screen.getByTestId('restore-draft'));
+		await act(() => tick());
+		await rerender({ isVisible: false });
+
+		await act(() => pending.resolve(parseComposerMarkdown({ source: 'Beta **base**' })));
+		await act(() => tick());
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		await rerender({ isVisible: true });
+
+		const formatted = await screen.findByRole('textbox', { name: 'Formatted message' });
+		expect(formatted).toBeTruthy();
+		expect(formatted.textContent).toContain('Beta base');
+		expect(formatted.querySelector('strong')?.textContent).toBe('base');
+	});
+
+	it.each([
+		{ source: 'Use `foo`', typed: ' bar', expected: 'Use `foo` bar' },
+		{ source: 'Ship **two**', typed: 'X', expected: 'Ship **two**X' },
+	])(
+		'types $typed after trailing marks in $source outside the mark',
+		async ({ source, typed, expected }) => {
+			const { textarea, editor, rerender } = await mountAWithB(source, undefined);
+			vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+				parseComposerMarkdown(request),
+			);
+
+			await rerender({ selectedChatId: 'chat-b', selectedStatus: 'running' });
+			await waitFor(() =>
+				expect(editor.textContent).toContain(source.includes('foo') ? 'foo' : 'two'),
+			);
+			expect(parseComposerMarkdownInWorker).toHaveBeenCalledWith(
+				expect.objectContaining({ source, caret: source.length }),
+				expect.any(AbortSignal),
+			);
+
+			await act(() => insertViaHandleTextInput(richEditor(editor).view, typed));
+			await waitFor(() => expect(textarea.value).toBe(expected));
+		},
+	);
+
+	it('cancels trusted Enter submissions while switch parse is pending and preserves the exact buffer', async () => {
+		const { textarea, editor, onsubmit, onSteerPreferredSubmit, rerender } = await mountAWithB(
+			'Beta base',
+			'Beta base',
+		);
+
+		await rerender({ selectedChatId: 'chat-b' });
+		await waitFor(() =>
+			expect(
+				(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
+			).toBe(true),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+		const workerCallsBeforeEnter = vi.mocked(parseComposerMarkdownInWorker).mock.calls.length;
+
+		const pressTrustedEnter = async (modifiers: KeyboardEventInit = {}) => {
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				keyCode: 13,
+				bubbles: true,
+				cancelable: true,
+				...modifiers,
+			});
+			Object.defineProperty(event, 'isTrusted', { value: true });
+			await act(() => {
+				editor.dispatchEvent(event);
+			});
+			return event;
+		};
+
+		const plainEnter = await pressTrustedEnter();
+		const ctrlEnter = await pressTrustedEnter({ ctrlKey: true });
+		const cmdEnter = await pressTrustedEnter({ metaKey: true });
+
+		expect(plainEnter.defaultPrevented).toBe(true);
+		expect(ctrlEnter.defaultPrevented).toBe(true);
+		expect(cmdEnter.defaultPrevented).toBe(true);
+		expect(textarea.value).toBe('Beta base');
+		expect(parseComposerMarkdownInWorker).toHaveBeenCalledTimes(workerCallsBeforeEnter);
+
+		await act(() => insertViaHandleTextInput(richEditor(editor).view, 'x'));
+		await waitFor(() => expect(textarea.value).toBe('Beta basex'));
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+	});
+
+	it('commits DOM-mutated IME text through compositionend + readDOMChange without double-append', async () => {
+		const { textarea, editor, pending, rerender } = await mountAWithB('Beta base', 'Beta base');
+
+		await rerender({ selectedChatId: 'chat-b' });
+		await waitFor(() =>
+			expect(
+				(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
+			).toBe(true),
+		);
+
+		dispatchComposition(editor, 'compositionstart');
+		domSetParagraphText(richEditor(editor).view, 'IME');
+		const end = new CompositionEvent('compositionend', { bubbles: true });
+		Object.defineProperty(end, 'data', { value: 'IME' });
+		editor.dispatchEvent(end);
+		await waitFor(() => expect(textarea.value).toBe('Beta baseIME'));
+
+		expect(textarea.value).toBe('Beta baseIME');
+
+		pending.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+		await pending.promise;
+		await waitFor(() => expect(editor.textContent).toBe('Beta baseIME'));
+		expect(textarea.value).toBe('Beta baseIME');
+		expect(editor.textContent).toBe('Beta baseIME');
+	});
+});
+
+describe('focus delivery caret-at-end scroll guard', () => {
+	const flushFocusDelivery = () =>
+		act(async () => {
+			await nextFrame();
+			await nextFrame();
+		});
+	it('keeps scroll position on focus request when textarea caret is at offset 0 and scrolls when at end', async () => {
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedChatId: 'scroll-textarea',
+			selectedStatus: 'running',
+		});
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await fireEvent.input(input, { target: { value: 'x'.repeat(500) } });
+		Object.defineProperty(input, 'scrollHeight', { configurable: true, get: () => 900 });
+		input.focus();
+		input.setSelectionRange(0, 0);
+		input.scrollTop = 0;
+
+		await rerender({ selectedChatId: 'scroll-textarea', focusRequestToken: 1 });
+		await flushFocusDelivery();
+		expect(input.scrollTop).toBe(0);
+
+		input.setSelectionRange(input.value.length, input.value.length);
+		await rerender({ selectedChatId: 'scroll-textarea', focusRequestToken: 2 });
+		await flushFocusDelivery();
+		expect(input.scrollTop).toBe(900);
+	});
+
+	it('keeps formatted scroll position when caret is at doc start and scrolls when at end', async () => {
+		const { editor, rerender } = await formatted({
+			source: 'Line one\n\n'.repeat(40) + 'End line',
+		});
+		const scroller = editor.closest('[data-composer-markdown-editor]') as HTMLElement;
+		Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 900 });
+
+		richEditor(editor).commands.setTextSelection(1);
+		editor.focus();
+		scroller.scrollTop = 0;
+		await rerender({ focusRequestToken: 1 });
+		await flushFocusDelivery();
+		expect(scroller.scrollTop).toBe(0);
+
+		scroller.scrollTop = 0;
+		await rerender({ focusRequestToken: 2 });
+		await flushFocusDelivery();
+		expect(scroller.scrollTop).toBe(0);
+
+		const endPos = richEditor(editor).state.doc.content.size - 1;
+		richEditor(editor).commands.setTextSelection(endPos);
+		await rerender({ focusRequestToken: 3 });
+		await waitFor(() => expect(scroller.scrollTop).toBe(900));
+	});
+});
+
+describe('round 2 pending switch DOM input, IME, mentions, and deadlines', () => {
+	it('replaces buffer from full placeholder text on Backspace/Delete so deletions never desync', async () => {
+		const { plain, pending, editor } = await pendingSwitchB();
+		const view = richEditor(editor).view;
+
+		await act(() => insertViaHandleTextInput(view, 'x'));
+		await act(() => insertViaHandleTextInput(view, 'y'));
+		expect(plain.value).toBe('Beta basexy');
+
+		domSetParagraphText(view, 'x');
+		await waitFor(() => expect(plain.value).toBe('Beta basex'));
+
+		await act(() => {
+			view.dispatch(view.state.tr.delete(view.state.selection.from - 1, view.state.selection.from));
+		});
+		await settle();
+		expect(plain.value).toBe('Beta base');
+
+		pending.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+		await pending.promise;
+		await waitFor(() => expect(plain.value).toBe('Beta base'));
+	});
+
+	it('applies iPad autocorrect replacement teh -> the during pending parse on source fallback', async () => {
+		const { plain, pending, editor } = await pendingSwitchB('Beta base ');
+		const view = richEditor(editor).view;
+
+		for (const char of 'teh') await act(() => insertViaHandleTextInput(view, char));
+		domSetParagraphText(view, 'the');
+		await waitFor(() => expect(plain.value).toBe('Beta base the'));
+
+		pending.resolve(parseComposerMarkdown({ source: 'Beta base ' }));
+		await pending.promise;
+		await settle();
+		expect(plain.value).toBe('Beta base the');
+		expect(editor.textContent).toBe('Beta base the');
+	});
+
+	it('keeps mid-buffer insertion and drop in exact text order via full placeholder sync', async () => {
+		const { plain, pending, editor } = await pendingSwitchB();
+		const view = richEditor(editor).view;
+
+		await act(() => insertViaHandleTextInput(view, 'xy'));
+		await act(() => {
+			view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+			insertViaHandleTextInput(view, 'M');
+		});
+		expect(plain.value).toBe('Beta basexMy');
+
+		const posSpy = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0 });
+		const transfer = new DataTransfer();
+		transfer.setData('text/plain', 'P');
+		const dropEvent = new DragEvent('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvent, 'clientX', { value: 12 });
+		Object.defineProperty(dropEvent, 'clientY', { value: 8 });
+		Object.defineProperty(dropEvent, 'dataTransfer', { value: transfer });
+		await act(() => {
+			editor.dispatchEvent(dropEvent);
+		});
+
+		expect(posSpy).toHaveBeenCalledWith({ left: 12, top: 8 });
+		posSpy.mockRestore();
+		expect(plain.value).toBe('Beta basePxMy');
+
+		pending.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+		await pending.promise;
+		await waitFor(() => expect(plain.value).toBe('Beta basePxMy'));
+		expect(richEditor(editor).state.doc.textContent).toBe('Beta basePxMy');
+	});
+
+	it('ignores late compositionend from chat A after A -> B document swap', async () => {
+		const { textarea: plain, editor, rerender } = await mountAWithB('Beta **two**');
+
+		dispatchComposition(editor, 'compositionstart');
+		expect(richEditor(editor).view.composing).toBe(true);
+		await rerender({ selectedChatId: 'chat-b' });
+		await waitFor(() => expect(editor.textContent).toBe('Beta two'));
+
+		dispatchComposition(editor, 'compositionend', 'A_ONLY');
+		await settle();
+
+		expect(richEditor(editor).view.composing).toBe(false);
+		expect(editor.textContent).toBe('Beta two');
+		expect(plain.value).toBe('Beta **two**');
+	});
+
+	it('defers worker apply while chat B composition is active until compositionend commits', async () => {
+		const { plain, editor, pending } = await pendingSwitchB();
+		dispatchComposition(editor, 'compositionstart');
+		domSetParagraphText(richEditor(editor).view, 'ka');
+		await settle();
+
+		await act(() => pending.resolve(parseComposerMarkdown({ source: 'Beta base' })));
+		await settle();
+
+		expect(richEditor(editor).state.doc.textContent).toBe('ka');
+		expect(plain.value).toBe('Beta baseka');
+
+		dispatchComposition(editor, 'compositionend', 'ka');
+		await settle();
+
+		expect(plain.value).toBe('Beta baseka');
+		expect(editor.textContent).toBe('Beta baseka');
+	});
+
+	it('suppresses file mentions during pending switch and clears mentions on swap', async () => {
+		const filesSpy = vi
+			.spyOn(filesApi, 'getFileList')
+			.mockResolvedValue([
+				{ name: 'a.ts', path: 'src/a.ts', relativePath: 'src/a.ts', type: 'file' } as never,
+			]);
+		try {
+			const { plain, editor, pending } = await pendingSwitchB();
+
+			await act(() => insertViaHandleTextInput(richEditor(editor).view, ' @src'));
+			await settle();
+
+			expect(document.querySelector('[role="listbox"]')).toBeNull();
+			expect(filesSpy).not.toHaveBeenCalled();
+			expect(plain.value).toContain('Beta base @src');
+
+			pending.resolve(parseComposerMarkdown({ source: 'Beta base' }));
+			await pending.promise;
+			await settle(300);
+
+			expect(document.querySelector('[role="listbox"]')).toBeNull();
+			expect(plain.value).toBe('Beta base @src');
+			expect(editor.textContent).toBe('Beta base @src');
+		} finally {
+			filesSpy.mockRestore();
+		}
+	});
+
+	it('falls back cleanly to Source when worker startup stalls past the 3s switch deadline', async () => {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const onsubmit = vi.fn();
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedChatId: 'chat-a',
+			selectedStatus: 'running',
+			initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta base' },
+			onsubmit,
+		});
+		const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+		await fireEvent.input(plain, { target: { value: 'Alpha' } });
+		await selectMode('formatted');
+		const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+		await waitFor(() => expect(document.activeElement).toBe(editor));
+
+		let capturedSignal: AbortSignal | undefined;
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((_request, signal) => {
+			capturedSignal = signal;
+			return new Promise(() => {});
+		});
+
+		try {
+			vi.useFakeTimers();
+			const switchPromise = rerender({ selectedChatId: 'chat-b' });
+			await vi.advanceTimersByTimeAsync(0);
+			await switchPromise;
+			expect(capturedSignal).toBeDefined();
+			expect(capturedSignal?.aborted).toBe(false);
+			expect(
+				(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
+			).toBe(true);
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(3_000);
+			});
+
+			expect(capturedSignal?.aborted).toBe(true);
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+			expect(plain.value).toBe('Beta base');
+			expect(plain.closest('[hidden]')).toBeNull();
+			expect(document.activeElement).toBe(plain);
+			expect(onsubmit).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('keeps pending editor mounted when the 3s deadline crosses mid-composition and falls back once on commit', async () => {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedChatId: 'chat-a',
+			selectedStatus: 'running',
+			initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta base' },
+			onsubmit: vi.fn(),
+		});
+		const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+		await fireEvent.input(plain, { target: { value: 'Alpha' } });
+		await selectMode('formatted');
+		const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+		await waitFor(() => expect(document.activeElement).toBe(editor));
+
+		const signals: AbortSignal[] = [];
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((_request, signal) => {
+			if (signal) signals.push(signal);
+			return new Promise(() => {});
+		});
+
+		try {
+			vi.useFakeTimers();
+			const switchPromise = rerender({ selectedChatId: 'chat-b' });
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+				await switchPromise;
+			});
+			expect(signals).toHaveLength(1);
+			const workerCallsAtSwitch = vi.mocked(parseComposerMarkdownInWorker).mock.calls.length;
+			expect(signals[0].aborted).toBe(false);
+			expect(plain.value).toBe('Beta base');
+
+			dispatchComposition(editor, 'compositionstart');
+			expect(richEditor(editor).view.composing).toBe(true);
+			domSetParagraphText(richEditor(editor).view, 'ka');
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(2_900);
+			});
+			expect(plain.value).toBe('Beta baseka');
+			expect(signals[0].aborted).toBe(false);
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(200);
+			});
+			expect(signals[0].aborted).toBe(true);
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+			expect(plain.closest('[hidden]')).not.toBeNull();
+
+			domSetParagraphText(richEditor(editor).view, 'かな');
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(0);
+			});
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+			expect(plain.value).toBe('Beta baseかな');
+
+			const end = new CompositionEvent('compositionend', { bubbles: true, cancelable: true });
+			Object.defineProperty(end, 'data', { value: 'かな' });
+			editor.dispatchEvent(end);
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(50);
+				await tick();
+			});
+
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+			expect(plain.closest('[hidden]')).toBeNull();
+			expect(plain.value).toBe('Beta baseかな');
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(5_000);
+				await tick();
+			});
+			expect(plain.value).toBe('Beta baseかな');
+			expect(parseComposerMarkdownInWorker).toHaveBeenCalledTimes(workerCallsAtSwitch);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('preserves focus on textarea when switching formatted chat A to a literal chat B', async () => {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedChatId: 'chat-a',
+			selectedStatus: 'running',
+			initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta' },
+			onsubmit: vi.fn(),
+		});
+		const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+		await fireEvent.input(plain, { target: { value: 'Alpha' } });
+		await selectMode('formatted');
+		const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+		await waitFor(() => expect(document.activeElement).toBe(editor));
+
+		await rerender({ selectedChatId: 'chat-b', executionPolicy: 'literal' });
+		await settle();
+
+		expect(document.activeElement).toBe(plain);
+		expect(plain.closest('[hidden]')).toBeNull();
+	});
+
+	it('scrolls a long bullet-list document to bottom when caret is at end of last item, not mid-list', async () => {
+		const { editor, rerender } = await formatted({
+			source: 'Intro\n\n- first item\n- last item',
+		});
+		const scroller = editor.closest('[data-composer-markdown-editor]') as HTMLElement;
+		Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 900 });
+		const rich = richEditor(editor);
+
+		const endPos = Selection.atEnd(rich.state.doc).from;
+		const firstItemPos = 5;
+		rich.commands.setTextSelection(firstItemPos);
+		editor.focus();
+		scroller.scrollTop = 0;
+		await rerender({ focusRequestToken: 1 });
+		await settle();
+		expect(scroller.scrollTop).toBe(0);
+
+		scroller.scrollTop = 0;
+		await rerender({ focusRequestToken: 2 });
+		await settle();
+		expect(scroller.scrollTop).toBe(0);
+
+		rich.commands.setTextSelection(endPos);
+		expect(endPos).toBeLessThan(rich.state.doc.content.size - 1);
+		await rerender({ focusRequestToken: 3 });
+		await settle();
+		expect(scroller.scrollTop).toBe(900);
+	});
+	describe('round 3 polish regressions', () => {
+		it.each([
+			['Beta base ', '**b** '],
+			['Beta base ', '`c` '],
+			['Beta base\n', '- item'],
+			['Beta base\n', '# head'],
+		] as const)(
+			'types %j then %j during pending switch without input rules stripping markers',
+			async (draft, typed) => {
+				const { plain, pending, editor } = await pendingSwitchB(draft);
+				const view = richEditor(editor).view;
+
+				for (const char of typed) {
+					await act(() => insertViaHandleTextInput(view, char));
+				}
+				await settle();
+
+				expect(plain.value).toBe(draft + typed);
+				expect(view.state.doc.textContent).toBe(typed);
+
+				vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(null);
+				await act(async () => {
+					pending.resolve(null);
+					await pending.promise;
+				});
+				await settle(80);
+
+				expect(plain.value).toBe(draft + typed);
+				expect(plain.closest('[hidden]')).toBeNull();
+				expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+			},
+		);
+
+		it('preserves IME candidate replacement text when null worker fallback resolves mid-composition', async () => {
+			const { plain, pending, editor } = await pendingSwitchB('Beta base ');
+			const view = richEditor(editor).view;
+
+			dispatchComposition(editor, 'compositionstart', '', true);
+			domSetParagraphText(view, 'ka');
+			await settle();
+			expect(plain.value).toBe('Beta base ka');
+
+			vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(null);
+			await act(async () => {
+				pending.resolve(null);
+				await pending.promise;
+			});
+			await settle();
+			expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+
+			domSetParagraphText(view, 'か');
+			await settle();
+			expect(plain.value).toBe('Beta base か');
+
+			dispatchComposition(editor, 'compositionend', 'か');
+			await settle(80);
+
+			expect(plain.value).toBe('Beta base か');
+			expect(plain.closest('[hidden]')).toBeNull();
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+		});
+
+		it.each([true, false])(
+			'keeps first IME input after a null parse on a reference-link draft (settled before end=%s)',
+			async (settledBeforeEnd) => {
+				const base = 'see [x]\n\n[x]: https://example.test/a';
+				const { plain, pending, editor } = await pendingSwitchB(base);
+				const view = richEditor(editor).view;
+
+				dispatchComposition(editor, 'compositionstart', '', true);
+				await act(async () => {
+					pending.resolve(null);
+					await pending.promise;
+				});
+				await settle();
+				expect(plain.value).toBe(base);
+
+				domSetParagraphText(view, 'ka');
+				if (settledBeforeEnd) await settle();
+				dispatchComposition(editor, 'compositionend', 'ka');
+				await settle(80);
+
+				expect(plain.value).toBe(`${base}ka`);
+				expect(plain.closest('[hidden]')).toBeNull();
+				expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+			},
+		);
+
+		it.each([false, true])(
+			'blocks foreign compositionupdate/end after swap (DOM mutation=%s) and keeps Enter submitting',
+			async (withDomMutation) => {
+				vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+					parseComposerMarkdown(request),
+				);
+				const onsubmit = vi.fn();
+				const rendered = render(PromptComposerTestHost, {
+					selectedChatId: 'chat-a',
+					selectedStatus: 'running',
+					initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta' },
+					onsubmit,
+				});
+				const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+				await fireEvent.input(plain, { target: { value: 'Alpha' } });
+				await selectMode('formatted');
+				const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+				await waitFor(() => expect(document.activeElement).toBe(editor));
+
+				dispatchComposition(editor, 'compositionstart', 'k', true);
+				expect(richEditor(editor).view.composing).toBe(true);
+
+				await rendered.rerender({ selectedChatId: 'chat-b' });
+				await waitFor(() => expect(editor.textContent).toBe('Beta'));
+				await settle();
+
+				const view = richEditor(editor).view;
+				if (withDomMutation) domSetParagraphText(view, 'A_ONLY');
+				dispatchComposition(editor, 'compositionupdate', 'A_ONLY', true);
+				await settle();
+
+				expect(view.composing).toBe(false);
+				expect(view.state.doc.textContent).not.toContain('A_ONLY');
+				expect(editor.textContent).toBe('Beta');
+
+				dispatchComposition(editor, 'compositionend', 'A_ONLY');
+				await waitFor(() => expect(view.state.doc.textContent).toBe('Beta'));
+				await act(() => tick());
+
+				expect(view.composing).toBe(false);
+				expect(view.state.doc.textContent).not.toContain('A_ONLY');
+				expect(editor.textContent).toBe('Beta');
+				expect(plain.value).toBe('Beta');
+
+				const enter = new KeyboardEvent('keydown', {
+					key: 'Enter',
+					keyCode: 13,
+					bubbles: true,
+					cancelable: true,
+				});
+				Object.defineProperty(enter, 'isTrusted', { value: true });
+				await act(() => {
+					editor.dispatchEvent(enter);
+				});
+				await settle();
+
+				await waitFor(() => expect(onsubmit).toHaveBeenCalledTimes(1));
+			},
+		);
+
+		it('exposes a live caret-at-end probe on the formatted DOM target and cleans it up on unmount', async () => {
+			const { editor, unmount } = await formatted({
+				source: 'Intro\n\n- first item\n- last item',
+			});
+			const target = editor as ComposerCaretEndTarget;
+			expect(typeof target.composerCaretAtEnd).toBe('function');
+
+			const rich = richEditor(editor);
+			const endPos = Selection.atEnd(rich.state.doc).from;
+			rich.commands.setTextSelection(endPos);
+			expect(target.composerCaretAtEnd?.()).toBe(true);
+
+			rich.commands.setTextSelection(5);
+			expect(target.composerCaretAtEnd?.()).toBe(false);
+
+			unmount();
+			expect(target.composerCaretAtEnd).toBeUndefined();
+		});
+	});
+	describe('round 4 foreign composition and caret resume regressions', () => {
+		it.each([false, true])(
+			'blocks full W3C foreign composition order without polluting B (worker held=%s)',
+			async (workerHeld) => {
+				vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+					parseComposerMarkdown(request),
+				);
+				const onsubmit = vi.fn();
+				const rendered = render(PromptComposerTestHost, {
+					selectedChatId: 'chat-a',
+					selectedStatus: 'running',
+					initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta' },
+					onsubmit,
+				});
+				const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+				await fireEvent.input(plain, { target: { value: 'Alpha' } });
+				await selectMode('formatted');
+				const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+				await waitFor(() => expect(document.activeElement).toBe(editor));
+
+				const pending = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+				vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) =>
+					workerHeld && request.source === 'Beta'
+						? pending.promise
+						: Promise.resolve(parseComposerMarkdown(request)),
+				);
+
+				editor.focus();
+				dispatchComposition(editor, 'compositionstart', '', true);
+				const view = richEditor(editor).view;
+				expect(view.composing).toBe(true);
+
+				await rendered.rerender({ selectedChatId: 'chat-b' });
+				await settle();
+				if (!workerHeld) {
+					await waitFor(() => expect(editor.textContent).toBe('Beta'));
+					await settle();
+				}
+
+				const keydown = new KeyboardEvent('keydown', {
+					key: 'Process',
+					keyCode: 229,
+					bubbles: true,
+					cancelable: true,
+				});
+				Object.defineProperty(keydown, 'isComposing', { value: true });
+				editor.dispatchEvent(keydown);
+
+				dispatchComposition(editor, 'compositionupdate', 'ALPHA', true);
+
+				const InputEventCtor =
+					typeof InputEvent === 'function' ? InputEvent : (Event as unknown as typeof InputEvent);
+				const before = new InputEventCtor('beforeinput', {
+					bubbles: true,
+					cancelable: true,
+				});
+				Object.defineProperty(before, 'inputType', { value: 'insertCompositionText' });
+				Object.defineProperty(before, 'isComposing', { value: true });
+				editor.dispatchEvent(before);
+				expect(before.defaultPrevented).toBe(true);
+
+				domSetParagraphText(view, 'ALPHA');
+				editor.dispatchEvent(new Event('input', { bubbles: true }));
+				dispatchComposition(editor, 'compositionend', 'ALPHA', true);
+				await settle(80);
+
+				expect(view.composing).toBe(false);
+				expect(view.state.doc.textContent).not.toContain('ALPHA');
+				expect(editor.textContent).not.toContain('ALPHA');
+				expect(plain.value).toBe('Beta');
+				if (workerHeld) {
+					expect(editor.textContent).toBe('');
+					expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editor);
+				} else {
+					expect(view.state.doc.textContent).toBe('Beta');
+					expect(editor.textContent).toBe('Beta');
+				}
+			},
+		);
+
+		it('pastes at a DOM caret moved while the observer was paused after an interrupted composition', async () => {
+			vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+				parseComposerMarkdown(request),
+			);
+			const rendered = render(PromptComposerTestHost, {
+				selectedChatId: 'chat-a',
+				selectedStatus: 'running',
+				initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta' },
+				onsubmit: vi.fn(),
+			});
+			const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+			await fireEvent.input(plain, { target: { value: 'Alpha' } });
+			await selectMode('formatted');
+			const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+			await waitFor(() => expect(document.activeElement).toBe(editor));
+
+			editor.focus();
+			dispatchComposition(editor, 'compositionstart', '', true);
+			await rendered.rerender({ selectedChatId: 'chat-b' });
+			await waitFor(() => expect(editor.textContent).toBe('Beta'));
+			await settle();
+
+			editor.focus();
+			const view = richEditor(editor).view;
+			const posBeforeMove = view.state.selection.from;
+			const textNode = editor.querySelector('p')?.firstChild as Text;
+			expect(textNode?.nodeType).toBe(Node.TEXT_NODE);
+			const targetOffset = posBeforeMove === 3 ? 4 : 2;
+			const expectedPos = targetOffset + 1;
+			expect(expectedPos).not.toBe(posBeforeMove);
+
+			document.getSelection()?.setBaseAndExtent(textNode, targetOffset, textNode, targetOffset);
+			document.dispatchEvent(new Event('selectionchange'));
+			await settle(30);
+			expect(view.state.selection.from).toBe(posBeforeMove);
+
+			const transfer = new DataTransfer();
+			transfer.setData('text/plain', 'X');
+			await fireEvent.paste(editor, { clipboardData: transfer });
+			await settle();
+
+			const expectedText = 'Beta'.slice(0, targetOffset) + 'X' + 'Beta'.slice(targetOffset);
+			expect(view.state.selection.from).toBe(expectedPos + 1);
+			expect(view.state.doc.textContent).toBe(expectedText);
+			expect(editor.textContent).toBe(expectedText);
+			expect(plain.value).toBe(expectedText);
+		});
+	});
+	describe('round 5 re-paused foreign composition regressions', () => {
+		it.each([
+			{ workerHeld: false, interrupt: 'pointerdown' },
+			{ workerHeld: true, interrupt: 'pointerdown' },
+			{ workerHeld: false, interrupt: 'shift' },
+			{ workerHeld: true, interrupt: 'shift' },
+		] as const)(
+			're-pauses observer after intervening $interrupt and blocks ALPHA leak (workerHeld=$workerHeld)',
+			async ({ workerHeld, interrupt }) => {
+				vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+					parseComposerMarkdown(request),
+				);
+				const rendered = render(PromptComposerTestHost, {
+					selectedChatId: 'chat-a',
+					selectedStatus: 'running',
+					initialDrafts: { 'chat-a': 'Alpha', 'chat-b': 'Beta' },
+					onsubmit: vi.fn(),
+				});
+				const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+				await fireEvent.input(plain, { target: { value: 'Alpha' } });
+				await selectMode('formatted');
+				const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
+				await waitFor(() => expect(document.activeElement).toBe(editor));
+
+				const pending = Promise.withResolvers<ReturnType<typeof parseComposerMarkdown>>();
+				vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) =>
+					workerHeld && request.source === 'Beta'
+						? pending.promise
+						: Promise.resolve(parseComposerMarkdown(request)),
+				);
+
+				editor.focus();
+				const startEvent = new CompositionEvent('compositionstart', { bubbles: true });
+				editor.dispatchEvent(startEvent);
+				const view = richEditor(editor).view;
+				expect(view.composing).toBe(true);
+
+				await rendered.rerender({ selectedChatId: 'chat-b' });
+				await settle();
+				if (!workerHeld) {
+					await waitFor(() => expect(editor.textContent).toBe('Beta'));
+					await settle();
+				}
+
+				if (interrupt === 'pointerdown') {
+					editor.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+				} else {
+					editor.dispatchEvent(
+						new KeyboardEvent('keydown', {
+							key: 'Shift',
+							keyCode: 16,
+							bubbles: true,
+							cancelable: true,
+						}),
+					);
+				}
+
+				const update = new CompositionEvent('compositionupdate', {
+					bubbles: true,
+					cancelable: true,
+				});
+				Object.defineProperty(update, 'data', { value: 'ALPHA' });
+				editor.dispatchEvent(update);
+
+				const InputEventCtor =
+					typeof InputEvent === 'function' ? InputEvent : (Event as unknown as typeof InputEvent);
+				const before = new InputEventCtor('beforeinput', { bubbles: true, cancelable: false });
+				Object.defineProperty(before, 'inputType', { value: 'insertCompositionText' });
+				Object.defineProperty(before, 'isComposing', { value: true });
+				editor.dispatchEvent(before);
+				expect(before.cancelable).toBe(false);
+
+				domSetParagraphText(view, 'ALPHA');
+				editor.dispatchEvent(new Event('input', { bubbles: true }));
+				await settle(30);
+
+				const end = new CompositionEvent('compositionend', { bubbles: true, cancelable: true });
+				Object.defineProperty(end, 'data', { value: 'ALPHA' });
+				editor.dispatchEvent(end);
+				await settle(40);
+
+				if (workerHeld) {
+					await act(async () => {
+						pending.resolve(parseComposerMarkdown({ source: 'Beta' }));
+						await pending.promise;
+					});
+					await settle(80);
+				}
+
+				expect(view.composing).toBe(false);
+				expect(view.state.doc.textContent).toBe('Beta');
+				expect(editor.textContent).toBe('Beta');
+				expect(plain.value).toBe('Beta');
+			},
+		);
+	});
+});
+
+describe('WebKit deleteByComposition before compositionstart without chat switch', () => {
+
+	it('allows deleteByComposition reconversion without pausing domObserver and commits kana cleanly', async () => {
+		const { editor, textarea } = await formatted({ source: 'one kanji two' });
+		const view = richEditor(editor).view;
+		const paragraph = editor.querySelector('p')!;
+		const textNode = paragraph.firstChild as Text;
+		expect(textNode?.textContent).toBe('one kanji two');
+
+		view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5, 10)));
+		document.getSelection()?.setBaseAndExtent(textNode, 4, textNode, 9);
+
+		const domObserver = (view as unknown as { domObserver: { stop: () => void } }).domObserver;
+		const stopSpy = vi.spyOn(domObserver, 'stop');
+
+		const InputEventCtor =
+			typeof InputEvent === 'function' ? InputEvent : (Event as unknown as typeof InputEvent);
+		const before = new InputEventCtor('beforeinput', { bubbles: true, cancelable: true });
+		Object.defineProperty(before, 'inputType', { value: 'deleteByComposition' });
+		Object.defineProperty(before, 'isComposing', { value: true });
+		editor.dispatchEvent(before);
+
+		expect(before.defaultPrevented).toBe(false);
+		expect(stopSpy).not.toHaveBeenCalled();
+		stopSpy.mockRestore();
+
+		editor.dispatchEvent(
+			new CompositionEvent('compositionstart', { bubbles: true, cancelable: true }),
+		);
+		textNode.data = 'one kana two';
+		document.getSelection()?.collapse(textNode, 8);
+		const update = new CompositionEvent('compositionupdate', { bubbles: true, cancelable: true });
+		Object.defineProperty(update, 'data', { value: 'kana' });
+		editor.dispatchEvent(update);
+		const end = new CompositionEvent('compositionend', { bubbles: true, cancelable: true });
+		Object.defineProperty(end, 'data', { value: 'kana' });
+		editor.dispatchEvent(end);
+		await settle(100);
+
+		expect(view.state.doc.textContent).toBe('one kana two');
+		expect(editor.textContent).toBe('one kana two');
+		expect(textarea.value).toBe('one kana two');
+	});
+});
+
+function effectSessionRecord(id: string): ChatSessionRecord {
+	return {
+		id,
+		parentChatId: null,
+		lineage: null,
+		projectPath: '/repo',
+		orderGroup: 'normal',
+		title: id,
+		agentId: 'claude',
+		model: 'sonnet',
+		permissionMode: 'default',
+		thinkingMode: 'none',
+		agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+		createdAt: null,
+		lastActivityAt: null,
+		lastReadAt: null,
+		isPinned: false,
+		isArchived: false,
+		isProcessing: false,
+		processingPhase: null,
+		isUnread: false,
+		activityStatus: null,
+		canReloadFromNativeHistory: false,
+		status: 'running',
+		agentOwnershipEpoch: 'epoch-1',
+		tags: [],
+		executorId: 'local',
+	};
+}
+
+describe('formatted draft continuity across selectedChatId updates inside a running $effect', () => {
+	async function mountEffectSwitchComposer(draftB: string) {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const sessions = new ChatSessionsStore();
+		sessions.byId = {
+			'chat-a': effectSessionRecord('chat-a'),
+			'chat-b': effectSessionRecord('chat-b'),
+		};
+		sessions.order = ['chat-a', 'chat-b'];
+		sessions.isLoadingChats = false;
+		sessions.setSelectedChatId('chat-a');
+
+		const chatDrafts = new ChatDraftStore();
+		chatDrafts.setText('chat-a', 'Draft in chat A');
+		chatDrafts.setText('chat-b', draftB);
+		const composerState = new ComposerState(chatDrafts, {
+			get activeChatId() {
+				return sessions.selectedChatId;
+			},
+		});
+		composerState.draftRestoreRequest = { chatId: 'chat-a', requestId: 0 };
+
+		const layoutStore = createWorkspaceLayoutStore(
+			reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			]),
+		);
+		routeSyncOverride.current = {
+			sessions,
+			composerState,
+			chatDrafts,
+			workspace: {
+				layout: layoutStore,
+				currentWindowId: 'window-main',
+				isMobile: false,
+				composerAnchorSurfaceId: null,
+			},
+			workflows: { ownerReady: true },
+			singletons: {},
+		} satisfies RouteSyncStubState;
+
+		const savedUrl = page.url;
+		const savedParams = page.params;
+		page.url = new URL('http://localhost/chat/chat-a');
+		page.params = { id: 'chat-a' };
+
+		let restoreSeq = 0;
+		const chatNavigation = new AppShellChatNavigationController({
+			get routeChatId() {
+				return page.params.id as string | undefined;
+			},
+			get selectedChatId() {
+				return sessions.selectedChatId;
+			},
+			isLoadingChats: false,
+			get focusedChatId() {
+				return sessions.selectedChatId;
+			},
+			hasChat: (id: string) => sessions.hasChat(id),
+			showChatInCurrentWindow: async (id: string) => {
+				sessions.setSelectedChatId(id);
+			},
+			setSelectedChatId: (id: string | null) => {
+				sessions.setSelectedChatId(id);
+				if (id !== null) {
+					restoreSeq += 1;
+					composerState.draftRestoreRequest = { chatId: id, requestId: restoreSeq };
+				}
+			},
+			navigateToChat: async (id: string) => {
+				page.params.id = id;
+			},
+			navigateToBareRoute: async () => {},
+			requestComposerFocus: () => {},
+			requestSidebarRecenter: () => {},
+			reportOpenError: vi.fn(),
+			reportDeleteError: () => {},
+		});
+
+		const rendered = render(PromptComposerTestHost, {
+			selectedChatId: 'chat-a',
+			selectedStatus: 'running',
+			onsubmit: vi.fn(),
+		});
+		const routeHost = document.createElement('div');
+		document.body.appendChild(routeHost);
+		let mountedRoute: ReturnType<typeof mount> | null = null;
+
+		try {
+			const RouteSyncHost = (() => {
+				setAppShell(new AppShellStore());
+				setNotifications(createNotificationsStore());
+				bindAppShellRoute(chatNavigation);
+				return {};
+			}) as unknown as Component;
+			mountedRoute = mount(RouteSyncHost, { target: routeHost });
+		} catch (error) {
+			if (mountedRoute) await unmount(mountedRoute);
+			routeHost.remove();
+			page.url = savedUrl;
+			page.params = savedParams;
+			routeSyncOverride.current = null;
+			throw error;
+		}
+
+		await selectMode('formatted');
+		const editorEl = await screen.findByRole('textbox', { name: 'Formatted message' });
+		await waitFor(() => expect(richEditor(editorEl).state.doc.textContent).toBe('Draft in chat A'));
+		editorEl.focus();
+		expect(document.activeElement).toBe(editorEl);
+		const plain = document.querySelector<HTMLTextAreaElement>('[data-composer-plain-input]')!;
+		expect(plain.value).toBe('Draft in chat A');
+
+		const losses: string[] = [];
+		editorEl.addEventListener('blur', () => losses.push('blur'));
+		editorEl.addEventListener('focusout', () => losses.push('focusout'));
+
+		return {
+			editorEl,
+			plain,
+			losses,
+			sessions,
+			rerender: rendered.rerender,
+			publishChat: (chatId: string) => {
+				layoutStore.publish(
+					layoutStore.revision,
+					reduceWorkspaceLayout(layoutStore.snapshot, [
+						{ type: 'set-window-chat', windowId: 'window-main', chatId },
+					]),
+				);
+			},
+			dispose: async () => {
+				if (mountedRoute) await unmount(mountedRoute);
+				routeHost.remove();
+				page.url = savedUrl;
+				page.params = savedParams;
+				routeSyncOverride.current = null;
+			},
+		};
+	}
+
+	it.each([
+		{ label: 'empty chat B draft', draftB: '' },
+		{ label: 'non-empty chat B draft', draftB: 'Draft in chat B' },
+	] as const)(
+		'keeps exact ProseMirror node and focus with zero blur/focusout when switching to $label inside a running reactive effect',
+		async ({ draftB }) => {
+			const h = await mountEffectSwitchComposer(draftB);
+			try {
+				const editorEl = h.editorEl;
+
+				h.publishChat('chat-b');
+				await waitFor(() => expect(h.sessions.selectedChatId).toBe('chat-b'));
+				await waitFor(() => expect(richEditor(editorEl).state.doc.textContent).toBe(draftB));
+				expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editorEl);
+				expect(h.plain.value).toBe(draftB);
+				expect(document.activeElement).toBe(editorEl);
+
+				h.publishChat('chat-a');
+				await waitFor(() => expect(h.sessions.selectedChatId).toBe('chat-a'));
+				await waitFor(() =>
+					expect(richEditor(editorEl).state.doc.textContent).toBe('Draft in chat A'),
+				);
+
+				expect(editorEl.isConnected).toBe(true);
+				expect(screen.getByRole('textbox', { name: 'Formatted message' })).toBe(editorEl);
+				expect(h.plain.value).toBe('Draft in chat A');
+				expect(document.activeElement).toBe(editorEl);
+				expect(h.losses).toEqual([]);
+			} finally {
+				await h.dispose();
+			}
+		},
+	);
+
+	it('still switches cleanly to plain source textarea for a non-markdown literal chat (markdownInput false)', async () => {
+		const h = await mountEffectSwitchComposer('Draft in chat B');
+		try {
+			await h.rerender({ executionPolicy: 'literal' });
+			await waitFor(() =>
+				expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull(),
+			);
+			expect(h.editorEl.isConnected).toBe(false);
+			expect(h.plain.closest('[hidden]')).toBeNull();
+			expect(h.plain.value).toBe('Draft in chat A');
+
+			h.publishChat('chat-b');
+			await waitFor(() => expect(h.plain.value).toBe('Draft in chat B'));
+			expect(h.plain.closest('[hidden]')).toBeNull();
+			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
+		} finally {
+			await h.dispose();
+		}
 	});
 });

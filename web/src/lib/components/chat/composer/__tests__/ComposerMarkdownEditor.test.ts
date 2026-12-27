@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Editor, type TiptapEditorHTMLElement } from '@tiptap/core';
+import { Editor, type JSONContent, type TiptapEditorHTMLElement } from '@tiptap/core';
 import { EditorView } from '@tiptap/pm/view';
 import ComposerMarkdownEditor from '../ComposerMarkdownEditor.svelte';
 import { composerMarkdownEditorExtensions } from '../composer-markdown-extensions.js';
@@ -88,7 +88,9 @@ it('leaves the initial empty caret and editability in place until read-only chan
 		expect(editor.state.selection.from).toBe(1);
 
 		await rerender({ placeholder: 'New placeholder' });
-		expect(editor.view.dom.querySelector('p')?.getAttribute('data-placeholder')).toBe('New placeholder');
+		expect(editor.view.dom.querySelector('p')?.getAttribute('data-placeholder')).toBe(
+			'New placeholder',
+		);
 		await rerender({ readOnly: true });
 		expect(editor.isEditable).toBe(false);
 		expect(editor.view.dom.tabIndex).toBe(-1);
@@ -209,9 +211,9 @@ it('preserves source of a retained equivalent paragraph through deletion and his
 describe('composer newline intent', () => {
 	it('shows the existing Reply placeholder only while empty', () => {
 		const { editor } = mount('');
-		expect(editor.view.dom.querySelector('p.is-editor-empty')?.getAttribute('data-placeholder')).toBe(
-			'Reply...',
-		);
+		expect(
+			editor.view.dom.querySelector('p.is-editor-empty')?.getAttribute('data-placeholder'),
+		).toBe('Reply...');
 		type(editor, 'message');
 		expect(editor.view.dom.querySelector('p.is-editor-empty')).toBeNull();
 	});
@@ -614,4 +616,180 @@ describe('live formatted editor typing', () => {
 		expect(editor.view.dom.querySelectorAll('ol > li')).toHaveLength(2);
 		expect(onChange).toHaveBeenLastCalledWith('1. first\n2. second');
 	});
+});
+
+describe('in-place document swap caret mark isolation', () => {
+	it.each<{
+		label: string;
+		initialMarks: JSONContent['marks'];
+		nextMarks: JSONContent['marks'] | undefined;
+	}>([
+		{
+			label:
+				'drops the initial bold caret marks plugin and stored marks when B has empty selectionMarks',
+			initialMarks: [{ type: 'bold' }],
+			nextMarks: [],
+		},
+		{
+			label: 'clears the initial bold caret marks plugin when B omits selectionMarks',
+			initialMarks: [{ type: 'bold' }],
+			nextMarks: undefined,
+		},
+		{
+			label: 'does not leak a private link caret-mark plugin into B at matching offset 3',
+			initialMarks: [{ type: 'link', attrs: { href: 'https://private.example/path' } }],
+			nextMarks: [],
+		},
+	])('$label', async ({ initialMarks, nextMarks }) => {
+		const onChange = vi.fn();
+		const { rerender } = render(ComposerMarkdownEditor, {
+			document: {
+				type: 'doc',
+				content: [{ type: 'paragraph', content: [{ type: 'text', text: 'abcd' }] }],
+			},
+			sources: [null],
+			selection: 3,
+			selectionMarks: initialMarks,
+			readOnly: false,
+			snippetTrigger: ';;',
+			onChange,
+			onMention: vi.fn(),
+			onSnippet: () => false,
+			onSourceAction: vi.fn(),
+			onComposerKeydown: vi.fn(),
+			onCompletionKeydown: () => false,
+			onReady: vi.fn(),
+			onLargePaste: vi.fn(),
+			onMarkdownPaste: vi.fn(),
+			onOverflow: vi.fn(),
+		});
+		const editor = (screen.getByRole('textbox') as TiptapEditorHTMLElement).editor!;
+		expect(editor.state.selection.from).toBe(3);
+
+		await rerender({
+			document: {
+				type: 'doc',
+				content: [{ type: 'paragraph', content: [{ type: 'text', text: 'ab' }] }],
+			},
+			sources: [null],
+			selection: 3,
+			selectionMarks: nextMarks,
+		});
+		editor.commands.setTextSelection(3);
+		type(editor, 'x');
+
+		expect(editor.state.doc.toJSON()).toEqual({
+			type: 'doc',
+			content: [{ type: 'paragraph', content: [{ type: 'text', text: 'abx' }] }],
+		});
+		expect(onChange).toHaveBeenLastCalledWith('abx');
+	});
+});
+
+describe('caret marks document identity guard', () => {
+	const cases: { label: string; marks: JSONContent['marks']; expectedMark: string }[] = [
+		{ label: 'bold', marks: [{ type: 'bold' }], expectedMark: 'bold' },
+		{
+			label: 'link',
+			marks: [{ type: 'link', attrs: { href: 'https://example.test/caret' } }],
+			expectedMark: 'link',
+		},
+	];
+
+	function renderWithMarks(
+		document: JSONContent,
+		selection: number,
+		selectionMarks: JSONContent['marks'],
+	) {
+		const onChange = vi.fn();
+		render(ComposerMarkdownEditor, {
+			document,
+			sources: [null],
+			selection,
+			selectionMarks,
+			readOnly: false,
+			snippetTrigger: ';;',
+			onChange,
+			onMention: vi.fn(),
+			onSnippet: () => false,
+			onSourceAction: vi.fn(),
+			onComposerKeydown: vi.fn(),
+			onCompletionKeydown: () => false,
+			onReady: vi.fn(),
+			onLargePaste: vi.fn(),
+			onMarkdownPaste: vi.fn(),
+			onOverflow: vi.fn(),
+		});
+		const editor = (screen.getByRole('textbox') as TiptapEditorHTMLElement).editor!;
+		return { editor, onChange };
+	}
+
+	function insertedNode(editor: Editor, pos = 3) {
+		const node = editor.state.doc.resolve(pos).nodeAfter;
+		expect(node?.text?.startsWith('x')).toBe(true);
+		return node!;
+	}
+
+	it.each(cases)(
+		'applies $label marks immediately on an untouched document',
+		({ marks, expectedMark }) => {
+			const { editor } = renderWithMarks(
+				parseComposerMarkdown({ source: 'abcd' })!.document,
+				3,
+				marks,
+			);
+			type(editor, 'x');
+			const node = insertedNode(editor);
+			expect(node.marks.map((mark) => mark.type.name)).toContain(expectedMark);
+			expect(editor.state.doc.textContent).toBe('abxcd');
+		},
+	);
+
+	it('clears marks on an untouched document when selectionMarks is explicitly empty', () => {
+		const { editor } = renderWithMarks(
+			parseComposerMarkdown({ source: '**abcd**' })!.document,
+			3,
+			[],
+		);
+		type(editor, 'x');
+		const node = insertedNode(editor);
+		expect(node.marks).toEqual([]);
+	});
+
+	it.each(cases)(
+		'does not resurrect $label marks after clear + insert plain text ending at the original offset',
+		({ marks }) => {
+			const { editor, onChange } = renderWithMarks(
+				parseComposerMarkdown({ source: 'abcd' })!.document,
+				3,
+				marks,
+			);
+			editor.view.dispatch(
+				editor.state.tr.delete(1, editor.state.doc.content.size - 1).insertText('ab', 1),
+			);
+			editor.commands.setTextSelection(3);
+			type(editor, 'x');
+			expect(insertedNode(editor).marks).toEqual([]);
+			expect(editor.state.doc.textContent).toBe('abx');
+			expect(onChange).toHaveBeenLastCalledWith('abx');
+		},
+	);
+
+	it.each(cases)(
+		'does not resurrect $label marks after deleting elsewhere and returning to the original offset',
+		({ marks }) => {
+			const { editor, onChange } = renderWithMarks(
+				parseComposerMarkdown({ source: 'abcd' })!.document,
+				3,
+				marks,
+			);
+			editor.view.dispatch(editor.state.tr.delete(1, 2));
+			editor.view.dispatch(editor.state.tr.insertText('z', 1));
+			editor.commands.setTextSelection(3);
+			type(editor, 'x');
+			expect(insertedNode(editor).marks).toEqual([]);
+			expect(editor.state.doc.textContent).toBe('zbxcd');
+			expect(onChange).toHaveBeenLastCalledWith('zbxcd');
+		},
+	);
 });

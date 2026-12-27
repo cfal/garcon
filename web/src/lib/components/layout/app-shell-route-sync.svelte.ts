@@ -25,6 +25,7 @@ import {
 } from './app-shell-route';
 import {
 	focusedConversationTarget,
+	uncommittedChatAnchorWindowId,
 	INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC,
 	reduceFocusedConversationRoute,
 	removedPresentedRunRoute,
@@ -166,9 +167,27 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 		const snapshot = workspace.layout.snapshot;
 		const isMobile = workspace.isMobile;
 		const currentWindowId = workspace.currentWindowId;
-		const target = focusedConversationTarget({
+		const composerAnchorSurfaceId = workspace.composerAnchorSurfaceId;
+		const pendingRunId = chatNavigation.pendingWorkflowRunTarget;
+		const activeRunRouteId = routeWorkflowRunId ?? pendingRunId;
+		const anchorWindowId = uncommittedChatAnchorWindowId({
 			snapshot,
 			currentWindowId,
+			isMobile,
+			composerAnchorSurfaceId,
+		});
+		const presentedRunRemoved =
+			activeRunRouteId !== null &&
+			presentedRunRouteId === activeRunRouteId &&
+			!snapshot.surfaces[workflowRunSurface(activeRunRouteId).id];
+		const routeKey = page.url.pathname + page.url.search;
+		if (anchorWindowId && !presentedRunRemoved) {
+			focusedRouteSyncState = { ...focusedRouteSyncState, routeKey };
+			return;
+		}
+		const target = focusedConversationTarget({
+			snapshot,
+			currentWindowId: anchorWindowId ?? currentWindowId,
 			isMobile,
 			hasChat: (chatId) => sessions.hasChat(chatId),
 		});
@@ -176,14 +195,13 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 			appPathname(page.url.pathname),
 			page.params.id as string | undefined,
 		);
-		const pendingRunId = chatNavigation.pendingWorkflowRunTarget;
 		presentedRunRouteId = trackPresentedRunRoute({
 			presentedRunId: presentedRunRouteId,
 			routeRunId: routeWorkflowRunId ?? pendingRunId,
 			target,
 		});
 		const decision = reduceFocusedConversationRoute(focusedRouteSyncState, {
-			routeKey: page.url.pathname + page.url.search,
+			routeKey,
 			target,
 			routeChatId,
 			routeRunId: routeWorkflowRunId,

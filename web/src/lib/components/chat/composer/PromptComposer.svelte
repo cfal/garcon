@@ -77,13 +77,6 @@
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
 	import { NativeComposerInteraction } from './prompt-composer-native-keyboard.svelte.js';
-	import {
-		nativeComposerInputContains,
-		nativeSteerOrSubmitAllowed,
-		setNativeSteerShortcutActive,
-		subscribeNativeKeyboard,
-	} from '$lib/native/native-keyboard.js';
-
 	let {
 		onsubmit,
 		onSteerPreferredSubmit,
@@ -158,8 +151,16 @@
 	const workspaceShortcuts = getWorkspaceShortcuts();
 	const projectResolution = getProjectResolution();
 	const ui = new PromptComposerUiState();
-	const formattedDraft = $derived(
-		ui.formattedDraft?.source === composerState.inputText ? ui.formattedDraft : null,
+	const formattedDraft = $derived.by(() =>
+		ui.formattedDraft &&
+		(ui.formattedDraft.source === composerState.inputText ||
+			(sessions.selectedChatId !== null &&
+				ui.previousChatId !== sessions.selectedChatId &&
+				canFormat &&
+				markdownInput &&
+				localSettings.composerInputMode === 'formatted'))
+			? ui.formattedDraft
+			: null,
 	);
 	const markdown = new PromptComposerMarkdownController({
 		ui,
@@ -334,7 +335,7 @@
 
 	onMount(() => {
 		tick().then(() => focusDelivery.requestCurrentChat());
-		return subscribeNativeKeyboard(window, handleNativeSteerOrSubmit);
+		return nativeInteraction.subscribe(window);
 	});
 
 	const promptRefinement = createPromptComposerRefinementController({
@@ -380,14 +381,6 @@
 	});
 	ui.previousChatId = sessions.selectedChatId;
 	let previousSnippetProjectPath = sessions.selectedChat?.projectPath ?? null;
-	$effect(() => {
-		const chatId = sessions.selectedChatId;
-		if (!ui.resetOnChatSwitch(chatId)) return;
-		markdown.reset();
-		snippetExpansion.cancel();
-		promptRefinement.abort();
-		attachmentController.resetDrag();
-	});
 
 	$effect(() => {
 		const request = composerState.draftAppendRequest;
@@ -400,7 +393,8 @@
 		untrack(() => markdown.inputFormatChanged());
 	});
 	$effect(() => {
-		if (ui.formattedDraft && !formattedDraft) untrack(() => markdown.reset());
+		if (ui.formattedDraft && !formattedDraft)
+			untrack(() => markdown.replaceWithSourcePreservingFocus());
 	});
 	$effect(() => {
 		const restored = composerState.draftRestoreRequest?.chatId === sessions.selectedChatId;
@@ -436,7 +430,7 @@
 	});
 
 	onDestroy(() => {
-		setNativeSteerShortcutActive(false);
+		nativeInteraction.destroy();
 		destroyed = true;
 		markdown.destroy();
 		projectState.destroy();
@@ -496,11 +490,7 @@
 		updateDraft(replacement.text);
 		ui.closeSlashMenu();
 		await tick();
-		textarea?.focus({ preventScroll: true });
-		textarea?.setSelectionRange(replacement.caret, replacement.caret);
-		if (textarea && replacement.caret === textarea.value.length) {
-			textarea.scrollTop = textarea.scrollHeight;
-		}
+		focusTextareaAt(replacement.caret);
 	}
 
 	async function insertFileMention(path: string) {
@@ -520,9 +510,13 @@
 		updateDraft(replacement.text);
 		ui.closeFileMenu();
 		await tick();
+		focusTextareaAt(replacement.caret);
+	}
+
+	function focusTextareaAt(caret: number): void {
 		textarea?.focus({ preventScroll: true });
-		textarea?.setSelectionRange(replacement.caret, replacement.caret);
-		if (textarea && replacement.caret === textarea.value.length) {
+		textarea?.setSelectionRange(caret, caret);
+		if (textarea && caret === textarea.value.length) {
 			textarea.scrollTop = textarea.scrollHeight;
 		}
 	}
@@ -568,7 +562,7 @@
 
 	function handleKeyDown(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229) return;
-		if (promptTransformPending) {
+		if (ui.formattedSwitchPending || promptTransformPending) {
 			if (event.key === 'Enter' && resolveKeydownAction(event) !== 'newline') {
 				event.preventDefault();
 			}
@@ -612,47 +606,19 @@
 		if (action === 'steer-preferred') onSteerPreferredSubmit();
 		else onsubmit();
 	}
-
-	function activeNativeInput(): HTMLElement | undefined {
-		return formattedDraft ? ui.formattedTarget : textarea;
-	}
-
-	function nativeSteerAdmission() {
-		return {
-			presented: isVisible && isPresented && !ui.composerEditorOpen,
-			focused: nativeInteraction.focused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
-			composing: nativeInteraction.composing,
-			readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
-			completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
-			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
-		};
-	}
-
 	const nativeInteraction = new NativeComposerInteraction({
-		input: () => activeNativeInput(),
-		document: () => nativeDocument,
+		input: () => (formattedDraft ? ui.formattedTarget : textarea),
+		document: () => formattedDraft?.document,
 		chatId: () => sessions.selectedChatId,
+		presented: () => isVisible && isPresented && !ui.composerEditorOpen,
+		readOnly: () =>
+			isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
+		completionMenuOpen: () => fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
+		steerWithCtrlEnter: () => localSettings.steerWithCtrlEnter,
+		onSteerOrSubmit: () => handleFormSubmit('steer-preferred'),
 	});
-
-	function handleNativeSteerOrSubmit(): void {
-		if (nativeSteerOrSubmitAllowed(nativeSteerAdmission())) handleFormSubmit('steer-preferred');
-	}
-
-	const nativeFormatted = $derived(Boolean(formattedDraft));
-	const nativeDocument = $derived(formattedDraft?.document);
-	$effect(() => {
-		sessions.selectedChatId;
-		nativeFormatted;
-		nativeDocument;
-		textarea;
-		ui.formattedTarget;
-		nativeInteraction.sync();
-	});
-
-	$effect(() => {
-		setNativeSteerShortcutActive(nativeSteerOrSubmitAllowed(nativeSteerAdmission()));
-	});
-
+	$effect(() => nativeInteraction.sync());
+	$effect(() => nativeInteraction.syncShortcut());
 	function updateTriggers(value: string, caret: number, composing = false): void {
 		const mode = conversationInput ? 'conversation' : 'literal';
 		ui.updateTriggers(value, caret, localSettings.snippetTrigger, composing, mode);
@@ -681,6 +647,19 @@
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
+	$effect.pre(() => {
+		const chatId = sessions.selectedChatId;
+		composerState.inputText;
+		canFormat;
+		markdownInput;
+		localSettings.composerInputMode;
+		untrack(() => {
+			if (!markdown.handleChatSwitch(chatId)) return;
+			snippetExpansion.cancel();
+			promptRefinement.abort();
+			attachmentController.resetDrag();
+		});
+	});
 	const commandTarget = $derived.by(() => {
 		if (sessions.selectedChat?.status !== 'running') return null;
 		return chatCommandTarget(
@@ -700,6 +679,7 @@
 	});
 
 	const canSubmit = $derived.by(() => {
+		if (ui.formattedSwitchPending) return false;
 		const chat = sessions.selectedChat;
 		const selection = chat
 			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
@@ -869,6 +849,7 @@
 				busy={promptTransformPending}
 				sourceReadOnly={promptRefinement.pending}
 				visible={isVisible}
+				pendingSwitch={ui.formattedSwitchPending}
 				controller={markdown}
 				onComposerKeydown={handleKeyDown}
 				onCompletionKeydown={handleCompletionKeyDown}

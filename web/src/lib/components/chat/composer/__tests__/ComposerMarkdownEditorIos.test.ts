@@ -60,10 +60,12 @@ function mount(
 	source: string,
 	{
 		readOnly = false,
+		pendingSwitch = false,
 		preferences = {},
 		onCompletionKeydown = () => false,
 	}: {
 		readOnly?: boolean;
+		pendingSwitch?: boolean;
 		preferences?: Partial<Parameters<typeof resolveComposerKeydownAction>[1]>;
 		onCompletionKeydown?: (event: KeyboardEvent) => boolean;
 	} = {},
@@ -82,9 +84,10 @@ function mount(
 		softKeyboardVisible: false,
 		...preferences,
 	};
-	render(MarkdownEditor, {
+	const rendered = render(MarkdownEditor, {
 		...parsed,
 		readOnly,
+		pendingSwitch,
 		snippetTrigger: ';;',
 		onChange,
 		onMention: vi.fn(),
@@ -108,6 +111,7 @@ function mount(
 		else onSubmit();
 	});
 	return {
+		...rendered,
 		editor,
 		view: editor.view,
 		onChange,
@@ -119,9 +123,8 @@ function mount(
 	};
 }
 
-function pressKey(
-	dom: HTMLElement,
-	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean },
+function createKeyEvent(
+	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean } = {},
 ): KeyboardEvent {
 	const { trusted = true, ...eventInit } = init;
 	const event = new KeyboardEvent('keydown', {
@@ -132,6 +135,14 @@ function pressKey(
 		...eventInit,
 	});
 	Object.defineProperty(event, 'isTrusted', { value: trusted, configurable: true });
+	return event;
+}
+
+function pressKey(
+	dom: HTMLElement,
+	init: KeyboardEventInit & { keyCode?: number; trusted?: boolean },
+): KeyboardEvent {
+	const event = createKeyEvent(init);
 	dom.dispatchEvent(event);
 	return event;
 }
@@ -143,9 +154,20 @@ function pressEnter(
 	return pressKey(dom, init);
 }
 
+function dispatchCompositionEvent(
+	dom: HTMLElement,
+	type: 'compositionstart' | 'compositionend',
+	data?: string,
+	cancelable = false,
+): void {
+	const event = new CompositionEvent(type, { bubbles: true, cancelable });
+	if (data !== undefined) Object.defineProperty(event, 'data', { value: data });
+	dom.dispatchEvent(event);
+}
+
 function endComposition(dom: HTMLElement): void {
-	dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-	dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+	dispatchCompositionEvent(dom, 'compositionstart');
+	dispatchCompositionEvent(dom, 'compositionend');
 }
 
 function hardBreakCount(view: EditorView): number {
@@ -438,7 +460,7 @@ describe('ComposerMarkdownEditor on iPad WebKit', () => {
 				preferences: { isMobile: true, mobileSendKey: 'enter' },
 			});
 
-		dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+		dispatchCompositionEvent(dom, 'compositionstart');
 		expect(view.composing).toBe(true);
 
 		const event = pressEnter(dom, { keyCode: 13, isComposing: false });
@@ -520,7 +542,7 @@ describe('desktop-UA Apple WebKit maxTouchPoints fallback', () => {
 		});
 		applyIPadNavigator();
 
-		const directEvent = pressEnterEvent();
+		const directEvent = createKeyEvent();
 		const intercepted = view.props.handleDOMEvents?.keydown?.(view, directEvent);
 		expect(intercepted).toBe(true);
 		expect(onSubmit).toHaveBeenCalledOnce();
@@ -549,7 +571,7 @@ describe('desktop-UA Apple WebKit maxTouchPoints fallback', () => {
 		applyIPadNavigator();
 
 		const domKeydown = view.props.handleDOMEvents?.keydown;
-		const newlineEvent = pressEnterEvent({ keyCode: 13 });
+		const newlineEvent = createKeyEvent({ keyCode: 13 });
 		const handledByDom = domKeydown?.(view, newlineEvent);
 
 		expect(handledByDom).toBe(false);
@@ -564,7 +586,7 @@ describe('desktop-UA Apple WebKit maxTouchPoints fallback', () => {
 		expect(onSubmit).not.toHaveBeenCalled();
 		expect(hardBreakCount(view)).toBe(1);
 
-		const shiftEnterEvent = pressEnterEvent({ keyCode: 13, shiftKey: true });
+		const shiftEnterEvent = createKeyEvent({ keyCode: 13, shiftKey: true });
 		const shiftHandledByDom = domKeydown?.(view, shiftEnterEvent);
 		expect(shiftHandledByDom).toBe(false);
 		expect(onSubmit).not.toHaveBeenCalled();
@@ -573,14 +595,208 @@ describe('desktop-UA Apple WebKit maxTouchPoints fallback', () => {
 	});
 });
 
-function pressEnterEvent(init: KeyboardEventInit & { keyCode?: number } = {}): KeyboardEvent {
-	const event = new KeyboardEvent('keydown', {
-		key: 'Enter',
-		keyCode: 13,
-		bubbles: true,
-		cancelable: true,
-		...init,
+describe('ComposerMarkdownEditor in-place swap cleanup', () => {
+	const emptyDoc = { type: 'doc', content: [{ type: 'paragraph' }] };
+
+	it('cancels a pending iOS newline fallback timer so it cannot fire into the next document', async () => {
+		const { view, dom, onChange, onComposerKeydown, rerender } = mount('Draft', {
+			preferences: { isMobile: false, sendByShiftEnter: true, mobileSendKey: 'none' },
+		});
+
+		pressEnter(dom, { keyCode: 13, shiftKey: false });
+		const input = (
+			view as unknown as {
+				input: { lastIOSEnter: number; lastIOSEnterFallbackTimeout: number | null };
+			}
+		).input;
+		expect(input.lastIOSEnter).not.toBe(0);
+
+		vi.advanceTimersByTime(50);
+		await rerender({ document: emptyDoc, sources: [''], selection: 1 });
+		vi.advanceTimersByTime(500);
+		await Promise.resolve();
+
+		expect(hardBreakCount(view)).toBe(0);
+		expect(view.state.doc.textContent).toBe('');
+		expect(dom.textContent).toBe('');
+		expect(onChange).not.toHaveBeenCalled();
+		expect(onComposerKeydown).toHaveBeenCalledTimes(1);
+		expect(input.lastIOSEnter).toBe(0);
+		expect(input.lastIOSEnterFallbackTimeout).toBe(-1);
 	});
-	Object.defineProperty(event, 'isTrusted', { value: true });
-	return event;
-}
+
+	it('clears active composition state and timers before swapping documents', async () => {
+		const { view, dom, onChange, rerender } = mount('Draft', {
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
+
+		dispatchCompositionEvent(dom, 'compositionstart');
+		expect(view.composing).toBe(true);
+		view.dispatch(view.state.tr.insertText('compose', 1).setMeta('composition', 1));
+		expect(view.state.doc.textContent).toContain('compose');
+
+		const compositionTimer = vi.fn();
+		const flushTimer = vi.fn();
+		const input = (
+			view as unknown as {
+				input: { composingTimeout: number; compositionID: number };
+				domObserver: { queue: unknown[]; flushingSoon: number };
+			}
+		).input;
+		const domObserver = (
+			view as unknown as { domObserver: { queue: unknown[]; flushingSoon: number } }
+		).domObserver;
+		const prevCompositionId = input.compositionID;
+		input.composingTimeout = setTimeout(compositionTimer, 20) as unknown as number;
+		domObserver.queue.push({ type: 'characterData' } as unknown as MutationRecord);
+		domObserver.flushingSoon = setTimeout(flushTimer, 20);
+		onChange.mockClear();
+
+		await rerender({ document: emptyDoc, sources: [''], selection: 1 });
+		vi.advanceTimersByTime(300);
+		await Promise.resolve();
+
+		expect(view.composing).toBe(false);
+		expect(compositionTimer).not.toHaveBeenCalled();
+		expect(flushTimer).not.toHaveBeenCalled();
+		expect(domObserver.queue.length).toBe(0);
+		expect(domObserver.flushingSoon).toBe(-1);
+		expect(input.compositionID).toBeGreaterThan(prevCompositionId);
+		expect(view.state.doc.textContent).toBe('');
+		expect(dom.textContent).toBe('');
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it.each([0, 600])(
+		'keeps Apple confirming-Enter suppression after a late foreign compositionend (next Enter after %ims)',
+		async (nextEnterDelay) => {
+			const { view, dom, onSubmit, onComposerKeydown, rerender } = mount('Alpha', {
+				preferences: { isMobile: true, mobileSendKey: 'enter' },
+			});
+
+			dom.focus();
+			dispatchCompositionEvent(dom, 'compositionstart');
+			expect(view.composing).toBe(true);
+
+			const beta = parseMarkdown({ source: 'Beta' })!;
+			await rerender({
+				document: beta.document,
+				sources: beta.sources,
+				selection: 1,
+			});
+			expect(dom.textContent).toBe('Beta');
+
+			const lateEnd = new CompositionEvent('compositionend', {
+				bubbles: true,
+				cancelable: true,
+			});
+			Object.defineProperty(lateEnd, 'data', { value: 'A_ONLY' });
+			dom.dispatchEvent(lateEnd);
+
+			expect(view.composing).toBe(false);
+			expect(dom.textContent).toBe('Beta');
+
+			vi.advanceTimersByTime(50);
+			pressEnter(dom, { keyCode: 13, trusted: true });
+			expect(onSubmit).not.toHaveBeenCalled();
+			expect(onComposerKeydown).not.toHaveBeenCalled();
+
+			if (nextEnterDelay > 0) vi.advanceTimersByTime(nextEnterDelay);
+			pressEnter(dom, { keyCode: 13, trusted: true });
+			expect(onSubmit).toHaveBeenCalledTimes(1);
+			expect(onComposerKeydown).toHaveBeenCalledTimes(1);
+
+			vi.advanceTimersByTime(1_000);
+			expect(onSubmit).toHaveBeenCalledTimes(1);
+			expect(hardBreakCount(view)).toBe(0);
+		},
+	);
+});
+
+describe('ComposerMarkdownEditor in-place swap Enter guard continuity', () => {
+	const placeholderDoc = { type: 'doc', content: [{ type: 'paragraph' }] };
+
+	it('suppresses confirming Enter across placeholder-to-final swap after late foreign compositionend', async () => {
+		const { view, dom, onSubmit, onComposerKeydown, rerender } = mount('Alpha', {
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
+
+		dom.focus();
+		dispatchCompositionEvent(dom, 'compositionstart');
+		expect(view.composing).toBe(true);
+
+		await rerender({
+			document: placeholderDoc,
+			sources: [''],
+			selection: 1,
+			pendingSwitch: true,
+		});
+
+		dispatchCompositionEvent(dom, 'compositionend', 'A_ONLY', true);
+		expect(view.composing).toBe(false);
+
+		vi.advanceTimersByTime(20);
+		const beta = parseMarkdown({ source: 'Beta' })!;
+		await rerender({
+			document: beta.document,
+			sources: beta.sources,
+			selection: 1,
+			pendingSwitch: false,
+		});
+		expect(dom.textContent).toBe('Beta');
+
+		vi.advanceTimersByTime(40);
+		pressEnter(dom, { keyCode: 13, trusted: true });
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onComposerKeydown).not.toHaveBeenCalled();
+
+		pressEnter(dom, { keyCode: 13, trusted: true });
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		expect(onComposerKeydown).toHaveBeenCalledTimes(1);
+
+		vi.advanceTimersByTime(1_000);
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+	});
+
+	it('suppresses confirming Enter after B own IME commit across a post-compositionend document apply', async () => {
+		const { view, dom, onSubmit, onComposerKeydown, rerender } = mount('', {
+			pendingSwitch: true,
+			preferences: { isMobile: true, mobileSendKey: 'enter' },
+		});
+
+		dom.focus();
+		dispatchCompositionEvent(dom, 'compositionstart');
+		expect(view.composing).toBe(true);
+
+		const paragraph = dom.querySelector('p')!;
+		paragraph.textContent = 'ka';
+		await Promise.resolve();
+		const parsed = parseMarkdown({ source: 'Beta ka' })!;
+
+		vi.advanceTimersByTime(10);
+		dispatchCompositionEvent(dom, 'compositionend', 'ka', true);
+		expect(view.composing).toBe(false);
+
+		vi.advanceTimersByTime(10);
+		await rerender({
+			document: parsed.document,
+			sources: parsed.sources,
+			selection: 1,
+			pendingSwitch: false,
+		});
+		expect(dom.textContent).toBe('Beta ka');
+
+		vi.advanceTimersByTime(40);
+		pressEnter(dom, { keyCode: 13, trusted: true });
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onComposerKeydown).not.toHaveBeenCalled();
+
+		pressEnter(dom, { keyCode: 13, trusted: true });
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		expect(onComposerKeydown).toHaveBeenCalledTimes(1);
+
+		vi.advanceTimersByTime(1_000);
+		expect(onSubmit).toHaveBeenCalledTimes(1);
+		expect(hardBreakCount(view)).toBe(0);
+	});
+});

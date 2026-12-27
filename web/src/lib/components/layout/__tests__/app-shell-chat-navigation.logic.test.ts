@@ -8,6 +8,7 @@ import {
 	resolveAdjacentChatId,
 	conversationRouteKey,
 	focusedConversationTarget,
+	uncommittedChatAnchorWindowId,
 	reduceFocusedConversationRoute,
 	removedPresentedRunRoute,
 	trackPresentedRunRoute,
@@ -768,5 +769,108 @@ describe('removedPresentedRunRoute', () => {
 		]);
 		expect(vacate(mobileVacant, { isMobile: true })).toBe('restore-last-chat');
 		expect(vacate(auxiliary, { isMobile: true })).toBe('hold-presentation');
+	});
+});
+
+describe('uncommittedChatAnchorWindowId', () => {
+	const surfaceA = chatViewSurfaceId('window-main');
+	const surfaceB = chatViewSurfaceId('window-right');
+	const files = portableSingletonDescriptor('files');
+	const run = workflowRunSurface('run-1');
+	const descriptorA = { id: surfaceA, type: 'chat' as const, chatId: 'chat-a' };
+	const descriptorB = { id: surfaceB, type: 'chat' as const, chatId: 'chat-b' };
+
+	function splitSnapshot(
+		leftActive: string = surfaceA,
+		rightActive: string = surfaceB,
+		fullscreenWindowId: `window-${string}` | null = null,
+	): WorkspaceLayoutSnapshot {
+		return {
+			...canonicalWorkspaceSnapshot(),
+			fullscreenWindowId,
+			desktopRoot: {
+				type: 'partition',
+				id: 'partition-anchor-pair',
+				direction: 'horizontal',
+				ratio: 0.5,
+				children: [
+					{
+						type: 'window',
+						id: 'window-main',
+						tabs: {
+							order: [surfaceA, files.id],
+							activeId: leftActive,
+							mru: [leftActive, ...[surfaceA, files.id].filter((id) => id !== leftActive)],
+						},
+					},
+					{
+						type: 'window',
+						id: 'window-right',
+						tabs: {
+							order: [surfaceB, run.id],
+							activeId: rightActive,
+							mru: [rightActive, ...[surfaceB, run.id].filter((id) => id !== rightActive)],
+						},
+					},
+				],
+			},
+			surfaces: {
+				[surfaceA]: descriptorA,
+				[surfaceB]: descriptorB,
+				[files.id]: files,
+				[run.id]: run,
+			},
+			mobileActiveSurfaceId: surfaceB,
+		};
+	}
+
+	function pendingFocus(
+		snapshot: WorkspaceLayoutSnapshot,
+		options: {
+			currentWindowId?: 'window-main' | 'window-right';
+			isMobile?: boolean;
+			composerAnchorSurfaceId?: ReturnType<typeof chatViewSurfaceId> | null;
+		} = {},
+	) {
+		return uncommittedChatAnchorWindowId({
+			snapshot,
+			currentWindowId: options.currentWindowId ?? 'window-right',
+			isMobile: options.isMobile ?? false,
+			composerAnchorSurfaceId:
+				options.composerAnchorSurfaceId === undefined ? surfaceA : options.composerAnchorSurfaceId,
+		});
+	}
+
+	it('returns the anchor window id when desktop currentWindowId has active chat B while distinct live presented chat A is anchored', () => {
+		expect(pendingFocus(splitSnapshot())).toBe('window-main');
+	});
+
+	it('returns null once anchor moves to B or when anchor is null or chat surfaces match', () => {
+		expect(pendingFocus(splitSnapshot(), { composerAnchorSurfaceId: surfaceB })).toBeNull();
+		expect(pendingFocus(splitSnapshot(), { composerAnchorSurfaceId: null })).toBeNull();
+	});
+
+	it('returns null when anchor is hidden behind non-chat tab in Window A or hidden by fullscreen on Window B', () => {
+		expect(pendingFocus(splitSnapshot(files.id))).toBeNull();
+		expect(pendingFocus(splitSnapshot(surfaceA, surfaceB, 'window-right'))).toBeNull();
+	});
+
+	it('returns null on mobile or when currentWindowId active surface is singleton or workflow-run', () => {
+		expect(pendingFocus(splitSnapshot(), { isMobile: true })).toBeNull();
+		expect(pendingFocus(splitSnapshot(), { currentWindowId: 'window-main' })).toBeNull();
+		expect(pendingFocus(splitSnapshot(surfaceA, files.id))).toBeNull();
+		expect(pendingFocus(splitSnapshot(surfaceA, run.id))).toBeNull();
+	});
+
+	it('keeps focusedConversationTarget pure for active currentWindowId or mobile surface', () => {
+		const snapshot = splitSnapshot();
+		expect(
+			focusedConversationTarget({
+				snapshot,
+				currentWindowId: 'window-right',
+				isMobile: false,
+				hasChat: () => true,
+			}),
+		).toEqual({ kind: 'chat', chatId: 'chat-b' });
 	});
 });

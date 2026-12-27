@@ -1,6 +1,8 @@
 import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { tick } from 'svelte';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { mount, tick, unmount, type Component } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { page } from '$app/state';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
 import {
@@ -48,6 +50,15 @@ import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
 import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
+import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
+import { workflowRunSurface } from '$lib/workspace/surface-types.js';
+import { WorkspacePresentationController } from '$lib/workspace/workspace-presentation-controller.svelte.js';
+import { WorkspaceTransitionArbiter } from '$lib/workspace/workspace-transition-arbiter.js';
+import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
+import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
+import { bindAppShellRoute } from '$lib/components/layout/app-shell-route-sync.svelte.js';
+import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';
+import { WorkspaceWindowDestructionService } from '$lib/workspace/workspace-window-destruction-service.js';
 
 const loadSchedules = vi.fn(async () => {});
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -64,7 +75,7 @@ vi.mock('$lib/context', () => ({
 	getAppShell: () => testContext.current?.appShell,
 	getChatSessions: () => testContext.current?.sessions,
 	getFileSessions: () => testContext.current?.fileSessions,
-	getWorkflowWorkspace: () => ({ draft: () => null, run: () => null }),
+	getWorkflowWorkspace: () => ({ draft: () => null, run: () => null, ownerReady: true, libraryOpen: false, closeLibrary: () => {} }),
 	getGhCapability: () => testContext.current?.ghCapability,
 	getExecutors: () => testContext.current?.executors,
 	getWorkspaceContext: () =>
@@ -92,6 +103,7 @@ vi.mock('$lib/context', () => ({
 		'hosts' | 'hasRemoteHosts' | 'canCreate' | 'orderedTabs' | 'executorLabel' | 'tab'
 	>,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
+	getSingletonSurfaces: () => ({ tickets: () => ({ select: () => {} }) }),
 	getWorkspaceHostGeometry: () => testContext.current?.hostGeometry,
 	getConversationCommands: () => testContext.current?.conversationCommands,
 	getWorkspaceWindowDnd: () => testContext.current?.windowDnd,
@@ -122,6 +134,10 @@ vi.mock('$lib/api/chats.js', async (importOriginal) => {
 		...actual,
 		getChatMessages: chatApiMocks.getChatMessages,
 		getCombinedChatMessages: chatApiMocks.getCombinedChatMessages,
+		setLastSelectedChat: vi.fn(async (chatId: string | null) => ({
+			success: true as const,
+			lastSelectedChatId: chatId,
+		})),
 	};
 });
 
@@ -452,11 +468,7 @@ function installContext({
 			},
 		),
 		openChatInNewWindow: vi.fn(
-			async (
-				chatId: string,
-				targetWindowId: WorkspaceWindowId,
-				edge: WorkspaceWindowEdge,
-			) => {
+			async (chatId: string, targetWindowId: WorkspaceWindowId, edge: WorkspaceWindowEdge) => {
 				const existing = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (existing) {
 					await focusSurface(existing.surfaceId);
@@ -475,6 +487,7 @@ function installContext({
 				return 'window-chat-drop' as WorkspaceWindowId;
 			},
 		),
+		openWorkflowSurface: vi.fn(async () => {}),
 		openSingletonAsTab: vi.fn(async (kind: PortableSingletonKind, windowId: WorkspaceWindowId) => {
 			const surfaceId = `singleton:${kind}`;
 			const descriptor = layout.snapshot.surfaces[surfaceId];
@@ -995,7 +1008,9 @@ describe('WorkspaceRoot', () => {
 
 		await openWindowMenu(container, 'window-other');
 		expect(await screen.findByRole('menuitem', { name: m.chat_parent_title() })).toBeTruthy();
-		expect(screen.queryByRole('menuitem', { name: m.chat_user_message_navigator_menu() })).toBeNull();
+		expect(
+			screen.queryByRole('menuitem', { name: m.chat_user_message_navigator_menu() }),
+		).toBeNull();
 		await closeOpenMenu();
 
 		layout.publish(
@@ -1026,7 +1041,9 @@ describe('WorkspaceRoot', () => {
 		if (typeof detachConversation !== 'function') throw new Error('Expected conversation commands');
 		const conversation = screen.getByTestId('chat-surface-stub');
 		const draft = () => conversation.querySelector('textarea')!.value;
-		const filesWindow = within(container.querySelector('[data-workspace-window-id="window-files"]')!);
+		const filesWindow = within(
+			container.querySelector('[data-workspace-window-id="window-files"]')!,
+		);
 
 		await fireEvent.click(filesWindow.getByRole('button', { name: 'Append review comment' }));
 		expect(draft()).toBe('Git review comment');
@@ -1407,7 +1424,9 @@ describe('WorkspaceRoot', () => {
 			windowDnd.beginChatDrag('chat-a');
 			await fireEvent(destination, positionedDragEvent('dragover', x, y));
 			expect(dropResultText(destination)).toBe(m.workspace_show_existing_chat());
-			expect(destination.querySelector('[data-workspace-window-drop-result="center"]')).toBeTruthy();
+			expect(
+				destination.querySelector('[data-workspace-window-drop-result="center"]'),
+			).toBeTruthy();
 
 			await fireEvent(destination, positionedDragEvent('drop', x, y));
 
@@ -1784,6 +1803,340 @@ describe('WorkspaceRoot', () => {
 		expect(composer.dataset.visible).toBe('true');
 		expect(composerLayer.getAttribute('aria-hidden')).toBe('false');
 		expect(composerLayer.hasAttribute('inert')).toBe(false);
+	});
+
+	it('never dips live composer inert or visibility across chat-to-chat switches while still inerting non-chat tabs and empty chats', async () => {
+		const { layout } = installContext();
+		useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		const { container } = renderRoot();
+		const { dips, records, composerLayer, liveChat, reset, disconnect } =
+			watchLiveChatLayerDips(container);
+		const focusTarget = liveChat.querySelector('textarea')!;
+		focusTarget.focus();
+		expect(document.activeElement).toBe(focusTarget);
+
+		const sample = (label: string) => {
+			if (composerLayer.hasAttribute('inert')) dips.push(`${label}-inert`);
+			if (liveChat.dataset.visible !== 'true') dips.push(`${label}-hidden`);
+		};
+		const settleObserver = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+		try {
+			sample('pre-pulse');
+			expect(dips).toEqual([]);
+			composerLayer.setAttribute('inert', '');
+			composerLayer.removeAttribute('inert');
+			liveChat.dataset.visible = 'false';
+			liveChat.dataset.visible = 'true';
+			await settleObserver();
+			expect(records.length).toBeGreaterThan(0);
+			expect(dips).toContain('inert');
+			expect(dips).toContain('data-visible');
+			reset();
+			expect(dips).toEqual([]);
+			expect(records).toEqual([]);
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+				]),
+			);
+			sample('layout-sync');
+			await Promise.resolve();
+			sample('layout-microtask');
+			await tick();
+			sample('layout-tick');
+
+			const sessions = testContext.current?.sessions as {
+				setSelectedChatId: (id: string | null) => void;
+			};
+			sessions.setSelectedChatId('chat-b');
+			sample('selection-sync');
+			await Promise.resolve();
+			sample('selection-microtask');
+			await tick();
+			sample('selection-tick');
+			await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+			sample('after-frame');
+			await settleObserver();
+
+			expect(dips).toEqual([]);
+			expect(records).toEqual([]);
+			expect(composerLayer.hasAttribute('inert')).toBe(false);
+			expect(liveChat.dataset.visible).toBe('true');
+			expect(document.activeElement).toBe(focusTarget);
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+				]),
+			);
+			sessions.setSelectedChatId('chat-a');
+			await tick();
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'set-window-chat', windowId: 'window-main', chatId: null },
+				]),
+			);
+			sessions.setSelectedChatId(null);
+			await tick();
+			expect(composerLayer.hasAttribute('inert')).toBe(true);
+			expect(liveChat.dataset.visible).toBe('false');
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+				]),
+			);
+			sessions.setSelectedChatId('chat-b');
+			await tick();
+			expect(composerLayer.hasAttribute('inert')).toBe(false);
+			expect(liveChat.dataset.visible).toBe('true');
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{
+						type: 'register-surface',
+						surface: portableSingletonDescriptor('git'),
+						windowId: 'window-main',
+					},
+					{
+						type: 'activate-window-tab',
+						windowId: 'window-main',
+						surfaceId: 'singleton:git',
+					},
+				]),
+			);
+			await tick();
+			expect(composerLayer.hasAttribute('inert')).toBe(true);
+			expect(liveChat.dataset.visible).toBe('false');
+		} finally {
+			disconnect();
+		}
+	});
+
+	it('keeps live composer inert when switching to a missing chat and clears bridge anchor on non-chat tabs', async () => {
+		const { layout } = installContext();
+		useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		const { container } = renderRoot();
+		const liveChat = screen.getByTestId('chat-surface-stub');
+		const composerLayer = container.querySelector('[data-workspace-live-chat-body]')?.parentElement;
+		if (!composerLayer) throw new Error('Expected composer layer');
+		const sessions = testContext.current?.sessions as {
+			selectedChatId: string | null;
+			setSelectedChatId: (id: string | null) => void;
+		};
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-ghost' },
+			]),
+		);
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
+
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			]),
+		);
+		sessions.setSelectedChatId('chat-a');
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+			]),
+		);
+		sessions.setSelectedChatId('chat-b');
+		await tick();
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: portableSingletonDescriptor('git'),
+					windowId: 'window-main',
+				},
+				{
+					type: 'activate-window-tab',
+					windowId: 'window-main',
+					surfaceId: 'singleton:git',
+				},
+			]),
+		);
+		sessions.selectedChatId = null;
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'activate-window-tab',
+					windowId: 'window-main',
+					surfaceId: chatViewSurfaceId('window-main'),
+				},
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+			]),
+		);
+		sessions.selectedChatId = 'chat-a';
+		sessions.setSelectedChatId('chat-a');
+		await tick();
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
+	});
+
+	it('expires unacknowledged selection-lag bridge after macrotask settlement', async () => {
+		const { layout } = installContext();
+		useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		const { container } = renderRoot();
+		const liveChat = screen.getByTestId('chat-surface-stub');
+		const composerLayer = container.querySelector('[data-workspace-live-chat-body]')?.parentElement;
+		if (!composerLayer) throw new Error('Expected composer layer');
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+			]),
+		);
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		await tick();
+		const sessions = testContext.current?.sessions as { selectedChatId: string | null };
+		expect(sessions.selectedChatId).toBe('chat-a');
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
+	});
+
+	it('bridges cross-window split chat switches without inert/visibility dips while expiring unacknowledged lag and inerting non-chat tabs', async () => {
+		const { layout, runtime } = installContext();
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'open-chat-in-new-window',
+					chatId: 'chat-b',
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-2',
+					partitionId: 'partition-1',
+				},
+			]),
+		);
+		useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		const { container } = renderRoot();
+		const { dips, records, composerLayer, liveChat, disconnect } =
+			watchLiveChatLayerDips(container);
+		const focusTarget = liveChat.querySelector('textarea')!;
+		focusTarget.focus();
+		expect(document.activeElement).toBe(focusTarget);
+
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		const sessions = testContext.current?.sessions as {
+			selectedChatId: string | null;
+			setSelectedChatId: (id: string | null) => void;
+		};
+		const surfaceMain = chatViewSurfaceId('window-main');
+		const surfaceSecond = chatViewSurfaceId('window-2');
+
+		runtime.composerAnchorSurfaceId = surfaceSecond;
+		layout.publish(layout.revision, { ...layout.snapshot });
+		await tick();
+		expect(sessions.selectedChatId).toBe('chat-a');
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+		expect(document.activeElement).toBe(focusTarget);
+		expect(screen.getByTestId('chat-surface-stub')).toBe(liveChat);
+
+		sessions.setSelectedChatId('chat-b');
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+		expect(document.activeElement).toBe(focusTarget);
+
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+		expect(document.activeElement).toBe(focusTarget);
+
+		runtime.composerAnchorSurfaceId = surfaceMain;
+		layout.publish(layout.revision, { ...layout.snapshot });
+		await tick();
+		expect(sessions.selectedChatId).toBe('chat-b');
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		sessions.setSelectedChatId('chat-a');
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		disconnect();
+		expect(records).toEqual([]);
+		expect(dips).toEqual([]);
+
+		runtime.composerAnchorSurfaceId = surfaceSecond;
+		layout.publish(layout.revision, { ...layout.snapshot });
+		await tick();
+		expect(sessions.selectedChatId).toBe('chat-a');
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
+
+		sessions.setSelectedChatId('chat-b');
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: portableSingletonDescriptor('git'),
+					windowId: 'window-2',
+				},
+				{
+					type: 'activate-window-tab',
+					windowId: 'window-2',
+					surfaceId: 'singleton:git',
+				},
+			]),
+		);
+		sessions.selectedChatId = null;
+		await tick();
+		expect(composerLayer.hasAttribute('inert')).toBe(true);
+		expect(liveChat.dataset.visible).toBe('false');
 	});
 
 	it('lets the first pointer gesture act in a visible Files pane without moving the composer', async () => {
@@ -2253,4 +2606,897 @@ describe('WorkspaceRoot', () => {
 		);
 		release();
 	});
+
+	it.each([
+		{ label: 'trackpad press -> wait -> click', mode: 'trackpad-click' },
+		{ label: 'touch press -> pointerup -> 30ms delay -> click', mode: 'touch-delayed-click' },
+		{ label: 'pointercancel (+ 30ms wait)', mode: 'pointer-cancel' },
+		{ label: 'pointerup with no click (+ 30ms wait)', mode: 'release-no-click' },
+	] as const)(
+		'cross-window active chat tab $label syncs selection without inert/visibility/focus dips',
+		async ({ mode }) => {
+			const originalMatchMedia = window.matchMedia;
+			const navNames = ['vendor', 'maxTouchPoints', 'userAgent'] as const;
+			const savedNav = new Map<string, PropertyDescriptor | undefined>(
+				navNames.map((name) => [name, Object.getOwnPropertyDescriptor(window.navigator, name)]),
+			);
+			if (mode === 'trackpad-click' || mode === 'release-no-click') {
+				window.matchMedia = ((query: string) =>
+					query === '(pointer: coarse)'
+						? {
+								matches: true,
+								media: query,
+								onchange: null,
+								addListener() {},
+								removeListener() {},
+								addEventListener() {},
+								removeEventListener() {},
+								dispatchEvent: () => false,
+							}
+						: originalMatchMedia.call(window, query)) as typeof window.matchMedia;
+				Object.defineProperty(window.navigator, 'vendor', {
+					value: 'Apple Computer, Inc.',
+					configurable: true,
+				});
+				Object.defineProperty(window.navigator, 'maxTouchPoints', {
+					value: 5,
+					configurable: true,
+				});
+				Object.defineProperty(window.navigator, 'userAgent', {
+					value:
+						'Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+					configurable: true,
+				});
+			}
+
+			const { layout } = installContext();
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{
+						type: 'open-chat-in-new-window',
+						chatId: 'chat-b',
+						targetWindowId: 'window-main',
+						edge: 'right',
+						newWindowId: 'window-2',
+						partitionId: 'partition-1',
+					},
+				]),
+			);
+			const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+			const controller = installRealPresentationWorkspace(layout);
+			const surfaceMain = chatViewSurfaceId('window-main');
+			const surfaceSecond = chatViewSurfaceId('window-2');
+			controller.noteSurfaceFocus(surfaceMain);
+
+			const savedUrl = page.url;
+			const savedParams = page.params;
+			page.url = new URL('http://localhost/chat/chat-a');
+			page.params = { id: 'chat-a' };
+
+			const { chatNavigation, navigateToChat, reportOpenError } = createRealChatNavigation(
+				sessions,
+				async (id: string) => {
+					page.url = new URL(`http://localhost/chat/${id}`);
+					page.params = { id };
+				},
+				{
+					navigateToBareRoute: async () => {
+						page.url = new URL('http://localhost/');
+						page.params = {};
+					},
+				},
+			);
+
+			const { container } = renderRoot();
+			let routeSync: ReturnType<typeof mountRealRouteSync> | null = null;
+
+			try {
+				routeSync = mountRealRouteSync(chatNavigation);
+				const { dips, composerLayer, liveChat, disconnect } =
+					watchLiveChatLayerDips(container);
+				const focusTarget = liveChat.querySelector('textarea')!;
+				focusTarget.setAttribute('data-composer-plain-input', '');
+				focusTarget.focus();
+
+				await tick();
+				await tick();
+				expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+				expect(sessions.selectedChatId).toBe('chat-a');
+				expect(composerLayer.hasAttribute('inert')).toBe(false);
+				expect(liveChat.dataset.visible).toBe('true');
+				expect(document.activeElement).toBe(focusTarget);
+
+				const focusLosses: string[] = [];
+				focusTarget.addEventListener('blur', () => focusLosses.push('blur'));
+				focusTarget.addEventListener('focusout', () => focusLosses.push('focusout'));
+
+				try {
+					const windowB = container.querySelector<HTMLElement>(
+						'[data-workspace-window-id="window-2"]',
+					)!;
+					const tabB = Array.from(
+						windowB.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+					).find((el) => el.id === `window-2-tab-${surfaceSecond}`)!;
+					expect(tabB).toBeTruthy();
+					expect(tabB.getAttribute('aria-selected')).toBe('true');
+
+					const pointerType = mode === 'touch-delayed-click' ? 'touch' : 'mouse';
+					const pointerId = mode === 'touch-delayed-click' ? 21 : 7;
+					const pointer = (type: 'pointerdown' | 'pointerup' | 'pointercancel') => {
+						const event = new PointerEvent(type, {
+							bubbles: true,
+							cancelable: true,
+							pointerType,
+							pointerId,
+							button: 0,
+						});
+						Object.defineProperty(event, 'pointerType', { value: pointerType });
+						Object.defineProperty(event, 'pointerId', { value: pointerId });
+						Object.defineProperty(event, 'button', { value: 0 });
+						return event;
+					};
+					const waitMs = (ms: number) =>
+						act(async () => {
+							await new Promise((resolve) => setTimeout(resolve, ms));
+						});
+
+					await fireEvent(tabB, pointer('pointerdown'));
+					if (mode === 'trackpad-click' || mode === 'release-no-click') {
+						const downEvent = new MouseEvent('mousedown', {
+							bubbles: true,
+							cancelable: true,
+							button: 0,
+						});
+						await fireEvent(tabB, downEvent);
+						expect(downEvent.defaultPrevented).toBe(true);
+						expect(document.activeElement).toBe(focusTarget);
+					}
+
+					if (mode === 'pointer-cancel') {
+						await fireEvent(tabB, pointer('pointercancel'));
+						await waitMs(30);
+					} else if (mode === 'release-no-click') {
+						await fireEvent(tabB, pointer('pointerup'));
+						await waitMs(30);
+					} else {
+						await fireEvent(tabB, pointer('pointerup'));
+						await waitMs(mode === 'trackpad-click' ? 20 : 30);
+						expect(sessions.selectedChatId).toBe('chat-a');
+						expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+						expect(composerLayer.hasAttribute('inert')).toBe(false);
+						expect(liveChat.dataset.visible).toBe('true');
+						expect(document.activeElement).toBe(focusTarget);
+						expect(navigateToChat).not.toHaveBeenCalled();
+
+						await fireEvent(
+							tabB,
+							new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+						);
+						await waitFor(() => expect(sessions.selectedChatId).toBe('chat-b'));
+					}
+
+					await waitMs(30);
+					await tick();
+					expect(reportOpenError).not.toHaveBeenCalled();
+
+					if (mode === 'trackpad-click' || mode === 'touch-delayed-click') {
+						expect(sessions.selectedChatId).toBe('chat-b');
+						expect(controller.composerAnchorSurfaceId).toBe(surfaceSecond);
+						expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-b']);
+					} else {
+						expect(sessions.selectedChatId).toBe('chat-a');
+						expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+						expect(navigateToChat).not.toHaveBeenCalled();
+					}
+					expect(composerLayer.hasAttribute('inert')).toBe(false);
+					expect(liveChat.dataset.visible).toBe('true');
+					expect(document.activeElement).toBe(focusTarget);
+					expect(focusLosses).toEqual([]);
+					expect(dips).toEqual([]);
+				} finally {
+					disconnect();
+				}
+			} finally {
+				if (routeSync) await routeSync.dispose();
+				page.url = savedUrl;
+				page.params = savedParams;
+				window.matchMedia = originalMatchMedia;
+				for (const name of navNames) {
+					const descriptor = savedNav.get(name);
+					if (descriptor) Object.defineProperty(window.navigator, name, descriptor);
+					else Reflect.deleteProperty(window.navigator, name);
+				}
+			}
+		},
+	);
+
+	function installRealPresentationWorkspace(layout: WorkspaceLayoutStore) {
+	const workspaceInteractionGate = new WorkspaceInteractionGate();
+	const controller = new WorkspacePresentationController({
+		arbiter: new WorkspaceTransitionArbiter(layout, layout),
+		terminals: { prepareRendererTransfer: vi.fn(), sessions: {} },
+		workspaceContext: { current: null },
+		appShell: { isMobile: false, requestComposerFocus: vi.fn() },
+		workspaceInteractionGate,
+		transientLayers: new TransientLayerRegistry(workspaceInteractionGate),
+		files: { get: () => null },
+		workflows: { draft: () => null, run: () => null, reconcileRunSessions: vi.fn() },
+		singletons: { disposeSurface: vi.fn(), setPresentationVisible: vi.fn() },
+		getRouteIdentity: () => page.url.pathname,
+	} satisfies ConstructorParameters<typeof WorkspacePresentationController>[0]);
+
+	const baseWorkspace = (testContext.current as Record<string, unknown>).workspace;
+	const realWorkspace = Object.create(
+		Object.getPrototypeOf(baseWorkspace),
+		Object.getOwnPropertyDescriptors(baseWorkspace as object),
+	) as Record<string, unknown>;
+	Object.defineProperties(realWorkspace, {
+		layout: { get: () => controller.layout },
+		currentWindowId: { get: () => controller.currentWindowId },
+		composerAnchorSurfaceId: { get: () => controller.composerAnchorSurfaceId },
+		focusOwner: { get: () => controller.focusOwner },
+		focusOwnerRevision: { get: () => controller.focusOwnerRevision },
+		isMobile: { get: () => false },
+		isChatInteractive: { get: () => controller.isChatInteractive },
+	});
+	Object.assign(realWorkspace, {
+		windowOf: (id: string) => controller.windowOf(id),
+		beginWindowPointerInteraction: (w: WorkspaceWindowId, p: number) =>
+			controller.beginWindowPointerInteraction(w, p),
+		releaseWindowPointerInteraction: (w: WorkspaceWindowId, p: number) =>
+			controller.releaseWindowPointerInteraction(w, p),
+		cancelWindowPointerInteraction: (w: WorkspaceWindowId, p: number) =>
+			controller.cancelWindowPointerInteraction(w, p),
+		commitWindowPointerInteraction: (w: WorkspaceWindowId) =>
+			controller.commitWindowPointerInteraction(w),
+		noteWindowChromeFocus: (w: WorkspaceWindowId, s: string) =>
+			controller.noteWindowChromeFocus(w, s),
+		noteSurfaceFocus: (s: string) => controller.noteSurfaceFocus(s),
+		focusSurface: (s: string) => controller.focusSurface(s, new Set()),
+		activateWindow: (w: WorkspaceWindowId) => controller.activateWindow(w),
+		openWorkflowSurface: vi.fn(async () => {}),
+	});
+	(testContext.current as Record<string, unknown>).workspace = realWorkspace;
+	return controller;
+}
+
+function attachRealWindowCloseService(controller: WorkspacePresentationController) {
+	const destruction = new WorkspaceWindowDestructionService({
+		layout: controller.layout,
+		files: {
+			prepareDestructiveViews: vi.fn(async () => vi.fn()),
+			destroy: vi.fn(),
+			get: vi.fn(() => null),
+		},
+		workflows: {
+			needsCloseConfirmation: () => false,
+			captureDraftClose: () => null,
+			disposeSurface: () => {},
+			reconcileRunSessions: () => {},
+			draft: () => null,
+			run: () => null,
+		},
+		singletons: {
+			tickets: () => ({ select: () => {} }),
+			ticketsIfPresent: () => null,
+			disposeSurface: () => {},
+			setPresentationVisible: () => {},
+			commitIfPresent: () => null,
+			chatCanvasIfPresent: () => null,
+		},
+		surfaceReservations: new Set<string>(),
+		windowReservations: new Set<WorkspaceWindowId>(),
+		commitDestroyedRemovals: (surfaceIds, plan, resolveTarget) =>
+			controller.commitDestroyedRemovals(surfaceIds, plan, resolveTarget),
+		confirmClose: vi.fn(async () => true),
+		clearAttachmentError: () => {},
+		afterTerminalReleased: vi.fn(async () => {}),
+		present: (surfaceId) => controller.presentSurface(surfaceId),
+	} satisfies ConstructorParameters<typeof WorkspaceWindowDestructionService>[0]);
+	return {
+		closeWindow: (windowId: WorkspaceWindowId): Promise<boolean> => destruction.close(windowId),
+	};
+}
+
+function publishWindowABRunLayout(layout: WorkspaceLayoutStore) {
+	const runSurface = workflowRunSurface('run-1');
+	layout.publish(
+		layout.revision,
+		reduceWorkspaceLayout(layout.snapshot, [
+			{
+				type: 'open-chat-in-new-window',
+				chatId: 'chat-b',
+				targetWindowId: 'window-main',
+				edge: 'right',
+				newWindowId: 'window-2',
+				partitionId: 'partition-2',
+			},
+			{
+				type: 'register-surface-in-new-window',
+				surface: runSurface,
+				targetWindowId: 'window-main',
+				edge: 'bottom',
+				newWindowId: 'window-3',
+				partitionId: 'partition-3',
+			},
+			{
+				type: 'activate-window-tab',
+				windowId: 'window-3',
+				surfaceId: runSurface.id,
+			},
+		]),
+	);
+	return runSurface;
+}
+
+it.each([
+	{ label: 'immediate navigate', deferredNav: false, failFirstPublish: false },
+	{ label: 'deferred navigate', deferredNav: true, failFirstPublish: false },
+	{ label: 'retry after one failed publish with deferred navigate', deferredNav: true, failFirstPublish: true },
+] as const)(
+	'real closeWindow on focused run window atomically anchors Window A and routes once to chat-a ($label)',
+	async ({ deferredNav, failFirstPublish }) => {
+		const errorSpy = failFirstPublish
+			? vi.spyOn(console, 'error').mockImplementation(() => {})
+			: null;
+		const { layout } = installContext();
+		const runSurface = publishWindowABRunLayout(layout);
+		const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		sessions.setSelectedChatId('chat-b');
+
+		const controller = installRealPresentationWorkspace(layout);
+		const { closeWindow } = attachRealWindowCloseService(controller);
+		const surfaceMain = chatViewSurfaceId('window-main');
+		const surfaceB = chatViewSurfaceId('window-2');
+		const runWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, runSurface.id)!;
+		expect(runWindowId).toBeTruthy();
+
+		const route = installReactiveRouteUrl('/', '?workflowRun=run-1');
+		const navGate = Promise.withResolvers<void>();
+		let firstNav = true;
+		const { chatNavigation, navigateToChat } = createRealChatNavigation(
+			sessions,
+			async (id: string) => {
+				if (deferredNav && firstNav) {
+					firstNav = false;
+					await navGate.promise;
+				}
+				route.setChatRoute(id);
+			},
+		);
+
+		const { container } = renderRoot();
+		let routeSync: ReturnType<typeof mountRealRouteSync> | null = null;
+		try {
+			await tick();
+			await tick();
+
+			controller.noteSurfaceFocus(surfaceB);
+			controller.noteSurfaceFocus(runSurface.id);
+			expect(controller.composerAnchorSurfaceId).toBe(surfaceB);
+			routeSync = mountRealRouteSync(chatNavigation);
+			await tick();
+			await tick();
+			expect(navigateToChat).not.toHaveBeenCalled();
+
+			const layerBefore = container.querySelector('[data-workspace-live-chat-body]')?.parentElement;
+			const stubBefore =
+				layerBefore?.querySelector<HTMLElement>('[data-testid="chat-surface-stub"]') ??
+				screen.getByTestId<HTMLElement>('chat-surface-stub');
+			expect(layerBefore?.hasAttribute('inert')).toBe(false);
+			expect(stubBefore.dataset.visible).toBe('true');
+
+			const originalPublish = layout.publish.bind(layout);
+			let failedPublishOnce = false;
+			const publishSpy = failFirstPublish
+				? vi.spyOn(layout, 'publish').mockImplementation((rev, next) => {
+						if (!failedPublishOnce) {
+							failedPublishOnce = true;
+							return false;
+						}
+						return originalPublish(rev, next);
+					})
+				: null;
+
+			const { dips, composerLayer, liveChat, disconnect } = watchLiveChatLayerDips(container);
+			try {
+				const closing = closeWindow(runWindowId);
+				await waitFor(() => expect(navigateToChat).toHaveBeenCalled());
+
+				if (deferredNav) navGate.resolve();
+				await expect(closing).resolves.toBe(true);
+				if (failFirstPublish) expect(failedPublishOnce).toBe(true);
+				await waitTimeout(40);
+				await tick();
+				await tick();
+
+				expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-a']);
+				expect(navigateToChat).toHaveBeenCalledTimes(1);
+				expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+				expect(sessions.selectedChatId).toBe('chat-a');
+				expect(composerLayer.hasAttribute('inert')).toBe(false);
+				expect(liveChat.dataset.visible).toBe('true');
+				expect(dips).toEqual([]);
+			} finally {
+				disconnect();
+				publishSpy?.mockRestore();
+			}
+		} finally {
+			if (routeSync) await routeSync.dispose();
+			route.restore();
+			errorSpy?.mockRestore();
+		}
+	},
+);
+
+
+function installReactiveRouteUrl(initialPathname: string, initialSearch = '', initialId?: string) {
+	const originalUrlDesc = Object.getOwnPropertyDescriptor(page, 'url');
+	const originalParamsDesc = Object.getOwnPropertyDescriptor(page, 'params');
+	const state = new SvelteMap<string, string>([
+		['pathname', initialPathname],
+		['search', initialSearch],
+	]);
+	if (initialId !== undefined) state.set('id', initialId);
+	Object.defineProperty(page, 'url', {
+		configurable: true,
+		get: () =>
+			new URL(`http://localhost${state.get('pathname') ?? '/'}${state.get('search') ?? ''}`),
+	});
+	Object.defineProperty(page, 'params', {
+		configurable: true,
+		get: () => {
+			const id = state.get('id');
+			return id !== undefined ? { id } : {};
+		},
+	});
+	return {
+		setChatRoute(id: string) {
+			state.set('pathname', `/chat/${id}`);
+			state.set('search', '');
+			state.set('id', id);
+		},
+		restore() {
+			if (originalUrlDesc) Object.defineProperty(page, 'url', originalUrlDesc);
+			if (originalParamsDesc) Object.defineProperty(page, 'params', originalParamsDesc);
+		},
+	};
+}
+
+function mountRealRouteSync(chatNavigation: AppShellChatNavigationController) {
+	const routeHost = document.createElement('div');
+	document.body.appendChild(routeHost);
+	const RouteSyncHost = (() => {
+		bindAppShellRoute(chatNavigation);
+		return {};
+	}) as unknown as Component;
+	const mounted = mount(RouteSyncHost, { target: routeHost });
+	return {
+		async dispose() {
+			await unmount(mounted);
+			routeHost.remove();
+		},
+	};
+}
+
+function createRealChatNavigation(
+	sessions: ChatSessionsStore,
+	navigateToChat: (id: string) => Promise<void>,
+	options: { navigateToBareRoute?: () => Promise<void> } = {},
+) {
+	const navigateSpy = vi.fn(navigateToChat);
+	const reportOpenError = vi.fn();
+	const controller = new AppShellChatNavigationController({
+		get routeChatId() {
+			return page.params.id as string | undefined;
+		},
+		get selectedChatId() {
+			return sessions.selectedChatId;
+		},
+		isLoadingChats: false,
+		get focusedChatId() {
+			return sessions.selectedChatId;
+		},
+		hasChat: (id: string) => sessions.hasChat(id),
+		showChatInCurrentWindow: async (id: string) => {
+			sessions.setSelectedChatId(id);
+		},
+		setSelectedChatId: (id: string | null) => {
+			sessions.setSelectedChatId(id);
+		},
+		navigateToChat: navigateSpy,
+		navigateToBareRoute: options.navigateToBareRoute ?? (async () => {}),
+		requestComposerFocus: () => {},
+		requestSidebarRecenter: () => {},
+		reportOpenError,
+		reportDeleteError: () => {},
+	});
+	return { chatNavigation: controller, navigateToChat: navigateSpy, reportOpenError };
+}
+
+function watchLiveChatLayerDips(container: HTMLElement) {
+	const liveChat = screen.getByTestId('chat-surface-stub');
+	const composerLayer = container.querySelector('[data-workspace-live-chat-body]')?.parentElement;
+	if (!composerLayer) throw new Error('Expected composer layer');
+	const dips: string[] = [];
+	const records: MutationRecord[] = [];
+	const afterValue = (
+		record: MutationRecord,
+		batch: readonly MutationRecord[],
+		index: number,
+	): string | null => {
+		if (!(record.target instanceof Element) || !record.attributeName) return null;
+		for (let next = index + 1; next < batch.length; next += 1) {
+			const candidate = batch[next];
+			if (
+				candidate.target === record.target &&
+				candidate.attributeName === record.attributeName
+			) {
+				return candidate.oldValue;
+			}
+		}
+		if (record.oldValue === null) return record.target.getAttribute(record.attributeName);
+		if (record.attributeName === 'inert') return null;
+		if (record.attributeName === 'data-visible') {
+			return record.oldValue === 'true' ? 'false' : 'true';
+		}
+		return record.target.getAttribute(record.attributeName);
+	};
+	const observer = new MutationObserver((batch) => {
+		batch.forEach((record, index) => {
+			records.push(record);
+			if (record.type !== 'attributes') return;
+			if (
+				record.target === composerLayer &&
+				record.attributeName === 'inert' &&
+				(record.oldValue === null || afterValue(record, batch, index) !== null)
+			) {
+				dips.push('inert');
+			}
+			if (
+				record.target === liveChat &&
+				record.attributeName === 'data-visible' &&
+				afterValue(record, batch, index) !== 'true'
+			) {
+				dips.push('data-visible');
+			}
+		});
+	});
+	observer.observe(composerLayer, {
+		attributes: true,
+		attributeFilter: ['inert'],
+		attributeOldValue: true,
+	});
+	observer.observe(liveChat, {
+		attributes: true,
+		attributeFilter: ['data-visible'],
+		attributeOldValue: true,
+	});
+	return {
+		dips,
+		records,
+		composerLayer,
+		liveChat,
+		reset() {
+			dips.length = 0;
+			records.length = 0;
+		},
+		disconnect() {
+			observer.disconnect();
+		},
+	};
+}
+
+function tabButtonForWindow(container: HTMLElement, windowId: string, surfaceId: string) {
+	const win = container.querySelector<HTMLElement>(`[data-workspace-window-id="${windowId}"]`)!;
+	const tab = Array.from(win.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+		(el) => el.id === `${windowId}-tab-${surfaceId}`,
+	);
+	if (!tab) throw new Error(`Expected tab for ${windowId} ${surfaceId}`);
+	return tab;
+}
+
+function windowPointerEvent(
+	type: 'pointerdown' | 'pointerup' | 'pointercancel',
+	pointerType: string,
+	pointerId: number,
+) {
+	const event = new PointerEvent(type, {
+		bubbles: true,
+		cancelable: true,
+		pointerType,
+		pointerId,
+		button: 0,
+	});
+	Object.defineProperty(event, 'pointerType', { value: pointerType });
+	Object.defineProperty(event, 'pointerId', { value: pointerId });
+	Object.defineProperty(event, 'button', { value: 0 });
+	return event;
+}
+
+async function waitTimeout(ms: number) {
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, ms));
+	});
+}
+
+it.each(['click', 'pointercancel'] as const)(
+	'3-window run route %s on Window 2 chat tab never navigates to anchor chat A on pointerdown',
+	async (mode) => {
+		const { layout } = installContext();
+		const runSurface = publishWindowABRunLayout(layout);
+		const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+		sessions.setSelectedChatId('chat-a');
+
+		const controller = installRealPresentationWorkspace(layout);
+		const surfaceMain = chatViewSurfaceId('window-main');
+		const surfaceSecond = chatViewSurfaceId('window-2');
+		const window3Id = windowIdOfSurface(layout.snapshot.desktopRoot, runSurface.id)!;
+		expect(window3Id).toBeTruthy();
+
+		const route = installReactiveRouteUrl('/', '?workflowRun=run-1');
+		const runUrlHref = `http://localhost${workflowRunHref('run-1')}`;
+		const { chatNavigation, navigateToChat } = createRealChatNavigation(sessions, async () => {});
+		navigateToChat.mockImplementation(async (id: string) => {
+			route.setChatRoute(id);
+		});
+
+		const { container } = renderRoot();
+		let routeSync: ReturnType<typeof mountRealRouteSync> | null = null;
+		try {
+			const liveChat = screen.getByTestId('chat-surface-stub');
+			const focusTarget = liveChat.querySelector('textarea')!;
+			focusTarget.focus();
+			await tick();
+			await tick();
+
+			controller.noteSurfaceFocus(surfaceMain);
+			controller.noteSurfaceFocus(runSurface.id);
+			expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+			expect(controller.currentWindowId).toBe(window3Id);
+			routeSync = mountRealRouteSync(chatNavigation);
+			await tick();
+			await tick();
+
+			expect(navigateToChat).not.toHaveBeenCalled();
+			expect(page.url.href).toBe(runUrlHref);
+
+			const tabB = tabButtonForWindow(container, 'window-2', surfaceSecond);
+			await fireEvent(tabB, windowPointerEvent('pointerdown', 'mouse', 31));
+			await tick();
+			await tick();
+			expect(navigateToChat).not.toHaveBeenCalled();
+			expect(sessions.selectedChatId).toBe('chat-a');
+			expect(page.url.href).toBe(runUrlHref);
+
+			if (mode === 'pointercancel') {
+				await fireEvent(tabB, windowPointerEvent('pointercancel', 'mouse', 31));
+				await waitTimeout(30);
+				await tick();
+				expect(navigateToChat).not.toHaveBeenCalled();
+				expect(page.url.href).toBe(runUrlHref);
+				expect(page.url.searchParams.get('workflowRun')).toBe('run-1');
+				expect(sessions.selectedChatId).toBe('chat-a');
+			} else {
+				await fireEvent(
+					tabB,
+					new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+				);
+				await waitFor(() => expect(sessions.selectedChatId).toBe('chat-b'));
+				await waitTimeout(30);
+				await tick();
+				expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-b']);
+				expect(navigateToChat).toHaveBeenCalledTimes(1);
+			}
+		} finally {
+			if (routeSync) await routeSync.dispose();
+			route.restore();
+		}
+	},
+);
+
+it('deferred navigateToChat(B) settling while A tab is pressed syncs A exactly once on click with zero dips', async () => {
+	const { layout } = installContext();
+	layout.publish(
+		layout.revision,
+		reduceWorkspaceLayout(layout.snapshot, [
+			{
+				type: 'open-chat-in-new-window',
+				chatId: 'chat-b',
+				targetWindowId: 'window-main',
+				edge: 'right',
+				newWindowId: 'window-2',
+				partitionId: 'partition-2',
+			},
+		]),
+	);
+	const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+	sessions.setSelectedChatId('chat-a');
+
+	const controller = installRealPresentationWorkspace(layout);
+	const surfaceMain = chatViewSurfaceId('window-main');
+	const surfaceSecond = chatViewSurfaceId('window-2');
+	controller.noteSurfaceFocus(surfaceMain);
+
+	const route = installReactiveRouteUrl('/chat/chat-a', '', 'chat-a');
+	const firstGate = Promise.withResolvers<void>();
+	let callIndex = 0;
+	const { chatNavigation, navigateToChat } = createRealChatNavigation(
+		sessions,
+		async (id: string) => {
+			const current = ++callIndex;
+			if (current === 1) {
+				await firstGate.promise;
+			}
+			route.setChatRoute(id);
+		},
+	);
+
+	const { container } = renderRoot();
+	const routeSync = mountRealRouteSync(chatNavigation);
+	const { dips, composerLayer, liveChat, disconnect } = watchLiveChatLayerDips(container);
+	const focusTarget = liveChat.querySelector('textarea')!;
+
+	try {
+		await tick();
+		await tick();
+		focusTarget.focus();
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		const tabB = tabButtonForWindow(container, 'window-2', surfaceSecond);
+		const tabA = tabButtonForWindow(container, 'window-main', surfaceMain);
+		await fireEvent(tabB, windowPointerEvent('pointerdown', 'mouse', 5));
+		await fireEvent(tabB, windowPointerEvent('pointerup', 'mouse', 5));
+		await fireEvent(tabB, new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+		await waitFor(() => expect(navigateToChat).toHaveBeenCalledTimes(1));
+		expect(navigateToChat.mock.calls[0]?.[0]).toBe('chat-b');
+
+		await fireEvent(tabA, windowPointerEvent('pointerdown', 'mouse', 6));
+		await tick();
+		await tick();
+		expect(controller.currentWindowId).toBe('window-main');
+		expect(controller.composerAnchorSurfaceId).toBe(surfaceSecond);
+
+		firstGate.resolve();
+		await act(async () => {
+			await firstGate.promise;
+			await tick();
+		});
+		await waitTimeout(20);
+		await tick();
+		expect(page.url.pathname).toBe('/chat/chat-b');
+		expect(page.params.id).toBe('chat-b');
+		expect(navigateToChat).toHaveBeenCalledTimes(1);
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+
+		await fireEvent(tabA, windowPointerEvent('pointerup', 'mouse', 6));
+		await fireEvent(tabA, new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+		await waitFor(() => expect(navigateToChat).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(sessions.selectedChatId).toBe('chat-a'));
+		await waitTimeout(30);
+		await tick();
+
+		expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-b', 'chat-a']);
+		expect(sessions.selectedChatId).toBe('chat-a');
+		expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+		expect(page.url.pathname).toBe('/chat/chat-a');
+		expect(page.params.id).toBe('chat-a');
+		expect(composerLayer.hasAttribute('inert')).toBe(false);
+		expect(liveChat.dataset.visible).toBe('true');
+		expect(document.activeElement).toBe(focusTarget);
+		expect(dips).toEqual([]);
+	} finally {
+		disconnect();
+		await routeSync.dispose();
+		route.restore();
+	}
+});
+
+it('removing focused workflow run from layout syncs back to anchored chat B via navigateToChat', async () => {
+	const { layout } = installContext();
+	const runSurface = publishWindowABRunLayout(layout);
+	const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+	sessions.setSelectedChatId('chat-b');
+
+	const controller = installRealPresentationWorkspace(layout);
+	const surfaceB = chatViewSurfaceId('window-2');
+	const window3Id = windowIdOfSurface(layout.snapshot.desktopRoot, runSurface.id)!;
+	controller.noteSurfaceFocus(surfaceB);
+
+	const route = installReactiveRouteUrl('/', '?workflowRun=run-1');
+	const { chatNavigation, navigateToChat } = createRealChatNavigation(
+		sessions,
+		async (id: string) => {
+			route.setChatRoute(id);
+		},
+	);
+
+	renderRoot();
+	let routeSync: ReturnType<typeof mountRealRouteSync> | null = null;
+	try {
+		const focusTarget = screen.getByTestId('chat-surface-stub').querySelector('textarea')!;
+		focusTarget.focus();
+		await tick();
+		controller.noteSurfaceFocus(runSurface.id);
+		expect(controller.composerAnchorSurfaceId).toBe(surfaceB);
+		expect(controller.currentWindowId).toBe(window3Id);
+		routeSync = mountRealRouteSync(chatNavigation);
+		await tick();
+		await tick();
+		expect(navigateToChat).not.toHaveBeenCalled();
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [{ type: 'close-window', windowId: window3Id }]),
+		);
+		expect(layout.surface(runSurface.id)).toBeNull();
+
+		await waitFor(() => expect(navigateToChat).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(sessions.selectedChatId).toBe('chat-b'));
+		expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-b']);
+	} finally {
+		if (routeSync) await routeSync.dispose();
+		route.restore();
+	}
+});
+
+it('cancelled press on B while viewing run still syncs back to anchor A when run is deleted', async () => {
+	const { layout } = installContext();
+	const runSurface = publishWindowABRunLayout(layout);
+	const sessions = useChatCatalog([chat('chat-a', 'Chat A'), chat('chat-b', 'Chat B')]);
+	sessions.setSelectedChatId('chat-a');
+
+	const controller = installRealPresentationWorkspace(layout);
+	const surfaceMain = chatViewSurfaceId('window-main');
+	const surfaceSecond = chatViewSurfaceId('window-2');
+	const window3Id = windowIdOfSurface(layout.snapshot.desktopRoot, runSurface.id)!;
+	controller.noteSurfaceFocus(surfaceMain);
+
+	const route = installReactiveRouteUrl('/', '?workflowRun=run-1');
+	const { chatNavigation, navigateToChat } = createRealChatNavigation(
+		sessions,
+		async (id: string) => {
+			route.setChatRoute(id);
+		},
+	);
+
+	const { container } = renderRoot();
+	let routeSync: ReturnType<typeof mountRealRouteSync> | null = null;
+	try {
+		const focusTarget = screen.getByTestId('chat-surface-stub').querySelector('textarea')!;
+		focusTarget.focus();
+		await tick();
+		controller.noteSurfaceFocus(runSurface.id);
+		expect(controller.composerAnchorSurfaceId).toBe(surfaceMain);
+		routeSync = mountRealRouteSync(chatNavigation);
+		await tick();
+		await tick();
+		expect(navigateToChat).not.toHaveBeenCalled();
+
+		const tabB = tabButtonForWindow(container, 'window-2', surfaceSecond);
+		await fireEvent(tabB, windowPointerEvent('pointerdown', 'mouse', 41));
+		await tick();
+		await tick();
+		await fireEvent(tabB, windowPointerEvent('pointercancel', 'mouse', 41));
+		await waitTimeout(30);
+		await tick();
+		expect(navigateToChat).not.toHaveBeenCalled();
+
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [{ type: 'close-window', windowId: window3Id }]),
+		);
+		expect(layout.surface(runSurface.id)).toBeNull();
+
+		await waitFor(() => expect(navigateToChat).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(sessions.selectedChatId).toBe('chat-a'));
+		expect(navigateToChat.mock.calls.map(([id]) => id)).toEqual(['chat-a']);
+	} finally {
+		if (routeSync) await routeSync.dispose();
+		route.restore();
+	}
+});
 });

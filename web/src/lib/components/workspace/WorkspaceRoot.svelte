@@ -81,6 +81,7 @@
 	import FileDialogHost from '$lib/components/files/FileDialogHost.svelte';
 	import WorkspaceConversationHost from './WorkspaceConversationHost.svelte';
 	import { retainedChatSurfaceIds } from './retained-chat-surfaces.js';
+	import { ComposerSwitchBridge } from './composer-switch-bridge.svelte.js';
 	import { createWorkspaceSurfaceCatalog } from './workspace-surface-catalog.svelte.js';
 	import {
 		renderedPortablePresentations,
@@ -122,7 +123,9 @@
 		(chatId, control) => conversationPanels.reconcileQueuedSteers(chatId, control),
 		(chatId, kind, text) => conversationPanels.appendLocalNotice(chatId, kind, text, 'steer'),
 	);
-	const asyncQuestions = new AsyncQuestionController(undefined, (chatId) => conversationPanels.clearNotices(chatId));
+	const asyncQuestions = new AsyncQuestionController(undefined, (chatId) =>
+		conversationPanels.clearNotices(chatId),
+	);
 	setAsyncQuestionController(asyncQuestions);
 	setConversationUi(conversationUi);
 	const conversationLifecycles = new ConversationLifecycleRegistry({
@@ -401,6 +404,24 @@
 			composerPanel?.chatId === composerPlacement.surface.chatId,
 		),
 	);
+	const bridge = new ComposerSwitchBridge();
+	$effect.pre(() => {
+		const surface = composerPlacement?.surface ?? null;
+		const surfaceChatId = surface?.chatId ?? null;
+		bridge.update({
+			surface: surface ? { id: surface.id, chatId: surface.chatId } : null,
+			selectedChatId: sessions.selectedChatId,
+			bound: composerBound,
+			presentable:
+				surfaceChatId !== null &&
+				resolveChatSurfacePresentation(
+					sessions.chatForPresentation(surfaceChatId),
+					sessions.isLoadingChats,
+				) === 'conversation',
+		});
+	});
+	onDestroy(() => bridge.release());
+	const composerLayerBound = $derived(composerBound || bridge.active);
 	const liveLayerRectStyle = $derived(
 		composerPlacement?.rect ? rectStyle(composerPlacement.rect) : 'inset: 0;',
 	);
@@ -436,7 +457,7 @@
 		resolveChatSurfacePresentation(mobileChat, sessions.isLoadingChats),
 	);
 	const liveChatLayerVisible = $derived(
-		composerBound || Boolean(mobileChatSurface && mobileChatPresentation === 'empty'),
+		composerLayerBound || Boolean(mobileChatSurface && mobileChatPresentation === 'empty'),
 	);
 	const mobileChatIsComposerAnchor = $derived(
 		Boolean(
@@ -702,7 +723,7 @@
 	>
 		<ChatSurface
 			{isMobile}
-			isVisible={composerBound}
+			isVisible={composerLayerBound}
 			isInteractive={liveChatLayerVisible && workspace.isChatInteractive}
 			onComposerHeightChange={(height) => (composerInsetPx = height)}
 			onComposerNoticeChange={(notice) => (composerNotice = notice)}

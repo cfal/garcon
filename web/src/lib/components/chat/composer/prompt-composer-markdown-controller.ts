@@ -40,8 +40,29 @@ interface PromptComposerMarkdownOptions {
 	onUnavailable(): void;
 }
 
+const SWITCH_PARSE_DEADLINE_MS = 3_000;
+
+interface SwitchOperation {
+	chatId: string | null;
+	source: string;
+	buffer: string;
+	composing: boolean;
+	workerPending: boolean;
+	restored: boolean;
+	parsed: { source: string; document: ComposerMarkdownDocument } | null;
+}
+
+function createEmptyMarkdownDocument(): ComposerMarkdownDocument {
+	return {
+		document: { type: 'doc', content: [{ type: 'paragraph' }] },
+		sources: [''],
+		selection: 1,
+	};
+}
+
 export class PromptComposerMarkdownController {
 	#workerAbort: AbortController | null = null;
+	#switchingChat: SwitchOperation | null = null;
 	#destroyed = false;
 	#focusGeneration = -1;
 	#mention: ComposerMarkdownMention | null = null;
@@ -69,6 +90,12 @@ export class PromptComposerMarkdownController {
 	restore(): void {
 		const request = this.options.composer.draftRestoreRequest;
 		const mode = this.options.preferredMode;
+		if (this.#switchingChat) {
+			this.#restoreRequest = request;
+			this.#restoreMode = mode;
+			this.#advanceSwitch(true);
+			return;
+		}
 		if (request !== this.#restoreRequest || mode !== this.#restoreMode) {
 			const modeChanged = this.#restoreMode !== undefined && mode !== this.#restoreMode;
 			if (!this.options.ui.formattedPastePending) this.reset();
@@ -89,11 +116,257 @@ export class PromptComposerMarkdownController {
 	reset(): void {
 		this.#formatIntent = null;
 		this.#composing = false;
+		this.#switchingChat = null;
 		this.#workerAbort?.abort();
 		this.#workerAbort = null;
 		this.options.ui.closeFormattedDraft();
 		this.#focusGeneration = -1;
 		if (this.#mention) this.mention(null);
+	}
+
+	replaceWithSourcePreservingFocus(): void {
+		const hadEditorFocus =
+			document.activeElement === this.options.ui.formattedTarget &&
+			Boolean(this.options.ui.formattedTarget?.isConnected);
+		const chatId = this.options.chatId;
+		this.reset();
+		if (hadEditorFocus) void this.#focusSourceAfterFallback(chatId);
+	}
+
+	handleChatSwitch(chatId: string | null): boolean {
+		const { ui, composer } = this.options;
+		const source = composer.inputText;
+		const canStayFormatted =
+			chatId !== null &&
+			ui.formattedDraft !== null &&
+			Boolean(ui.formattedTarget?.isConnected) &&
+			this.options.preferredMode === 'formatted' &&
+			this.options.canFormat &&
+			this.options.acceptsMarkdown;
+
+		if (chatId !== ui.previousChatId) {
+			const hadEditorFocus =
+				ui.formattedDraft !== null &&
+				document.activeElement === ui.formattedTarget &&
+				Boolean(ui.formattedTarget?.isConnected);
+			const changed = ui.resetOnChatSwitch(chatId, canStayFormatted);
+			if (!changed) return false;
+			this.#formatIntent = null;
+			this.#composing = false;
+			this.mention(null);
+			if (canStayFormatted) {
+				this.#startSwitchSource(chatId, source, true);
+			} else {
+				this.reset();
+				if (hadEditorFocus) void this.#focusSourceAfterFallback(chatId);
+			}
+			return true;
+		}
+
+		if (this.#switchingChat) {
+			this.#advanceSwitch();
+			return false;
+		}
+		if (ui.formattedDraft && ui.formattedDraft.source !== source) {
+			this.replaceWithSourcePreservingFocus();
+		}
+		return false;
+	}
+
+	updateSwitchBuffer(buffer: string): void {
+		const switching = this.#switchingChat;
+		if (!switching || !this.options.ui.formattedSwitchPending) return;
+		if (switching.buffer === buffer) return;
+		switching.buffer = buffer;
+		const nextSource = switching.source + switching.buffer;
+		if (this.options.composer.inputText !== nextSource) this.options.onChange(nextSource);
+		if (this.options.ui.formattedDraft) {
+			this.options.ui.formattedDraft = {
+				...this.options.ui.formattedDraft,
+				source: nextSource,
+			};
+		}
+		this.#advanceSwitch();
+	}
+
+	handleSwitchCompositionChange(active: boolean): void {
+		const switching = this.#switchingChat;
+		if (!switching) return;
+		switching.composing = active;
+		this.#advanceSwitch();
+	}
+
+	#startSwitchSource(chatId: string | null, source: string, freshDocument: boolean): void {
+		const restored = freshDocument ? false : (this.#switchingChat?.restored ?? false);
+		this.#workerAbort?.abort();
+		this.#workerAbort = null;
+		this.#switchingChat = null;
+		this.#formatIntent = null;
+		this.#composing = false;
+		this.#focusGeneration = -1;
+		this.mention(null);
+		this.options.ui.formattedSwitchPending = false;
+		if (!isComposerMarkdownSized(source)) {
+			void this.#fallbackSwitchToSource(chatId, source);
+			return;
+		}
+
+		if (source === '') {
+			const empty = createEmptyMarkdownDocument();
+			this.options.ui.formattedDraft = { source: '', ...empty };
+			this.#editorLoaded = true;
+			this.#switchingChat = restored
+				? null
+				: {
+						chatId,
+						source: '',
+						buffer: '',
+						composing: false,
+						workerPending: false,
+						restored,
+						parsed: { source: '', document: empty },
+					};
+			return;
+		}
+
+		const op: SwitchOperation = {
+			chatId,
+			source,
+			buffer: '',
+			composing: false,
+			workerPending: true,
+			restored,
+			parsed: null,
+		};
+		this.#switchingChat = op;
+		this.options.ui.formattedSwitchPending = true;
+		this.options.ui.formattedDraft = { source, ...createEmptyMarkdownDocument() };
+		this.options.ui.closeFileMenu();
+		this.options.ui.closeSlashMenu();
+		this.#runSwitchParse(op);
+	}
+
+	#runSwitchParse(switching: SwitchOperation): void {
+		const targetSource = switching.source + switching.buffer;
+		if (!isComposerMarkdownSized(targetSource)) {
+			void this.#fallbackSwitchToSource(switching.chatId, targetSource);
+			return;
+		}
+		this.#workerAbort?.abort();
+		const abort = new AbortController();
+		this.#workerAbort = abort;
+		switching.workerPending = true;
+		switching.parsed = null;
+		const timer = setTimeout(() => {
+			if (
+				this.#destroyed ||
+				this.#switchingChat !== switching ||
+				this.#workerAbort !== abort ||
+				abort.signal.aborted
+			)
+				return;
+			abort.abort();
+			if (this.#workerAbort === abort) this.#workerAbort = null;
+			switching.workerPending = false;
+			switching.parsed = null;
+			this.#advanceSwitch();
+		}, SWITCH_PARSE_DEADLINE_MS);
+		abort.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+		void this.#completeFormattedSwitch(switching, abort, timer);
+	}
+
+	async #completeFormattedSwitch(
+		switching: SwitchOperation,
+		abort: AbortController,
+		timer: ReturnType<typeof setTimeout>,
+	): Promise<void> {
+		try {
+			const targetSource = switching.source + switching.buffer;
+			const parsed = await parseComposerMarkdownInWorker(
+				{ source: targetSource, caret: targetSource.length },
+				abort.signal,
+			).catch(reportMarkdownFailure);
+			if (this.#destroyed || abort.signal.aborted || this.#switchingChat !== switching) return;
+			if (this.options.chatId !== switching.chatId) return;
+			if (this.#workerAbort === abort) this.#workerAbort = null;
+			switching.workerPending = false;
+			switching.parsed = parsed ? { source: targetSource, document: parsed } : null;
+		} finally {
+			clearTimeout(timer);
+		}
+		this.#advanceSwitch();
+	}
+
+	#advanceSwitch(fromRestore = false): void {
+		const switching = this.#switchingChat;
+		if (!switching) return;
+		if (fromRestore) switching.restored = true;
+		if (this.options.preferredMode !== 'formatted' || !this.options.acceptsMarkdown) {
+			this.reset();
+			return;
+		}
+		if (!this.options.canFormat) {
+			this.#formatIntent = 'restore';
+			return;
+		}
+		const inputSource = this.options.composer.inputText;
+		if (inputSource !== switching.source + switching.buffer) {
+			this.#startSwitchSource(switching.chatId, inputSource, false);
+			return;
+		}
+		if (switching.parsed?.source === '' && !switching.restored) return;
+		if (switching.workerPending || switching.composing) return;
+		const targetSource = switching.source + switching.buffer;
+		if (switching.parsed && switching.parsed.source !== targetSource) {
+			this.#runSwitchParse(switching);
+			return;
+		}
+		if (!switching.parsed) {
+			void this.#fallbackSwitchToSource(switching.chatId, targetSource);
+			return;
+		}
+		const finalSource = switching.parsed.source;
+		const parsedDocument = switching.parsed.document;
+		this.#switchingChat = null;
+		this.#workerAbort = null;
+		this.#formatIntent = null;
+		this.#focusGeneration = -1;
+		this.options.ui.formattedSwitchPending = false;
+		if (this.options.composer.inputText !== finalSource) this.options.onChange(finalSource);
+		this.options.ui.formattedDraft = { source: finalSource, ...parsedDocument };
+	}
+
+	async #fallbackSwitchToSource(chatId: string | null, finalSource: string): Promise<void> {
+		const hadEditorFocus =
+			document.activeElement === this.options.ui.formattedTarget &&
+			Boolean(this.options.ui.formattedTarget?.isConnected);
+		this.reset();
+		if (this.options.composer.inputText !== finalSource) this.options.onChange(finalSource);
+		if (hadEditorFocus) await this.#focusSourceAfterFallback(chatId);
+	}
+
+	async #focusSourceAfterFallback(chatId: string | null): Promise<void> {
+		const generation = this.options.interactionGeneration;
+		await tick();
+		if (
+			this.#destroyed ||
+			this.options.chatId !== chatId ||
+			this.options.ui.formattedDraft !== null ||
+			generation !== this.options.interactionGeneration
+		)
+			return;
+		const textarea = this.options.textarea;
+		if (
+			!textarea?.isConnected ||
+			textarea.disabled ||
+			textarea.readOnly ||
+			textarea.closest('[hidden], [inert]')
+		)
+			return;
+		textarea.focus({ preventScroll: true });
+		const length = textarea.value.length;
+		textarea.setSelectionRange(length, length);
+		textarea.scrollTop = textarea.scrollHeight;
 	}
 
 	mention(mention: ComposerMarkdownMention | null): void {
@@ -128,7 +401,9 @@ export class PromptComposerMarkdownController {
 	}
 
 	change(text: string): void {
+		if (this.options.ui.formattedSwitchPending) return;
 		if (!this.options.canFormat || !this.options.ui.formattedDraft) return;
+		this.#switchingChat = null;
 		this.#workerAbort?.abort();
 		this.options.onChange(text);
 		this.options.ui.snippetPalette.updateDetectedTrigger(null, text);
@@ -146,10 +421,12 @@ export class PromptComposerMarkdownController {
 		caret: number,
 		apply: (parsed: ComposerMarkdownDocument) => void,
 	): Promise<void> {
+		if (this.options.ui.formattedSwitchPending) return;
 		if (!this.options.canFormat || !this.options.ui.formattedDraft) return;
 		const chatId = this.options.chatId;
 		const generation = this.options.interactionGeneration;
 		const hadFocus = document.activeElement === this.options.ui.formattedTarget;
+		this.#switchingChat = null;
 		this.#workerAbort?.abort();
 		const abort = new AbortController();
 		this.#workerAbort = abort;
@@ -158,7 +435,9 @@ export class PromptComposerMarkdownController {
 		this.options.onChange(text);
 		this.options.ui.formattedPastePending = true;
 		const parsed = isComposerMarkdownSized(text)
-			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal).catch(reportMarkdownFailure)
+			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal).catch(
+					reportMarkdownFailure,
+				)
 			: null;
 		if (this.#workerAbort === abort) {
 			this.#workerAbort = null;
@@ -192,6 +471,7 @@ export class PromptComposerMarkdownController {
 	}
 
 	async pasteSource(request: ComposerMarkdownPasteRequest): Promise<void> {
+		if (this.options.ui.formattedSwitchPending) return;
 		const draft = this.options.ui.formattedDraft;
 		if (!this.options.canFormat || !draft) return;
 		this.#workerAbort?.abort();
@@ -200,7 +480,9 @@ export class PromptComposerMarkdownController {
 		this.options.ui.formattedPastePending = true;
 		const chatId = this.options.chatId;
 		const generation = this.options.interactionGeneration;
-		const text = await serializeComposerMarkdownPasteInWorker(request, abort.signal).catch(reportMarkdownFailure);
+		const text = await serializeComposerMarkdownPasteInWorker(request, abort.signal).catch(
+			reportMarkdownFailure,
+		);
 		if (this.#workerAbort === abort) {
 			this.#workerAbort = null;
 			this.options.ui.formattedPastePending = false;
@@ -288,11 +570,7 @@ export class PromptComposerMarkdownController {
 		const generation = this.options.interactionGeneration;
 		const caret = this.options.textarea?.selectionStart;
 		const selectionEnd = this.options.textarea?.selectionEnd;
-		const empty: ComposerMarkdownDocument = {
-			document: { type: 'doc', content: [{ type: 'paragraph' }] },
-			sources: [''],
-			selection: 1,
-		};
+		const empty = createEmptyMarkdownDocument();
 		if (source === '' && this.#editorLoaded) {
 			this.#workerAbort = null;
 			this.#showFormatted(source, empty, generation);
@@ -311,10 +589,7 @@ export class PromptComposerMarkdownController {
 			this.#workerAbort = null;
 		}
 		if (this.#destroyed || abort.signal.aborted) return;
-		if (
-			this.options.chatId !== chatId ||
-			this.options.composer.inputText !== source
-		) {
+		if (this.options.chatId !== chatId || this.options.composer.inputText !== source) {
 			this.#formatIntent = null;
 			return;
 		}
@@ -349,11 +624,7 @@ export class PromptComposerMarkdownController {
 		if (notify) this.options.onUnavailable();
 	}
 
-	#showFormatted(
-		source: string,
-		parsed: ComposerMarkdownDocument,
-		generation: number,
-	): void {
+	#showFormatted(source: string, parsed: ComposerMarkdownDocument, generation: number): void {
 		this.#formatIntent = null;
 		this.#focusGeneration =
 			document.activeElement === this.options.textarea

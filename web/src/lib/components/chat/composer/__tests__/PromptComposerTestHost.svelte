@@ -80,6 +80,7 @@
 		executors?: readonly ExecutorSnapshot[];
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
+		initialDrafts?: Record<string, string>;
 		currentSelectionMissing?: boolean;
 		projectPath?: string;
 		executionProjectPath?: string;
@@ -137,6 +138,7 @@
 		executors: executorSnapshots,
 		catalog,
 		selectedChatId = 'chat-1',
+		initialDrafts = {},
 		currentSelectionMissing = false,
 		projectPath = '/workspace/project',
 		executionProjectPath,
@@ -189,6 +191,11 @@
 
 	let composerNotice = $state.raw<ComposerAvailabilityNoticePresentation | null>(null);
 	const chatDrafts = new ChatDraftStore();
+	untrack(() => {
+		for (const [chatId, text] of Object.entries(initialDrafts)) {
+			chatDrafts.setText(chatId, text);
+		}
+	});
 	const composer = new ComposerState(chatDrafts, {
 		get activeChatId() {
 			return selectedChatId;

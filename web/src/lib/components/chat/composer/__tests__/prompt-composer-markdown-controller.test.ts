@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { loadComposerMarkdownEditor } from '../composer-markdown-editor-loader.js';
 import { PromptComposerMarkdownController } from '../prompt-composer-markdown-controller.js';
 import { PromptComposerUiState } from '../prompt-composer-state.svelte.js';
@@ -314,36 +315,46 @@ describe('formatted composer lifecycle', () => {
 			},
 		);
 	});
-	it.each(['explicit', 'restore'])('follows the source caret and focus during a pending %s', async (intent) => {
-		const { controller, options, ui } = fixture();
-		options.textarea.value = table;
-		options.textarea.setSelectionRange(1, 1);
-		let complete!: (value: ComposerMarkdownDocument) => void;
-		vi.mocked(parseComposerMarkdownInWorker)
-			.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }))
-			.mockResolvedValueOnce(parsed);
-		if (intent === 'explicit') selectFormatted(controller, options);
-		else controller.restore();
-		options.textarea.setSelectionRange(4, 4);
-		options.interactionGeneration++;
-		complete(parsed);
-		await vi.waitFor(() => expect(ui.formattedDraft?.source).toBe(table));
-		expect(parseComposerMarkdownInWorker).toHaveBeenLastCalledWith(
-			{ source: table, caret: 4 }, expect.any(AbortSignal),
-		);
-		const target = document.createElement('div');
-		target.tabIndex = 0;
-		document.body.append(target);
-		controller.focus(target);
-		expect(document.activeElement).toBe(target);
-		controller.destroy();
-	});
+	it.each(['explicit', 'restore'])(
+		'follows the source caret and focus during a pending %s',
+		async (intent) => {
+			const { controller, options, ui } = fixture();
+			options.textarea.value = table;
+			options.textarea.setSelectionRange(1, 1);
+			let complete!: (value: ComposerMarkdownDocument) => void;
+			vi.mocked(parseComposerMarkdownInWorker)
+				.mockReturnValueOnce(
+					new Promise((resolve) => {
+						complete = resolve;
+					}),
+				)
+				.mockResolvedValueOnce(parsed);
+			if (intent === 'explicit') selectFormatted(controller, options);
+			else controller.restore();
+			options.textarea.setSelectionRange(4, 4);
+			options.interactionGeneration++;
+			complete(parsed);
+			await vi.waitFor(() => expect(ui.formattedDraft?.source).toBe(table));
+			expect(parseComposerMarkdownInWorker).toHaveBeenLastCalledWith(
+				{ source: table, caret: 4 },
+				expect.any(AbortSignal),
+			);
+			const target = document.createElement('div');
+			target.tabIndex = 0;
+			document.body.append(target);
+			controller.focus(target);
+			expect(document.activeElement).toBe(target);
+			controller.destroy();
+		},
+	);
 	it('transfers focus after a non-editing key while source remains focused', async () => {
 		const { controller, options, ui } = fixture();
 		let complete!: (value: ComposerMarkdownDocument) => void;
-		vi.mocked(parseComposerMarkdownInWorker).mockReturnValue(new Promise((resolve) => {
-			complete = resolve;
-		}));
+		vi.mocked(parseComposerMarkdownInWorker).mockReturnValue(
+			new Promise((resolve) => {
+				complete = resolve;
+			}),
+		);
 		selectFormatted(controller, options);
 		options.interactionGeneration++;
 		complete(parsed);
@@ -360,9 +371,11 @@ describe('formatted composer lifecycle', () => {
 		options.textarea.value = table;
 		options.textarea.setSelectionRange(2, 5);
 		let complete!: (value: ComposerMarkdownDocument) => void;
-		vi.mocked(parseComposerMarkdownInWorker).mockReturnValue(new Promise((resolve) => {
-			complete = resolve;
-		}));
+		vi.mocked(parseComposerMarkdownInWorker).mockReturnValue(
+			new Promise((resolve) => {
+				complete = resolve;
+			}),
+		);
 		controller.restore();
 		const signal = vi.mocked(parseComposerMarkdownInWorker).mock.calls[0][1];
 		await controller.openSnippets();
@@ -464,25 +477,28 @@ describe('formatted composer lifecycle', () => {
 		expect(parseComposerMarkdownInWorker).toHaveBeenCalledOnce();
 		controller.destroy();
 	});
-	it.each([false, true])('keeps Source usable until the editor loads (failure=%s)', async (failure) => {
-		const Editor = await loadComposerMarkdownEditor();
-		const pending = Promise.withResolvers<typeof Editor>();
-		vi.mocked(loadComposerMarkdownEditor).mockReturnValueOnce(pending.promise);
-		vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(parsed);
-		const { controller, ui, options } = fixture();
-		selectFormatted(controller, options);
-		await new Promise((done) => setTimeout(done, 0));
-		expect(ui.formattedDraft).toBeNull();
-		if (failure) {
-			pending.reject(new Error('Import failed'));
-			await vi.waitFor(() => expect(options.onUnavailable).toHaveBeenCalledOnce());
+	it.each([false, true])(
+		'keeps Source usable until the editor loads (failure=%s)',
+		async (failure) => {
+			const Editor = await loadComposerMarkdownEditor();
+			const pending = Promise.withResolvers<typeof Editor>();
+			vi.mocked(loadComposerMarkdownEditor).mockReturnValueOnce(pending.promise);
+			vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(parsed);
+			const { controller, ui, options } = fixture();
+			selectFormatted(controller, options);
+			await new Promise((done) => setTimeout(done, 0));
 			expect(ui.formattedDraft).toBeNull();
-		} else {
-			pending.resolve(Editor);
-			await vi.waitFor(() => expect(ui.formattedDraft?.source).toBe(table));
-		}
-		controller.destroy();
-	});
+			if (failure) {
+				pending.reject(new Error('Import failed'));
+				await vi.waitFor(() => expect(options.onUnavailable).toHaveBeenCalledOnce());
+				expect(ui.formattedDraft).toBeNull();
+			} else {
+				pending.resolve(Editor);
+				await vi.waitFor(() => expect(ui.formattedDraft?.source).toBe(table));
+			}
+			controller.destroy();
+		},
+	);
 	it.each([false, true])(
 		'restores a rejected draft after an empty conversion (completed=%s)',
 		async (completed) => {
@@ -595,28 +611,33 @@ describe('formatted composer lifecycle', () => {
 			controller.destroy();
 		},
 	);
-	it.each([false, true])('respects focus after a pending paste key (outside=%s)', async (outside) => {
-		const pending = Promise.withResolvers<string>();
-		vi.mocked(serializeComposerMarkdownPasteInWorker).mockReturnValue(pending.promise);
-		const { ui, options, controller } = fixture();
-		const target = document.createElement('div');
-		target.tabIndex = -1;
-		document.body.append(target);
-		ui.formattedTarget = target;
-		ui.formattedDraft = { source: table, ...parsed };
-		target.focus();
-		const completion = controller.pasteSource(pasteRequest);
-		options.interactionGeneration++;
-		const button = document.createElement('button');
-		document.body.append(button);
-		if (outside) button.focus();
-		pending.resolve('completed paste');
-		await completion;
-		await vi.waitFor(() => expect(document.activeElement).toBe(outside ? button : options.textarea));
-		expect(options.composer.inputText).toBe('completed paste');
-		expect(ui.formattedDraft).toBeNull();
-		controller.destroy();
-	});
+	it.each([false, true])(
+		'respects focus after a pending paste key (outside=%s)',
+		async (outside) => {
+			const pending = Promise.withResolvers<string>();
+			vi.mocked(serializeComposerMarkdownPasteInWorker).mockReturnValue(pending.promise);
+			const { ui, options, controller } = fixture();
+			const target = document.createElement('div');
+			target.tabIndex = -1;
+			document.body.append(target);
+			ui.formattedTarget = target;
+			ui.formattedDraft = { source: table, ...parsed };
+			target.focus();
+			const completion = controller.pasteSource(pasteRequest);
+			options.interactionGeneration++;
+			const button = document.createElement('button');
+			document.body.append(button);
+			if (outside) button.focus();
+			pending.resolve('completed paste');
+			await completion;
+			await vi.waitFor(() =>
+				expect(document.activeElement).toBe(outside ? button : options.textarea),
+			);
+			expect(options.composer.inputText).toBe('completed paste');
+			expect(ui.formattedDraft).toBeNull();
+			controller.destroy();
+		},
+	);
 	it.each(['success', 'null', 'error'])(
 		'preserves an owned literal paste across a Markdown capability change on Worker %s',
 		async (result) => {
@@ -856,4 +877,281 @@ describe('formatted composer lifecycle', () => {
 			controller.destroy();
 		},
 	);
+});
+
+describe('fallback source focus guards', () => {
+	function setupFocusedEditorForFallback() {
+		const parts = fixture();
+		const editorDiv = document.createElement('div');
+		editorDiv.tabIndex = 0;
+		document.body.append(editorDiv);
+		parts.ui.formattedTarget = editorDiv;
+		parts.ui.formattedDraft = { source: table, ...parsed };
+		editorDiv.focus();
+		expect(document.activeElement).toBe(editorDiv);
+		return { ...parts, editorDiv };
+	}
+
+	it('focuses source textarea after tick when fallback runs without intervention (positive control)', async () => {
+		const { controller, options } = setupFocusedEditorForFallback();
+		controller.replaceWithSourcePreservingFocus();
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(options.textarea);
+		controller.destroy();
+	});
+
+	it('does not focus textarea after tick when formatted draft re-engages after fallback starts', async () => {
+		const { controller, ui } = setupFocusedEditorForFallback();
+		const other = document.createElement('button');
+		document.body.append(other);
+
+		controller.replaceWithSourcePreservingFocus();
+		ui.formattedDraft = { source: table, ...parsed };
+		other.focus();
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(other);
+		controller.destroy();
+	});
+
+	it('skips fallback focus only when interactionGeneration advances during tick', async () => {
+		const { controller, options, editorDiv } = setupFocusedEditorForFallback();
+
+		controller.replaceWithSourcePreservingFocus();
+		options.interactionGeneration += 1;
+		await tick();
+		await tick();
+		expect(document.activeElement).toBe(editorDiv);
+		expect(document.activeElement).not.toBe(options.textarea);
+		controller.destroy();
+	});
+
+	it('does not focus textarea after tick when textarea is inside an inert container', async () => {
+		const { controller, ui, options } = fixture();
+		const editorDiv = document.createElement('div');
+		editorDiv.tabIndex = 0;
+		const other = document.createElement('button');
+		const inertWrapper = document.createElement('div');
+		inertWrapper.setAttribute('inert', '');
+		inertWrapper.appendChild(options.textarea);
+		document.body.append(editorDiv, other, inertWrapper);
+
+		ui.formattedTarget = editorDiv;
+		ui.formattedDraft = { source: table, ...parsed };
+		editorDiv.focus();
+		controller.replaceWithSourcePreservingFocus();
+		other.focus();
+		await tick();
+		expect(document.activeElement).toBe(other);
+		controller.destroy();
+	});
+});
+
+describe('switch operation state isolation', () => {
+	it('finishes a same-chat source replacement started mid-composition without a further composition change', async () => {
+		const { controller, options, ui } = fixture();
+		const firstParse = Promise.withResolvers<ComposerMarkdownDocument | null>();
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((request) => {
+			if (request.source.startsWith('Beta base')) return firstParse.promise;
+			return Promise.resolve(parseComposerMarkdown(request));
+		});
+		const editorDiv = document.createElement('div');
+		document.body.append(editorDiv);
+		ui.formattedTarget = editorDiv;
+		ui.previousChatId = 'chat-a';
+		ui.formattedDraft = { source: table, ...parsed };
+		options.chatId = 'chat-b';
+		options.composer.inputText = 'Beta base';
+		expect(controller.handleChatSwitch('chat-b')).toBe(true);
+		expect(ui.formattedSwitchPending).toBe(true);
+
+		controller.handleSwitchCompositionChange(true);
+		controller.updateSwitchBuffer('ka');
+		expect(options.composer.inputText).toBe('Beta baseka');
+
+		options.composer.inputText = 'Rejected draft';
+		options.composer.draftRestoreRequest = { chatId: 'chat-b', requestId: 99 };
+		expect(controller.handleChatSwitch('chat-b')).toBe(false);
+		controller.restore();
+
+		await vi.waitFor(() => expect(ui.formattedSwitchPending).toBe(false));
+		expect(ui.formattedDraft?.source).toBe('Rejected draft');
+		expect(options.composer.inputText).toBe('Rejected draft');
+		controller.destroy();
+	});
+
+	it('creates fresh empty documents for consecutive empty chats after typing in empty chat B', () => {
+		const { controller, options, ui } = fixture();
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const editorDiv = document.createElement('div');
+		document.body.append(editorDiv);
+		ui.formattedTarget = editorDiv;
+		ui.formattedDraft = { source: table, ...parsed };
+		ui.previousChatId = 'chat-a';
+
+		options.chatId = 'chat-b';
+		options.composer.inputText = '';
+		controller.handleChatSwitch('chat-b');
+		const firstEmptyDocument = ui.formattedDraft?.document;
+		const firstSources = ui.formattedDraft?.sources;
+		expect(firstEmptyDocument).toBeTruthy();
+		controller.change('typed in B');
+		expect(options.composer.inputText).toBe('typed in B');
+
+		options.chatId = 'chat-c';
+		options.composer.inputText = '';
+		controller.handleChatSwitch('chat-c');
+		expect(ui.formattedDraft?.source).toBe('');
+		expect(ui.formattedDraft?.document).not.toBe(firstEmptyDocument);
+		expect(ui.formattedDraft?.sources).not.toBe(firstSources);
+		controller.destroy();
+	});
+
+	it('keeps an un-restored empty switch draft and formatted target when restore arrives later', () => {
+		const { controller, options, ui } = fixture();
+		const editorDiv = document.createElement('div');
+		document.body.append(editorDiv);
+		ui.formattedTarget = editorDiv;
+		ui.formattedDraft = { source: table, ...parsed };
+		ui.previousChatId = 'chat-a';
+
+		options.chatId = 'chat-b';
+		options.composer.inputText = '';
+		expect(controller.handleChatSwitch('chat-b')).toBe(true);
+		const placeholderDocument = ui.formattedDraft?.document;
+		expect(ui.formattedDraft?.source).toBe('');
+		expect(ui.formattedSwitchPending).toBe(false);
+
+		options.composer.draftRestoreRequest = { chatId: 'chat-b', requestId: 2 };
+		controller.restore();
+		expect(ui.formattedDraft?.source).toBe('');
+		expect(ui.formattedDraft?.document).toBe(placeholderDocument);
+		expect(ui.formattedTarget).toBe(editorDiv);
+		expect(ui.formattedSwitchPending).toBe(false);
+		expect(options.composer.inputText).toBe('');
+		controller.destroy();
+	});
+});
+
+describe('switch timer cleanup and empty placeholder catch-up', () => {
+	function setupSwitchToB(inputText: string) {
+		const parts = fixture();
+		const { options, ui } = parts;
+		const editorDiv = document.createElement('div');
+		editorDiv.tabIndex = 0;
+		document.body.append(editorDiv);
+		editorDiv.focus();
+		ui.formattedTarget = editorDiv;
+		ui.formattedDraft = { source: table, ...parsed };
+		ui.previousChatId = 'chat-a';
+		options.chatId = 'chat-b';
+		options.composer.inputText = inputText;
+		return { ...parts, editorDiv };
+	}
+
+	it('keeps a cleanly parsed switch result past the 3s deadline while composing and commits on compositionend', async () => {
+		vi.useFakeTimers();
+		const gate = Promise.withResolvers<ComposerMarkdownDocument | null>();
+		const signals: AbortSignal[] = [];
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((_request, signal) => {
+			if (signal) signals.push(signal);
+			return gate.promise;
+		});
+		const { controller, options, ui, editorDiv } = setupSwitchToB('Beta draft');
+		try {
+			expect(controller.handleChatSwitch('chat-b')).toBe(true);
+			expect(ui.formattedSwitchPending).toBe(true);
+
+			controller.handleSwitchCompositionChange(true);
+			gate.resolve(parseComposerMarkdown({ source: 'Beta draft' }));
+			await gate.promise;
+			await vi.advanceTimersByTimeAsync(0);
+			expect(signals).toHaveLength(1);
+			expect(signals[0]?.aborted).toBe(false);
+			expect(ui.formattedSwitchPending).toBe(true);
+
+			await vi.advanceTimersByTimeAsync(3_100);
+			expect(signals[0]?.aborted).toBe(false);
+			expect(ui.formattedSwitchPending).toBe(true);
+			expect(ui.formattedDraft).not.toBeNull();
+			expect(options.composer.inputText).toBe('Beta draft');
+
+			controller.handleSwitchCompositionChange(false);
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(ui.formattedSwitchPending).toBe(false);
+			expect(ui.formattedDraft?.source).toBe('Beta draft');
+			expect(JSON.stringify(ui.formattedDraft?.document)).toContain('Beta draft');
+			expect(ui.formattedTarget).toBe(editorDiv);
+			expect(options.composer.inputText).toBe('Beta draft');
+			expect(document.activeElement).not.toBe(options.textarea);
+		} finally {
+			controller.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('still times out a genuinely stalled switch worker at 3s and falls back to Source', async () => {
+		vi.useFakeTimers();
+		const signals: AbortSignal[] = [];
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation((_request, signal) => {
+			if (signal) signals.push(signal);
+			return new Promise(() => {});
+		});
+		const { controller, options, ui } = setupSwitchToB('Beta stalled');
+		try {
+			controller.handleChatSwitch('chat-b');
+			expect(ui.formattedSwitchPending).toBe(true);
+			await vi.advanceTimersByTimeAsync(2_999);
+			expect(signals[0]?.aborted).toBe(false);
+			expect(ui.formattedSwitchPending).toBe(true);
+
+			await vi.advanceTimersByTimeAsync(1);
+			expect(signals[0]?.aborted).toBe(true);
+			expect(ui.formattedSwitchPending).toBe(false);
+			expect(ui.formattedDraft).toBeNull();
+			expect(options.composer.inputText).toBe('Beta stalled');
+			expect(document.activeElement).toBe(options.textarea);
+		} finally {
+			controller.destroy();
+			vi.useRealTimers();
+		}
+	});
+
+	it('updates an un-restored empty placeholder immediately when inputText loads before restore()', async () => {
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementation(async (request) =>
+			parseComposerMarkdown(request),
+		);
+		const { controller, options, ui, editorDiv } = setupSwitchToB('');
+		expect(controller.handleChatSwitch('chat-b')).toBe(true);
+		expect(ui.formattedDraft?.source).toBe('');
+		expect(ui.formattedSwitchPending).toBe(false);
+
+		options.composer.inputText = 'Saved **draft**';
+		options.composer.draftRestoreRequest = { chatId: 'chat-b', requestId: 2 };
+		expect(controller.handleChatSwitch('chat-b')).toBe(false);
+
+		expect(ui.formattedDraft).not.toBeNull();
+		expect(ui.formattedDraft?.source).toBe('Saved **draft**');
+		expect(ui.formattedSwitchPending).toBe(true);
+		expect(ui.formattedTarget).toBe(editorDiv);
+		expect(document.activeElement).toBe(editorDiv);
+
+		controller.restore();
+		await vi.waitFor(() => expect(ui.formattedSwitchPending).toBe(false));
+
+		expect(ui.formattedDraft?.source).toBe('Saved **draft**');
+		expect(JSON.stringify(ui.formattedDraft?.document)).toContain('Saved');
+		expect(ui.formattedTarget).toBe(editorDiv);
+		expect(document.activeElement).toBe(editorDiv);
+		expect(options.composer.inputText).toBe('Saved **draft**');
+		expect(parseComposerMarkdownInWorker).toHaveBeenCalledWith(
+			expect.objectContaining({ source: 'Saved **draft**' }),
+			expect.any(AbortSignal),
+		);
+		controller.destroy();
+	});
 });

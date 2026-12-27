@@ -23,6 +23,7 @@ export class PromptComposerUiState {
 	previousChatId = $state<string | null>(null);
 	composerEditorOpen = $state(false);
 	formattedDraft = $state.raw<({ source: string } & ComposerMarkdownDocument) | null>(null);
+	formattedSwitchPending = $state(false);
 	formattedPastePending = $state(false);
 	formattedTarget = $state.raw<HTMLElement>();
 	composerEditorChatId = $state<string | null>(null);
@@ -40,6 +41,7 @@ export class PromptComposerUiState {
 	}
 
 	closeFormattedDraft(): void {
+		this.formattedSwitchPending = false;
 		this.formattedPastePending = false;
 		this.formattedDraft = null;
 		this.formattedTarget = undefined;
@@ -118,14 +120,15 @@ export class PromptComposerUiState {
 		this.composerEditorChatId = null;
 	}
 
-	resetOnChatSwitch(nextChatId: string | null): boolean {
+	resetOnChatSwitch(nextChatId: string | null, keepFormattedDraft = false): boolean {
 		if (nextChatId === this.previousChatId) return false;
 		this.previousChatId = nextChatId;
 		this.closeFileMenu();
 		this.closeSlashMenu();
 		this.snippetPalette.reset();
 		this.closeComposerEditor();
-		this.closeFormattedDraft();
+		if (keepFormattedDraft) this.formattedPastePending = false;
+		else this.closeFormattedDraft();
 		return true;
 	}
 }
