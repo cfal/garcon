@@ -46,6 +46,7 @@ pub(crate) fn spawn_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
 
 struct PendingSearch {
     options: ReaderSearch,
+    started: tokio::time::Instant,
     allowed_chats: Vec<TranscriptSearchAllowedChat>,
     next_chunk_index: u64,
     reply: Reply<ReaderEvent>,
@@ -107,7 +108,10 @@ impl Reader {
             return false;
         }
         let close = matches!(request, ReaderRequest::Close);
-        let search = matches!(request, ReaderRequest::Search(_));
+        let search = matches!(
+            request,
+            ReaderRequest::Search(_) | ReaderRequest::SearchStarted(_, _)
+        );
         self.searches
             .retain(|_, active| !active.reply.send.is_closed());
         let response = self.process(identity.request_id, request, &reply, retired);
@@ -136,6 +140,13 @@ impl Reader {
         reply: &Reply<ReaderEvent>,
         retired: &CancellationToken,
     ) -> Result<Option<ReaderEvent>, WorkerFailure> {
+        let (request, started) = match request {
+            ReaderRequest::SearchStarted(options, started) => (
+                ReaderRequest::Search(ReaderFrame::SearchStart(options)),
+                started,
+            ),
+            request => (request, tokio::time::Instant::now()),
+        };
         match request {
             ReaderRequest::Open(path) => {
                 self.db = Some(
@@ -157,6 +168,7 @@ impl Reader {
                     request_id,
                     PendingSearch {
                         options,
+                        started,
                         allowed_chats: Vec::new(),
                         next_chunk_index: 0,
                         reply: reply.clone(),
@@ -185,13 +197,13 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
+                let started = search.started;
                 let sender = reply.send.clone();
                 let retiring = retired.clone();
-                let budget = SearchScanBudget::new(
-                    options.started.into_std(),
-                    self.scan_budget,
-                    move || sender.is_closed() || retiring.is_cancelled(),
-                );
+                let budget =
+                    SearchScanBudget::new(started.into_std(), self.scan_budget, move || {
+                        sender.is_closed() || retiring.is_cancelled()
+                    });
                 let result = interruptible(connection, &budget, |connection| {
                     search_transcript_index_with(
                         connection,
@@ -221,6 +233,7 @@ impl Reader {
                 })?;
                 Ok(Some(ReaderEvent::SearchResult(result)))
             }
+            ReaderRequest::SearchStarted(_, _) => unreachable!(),
             ReaderRequest::Close => {
                 self.searches.clear();
                 self.db.take();

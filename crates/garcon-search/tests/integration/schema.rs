@@ -447,13 +447,13 @@ enum QueryObservation<'a> {
 }
 
 fn run_queries(path: &Path, fixtures: &[QueryFixture]) -> String {
-    let mut db = open_search_read_database(path).unwrap();
+    let db = open_search_read_database(path).unwrap();
     let responses: Vec<_> = fixtures
         .iter()
         .map(|fixture| {
             let name = fixture.name.as_str();
             match search_transcript_index_v1(
-                &mut db,
+                &db,
                 SearchIndexOptions {
                     role: None,
                     query: &compile_chat_search_query(&fixture.text, None),
@@ -693,7 +693,7 @@ fn marker_query(markers: &[&str]) -> ChatSearchQueryV1 {
 fn discards_prior_completion_search_hits_when_reopening_a_version_9_index() {
     let directory = directory();
     let path = directory.path().join("index.sqlite");
-    let mut prior = open_search_database(&path).unwrap().db;
+    let prior = open_search_database(&path).unwrap().db;
     let clock = ManualClock::new(CLOCK_MS);
     let plan = build(&prior, 1, &clock);
     insert_rows_batch(
@@ -716,7 +716,7 @@ fn discards_prior_completion_search_hits_when_reopening_a_version_9_index() {
     }];
     let options = search_options(&query, &allowed);
     assert_eq!(
-        search_transcript_index_v1(&mut prior, options)
+        search_transcript_index_v1(&prior, options)
             .unwrap()
             .results
             .len(),
@@ -725,11 +725,11 @@ fn discards_prior_completion_search_hits_when_reopening_a_version_9_index() {
     prior.pragma_update(None, "user_version", 9).unwrap();
     close_search_database(prior).unwrap();
 
-    let mut reopened = open_search_database(&path).unwrap();
+    let reopened = open_search_database(&path).unwrap();
     assert!(reopened.recreated);
     assert!(list_chat_states(&reopened.db).unwrap().is_empty());
     assert!(
-        search_transcript_index_v1(&mut reopened.db, options)
+        search_transcript_index_v1(&reopened.db, options)
             .unwrap()
             .results
             .is_empty()
@@ -740,7 +740,7 @@ fn discards_prior_completion_search_hits_when_reopening_a_version_9_index() {
 #[test]
 fn returns_deterministic_bounded_failure_details_for_the_requested_allowlist() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -762,7 +762,7 @@ fn returns_deterministic_bounded_failure_details_for_the_requested_allowlist() {
         .unwrap();
     }
     let query = compile_chat_search_query("", None);
-    let result = search_transcript_index_v1(&mut db, search_options(&query, &allowed)).unwrap();
+    let result = search_transcript_index_v1(&db, search_options(&query, &allowed)).unwrap();
     assert_eq!(result.index.failed_chat_count, 25);
     assert_eq!(result.index.failed_chats_omitted_count, 5);
     assert_eq!(
@@ -794,13 +794,13 @@ fn returns_deterministic_bounded_failure_details_for_the_requested_allowlist() {
 #[test]
 fn returns_normalized_terminal_pages_for_empty_searches() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     for (term, offset, requested, expected) in [("empty", 25, 500, 100), ("", 12, 25, 25)] {
         let query = compile_chat_search_query(term, None);
         let page = search_transcript_index_v1(
-            &mut db,
+            &db,
             SearchIndexOptions {
                 role: None,
                 offset: Some(Number::from(f64::from(offset))),
@@ -873,7 +873,7 @@ fn timestamp_bytes_are_bounded_in_code_and_storage() {
 #[test]
 fn every_query_path_stops_at_the_request_frontier() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -900,14 +900,14 @@ fn every_query_path_stops_at_the_request_frontier() {
     }];
     let marker = compile_chat_search_query("laterfrontier", None);
     assert!(
-        search_transcript_index_v1(&mut db, search_options(&marker, &allowed))
+        search_transcript_index_v1(&db, search_options(&marker, &allowed))
             .unwrap()
             .results
             .is_empty()
     );
 
     let query = marker_query(&["alphafrontier", "betafrontier"]);
-    let result = search_transcript_index_v1(&mut db, search_options(&query, &allowed)).unwrap();
+    let result = search_transcript_index_v1(&db, search_options(&query, &allowed)).unwrap();
     assert_eq!(result.results.len(), 1);
     assert_eq!(result.results[0].chat_id, plan.chat_id);
     assert_eq!(result.results[0].matched_message_count, 1);
@@ -930,7 +930,7 @@ fn every_query_path_stops_at_the_request_frontier() {
 #[test]
 fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -982,7 +982,7 @@ fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
     }
     for marker in ["absentmarker", "raremarker", "rangemarker"] {
         let result = search_transcript_index_v1(
-            &mut db,
+            &db,
             SearchIndexOptions {
                 role: Some(garcon_contract::chat_search::ChatSearchRole::User),
                 ..search_options(&marker_query(&[marker]), &allowed)
@@ -1009,7 +1009,7 @@ fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
 #[test]
 fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -1049,8 +1049,8 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         transcript_view_id: plan.transcript_view_id.into(),
         through_ordinal: count as u64,
     }];
-    let search = |db: &mut Connection, markers: &[&str]| {
-        search_transcript_index_v1(db, search_options(&marker_query(markers), &allowed)).unwrap()
+    let search = |markers: &[&str]| {
+        search_transcript_index_v1(&db, search_options(&marker_query(markers), &allowed)).unwrap()
     };
     db.execute_batch("DROP INDEX search_chunks_role").unwrap();
     for indexed in [false, true] {
@@ -1063,7 +1063,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
             ..allowed[0].clone()
         }));
         let all = search_transcript_index_v1(
-            &mut db,
+            &db,
             SearchIndexOptions {
                 role: Some(garcon_contract::chat_search::ChatSearchRole::User),
                 ..search_options(&marker_query(&["broadmarker"]), &workspace)
@@ -1075,7 +1075,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
             assert_eq!(all.results[0].matched_message_count, 20);
         }
         let filtered = search_transcript_index_v1(
-            &mut db,
+            &db,
             SearchIndexOptions {
                 role: Some(garcon_contract::chat_search::ChatSearchRole::User),
                 snippet_limit: Some(Number(20.0)),
@@ -1096,7 +1096,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
                 .all(|s| s.role == Role::User)
         );
     }
-    let broad = search(&mut db, &["broadmarker"]);
+    let broad = search(&["broadmarker"]);
     assert!(broad.index.results_truncated);
     assert_eq!(broad.results.len(), 1);
     assert_eq!(broad.results[0].chat_id, plan.chat_id);
@@ -1111,12 +1111,12 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
             .all(|snippet| snippet.ordinal > 2025)
     );
 
-    let intersection = search(&mut db, &["broadmarker", "intersectionmarker"]);
+    let intersection = search(&["broadmarker", "intersectionmarker"]);
     assert!(intersection.index.results_truncated);
     assert_eq!(intersection.results.len(), 1);
     assert_eq!(intersection.results[0].chat_id, plan.chat_id);
 
-    let exact = search(&mut db, &["oldestexactmarker"]);
+    let exact = search(&["oldestexactmarker"]);
     assert!(!exact.index.results_truncated);
     assert_eq!(exact.results.len(), 1);
     assert_eq!(exact.results[0].chat_id, plan.chat_id);
@@ -1147,7 +1147,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
             ..allowed[0].clone()
         }];
         let result = search_transcript_index_v1(
-            &mut db,
+            &db,
             SearchIndexOptions {
                 role: Some(garcon_contract::chat_search::ChatSearchRole::User),
                 ..search_options(&marker_query(&["broadmarker"]), &scope)
@@ -1162,7 +1162,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
 #[test]
 fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -1203,23 +1203,22 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
         })
         .collect();
     let query = marker_query(&[marker]);
-    let paged =
-        |db: &mut Connection, allowed: &[TranscriptSearchAllowedChat], order, offset: u32| {
-            search_transcript_index_v1(
-                db,
-                SearchIndexOptions {
-                    role: None,
-                    order,
-                    offset: Some(Number::from(f64::from(offset))),
-                    limit: Some(Number::from(50.0)),
-                    ..search_options(&query, allowed)
-                },
-            )
-            .unwrap()
-        };
+    let paged = |allowed: &[TranscriptSearchAllowedChat], order, offset: u32| {
+        search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: None,
+                order,
+                offset: Some(Number::from(f64::from(offset))),
+                limit: Some(Number::from(50.0)),
+                ..search_options(&query, allowed)
+            },
+        )
+        .unwrap()
+    };
     let pages: Vec<_> = (0..500)
         .step_by(50)
-        .map(|offset| paged(&mut db, &allowed, TranscriptSearchOrder::Relevance, offset))
+        .map(|offset| paged(&allowed, TranscriptSearchOrder::Relevance, offset))
         .collect();
     let ids: Vec<_> = pages
         .iter()
@@ -1247,7 +1246,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
     assert_eq!(pages[9].results[0].snippets[0].ordinal, 1);
 
     let reversed: Vec<_> = allowed.iter().rev().cloned().collect();
-    let allowlist = paged(&mut db, &reversed, TranscriptSearchOrder::Allowlist, 50);
+    let allowlist = paged(&reversed, TranscriptSearchOrder::Allowlist, 50);
     assert_eq!(
         allowlist
             .results
@@ -1260,7 +1259,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
             .collect::<Vec<_>>(),
     );
     let prefix = search_transcript_index_v1(
-        &mut db,
+        &db,
         SearchIndexOptions {
             role: None,
             mode: ChatSearchResultMode::Prefix,
@@ -1299,7 +1298,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
     );
 
     for (offset, len) in [(500, 25), (600, 0)] {
-        let page = paged(&mut db, &allowed, TranscriptSearchOrder::Relevance, offset);
+        let page = paged(&allowed, TranscriptSearchOrder::Relevance, offset);
         assert_eq!(page.results.len(), len);
         assert_eq!(
             page.page,
@@ -1343,7 +1342,7 @@ fn physical_deletion_settles_after_a_verified_checkpoint() {
     );
     while !delete_chat_batch(&db, plan.chat_id, Some(8)).unwrap().done {}
 
-    let mut fresh = open_search_read_database(&path).unwrap();
+    let fresh = open_search_read_database(&path).unwrap();
     let query = compile_chat_search_query(marker, None);
     let allowed = [TranscriptSearchAllowedChat {
         chat_id: plan.chat_id.into(),
@@ -1351,7 +1350,7 @@ fn physical_deletion_settles_after_a_verified_checkpoint() {
         through_ordinal: 32,
     }];
     assert!(
-        search_transcript_index_v1(&mut fresh, search_options(&query, &allowed))
+        search_transcript_index_v1(&fresh, search_options(&query, &allowed))
             .unwrap()
             .results
             .is_empty()
@@ -1443,7 +1442,7 @@ fn a_covered_plan_performs_zero_writes_and_append_fences_the_frontier() {
 #[test]
 fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -1460,9 +1459,9 @@ fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
     )
     .unwrap();
 
-    let search = |db: &mut Connection| {
+    let search = || {
         search_transcript_index_v1(
-            db,
+            &db,
             SearchIndexOptions {
                 role: None,
                 query: &compile_chat_search_query("prefixmarker", None),
@@ -1480,13 +1479,13 @@ fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
         )
         .unwrap()
     };
-    let pending = search(&mut db);
+    let pending = search();
     assert_eq!(pending.results.len(), 1);
     assert_eq!(pending.results[0].matched_message_count, 1);
     assert_eq!(pending.index.pending_chat_count, 1);
 
     mark_chat_failed(&db, "chat", "view", "SEARCH_ROW_INVALID", &clock).unwrap();
-    assert!(search(&mut db).results.is_empty());
+    assert!(search().results.is_empty());
     plan_chat_sync(
         &db,
         PlanChatSync {
@@ -1497,7 +1496,7 @@ fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
         &clock,
     )
     .unwrap();
-    assert!(search(&mut db).results.is_empty());
+    assert!(search().results.is_empty());
 }
 
 #[test]

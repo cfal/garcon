@@ -1,5 +1,4 @@
 use std::{io, path::PathBuf};
-use tokio::time::Instant;
 
 use garcon_contract::chat_search::{
     CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, CHAT_SEARCH_MAX_FAILED_CHAT_DETAILS,
@@ -137,8 +136,6 @@ pub struct ReaderSearch {
     pub snippet_limit: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
-    #[serde(skip)]
-    pub started: Instant,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -160,6 +157,7 @@ pub enum ReaderFrame {
 pub enum ReaderRequest {
     Open(PathBuf),
     Search(ReaderFrame),
+    SearchStarted(ReaderSearch, tokio::time::Instant),
     Close,
 }
 
@@ -287,7 +285,8 @@ fn valid_query(query: &ChatSearchQueryV1) -> bool {
 pub(crate) fn valid_reader_request(request: &ReaderRequest) -> bool {
     match request {
         ReaderRequest::Open(path) => !path.as_os_str().is_empty(),
-        ReaderRequest::Search(ReaderFrame::SearchStart(search)) => {
+        ReaderRequest::Search(ReaderFrame::SearchStart(search))
+        | ReaderRequest::SearchStarted(search, _) => {
             let prefix = search.mode == ChatSearchResultMode::Prefix;
             let maximum = if prefix {
                 CHAT_SEARCH_MAX_PREFIX_SIZE

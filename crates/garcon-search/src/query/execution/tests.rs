@@ -8,26 +8,7 @@ use garcon_contract::chat_search::compile_chat_search_query;
 use super::*;
 use crate::schema::{ChunkBodyEncoder, open_search_database, open_search_read_database};
 
-fn add_chat(db: &Connection, chat_id: &str, bodies: &[&str]) {
-    let base = db
-        .query_row("SELECT COALESCE(MAX(id),0) FROM search_chunks", [], |row| {
-            row.get::<_, i64>(0)
-        })
-        .unwrap();
-    add_chat_with_id(db, chat_id, bodies, base + 1);
-}
-
 fn add_chat_with_id(db: &Connection, chat_id: &str, bodies: &[&str], first_id: i64) {
-    add_chat_with_stride(db, chat_id, bodies, first_id, 1);
-}
-
-fn add_chat_with_stride(
-    db: &Connection,
-    chat_id: &str,
-    bodies: &[&str],
-    first_id: i64,
-    stride: i64,
-) {
     let target = bodies.len() as i64;
     db.execute_batch("BEGIN").unwrap();
     db.execute(
@@ -35,10 +16,9 @@ fn add_chat_with_stride(
         rusqlite::params![chat_id, target, target],
     )
     .unwrap();
-    let base = first_id - 1;
     let mut encoder = ChunkBodyEncoder::default();
     for (offset, body) in bodies.iter().enumerate() {
-        let id = base + offset as i64 * stride + 1;
+        let id = first_id + offset as i64;
         let ordinal = offset as i64 + 1;
         let compressed = encoder.encode(body).unwrap();
         db.execute(
@@ -108,33 +88,6 @@ fn search_with_cut(
         &budget,
     )
     .unwrap()
-}
-
-fn measure_steps(
-    reader: &mut Connection,
-    query: &garcon_contract::chat_search::ChatSearchQueryV1,
-    allowed: &[TranscriptSearchAllowedChat],
-) -> (SearchIndexResult, u64) {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let counted = calls.clone();
-    reader
-        .progress_handler(
-            1,
-            Some(move || {
-                counted.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )
-        .unwrap();
-    let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
-    let result = search_transcript_index_with(
-        reader,
-        options(query, allowed),
-        &mut ChunkBodyDecoder::default(),
-        &budget,
-    )
-    .unwrap();
-    (result, calls.load(Ordering::Relaxed) as u64)
 }
 
 #[test]
@@ -259,7 +212,7 @@ fn cancellation_interrupts_after_rows_are_processed() {
     assert!(calls.load(Ordering::Relaxed) > 100);
     reader.progress_handler(0, None::<fn() -> bool>).unwrap();
     let result = search_transcript_index_v1(
-        &mut reader,
+        &reader,
         SearchIndexOptions {
             role: None,
             query: &query,
@@ -399,181 +352,6 @@ fn staging_write_finishes_with_the_snapshot_open() {
     reader.progress_handler(0, None::<fn() -> bool>).unwrap();
 }
 
-#[test]
-fn small_scope_keeps_frontiers_authoritative_with_limited_steps() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("index.sqlite");
-    let db = open_search_database(&path).unwrap().db;
-    add_chat(&db, "wanted", &["731", "#731"]);
-    add_chat(&db, "excluded", &vec!["#731"; 2_000]);
-    add_chat(&db, "newer", &["#731"]);
-    let mut reader = open_search_read_database(&path).unwrap();
-    reader.progress_handler(650_000, Some(|| true)).unwrap();
-    let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
-    let query = compile_chat_search_query("#731", None);
-    let mut allowed = vec![
-        TranscriptSearchAllowedChat {
-            chat_id: "wanted".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 2,
-        },
-        TranscriptSearchAllowedChat {
-            chat_id: "newer".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 1,
-        },
-    ];
-    let result = search_transcript_index_with(
-        &reader,
-        options(&query, &allowed),
-        &mut ChunkBodyDecoder::default(),
-        &budget,
-    )
-    .unwrap();
-    assert_eq!(result.page.total, 2);
-    assert!(
-        result
-            .results
-            .iter()
-            .all(|hit| hit.matched_message_count == 1)
-    );
-    allowed.truncate(1);
-    allowed[0].through_ordinal = 1;
-    assert!(
-        search_transcript_index_with(
-            &reader,
-            options(&query, &allowed),
-            &mut ChunkBodyDecoder::default(),
-            &budget,
-        )
-        .unwrap()
-        .results
-        .is_empty()
-    );
-    allowed[0].through_ordinal = 2;
-    assert_eq!(
-        search_transcript_index_with(
-            &reader,
-            options(&query, &allowed),
-            &mut ChunkBodyDecoder::default(),
-            &budget,
-        )
-        .unwrap()
-        .results
-        .len(),
-        1
-    );
-    allowed[0].transcript_view_id = "stale-view".into();
-    assert!(
-        search_transcript_index_with(
-            &reader,
-            options(&query, &allowed),
-            &mut ChunkBodyDecoder::default(),
-            &budget,
-        )
-        .unwrap()
-        .results
-        .is_empty()
-    );
-}
-
-#[test]
-fn small_scope_distinguishes_staged_and_unstaged() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("index.sqlite");
-    let db = open_search_database(&path).unwrap().db;
-    add_chat(&db, "a", &["#731", "#731 appended"]);
-    add_chat(&db, "middle", &vec!["#731"; 200]);
-    add_chat(&db, "z", &["#731 newest"]);
-    let allowed = vec![
-        TranscriptSearchAllowedChat {
-            chat_id: "a".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 2,
-        },
-        TranscriptSearchAllowedChat {
-            chat_id: "z".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 1,
-        },
-    ];
-    let mut reader = open_search_read_database(&path).unwrap();
-    let query = compile_chat_search_query("#731", None);
-    let (result, unstaged_steps) = measure_steps(&mut reader, &query, &allowed);
-    let ids: Vec<_> = result
-        .results
-        .iter()
-        .map(|hit| hit.chat_id.as_str())
-        .collect();
-    assert_eq!(ids, ["a", "z"]);
-    assert_eq!(result.results[0].matched_message_count, 2);
-    assert_eq!(result.results[1].matched_message_count, 1);
-    assert!(!result.index.results_truncated);
-    assert!(
-        !reader
-            .prepare("SELECT 1 FROM sqlite_temp_master WHERE name='search_scoped_chunks'")
-            .unwrap()
-            .exists([])
-            .unwrap()
-    );
-    let first_allowed = allowed.clone();
-    let mut padding = vec!["other"; 2_000];
-    padding[..128].fill("newest");
-    add_chat_with_id(&db, "padding", &padding, 1_000);
-    add_chat_with_stride(&db, "wide", &padding, 1_000_000, 10);
-    let allowed = vec![
-        TranscriptSearchAllowedChat {
-            chat_id: "padding".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 2_000,
-        },
-        TranscriptSearchAllowedChat {
-            chat_id: "wide".into(),
-            transcript_view_id: "view".into(),
-            through_ordinal: 2_000,
-        },
-    ];
-    let query = compile_chat_search_query("newest", None);
-    let (result, staged_steps) = measure_steps(&mut reader, &query, &allowed);
-    let ids: Vec<_> = result
-        .results
-        .iter()
-        .map(|hit| hit.chat_id.as_str())
-        .collect();
-    assert_eq!(ids, ["padding", "wide"]);
-    assert!(!result.index.results_truncated);
-    assert!(
-        staged_steps > unstaged_steps,
-        "staged={staged_steps}, unstaged={unstaged_steps}"
-    );
-    let limit = ((staged_steps as f64).sqrt() * (unstaged_steps as f64).sqrt()) as u64;
-    assert!(unstaged_steps < limit && limit < staged_steps);
-    reader
-        .progress_handler(limit as i32, Some(|| true))
-        .unwrap();
-    let query = compile_chat_search_query("#731", None);
-    let result = search_transcript_index_with(
-        &reader,
-        options(&query, &first_allowed),
-        &mut ChunkBodyDecoder::default(),
-        &SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false),
-    )
-    .unwrap();
-    assert!(!result.index.results_truncated);
-    let query = compile_chat_search_query("newest", None);
-    let error = search_transcript_index_with(
-        &reader,
-        options(&query, &allowed),
-        &mut ChunkBodyDecoder::default(),
-        &SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false),
-    )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        SearchError::Sql(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted)
-    ));
-}
-
 fn term_scope() -> Vec<TranscriptSearchAllowedChat> {
     vec![
         TranscriptSearchAllowedChat {
@@ -696,6 +474,77 @@ fn cut_literal_after_processed_rows() {
             .all(|snippet| snippet.text.contains("#rare"))
     );
     assert!(!result.results.is_empty());
+}
+
+#[test]
+fn cut_hydration_keeps_the_page_and_omits_only_snippets() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("index.sqlite");
+    let db = open_search_database(&path).unwrap().db;
+    add_chat_with_id(&db, "chat-001", &["rare", "rare"], 1);
+    add_chat_with_id(&db, "chat-002", &["rare"], 1_000);
+    let keys = [
+        ("chat-001".to_owned(), "view".to_owned()),
+        ("chat-002".to_owned(), "view".to_owned()),
+    ];
+    let mut found = IndexMap::new();
+    found.insert(
+        keys[0].clone(),
+        TermMatch {
+            rank: 1.0,
+            rows: vec![
+                Candidate {
+                    id: 1,
+                    ordinal: 1,
+                    rank: 1.0,
+                },
+                Candidate {
+                    id: 2,
+                    ordinal: 2,
+                    rank: 1.0,
+                },
+            ],
+        },
+    );
+    found.insert(
+        keys[1].clone(),
+        TermMatch {
+            rank: 1.0,
+            rows: vec![Candidate {
+                id: 1_000,
+                ordinal: 1,
+                rank: 1.0,
+            }],
+        },
+    );
+    let matches = [TermMatches {
+        matches: found,
+        truncated: false,
+    }];
+    let page = [(&keys[0], 1.0), (&keys[1], 1.0)];
+    let query = compile_chat_search_query("rare", None);
+    let terms = compile_structured_terms(&query).unwrap();
+    let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
+    let mut reader = open_search_read_database(&path).unwrap();
+    reader.prepare_cached(READ_CHUNK).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    install_cut(&mut reader, &budget, calls.clone(), 1);
+    let (results, truncated) = hydrate(
+        &reader,
+        &page,
+        &terms,
+        &matches,
+        1,
+        &budget,
+        &mut ChunkBodyDecoder::default(),
+    )
+    .unwrap();
+    assert!(truncated);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].matched_message_count, 2);
+    assert_eq!(results[1].matched_message_count, 1);
+    assert!(results.iter().all(|hit| hit.snippets.is_empty()));
 }
 
 #[test]

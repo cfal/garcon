@@ -35,7 +35,6 @@ fn search_role(
         allowed_chats,
         role,
         tokio::time::Instant::now(),
-        100,
     )
 }
 
@@ -46,7 +45,6 @@ fn search_role_at(
     allowed_chats: Vec<TranscriptSearchAllowedChat>,
     role: Option<ChatSearchRole>,
     started: tokio::time::Instant,
-    limit: u64,
 ) -> Result<SearchIndexResult, WorkerFailure> {
     let retired = CancellationToken::new();
     let (send, _receive) = mpsc::channel(1);
@@ -57,17 +55,21 @@ fn search_role_at(
         },
         send,
     };
-    let start = ReaderFrame::SearchStart(ReaderSearch {
+    let start = ReaderSearch {
         role,
-        started,
         query: compile_chat_search_query(text, None),
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
         offset: 0,
-        limit,
+        limit: 100,
         snippet_limit: 1,
-    });
-    reader.process(request_id, ReaderRequest::Search(start), &reply, &retired)?;
+    };
+    reader.process(
+        request_id,
+        ReaderRequest::SearchStarted(start, started),
+        &reply,
+        &retired,
+    )?;
     let frame = ReaderFrame::SearchAllowlistChunk {
         chunk_index: 0,
         done: true,
@@ -175,7 +177,6 @@ fn past_start_uses_real_status_when_scan_time_is_gone() {
         allowed_chats(),
         None,
         tokio::time::Instant::now() - Duration::from_secs(4),
-        100,
     )
     .unwrap();
     assert_eq!(result.index.indexed_chat_count, 100);
@@ -183,39 +184,6 @@ fn past_start_uses_real_status_when_scan_time_is_gone() {
     assert!(result.results.is_empty());
     assert_eq!(result.page.total, 0);
     assert!(result.index.results_truncated);
-}
-
-#[test]
-fn past_start_cuts_only_snippets_and_preserves_the_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("index.sqlite");
-    seed_filtered_scan(&path);
-    let mut reader = Reader {
-        db: Some(open_search_read_database(&path).unwrap()),
-        scan_budget: Duration::from_secs(30),
-        ..Reader::default()
-    };
-    let result = search_role_at(
-        &mut reader,
-        1,
-        "rare",
-        allowed_chats(),
-        None,
-        tokio::time::Instant::now() - Duration::from_secs(5),
-        10,
-    )
-    .unwrap();
-    assert_eq!(result.results.len(), 10);
-    assert_eq!(result.page.total, 12);
-    assert!(result.page.has_more);
-    assert_eq!(result.page.next_offset, Some(10));
-    assert!(result.index.results_truncated);
-    assert!(
-        result
-            .results
-            .iter()
-            .all(|hit| hit.matched_message_count > 0 && hit.snippets.is_empty())
-    );
 }
 
 #[test]
@@ -257,7 +225,6 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         };
         let start = ReaderFrame::SearchStart(ReaderSearch {
             role: None,
-            started: tokio::time::Instant::now(),
             query: compile_chat_search_query("common", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,

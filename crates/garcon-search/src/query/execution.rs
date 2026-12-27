@@ -30,7 +30,6 @@ use crate::schema::{ChunkBodyDecoder, ChunkBodyError, read_counter};
 
 pub const SEARCH_QUERY_MATCH_ROW_LIMIT: usize = 10_000;
 pub(crate) const SEARCH_QUERY_SCAN_BUDGET: Duration = Duration::from_millis(3_500);
-const HYDRATION_BUDGET: Duration = Duration::from_millis(4_500);
 
 #[derive(Clone)]
 pub(crate) struct SearchScanBudget {
@@ -90,7 +89,7 @@ impl SearchScanBudget {
     fn preliminary(&self) {
         self.set_relative(
             self.duration
-                .max(HYDRATION_BUDGET)
+                .saturating_add(Duration::from_secs(1))
                 .saturating_sub(self.started.elapsed()),
         );
     }
@@ -113,7 +112,11 @@ impl SearchScanBudget {
     }
 
     fn hydrate(&self) {
-        self.set_relative(HYDRATION_BUDGET.saturating_sub(self.started.elapsed()));
+        self.set_relative(
+            self.duration
+                .saturating_add(Duration::from_secs(1))
+                .saturating_sub(self.started.elapsed()),
+        );
     }
 }
 
@@ -632,16 +635,11 @@ fn scan_terms(
 }
 
 pub fn search_transcript_index_v1(
-    db: &mut Connection,
+    db: &Connection,
     options: SearchIndexOptions<'_>,
 ) -> Result<SearchIndexResult, SearchError> {
-    let budget = SearchScanBudget::new(Instant::now(), SEARCH_QUERY_SCAN_BUDGET, || false);
-    let progress = budget.clone();
-    db.progress_handler(1000, Some(move || progress.should_interrupt()))?;
-    let result =
-        search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default(), &budget);
-    db.progress_handler(0, None::<fn() -> bool>)?;
-    result
+    let budget = SearchScanBudget::new(Instant::now(), Duration::MAX, || false);
+    search_transcript_index_with(db, options, &mut ChunkBodyDecoder::default(), &budget)
 }
 
 pub(crate) fn search_transcript_index_with(

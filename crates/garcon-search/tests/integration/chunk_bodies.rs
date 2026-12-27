@@ -66,7 +66,7 @@ fn allowed(chat_id: &str, view: &str, through_ordinal: u64) -> TranscriptSearchA
 }
 
 fn search(
-    db: &mut Connection,
+    db: &Connection,
     text: &str,
     allowed: &[TranscriptSearchAllowedChat],
 ) -> Result<SearchIndexResult, SearchError> {
@@ -283,7 +283,7 @@ fn bundled_fts5_rejects_contentless_delete_with_columnsize_0_and_only_tombstones
 #[test]
 fn compressed_bodies_round_trip_through_every_query_kind_and_snippet() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -314,15 +314,15 @@ fn compressed_bodies_round_trip_through_every_query_kind_and_snippet() {
         ("C:\\work\\repo\\main.rs", vec![(4, bodies[3])]),
         ("creme", vec![(5, bodies[4])]),
     ] {
-        let result = search(&mut db, query, &allowed).unwrap();
+        let result = search(&db, query, &allowed).unwrap();
         assert_eq!(snippets(&result), expected, "{query}");
     }
-    let needle = search(&mut db, "syntheticneedle", &allowed).unwrap();
+    let needle = search(&db, "syntheticneedle", &allowed).unwrap();
     let [(6, text)] = snippets(&needle)[..] else {
         panic!("expected one long-body snippet: {needle:?}")
     };
     assert!(text.starts_with("... ") && text.contains("syntheticneedle tail context"));
-    let lexical = search(&mut db, "abc 123", &allowed).unwrap();
+    let lexical = search(&db, "abc 123", &allowed).unwrap();
     let mut lexical = snippets(&lexical);
     lexical.sort();
     assert_eq!(lexical, [(4, bodies[3]), (7, bodies[6])]);
@@ -449,7 +449,7 @@ fn a_connection_without_the_body_function_cannot_delete_and_rolls_back() {
 #[test]
 fn a_corrupt_or_oversized_body_is_a_typed_error_and_its_delete_rolls_back() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -476,7 +476,7 @@ fn a_corrupt_or_oversized_body_is_a_typed_error_and_its_delete_rolls_back() {
         for query in [format!("{chat}marker"), "#731".to_owned()] {
             assert!(
                 matches!(
-                    search(&mut db, &query, &allowed),
+                    search(&db, &query, &allowed),
                     Err(SearchError::ChunkBody(_))
                 ),
                 "{chat} {query}"
@@ -577,7 +577,7 @@ fn matching_and_hydration_share_a_snapshot_when_a_deleted_id_is_reused() {
         }))
         .unwrap();
     let only_original = [allowed("original", "view", 1)];
-    let result = search(&mut reader, "shared", &only_original).unwrap();
+    let result = search(&reader, "shared", &only_original).unwrap();
     assert_eq!(snippets(&result), [(1, "shared originalbody")]);
     assert_eq!(
         count(
@@ -587,7 +587,7 @@ fn matching_and_hydration_share_a_snapshot_when_a_deleted_id_is_reused() {
         id
     );
     assert!(
-        search(&mut reader, "shared", &only_original)
+        search(&reader, "shared", &only_original)
             .unwrap()
             .results
             .is_empty()
@@ -597,7 +597,7 @@ fn matching_and_hydration_share_a_snapshot_when_a_deleted_id_is_reused() {
 #[test]
 fn reusing_the_highest_chunk_id_after_its_delete_indexes_only_the_new_row() {
     let directory = directory();
-    let mut db = open_search_database(&directory.path().join("index.sqlite"))
+    let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
@@ -632,13 +632,13 @@ fn reusing_the_highest_chunk_id_after_its_delete_indexes_only_the_new_row() {
     assert_postings_match_rows(&db);
     let allowed = [allowed("reused", "view", 1)];
     assert!(
-        search(&mut db, "highestidmarker", &allowed)
+        search(&db, "highestidmarker", &allowed)
             .unwrap()
             .results
             .is_empty()
     );
     assert_eq!(
-        snippets(&search(&mut db, "reusedidmarker", &allowed).unwrap()),
+        snippets(&search(&db, "reusedidmarker", &allowed).unwrap()),
         [(1, "reusedidmarker")]
     );
 }
