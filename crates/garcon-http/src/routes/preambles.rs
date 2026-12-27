@@ -158,7 +158,7 @@ fn data_route(service: &PreambleService, action: DataAction) -> Route {
 async fn data_request(
     request: HttpRequest,
     action: DataAction,
-) -> Result<(String, DataChange), RouteError> {
+) -> Result<(String, DataChange), Box<RouteError>> {
     let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
     Ok(match action {
         DataAction::Read => {
