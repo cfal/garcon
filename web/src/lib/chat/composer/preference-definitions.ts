@@ -7,7 +7,7 @@ import {
 	type PreferenceDefinition,
 } from '$lib/utils/preference-definition.js';
 
-export const MOBILE_SEND_KEY_VALUES = ['none', 'shift-enter', 'enter'] as const;
+const MOBILE_SEND_KEY_VALUES = ['none', 'shift-enter', 'enter'] as const;
 export type MobileSendKey = (typeof MOBILE_SEND_KEY_VALUES)[number];
 
 export function isMobileSendKey(value: unknown): value is MobileSendKey {
