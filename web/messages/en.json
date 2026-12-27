@@ -2198,6 +2198,8 @@
 	"preamble_storage_add": "Add key",
 	"preamble_storage_key_label": "Key",
 	"preamble_storage_key_exists": "This key already exists. Edit it in the list.",
+	"preamble_storage_discard": "Discard",
+	"preamble_storage_discard_description": "Your changes to this entry will be lost.",
 	"preamble_storage_type_label": "Type",
 	"preamble_storage_type_text": "Text",
 	"preamble_storage_type_json": "JSON",

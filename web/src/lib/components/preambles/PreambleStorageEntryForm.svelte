@@ -78,6 +78,9 @@
 			{#if current}
 				<label for="{uid}-current" class="text-sm font-medium text-foreground">
 					{m.preamble_storage_current_value()}
+					{#if current.type !== draft.type}
+						({current.type === 'json' ? m.preamble_storage_type_json() : m.preamble_storage_type_text()})
+					{/if}
 				</label>
 				<Textarea id="{uid}-current" value={current.text} readonly class="max-h-32 font-mono" />
 			{/if}

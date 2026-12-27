@@ -29,13 +29,19 @@
 	const storage = new PreambleStorageState(untrack(() => preamble.id));
 	let content = $state<HTMLElement | null>(null);
 	let addButton = $state<HTMLButtonElement | null>(null);
+	let confirmDiscard = $state(false);
 	const locked = $derived(storage.busy || !ws.isConnected);
 
 	onMount(() => void storage.load());
 
 	function requestClose(): void {
 		if (storage.writing) return;
-		if (storage.draft) void leaveForm(() => storage.leaveDraft());
+		const draft = storage.draft;
+		if (draft && (draft.original ? draft.hasChanges : draft.key || draft.text)) {
+			confirmDiscard = true;
+			return;
+		}
+		if (draft) void leaveForm(() => storage.leaveDraft());
 		else onClose();
 	}
 
@@ -196,6 +202,22 @@
 	</Dialog.Content>
 </Dialog.Root>
 
+{#if confirmDiscard}
+	<ConfirmDialog
+		open
+		compact
+		title={m.preambles_discard_title()}
+		description={m.preamble_storage_discard_description()}
+		cancelLabel={m.preambles_cancel()}
+		cancelVariant="secondary"
+		confirmLabel={m.preamble_storage_discard()}
+		onConfirm={() => {
+			confirmDiscard = false;
+			void leaveForm(() => storage.leaveDraft());
+		}}
+		onCancel={() => (confirmDiscard = false)}
+	/>
+{/if}
 {#if storage.deleteTarget}
 	<ConfirmDialog
 		open

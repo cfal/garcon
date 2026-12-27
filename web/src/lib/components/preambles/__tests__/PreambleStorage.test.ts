@@ -149,6 +149,24 @@ describe('stored data of a preamble', () => {
 		await waitFor(() => expect(document.activeElement).toBe(button('Edit greeting')));
 	});
 
+	for (const action of ['Cancel', 'Escape']) {
+		it(`keeps a draft until discard is confirmed via ${action}`, async () => {
+			show();
+			await openStorage();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
+			const input = screen.getByRole('textbox', { name: 'Value' });
+			await fireEvent.input(input, { target: { value: 'Mine' } });
+			if (action === 'Cancel') await fireEvent.click(button('Cancel'));
+			else await fireEvent.keyDown(input, { key: 'Escape' });
+			const dialog = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+			expect((input as HTMLTextAreaElement).value).toBe('Mine');
+			await fireEvent.click(button('Cancel'));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+			expect(await screen.findByRole('button', { name: 'Edit greeting' })).toBeTruthy();
+		});
+	}
+
 	it('shows both values after a conflict', async () => {
 		show();
 		await openStorage();
@@ -156,13 +174,13 @@ describe('stored data of a preamble', () => {
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Value' }), {
 			target: { value: 'Mine' },
 		});
-		server.put(dataEntry('greeting', { type: 'text', text: 'Theirs' }));
+		server.put(dataEntry('greeting', { type: 'json', text: '42' }));
 		await fireEvent.click(button('Save'));
 
 		const current = await screen.findByRole<HTMLTextAreaElement>('textbox', {
-			name: 'Value stored now',
+			name: 'Value stored now (JSON)',
 		});
-		expect(current.value).toBe('Theirs');
+		expect(current.value).toBe('42');
 		expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Your value' }).value).toBe(
 			'Mine',
 		);

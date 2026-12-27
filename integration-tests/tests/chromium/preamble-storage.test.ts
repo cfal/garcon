@@ -121,6 +121,12 @@ for (const viewport of viewports) {
       await storage.getByRole('radio', { name: 'JSON' }).check();
       const value = storage.getByRole('textbox', { name: 'Value', exact: true });
       await value.fill('9007199254740993');
+      if (!viewport.touch) {
+        await page.mouse.click(2, 2);
+        const discard = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+        await discard.getByRole('button', { name: 'Cancel' }).click();
+        expect(await value.inputValue()).toBe('9007199254740993');
+      }
       if (viewport.touch) expect(await value.evaluate((node) => getComputedStyle(node).fontSize)).toBe('16px');
       await storage.getByRole('button', { name: 'Save', exact: true }).click();
       await storage.getByText('9007199254740993', { exact: true }).waitFor();
