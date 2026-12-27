@@ -1,3 +1,6 @@
+#[path = "recipes/bundled_examples.rs"]
+mod bundled_examples;
+
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::garcon_commands::{GarconEdgeCommand, extract_garcon_commands};
 use garcon_contract::garcon_ticket_command::GarconTicketCommand;

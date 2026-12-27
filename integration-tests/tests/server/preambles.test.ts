@@ -30,7 +30,13 @@ const BUNDLED_PREAMBLES = [
   { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
   { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
   { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
-  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Garcon: Script (overlap)' },
+  { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'Script: garcon-captain' },
+  { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'Script: garcon-agent' },
+  { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'Script: garcon-task' },
+  { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'Script: garcon-message' },
+  { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'Script: garcon-schedule' },
+  { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'Script: garcon-ticket' },
+  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Script: all calls' },
 ] as const;
 
 async function createPreamble(

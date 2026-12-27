@@ -53,7 +53,7 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_seven_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budget() {
     let entries = definitions().unwrap();
     assert!(
         entries
@@ -66,7 +66,13 @@ fn defines_seven_valid_unique_disabled_global_entries_within_the_shared_budget()
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
                 "Garcon: Captain",
-                "Garcon: Script (overlap)",
+                "Script: garcon-captain",
+                "Script: garcon-agent",
+                "Script: garcon-task",
+                "Script: garcon-message",
+                "Script: garcon-schedule",
+                "Script: garcon-ticket",
+                "Script: all calls",
             ])
     );
     assert_eq!(
@@ -79,10 +85,15 @@ fn defines_seven_valid_unique_disabled_global_entries_within_the_shared_budget()
     );
     let enabled: Vec<_> = entries.into_iter().map(|entry| {
         let definition = serde_json::to_value(&entry.definition).unwrap();
-        assert_eq!(definition, json!({
+        let mut expected = json!({
             "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
             "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
-        }));
+        });
+        if let Some(source) = &entry.definition.script {
+            expected["content"] = json!("");
+            expected["script"] = json!(source);
+        }
+        assert_eq!(definition, expected);
         assert_eq!(normalize_preamble_definition_input(&definition), Some(entry.definition.clone()));
         let mut payload = definition;
         payload["id"] = json!(entry.id);
@@ -102,7 +113,7 @@ fn command_preambles_place_blocks_last_without_stale_edge_advice() {
     let command_entries: Vec<_> = definitions()
         .unwrap()
         .into_iter()
-        .filter(|entry| entry.id != SCRIPT_PREAMBLE_ID)
+        .filter(|entry| entry.id != SCRIPT_PREAMBLE_ID && entry.definition.script.is_none())
         .collect();
     assert_eq!(command_entries.len(), 6);
     for entry in command_entries {

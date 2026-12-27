@@ -74,8 +74,8 @@ directive.
 Each executor owns the Script rules for code that originates there. Set them
 from **Settings > Server > Executors**. Local starts with the Privileged preset
 and so does a new remote executor. For permission-aware
-examples, follow the
-[overlap preamble setup](garcon-script-overlap.md). Put the opening
+examples, select `Script: all calls` as described in the
+[preamble guide](garcon-script-preambles.md#choose-a-preamble-for-a-chat). Put the opening
 and closing tags on separate lines outside Markdown fences.
 The block must be the last thing in the assistant's response, with no tool
 call after it. Some providers condense text written before a tool call, and a

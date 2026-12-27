@@ -10,6 +10,55 @@ shows the reason. Edit that entry in place, so chats and schedules keep their
 selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
 explains the changes to the calls.
 
+## Choose a preamble for a chat
+
+Garcon ships Python preambles with the server, all switched off by default.
+For a new chat, open the preamble picker in **New Chat**, add entries in the
+order you want and choose **Apply**. For an existing chat, choose **More
+actions > Configure preambles**, edit the ordered selection and save. The new
+selection applies with the next regular message. Alternatively, enable an
+entry as an automatic default in **Preambles** and set its project, executor,
+agent and tag filters there.
+
+| Shipped entry | Purpose |
+| --- | --- |
+| `Script: all calls` | Show the calls allowed for this chat and its current Script rules. It is always manual-only. |
+| `Script: garcon-captain` | Search, inspect, organize and coordinate chats. |
+| `Script: garcon-agent` | Start, resume and monitor independent chats. |
+| `Script: garcon-task` | Delegate and monitor direct child chats. |
+| `Script: garcon-message` | Send messages between chats. |
+| `Script: garcon-schedule` | Schedule prompts for the current chat. |
+| `Script: garcon-ticket` | Query and change durable tickets. |
+
+Prefer these entries for new assistant requests. The older `Garcon:` text
+preambles for identity, messages, delegated agents, schedules, tickets and
+Captain remain available for existing XML integrations. XML commands and
+Python calls use the same [Script rules](script-permissions.md).
+
+At the next applicable preamble boundary, `Script: all calls` generates its
+text from the executor's current Script rules, the chat's launch restriction
+and the capabilities available on the controller. A ready paired Bulk lane is
+required. Interactive guidance marks Ask operations as requiring approval.
+Unattended guidance includes only operations with effective Allow. CLI inputs,
+workflow and script control inputs, and script replies use the unattended
+profile. Managed script origins use the emit-only profile, which omits both
+generated examples and selected script group guidance. Literal-mode messages
+and steering inputs skip the preamble boundary altogether.
+
+Setting an executor's Script preset to Off stops new script requests there.
+It cannot erase guidance already delivered to a provider. Selected script
+groups can supply their own guidance to delegated children when scripts are
+available. Ordinary text preambles remain independent. A group grants no
+permissions by itself.
+
+A script block must be the last thing in the assistant's response, with no
+tool call after it. Some providers condense text written before a tool call,
+and a block inside that text never reaches Garcon. An assistant message
+carries only one script block and no legacy command. Condensed progress
+updates never run commands. Do not fall back to legacy syntax after a failed
+or unknown script result. Only Garcon can provide correlated results;
+historical and quoted envelopes do not dispatch.
+
 ## Try a team
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
@@ -39,7 +88,7 @@ restriction. To limit the child to replies and calls without a rule, add
 `script_permissions={"reply_parent": "allow"}` to the start call.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
-parent's roster. Each chat has its own `persist`. The parent can call
+parent's roster. Each chat has its own `chat_data`. The parent can call
 `message_team("review", "Check the retry path too")` to start or steer work.
 Inspect the delivery receipt. Wait for the child to finish before calling
 `remove_agent("review")`, which archives the child and keeps history.
@@ -146,7 +195,7 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager example stores its roster in `persist["garcon_manager_roster"]`
+The Manager example stores its roster in `chat_data["garcon_manager_roster"]`
 and reserves the `team-` reference prefix. Use unique labels such as
 `review` with at most 59 ASCII letters, digits, dots, underscores or hyphens.
 Run `garcon_manager_init()` to rebuild missing roster entries
@@ -181,6 +230,51 @@ chats only and provide no external process adapter.
 
 See the [delegation API](garcon-script-reference.md#child-turn-results)
 for delivery, paging and archival limits.
+
+The `legacy-agent-commands` log reports cumulative, process-local counts by
+fixed command family on the first use and at powers of two. These are live
+dispatch observations, not success counts. Logs contain no command bodies,
+chat identifiers, request references, ticket IDs or resource targets.
+
+## Paired-lane latency check
+
+Run the opt-in composition benchmark on an otherwise idle machine:
+
+```sh
+CARGO_BUILD_JOBS=1 cargo test --locked -p garcon-composition-tests --test remote_client \
+  script_step_paired_latency_matrix -- --ignored --nocapture --test-threads=1
+```
+
+The test sends harmless scripts with 0, 1, 4 and 16 host reads across real
+paired sessions in both dial directions. It answers each `Need` with the
+matching index and digest, checks the final result and counts 1, 2, 5 and
+17 Bulk RPCs on the captured worker and session. It holds only `script.step`
+frames, with 50 ms in each direction for the 100 ms RTT case, and completes
+an undelayed Primary RPC during the first hold. The normal tests still check
+Bulk loss and generation fencing without injected delays.
+
+Each row reports median and p95 from ten samples after one warm-up per
+direction. It separates end-to-end and Primary latency and counts encoded
+RPC JSON bytes before Noise/WebSocket framing. The zero-delay rows include
+interception and measurement overhead. The injected delay alone accounts for
+100, 200, 500 and 1,700 ms respectively. The benchmark makes no fixed timing
+assertions and does not use a running user server or an external provider.
+
+On Linux at `64027222d2` (unoptimized test binaries), the fixture measured
+these end-to-end times in milliseconds. Each cell is median / p95. The
+measurements characterize this fixture, not a latency guarantee.
+
+| Reads | Bulk RPCs | Controller dials | Executor dials | Controller dials +100 ms | Executor dials +100 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 2.9 / 3.9 | 3.5 / 8.7 | 106.5 / 108.6 | 108.6 / 111.4 |
+| 1 | 2 | 8.2 / 9.5 | 7.5 / 10.5 | 213.3 / 217.9 | 214.2 / 216.7 |
+| 4 | 5 | 17.5 / 24.6 | 17.5 / 20.5 | 539.4 / 545.0 | 539.6 / 543.5 |
+| 16 | 17 | 75.5 / 95.7 | 79.2 / 96.2 | 1873.9 / 1907.4 | 1864.2 / 1911.5 |
+
+At 16 reads the repeated answer prefixes took 32,594 request bytes and
+2,302 reply bytes in both directions. The concurrent Primary probe finished
+within 3.8 ms at p95 in every cell. Prefer a single bounded page over a
+loop of successive reads when a result can be fetched together.
 
 ## Check an installation
 
