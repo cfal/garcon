@@ -250,7 +250,12 @@ mod tests {
 
                     let store = PreambleStore::open(root.path()).await.unwrap();
 
-                    assert_eq!(fs::read(&file).await.unwrap(), saved);
+                    assert_eq!(
+                        fs::read(root.path().join("preambles.v2.json"))
+                            .await
+                            .unwrap(),
+                        saved
+                    );
                     let catalog = store.snapshot();
                     let definition = &catalog.preambles[0].definition;
                     assert_eq!(definition.script.as_deref(), Some(old.as_str()));

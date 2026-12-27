@@ -162,7 +162,7 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
             assert_eq!(store.snapshot(), snapshot(8, expected.clone()));
             assert_eq!(
                 catalog.disk().await,
-                json!({"version":2,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
+                json!({"version":3,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
             );
         })
         .await;
@@ -199,7 +199,7 @@ async fn migrates_a_valid_version_one_catalog_at_initialization() {
     let store = catalog.open().await;
     assert_eq!(
         catalog.disk().await,
-        json!({"version":2,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]})
+        json!({"version":3,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]})
     );
     assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
     assert_eq!(catalog.open().await.snapshot(), store.snapshot());
@@ -212,9 +212,9 @@ async fn normalizes_legacy_version_two_filters_in_memory_and_persists_them_on_mu
         let original = catalog.seed(json!({"version":2,"revision":7,"preambles":[legacy_row(A)],"retiredPreambleIds":[]})).await;
         let store = catalog.open().await;
         assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
-        assert_eq!(catalog.bytes().await, original);
+        assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         store.reorder(vec![A.into()], 7, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":8,"preambles":[preamble(A)],"retiredPreambleIds":[]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":8,"preambles":[preamble(A)],"retiredPreambleIds":[]}));
     }).await;
 }
 
@@ -412,10 +412,10 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         let full = catalog.open().await;
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
         assert_eq!(code(full.create(preamble(C), 1, no_references()).await.unwrap_err()), PreambleErrorCode::ID_LIFETIME_LIMIT_REACHED);
-        assert_eq!(catalog.bytes().await, original);
+        assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         full.remove(active.clone(), 1, no_references()).await.unwrap();
         retired.push(active);
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
     }).await;
 }
@@ -474,13 +474,14 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
     LocalSet::new().run_until(async {
         let catalog = Catalog::new();
         catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.open().await;
         let writer = Rc::new(FaultWriter { rename: true, write_started: Notify::new(), release_write: Notify::new() });
         let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone()).await.unwrap();
         writer.release_write.notify_one();
         let error: Box<dyn std::error::Error> = store.remove(A.into(), 1, no_references()).await.unwrap_err().into();
         assert!(error.is::<PreambleCatalogCommittedUnknownError>());
         assert_eq!(store.snapshot(), snapshot(2, vec![]));
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":2,"preambles":[],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":[A]}));
         assert_eq!(code(store.create(preamble(C), 2, no_references()).await.unwrap_err()), PreambleErrorCode::CATALOG_SAVE_UNKNOWN);
         let reopened = catalog.open().await;
         assert_eq!(reopened.snapshot(), store.snapshot());
@@ -494,7 +495,9 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
 async fn keeps_the_old_snapshot_authoritative_on_a_pre_rename_failure() {
     LocalSet::new().run_until(async {
         let catalog = Catalog::new();
-        let bytes = catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.open().await;
+        let bytes=catalog.bytes().await;
         let writer = Rc::new(FaultWriter { rename: false, write_started: Notify::new(), release_write: Notify::new() });
         let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone()).await.unwrap();
         let before = store.snapshot();

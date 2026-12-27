@@ -231,7 +231,6 @@ async fn loads_persisted_node_paths_without_interpreting_them_on_the_controller_
     fs::symlink(project_base.join("missing-ancestor"), &ancestor)
         .await
         .unwrap();
-    let workspace = tempfile::tempdir().unwrap();
     for path in [
         alias,
         project_base.parent().unwrap().into(),
@@ -240,6 +239,7 @@ async fn loads_persisted_node_paths_without_interpreting_them_on_the_controller_
         "C:/worker/project".into(),
         "//worker/share/project".into(),
     ] {
+        let workspace = tempfile::tempdir().unwrap();
         let path = path.to_str().unwrap();
         let mut row = preamble(LOCAL);
         row.definition = scoped(path, None, true, "Content");

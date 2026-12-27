@@ -27,8 +27,8 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
         .zip(&file.preambles)
     {
         let fields = row.as_object_mut().unwrap();
-        fields.remove("content");
-        fields.remove("script");
+        fields.shift_remove("content");
+        fields.shift_remove("script");
         let (kind, text) = source(entry);
         fields.insert("kind".into(), kind.into());
         fields.insert("sha256".into(), hash(text).into());
@@ -263,4 +263,57 @@ pub(super) async fn restore(path: &Path, value: &mut Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
+    if regular(path).await? {
+        if fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes {
+            return Err(format!(
+                "Cannot convert preambles.json because {} has different contents",
+                path.display()
+            )
+            .into());
+        }
+        OwnerOnly::File.restrict_async(path).await?;
+        fs::File::open(path).await?.sync_all().await?;
+        sync_directory(path.parent().unwrap()).await?;
+    } else {
+        writer
+            .write_bytes(path, bytes)
+            .await
+            .map_err(|failure| failure.cause)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn convert(
+    writer: &dyn AtomicBytesWriter,
+    path: &Path,
+    version: u8,
+    raw: &[u8],
+    file: &PreamblesFile,
+) -> Result<()> {
+    let payload = file.byte_payload()?;
+    if payload.len() > PREAMBLES_FILE_MAX_BYTES {
+        return Err("Migrated preambles.json would exceed the maximum file size".into());
+    }
+    keep(
+        writer,
+        &path.with_file_name(format!("preambles.v{version}.json")),
+        raw,
+    )
+    .await?;
+    for entry in &file.preambles {
+        let dir = folder(path, &entry.id, true).await?.unwrap();
+        let (kind, text) = source(entry);
+        let body = Body::new(&dir, kind);
+        if regular(&body.other).await? || regular(&body.pending).await? {
+            return Err(format!("Conflicting preamble files in {}", dir.display()).into());
+        }
+        keep(writer, &body.current, text.as_bytes()).await?;
+    }
+    writer
+        .write_bytes(path, &payload)
+        .await
+        .map_err(map_catalog_write_error::<PreamblePolicy>)
 }
