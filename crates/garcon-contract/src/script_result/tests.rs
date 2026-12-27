@@ -177,6 +177,11 @@ fn failure_summary_exposes_only_bounded_code_and_line() {
     let control = parse_script_result_control(&text).unwrap();
     assert_eq!(control.status, ScriptResultStatus::Error);
     assert_eq!(control.code.as_deref(), Some("SYNTAX"));
+    let previous = text
+        .replace("chatDataStatus", "persistStatus")
+        .replace(r#""phase":"compile""#, r#""phase":"persist""#);
+    assert!(parse_script_result_control(&previous).is_none());
+    assert_eq!(history::imported_result(&previous), Some(control.clone()));
     assert_eq!(control.line, Some(2));
     assert!(parse_script_result_control(&text.replace("\"line\":2", "\"line\":null")).is_none());
 }
@@ -455,5 +460,6 @@ fn new_results_name_chat_data_and_existing_results_still_open() {
     let text = result.to_control_input().unwrap();
     assert!(text.contains(r#""chatDataStatus":"unchanged""#));
     let previous = text.replace("chatDataStatus", "persistStatus");
+    assert!(parse_script_result_control(&previous).is_none());
     assert_eq!(history::imported_result(&previous), result.result_control());
 }

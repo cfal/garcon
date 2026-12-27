@@ -117,7 +117,6 @@ pub struct ScriptResultEnvelope {
     pub request_ordinal: u64,
     pub status: ScriptResultStatus,
     effects: Vec<ScriptEffect>,
-    #[serde(alias = "persistStatus")]
     pub chat_data_status: ScriptChatDataStatus,
     #[serde(
         default = "silent",
