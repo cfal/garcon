@@ -349,45 +349,21 @@ fn bounds_shared_guidance_and_function_expansion() {
 }
 
 #[test]
-fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-manager.py"))?;
-    assert_eq!(library.name, "Garcon Manager");
+fn shipped_manager_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/garcon-manager.py"
+    ))?;
     assert!(library.groups["default"].requires_chat_data);
     assert!(!library.groups["member"].requires_chat_data);
     let manager = library.select("team", "default")?;
-    assert_eq!(
-        manager.exports,
-        [
-            "garcon_manager_init",
-            "add_agent",
-            "message_team",
-            "remove_agent"
-        ]
-    );
     assert!(manager.source.contains("team:member"));
-    assert!(manager.source.contains("chat_data"));
-    assert!(manager.source.contains("garcon_manager_roster"));
-    assert!(manager.source.contains("not child[\"archived\"]"));
-    assert!(manager.source.contains("archive_child_chat("));
-    assert!(!manager.source.contains("reply_parent"));
+    assert!(!manager.source.contains("reply_parent("));
     let member = library.select("team", "member")?;
-    assert_eq!(member.exports, ["message_manager"]);
+    assert_eq!(library.groups["member"].signatures, ["report(body)"]);
     assert_eq!(
-        library.groups["member"].signatures,
-        ["message_manager(body)"]
+        member.source.trim(),
+        "def report(body):\n    return reply_parent(body)"
     );
-    assert!(member.source.contains("reply_parent(body)"));
-    for private in [
-        "garcon_manager_init",
-        "ROSTER",
-        "garcon_manager_roster",
-        "chat_data",
-        "start_child_chat",
-        "resume_child_chat",
-        "archive_child_chat",
-    ] {
-        assert!(!member.source.contains(private), "{private}");
-    }
     Ok(())
 }
 

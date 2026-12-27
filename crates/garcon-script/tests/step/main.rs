@@ -1,4 +1,5 @@
 mod delegation;
+mod manager_preamble;
 mod script_libraries;
 mod workspace_reads;
 

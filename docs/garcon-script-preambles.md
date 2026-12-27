@@ -14,19 +14,15 @@ explains the changes to the calls.
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.
-2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
-   functions. In Preambles, choose **Import .py**. Saving checks the script;
-   **Preview groups** optionally shows its guidance and signatures first.
-   Keep automatic inclusion off. Choose a project and executor scope that
-   covers both the parent and the intended children. Agent and tag filters
-   apply to automatic defaults. Manual selection still respects scope.
-3. Select the entry's **default** group in the parent chat. Ask the assistant
-   to run the following block. The parent needs `run_child_chats`.
-   The member needs `reply_parent`.
+2. Select the **default** group of `Script: garcon-manager` in the parent
+   chat. Its [source](../crates/garcon-stores/src/preambles/garcon-manager.py)
+   shows both groups and the shipped profiles.
+3. Ask the assistant to run the following block. The parent needs
+   `run_child_chats`. The member needs `reply_parent`.
 
 ```xml
 <garcon-script>
-return add_agent("review", "Review the proposed interface and report risks.")
+return add_member("review", "Review the proposed interface and report risks.", profile="review")
 </garcon-script>
 ```
 
@@ -34,15 +30,21 @@ The block must be the last thing in the assistant's response, with no tool
 call after it. Some providers condense text written before a tool call, and a
 block inside that text never reaches Garcon.
 
-The child gets the **member** group on launch and inherits the parent's Script
-restriction. To limit the child to replies and calls without a rule, add
-`script_permissions={"reply_parent": "allow"}` to the start call.
-The child's assistant can call
-`message_manager("Found a missing error case")` without access to the
-parent's roster. Each chat has its own `chat_data`. The parent can call
-`message_team("review", "Check the retry path too")` to start or steer work.
-Inspect the delivery receipt. Wait for the child to finish before calling
-`remove_agent("review")`, which archives the child and keeps history.
+The child gets the **member** group. Of all calls with a rule it may use only
+`reply_parent`, through `report("Found a missing error case")`. Add `reply=False` to start a member
+without scripts. The parent can call
+`message_member("review", "Check the retry path too")` to start or steer work
+and `watch_members(["review"])` to get the final answer in one notice. Wait
+for the member to finish before calling `remove_member("review")`, which
+archives the chat and keeps its history. `restore_member("review")` brings it
+back.
+
+Profiles set the prompt, model and reply function of a new member. The parent
+can change them for all chats with `save_member_profile` and
+`delete_member_profile`. Each change follows the
+[`preamble_data` rule](script-permissions.md#rules-and-operations). Stored
+fields apply on top of the shipped profile, so fields you did not change
+follow the installed version.
 
 ## Declare the interface
 
@@ -146,20 +148,17 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager example stores its roster in `chat_data["garcon_manager_roster"]`
-and reserves the `team-` reference prefix. Use unique labels such as
-`review` with at most 59 ASCII letters, digits, dots, underscores or hyphens.
-Run `garcon_manager_init()` to rebuild missing roster entries
-from accepted launches. It refuses ambiguous references, changed bindings
-and listings over 100 children. Inspect all pages manually in those cases.
-A failed script can leave an accepted launch even when its state never
-committed. A reference helps find it but cannot prevent duplicate launches.
-Never automatically repeat an uncertain launch or message.
+The Manager preamble keeps its roster in `chat_data["manager:members"]` and
+starts each child with the reference `manager-<label>`. It saves the label
+before the start, so a start with an unknown outcome stays reserved and is
+never repeated. `roster()` compares the roster with the direct children,
+follows up to ten pages and rebuilds missing entries. It reports a second
+child with the same reference under `duplicates`. A removed label stays
+reserved.
 
-The example looks up existing labels in the saved roster for follow-ups
-and removals. Initialize it first. If archiving succeeded but saving the
-roster failed, reconcile the stale entry manually after verifying the
-child's identity and archive status. Archived children retain their launch binding and are excluded from the active roster.
+A fork made with `fork_member` is not a child. It cannot use `report`, and a
+lost roster cannot find it again. If a fork has an unknown outcome, the error
+names the new chat. Pass that ID to `confirm_fork(label, fork_id)`.
 
 For independent consultations select [garcon-amp.py](examples/garcon-amp.py)
 and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
@@ -175,8 +174,8 @@ in `read_answer(turn, offset=next_offset)` and pass each
 new `next_offset` on. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.
-Both examples inherit the parent's execution target. Check artifact access
-on each executor. These examples coordinate Garcon
+Both inherit the parent's execution target. Check artifact access
+on each executor. They coordinate Garcon
 chats only and provide no external process adapter.
 
 See the [delegation API](garcon-script-reference.md#child-turn-results)
@@ -188,8 +187,8 @@ Use disposable chats and review the script results after each block.
 
 | Probe | Expected result |
 | --- | --- |
-| Select Manager's member group with only `reply_parent` allowed. Call `garcon_manager_init()` and then `message_manager("ready")` in separate blocks from a bound child. | The parent function is unavailable. The member can request delivery without reading the roster. |
-| Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
+| Select Manager's member group with only `reply_parent` allowed. Call `roster()` and then `report("ready")` in separate blocks from a bound child. | The parent function is unavailable. The member can request delivery without reading the roster. |
+| Call `add_member("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `manager-review`. |
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
 
