@@ -532,6 +532,18 @@ async fn a_full_chat_grant_list_still_allows_once_and_refuses_unknown_revocation
     assert_eq!(f.broker.views(&f.origin, &policy.stamp).1, grants);
 }
 
+#[test]
+fn approval_fits_the_message_and_recipient_budget() {
+    let mut operation = Fixture::operation(Key::SendMessage);
+    operation.presentation.details = vec![
+        "x".repeat(garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES),
+        "y".repeat(12 * 1024 - operation.presentation.summary.len()),
+    ];
+    assert!(operation.bounded());
+    operation.presentation.details[1].push('z');
+    assert!(!operation.bounded());
+}
+
 #[tokio::test]
 async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
     let f = Fixture::new();

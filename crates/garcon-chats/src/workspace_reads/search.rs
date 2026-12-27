@@ -21,8 +21,8 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, matching_chat_ids,
-    narrow_session_chats, script_chat_filter,
+    ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, retain_script_chats,
+    script_chat_filter, select_chats, still_owned,
 };
 use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
 
@@ -276,7 +276,7 @@ pub async fn search_transcripts(
         (registry, projector, index),
         request,
         filter,
-        &[],
+        None,
         access,
         max_result_bytes,
         signal,
@@ -288,7 +288,7 @@ async fn search_with_filter(
     (registry, projector, index): (&ChatRegistry, &ChatListProjector, &dyn ChatSearchDep),
     request: &SearchTranscriptsRequest,
     filter: ChatFilterSpec,
-    sessions: &[String],
+    script_sessions: Option<&[String]>,
     access: ChatListAccess<'_>,
     max_result_bytes: usize,
     signal: &CancellationToken,
@@ -303,31 +303,80 @@ async fn search_with_filter(
         ChatSearchSort::Activity => ChatMatchOrder::Activity,
         ChatSearchSort::Created => ChatMatchOrder::Created,
     };
-    let registry_revision = registry.ownership_revision();
-    let mut candidates =
-        matching_chat_ids(registry, projector, &filter, access, order, signal).await?;
-    narrow_session_chats(registry, sessions, &mut candidates);
-    let ids: Vec<_> = candidates.into_iter().map(|id| id.to_string()).collect();
-    if !(is_empty_filter(&filter) && sessions.is_empty()) && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS {
+    let (mut candidates, owners) =
+        select_chats(registry, projector, &filter, access, order, signal).await?;
+    if let Some(sessions) = script_sessions {
+        retain_script_chats(registry, access, sessions, &mut candidates);
+    }
+    let mut ids: Vec<_> = candidates.into_iter().map(|id| id.to_string()).collect();
+    if !(is_empty_filter(&filter) && script_sessions.unwrap_or_default().is_empty())
+        && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS
+    {
         return Err(DomainError::new_validation(format!(
             "chat filter selected {} chats; narrow it to {CHAT_SEARCH_MAX_CHAT_IDS} or fewer",
             ids.len()
         ))
         .into());
     }
-    let search = index.search(&normalized, &ids, signal).await;
-    check_signal(signal)?;
-    if access.executor_id.is_some() && registry.ownership_revision() != registry_revision {
-        return Err(DomainError::new(
-            ErrorCode::CLI_SERVICE_BUSY,
-            "Chat ownership changed during search; retry the page",
-            503,
-            true,
-        )
-        .into());
+    for _ in 0..2 {
+        let search = index.search(&normalized, &ids, signal).await;
+        check_signal(signal)?;
+        let mut search = search?;
+        search.query.clone_from(&normalized.query);
+        let returned: Vec<_> = search
+            .results
+            .iter()
+            .map(|hit| hit.chat_id.clone())
+            .chain(
+                search
+                    .index
+                    .failed_chats
+                    .iter()
+                    .map(|failure| failure.chat_id.clone()),
+            )
+            .collect();
+        let reply = project_search(registry, projector, access, search, ids.len())?;
+        let (reply, size) = tokio::task::spawn_blocking(move || {
+            let bytes = garcon_js::json::to_vec(&reply)?;
+            Ok::<_, serde_json::Error>((reply, bytes.len()))
+        })
+        .await??;
+        check_signal(signal)?;
+        if let Some(executor) = access.executor_id
+            && returned
+                .iter()
+                .any(|id| !still_owned(registry, &owners, executor, id))
+        {
+            ids.retain(|id| still_owned(registry, &owners, executor, id));
+            continue;
+        }
+        if size > max_result_bytes {
+            return Err(DomainError::new(
+                ErrorCode::CLI_RESULT_TOO_LARGE,
+                "Search page exceeds its byte limit; narrow the filter or page size",
+                413,
+                false,
+            )
+            .into());
+        }
+        return Ok(reply);
     }
-    let mut search = search?;
-    search.query = normalized.query;
+    Err(DomainError::new(
+        ErrorCode::CLI_SERVICE_BUSY,
+        "Chats changed during the read. Run it again.",
+        503,
+        true,
+    )
+    .into())
+}
+
+fn project_search(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    access: ChatListAccess<'_>,
+    mut search: ChatSearchResponse,
+    candidate_chat_count: usize,
+) -> ExecutorResult<SearchTranscriptsPage> {
     let mut metadata = Vec::new();
     let mut scoped_results = Vec::with_capacity(search.results.len());
     let membership = projector.membership_snapshot();
@@ -351,36 +400,11 @@ async fn search_with_filter(
         scoped_results.push(hit);
     }
     search.results = scoped_results;
-    let reply = SearchTranscriptsPage {
+    Ok(SearchTranscriptsPage {
         search,
-        candidate_chat_count: ids.len(),
+        candidate_chat_count,
         metadata,
-    };
-    let (reply, size) = tokio::task::spawn_blocking(move || {
-        let bytes = garcon_js::json::to_vec(&reply)?;
-        Ok::<_, serde_json::Error>((reply, bytes.len()))
     })
-    .await??;
-    check_signal(signal)?;
-    if access.executor_id.is_some() && registry.ownership_revision() != registry_revision {
-        return Err(DomainError::new(
-            ErrorCode::CLI_SERVICE_BUSY,
-            "Chat ownership changed during search; retry the page",
-            503,
-            true,
-        )
-        .into());
-    }
-    if size > max_result_bytes {
-        return Err(DomainError::new(
-            ErrorCode::CLI_RESULT_TOO_LARGE,
-            "Search page exceeds its byte limit; narrow the filter or page size",
-            413,
-            false,
-        )
-        .into());
-    }
-    Ok(reply)
 }
 
 pub async fn script_search_transcripts(
@@ -395,7 +419,7 @@ pub async fn script_search_transcripts(
         (registry, projector, index),
         request,
         filter,
-        &sessions,
+        Some(&sessions),
         access,
         max_result_bytes,
         signal,

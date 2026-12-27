@@ -111,9 +111,6 @@ impl Operations {
             limit_bytes: limit.unwrap_or(SCRIPT_DOCUMENT_PAGE_BYTES),
         };
         let details = serde_json::to_string(&request.call).map_err(|_| refused())?;
-        let approval = target
-            .approval_digest(&scope.chats, &binding)
-            .map_err(|_| refused())?;
         let authority = self
             .authorize_workspace(
                 request,
@@ -124,7 +121,7 @@ impl Operations {
                     format!("Transcript owner: {}", target.executor_id()),
                     details,
                 ],
-                approval,
+                binding,
             )
             .await?;
         let _pin = target

@@ -18,6 +18,7 @@ mod read_fold_matrix;
 mod registry_session_cache;
 mod resend_restart;
 mod scheduled_start;
+mod script_command_limit;
 mod script_handoff;
 mod script_policy_denials;
 #[cfg(any(target_os = "linux", windows))]

@@ -20,7 +20,7 @@ const APPROVAL_WAIT: Duration = Duration::from_secs(300);
 const MAX_PENDING: usize = 128;
 const MAX_GRANTS: usize = 512;
 const MAX_GRANTS_PER_CHAT: usize = 16;
-const MAX_DETAIL_BYTES: usize = 12 * 1024;
+const MAX_DETAIL_BYTES: usize = 72 * 1024;
 const MAX_DETAIL_LINES: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +71,16 @@ pub(crate) struct ScriptOperation {
     pub exact_digest: [u8; 32],
     pub session_scope_digest: Option<[u8; 32]>,
     pub presentation: ScriptApprovalPresentation,
+}
+
+pub(crate) fn approval_preview(mut text: String) -> String {
+    const LIMIT: usize = 3_000;
+    if text.len() > LIMIT {
+        let marker = format!("… [preview truncated, {} bytes total]", text.len());
+        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
+        text.push_str(&marker);
+    }
+    text
 }
 
 impl ScriptOperation {
@@ -135,13 +145,14 @@ impl ScriptPolicyError {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptApprovalMode {
     Policy,
+    BroaderChat,
     ExactTarget,
 }
 
 pub(crate) struct ScriptAuthorization {
     operation: ScriptOperation,
     disclosure: ScriptDisclosure,
-    grant_session: bool,
+    grant_session: Option<ScriptApprovalMode>,
     approval_wait: Duration,
 }
 
@@ -286,7 +297,9 @@ impl ScriptApprovalBroker {
             }
             _ => {
                 let grant = match mode {
-                    ScriptApprovalMode::Policy => self.matching_grant(policy, &operation),
+                    ScriptApprovalMode::Policy | ScriptApprovalMode::BroaderChat => {
+                        self.matching_grant(policy, &operation)
+                    }
                     ScriptApprovalMode::ExactTarget => None,
                 };
                 if let Some(grant) = grant {
@@ -303,7 +316,7 @@ impl ScriptApprovalBroker {
         };
         Ok(ScriptAuthorization {
             operation,
-            grant_session,
+            grant_session: grant_session.then_some(mode),
             approval_wait,
             disclosure: ScriptDisclosure {
                 policy: policy.clone(),
@@ -322,9 +335,14 @@ impl ScriptApprovalBroker {
             return Err(ScriptPolicyError::Stale);
         }
         self.recheck_disclosure(&permit.disclosure)?;
-        if permit.grant_session {
+        if let Some(mode) = permit.grant_session {
+            if mode == ScriptApprovalMode::BroaderChat
+                && let Some(message) = permit.operation.presentation.details.last_mut()
+            {
+                *message = approval_preview(std::mem::take(message));
+            }
             permit.disclosure.session_grant =
-                Some(self.grant(&permit.disclosure.policy, operation)?);
+                Some(self.grant(&permit.disclosure.policy, &permit.operation)?);
         }
         Ok(permit.disclosure)
     }
@@ -372,7 +390,7 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session = mode == ScriptApprovalMode::Policy
+            let allows_session = mode != ScriptApprovalMode::ExactTarget
                 && operation.session_scope().is_some()
                 && has_grant_capacity(&state, chat_id);
             state.pending.insert(

@@ -148,18 +148,6 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         context: DelegatedCliContext,
     ) -> Option<CliRouteResponse> {
         let signal = context.signal().clone();
-        let scoped_page_revision = (cli_target_check(request.operation)
-            == CliTargetCheck::ScopedPage
-            && (context.permissions().scope == CliTargetScope::ThisExecutor
-                || !context
-                    .permissions()
-                    .allows(garcon_contract::script_permissions::CliPermissionKey::WorkspaceRead)))
-        .then(|| {
-            self.registry
-                .as_ref()
-                .map(|registry| registry.ownership_revision())
-        })
-        .flatten();
         let mutation = cli_policy(request.operation, request.body.as_value()).mutation;
         let origin = context.executor_id().to_owned();
         let permissions = context.permissions().clone();
@@ -174,21 +162,6 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 return Some(cli_response(response));
             }
         };
-        let publication = Rc::new({
-            let registry = self.registry.clone();
-            let target_assertion = target_assertion.clone();
-            move || {
-                target_assertion()?;
-                if scoped_page_revision.is_some_and(|revision| {
-                    registry
-                        .as_ref()
-                        .is_none_or(|registry| registry.ownership_revision() != revision)
-                }) {
-                    return Err(scope_denied());
-                }
-                Ok(())
-            }
-        });
         let route_context = HttpRouteContext::delegated(origin, {
             let context = context.clone();
             let target_assertion = target_assertion.clone();
@@ -199,6 +172,9 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
         })
         .with_cli_permissions(permissions)
         .with_workspace_writes(self.workspace_writes.clone());
+        let page_guard = route_context.page_guard.clone();
+        let scoped_page = cli_target_check(request.operation) == CliTargetCheck::ScopedPage
+            && route_context.chat_list_access().executor_id.is_some();
         let dispatched = contain_future(
             "http.cli_route",
             self.dispatch(request, route_context, signal),
@@ -210,6 +186,14 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 report.log(&self.logger, "Unhandled route error");
                 internal_server_error()
             }
+        };
+        let publication = if scoped_page && response.status().is_success() {
+            page_guard
+                .get()
+                .cloned()
+                .unwrap_or_else(|| Rc::new(|| Err(scope_denied())))
+        } else {
+            target_assertion
         };
         if publication().is_err() {
             return Some(cli_response(if mutation {
@@ -325,7 +309,7 @@ impl HttpControllerCliRoutes {
     }
 }
 
-fn scope_denied() -> DomainError {
+pub(crate) fn scope_denied() -> DomainError {
     DomainError::new(
         ErrorCode::CLI_ACCESS_DENIED,
         "CLI operation is outside this executor's target scope",

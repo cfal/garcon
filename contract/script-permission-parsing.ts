@@ -41,7 +41,7 @@ function hasOnly(value: object, keys: readonly string[]): boolean {
 
 const ruleKeys = new Set<string>(SCRIPT_PERMISSION_KEYS);
 const cliKeys = new Set<string>(CLI_PERMISSION_KEYS);
-const maxOperationBytes = 12 * 1024;
+const maxOperationBytes = 72 * 1024;
 const maxOperationDetails = 32;
 const maxSessionGrants = 16;
 function isRuleKey(key: string): key is ScriptPermissionKey {
