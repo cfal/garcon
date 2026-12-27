@@ -78,7 +78,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 ## Find and manage chats
 
 - `chat_id()` returns the emitting chat ID.
-- `list_children(*, limit?, offset?)` lists direct children of this chat and
+- `list_child_chats(*, limit?, offset?)` lists direct children of this chat and
   needs no rule. It includes archived children.
   `list_chats(*, filter?, limit?, offset?)` lists chats in executor scope and
   needs `read_chats`, for example with `list_chats(filter="title:review")`.
@@ -437,14 +437,14 @@ return start_child_chat(
 
 ## Saved workflows
 
-With scripts enabled, use `list_workflows()` to find an ID and `get_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
+With scripts enabled, use `list_saved_workflows()` to find an ID and `get_saved_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
 
 ```python
-saved = get_workflow(workflow_id)
-return update_workflow(workflow_id, new_source, expected_revision=saved["revision"])
+saved = get_saved_workflow(workflow_id)
+return update_saved_workflow(workflow_id, new_source, expected_revision=saved["revision"])
 ```
 
-`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_workflow` returns the source and an `error` so you can repair it. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+`create_saved_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_saved_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_saved_workflow` returns the source and an `error` so you can repair it. `delete_saved_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
 
 The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
 
@@ -454,7 +454,7 @@ Workflow steps take records for `model=` and `project=`. Use a typed input or a 
 
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
 
-Use `list_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
+Use `list_saved_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
 
 ```python
 return start_child_workflow(workflow="Release notes", inputs={"version": "1.2"}, ref="release")

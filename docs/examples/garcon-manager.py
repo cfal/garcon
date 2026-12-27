@@ -2,7 +2,7 @@ ROSTER = "garcon_manager_roster"
 
 
 def garcon_manager_init():
-    children = list_children(limit=100)
+    children = list_child_chats(limit=100)
     if "next_offset" in children:
         return {"error": "Inspect all child pages before managing this team"}
     roster = {}
@@ -53,7 +53,7 @@ preamble(
     description="Coordinate direct children by label.",
     groups={
         "default": {
-            "guidance": "Run garcon_manager_init() first. Use add_agent(label, task) once per new label, message_team(label, body) for follow-ups and remove_agent(label) only for idle members. Archiving keeps the child in list_children() with archived set to True, so the roster skips it. Investigate uncertain delivery before retrying.",
+            "guidance": "Run garcon_manager_init() first. Use add_agent(label, task) once per new label, message_team(label, body) for follow-ups and remove_agent(label) only for idle members. Archiving keeps the child in list_child_chats() with archived set to True, so the roster skips it. Investigate uncertain delivery before retrying.",
             "exports": [garcon_manager_init, add_agent, message_team, remove_agent],
         },
         "member": {

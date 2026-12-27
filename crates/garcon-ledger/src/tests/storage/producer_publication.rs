@@ -644,7 +644,10 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
                 "persistStatus":"unchanged",
                 "effects":[
                     {"kind":"start_chat","callIndex":0,"status":"accepted","chatId":"1796000000000001","turnId":"11111111-1111-4111-8111-111111111112"},
-                    {"kind":"ticket_write","callIndex":1,"status":"accepted","ref":"ticket-write","receipt":{"storeId":"store","ticketId":"G-1","revision":1,"collectionRevision":1,"status":"open"}}
+                    {"kind":"ticket_write","callIndex":1,"status":"accepted","ref":"ticket-write","receipt":{"storeId":"store","ticketId":"G-1","revision":1,"collectionRevision":1,"status":"open"}},
+                    {"kind":"workspace","callIndex":2,"status":"accepted","operation":"create_workflow"},
+                    {"kind":"workspace","callIndex":3,"status":"accepted","operation":"update_workflow"},
+                    {"kind":"workspace","callIndex":4,"status":"accepted","operation":"delete_workflow"}
                 ]
             });
             let result = format!("<garcon-script-result>\n{payload}\n</garcon-script-result>");
@@ -664,6 +667,7 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
             assert_eq!(imported["requestOrdinal"], 72.0);
             assert_eq!(imported["status"], "ok");
             assert_eq!(imported["returnKind"], "value");
+            assert_eq!(imported["effectCount"], 5.0);
             assert!(imported.get("invocationId").is_none());
             ledger.replace_with_imported(&drafts).await;
             let public = ledger.project_after_reopen().await;

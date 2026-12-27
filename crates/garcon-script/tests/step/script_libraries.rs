@@ -86,8 +86,8 @@ fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_childr
     };
     record(
         &mut script,
-        json!({"kind":"list_children","limit":100,"offset":0}),
-        json!({"kind":"list_children","items":[{
+        json!({"kind":"list_child_chats","limit":100,"offset":0}),
+        json!({"kind":"list_child_chats","items":[{
             "chat_id":"1700000000000009","executor_id":"local","title":"Synthetic",
             "agent_id":"codex","project_path":"/synthetic","tags":[],"pinned":false,"unread":false,"archived":true,"ref":"team-review","phase":"idle"
         }],"total":1}),

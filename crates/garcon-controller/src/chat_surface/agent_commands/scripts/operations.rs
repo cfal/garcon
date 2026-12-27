@@ -370,17 +370,17 @@ impl Operations {
             ScriptCall::ChatId
             | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
-            | ScriptCall::GetWorkflow(_)
-            | ScriptCall::CreateWorkflow(_)
-            | ScriptCall::UpdateWorkflow(_)
-            | ScriptCall::DeleteWorkflow(_)
-            | ScriptCall::ListWorkflows { .. }
+            | ScriptCall::GetSavedWorkflow(_)
+            | ScriptCall::CreateSavedWorkflow(_)
+            | ScriptCall::UpdateSavedWorkflow(_)
+            | ScriptCall::DeleteSavedWorkflow(_)
+            | ScriptCall::ListSavedWorkflows { .. }
             | ScriptCall::ListChildWorkflows { .. }
             | ScriptCall::GetChildWorkflow { .. }
             | ScriptCall::AnswerChildWorkflow { .. }
             | ScriptCall::RetryChildWorkflow { .. }
             | ScriptCall::StopChildWorkflow { .. }
-            | ScriptCall::ListChildren { .. }
+            | ScriptCall::ListChildChats { .. }
             | ScriptCall::SearchTranscripts(_)
             | ScriptCall::ListPreambles(_)
             | ScriptCall::TicketRead { .. }
@@ -434,18 +434,18 @@ impl Operations {
                     self.start_chat(&request, start, admission).await
                 }
                 ScriptCall::StartChildWorkflow(_)
-                | ScriptCall::GetWorkflow(_)
-                | ScriptCall::CreateWorkflow(_)
-                | ScriptCall::UpdateWorkflow(_)
-                | ScriptCall::DeleteWorkflow(_)
-                | ScriptCall::ListWorkflows { .. }
+                | ScriptCall::GetSavedWorkflow(_)
+                | ScriptCall::CreateSavedWorkflow(_)
+                | ScriptCall::UpdateSavedWorkflow(_)
+                | ScriptCall::DeleteSavedWorkflow(_)
+                | ScriptCall::ListSavedWorkflows { .. }
                 | ScriptCall::ListChildWorkflows { .. }
                 | ScriptCall::GetChildWorkflow { .. }
                 | ScriptCall::AnswerChildWorkflow { .. }
                 | ScriptCall::RetryChildWorkflow { .. }
                 | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
                 ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-                ScriptCall::ListChildren { limit, offset } => {
+                ScriptCall::ListChildChats { limit, offset } => {
                     self.list_chats(
                         &request,
                         &garcon_contract::workspace_reads::ListChatsRequest {

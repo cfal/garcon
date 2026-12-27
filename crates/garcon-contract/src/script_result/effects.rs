@@ -196,9 +196,9 @@ impl ScriptEffect {
                 matches!(status, Accepted | Rejected | Unknown)
                     && matches!(
                         operation,
-                        Function::CreateWorkflow
-                            | Function::UpdateWorkflow
-                            | Function::DeleteWorkflow
+                        Function::CreateSavedWorkflow
+                            | Function::UpdateSavedWorkflow
+                            | Function::DeleteSavedWorkflow
                             | Function::StartChildWorkflow
                             | Function::AnswerChildWorkflow
                             | Function::RetryChildWorkflow

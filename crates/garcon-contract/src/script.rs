@@ -413,14 +413,14 @@ pub enum ScriptCall {
     StopChildChat(ScriptChildTarget),
     DeleteChildChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
-    ListWorkflows {
+    ListSavedWorkflows {
         limit: u32,
         offset: u64,
     },
-    GetWorkflow(ScriptGetWorkflow),
-    CreateWorkflow(ScriptCreateWorkflow),
-    UpdateWorkflow(ScriptUpdateWorkflow),
-    DeleteWorkflow(ScriptDeleteWorkflow),
+    GetSavedWorkflow(ScriptGetSavedWorkflow),
+    CreateSavedWorkflow(ScriptCreateSavedWorkflow),
+    UpdateSavedWorkflow(ScriptUpdateSavedWorkflow),
+    DeleteSavedWorkflow(ScriptDeleteSavedWorkflow),
     StartChildWorkflow(Box<ScriptStartWorkflow>),
     ListChildWorkflows {
         limit: u32,
@@ -445,7 +445,7 @@ pub enum ScriptCall {
     StopChildWorkflow {
         run_id: crate::chat_id::ChatId,
     },
-    ListChildren {
+    ListChildChats {
         limit: u32,
         offset: u64,
     },
@@ -617,18 +617,18 @@ pub enum ScriptCallResult {
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
-    ListWorkflows(WorkflowPage<SavedWorkflow>),
-    GetWorkflow(WorkflowSource),
-    CreateWorkflow(SavedWorkflow),
-    UpdateWorkflow(SavedWorkflow),
-    DeleteWorkflow(SavedWorkflow),
+    ListSavedWorkflows(WorkflowPage<SavedWorkflow>),
+    GetSavedWorkflow(WorkflowSource),
+    CreateSavedWorkflow(SavedWorkflow),
+    UpdateSavedWorkflow(SavedWorkflow),
+    DeleteSavedWorkflow(SavedWorkflow),
     StartChildWorkflow(WorkflowReceipt),
     ListChildWorkflows(WorkflowPage<WorkflowSummary>),
     GetChildWorkflow(Box<ScriptWorkflowRun>),
     AnswerChildWorkflow(WorkflowReceipt),
     RetryChildWorkflow(WorkflowReceipt),
     StopChildWorkflow(WorkflowReceipt),
-    ListChildren(ScriptChatListPage),
+    ListChildChats(ScriptChatListPage),
     ListChats(ScriptChatListPage),
     SearchTranscripts(
         #[serde(deserialize_with = "crate::chat_search::deserialize_workspace_search")]

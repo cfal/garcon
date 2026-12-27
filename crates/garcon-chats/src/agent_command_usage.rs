@@ -144,9 +144,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::StopChildWorkflow { .. } => Self::Stop,
             ScriptCall::GetChildWorkflow { .. }
             | ScriptCall::ListChildWorkflows { .. }
-            | ScriptCall::GetWorkflow(_)
-            | ScriptCall::ListWorkflows { .. }
-            | ScriptCall::ListChildren { .. } => Self::ListChildren,
+            | ScriptCall::GetSavedWorkflow(_)
+            | ScriptCall::ListSavedWorkflows { .. }
+            | ScriptCall::ListChildChats { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
@@ -164,9 +164,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ListSchedules(_)
             | ScriptCall::GetSchedule(_)
             | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,
-            ScriptCall::CreateWorkflow(_)
-            | ScriptCall::UpdateWorkflow(_)
-            | ScriptCall::DeleteWorkflow(_) => Self::ManageWorkflows,
+            ScriptCall::CreateSavedWorkflow(_)
+            | ScriptCall::UpdateSavedWorkflow(_)
+            | ScriptCall::DeleteSavedWorkflow(_) => Self::ManageWorkflows,
             ScriptCall::CreateSchedule(_)
             | ScriptCall::UpdateSchedule(_)
             | ScriptCall::EnableSchedule(_)

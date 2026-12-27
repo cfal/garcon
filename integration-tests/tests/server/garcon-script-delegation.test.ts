@@ -44,7 +44,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     expect(typeof launch.turnId).toBe('string');
     const first = { chat_id: launch.chatId, turn_id: launch.turnId };
     await withTimeout(slow.received, 15_000, () => 'Missing slow child request');
-    expect(await run('return list_children()')).toMatchObject({
+    expect(await run('return list_child_chats()')).toMatchObject({
       status: 'ok', value: { items: [{ ...first, ref: 'slow', phase: 'running' }] },
     });
     const fast = openAi.holdNext({ lastUserText: 'Synthetic fast task' });

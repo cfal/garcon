@@ -618,7 +618,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         };
 
         let prior = query(&projector).await;
-        assert!(matches!(prior.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.is_empty()));
+        assert!(matches!(prior.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.is_empty()));
         let prior = prior.disclosure.unwrap();
         let revision = registry.ownership_revision();
         add_chat(&registry, CHILD, Some(SOURCE));
@@ -626,14 +626,14 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(prior());
 
         let current = query(&projector).await;
-        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && !page.items[0].archived && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
+        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && !page.items[0].archived && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
         let current = current.disclosure.unwrap();
         add_chat(&registry, OTHER, Some(SOURCE));
         assert!(current());
 
         settings.archived_child.set(true);
         let archived = empty_projector(&registry, settings.clone()).await;
-        assert!(matches!(query(&archived).await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 2
+        assert!(matches!(query(&archived).await.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.len() == 2
             && page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.archived && item.reference.as_deref() == Some("job-1") && item.turn_id.as_deref() == Some("turn-1"))
             && page.items.iter().any(|item| item.chat_id.as_str() == OTHER && !item.archived)));
         settings.archived_child.set(false);
@@ -642,7 +642,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert!(!current());
         registry.set_delegation_parent_phased(CHILD, Some(ChatId::parse_str(SOURCE).unwrap())).await.unwrap().unwrap();
         assert!(!current());
-        assert!(matches!(query(&projector).await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
+        assert!(matches!(query(&projector).await.answer, Ok(ScriptCallResult::ListChildChats(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
         assert!(prior());
         rule.set(ScriptPermissionValue::Deny);
         assert!(!prior());

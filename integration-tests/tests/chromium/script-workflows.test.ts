@@ -70,12 +70,12 @@ workflow(name="Review", run=run)`;
       requestId: crypto.randomUUID(), definitionId: 'review', name: 'Review',
       bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': source } },
     });
-    const get = 'return get_workflow("review")';
+    const get = 'return get_saved_workflow("review")';
     await run(get);
     await integration.client.updateSessionName(chatId, 'Plan the release');
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const feed = page.locator('[data-chat-feed-content]');
-    const update = `return update_workflow("review", r"""${changed}""", expected_revision=1)`;
+    const update = `return update_saved_workflow("review", r"""${changed}""", expected_revision=1)`;
     const decide = (name: string) => async () => {
       await expect(feed.getByText("Update workflow 'Review'?", { exact: true })).toBeVisible();
       await expect(feed.getByText(/Version 1, saved .*in the browser/)).toBeVisible();

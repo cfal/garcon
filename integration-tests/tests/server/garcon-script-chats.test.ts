@@ -117,13 +117,13 @@ test('list_models lets a script continue past an unavailable catalog but rejects
   });
 }, 90_000);
 
-test('list_children shows own child metadata without read_chats', async () => {
+test('list_child_chats shows own child metadata without read_chats', async () => {
   await withIntegrationFixture('script-child-metadata', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'child metadata');
     const child = await run('return start_child_chat("Synthetic child", tags=["child"])') as { value: { chat_id: string; turn_id: string } };
     await fixture.client.waitForTurnTerminal(child.value.chat_id, child.value.turn_id);
     expect(await run('return list_chats()')).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
-    expect(await run('return list_children()')).toMatchObject({
+    expect(await run('return list_child_chats()')).toMatchObject({
       status: 'ok', value: { total: 1, items: [{
         chat_id: child.value.chat_id, project_path: fixture.executionDirs.project, tags: ['child'],
         provider_id: fixture.directAgents.openAi.provider.providerId, phase: 'idle',
@@ -271,13 +271,13 @@ test('Python chat lookups expose catalog fields, previews, scope and native sess
     expect(started.status).toBe('ok');
     const childId = started.value.chat_id;
     expect((await client.waitForTurnTerminal(childId, started.value.turn_id)).type).toBe('agent-run-finished');
-    const childrenBefore = await run('return list_children(limit=50)') as { value: { items: ListedItem[] } };
+    const childrenBefore = await run('return list_child_chats(limit=50)') as { value: { items: ListedItem[] } };
     expect(childrenBefore.value.items).toContainEqual(expect.objectContaining({
       chat_id: childId, parent_chat_id: chatId, ref: 'lookup-child', turn_id: started.value.turn_id,
       project_path: executionDirs.project, archived: false,
     }));
     expect(await run(`return archive_chat(chat_id="${childId}")`)).toMatchObject({ status: 'ok', value: { chat_id: childId } });
-    const childrenAfter = await run('return list_children(limit=50)') as { value: { items: ListedItem[] } };
+    const childrenAfter = await run('return list_child_chats(limit=50)') as { value: { items: ListedItem[] } };
     expect(childrenAfter.value.items).toContainEqual(expect.objectContaining({ chat_id: childId, archived: true }));
 
     const details = await client.get<{ agentSessionId: string | null; agentId?: string }>(`/api/v1/chats/details?chatId=${chatId}`);
@@ -403,7 +403,7 @@ test('Python list_preambles returns selectable metadata without contents', async
   });
 }, 120_000);
 
-test('list_children ends a page at the 64 KiB limit with next_offset and no page envelope', async () => {
+test('list_child_chats ends a page at the 64 KiB limit with next_offset and no page envelope', async () => {
   await withIntegrationFixture('script-child-byte-pages', async fixture => {
     const { client } = fixture;
     const chatId = fixture.newChatId();
@@ -423,7 +423,7 @@ test('list_children ends a page at the 64 KiB limit with next_offset and no page
     type Page = { status: string; value: { items: Array<{ chat_id: string }>; total: number; next_offset?: number } };
     let first: Page | undefined;
     for (let attempt = 0; attempt < 60; attempt++) {
-      const page = await run('return list_children(limit=100)') as Page;
+      const page = await run('return list_child_chats(limit=100)') as Page;
       if (page.value.items.length > 0 && page.value.items.length < created.length) {
         first = page;
         break;
@@ -438,7 +438,7 @@ test('list_children ends a page at the 64 KiB limit with next_offset and no page
     for (const absent of ['page', 'has_more', 'offset', 'limit']) expect(firstValue).not.toHaveProperty(absent);
     expect(Buffer.byteLength(JSON.stringify(firstValue))).toBeLessThanOrEqual(65_536);
 
-    const second = await run(`return list_children(limit=100, offset=${firstValue.next_offset})`) as Page;
+    const second = await run(`return list_child_chats(limit=100, offset=${firstValue.next_offset})`) as Page;
     expect(second.value.total).toBe(created.length);
     expect(second.value.next_offset).toBeUndefined();
     const ids = [...firstValue.items, ...second.value.items].map(item => item.chat_id);
