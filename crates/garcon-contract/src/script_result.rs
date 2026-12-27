@@ -39,9 +39,11 @@ pub enum ScriptResultStatus {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ScriptPersistStatus {
+pub enum ScriptChatDataStatus {
     Unchanged,
     Committed,
+    #[serde(rename = "partlySaved")]
+    PartlySaved,
     Discarded,
     Conflict,
     Unknown,
@@ -56,7 +58,8 @@ pub enum ScriptErrorPhase {
     Host,
     Limit,
     Result,
-    Persist,
+    #[serde(rename = "chat_data")]
+    ChatData,
     Transport,
 }
 
@@ -114,7 +117,8 @@ pub struct ScriptResultEnvelope {
     pub request_ordinal: u64,
     pub status: ScriptResultStatus,
     effects: Vec<ScriptEffect>,
-    pub persist_status: ScriptPersistStatus,
+    #[serde(alias = "persistStatus")]
+    pub chat_data_status: ScriptChatDataStatus,
     #[serde(
         default = "silent",
         skip_serializing_if = "is_silent",
@@ -160,14 +164,14 @@ impl ScriptResultEnvelope {
         view: String,
         ordinal: u64,
         value: ScriptReturn,
-        persist: ScriptPersistStatus,
+        chat_data: ScriptChatDataStatus,
     ) -> Self {
         Self {
             request_view_id: view,
             request_ordinal: ordinal,
             status: ScriptResultStatus::Ok,
             effects: Vec::new(),
-            persist_status: persist,
+            chat_data_status: chat_data,
             value,
             error: None,
         }
@@ -177,18 +181,18 @@ impl ScriptResultEnvelope {
         view: String,
         ordinal: u64,
         error: ScriptResultError,
-        persist: ScriptPersistStatus,
+        chat_data: ScriptChatDataStatus,
     ) -> Self {
         Self {
             request_view_id: view,
             request_ordinal: ordinal,
-            status: if persist == ScriptPersistStatus::Unknown {
+            status: if chat_data == ScriptChatDataStatus::Unknown {
                 ScriptResultStatus::Unknown
             } else {
                 ScriptResultStatus::Error
             },
             effects: Vec::new(),
-            persist_status: persist,
+            chat_data_status: chat_data,
             value: ScriptReturn::Silent,
             error: Some(error),
         }
@@ -230,8 +234,8 @@ impl ScriptResultEnvelope {
         match (self.status, &self.error, &self.value) {
             (ScriptResultStatus::Ok, None, value) => {
                 matches!(
-                    self.persist_status,
-                    ScriptPersistStatus::Unchanged | ScriptPersistStatus::Committed
+                    self.chat_data_status,
+                    ScriptChatDataStatus::Unchanged | ScriptChatDataStatus::Committed
                 ) && match value {
                     ScriptReturn::Value(value) => {
                         value.depth_is_valid(0)
@@ -246,8 +250,8 @@ impl ScriptResultEnvelope {
                 ScriptReturn::Silent,
             ) => {
                 error.is_valid()
-                    && self.persist_status != ScriptPersistStatus::Committed
-                    && (self.persist_status != ScriptPersistStatus::Unknown
+                    && self.chat_data_status != ScriptChatDataStatus::Committed
+                    && (self.chat_data_status != ScriptChatDataStatus::Unknown
                         || self.status == ScriptResultStatus::Unknown)
             }
             _ => false,

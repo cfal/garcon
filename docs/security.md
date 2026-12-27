@@ -113,6 +113,17 @@ entry and a client-supplied value would otherwise select a fresh quota.
 
 ## Executor Trust Boundary
 
+Garcon Script sends the chat’s `chat_data` dictionary to the selected
+executor. It is plain text. Keep secrets out of it and check permissions
+again before acting on stored identifiers.
+
+Shared preamble data can influence more privileged chats on other executors.
+A selected group that reads data receives a copy on its executor. The
+controller verifies that a write belongs to a selected preamble whose group
+contains that operation. Within that set the controller trusts the executor
+to identify the caller. The `preamble_data` rule requires individual approval
+unless it is Allow and the agent runs its own tools in Bypass Permissions.
+
 An executor is a trusted host/OS-account boundary, not a sandbox for mutually
 untrusted agents. Provider subprocesses, native sessions, files, Git operations,
 and terminals run with that worker account's authority. Other processes under

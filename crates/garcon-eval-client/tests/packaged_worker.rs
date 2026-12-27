@@ -13,7 +13,7 @@ fn begin() -> Command {
             libraries: vec![],
             source: "return 6 * 7".into(),
             args: decode(b"{}", BEGIN_LIMIT).unwrap(),
-            persist: None,
+            chat_data: None,
         }),
     }
 }
@@ -24,7 +24,7 @@ fn pressure() -> Command {
             libraries: vec![],
             source: "return 1".into(),
             args: vec![0; 3_900_000].into(),
-            persist: None,
+            chat_data: None,
         }),
     }
 }

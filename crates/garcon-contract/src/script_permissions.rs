@@ -39,10 +39,11 @@ pub enum ScriptPermissionKey {
     Workflows,
     ReadTickets,
     WriteTickets,
+    PreambleData,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -58,6 +59,7 @@ impl ScriptPermissionKey {
         Self::Workflows,
         Self::ReadTickets,
         Self::WriteTickets,
+        Self::PreambleData,
     ];
 
     pub const fn read_only(self) -> ScriptPermissionValue {
@@ -78,6 +80,7 @@ impl ScriptPermissionKey {
             | Self::ForkChat
             | Self::Schedules
             | Self::Workflows
+            | Self::PreambleData
             | Self::WriteTickets => ScriptPermissionValue::Ask,
             Self::ArchiveChildChat
             | Self::ReadChats
@@ -107,7 +110,7 @@ pub enum ScriptPreset {
 
 const EARLIER_RULES: [&str; 28] = [
     "chat_id",
-    "persist",
+    "chat_data",
     "list_children",
     "start_chat",
     "resume_chat",
@@ -143,7 +146,9 @@ impl ScriptPreset {
             let known = key == "change_target" || EARLIER_RULES.contains(&key.as_str());
             known
                 && match value.as_str() {
-                    Some("ask") => !matches!(key.as_str(), "chat_id" | "persist" | "list_children"),
+                    Some("ask") => {
+                        !matches!(key.as_str(), "chat_id" | "chat_data" | "list_children")
+                    }
                     value => matches!(value, Some("global" | "deny" | "allow")),
                 }
         });

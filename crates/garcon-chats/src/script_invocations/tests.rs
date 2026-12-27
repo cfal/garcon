@@ -44,7 +44,7 @@ struct Fake {
     calls: Cell<usize>,
     deny_chat_id: Cell<bool>,
     finish_gate: RefCell<Option<Rc<Notify>>>,
-    persist: Cell<bool>,
+    chat_data: Cell<bool>,
     host_approval_wait: Cell<Duration>,
 }
 
@@ -58,8 +58,8 @@ impl ScriptInvocationPorts for Fake {
         !self.deny_chat_id.get()
     }
 
-    fn allows_persist(&self, _origin: &ScriptInvocationOrigin) -> bool {
-        self.persist.get()
+    fn allows_chat_data(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        self.chat_data.get()
     }
 
     async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
@@ -68,6 +68,12 @@ impl ScriptInvocationPorts for Fake {
         if !pending.is_zero() {
             tokio::time::advance(pending).await;
             request.budget.exclude_approval_wait(pending);
+        }
+        if let Err(error) = request.save_chat_data().await {
+            return ScriptHostOutcome {
+                answer: Err(error),
+                ..ScriptHostOutcome::disabled()
+            };
         }
         self.host_outcomes
             .borrow_mut()
@@ -130,7 +136,7 @@ impl ScriptInvocationPorts for Fake {
     }
 }
 
-struct PersistFixture {
+struct ChatDataFixture {
     ledger: Rc<TranscriptLedgerStore>,
     state: Rc<ScriptStateStore>,
     origin: ScriptInvocationOrigin,
@@ -138,7 +144,7 @@ struct PersistFixture {
     _root: tempfile::TempDir,
 }
 
-impl PersistFixture {
+impl ChatDataFixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let ledger = Rc::new(
@@ -204,7 +210,7 @@ fn assert_failure(
     code: &str,
     phase: ScriptErrorPhase,
     status: ScriptResultStatus,
-    persist: ScriptPersistStatus,
+    chat_data: ScriptChatDataStatus,
 ) {
     let results = ports.results.borrow();
     let [(1, result)] = results.as_slice() else {
@@ -217,35 +223,35 @@ fn assert_failure(
     assert_eq!(error.code, code);
     assert_eq!(error.phase, phase);
     assert_eq!(result.status, status);
-    assert_eq!(result.persist_status, persist);
+    assert_eq!(result.chat_data_status, chat_data);
     assert_eq!(result.value, ScriptReturn::Silent);
     assert_eq!(result.result_control().unwrap().effect_count, 0);
     assert!(result.to_control_input().is_some());
 }
 
 #[tokio::test]
-async fn corrupt_persist_refuses_invocation_before_worker_or_host_access() {
+async fn corrupt_chat_data_refuses_invocation_before_worker_or_host_access() {
     LocalSet::new()
         .run_until(async {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let corrupt = b"{";
             std::fs::write(&fixture.path, corrupt).unwrap();
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             let log = Rc::new(UsageLog::default());
             let scripts = ScriptInvocations::with_usage(
                 ports.clone(),
                 Some(fixture.state.clone()),
                 Rc::new(ScriptUsage::with_logger(log.clone())),
             );
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("chat_data['saved'] = True")));
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
             assert_failure(
                 &ports,
-                "STATE_CORRUPT",
-                ScriptErrorPhase::Persist,
+                "CHAT_DATA_CORRUPT",
+                ScriptErrorPhase::ChatData,
                 ScriptResultStatus::Error,
-                ScriptPersistStatus::Discarded,
+                ScriptChatDataStatus::Discarded,
             );
             assert!(ports.requests.borrow().is_empty());
             assert_eq!(ports.calls.get(), 0);
@@ -254,7 +260,7 @@ async fn corrupt_persist_refuses_invocation_before_worker_or_host_access() {
                 log.0
                     .borrow()
                     .iter()
-                    .any(|line| line == "state_failure kind=Load count=1")
+                    .any(|line| line == "chat_data_failure kind=Load count=1")
             );
             fixture.close(&scripts).await;
         })
@@ -262,29 +268,29 @@ async fn corrupt_persist_refuses_invocation_before_worker_or_host_access() {
 }
 
 #[tokio::test]
-async fn persist_commit_reports_conflict_or_unknown_without_replaying_the_script() {
+async fn chat_data_commit_reports_conflict_or_unknown_without_replaying_the_script() {
     LocalSet::new().run_until(async {
         for conflict in [true, false] {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let key = &fixture.origin.ledger_key;
             let view = &fixture.origin.view_id;
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             ports.pause.set(true);
             let proposed = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
             let concurrent = ScriptObject::from([("other".into(), ScriptValue::Bool(true))]);
             ports.replies.borrow_mut().push_back(ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Bool(true)),
-                persist: Some(proposed.clone()),
+                chat_data: Some(proposed.clone()),
             });
             let log = Rc::new(UsageLog::default());
             let scripts = ScriptInvocations::with_usage(ports.clone(), Some(fixture.state.clone()), Rc::new(ScriptUsage::with_logger(log.clone())));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True; return True")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("chat_data['saved'] = True; return True")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
-            assert!(matches!(&ports.requests.borrow()[0].1.profile, ScriptProfile::Interactive { persist: Some(data), .. } if data.is_empty()));
+            assert!(matches!(&ports.requests.borrow()[0].1.profile, ScriptProfile::Interactive { chat_data: Some(data), .. } if data.is_empty()));
             let sync_fault = if conflict {
                 let initial = fixture.state.load(key, view).await.unwrap();
-                assert_eq!(fixture.state.commit(key, view, &initial, concurrent.clone(), Rc::new(|| true)).await, Ok(ScriptPersistStatus::Committed));
+                assert_eq!(fixture.state.commit(key, view, &initial, concurrent.clone(), Rc::new(|| true)).await.unwrap().revision, 1);
                 None
             } else {
                 Some(fail_directory_sync(fixture.path.parent().unwrap()))
@@ -292,18 +298,18 @@ async fn persist_commit_reports_conflict_or_unknown_without_replaying_the_script
             ports.gate.notify_one();
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
             drop(sync_fault);
-            let (code, status, persist, usage, saved) = if conflict {
-                ("STATE_CONFLICT", ScriptResultStatus::Error, ScriptPersistStatus::Conflict, "CommitConflict", concurrent)
+            let (code, status, chat_data, usage, saved) = if conflict {
+                ("CHAT_DATA_CONFLICT", ScriptResultStatus::Error, ScriptChatDataStatus::Conflict, "CommitConflict", concurrent)
             } else {
-                ("STATE_WRITE_UNKNOWN", ScriptResultStatus::Unknown, ScriptPersistStatus::Unknown, "CommitUnknown", proposed)
+                ("CHAT_DATA_WRITE_UNKNOWN", ScriptResultStatus::Unknown, ScriptChatDataStatus::Unknown, "CommitUnknown", proposed)
             };
-            assert_failure(&ports, code, ScriptErrorPhase::Persist, status, persist);
+            assert_failure(&ports, code, ScriptErrorPhase::ChatData, status, chat_data);
             assert_eq!(ports.requests.borrow().len(), 1);
             assert_eq!(ports.calls.get(), 0);
             let snapshot = fixture.state.load(key, view).await.unwrap();
             assert_eq!(snapshot.revision, 1);
             assert_eq!(snapshot.data, saved);
-            assert!(log.0.borrow().iter().any(|line| line == &format!("state_failure kind={usage} count=1")));
+            assert!(log.0.borrow().iter().any(|line| line == &format!("chat_data_failure kind={usage} count=1")));
             fixture.close(&scripts).await;
         }
     }).await;
@@ -316,6 +322,7 @@ async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
             let ports = Rc::new(Fake::default());
             ports.deny_chat_id.set(true);
             ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                chat_data: None,
                 index: 0,
                 call: ScriptCall::ChatId,
             });
@@ -333,7 +340,7 @@ async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
                 "PERMISSION_DENIED",
                 ScriptErrorPhase::Host,
                 ScriptResultStatus::Error,
-                ScriptPersistStatus::Unchanged,
+                ScriptChatDataStatus::Unchanged,
             );
             {
                 let results = ports.results.borrow();
@@ -367,7 +374,7 @@ async fn sixteen_large_reads_replay_and_commit() {
 }
 
 #[tokio::test]
-async fn over_budget_reads_discard_persist_before_the_next_step() {
+async fn over_budget_reads_discard_chat_data_before_the_next_step() {
     large_read_replay(true).await;
 }
 
@@ -381,13 +388,13 @@ async fn large_read_replay(over_budget: bool) {
 
     LocalSet::new()
         .run_until(async {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             let chat_id: ChatId = fixture.origin.ledger_key.chat_id().parse().unwrap();
             let view_id = fixture.origin.view_id.to_string();
             let source = concat!(
-                "persist['saved'] = True\n",
+                "chat_data['saved'] = True\n",
                 "for i in range(1, 17): read_chat('1796000000000001', ordinal=i)\n",
                 "return True"
             );
@@ -444,10 +451,11 @@ async fn large_read_replay(over_budget: bool) {
                     call_digest: call.digest().unwrap(),
                     outcome,
                 });
-                ports
-                    .replies
-                    .borrow_mut()
-                    .push_back(ScriptStepReply::Need { index, call });
+                ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                    chat_data: Some(ScriptObject::new()),
+                    index,
+                    call,
+                });
                 ports
                     .host_outcomes
                     .borrow_mut()
@@ -460,7 +468,7 @@ async fn large_read_replay(over_budget: bool) {
             }
             ports.replies.borrow_mut().push_back(ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Bool(true)),
-                persist: Some(ScriptObject::from([(
+                chat_data: Some(ScriptObject::from([(
                     "saved".into(),
                     ScriptValue::Bool(true),
                 )])),
@@ -476,7 +484,7 @@ async fn large_read_replay(over_budget: bool) {
                     version: SCRIPT_VERSION,
                     source: source.into(),
                     profile: ScriptProfile::Interactive {
-                        persist: Some(ScriptObject::new()),
+                        chat_data: Some(ScriptObject::new()),
                         args: None,
                     },
                     answers: answers.clone(),
@@ -485,7 +493,7 @@ async fn large_read_replay(over_budget: bool) {
             ));
 
             let scripts =
-                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+                ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
             assert!(scripts.enqueue(&fixture.origin, 1, "", Ok(source)));
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
             if over_budget {
@@ -494,7 +502,7 @@ async fn large_read_replay(over_budget: bool) {
                     "SCRIPT_TOO_LARGE",
                     ScriptErrorPhase::Limit,
                     ScriptResultStatus::Error,
-                    ScriptPersistStatus::Discarded,
+                    ScriptChatDataStatus::Discarded,
                 );
             } else {
                 assert_eq!(ports.results.borrow()[0].1.status, ScriptResultStatus::Ok);
@@ -524,9 +532,9 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
 
     LocalSet::new()
         .run_until(async {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             ports.pause.set(true);
             let child = ChatId::parse_str("1796000000000002").unwrap();
             let current = Rc::new(Cell::new(true));
@@ -564,11 +572,11 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
-                ScriptStepReply::Need { index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
+                ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
-            let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
+            let scripts = ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); chat_data['child'] = roster['items'][0]['chat_id']; return stop_chat(chat_data['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
@@ -585,7 +593,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             ports.gate.notify_one();
 
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
-            assert_failure(&ports, "PERMISSION_DENIED", ScriptErrorPhase::Host, ScriptResultStatus::Error, ScriptPersistStatus::Discarded);
+            assert_failure(&ports, "PERMISSION_DENIED", ScriptErrorPhase::Host, ScriptResultStatus::Error, ScriptChatDataStatus::Discarded);
             assert_eq!(*ports.finished_with_current_disclosures.borrow(), [false]);
             let result = ports.results.borrow()[0].1.to_control_input().unwrap();
             assert!(!result.contains(child.as_str()));
@@ -605,13 +613,17 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
 
     LocalSet::new()
         .run_until(async {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             ports.host_approval_wait.set(Duration::from_secs(45));
             ports.unavailable_on_step.set(Some(2));
             let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
             ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                chat_data: Some(ScriptObject::from([(
+                    "saved".into(),
+                    ScriptValue::Bool(true),
+                )])),
                 index: 0,
                 call: ScriptCall::StopChildChat(ScriptChildTarget {
                     chat_id: child.clone(),
@@ -633,12 +645,12 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                     after_result: None,
                 });
             let scripts =
-                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+                ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
             assert!(scripts.enqueue(
                 &fixture.origin,
                 1,
                 "",
-                Ok("persist['saved'] = True; return stop_chat('1796000000000002')")
+                Ok("chat_data['saved'] = True; return stop_chat('1796000000000002')")
             ));
             while ports.results.borrow().is_empty() {
                 ports.next.notified().await;
@@ -652,10 +664,15 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                     panic!("expected one result")
                 };
                 assert_eq!(result.error.as_ref().unwrap().code, "STEP_UNAVAILABLE");
-                assert_eq!(result.persist_status, ScriptPersistStatus::Discarded);
+                assert_eq!(result.chat_data_status, ScriptChatDataStatus::PartlySaved);
                 assert_eq!(result.result_control().unwrap().effect_count, 1);
             }
-            assert!(!fixture.path.exists());
+            let saved = fixture
+                .state
+                .load(&fixture.origin.ledger_key, &fixture.origin.view_id)
+                .await
+                .unwrap();
+            assert_eq!(saved.data["saved"], ScriptValue::Bool(true));
             fixture.close(&scripts).await;
         })
         .await;
@@ -666,9 +683,9 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
     use garcon_contract::script::ScriptChildTarget;
     LocalSet::new()
         .run_until(async {
-            let fixture = PersistFixture::new().await;
+            let fixture = ChatDataFixture::new().await;
             let ports = Rc::new(Fake::default());
-            ports.persist.set(true);
+            ports.chat_data.set(true);
             ports.host_approval_wait.set(Duration::from_secs(45));
             let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
             ports
@@ -687,17 +704,18 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
             let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: Some(ScriptObject::new()),
                     index: 0,
                     call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child }),
                 },
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
-                    persist: Some(data.clone()),
+                    chat_data: Some(data.clone()),
                 },
             ]);
             let scripts =
-                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True")));
+                ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("chat_data['saved'] = True")));
             while ports.results.borrow().is_empty() {
                 ports.next.notified().await;
             }
@@ -754,7 +772,7 @@ fn full_run_of_max_recipient_message_receipts_fits_the_reserved_budget() {
             "DELIVERY_REFUSED",
             "Message refused.",
         ),
-        ScriptPersistStatus::Unchanged,
+        ScriptChatDataStatus::Unchanged,
     )
     .with_effects(effects);
     assert!(result.to_control_input().is_some());
@@ -794,6 +812,7 @@ async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
                 });
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: target }),
                 },
@@ -843,7 +862,7 @@ fn origin(run: &str) -> ScriptInvocationOrigin {
 fn done(result: ScriptReturn) -> ScriptStepReply {
     ScriptStepReply::Done {
         result,
-        persist: None,
+        chat_data: None,
     }
 }
 
@@ -865,6 +884,7 @@ async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
             let chat = origin("first-run");
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::ChatId,
                 },
@@ -918,10 +938,12 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
             let ports = Rc::new(Fake::default());
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 1,
                     call: ScriptCall::ChatId,
                 },
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::ListChildChats {
                         limit: 0,
@@ -931,7 +953,7 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
                 ScriptStepReply::Emitted { items: Vec::new() },
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
-                    persist: Some(ScriptObject::new()),
+                    chat_data: Some(ScriptObject::new()),
                 },
             ]);
             let scripts = ScriptInvocations::new(ports.clone());
@@ -1031,6 +1053,7 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
             let mut chat = origin("run");
             chat.libraries = Some(
                 vec![garcon_contract::script_library::ScriptLibrary {
+                    data: None,
                     id: "team".into(),
                     group: "default".into(),
                     exports: vec!["report".into()],
@@ -1259,47 +1282,47 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
         ),
         (
-            ScriptErrorCode::InvalidPersist,
+            ScriptErrorCode::InvalidChatData,
             value("NoneType", false),
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
             None,
             None,
         ),
         (
-            ScriptErrorCode::InvalidPersist,
+            ScriptErrorCode::InvalidChatData,
             value("int", true),
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store a dictionary key of type `int`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store a dictionary key of type `int`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
             None,
             None,
         ),
         (
-            ScriptErrorCode::InvalidPersist,
+            ScriptErrorCode::InvalidChatData,
             Some(Detail::NonFiniteNumber),
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store a non-finite float. Store a finite number or a string.",
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store a non-finite float. Store a finite number or a string.",
             None,
             None,
         ),
         (
-            ScriptErrorCode::InvalidPersist,
+            ScriptErrorCode::InvalidChatData,
             Some(Detail::IntegerRange),
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` cannot store an integer outside the signed 64-bit range.",
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` cannot store an integer outside the signed 64-bit range.",
             None,
             None,
         ),
         (
-            ScriptErrorCode::InvalidPersist,
+            ScriptErrorCode::InvalidChatData,
             None,
-            Phase::Persist,
-            "INVALID_PERSIST",
-            "`persist` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
+            Phase::ChatData,
+            "INVALID_CHAT_DATA",
+            "`chat_data` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
             None,
             None,
         ),
@@ -1481,7 +1504,7 @@ fn syntax_failures_name_the_construct_and_replacement() {
         assert!(message.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES);
     }
     let error = step_failure(
-        ScriptErrorCode::InvalidPersist,
+        ScriptErrorCode::InvalidChatData,
         None,
         Some(2),
         Some(ScriptFailureDetail::Syntax {
@@ -1491,10 +1514,10 @@ fn syntax_failures_name_the_construct_and_replacement() {
         0,
         "del",
     );
-    assert_eq!(error.phase, ScriptErrorPhase::Persist);
+    assert_eq!(error.phase, ScriptErrorPhase::ChatData);
     assert_eq!(
         error.message,
-        "`persist` cannot be deleted or replaced. Change its entries instead."
+        "`chat_data` cannot be deleted or replaced. Change its entries instead."
     );
 }
 
@@ -1692,7 +1715,7 @@ async fn limit_answer_queues_beyond_eight_without_overtaking_or_running() {
             let (ordinal, limit) = &results[8];
             assert_eq!(*ordinal, 26);
             assert_eq!(limit.status, ScriptResultStatus::Error);
-            assert_eq!(limit.persist_status, ScriptPersistStatus::Unchanged);
+            assert_eq!(limit.chat_data_status, ScriptChatDataStatus::Unchanged);
             assert_eq!(limit.value, ScriptReturn::Silent);
             let error = limit.error.as_ref().unwrap();
             assert_eq!(error.code, "COMMAND_LIMIT_REACHED");
@@ -2018,4 +2041,31 @@ fn unknown_call_refusal_points_to_instructions_without_name_suggestions() {
             );
         }
     }
+}
+
+#[test]
+fn executor_cannot_write_for_another_preamble_or_a_group_without_that_operation() {
+    let mut snapshots = HashMap::from([(
+        "selected".into(),
+        PreambleSnapshot {
+            title: "Example".into(),
+            reads: true,
+            sets: false,
+            deletes: true,
+            values: ScriptObject::new(),
+        },
+    )]);
+    for id in ["other", "selected"] {
+        let call = ScriptCall::SetPreambleData {
+            id: id.into(),
+            key: "key".into(),
+            value: ScriptValue::Bool(true),
+        };
+        assert!(preamble_write(&mut snapshots, &call).is_err());
+    }
+    let delete = ScriptCall::DeletePreambleData {
+        id: "selected".into(),
+        key: "key".into(),
+    };
+    assert!(preamble_write(&mut snapshots, &delete).unwrap().is_some());
 }

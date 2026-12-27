@@ -4,7 +4,7 @@ import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { completeScript, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
+import { completeScript, workflowDecision, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -13,11 +13,11 @@ const library = `def private_label():
     return "original"
 
 def remember():
-    persist["label"] = private_label()
-    return persist["label"]
+    chat_data["label"] = private_label()
+    return chat_data["label"]
 
 def stored_label():
-    return persist["label"]
+    return chat_data["label"]
 
 def recall():
     return stored_label()
@@ -93,7 +93,7 @@ function scripts(fixture: IntegrationFixture, chatId: string) {
   };
 }
 
-test('script preambles preview, isolate helpers and restore selected exports and persist after restart', async () => {
+test('script preambles preview, isolate helpers and restore selected exports and chat_data after restart', async () => {
   await scenario('script-library-restart', async fixture => {
     const preview = await fixture.client.post<ScriptPreamblePreview>(`${catalog}/preview`, { script: library });
     expect(preview).toMatchObject({
@@ -119,7 +119,7 @@ test('script preambles preview, isolate helpers and restore selected exports and
     for (const hidden of ['private_label', 'report(body)', `Review ${chatId}`, 'self:member']) {
       expect(prompt).not.toContain(hidden);
     }
-    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], persistStatus: 'committed' });
+    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], chatDataStatus: 'committed' });
     for (const source of ['return private_label()', 'return report("hidden")']) {
       expect((await run(source)).result).toMatchObject({ status: 'error', effects: [] });
     }
@@ -382,3 +382,50 @@ test('an approval replays the original library and the next invocation loads the
     expect((await run('return remember()')).result).toMatchObject({ status: 'ok', value: 'edited' });
   });
 }, 90_000);
+
+const settingsLibrary = `def read_setting(key):
+    return get_preamble_data(key, default="missing")
+
+def change_setting(key, value):
+    set_preamble_data(key, value)
+    return get_preamble_data(key)
+
+def remove_setting(key):
+    delete_preamble_data(key)
+    return get_preamble_data(key, default="missing")
+
+preamble(name="Shared settings", groups={
+    "default": {"exports": [change_setting, remove_setting]},
+    "reader": {"exports": [read_setting]}
+})`;
+
+for (const rule of ['allow', 'ask'] as const) {
+  test(`direct API preamble writes require one approval with the rule on ${rule}`, async () => {
+    await withIntegrationFixture(`script-data-${rule}`, async fixture => {
+      const { client } = fixture;
+      const id = await save(fixture, 'Shared settings', settingsLibrary);
+      const writer = fixture.newChatId();
+      const run = scripts(fixture, writer);
+      const data = `${catalog}/data`;
+      const approve = workflowDecision(client, writer, card => {
+        expect(card.allowsSession).toBe(false);
+        expect(card.operation.summary).toContain('Shared settings');
+        expect(card.operation.details).toEqual(['Key: model', 'Old value: Absent', 'New value: "first"']);
+      });
+      expect((await run('return change_setting("model", "first")', [id], approve)).result)
+        .toMatchObject({ status: 'ok', value: 'first' });
+      const read = scripts(fixture, fixture.newChatId());
+      expect((await read('return read_setting("model")', [`${id}:reader`])).result)
+        .toMatchObject({ status: 'ok', value: 'first' });
+      const update = workflowDecision(client, writer, async card => {
+        expect(card.operation.details).toContain('Old value: "first"');
+        await client.put(data, { id, key: 'model', expected: { type: 'text', text: 'first' }, value: { type: 'text', text: 'other' } });
+      });
+      expect((await run('return change_setting("model", "second")', undefined, update)).result)
+        .toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
+      expect((await read('return read_setting("model")')).result).toMatchObject({ value: 'other' });
+      expect((await run('return remove_setting("model")', undefined, workflowDecision(client, writer))).result)
+        .toMatchObject({ status: 'ok', value: 'missing' });
+    }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: rule }) });
+  }, 90_000);
+}

@@ -121,7 +121,7 @@ mod tests {
             version: SCRIPT_VERSION,
             source: "return False".into(),
             profile: ScriptProfile::Interactive {
-                persist: None,
+                chat_data: None,
                 args: None,
             },
             answers: Vec::new(),
@@ -197,7 +197,7 @@ mod tests {
             worker.step(request(), None).await.unwrap(),
             ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Bool(false)),
-                persist: None,
+                chat_data: None,
             },
         );
         worker.close_and_join().await;
@@ -264,7 +264,7 @@ mod tests {
             worker.step(request(), None).await.unwrap(),
             ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Bool(false)),
-                persist: None,
+                chat_data: None,
             },
         );
         worker.close_and_join().await;
@@ -317,7 +317,7 @@ mod tests {
             worker.step(request(), None).await.unwrap(),
             ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Bool(false)),
-                persist: None,
+                chat_data: None,
             }
         );
         worker.close_and_join().await;

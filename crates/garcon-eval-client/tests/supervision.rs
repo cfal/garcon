@@ -365,7 +365,7 @@ fn driver() {
                 libraries: vec![],
                 source: "a".repeat(2 << 20),
                 args: Default::default(),
-                persist: None
+                chat_data: None
             })
         }),
         Err(PassFailure::DeadlineExceeded)

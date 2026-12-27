@@ -34,7 +34,7 @@ fn request(source: &str) -> ScriptStepRequest {
         version: SCRIPT_VERSION,
         source: source.into(),
         profile: ScriptProfile::Interactive {
-            persist: None,
+            chat_data: None,
             args: None,
         },
         answers: Vec::new(),
@@ -64,14 +64,14 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
         let mut replies = fixture.from_worker.hold_bulk("result", "script.step");
         let mut first = request("return {'id': chat_id(), 'number': args['integer']}");
         first.profile = ScriptProfile::Interactive {
-            persist: None,
+            chat_data: None,
             args: Some(ScriptObject::from([
                 ("integer".into(), ScriptValue::Number(i64::MAX.into())),
             ])),
         };
         let call = async {
             let reply = fixture.client.step_script(&instance_id, first.clone(), None).await.unwrap();
-            assert_eq!(reply, ScriptStepReply::Need { index: 0, call: ScriptCall::ChatId });
+            assert_eq!(reply, ScriptStepReply::Need { chat_data: None, index: 0, call: ScriptCall::ChatId });
         };
         let interleave = async {
             let request = requests.recv().await.unwrap();
@@ -99,7 +99,7 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
                 ("id".into(), ScriptValue::String("123".into())),
                 ("number".into(), ScriptValue::Number(i64::MAX.into())),
             ]))),
-            persist: None,
+            chat_data: None,
         });
         assert_eq!(requests.recv().await.unwrap().session.lane, RpcLane::Bulk);
         assert!(requests.try_recv().is_err());
@@ -117,7 +117,7 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
         )).unwrap();
         let mut script = request("return message_team('missing', 'check')");
         script.profile = ScriptProfile::Interactive {
-            persist: Some(ScriptObject::new()),
+            chat_data: Some(ScriptObject::new()),
             args: None,
         };
         script.libraries.push(library.select(id, "default").unwrap());
@@ -149,6 +149,7 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
             );
             let filler = format!("{}\n", "\"a\" ".repeat(400)).repeat(155);
             ScriptLibrary {
+                data: None,
                 id: id.into(),
                 group: "default".into(),
                 source: format!("{header}{filler}\"\"\"\n"),
@@ -174,7 +175,7 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
                 .unwrap();
             assert_eq!(
                 reply,
-                ScriptStepReply::Need {
+                ScriptStepReply::Need { chat_data: None,
                     index: round,
                     call: ScriptCall::ChatId,
                 }
@@ -198,7 +199,7 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
                     ScriptValue::String("a-1-chat-0".into()),
                     ScriptValue::String("b-2-chat-1".into()),
                 ])),
-                persist: None,
+                chat_data: None,
             }
         );
         let sent = requests.recv().await.unwrap();
@@ -238,7 +239,7 @@ async fn script_bulk_loss_does_not_replay_or_interrupt_primary() {
         assert!(requests.try_recv().is_err(), "a sent step was replayed");
         let next = fixture.client.step_script(&instance_id, request("return False"), None).await.unwrap();
         assert_eq!(next, ScriptStepReply::Done {
-            result: ScriptReturn::Value(ScriptValue::Bool(false)), persist: None,
+            result: ScriptReturn::Value(ScriptValue::Bool(false)), chat_data: None,
         });
     }).await;
 }
@@ -344,7 +345,7 @@ async fn script_step_pinned_before_worker_restart_never_reaches_replacement() {
             fixture.client.step_script(&current, request("return 23"), None).await.unwrap(),
             ScriptStepReply::Done {
                 result: ScriptReturn::Value(ScriptValue::Number(23.into())),
-                persist: None,
+                chat_data: None,
             },
         );
         assert_eq!(requests.recv().await.unwrap().session.lane, RpcLane::Bulk);

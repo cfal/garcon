@@ -1,0 +1,116 @@
+use super::*;
+use garcon_base::{
+    json_file_store::testing::hold_rename,
+    reference_retention::{ReferenceLease, RetainReferences},
+};
+use garcon_contract::preambles::normalize_preamble;
+use serde_json::json;
+use tokio::task::LocalSet;
+
+const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+fn retain() -> RetainReferences {
+    Rc::new(|_, _| Ok(ReferenceLease::new(|| {})))
+}
+
+async fn store(root: &Path) -> Rc<PreambleStore> {
+    let store = PreambleStore::open(root).await.unwrap();
+    let source = r#"preamble(name="Example", groups={"default":{"guidance":"Hello"}})"#;
+    let entry = normalize_preamble(&json!({
+        "id":ID, "enabled":true,"title":"Example","content":"","script":source,"scope":{"type":"global"},
+        "createdAt":"2026-01-01T00:00:00.000Z", "updatedAt":"2026-01-01T00:00:00.000Z"
+    })).unwrap();
+    store.create(entry, 0, retain()).await.unwrap();
+    store
+}
+
+fn write(key: &str, text: &str, chat: &str) -> DataChange {
+    DataChange::Write {
+        key: key.into(),
+        expected: None,
+        value: Some(ScriptValue::String(text.into())),
+        chat_id: Some(ChatId::parse_str(chat).unwrap()),
+    }
+}
+
+#[tokio::test]
+async fn two_chats_merge_unrelated_keys_and_reject_stale_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path()).await;
+            let a = "1700000000000001";
+            let b = "1700000000000002";
+            let (first, second) = tokio::join!(
+                store.preamble_data(ID.into(), write("a", "one", a)),
+                store.preamble_data(ID.into(), write("b", "two", b))
+            );
+            first.unwrap();
+            second.unwrap();
+            assert_eq!(store.preamble_values(ID).await.unwrap().len(), 2);
+            let (first, second) = tokio::join!(
+                store.preamble_data(ID.into(), write("shared", "one", a)),
+                store.preamble_data(ID.into(), write("shared", "two", b))
+            );
+            assert_ne!(first.is_ok(), second.is_ok());
+            assert_eq!(store.preamble_values(ID).await.unwrap().len(), 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path()).await;
+            let chat = "1700000000000001";
+            store
+                .preamble_data(ID.into(), write("a", "one", chat))
+                .await
+                .unwrap();
+            let path = store.data.path(ID).await.unwrap();
+            let before = fs::read(&path).await.unwrap();
+            let gate = hold_rename(&path, 0);
+            let (result, ()) = tokio::join!(
+                store.preamble_data(ID.into(), write("b", "two", chat)),
+                async {
+                    gate.entered.await.unwrap();
+                    gate.release
+                        .send(Err(std::io::Error::other("refused")))
+                        .unwrap();
+                }
+            );
+            assert!(result.is_err());
+            assert_eq!(fs::read(&path).await.unwrap(), before);
+            let late = write("b", "two", chat);
+            store.remove(ID.into(), 1, retain()).await.unwrap();
+            assert!(store.preamble_data(ID.into(), late).await.is_err());
+            assert!(!path.exists());
+        })
+        .await;
+}
+
+#[test]
+fn key_value_and_total_limits_count_encoded_bytes() {
+    assert!(check_key(&"é".repeat(64)).is_ok());
+    for key in ["", "x\n", &"é".repeat(65)] {
+        assert!(check_key(key).is_err());
+    }
+    for text in ["null", "[null]", "{", "9223372036854775808"] {
+        assert!(parse_value(PreambleDataValue::Json(text.into())).is_err());
+    }
+    assert!(check_value(&ScriptValue::String("x".repeat(VALUE_LIMIT - 1))).is_err());
+    let mut file = File::empty();
+    file.apply(write("a", &"x".repeat(VALUE_LIMIT - 2), "1700000000000001"))
+        .unwrap();
+    file.apply(write(
+        "b",
+        &"x".repeat(VALUE_LIMIT - 15),
+        "1700000000000002",
+    ))
+    .unwrap();
+    assert_eq!(file.validate().unwrap(), TOTAL_LIMIT);
+    file.apply(write("c", "x", "1700000000000001")).unwrap();
+    assert!(file.validate().is_err());
+}

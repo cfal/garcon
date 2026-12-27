@@ -23,6 +23,15 @@ impl ScriptCall {
             return false;
         }
         match self {
+            Self::SetPreambleData { id, key, value } => {
+                crate::script_library::valid_library_id(id)
+                    && super::valid_data_key(key)
+                    && script_fits_encoded(value, 32 << 10)
+                    && value.depth_is_valid(0)
+            }
+            Self::DeletePreambleData { id, key } => {
+                crate::script_library::valid_library_id(id) && super::valid_data_key(key)
+            }
             Self::ChatId
             | Self::ArchiveChildChat(_)
             | Self::StopChat(_)

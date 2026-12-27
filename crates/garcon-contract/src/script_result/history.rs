@@ -12,7 +12,8 @@ struct HistoricalResult {
     request_ordinal: u64,
     status: ScriptResultStatus,
     effects: Vec<ScriptValue>,
-    persist_status: ScriptPersistStatus,
+    #[serde(alias = "persistStatus")]
+    chat_data_status: ScriptChatDataStatus,
     #[serde(default = "silent", deserialize_with = "deserialize_return")]
     value: ScriptReturn,
     #[serde(default, deserialize_with = "present")]
@@ -69,7 +70,7 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
         request_ordinal: raw.request_ordinal,
         status: raw.status,
         effects: serde_json::from_value(effects).ok()?,
-        persist_status: raw.persist_status,
+        chat_data_status: raw.chat_data_status,
         value: raw.value,
         error: raw.error,
     };

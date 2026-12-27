@@ -7,7 +7,7 @@ use crate::{
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
 fn success(value: ScriptReturn) -> ScriptResultEnvelope {
-    ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptPersistStatus::Unchanged)
+    ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptChatDataStatus::Unchanged)
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
             call_index: Some(1),
             function: Some("send_message".into()),
         },
-        ScriptPersistStatus::Discarded,
+        ScriptChatDataStatus::Discarded,
     )
     .with_effects(vec![
         ScriptEffect::StartChildChat {
@@ -171,7 +171,7 @@ fn failure_summary_exposes_only_bounded_code_and_line() {
             call_index: None,
             function: None,
         },
-        ScriptPersistStatus::Discarded,
+        ScriptChatDataStatus::Discarded,
     );
     let text = result.to_control_input().unwrap();
     let control = parse_script_result_control(&text).unwrap();
@@ -229,7 +229,7 @@ fn result_content_validates_source_anchor_and_error_fields() {
             call_index: Some(1),
             function: Some("read_chat".into()),
         },
-        ScriptPersistStatus::Unchanged,
+        ScriptChatDataStatus::Unchanged,
     );
     let content = result
         .result_content(Some(DenialCause::ExecutorLimit), Some("executor-1"))
@@ -416,7 +416,7 @@ fn history_import_maps_retired_workflow_operations_but_live_parser_refuses_them(
             "requestViewId": VIEW,
             "requestOrdinal": 72,
             "status": "ok",
-            "persistStatus": "unchanged",
+            "chatDataStatus": "unchanged",
             "value": {"kept": "synthetic-value"},
             "effects": [
                 {"kind": "workspace", "callIndex": 0, "status": "accepted", "operation": old},
@@ -447,4 +447,13 @@ fn history_import_maps_retired_workflow_operations_but_live_parser_refuses_them(
             );
         }
     }
+}
+
+#[test]
+fn new_results_name_chat_data_and_existing_results_still_open() {
+    let result = success(ScriptReturn::Null);
+    let text = result.to_control_input().unwrap();
+    assert!(text.contains(r#""chatDataStatus":"unchanged""#));
+    let previous = text.replace("chatDataStatus", "persistStatus");
+    assert_eq!(history::imported_result(&previous), result.result_control());
 }

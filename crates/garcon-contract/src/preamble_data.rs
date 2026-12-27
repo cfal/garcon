@@ -3,7 +3,12 @@ use serde::{Deserialize, Serialize};
 use crate::{chat_id::ChatId, js_safe_u64::JsSafeU64, preambles::PreambleUuid};
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "type", content = "text", rename_all = "lowercase", deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    content = "text",
+    rename_all = "lowercase",
+    deny_unknown_fields
+)]
 pub enum PreambleDataValue {
     Text(String),
     Json(String),
@@ -52,12 +57,18 @@ pub struct PreambleDataEntry {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "state", rename_all = "lowercase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
 pub enum PreambleDataResponse {
     Ready {
         revision: JsSafeU64,
         total_bytes: JsSafeU64,
         entries: Vec<PreambleDataEntry>,
     },
-    Unreadable { error: String },
+    Unreadable {
+        error: String,
+    },
 }

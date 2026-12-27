@@ -14,7 +14,8 @@
     "schedules": "deny",
     "workflows": "deny",
     "read_tickets": "allow",
-    "write_tickets": "deny"
+    "write_tickets": "deny",
+    "preamble_data": "deny"
   },
   "standard": {
     "run_child_chats": "ask",
@@ -31,7 +32,8 @@
     "schedules": "ask",
     "workflows": "ask",
     "read_tickets": "allow",
-    "write_tickets": "ask"
+    "write_tickets": "ask",
+    "preamble_data": "ask"
   },
   "privileged": {
     "run_child_chats": "allow",
@@ -48,6 +50,7 @@
     "schedules": "allow",
     "workflows": "allow",
     "read_tickets": "allow",
-    "write_tickets": "allow"
+    "write_tickets": "allow",
+    "preamble_data": "allow"
   }
 }

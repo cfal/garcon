@@ -199,6 +199,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         )
     };
     match call {
+        ScriptCall::SetPreambleData { .. } | ScriptCall::DeletePreambleData { .. } => unreachable!(),
         ScriptCall::ChatId => (
             ScriptCallResult::ChatId {
                 chat_id: CHAT.into(),
@@ -450,7 +451,7 @@ fn run_recipe(recipe: Recipe) {
         libraries: vec![],
         source: recipe.python.to_owned(),
         profile: ScriptProfile::Interactive {
-            persist: None,
+            chat_data: None,
             args: Some(serde_json::from_value::<ScriptObject>(recipe.args).unwrap()),
         },
         answers: vec![],
@@ -462,6 +463,7 @@ fn run_recipe(recipe: Recipe) {
     assert_eq!(
         reply,
         ScriptStepReply::Need {
+            chat_data: None,
             index: 0,
             call: expected.clone()
         },
@@ -486,7 +488,7 @@ fn run_recipe(recipe: Recipe) {
     );
     let done = ScriptStepReply::Done {
         result: ScriptReturn::Value(serde_json::from_value::<ScriptValue>(result).unwrap()),
-        persist: None,
+        chat_data: None,
     };
     assert_eq!(step(&request, &interrupt), done, "{}", recipe.xml);
     assert_eq!(step(&request, &interrupt), done);
@@ -565,9 +567,10 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 69);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
-    for function in ScriptFunction::all() {
+    let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
+    assert_eq!(ordinary().count(), 69);
+    assert_eq!(examples.len(), ordinary().count() + 2);
+    for function in ordinary() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
             examples.iter().any(|source| source.starts_with(&prefix)),
@@ -587,7 +590,7 @@ fn tickets_list_defaults_match_an_empty_keyword_expansion() {
                 libraries: vec![],
                 source: source.to_owned(),
                 profile: ScriptProfile::Interactive {
-                    persist: None,
+                    chat_data: None,
                     args: None,
                 },
                 answers: vec![],
@@ -699,18 +702,18 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             libraries: vec![],
             source: source.to_owned(),
             profile: ScriptProfile::Interactive {
-                persist: Some(ScriptObject::new()),
+                chat_data: Some(ScriptObject::new()),
                 args: None,
             },
             answers: Vec::new(),
         };
         let interrupt = Interrupt::new();
-        if source == "persist['checked'] = True" {
+        if source == "chat_data['checked'] = True" {
             assert_eq!(
                 step(&request, &interrupt),
                 ScriptStepReply::Done {
                     result: ScriptReturn::Silent,
-                    persist: Some(ScriptObject::from([(
+                    chat_data: Some(ScriptObject::from([(
                         "checked".into(),
                         ScriptValue::Bool(true)
                     )])),
@@ -719,7 +722,12 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             continue;
         }
         let first = step(&request, &interrupt);
-        let ScriptStepReply::Need { index: 0, call } = first else {
+        let ScriptStepReply::Need {
+            chat_data: _,
+            index: 0,
+            call,
+        } = first
+        else {
             panic!("{source}: {first:?}")
         };
         assert!(call.is_valid(), "{source}: {call:?}");
@@ -735,7 +743,7 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             } else {
                 ScriptReturn::Silent
             },
-            persist: Some(ScriptObject::new()),
+            chat_data: Some(ScriptObject::new()),
         };
         assert_eq!(step(&request, &interrupt), expected, "{source}");
         assert_eq!(step(&request, &interrupt), expected, "{source}");

@@ -68,7 +68,7 @@ pub struct ScriptReplyShape<'a> {
 
 #[derive(Clone, Copy)]
 enum ReplyProfile {
-    Interactive { persist: bool },
+    Interactive { chat_data: bool },
     EmitOnly,
 }
 
@@ -78,8 +78,8 @@ impl<'a> ScriptReplyShape<'a> {
             answered: request.answers.len(),
             request,
             profile: match &request.profile {
-                ScriptProfile::Interactive { persist, .. } => ReplyProfile::Interactive {
-                    persist: persist.is_some(),
+                ScriptProfile::Interactive { chat_data, .. } => ReplyProfile::Interactive {
+                    chat_data: chat_data.is_some(),
                 },
                 ScriptProfile::EmitOnly => ReplyProfile::EmitOnly,
             },
@@ -112,17 +112,33 @@ impl<'a> ScriptReplyShape<'a> {
                     && message.len() <= MAX_SCRIPT_ERROR_BYTES
                     && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
             }
-            (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, call }) => {
-                self.answered < SCRIPT_MAX_CALLS
+            (
+                ReplyProfile::Interactive {
+                    chat_data: expected,
+                },
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                },
+            ) => {
+                expected == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(|data| {
+                        object_depth_is_valid(data)
+                            && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
+                    })
+                    && self.answered < SCRIPT_MAX_CALLS
                     && *index as usize == self.answered
                     && call.is_valid()
             }
             (
-                ReplyProfile::Interactive { persist: expected },
-                ScriptStepReply::Done { result, persist },
+                ReplyProfile::Interactive {
+                    chat_data: expected,
+                },
+                ScriptStepReply::Done { result, chat_data },
             ) => {
-                expected == persist.is_some()
-                    && persist.as_ref().is_none_or(|data| {
+                expected == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(|data| {
                         object_depth_is_valid(data)
                             && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
                     })
@@ -165,7 +181,7 @@ mod tests {
             version: SCRIPT_VERSION,
             source: "return 42".into(),
             profile: ScriptProfile::Interactive {
-                persist: None,
+                chat_data: None,
                 args: Some(ScriptObject::from([(
                     "integer".into(),
                     ScriptValue::Number(i64::MAX.into()),
@@ -190,7 +206,7 @@ mod tests {
         assert!(decode_request(&Opaque::from_value(Value::String(malformed))).is_err());
         let reply = ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::Number(i64::MAX.into())),
-            persist: None,
+            chat_data: None,
         };
         let payload = from_wire(encode_reply(&reply).unwrap());
         assert_eq!(
@@ -211,7 +227,7 @@ mod tests {
             request.source.push('a');
         }
         let expected = serde_json::to_string(&request).unwrap();
-        assert_eq!(expected.len(), 2304 << 10);
+        assert_eq!(expected.len(), 2432 << 10);
         let encoded = encode(&request).unwrap();
         assert_eq!(encoded.as_str(), Some(expected.as_str()));
         assert_eq!(decode::<ScriptStepRequest>(&encoded).unwrap(), request);
@@ -233,6 +249,7 @@ mod tests {
         let mut request = interactive();
         request.answers = full_answers();
         request.libraries = vec![ScriptLibrary {
+            data: None,
             id: "pad".into(),
             group: "default".into(),
             source: "\0".repeat(MAX_LIBRARY_BYTES),
@@ -277,17 +294,17 @@ mod tests {
         answers
     }
 
-    fn full_persist() -> ScriptObject {
-        let mut persist = ScriptObject::new();
-        persist.insert("state".into(), ScriptValue::String(String::new()));
-        let state_chars =
-            SCRIPT_MAX_VALUE_BYTES - script_encoded_len(&persist, SCRIPT_MAX_VALUE_BYTES).unwrap();
-        persist.insert("state".into(), ScriptValue::String("x".repeat(state_chars)));
+    fn full_chat_data() -> ScriptObject {
+        let mut chat_data = ScriptObject::new();
+        chat_data.insert("state".into(), ScriptValue::String(String::new()));
+        let state_chars = SCRIPT_MAX_VALUE_BYTES
+            - script_encoded_len(&chat_data, SCRIPT_MAX_VALUE_BYTES).unwrap();
+        chat_data.insert("state".into(), ScriptValue::String("x".repeat(state_chars)));
         assert_eq!(
-            script_encoded_len(&persist, SCRIPT_MAX_VALUE_BYTES),
+            script_encoded_len(&chat_data, SCRIPT_MAX_VALUE_BYTES),
             Some(SCRIPT_MAX_VALUE_BYTES)
         );
-        persist
+        chat_data
     }
 
     #[test]
@@ -296,12 +313,14 @@ mod tests {
 
         let libraries = vec![
             ScriptLibrary {
+                data: None,
                 id: "lib_a".into(),
                 group: "default".into(),
                 source: "\n".repeat(MAX_LIBRARY_BYTES),
                 exports: vec!["value_a".into()],
             },
             ScriptLibrary {
+                data: None,
                 id: "lib_b".into(),
                 group: "default".into(),
                 source: "\n".repeat(MAX_LIBRARY_BYTES),
@@ -310,14 +329,14 @@ mod tests {
         ];
         let source = "\n".repeat(SCRIPT_MAX_SOURCE_BYTES);
         let answers = full_answers();
-        let persist = full_persist();
+        let chat_data = full_chat_data();
         let request = ScriptStepRequest {
             libraries,
             version: SCRIPT_VERSION,
             source,
             profile: ScriptProfile::Interactive {
                 args: None,
-                persist: Some(persist),
+                chat_data: Some(chat_data),
             },
             answers,
         };
@@ -381,6 +400,7 @@ mod tests {
         let shape = ScriptReplyShape::for_request(&request);
         let need = |index| {
             encode_reply(&ScriptStepReply::Need {
+                chat_data: None,
                 index,
                 call: ScriptCall::ChatId,
             })
@@ -403,7 +423,7 @@ mod tests {
             json!({"kind": "need", "index": 0, "call": {"kind": "chat_id"}}),
             json!(r#"{"kind":"need","index":0,"call":{"kind":"chat_id","origin":"forged"}}"#),
             json!(r#"{"kind":"need","index":-1,"call":{"kind":"chat_id"}}"#),
-            json!(r#"{"kind":"done","result":{"kind":"silent"},"persist":{}}"#),
+            json!(r#"{"kind":"done","result":{"kind":"silent"},"chat_data":{}}"#),
             json!(" ".repeat(SCRIPT_MAX_STEP_BYTES + 1)),
         ]
         .into_iter()
@@ -416,7 +436,7 @@ mod tests {
         }
         let large_result = ScriptStepReply::Done {
             result: ScriptReturn::Value(ScriptValue::String("x".repeat(SCRIPT_MAX_VALUE_BYTES))),
-            persist: None,
+            chat_data: None,
         };
         assert!(shape.decode(&encode_reply(&large_result).unwrap()).is_err());
     }
@@ -680,7 +700,7 @@ mod tests {
                 .decode(
                     &encode_reply(&ScriptStepReply::Done {
                         result,
-                        persist: None,
+                        chat_data: None,
                     })
                     .unwrap(),
                 )
@@ -699,6 +719,7 @@ mod tests {
         let mut request = interactive();
         for (id, padding) in [("long", 5), ("short", 2)] {
             request.libraries.push(ScriptLibrary {
+                data: None,
                 id: id.into(),
                 group: "default".into(),
                 source: format!("{}def {id}():\n    return 1 / 0", "\n".repeat(padding)),
@@ -760,7 +781,7 @@ mod tests {
             emit
         );
         let invalid = Opaque::from_value(json!(
-            r#"{"version":2,"source":"return","profile":{"kind":"emitOnly","persist":{}},"answers":[]}"#
+            r#"{"version":2,"source":"return","profile":{"kind":"emitOnly","chat_data":{}},"answers":[]}"#
         ));
         assert!(decode_request(&invalid).is_err());
     }
