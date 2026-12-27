@@ -1,6 +1,10 @@
 use crate::deployment::Deployment;
 use url::Url;
 
+pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
+pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
+pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConnectionMode {
     Disabled,
@@ -15,8 +19,6 @@ pub(crate) enum SingleWebviewNavigation {
     ReturnToChooser,
     Reload,
     Ready,
-    SteerShortcutOn,
-    SteerShortcutOff,
     PromptExternal,
     Deny,
 }
@@ -65,12 +67,6 @@ pub(crate) fn single_webview_navigation(
         crate::switcher::CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
         crate::switcher::RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
         crate::switcher::READY_REQUEST => return SingleWebviewNavigation::Ready,
-        crate::switcher::STEER_SHORTCUT_ON_REQUEST => {
-            return SingleWebviewNavigation::SteerShortcutOn;
-        }
-        crate::switcher::STEER_SHORTCUT_OFF_REQUEST => {
-            return SingleWebviewNavigation::SteerShortcutOff;
-        }
         _ => {}
     }
     if active.allows(url) {
@@ -91,6 +87,11 @@ pub(crate) fn is_reserved_launcher_origin(url: &Url, dev_url: Option<&Url>) -> b
     ) && url.port().is_none();
     let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
     (local || dev) && url.username().is_empty() && url.password().is_none()
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn is_local_launcher_url(url: &Url, dev_url: Option<&Url>) -> bool {
+    launcher_url_allowed(url, dev_url)
 }
 
 fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
@@ -166,7 +167,7 @@ mod tests {
             "https://tauri.localhost/index.html",
         ] {
             assert!(
-                launcher_url_allowed(&Url::parse(input).unwrap(), None),
+                is_local_launcher_url(&Url::parse(input).unwrap(), None),
                 "{input}"
             );
         }
@@ -177,7 +178,7 @@ mod tests {
             "https://user@tauri.localhost/",
         ] {
             assert!(
-                !launcher_url_allowed(&Url::parse(input).unwrap(), None),
+                !is_local_launcher_url(&Url::parse(input).unwrap(), None),
                 "{input}"
             );
         }
@@ -250,14 +251,6 @@ mod tests {
             (
                 crate::switcher::READY_REQUEST,
                 SingleWebviewNavigation::Ready,
-            ),
-            (
-                crate::switcher::STEER_SHORTCUT_ON_REQUEST,
-                SingleWebviewNavigation::SteerShortcutOn,
-            ),
-            (
-                crate::switcher::STEER_SHORTCUT_OFF_REQUEST,
-                SingleWebviewNavigation::SteerShortcutOff,
             ),
         ] {
             let url = Url::parse(request).unwrap();

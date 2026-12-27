@@ -7,13 +7,7 @@ use crate::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
-pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
-pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
-#[cfg(any(target_os = "ios", test))]
-pub(crate) const STEER_SHORTCUT_ON_REQUEST: &str = "garcon-host://steer-shortcut-on/";
-#[cfg(any(target_os = "ios", test))]
-pub(crate) const STEER_SHORTCUT_OFF_REQUEST: &str = "garcon-host://steer-shortcut-off/";
+pub(crate) use crate::platform::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,9 +60,11 @@ pub(crate) struct Switcher {
     pub chooser_focused: bool,
     #[cfg(any(target_os = "ios", test))]
     pub chooser_return_pending: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub document_generation: u64,
     #[cfg(target_os = "ios")]
     pub external_launch_gate: crate::external_links::LaunchGate,
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", test))]
     pub steer_shortcut_generation: u64,
 }
 
@@ -86,9 +82,11 @@ impl Switcher {
             chooser_focused: false,
             #[cfg(any(target_os = "ios", test))]
             chooser_return_pending: false,
+            #[cfg(any(target_os = "ios", test))]
+            document_generation: 0,
             #[cfg(target_os = "ios")]
             external_launch_gate: crate::external_links::LaunchGate::default(),
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", test))]
             steer_shortcut_generation: 0,
         }
     }
@@ -101,11 +99,20 @@ impl Switcher {
     }
 
     #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn commit_document(&mut self) -> u64 {
+        self.document_generation += 1;
+        self.steer_shortcut_generation += 1;
+        self.document_generation
+    }
+
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn stage_chooser_return(&mut self) -> Option<u64> {
         if self.windows.is_empty() || self.chooser_return_pending {
             return None;
         }
         self.chooser_return_pending = true;
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.generation += 1;
         Some(self.generation)
     }
@@ -116,6 +123,8 @@ impl Switcher {
             return false;
         }
         self.chooser_return_pending = false;
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.generation += 1;
         true
     }
@@ -133,6 +142,8 @@ impl Switcher {
         self.chooser_open = true;
         self.chooser_focused = false;
         self.chooser_return_pending = false;
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.generation += 1;
         Some(self.generation)
     }
@@ -205,6 +216,8 @@ impl Switcher {
         let id = self.next_window_id;
         self.windows.insert(id, target.server.clone());
         self.attempt = Some(ConnectionAttempt::new(id, target, source));
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.generation += 1;
         self.chooser_open = true;
         id
@@ -225,6 +238,8 @@ impl Switcher {
         self.attempt(id)?;
         self.attempt = None;
         self.windows.remove(&id);
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.generation += 1;
         self.chooser_open = true;
         Ok(())
@@ -244,6 +259,8 @@ impl Switcher {
     pub(crate) fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
         let source = self.attempt(id)?.source;
         self.attempt = None;
+        #[cfg(any(target_os = "ios", test))]
+        self.commit_document();
         self.chooser_open = false;
         self.generation += 1;
         Ok(source)
@@ -681,6 +698,7 @@ mod tests {
         assert!(retry > staged);
         assert_eq!(host.finalize_chooser_return(staged), None);
         assert!(host.windows.contains_key(&id));
+        host.commit_document();
         assert_eq!(host.finalize_chooser_return(retry), Some(retry + 1));
         assert!(host.windows.is_empty());
         assert!(host.attempt.is_none());
@@ -717,6 +735,21 @@ mod tests {
             .is_ok()
         );
         assert!(!host.windows.contains_key(&id));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_document_commit_fences_old_external_and_shortcut_revisions() {
+        let (mut host, directory) = fixture("ios-document-generation");
+        let _ = open(&mut host, "https://a.test/mount/", None);
+        let document = host.document_generation;
+        let shortcut = host.steer_shortcut_generation;
+        host.commit_document();
+        assert_eq!(host.document_generation, document + 1);
+        assert_eq!(host.steer_shortcut_generation, shortcut + 1);
+        assert_ne!(host.document_generation, document);
+        assert_ne!(host.steer_shortcut_generation, shortcut);
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -1146,6 +1146,19 @@ describe('PromptComposer focus', () => {
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 	});
 
+	it('deactivates the native shortcut when the focused composer unmounts', async () => {
+		const setSteerShortcutActive = mockNativeKeyboard();
+		const { unmount } = render(PromptComposerTestHost);
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Focused draft', 13);
+		textarea.focus();
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(true));
+
+		unmount();
+
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
+	});
+
 	it('applies the shared submit gate before Ctrl+Enter steering', async () => {
 		const onSteerPreferredSubmit = vi.fn();
 		const { rerender } = render(PromptComposerTestHost, { onSteerPreferredSubmit });

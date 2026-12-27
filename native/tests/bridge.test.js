@@ -2,13 +2,17 @@ import { expect, test } from 'bun:test';
 import { runInNewContext } from 'node:vm';
 
 const bridge = await Bun.file(new URL('../src-tauri/bridge.js', import.meta.url)).text();
+const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview.rs', import.meta.url)).text();
+const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.meta.url)).text();
 
 function fixture(hidden = false, childFrame = false, options = {}) {
   const { singleWebview = false, origin = 'https://selected.test/mount/', devOrigin = null } = options;
   const destinations = [];
+  const messages = [];
   const window = new EventTarget();
   const location = new URL(origin);
   window.top = childFrame ? {} : window;
+  window.webkit = { messageHandlers: { garconKeyboard: { postMessage: value => messages.push(value) } } };
   window.location = {
     assign: url => destinations.push(url),
     origin: location.origin,
@@ -18,7 +22,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   };
   runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)});`, { window });
   return {
-    window, destinations,
+    window, destinations, messages,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
   };
 }
@@ -57,7 +61,7 @@ test('iOS bridge exposes chooser and lifecycle without desktop titlebar controls
 });
 
 test('iOS keyboard bridge deduplicates activation transitions and validates input', () => {
-  const { window, destinations } = fixture(false, false, { singleWebview: true });
+  const { window, destinations, messages } = fixture(false, false, { singleWebview: true });
   const keyboard = window.__GARCON_NATIVE__.keyboard;
   expect(Object.isFrozen(keyboard)).toBe(true);
   keyboard.setSteerShortcutActive(false);
@@ -66,12 +70,24 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
   keyboard.setSteerShortcutActive(false);
   keyboard.setSteerShortcutActive(false);
   keyboard.setSteerShortcutActive(true);
-  expect(destinations).toEqual([
-    'garcon-host://steer-shortcut-on/',
-    'garcon-host://steer-shortcut-off/',
-    'garcon-host://steer-shortcut-on/',
-  ]);
+  expect(messages).toEqual(['on', 'off', 'on']);
+  expect(destinations).toEqual([]);
   expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
+});
+
+test('bridge handler name and navigation sentinels match the Rust host constants', () => {
+  expect(iosHost).toContain('const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";');
+  expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
+  for (const [name, url] of [
+    ['CHOOSER_REQUEST', 'garcon-host://switch-server/'],
+    ['RELOAD_REQUEST', 'garcon-host://reload-server/'],
+    ['READY_REQUEST', 'garcon-host://page-ready/'],
+  ]) {
+    expect(platform).toContain(`pub(crate) const ${name}: &str = "${url}";`);
+    expect(bridge).toContain(`window.location.assign('${url}')`);
+  }
+  expect(platform).not.toContain('steer-shortcut-on');
+  expect(platform).not.toContain('steer-shortcut-off');
 });
 
 test('iOS bridge never activates on bundled or exact development launcher origins', () => {

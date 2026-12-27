@@ -33,9 +33,7 @@
         if (typeof active !== 'boolean') throw new TypeError('Expected keyboard shortcut state');
         if (active === steerShortcutActive) return;
         steerShortcutActive = active;
-        window.location.assign(active
-          ? 'garcon-host://steer-shortcut-on/'
-          : 'garcon-host://steer-shortcut-off/');
+        window.webkit?.messageHandlers?.garconKeyboard?.postMessage(active ? 'on' : 'off');
       },
     });
   }

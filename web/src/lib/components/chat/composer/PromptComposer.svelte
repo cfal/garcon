@@ -76,6 +76,7 @@
 	import { PromptComposerProjectState } from './prompt-composer-project-state.svelte.js';
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
+	import { NativeComposerInteraction } from './prompt-composer-native-keyboard.svelte.js';
 	import {
 		nativeComposerInputContains,
 		nativeSteerOrSubmitAllowed,
@@ -244,8 +245,6 @@
 	let textarea: HTMLTextAreaElement | undefined = $state();
 	let expandedEditor: { open: () => boolean } | undefined = $state();
 	let destroyed = false;
-	let composerFocused = $state(false);
-	let composerIsComposing = $state(false);
 	let fileMentionMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let slashCommandMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let handledDraftAppendRequestId = 0;
@@ -613,40 +612,33 @@
 	function nativeSteerAdmission() {
 		return {
 			presented: isVisible && isPresented && !ui.composerEditorOpen,
-			focused: composerFocused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
-			composing: composerIsComposing,
+			focused: nativeInteraction.focused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
+			composing: nativeInteraction.composing,
 			readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
 			completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
 			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
 		};
 	}
 
-	function syncNativeInput(): void {
-		composerIsComposing = false;
-		composerFocused = nativeComposerInputContains(activeNativeInput(), document.activeElement);
-	}
-
-	function handleNativeFocus(event: FocusEvent): void {
-		if (!nativeComposerInputContains(activeNativeInput(), event.target)) return;
-		composerFocused = event.type === 'focusin';
-		if (!composerFocused) composerIsComposing = false;
-	}
-
-	function handleNativeComposition(event: CompositionEvent): void {
-		if (!nativeComposerInputContains(activeNativeInput(), event.target)) return;
-		composerIsComposing = event.type === 'compositionstart';
-	}
+	const nativeInteraction = new NativeComposerInteraction({
+		input: () => activeNativeInput(),
+		document: () => nativeDocument,
+		chatId: () => sessions.selectedChatId,
+	});
 
 	function handleNativeSteerOrSubmit(): void {
 		if (nativeSteerOrSubmitAllowed(nativeSteerAdmission())) handleFormSubmit('steer-preferred');
 	}
 
+	const nativeFormatted = $derived(Boolean(formattedDraft));
+	const nativeDocument = $derived(formattedDraft?.document);
 	$effect(() => {
 		sessions.selectedChatId;
-		formattedDraft;
+		nativeFormatted;
+		nativeDocument;
 		textarea;
 		ui.formattedTarget;
-		syncNativeInput();
+		nativeInteraction.sync();
 	});
 
 	$effect(() => {
@@ -765,10 +757,10 @@
 		ondragover={(event) => attachmentController.handleDragOver(event)}
 		ondragleave={(event) => attachmentController.handleDragLeave(event)}
 		ondrop={(event) => attachmentController.handleDrop(event)}
-		onfocusin={handleNativeFocus}
-		onfocusout={handleNativeFocus}
-		oncompositionstart={handleNativeComposition}
-		oncompositionend={handleNativeComposition}
+		onfocusin={nativeInteraction.focus}
+		onfocusout={nativeInteraction.focus}
+		oncompositionstart={nativeInteraction.compose}
+		oncompositionend={nativeInteraction.compose}
 		onpaste={(event) => {
 			attachmentController.handlePaste(event);
 		}}

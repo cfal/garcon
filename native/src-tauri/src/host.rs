@@ -85,6 +85,19 @@ pub(crate) fn cancel_chooser(
     Ok(())
 }
 
+fn begin_single_webview(
+    host: &mut Switcher,
+    generation: u64,
+    deployment: Deployment,
+    name: Option<String>,
+    dev_url: Option<&url::Url>,
+) -> Result<u64, String> {
+    if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
+        return Err("The selected URL is reserved for the Garcon launcher.".into());
+    }
+    host.begin(generation, deployment, name)
+}
+
 #[tauri::command]
 pub(crate) async fn connect_server(
     url: String,
@@ -99,12 +112,28 @@ pub(crate) async fn connect_server(
         return Err("Server connections are unavailable in the Android build-only preview.".into());
     }
     let deployment = Deployment::parse(&url)?;
-    let id = locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?;
+    let id = if mode == ConnectionMode::SingleWebview {
+        let mut host = locked(app.state::<Host>().inner())?;
+        begin_single_webview(
+            &mut host,
+            generation,
+            deployment.clone(),
+            name,
+            app.config().build.dev_url.as_ref(),
+        )?
+    } else {
+        locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?
+    };
     if mode == ConnectionMode::SingleWebview {
         let result = window
             .navigate(deployment.url().clone())
             .map_err(|_| "Unable to open the server.".to_string());
-        locked(app.state::<Host>().inner())?.complete_attempt(id)?;
+        if result.is_ok() {
+            locked(app.state::<Host>().inner())?.complete_attempt(id)?;
+        } else {
+            locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+            let _ = window.eval("window.dispatchEvent(new Event('garcon-chooser-open'))");
+        }
         return result;
     }
     #[cfg(desktop)]
@@ -546,5 +575,44 @@ mod tests {
             assert!(presented);
         }
         dispatch_chooser_request(&host, 99, |_, _| panic!("unknown page"));
+    }
+
+    #[test]
+    fn ios_reserved_launcher_deployments_do_not_persist_or_advance_generation() {
+        let directory = std::env::temp_dir().join(format!(
+            "garcon-native-reserved-launcher-{}",
+            std::process::id()
+        ));
+        let selection = crate::selection::ServerSelection::load(directory.join("servers.json"));
+        let mut host = Switcher::new(selection);
+        let first = host
+            .begin(
+                0,
+                Deployment::parse("https://saved.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        host.complete_attempt(first).unwrap();
+        let generation = host.generation;
+        let saved = std::fs::read(directory.join("servers.json")).unwrap();
+        let recents = host.choices(ConnectionMode::Switcher).unwrap().recents;
+        let reserved = Deployment::parse("https://tauri.localhost/help").unwrap();
+        assert!(begin_single_webview(&mut host, generation, reserved, None, None).is_err());
+        assert_eq!(host.generation, generation);
+        assert!(host.attempt.is_none());
+        assert_eq!(host.windows.len(), 1);
+        assert_eq!(
+            host.choices(ConnectionMode::Switcher)
+                .unwrap()
+                .recents
+                .len(),
+            recents.len()
+        );
+        assert_eq!(
+            std::fs::read(directory.join("servers.json")).unwrap(),
+            saved
+        );
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

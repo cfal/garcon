@@ -47,6 +47,10 @@ pub fn run() {
             host::install_menu(app.handle())?;
             let dev_url = app.config().build.dev_url.clone();
             let navigation_app = app.handle().clone();
+            #[cfg(target_os = "ios")]
+            let page_load_app = app.handle().clone();
+            #[cfg(target_os = "ios")]
+            let page_load_dev_url = dev_url.clone();
             let chooser =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Garcon")
@@ -79,8 +83,17 @@ pub fn run() {
                     let active = host.active_deployment();
                     platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
                 })
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .build()?;
+                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+            #[cfg(target_os = "ios")]
+            let chooser = chooser.on_page_load(move |window, payload| {
+                ios_webview::handle_page_load(
+                    &page_load_app,
+                    &window,
+                    &payload,
+                    page_load_dev_url.as_ref(),
+                );
+            });
+            let chooser = chooser.build()?;
             #[cfg(target_os = "ios")]
             ios_webview::install(&chooser)?;
             let handle = app.handle().clone();

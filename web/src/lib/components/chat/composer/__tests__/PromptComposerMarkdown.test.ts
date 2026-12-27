@@ -125,6 +125,36 @@ describe('formatted composer integration', () => {
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 	});
 
+	it('keeps native steering blocked through ProseMirror composition mutations', async () => {
+		const setSteerShortcutActive = vi.fn();
+		window.__GARCON_NATIVE__ = {
+			version: 1,
+			requestServerChooser() {},
+			keyboard: { setSteerShortcutActive },
+		};
+		const { editor, textarea, onSteerPreferredSubmit } = await formatted({ source: 'Draft' });
+		const compositionEnd = vi.fn();
+		editor.addEventListener('compositionend', compositionEnd);
+		editor.focus();
+		await fireEvent.compositionStart(editor);
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
+		await act(() => richEditor(editor).commands.insertContent(' composed'));
+		await waitFor(() => expect(textarea.value).toBe('Draft composed'));
+		expect(compositionEnd).not.toHaveBeenCalled();
+		expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false);
+		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+			detail: { action: 'steer-or-submit' },
+		}));
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+
+		await fireEvent.compositionEnd(editor);
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(true));
+		window.dispatchEvent(new CustomEvent(NATIVE_KEYBOARD_EVENT, {
+			detail: { action: 'steer-or-submit' },
+		}));
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+	});
+
 	it('fits the source textarea when revealed, not on each formatted edit', async () => {
 		const { editor, textarea } = await formatted({ source: 'Draft' });
 		const layoutRead = vi.spyOn(textarea, 'getClientRects');
