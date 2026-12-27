@@ -119,9 +119,9 @@ impl TranscriptSearchController {
             .deps
             .service
             .search(TranscriptSearchRequest {
-                started: start,
                 search: ReaderSearch {
                     role: options.role,
+                    started: start,
                     query,
                     order,
                     mode,

@@ -55,21 +55,17 @@ fn search_role_at(
         },
         send,
     };
-    let start = ReaderSearch {
+    let start = ReaderFrame::SearchStart(ReaderSearch {
         role,
+        started,
         query: compile_chat_search_query(text, None),
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
         offset: 0,
         limit: 100,
         snippet_limit: 1,
-    };
-    reader.process(
-        request_id,
-        ReaderRequest::SearchStarted(start, started),
-        &reply,
-        &retired,
-    )?;
+    });
+    reader.process(request_id, ReaderRequest::Search(start), &reply, &retired)?;
     let frame = ReaderFrame::SearchAllowlistChunk {
         chunk_index: 0,
         done: true,
@@ -225,6 +221,7 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         };
         let start = ReaderFrame::SearchStart(ReaderSearch {
             role: None,
+            started: tokio::time::Instant::now(),
             query: compile_chat_search_query("common", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,

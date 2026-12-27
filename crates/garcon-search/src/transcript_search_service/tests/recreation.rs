@@ -132,7 +132,7 @@ fn held_close_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                         db.take();
                         true
                     }
-                    ReaderRequest::Search(_) | ReaderRequest::SearchStarted(_, _) => continue,
+                    ReaderRequest::Search(_) => continue,
                 };
                 let event = if close {
                     ReaderEvent::Closed

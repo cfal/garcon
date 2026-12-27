@@ -111,9 +111,9 @@ pub(super) fn search_request<'a>(
     signal: &'a CancellationToken,
 ) -> TranscriptSearchRequest<'a> {
     TranscriptSearchRequest {
-        started: tokio::time::Instant::now(),
         search: ReaderSearch {
             role: None,
+            started: tokio::time::Instant::now(),
             query: compile_chat_search_query("#731", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
@@ -850,8 +850,7 @@ fn controlled_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                     ),
                     ReaderRequest::Open(_) => (Ok(ReaderEvent::Opened), false),
                     ReaderRequest::Close => (Ok(ReaderEvent::Closed), true),
-                    ReaderRequest::Search(ReaderFrame::SearchStart(_))
-                    | ReaderRequest::SearchStarted(_, _) => continue,
+                    ReaderRequest::Search(ReaderFrame::SearchStart(_)) => continue,
                     ReaderRequest::Search(ReaderFrame::SearchAllowlistChunk {
                         done: true, ..
                     }) if epoch == 1 => {
@@ -915,8 +914,7 @@ fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                         ReaderEvent::Opened
                     }
                     ReaderRequest::Close => ReaderEvent::Closed,
-                    ReaderRequest::Search(ReaderFrame::SearchStart(search))
-                    | ReaderRequest::SearchStarted(search, _) => {
+                    ReaderRequest::Search(ReaderFrame::SearchStart(search)) => {
                         next = Some(search);
                         continue;
                     }
@@ -1044,7 +1042,7 @@ fn interrupted_reader<const INVALID: bool>(epoch: u64) -> std::io::Result<Reader
                         }
                         (Err(WorkerError::InvalidMessage), false)
                     }
-                    ReaderRequest::Search(_) | ReaderRequest::SearchStarted(_, _) => continue,
+                    ReaderRequest::Search(_) => continue,
                 };
                 let _ = command.reply.send.blocking_send((command.identity, reply));
                 if close {
@@ -1228,7 +1226,7 @@ async fn reader_originated_timeout_is_counted_and_logged() {
             service.enable(&CancellationToken::new()).await.unwrap();
             let signal = CancellationToken::new();
             let mut request = search_request(CHAT, 20, &signal);
-            request.started = tokio::time::Instant::now() - Duration::from_secs(5);
+            request.search.started = tokio::time::Instant::now() - Duration::from_secs(5);
             assert!(matches!(
                 service.search(request).await,
                 Err(SearchServiceError::Timeout)

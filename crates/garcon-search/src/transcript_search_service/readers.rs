@@ -19,7 +19,7 @@ use crate::{
     query_latency_stats::QueryLatencySample,
     reader::{ReaderSlot, ReaderWorker, reader_slot},
     schema::SEARCH_INDEX_CORRUPT,
-    worker_protocol::{ReaderEvent, ReaderFrame, ReaderRequest, ReaderSearch},
+    worker_protocol::{ReaderEvent, ReaderRequest, ReaderSearch},
     worker_supervisor::{Response, WorkerError},
 };
 
@@ -35,7 +35,6 @@ mod tests;
 
 pub struct TranscriptSearchRequest<'a> {
     pub search: ReaderSearch,
-    pub started: Instant,
     pub allowed_chats: Vec<TranscriptSearchAllowedChat>,
     pub admission_signal: Option<&'a CancellationToken>,
     pub execution_signal: &'a CancellationToken,
@@ -276,26 +275,20 @@ impl TranscriptSearchService {
         if request.execution_signal.is_cancelled() {
             return Err(SearchServiceError::Timeout);
         }
-        let started = request.started;
+        let started = request.search.started;
         let mut lease = self
             .acquire(request.admission_signal, request.execution_signal)
             .await?;
         let executing = Instant::now();
         let admission = executing - started;
-        let mut frames =
-            search_frames(request.search.clone(), request.allowed_chats.clone())?.into_iter();
-        let Some(ReaderFrame::SearchStart(search)) = frames.next() else {
-            unreachable!()
-        };
-        let requests = std::iter::once(ReaderRequest::SearchStarted(search, started))
-            .chain(frames.map(ReaderRequest::Search));
+        let frames = search_frames(request.search.clone(), request.allowed_chats.clone())?;
         let framing = executing.elapsed();
         let session = lease.worker.begin_session()?;
         let done = CancellationToken::new();
         lease.completion = Some(done.clone());
         let response = tokio::select! { biased;
             () = request.execution_signal.cancelled() => Err(WorkerError::Timeout("SEARCH_TIMEOUT")),
-            reply = session.interruptible_request(done.drop_guard(), requests, request.admission_signal, self.reader_request_timeout, |candidate| {
+            reply = session.interruptible_request(done.drop_guard(), frames.into_iter().map(ReaderRequest::Search), request.admission_signal, self.reader_request_timeout, |candidate| {
                 if matches!(candidate, ReaderEvent::SearchResult(_)) { Response::Complete } else { Response::Continue }
             }) => reply,
         };
