@@ -506,13 +506,21 @@ test('all opaque RGB appearance assets survive icon catalog repair', () => {
     mkdirSync(catalog, { recursive: true });
     for (const variant of iconVariants) {
       const pixels = new PNG({ width: 1024, height: 1024 });
+      const [bgR, bgG, bgB] = variant.background;
       for (let offset = 0; offset < pixels.data.length; offset += 4) {
-        pixels.data.set([...variant.background, 255], offset);
+        pixels.data[offset] = bgR;
+        pixels.data[offset + 1] = bgG;
+        pixels.data[offset + 2] = bgB;
+        pixels.data[offset + 3] = 255;
       }
-      for (const [left, color] of [[300, variant.left], [500, variant.right]]) {
+      for (const [left, [r, g, b]] of [[300, variant.left], [500, variant.right]]) {
         for (let y = 300; y < 700; y++) {
           for (let x = left; x < left + 100; x++) {
-            pixels.data.set([...color, 255], (y * 1024 + x) * 4);
+            const offset = (y * 1024 + x) * 4;
+            pixels.data[offset] = r;
+            pixels.data[offset + 1] = g;
+            pixels.data[offset + 2] = b;
+            pixels.data[offset + 3] = 255;
           }
         }
       }

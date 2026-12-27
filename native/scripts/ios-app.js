@@ -99,30 +99,30 @@ export function syncIconCatalog(root) {
   checkIconCatalog(root);
 }
 
-function colorAt(pixels, x, y) {
-  const offset = (y * pixels.width + x) * 4;
-  return [...pixels.data.subarray(offset, offset + 3)];
-}
-
-function isColor(actual, expected) {
-  return actual.every((value, index) => Math.abs(value - expected[index]) <= 2);
+function matchesColor(data, offset, expected) {
+  return Math.abs(data[offset] - expected[0]) <= 2
+    && Math.abs(data[offset + 1] - expected[1]) <= 2
+    && Math.abs(data[offset + 2] - expected[2]) <= 2;
 }
 
 export function validateIcon(pixels, variant) {
   if (pixels.width !== 1024 || pixels.height !== 1024) throw new Error('Expected a 1024px iOS marketing icon');
-  if (pixels.data.some((value, index) => index % 4 === 3 && value !== 255)) {
-    throw new Error('Transparent iOS icon');
+  const { data } = pixels;
+  for (let offset = 3; offset < data.length; offset += 4) {
+    if (data[offset] !== 255) throw new Error('Transparent iOS icon');
   }
   for (const [x, y] of [[0, 0], [1023, 0], [0, 1023], [1023, 1023]]) {
-    if (!isColor(colorAt(pixels, x, y), variant.background)) throw new Error('Unexpected iOS icon background');
+    if (!matchesColor(data, (y * pixels.width + x) * 4, variant.background)) {
+      throw new Error('Unexpected iOS icon background');
+    }
   }
   let left = 0;
   let right = 0;
   for (let y = 256; y < 768; y++) {
     for (let x = 256; x < 768; x++) {
-      const color = colorAt(pixels, x, y);
-      if (isColor(color, variant.left)) left++;
-      if (isColor(color, variant.right)) right++;
+      const offset = (y * pixels.width + x) * 4;
+      if (matchesColor(data, offset, variant.left)) left++;
+      if (matchesColor(data, offset, variant.right)) right++;
     }
   }
   if (left < 100 || right < 100) throw new Error('Missing centered Jade mark');
