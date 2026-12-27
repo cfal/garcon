@@ -219,6 +219,7 @@ it.each([200, 403])('notifies mounted workflow demand after %i without fetching 
 		await demand;
 		expect(remote.isStale()).toBe(false);
 		expect(failed.error).not.toBeNull();
+		expect(unused.isValidated).toBe(true);
 		expect(unused.isStale()).toBe(true);
 		expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
 			'/api/v1/models', `/api/v1/models?executorId=${workflow.id}`,
@@ -250,5 +251,41 @@ it('replaces an in-flight non-chat read on visibility recovery without fetching 
 	} finally {
 		dispose();
 		vi.useRealTimers();
+	}
+});
+
+it('does not restart discovery after disposal during mismatch reconciliation', async () => {
+	const inventory = Promise.withResolvers<typeof localExecutor[]>();
+	const started = Promise.withResolvers<void>();
+	const executors = new ExecutorsStore(() => {
+		started.resolve();
+		return inventory.promise;
+	});
+	const catalog = createModelCatalogStore({
+		onExecutorInstanceMismatch: () => executors.refresh({ force: true }),
+	});
+	const unsubscribe = executors.onChanged(() => catalog.reconcileExecutors(executors.executors));
+	const replacement = { ...localExecutor, instanceId: 'replacement' };
+	const fetchCatalog = vi.fn(async () => Response.json({
+		catalog: { agents: [nativeCatalogAgent('sample')], apiProviders: [] },
+	}, { headers: { [CATALOG_INSTANCE_HEADER]: replacement.instanceId } }));
+	vi.stubGlobal('fetch', fetchCatalog);
+	try {
+		executors.applySnapshot([localExecutor]);
+		const pending = catalog.forceRefresh();
+		await started.promise;
+		executors.applySnapshot([replacement]);
+		catalog.dispose();
+		const version = catalog.version;
+		inventory.resolve([replacement]);
+		await pending;
+		expect(fetchCatalog).toHaveBeenCalledOnce();
+		expect(catalog.version).toBe(version);
+		expect(catalog.isValidated).toBe(false);
+		expect(catalog.getAgent('sample')).toBeNull();
+	} finally {
+		unsubscribe();
+		executors.destroy();
+		vi.unstubAllGlobals();
 	}
 });

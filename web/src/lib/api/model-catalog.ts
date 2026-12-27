@@ -10,7 +10,7 @@ export async function fetchModelCatalogResponse(executorId: string, etag: string
 	const url = query.size ? `/api/v1/models?${query}` : '/api/v1/models';
 	const response = await apiFetch(url, {
 		cache: 'no-store',
-		...(signal === undefined ? {} : { signal }),
+		signal,
 		headers: etag ? { 'If-None-Match': etag } : undefined,
 	});
 	if (response.status !== 304 && !response.ok) {

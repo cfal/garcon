@@ -72,15 +72,6 @@ it('replaces stale reads without invalidating validated catalogs', async () => {
 	release();
 });
 
-it('keeps a fresh provider read publishable across invalidation counter changes', async () => {
-	const { api, store } = fixture();
-	const pending = store.refresh();
-	store.reconcileOnReconnect({ supersedeStartedBefore: 0 });
-	await pending;
-	expect(store.snapshot).toEqual(snapshot());
-	expect(api.read).toHaveBeenCalledOnce();
-});
-
 it('formats interrupted provider reads', async () => {
 	const { api, store } = fixture();
 	api.read.mockRejectedValue(new DOMException('raw', 'NetworkError'));

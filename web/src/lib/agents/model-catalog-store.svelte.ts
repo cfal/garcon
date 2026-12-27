@@ -45,10 +45,6 @@ function isRetryableCatalogError(error: unknown): boolean {
 		([408, 425, 429].includes(error.status) || error.status >= 500));
 }
 
-function preservesWarmValidation(error: unknown): boolean {
-	return isRetryableCatalogError(error) && !(error instanceof ApiError && error.errorCode === 'EXECUTOR_UNAVAILABLE');
-}
-
 type ExecutorAvailability = Pick<ExecutorSnapshot, 'enabled' | 'availability' | 'instanceId'>;
 
 export class ModelCatalogStore {
@@ -63,16 +59,13 @@ export class ModelCatalogStore {
 	version = $state(0);
 	#syncPromise: Promise<void> | null = null;
 	#syncController: AbortController | null = null;
-	#syncStartedAt = 0;
+	#syncStartedAt = -Infinity;
 	#retryTimer: ReturnType<typeof setTimeout> | undefined;
 	#retryAttempt = 0;
-	#refreshDirty = $state(false);
-	#reconnectGeneration = 0;
+	#refreshDirty = false;
 	#interruptedByReconnect = false;
-	#reconnectStale = $state(false);
+	#reconnectStale = false;
 	#mismatches = new Set<string | null>();
-	#lastSyncAttemptAt = -Infinity;
-	#requestVersion = 0;
 	#loginRefreshInstance: string | null = null;
 	#loginAgents = new Set<string>();
 	#instanceId: string | null = null;
@@ -90,7 +83,6 @@ export class ModelCatalogStore {
 	) {
 		this.#owner = owner;
 		this.pendingLogins = new PendingAgentLogins(executorId, (agentId, instanceId) => {
-			this.#supersedeRefresh();
 			if (this.#loginRefreshInstance !== instanceId) this.#loginAgents.clear();
 			this.#loginAgents.add(agentId);
 			this.#loginRefreshInstance = instanceId;
@@ -153,8 +145,7 @@ export class ModelCatalogStore {
 			const replaced = cachedInstance != null && cachedInstance !== instanceId;
 			const sameWorkerBlip = previous?.enabled && enabled && instanceId !== null &&
 				previous.instanceId === instanceId && !replaced &&
-				((previous.availability === 'ready' && availability === 'reconnecting') ||
-					(previous.availability === 'reconnecting' && availability === 'ready'));
+				previous.availability !== availability && previous.availability !== 'offline' && availability !== 'offline';
 			if (sameWorkerBlip && (!catalog || catalog.#loginRefreshInstance === null)) {
 				if (catalog) {
 					catalog.#requiresInventoryMatch = true;
@@ -187,11 +178,9 @@ export class ModelCatalogStore {
 	#supersedeRefresh(): void {
 		this.#clearRetryTimer();
 		this.#syncController?.abort();
-		this.#syncController = null;
-		this.#requestVersion += 1;
 		this.#syncPromise = null;
 		this.isRefreshing = false;
-		this.#lastSyncAttemptAt = -Infinity;
+		this.#syncStartedAt = -Infinity;
 	}
 
 	invalidate(): void {
@@ -218,6 +207,7 @@ export class ModelCatalogStore {
 			catalog.invalidate();
 			catalog.#retireLogins();
 		}
+		this.catalogs.clear();
 	}
 
 	#retireLogins(): void {
@@ -243,7 +233,6 @@ export class ModelCatalogStore {
 			catalog.invalidate();
 			catalog.#mismatches.clear();
 			catalog.#owner = owner;
-			catalog.error = null;
 			catalog.hydrateFromStorage();
 		}
 	}
@@ -441,6 +430,7 @@ export class ModelCatalogStore {
 
 	async refreshIfStale(ttlMs: number = DEFAULT_TTL_MS): Promise<void> {
 		if (!this.isStale(ttlMs)) return;
+		if (!this.#syncPromise && Date.now() - this.#syncStartedAt < VALIDATION_RETRY_MS) return;
 		await this.syncWithServer();
 	}
 
@@ -453,9 +443,8 @@ export class ModelCatalogStore {
 		this.#retryAttempt = 0;
 		if (this.#syncPromise !== null || this.#retryTimer !== undefined)
 			this.#interruptedByReconnect = true;
-		this.#reconnectGeneration++;
 		this.#reconnectStale = true;
-		if (this.#loginRefreshInstance === null) this.#supersedeRefresh();
+		if (this.#loginRefreshInstance === null || !this.#syncPromise) this.#supersedeRefresh();
 	}
 
 	#markLocalSnapshotStale(): void {
@@ -481,10 +470,10 @@ export class ModelCatalogStore {
 		return executor ? executor.enabled && executor.availability === 'ready' : id === 'local';
 	}
 
-	async recoverActive(options: { supersedeStartedBefore?: number; activeExecutorIds?: readonly string[] } = {}): Promise<void> {
+	async recoverActive(options: { supersedeStartedBefore?: number; activeExecutorIds?: readonly (string | null | undefined)[] } = {}): Promise<void> {
 		const ids = new Set(['local', ...(options.activeExecutorIds ?? []).map(effectiveExecutorId)]);
 		for (const [id, catalog] of this.catalogs) {
-			if (catalog.#interruptedByReconnect || catalog.#syncPromise) ids.add(id);
+			if (catalog.#interruptedByReconnect || catalog.#syncPromise || catalog.#loginRefreshInstance !== null) ids.add(id);
 			if (!ids.has(id) && this.#ready(id) && (catalog.isStale() || catalog.error)) catalog.version += 1;
 		}
 		await Promise.all([...ids].map(async id => {
@@ -494,23 +483,14 @@ export class ModelCatalogStore {
 		}));
 	}
 
-	async revalidate(options: { supersedeStartedBefore?: number } = {}): Promise<void> {
+	async revalidate({ supersedeStartedBefore = 0 }: { supersedeStartedBefore?: number } = {}): Promise<void> {
 		this.#retryAttempt = 0;
 		if (this.#loginRefreshInstance !== null && this.#syncPromise) {
-			const pending = this.#syncPromise;
-			const owner = this.#owner;
-			const reconnectGeneration = this.#reconnectGeneration;
-			const requestVersion = this.#requestVersion;
-			await pending;
-			if (owner !== this.#owner || requestVersion !== this.#requestVersion ||
-				!this.#ready(this.executorId) || this.catalogs.get(this.executorId) !== this) return;
-			if (!this.#reconnectStale && this.#reconnectGeneration === reconnectGeneration) return;
-			await this.syncWithServer({ bypassThrottle: true });
-			return;
-		}
-		if (this.#syncPromise && options.supersedeStartedBefore !== undefined &&
-			this.#syncStartedAt < options.supersedeStartedBefore) this.#supersedeRefresh();
-		await this.syncWithServer({ bypassThrottle: true });
+			const signal = this.#syncController?.signal;
+			await this.#syncPromise;
+			if (signal?.aborted || !this.#ready(this.executorId) || !this.#reconnectStale) return;
+		} else if (this.#syncStartedAt < supersedeStartedBefore) this.#supersedeRefresh();
+		await this.syncWithServer();
 	}
 
 	async forceRefresh(): Promise<void> {
@@ -520,33 +500,24 @@ export class ModelCatalogStore {
 		await this.syncWithServer({ force: true });
 	}
 
-	async syncWithServer(options: { force?: boolean; bypassThrottle?: boolean } = {}): Promise<void> {
-		const now = Date.now();
+	async syncWithServer(options: { force?: boolean } = {}): Promise<void> {
 		if (this.#syncPromise) return this.#syncPromise;
-		if (!options.force && !options.bypassThrottle && now - this.#lastSyncAttemptAt < VALIDATION_RETRY_MS) return;
-
 		this.#clearRetryTimer();
 		this.#interruptedByReconnect = false;
 		this.#syncController = new AbortController();
-		this.#syncStartedAt = now;
-		this.#lastSyncAttemptAt = now;
-		const requestVersion = this.#requestVersion;
-		this.#syncPromise = this.#syncWithServer(options, requestVersion, this.#syncController.signal).finally(() => {
-			if (requestVersion === this.#requestVersion) {
-				this.#syncPromise = null;
-				this.#syncController = null;
-			}
+		const { signal } = this.#syncController;
+		this.#syncStartedAt = Date.now();
+		this.isRefreshing = true;
+		this.#syncPromise = this.#syncWithServer(options, signal).finally(() => {
+			if (signal.aborted) return;
+			this.#syncPromise = null;
+			this.isRefreshing = false;
 		});
 		return this.#syncPromise;
 	}
 
-	async #syncWithServer(options: { force?: boolean }, requestVersion: number, signal: AbortSignal): Promise<void> {
-		this.isRefreshing = true;
-
+	async #syncWithServer(options: { force?: boolean }, signal: AbortSignal): Promise<void> {
 		const confirmation = this.#loginRefreshInstance;
-		const requestReconnectGeneration = this.#reconnectGeneration;
-		const isCurrent = () => requestVersion === this.#requestVersion &&
-			(confirmation !== null || requestReconnectGeneration === this.#reconnectGeneration);
 		try {
 			let ordinaryFallback = false;
 			let response: Response;
@@ -556,18 +527,18 @@ export class ModelCatalogStore {
 				try {
 					response = await fetchModelCatalogResponse(this.executorId, null, confirmation, [...this.#loginAgents], signal);
 				} catch (error) {
-					if (!isCurrent()) return;
+					if (signal.aborted) return;
 					const canUseOrdinaryCatalog = !this.isValidated && error instanceof ApiError && error.errorCode === 'MODEL_DISCOVERY_UNAVAILABLE';
 					if (!canUseOrdinaryCatalog) throw error;
 					ordinaryFallback = true;
 					response = await fetchModelCatalogResponse(this.executorId, null, undefined, undefined, signal);
 				}
 			}
-			if (!isCurrent()) return;
+			if (signal.aborted) return;
 			const responseEtag = response.headers?.get?.('etag') ?? null;
 			const servingInstance = response.headers?.get?.(CATALOG_INSTANCE_HEADER) ?? null;
 			const data = response.status === 304 ? null : await readResponseJson<unknown>(response);
-			if (!isCurrent()) return;
+			if (signal.aborted) return;
 			const responseInstance = servingInstance ?? confirmation;
 			if ((ordinaryFallback && servingInstance !== confirmation) ||
 				(this.#inventoryInstance !== null && this.#inventoryInstance !== responseInstance)) {
@@ -586,7 +557,7 @@ export class ModelCatalogStore {
 			if (response.status === 304) {
 				if (ordinaryFallback) throw new Error('Expected a complete executor model catalog.');
 				this.etag = responseEtag ?? this.etag;
-				this.#recordValidation(Date.now(), servingInstance, confirmation, requestReconnectGeneration);
+				this.#recordValidation(Date.now(), servingInstance, confirmation);
 				return;
 			}
 
@@ -600,12 +571,13 @@ export class ModelCatalogStore {
 
 			this.etag = responseEtag;
 			this.lastFetchedAt = Date.now();
-			this.#recordValidation(this.lastFetchedAt, servingInstance, ordinaryFallback ? null : confirmation, requestReconnectGeneration);
+			this.#recordValidation(this.lastFetchedAt, servingInstance, ordinaryFallback ? null : confirmation);
 		} catch (error) {
-			if (!isCurrent()) return;
+			if (signal.aborted) return;
 			if (error instanceof ApiError && error.errorCode === 'LOGIN_INSTANCE_CHANGED') this.#loginRefreshInstance = null;
 			const retryable = isRetryableCatalogError(error);
-			if (!preservesWarmValidation(error)) this.#revokeValidation();
+			if (!retryable || (error instanceof ApiError && error.errorCode === 'EXECUTOR_UNAVAILABLE'))
+				this.#revokeValidation();
 			this.#refreshDirty = retryable && this.isValidated;
 			this.error = this.#refreshDirty ? null : formatRequestErrorMessage(error, 'Unknown error');
 			const delay = CATALOG_RETRY_DELAYS_MS[this.#retryAttempt];
@@ -613,17 +585,16 @@ export class ModelCatalogStore {
 				this.#retryAttempt++;
 				this.#retryTimer = setTimeout(() => {
 					this.#clearRetryTimer();
-					void this.syncWithServer({ bypassThrottle: true });
+					void this.syncWithServer();
 				}, delay);
 			}
-		} finally {
-			if (requestVersion === this.#requestVersion) this.isRefreshing = false;
 		}
 	}
 
 	#revokeValidation(): void {
+		const hadValidation = this.lastValidatedAt !== null;
 		this.lastValidatedAt = null;
-		if (this.lastFetchedAt !== null) this.#persistSnapshot();
+		if (hadValidation || this.lastFetchedAt !== null) this.#persistSnapshot();
 	}
 
 	#persistSnapshot(): void {
@@ -644,19 +615,17 @@ export class ModelCatalogStore {
 		checkedAt: number,
 		instanceId: string | null,
 		confirmedLogin: string | null,
-		requestReconnectGeneration: number,
 	): void {
-		const staleAfterReconnect = requestReconnectGeneration !== this.#reconnectGeneration;
 		this.#retryAttempt = 0;
 		this.#refreshDirty = false;
-		this.#reconnectStale = staleAfterReconnect;
+		this.#reconnectStale = this.#interruptedByReconnect;
 		this.#instanceId = instanceId;
 		this.#requiresInventoryMatch = false;
 		if (confirmedLogin !== null) {
 			this.#loginAgents.clear();
 			this.#loginRefreshInstance = null;
 		}
-		if (!staleAfterReconnect) this.lastValidatedAt = checkedAt;
+		if (!this.#reconnectStale) this.lastValidatedAt = checkedAt;
 		this.error = null;
 		this.#persistSnapshot();
 		this.version += 1;

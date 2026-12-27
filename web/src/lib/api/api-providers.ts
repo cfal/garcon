@@ -13,9 +13,7 @@ export async function createApiProvider(input: ApiProviderInput, executorId = 'l
 }
 
 export function getApiProviderManagement(options?: { signal?: AbortSignal }): Promise<ProviderEditorSnapshot> {
-	return options?.signal === undefined
-		? apiGet('/api/v1/api-providers')
-		: apiGet('/api/v1/api-providers', options);
+	return apiGet('/api/v1/api-providers', options);
 }
 
 export async function updateApiProvider(

@@ -33,7 +33,7 @@ function classifyRequestAbort(error: unknown, signals?: RequestSignals): never {
 	throw error;
 }
 
-async function fetchWithTimeout(url: string, options: ApiFetchOptions): Promise<Response> {
+export async function publicApiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
 	const { timeoutMs = DEFAULT_TIMEOUT_MS, ...init } = options;
 	const callerSignal = init.signal;
 	const timeoutSignal = timeoutMs === null ? null : AbortSignal.timeout(timeoutMs);
@@ -81,13 +81,9 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
 		headers.set('Authorization', `Bearer ${token}`);
 	}
 
-	const response = await fetchWithTimeout(url, { ...options, headers });
+	const response = await publicApiFetch(url, { ...options, headers });
 	responseTokens.set(response, headers.get('Authorization')?.replace(/^Bearer /, '') ?? null);
 	return response;
-}
-
-export function publicApiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
-	return fetchWithTimeout(url, options);
 }
 
 export class ApiError extends Error {
@@ -174,7 +170,7 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 		let retryable = false;
 		let payload: unknown;
 		try {
-			const body = (await response.json()) as unknown;
+			const body = await readResponseJson<unknown>(response);
 			payload = body;
 			if (isHttpErrorResponse(body)) {
 				message = body.error;
@@ -187,9 +183,7 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 				if (typeof body.details === 'string') details = body.details;
 			}
 		} catch (error) {
-			const signals = responseSignals.get(response);
-			if (signals?.callerSignal?.aborted || signals?.timeoutSignal?.aborted || error instanceof DOMException)
-				classifyRequestAbort(error, signals);
+			if (responseSignals.get(response)?.callerSignal?.aborted || error instanceof DOMException) throw error;
 		}
 		if (responseTokens.has(response))
 			notifyAuthRejection(responseTokens.get(response) ?? null, errorCode);

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ForegroundRecoveryCoordinator } from '$lib/app/foreground-recovery-coordinator';
 import * as agentApi from '$lib/api/agents.js';
 import { readPersisted } from '../model-catalog-snapshot';
 import * as clientApi from '$lib/api/client';
@@ -69,6 +70,8 @@ function mockSuccessfulLogin(instanceId: string) {
 		authenticated: true, canReauth: true, label: 'Account',
 	});
 }
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('ModelCatalogStore', () => {
 	it('retains selection-specific input formats through cold hydration', async () => {
@@ -493,24 +496,24 @@ describe('ModelCatalogStore', () => {
 
 	it('keeps a busy catalog usable during automatic retry', async () => {
 		vi.useFakeTimers();
-		try {
-			const store = createModelCatalogStore();
-			const ready = () => mockResponse(catalogBody([agentEntry('sample')]));
-			vi.mocked(clientApi.apiFetch)
-				.mockResolvedValueOnce(ready())
-				.mockRejectedValueOnce(new clientApi.ApiError(429, 'Executor busy', 'EXECUTOR_BUSY'))
-				.mockResolvedValueOnce(ready());
-			await store.forceRefresh();
-			await store.forceRefresh();
-			expect(store.isValidated).toBe(true);
-			expect(store.error).toBeNull();
-			await store.refreshIfStale();
-			expect(clientApi.apiFetch).toHaveBeenCalledTimes(2);
-			await vi.advanceTimersByTimeAsync(60_000);
-			await store.refreshIfStale();
-			expect(clientApi.apiFetch).toHaveBeenCalledTimes(3);
-			expect(store.isValidated).toBe(true);
-		} finally { vi.useRealTimers(); }
+		const store = createModelCatalogStore();
+		const ready = () => mockResponse(catalogBody([agentEntry('sample')]));
+		vi.mocked(clientApi.apiFetch)
+			.mockResolvedValueOnce(ready())
+			.mockRejectedValueOnce(new clientApi.ApiError(429, 'Executor busy', 'EXECUTOR_BUSY'))
+			.mockResolvedValueOnce(ready());
+		await store.forceRefresh();
+		await store.forceRefresh();
+		expect(store.isValidated).toBe(true);
+		expect(store.error).toBeNull();
+		await store.refreshIfStale();
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(3);
+		await vi.advanceTimersByTimeAsync(60_000);
+		await store.refreshIfStale();
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(3);
+		expect(store.isValidated).toBe(true);
 	});
 
 	it('skips validation while the catalog is inside the requested TTL', async () => {
@@ -799,16 +802,14 @@ describe('ModelCatalogStore', () => {
 
 	it.each([408, 425, 429, 500, 503])('bounds retries for coded %i failures', async status => {
 		vi.useFakeTimers();
-		try {
-			const store = createModelCatalogStore();
-			vi.mocked(clientApi.apiFetch).mockRejectedValue(new clientApi.ApiError(status, 'busy', 'UNAVAILABLE'));
-			await store.forceRefresh();
-			expect(store.error).toBe('busy');
-			await vi.advanceTimersByTimeAsync(30_000);
-			expect(clientApi.apiFetch).toHaveBeenCalledTimes(5);
-			store.invalidate();
-			expect(store.error).toBeNull();
-		} finally { vi.useRealTimers(); }
+		const store = createModelCatalogStore();
+		vi.mocked(clientApi.apiFetch).mockRejectedValue(new clientApi.ApiError(status, 'busy', 'UNAVAILABLE'));
+		await store.forceRefresh();
+		expect(store.error).toBe('busy');
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(5);
+		store.invalidate();
+		expect(store.error).toBeNull();
 	});
 
 	it('retains the failure through a hung retry and fences superseded reads', async () => {
@@ -840,12 +841,13 @@ describe('ModelCatalogStore', () => {
 		const remote = store.forExecutor(remoteExecutor.id);
 		store.reconcileExecutors([localExecutor, remoteExecutor]);
 		await remote.forceRefresh();
-		store.markAllReconnectStale();
-		expect(remote.isValidated).toBe(true);
-		expect(remote.isStale()).toBe(true);
+		expect(readPersisted(remoteExecutor.id, 'test-owner').reconnectStale).not.toBe(true);
 		const restored = createModelCatalogStore();
 		restored.reconcileExecutors([localExecutor, remoteExecutor]);
 		restored.markAllReconnectStale();
+		expect(readPersisted(remoteExecutor.id, 'test-owner')).toMatchObject({
+			reconnectStale: true, etag: 'v1', lastValidatedAt: remote.lastValidatedAt,
+		});
 		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, {
 			'X-Garcon-Executor-Instance': localExecutor.instanceId,
 		}));
@@ -878,24 +880,22 @@ describe('ModelCatalogStore', () => {
 
 	it('revokes warm readiness on executor refusal but retries while inventory is ready', async () => {
 		vi.useFakeTimers();
-		try {
-			const store = createModelCatalogStore();
-			store.reconcileExecutors([localExecutor]);
-			const ready = mockResponse(catalogBody([agentEntry('sample')]), 200, {
-				'X-Garcon-Executor-Instance': localExecutor.instanceId,
-			});
-			vi.mocked(clientApi.apiFetch).mockResolvedValueOnce(ready)
-				.mockRejectedValueOnce(new clientApi.ApiError(503, 'offline', 'EXECUTOR_UNAVAILABLE'))
-				.mockResolvedValueOnce(ready);
-			await store.forceRefresh();
-			await store.forceRefresh();
-			expect(store.isValidated).toBe(false);
-			expect(store.error).toBe('offline');
-			await vi.advanceTimersByTimeAsync(1_000);
-			expect(store.isValidated).toBe(true);
-			store.reconcileExecutors([{ ...localExecutor, availability: 'reconnecting' }]);
-			expect(store.isValidated).toBe(false);
-		} finally { vi.useRealTimers(); }
+		const store = createModelCatalogStore();
+		store.reconcileExecutors([localExecutor]);
+		const ready = mockResponse(catalogBody([agentEntry('sample')]), 200, {
+			'X-Garcon-Executor-Instance': localExecutor.instanceId,
+		});
+		vi.mocked(clientApi.apiFetch).mockResolvedValueOnce(ready)
+			.mockRejectedValueOnce(new clientApi.ApiError(503, 'offline', 'EXECUTOR_UNAVAILABLE'))
+			.mockResolvedValueOnce(ready);
+		await store.forceRefresh();
+		await store.forceRefresh();
+		expect(store.isValidated).toBe(false);
+		expect(store.error).toBe('offline');
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(store.isValidated).toBe(true);
+		store.reconcileExecutors([{ ...localExecutor, availability: 'reconnecting' }]);
+		expect(store.isValidated).toBe(false);
 	});
 
 	it('supersedes only pre-hidden requests and preserves conditional headers', async () => {
@@ -918,15 +918,13 @@ describe('ModelCatalogStore', () => {
 
 	it.each(['dispose', 'invalidate', 'setOwner'] as const)('cancels pending retry on %s', async action => {
 		vi.useFakeTimers();
-		try {
-			const store = createModelCatalogStore();
-			vi.mocked(clientApi.apiFetch).mockRejectedValue(new TypeError('offline'));
-			await store.forceRefresh();
-			if (action === 'setOwner') store.setOwner(null);
-			else store[action]();
-			await vi.advanceTimersByTimeAsync(30_000);
-			expect(clientApi.apiFetch).toHaveBeenCalledOnce();
-		} finally { vi.useRealTimers(); }
+		const store = createModelCatalogStore();
+		vi.mocked(clientApi.apiFetch).mockRejectedValue(new TypeError('offline'));
+		await store.forceRefresh();
+		if (action === 'setOwner') store.setOwner(null);
+		else store[action]();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(clientApi.apiFetch).toHaveBeenCalledOnce();
 	});
 
 	it('lets explicit retry reconcile the same mismatch after connectivity returns', async () => {
@@ -945,26 +943,6 @@ describe('ModelCatalogStore', () => {
 		await store.forceRefresh();
 		expect(onExecutorInstanceMismatch).toHaveBeenCalledTimes(2);
 		expect(store.isValidated).toBe(true);
-	});
-
-	it('keeps instantiated idle remotes stale until demand', async () => {
-		const store = createModelCatalogStore();
-		store.reconcileExecutors([localExecutor, remoteExecutor]);
-		const remote = store.forExecutor(remoteExecutor.id);
-		const api = vi.mocked(clientApi.apiFetch);
-		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, {
-			'X-Garcon-Executor-Instance': remoteExecutor.instanceId,
-		})).mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, {
-			'X-Garcon-Executor-Instance': localExecutor.instanceId,
-		}));
-		await remote.forceRefresh();
-		api.mockClear();
-		store.markAllReconnectStale();
-		await store.recoverActive({ activeExecutorIds: ['local'] });
-		expect(api).toHaveBeenCalledOnce();
-		expect(api.mock.calls[0]?.[0]).toBe('/api/v1/models');
-		expect(remote.isStale()).toBe(true);
-		expect(remote.isValidated).toBe(true);
 	});
 
 	it('gates admission during a same-instance blip and revalidates the retained etag', async () => {
@@ -992,15 +970,13 @@ describe('ModelCatalogStore', () => {
 
 	it('restores the automatic retry budget on external revalidation', async () => {
 		vi.useFakeTimers();
-		try {
-			const store = createModelCatalogStore();
-			vi.mocked(clientApi.apiFetch).mockRejectedValue(new TypeError('offline'));
-			for (const count of [5, 10]) {
-				await store.revalidate();
-				await vi.advanceTimersByTimeAsync(30_000);
-				expect(clientApi.apiFetch).toHaveBeenCalledTimes(count);
-			}
-		} finally { vi.useRealTimers(); }
+		const store = createModelCatalogStore();
+		vi.mocked(clientApi.apiFetch).mockRejectedValue(new TypeError('offline'));
+		for (const count of [5, 10]) {
+			await store.revalidate();
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(clientApi.apiFetch).toHaveBeenCalledTimes(count);
+		}
 	});
 
 	it('allows an unrelated cold read to finish while launching login', async () => {
@@ -1081,7 +1057,6 @@ describe('ModelCatalogStore', () => {
 		} finally {
 			store.dispose();
 			vi.restoreAllMocks();
-			vi.useRealTimers();
 		}
 	});
 
@@ -1109,7 +1084,77 @@ describe('ModelCatalogStore', () => {
 		} finally {
 			store.dispose();
 			vi.restoreAllMocks();
-			vi.useRealTimers();
 		}
+	});
+	it.each([503, 403])('persists revocation after a hydrated 304 followed by %i', async status => {
+		const headers = { etag: 'v1', 'X-Garcon-Executor-Instance': localExecutor.instanceId };
+		const offline = new clientApi.ApiError(503, 'Offline', 'EXECUTOR_UNAVAILABLE');
+		const api = vi.mocked(clientApi.apiFetch)
+			.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')]), 200, headers))
+			.mockRejectedValueOnce(offline)
+			.mockResolvedValueOnce(mockResponse(null, 304, headers))
+			.mockRejectedValueOnce(status === 503 ? offline : new clientApi.ApiError(403, 'Denied'));
+		const initial = createModelCatalogStore();
+		await initial.forceRefresh();
+		expect(initial.isValidated).toBe(true);
+		await initial.revalidate();
+		initial.dispose();
+		const restored = createModelCatalogStore();
+		restored.reconcileExecutors([localExecutor]);
+		expect(restored.isValidated).toBe(false);
+		await restored.refreshIfStale();
+		expect(api.mock.calls[2]?.[1]?.headers).toEqual({ 'If-None-Match': 'v1' });
+		expect(restored.lastFetchedAt).toBeNull();
+		expect(restored.isValidated).toBe(true);
+		await restored.revalidate();
+		restored.dispose();
+		const final = createModelCatalogStore();
+		final.reconcileExecutors([localExecutor]);
+		expect(final.etag).toBe('v1');
+		expect(final.isValidated).toBe(false);
+	});
+
+	describe.each(['reconnect', 'resume'])('failed remote login on %s', trigger => {
+		it.each([new TypeError('Offline'), new clientApi.ApiError(429, 'Busy', 'EXECUTOR_BUSY')])(
+			'retries strict confirmation once without fetching idle remotes after $message',
+			async failure => {
+				vi.useFakeTimers();
+				const store = createModelCatalogStore();
+				const idle = { ...remoteExecutor, id: '33333333-3333-4333-8333-333333333333', instanceId: 'idle' };
+				store.reconcileExecutors([localExecutor, remoteExecutor, idle]);
+				store.forExecutor(idle.id);
+				const remote = store.forExecutor(remoteExecutor.id);
+				const recovery = new ForegroundRecoveryCoordinator({
+					modelCatalog: store, executors: { refresh: async () => {} },
+					apiProviders: { reconcileOnReconnect: vi.fn() }, canRecover: () => true,
+					activeExecutorIds: () => [null, undefined],
+				});
+				try {
+					mockSuccessfulLogin(remoteExecutor.instanceId);
+					const api = vi.mocked(clientApi.apiFetch).mockRejectedValueOnce(failure)
+						.mockImplementation(async url => mockResponse(catalogBody([agentEntry('sample')]), 200, {
+							'X-Garcon-Executor-Instance': url === '/api/v1/models' ? localExecutor.instanceId : remoteExecutor.instanceId,
+						}));
+					await remote.beginLogin('antigravity');
+					await vi.advanceTimersByTimeAsync(0);
+					expect(remote.error).toBe(failure.message);
+					expect(api).toHaveBeenCalledOnce();
+					if (trigger === 'reconnect') await recovery.reconnect();
+					else {
+						recovery.visibilityChanged(true);
+						recovery.visibilityChanged(false);
+						await recovery.recover();
+					}
+					const login = `/api/v1/models?executorId=${remoteExecutor.id}&loginInstance=${remoteExecutor.instanceId}&loginAgent=antigravity`;
+					expect(api.mock.calls.map(([url]) => url)).toEqual([login, '/api/v1/models', login]);
+					expect(remote.isValidated).toBe(true);
+					expect(remote.isStale()).toBe(false);
+				} finally {
+					recovery.dispose();
+					store.dispose();
+					vi.restoreAllMocks();
+				}
+			},
+		);
 	});
 });

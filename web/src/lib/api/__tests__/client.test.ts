@@ -395,3 +395,15 @@ it.each(['text', 'blob'] as const)('classifies interrupted and timed out %s read
 	timeout.abort();
 	await expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
 });
+
+it('preserves a custom caller cancellation during an error response body read', async () => {
+	const caller = new AbortController();
+	const response = new Response(null, { status: 503 });
+	const reason = new Error('Cancelled by caller');
+	vi.spyOn(response, 'json').mockRejectedValue(reason);
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+	const result = await apiFetch('/', { signal: caller.signal });
+	const pending = parseApiResponse(result);
+	caller.abort(reason);
+	await expect(pending).rejects.toBe(reason);
+});

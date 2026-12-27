@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExecutorSnapshot } from '$shared/executors';
 import { ExecutorsStore, executorStatus } from '../executors-store.svelte.ts';
 import { localExecutor, remoteExecutor } from './fixtures';
+
+afterEach(() => { vi.useRealTimers(); });
 
 describe('ExecutorsStore', () => {
 	it('keeps primary readiness, capabilities, and context keys stable across bulk-only loss', () => {
@@ -129,20 +131,18 @@ describe('ExecutorsStore', () => {
 
 it.each([true, false])('bounds inventory retries with warm snapshot %s', async warm => {
 	vi.useFakeTimers();
-	try {
-		const read = vi.fn().mockRejectedValue(new TypeError('offline'));
-		const store = new ExecutorsStore(read);
-		if (warm) store.applySnapshot([localExecutor]);
-		await store.refresh();
-		await vi.advanceTimersByTimeAsync(30_000);
-		expect(read).toHaveBeenCalledTimes(5);
-		expect(store.hasSnapshot).toBe(warm);
-		store.applySnapshot([localExecutor]);
-		await store.refresh();
-		store.destroy();
-		await vi.advanceTimersByTimeAsync(2_000);
-		expect(read).toHaveBeenCalledTimes(6);
-	} finally { vi.useRealTimers(); }
+	const read = vi.fn().mockRejectedValue(new TypeError('offline'));
+	const store = new ExecutorsStore(read);
+	if (warm) store.applySnapshot([localExecutor]);
+	await store.refresh();
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(read).toHaveBeenCalledTimes(5);
+	expect(store.hasSnapshot).toBe(warm);
+	store.applySnapshot([localExecutor]);
+	await store.refresh();
+	store.destroy();
+	await vi.advanceTimersByTimeAsync(2_000);
+	expect(read).toHaveBeenCalledTimes(6);
 });
 
 it('fences a replaced read through settlement', async () => {
@@ -177,14 +177,29 @@ it('loads inventory through the abortable HTTP adapter', async () => {
 
 it('resets an exhausted retry budget for a new external refresh', async () => {
 	vi.useFakeTimers();
-	try {
-		const read = vi.fn().mockRejectedValue(new TypeError('offline'));
-		const store = new ExecutorsStore(read);
-		for (const count of [5, 10]) {
-			await store.refresh();
-			await vi.advanceTimersByTimeAsync(30_000);
-			expect(read).toHaveBeenCalledTimes(count);
-		}
-		store.destroy();
-	} finally { vi.useRealTimers(); }
+	const read = vi.fn().mockRejectedValue(new TypeError('offline'));
+	const store = new ExecutorsStore(read);
+	for (const count of [5, 10]) {
+		await store.refresh();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(read).toHaveBeenCalledTimes(count);
+	}
+	store.destroy();
+});
+
+it('does not renew the retry budget when an external refresh joins a retry', async () => {
+	vi.useFakeTimers();
+	const retry = Promise.withResolvers<ExecutorSnapshot[]>();
+	const failure = new TypeError('offline');
+	const read = vi.fn().mockRejectedValueOnce(failure).mockReturnValueOnce(retry.promise).mockRejectedValue(failure);
+	const store = new ExecutorsStore(read);
+	await store.refresh();
+	await vi.advanceTimersByTimeAsync(1_000);
+	expect(read).toHaveBeenCalledTimes(2);
+	const joined = store.refresh();
+	retry.reject(failure);
+	await joined;
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(read).toHaveBeenCalledTimes(5);
+	store.destroy();
 });

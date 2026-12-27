@@ -119,7 +119,7 @@ export function createWorkspaceRuntime(
 	});
 	lifetime.defer(() => modelCatalog.dispose());
 	lifetime.defer(executors.onChanged(() => {
-		if (executors.hasSnapshot) modelCatalog.reconcileExecutors(executors.executors);
+		modelCatalog.reconcileExecutors(executors.executors);
 	}));
 	const ghCapability = createGhCapabilityStore(executors);
 	lifetime.defer(() => ghCapability.destroy());
@@ -360,9 +360,8 @@ export function createWorkspaceRuntime(
 				workspaceServices.coordinator.isMobile ? 'mobile' : 'desktop',
 			);
 			return [
-				'local',
-				chatSessions.selectedChat?.executorId ?? 'local',
-				...visible.map(({ chatId }) => chatSessions.chatForPresentation(chatId)?.executorId ?? 'local'),
+				chatSessions.selectedChat?.executorId,
+				...visible.map(({ chatId }) => chatSessions.chatForPresentation(chatId)?.executorId),
 			];
 		},
 	});

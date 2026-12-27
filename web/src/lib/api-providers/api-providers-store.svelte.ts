@@ -13,7 +13,6 @@ export class ApiProvidersStore {
 	invalidation = $state(0);
 	#consumers = 0;
 	#controller: AbortController | null = null;
-	#requestStartedAt = 0;
 	#request: Promise<void> | null = null;
 
 	constructor(
@@ -59,20 +58,17 @@ export class ApiProvidersStore {
 		this.reconcileOnReconnect();
 	}
 
-	reconcileOnReconnect(options: { supersedeStartedBefore?: number } = {}): void {
+	reconcileOnReconnect(): void {
 		this.invalidation++;
-		if (options.supersedeStartedBefore === undefined || this.#requestStartedAt < options.supersedeStartedBefore) {
-			this.#controller?.abort();
-			this.#controller = null;
-			this.#request = null;
-			this.loading = false;
-		}
+		this.#controller?.abort();
+		this.#controller = null;
+		this.#request = null;
+		this.loading = false;
 		if (this.#consumers) void this.refresh();
 	}
 
 	refresh(): Promise<void> {
 		if (this.#request) return this.#request;
-		this.#requestStartedAt = Date.now();
 		this.#controller = new AbortController();
 		const { signal } = this.#controller;
 		this.loading = true;

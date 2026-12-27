@@ -140,15 +140,15 @@ export class ExecutorsStore {
 		this.loading = false;
 	}
 
-	refresh(options: RefreshOptions = {}): Promise<void> {
-		return this.#refresh(options, 'external');
-	}
-
-	async #refresh(options: RefreshOptions, source: 'external' | 'retry'): Promise<void> {
-		if (source === 'external') this.#retryAttempt = 0;
+	async refresh(options: RefreshOptions = {}): Promise<void> {
 		if (this.#destroyed) return;
 		if (this.#request && !options.force && (options.supersedeStartedBefore === undefined ||
 			this.#requestStartedAt >= options.supersedeStartedBefore)) return this.#request;
+		this.#retryAttempt = 0;
+		return this.#load();
+	}
+
+	#load(): Promise<void> {
 		this.#controller?.abort();
 		clearTimeout(this.#retryTimer);
 		this.#controller = new AbortController();
@@ -166,7 +166,10 @@ export class ExecutorsStore {
 				const delay = RETRY_DELAYS_MS[this.#retryAttempt];
 				if (delay !== undefined && isTransientRequestFailure(error)) {
 					this.#retryAttempt++;
-					this.#retryTimer = setTimeout(() => void this.#refresh({}, 'retry'), delay);
+					this.#retryTimer = setTimeout(() => {
+						if (this.#destroyed) return;
+						void this.#load();
+					}, delay);
 				}
 			})
 			.finally(() => {

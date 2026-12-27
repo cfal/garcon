@@ -24,10 +24,7 @@ function connectionResponse(value: unknown): ExecutorConnection {
 }
 
 export async function getExecutors(options?: { signal?: AbortSignal }): Promise<readonly ExecutorSnapshot[]> {
-	const response = options?.signal === undefined
-		? apiGet<unknown>('/api/v1/executors')
-		: apiGet<unknown>('/api/v1/executors', options);
-	return executorsResponse(await response);
+	return executorsResponse(await apiGet<unknown>('/api/v1/executors', options));
 }
 
 export async function createExecutor(request: CreateExecutorRequest): Promise<ExecutorConnection & { id: string }> {

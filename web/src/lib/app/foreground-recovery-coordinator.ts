@@ -7,35 +7,32 @@ interface RecoveryDependencies {
 	modelCatalog: Pick<ModelCatalogStore, 'markAllReconnectStale' | 'recoverActive'>;
 	apiProviders: Pick<ApiProvidersStore, 'reconcileOnReconnect'>;
 	canRecover: () => boolean;
-	activeExecutorIds: () => readonly string[];
+	activeExecutorIds: () => readonly (string | null | undefined)[];
 }
 
 export class ForegroundRecoveryCoordinator {
-	#hiddenAt = 0;
-	#reconnectAt = 0;
-	#onlineAt = 0;
-	#reconnectGeneration = 0;
-	#pendingStartedAt = 0;
-	#pendingReconnectGeneration = 0;
+	#supersedeStartedBefore = 0;
 	#pending: Promise<void> | null = null;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
 
+	#supersede(): void {
+		this.#supersedeStartedBefore = Math.max(this.#supersedeStartedBefore, Date.now());
+		this.#pending = null;
+	}
+
 	visibilityChanged(hidden: boolean): void {
-		if (hidden) {
-			this.#hiddenAt = Date.now();
-			this.#pending = null;
-		} else void this.recover();
+		if (hidden) this.#supersede();
+		else void this.recover();
 	}
 
 	online(): Promise<void> {
-		this.#onlineAt = Date.now();
+		this.#supersede();
 		return this.recover();
 	}
 
 	reconnect(): Promise<void> {
-		this.#reconnectGeneration++;
-		this.#reconnectAt = Date.now();
+		this.#supersede();
 		this.dependencies.apiProviders.reconcileOnReconnect();
 		this.dependencies.modelCatalog.markAllReconnectStale();
 		return this.recover();
@@ -44,11 +41,8 @@ export class ForegroundRecoveryCoordinator {
 	recover(): Promise<void> {
 		const { canRecover, executors, modelCatalog, activeExecutorIds } = this.dependencies;
 		if (!canRecover()) return Promise.resolve();
-		const supersedeStartedBefore = Math.max(this.#hiddenAt, this.#onlineAt, this.#reconnectAt);
-		if (this.#pending && supersedeStartedBefore <= this.#pendingStartedAt &&
-			this.#pendingReconnectGeneration === this.#reconnectGeneration) return this.#pending;
-		this.#pendingStartedAt = Date.now();
-		this.#pendingReconnectGeneration = this.#reconnectGeneration;
+		if (this.#pending) return this.#pending;
+		const supersedeStartedBefore = this.#supersedeStartedBefore;
 		const pending = executors.refresh({ supersedeStartedBefore }).then(async () => {
 			if (this.#pending !== pending || !canRecover()) return;
 			await modelCatalog.recoverActive({
