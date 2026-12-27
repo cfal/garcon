@@ -236,7 +236,11 @@ function bindPointerPolicy() {
 				const rect = clip(element.getBoundingClientRect(), element.parentElement);
 				if (rect) scrollRects.push(rect);
 			}
-			setNativePointerPolicy([...scrollRects, ...published].slice(0, RECT_LIMIT));
+			const remaining = published.filter(rect => !scrollRects.some(container =>
+				rect.x >= container.x && rect.y >= container.y &&
+				rect.x + rect.width <= container.x + container.width &&
+				rect.y + rect.height <= container.y + container.height));
+			setNativePointerPolicy(scrollRects.length + remaining.length > RECT_LIMIT ? null : [...scrollRects, ...remaining]);
 		}
 		throttle();
 	}, capture);

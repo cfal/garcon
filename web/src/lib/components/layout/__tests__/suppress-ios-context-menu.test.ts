@@ -784,6 +784,35 @@ describe('native passthrough geometry', () => {
 		}
 	});
 
+	it.each(['textarea', 'parent', 'unrelated'] as const)('preserves stationary coverage at the limit when scrolling %s', target => {
+		const pane = attach('<section><textarea></textarea></section>');
+		const textarea = pane.querySelector('textarea')!;
+		const unrelated = attach('<section></section>');
+		const links = Array.from({ length: 63 }, () => attach('<a href="/"></a>'));
+		vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 80, 80));
+		vi.spyOn(textarea, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 40, 40));
+		vi.spyOn(unrelated, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 80, 80));
+		links.forEach((link, i) => {
+			vi.spyOn(link, 'getClientRects').mockReturnValue([new DOMRect(100, i * 4, 20, 4)] as unknown as DOMRectList);
+		});
+		vi.spyOn(document, 'elementFromPoint').mockImplementation((x, y) => x < 80 ? textarea : links[Math.floor(y / 4)]);
+		const policy = nativePolicy();
+		try {
+			const initial = policy.flush();
+			expect(initial).toHaveLength(64);
+			const scroller = { textarea, parent: pane, unrelated }[target];
+			scroller.dispatchEvent(new Event('scroll'));
+			const result = policy.setPointerPolicy.mock.calls.at(-1)?.[0];
+			if (target === 'unrelated') expect(result).toBeNull();
+			else {
+				expect(result).toHaveLength(64);
+				expect(result.slice(1)).toEqual(initial.slice(1));
+			}
+		} finally {
+			policy.dispose();
+		}
+	});
+
 	it.each(['timer', 'scrollend'])('opens only the clipped scrolling pane until %s', trigger => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const box = attach('<div style="overflow:hidden"><section><input></section></div>');
@@ -796,11 +825,11 @@ describe('native passthrough geometry', () => {
 		vi.spyOn(document, 'elementFromPoint').mockReturnValue(input);
 		const policy = nativePolicy();
 		try {
-			const original = policy.flush();
+			expect(policy.flush()).toEqual([{ x: 220, y: 80, width: 60, height: 20 }]);
 			top = 30;
 			pane.dispatchEvent(new Event('scroll'));
 			expect(policy.setPointerPolicy).toHaveBeenLastCalledWith([
-				{ x: 200, y: 0, width: 300, height: 150 }, ...original,
+				{ x: 200, y: 0, width: 300, height: 150 },
 			]);
 			pane.dispatchEvent(new Event('scroll'));
 			expect(policy.setPointerPolicy).toHaveBeenCalledTimes(2);

@@ -87,7 +87,10 @@
 	{/if}
 	<div class="relative z-10" hidden={Boolean(draft)}>
 		<textarea
-			autocorrect={disableAutocorrect ? 'off' : undefined}
+			{@attach element => {
+				if (disableAutocorrect) element.setAttribute('autocorrect', 'off');
+				else element.removeAttribute('autocorrect');
+			}}
 			spellcheck={disableAutocorrect ? false : undefined}
 			writingsuggestions={disableAutocorrect ? 'false' : undefined}
 			data-composer-plain-input
