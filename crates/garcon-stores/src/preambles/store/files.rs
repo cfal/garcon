@@ -1,6 +1,6 @@
 use super::*;
 use garcon_base::{
-    json_file_store::{AtomicWriteFailure, sync_directory},
+    json_file_store::{AtomicWriteFailure, containing_dir, sync_directory},
     log::{Logger, create_logger},
     private_file::{self, OwnerOnly},
 };
@@ -22,16 +22,21 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(file)?;
     for (row, entry) in value["preambles"]
         .as_array_mut()
-        .unwrap()
+        .ok_or("Invalid serialized catalog")?
         .iter_mut()
         .zip(&file.preambles)
     {
-        let fields = row.as_object_mut().unwrap();
+        let fields = row.as_object_mut().ok_or("Invalid serialized preamble")?;
         fields.shift_remove("content");
         fields.shift_remove("script");
         let (kind, text) = source(entry);
         fields.insert("kind".into(), kind.into());
-        fields.insert("sha256".into(), hash(text).into());
+        if let Some(issue) = file.broken.get(&entry.id) {
+            fields.insert("enabled".into(), issue.enabled.into());
+            fields.insert("sha256".into(), issue.digest.clone().into());
+        } else {
+            fields.insert("sha256".into(), hash(text).into());
+        }
     }
     Ok(serialize_pretty_json_bytes(&value)?)
 }
@@ -80,7 +85,7 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     }
     if create {
         OwnerOnly::Directory.restrict_async(path).await?;
-        sync_directory(path.parent().unwrap()).await?;
+        sync_directory(containing_dir(path)).await?;
     }
     Ok(true)
 }
@@ -138,9 +143,12 @@ impl Body {
     }
 
     async fn finish(&self) -> io::Result<()> {
+        if !regular(&self.pending).await? {
+            return Err(io::Error::other("Missing pending preamble"));
+        }
         regular(&self.current).await?;
         fs::rename(&self.pending, &self.current).await?;
-        sync_directory(self.current.parent().unwrap()).await
+        sync_directory(containing_dir(&self.current)).await
     }
 }
 
@@ -153,20 +161,27 @@ async fn stage(
     for entry in &after.preambles {
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
-        if old.map(source) == Some((kind, text)) {
+        if old.map(source) == Some((kind, text))
+            && before.broken.contains_key(&entry.id) == after.broken.contains_key(&entry.id)
+        {
             continue;
         }
-        let dir = folder(path, &entry.id, true).await?.unwrap();
+        let dir = folder(path, &entry.id, true)
+            .await?
+            .ok_or("Missing preamble folder")?;
         let body = Body::new(&dir, kind);
-        if old.is_none() && (regular(&body.current).await? || regular(&body.other).await?) {
+        let current = regular(&body.current).await?;
+        if old.is_none() && (current || regular(&body.other).await?) {
             return Err(format!("Preamble files already exist in {}", dir.display()).into());
         }
-        regular(&body.pending).await?;
+        if regular(&body.pending).await? && old.is_none() && read(&body.pending).await? != text {
+            return Err(format!("Conflicting pending preamble in {}", dir.display()).into());
+        }
+        let result = JsonFileStore::default()
+            .write_bytes(&body.pending, text.as_bytes())
+            .await;
         staged.push(body);
-        JsonFileStore::default()
-            .write_bytes(&staged.last().unwrap().pending, text.as_bytes())
-            .await
-            .map_err(|e| e.cause)?;
+        result.map_err(|e| e.cause)?;
     }
     Ok(())
 }
@@ -221,49 +236,8 @@ async fn read(path: &Path) -> io::Result<String> {
     Ok(text)
 }
 
-pub(super) async fn restore(path: &Path, value: &mut Value) -> Result<()> {
-    for row in value["preambles"]
-        .as_array_mut()
-        .ok_or("Invalid preambles")?
-    {
-        let id = row["id"]
-            .as_str()
-            .filter(|_| is_preamble_id(&row["id"]))
-            .ok_or("Invalid ID")?;
-        let dir = folder(path, id, false)
-            .await?
-            .ok_or("Missing preamble folder")?;
-        let kind = row["kind"]
-            .as_str()
-            .filter(|k| matches!(*k, "script" | "text"))
-            .ok_or("Invalid kind")?;
-        let body = Body::new(&dir, kind);
-        let current = read(&body.current).await;
-        let text = if current.as_ref().is_ok_and(|t| row["sha256"] == hash(t)) {
-            remove(&body.pending).await.unwrap_or_else(warn);
-            current?
-        } else {
-            let pending = read(&body.pending).await?;
-            if row["sha256"] != hash(&pending) {
-                return Err("Invalid preamble hash".into());
-            }
-            body.finish().await?;
-            pending
-        };
-        remove(&body.other).await.unwrap_or_else(warn);
-        let script = kind == "script";
-        let fields = row.as_object_mut().unwrap();
-        fields.remove("kind");
-        fields.remove("sha256");
-        if script {
-            row["content"] = "".into();
-            row["script"] = text.into();
-        } else {
-            row["content"] = text.into();
-        }
-    }
-    Ok(())
-}
+mod recovery;
+pub(super) use recovery::{Broken, inspect, restore};
 
 async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
     if regular(path).await? {
@@ -275,8 +249,13 @@ async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Resu
             .into());
         }
         OwnerOnly::File.restrict_async(path).await?;
-        fs::File::open(path).await?.sync_all().await?;
-        sync_directory(path.parent().unwrap()).await?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .await?
+            .sync_all()
+            .await?;
+        sync_directory(containing_dir(path)).await?;
     } else {
         writer
             .write_bytes(path, bytes)
@@ -304,7 +283,9 @@ pub(super) async fn convert(
     )
     .await?;
     for entry in &file.preambles {
-        let dir = folder(path, &entry.id, true).await?.unwrap();
+        let dir = folder(path, &entry.id, true)
+            .await?
+            .ok_or("Missing preamble folder")?;
         let (kind, text) = source(entry);
         let body = Body::new(&dir, kind);
         if regular(&body.other).await? || regular(&body.pending).await? {

@@ -29,6 +29,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
             assert_eq!(
                 store.snapshot(),
                 PreamblesSnapshot {
+                    text_errors: Default::default(),
                     revision: 0,
                     preambles: vec![]
                 }
@@ -55,6 +56,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
             assert_eq!(
                 store.snapshot(),
                 PreamblesSnapshot {
+                    text_errors: Default::default(),
                     revision: 3,
                     preambles: vec![second, first]
                 }
@@ -281,7 +283,7 @@ async fn stores_exact_text_outside_the_catalog() {
                 .await
                 .unwrap();
             let catalog: Value =
-                serde_json::from_slice(&fs::read(catalog_path(root.path())).await.unwrap())
+                garcon_js::json::from_slice(&fs::read(catalog_path(root.path())).await.unwrap())
                     .unwrap();
             assert_eq!(catalog["version"], 3);
             assert_eq!(catalog["preambles"][0]["kind"], "text");

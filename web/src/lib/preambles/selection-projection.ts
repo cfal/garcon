@@ -56,6 +56,7 @@ export function candidateUnavailableReason(
 	canonicalProjectPath: string,
 	executorId?: string | null,
 ): 'out-of-scope' | null {
+	if (!preamble.content && !preamble.script) return 'out-of-scope';
 	if (preamble.scope.type === 'global') return null;
 	const target = effectiveExecutorId(executorId);
 	const matches = preamble.scope.rules.some((rule) =>

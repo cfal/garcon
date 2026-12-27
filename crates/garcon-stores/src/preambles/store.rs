@@ -45,6 +45,8 @@ const FILE_VERSION: u8 = 3;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreamblesFile {
+    #[serde(skip)]
+    broken: std::collections::HashMap<String, files::Broken>,
     version: u8,
     revision: u64,
     preambles: Vec<Preamble>,
@@ -54,6 +56,7 @@ struct PreamblesFile {
 impl Default for PreamblesFile {
     fn default() -> Self {
         Self {
+            broken: Default::default(),
             version: FILE_VERSION,
             revision: 0,
             preambles: Vec::new(),
@@ -147,6 +150,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
     let file = PreamblesFile {
+        broken: Default::default(),
         version: FILE_VERSION,
         revision,
         preambles,
@@ -309,6 +313,7 @@ pub struct BundledPreambleInstallResult {
 }
 
 pub struct PreambleStore {
+    occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
 }
@@ -334,10 +339,11 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                if json::as_number(&value["version"]) == Some(3.0) {
-                    files::restore(&path, &mut value).await?;
-                }
-                let file = parse_file(&value)?;
+                let file = if json::as_number(&value["version"]) == Some(3.0) {
+                    files::restore(&path, &mut value, writer.as_ref()).await?
+                } else {
+                    parse_file(&value)?
+                };
                 if composition_violation(&file.preambles)?.is_some() {
                     return Err(
                         "preambles.json contains an invalid combined preamble composition".into(),
@@ -352,7 +358,9 @@ impl PreambleStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
             Err(error) => return Err(error.into()),
         };
+        let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
+            occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
         }))
@@ -412,6 +420,16 @@ impl PreambleStore {
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
+            text_errors: file
+                .broken
+                .iter()
+                .filter_map(|(id, issue)| {
+                    issue
+                        .text_error
+                        .as_ref()
+                        .map(|message| (id.clone(), message.clone()))
+                })
+                .collect(),
             revision: file.revision,
             preambles: file.preambles.clone(),
         })
@@ -466,7 +484,10 @@ impl PreambleStore {
                 .map(|preamble| preamble.id.as_str())
                 .chain(file.retired_preamble_ids.iter().map(String::as_str))
                 .collect();
-            normalized.retain(|preamble| !known.contains(preamble.id.as_str()));
+            normalized.retain(|preamble| {
+                !known.contains(preamble.id.as_str())
+                    && !self.occupied_folders.contains(&preamble.id)
+            });
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
             (file.revision, normalized.len(), normalized.len().min(slots))
@@ -555,6 +576,7 @@ impl PreambleStore {
             validate_short_name()?;
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.definition = definition;
+            file.broken.remove(&id);
             Ok(())
         })
         .await
@@ -572,6 +594,7 @@ impl PreambleStore {
                 .iter()
                 .position(|entry| entry.id == id)
                 .ok_or_else(not_found)?;
+            file.broken.remove(&id);
             file.retired_preamble_ids
                 .push(file.preambles.remove(index).id);
             Ok(())

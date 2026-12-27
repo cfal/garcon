@@ -89,6 +89,7 @@ fn legacy_row(id: &str) -> Value {
 
 fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
     PreamblesSnapshot {
+        text_errors: Default::default(),
         revision,
         preambles,
     }

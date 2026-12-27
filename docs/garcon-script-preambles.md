@@ -203,3 +203,8 @@ files in place so Garcon can finish an interrupted save on restart.
 
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
 the permissions of the workspace folder. Restrict access to that folder.
+
+Edit body files only while Garcon is stopped. On restart, valid edits update
+the hash and advance the catalog revision. If a file is missing or invalid,
+the row shows the problem and the preamble stays off. Its name remains
+reserved. Save a replacement in that row to repair it without changing its ID.

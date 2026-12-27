@@ -34,6 +34,9 @@ pub fn applicable_preambles(
 }
 
 pub fn preamble_scope_matches(preamble: &Preamble, path: &str, executor_id: Option<&str>) -> bool {
+    if preamble.definition.script.is_none() && preamble.definition.content.is_empty() {
+        return false;
+    }
     match &preamble.definition.scope {
         PreambleScope::Global => true,
         PreambleScope::ProjectPaths { rules } => rules

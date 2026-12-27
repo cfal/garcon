@@ -101,3 +101,65 @@ async fn conversion_refuses_conflicting_files() {
         assert_eq!(fs::read(conflict).await.unwrap(), b"different");
     }
 }
+
+#[tokio::test]
+async fn failed_directory_flush_leaves_conversion_repeatable() {
+    use garcon_base::json_file_store::testing::fail_next_directory_sync;
+    for name in [
+        String::new(),
+        "preambles".into(),
+        format!("preambles/{LOCAL}"),
+        format!("preambles/{REMOTE}"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = root.path().join("preambles.json");
+        let raw =
+            serde_json::to_vec(&json!({"version":1,"revision":19,"preambles":entries()})).unwrap();
+        fs::write(&catalog, &raw).await.unwrap();
+        let failure = fail_next_directory_sync(&root.path().join(name));
+        assert!(PreambleStore::open(root.path()).await.is_err());
+        drop(failure);
+        assert_eq!(fs::read(catalog).await.unwrap(), raw);
+        let restored = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(restored.revision(), 19);
+        assert_eq!(restored.snapshot().preambles, entries());
+    }
+}
+
+#[tokio::test]
+async fn converts_full_catalog_with_maximum_length_text() {
+    let root = tempfile::tempdir().unwrap();
+    let mut rows: Vec<_> = (0..PREAMBLE_MAX_COUNT)
+        .map(|i| {
+            let mut entry = preamble(&format!("00000000-0000-4000-8000-{i:012}"));
+            entry.definition.enabled = false;
+            entry.definition.content =
+                "x".repeat(garcon_contract::preambles::PREAMBLE_CONTENT_MAX_LENGTH);
+            entry
+        })
+        .collect();
+    rows[0].definition.content.clear();
+    rows[0].definition.script = Some(
+        "preamble(name='Test', groups={'default': {'guidance': 'Hello'}})\n"
+            .parse()
+            .unwrap(),
+    );
+    let raw = serde_json::to_vec(
+        &json!({"version":2,"revision":27,"preambles":rows,"retiredPreambleIds":[]}),
+    )
+    .unwrap();
+    fs::write(root.path().join("preambles.json"), &raw)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let store = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(store.snapshot().preambles, rows);
+        assert_eq!(store.revision(), 27);
+    }
+    assert_eq!(
+        fs::read(root.path().join("preambles.v2.json"))
+            .await
+            .unwrap(),
+        raw
+    );
+}
