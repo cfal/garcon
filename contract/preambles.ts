@@ -521,7 +521,7 @@ function normalizePreambleDefinitionInput(value: unknown, unavailable: boolean):
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
     || (unavailable
-      ? raw.enabled || raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
       : raw.script === undefined
         ? raw.content.trim().length === 0
         : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)

@@ -1,7 +1,8 @@
 use std::{cell::RefCell, path::Path};
 
 use garcon_base::{
-    json_file_store::testing::fail_directory_sync, reference_retention::ReferenceLease,
+    json_file_store::testing::{fail_next_directory_sync, hold_rename},
+    reference_retention::ReferenceLease,
 };
 use garcon_contract::{
     executors::ExecutorId, preambles::PreamblesInvalidationReason,
@@ -208,10 +209,17 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         let preamble = json!({
             "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
         });
-        let fault = fail_directory_sync(root.path());
-        let (status, body) = request(&service, Method::POST, PATH, json!({
+        let gate = hold_rename(&root.path().join("preambles.json"), 0);
+        let save = request(&service, Method::POST, PATH, json!({
             "expectedRevision": 0, "preamble": preamble,
-        })).await;
+        }));
+        let fail = async {
+            gate.entered.await.unwrap();
+            let fault = fail_next_directory_sync(root.path());
+            gate.release.send(Ok(())).unwrap();
+            fault
+        };
+        let ((status, body), fault) = tokio::join!(save, fail);
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["errorCode"], "PREAMBLE_CATALOG_SAVE_UNKNOWN");
         assert_eq!(body["retryable"], false);

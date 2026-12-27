@@ -103,7 +103,7 @@ describe('PreamblesSection', () => {
 		expect(screen.getByText('2 project paths')).toBeTruthy();
 	});
 
-	it('shows a missing text file beside the healthy rows', () => {
+	it('shows a missing text file beside the healthy rows', async () => {
 		render(PreamblesSectionTestHost, {
 			snapshot: {
 				revision: 2,
@@ -115,6 +115,10 @@ describe('PreamblesSection', () => {
 		expect(screen.getByText('Healthy')).toBeTruthy();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
+		expect(automatic[0]?.getAttribute('aria-checked')).toBe('false');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Broken' }));
+		await screen.findByRole('heading', { name: 'Edit Preamble' });
+		expect(document.getElementById('preamble-enabled')?.getAttribute('aria-checked')).toBe('true');
 	});
 
 	it('names the reason on the row of a script that no longer works', () => {

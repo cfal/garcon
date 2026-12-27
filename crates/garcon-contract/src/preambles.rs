@@ -791,11 +791,7 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     let mut snippet_names = HashSet::new();
     for item in items {
         let preamble = if let Some(message) = catalog.text_errors.get(item["id"].as_str()?) {
-            if message.trim().is_empty()
-                || item["enabled"] != false
-                || item["content"] != ""
-                || item.get("script").is_some()
-            {
+            if message.trim().is_empty() || item["content"] != "" || item.get("script").is_some() {
                 return None;
             }
             let mut row = item.clone();
@@ -805,7 +801,7 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
             preamble
         } else if item["script"] == "" {
             let reason = catalog.script_errors.get(item["id"].as_str()?)?;
-            if item["enabled"] != false || reason.trim().is_empty() {
+            if reason.trim().is_empty() {
                 return None;
             }
             let mut row = item.clone();

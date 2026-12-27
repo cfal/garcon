@@ -133,7 +133,7 @@ pub struct ScriptRequirements {
 
 enum SelectionPurpose<'a> {
     StrictRequirements,
-    Validate,
+    Validate(&'a [PreambleId]),
     Collect(&'a mut Vec<ScriptLibrary>),
 }
 
@@ -158,12 +158,22 @@ pub fn validate_script_selection(
     canonical_project_path: &str,
     executor_id: Option<&str>,
 ) -> Result<()> {
+    validate_selection_update(selection, &[], catalog, canonical_project_path, executor_id)
+}
+
+pub fn validate_selection_update(
+    selection: &ChatPreambleSelection,
+    retained: &[PreambleId],
+    catalog: &PreamblesSnapshot,
+    canonical_project_path: &str,
+    executor_id: Option<&str>,
+) -> Result<()> {
     select_scripts(
         selection,
         &catalog.preambles,
         canonical_project_path,
         executor_id,
-        SelectionPurpose::Validate,
+        SelectionPurpose::Validate(retained),
     )
     .map(drop)
 }
@@ -207,6 +217,22 @@ fn select_scripts(
             return Err(invalid_selection("Select only one group per preamble").into());
         }
         let entry = by_id(id);
+        if let SelectionPurpose::Validate(retained) = purpose
+            && let Some(entry) = entry
+            && (entry.definition.script_error().is_some()
+                || entry.definition.content.is_empty() && entry.definition.script.is_none())
+        {
+            if retained.contains(value) {
+                continue;
+            }
+            if entry.definition.script.is_none() {
+                return Err(invalid_selection(format!(
+                    "The text of preamble \"{}\" is unavailable",
+                    entry.definition.title
+                ))
+                .into());
+            }
+        }
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
         if (matches!(purpose, SelectionPurpose::StrictRequirements) || source.is_some())
             && !entry.is_some_and(|entry| {
