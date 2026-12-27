@@ -1,13 +1,13 @@
 import { PNG } from 'pngjs';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { checkScreen, chooseSimulator, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
+import { bundleId, checkScreen, chooseSimulator, findSimulatorApp, validateSimulatorApp } from './ios-app.js';
 
 const root = resolve(import.meta.dir, '..');
 const app = findSimulatorApp(root);
 await validateSimulatorApp(app, root);
-const identifier = 'com.garconcode.garcon';
 const artifacts = resolve(root, 'artifacts');
 await mkdir(artifacts, { recursive: true });
 const log = [];
@@ -18,9 +18,9 @@ async function simctl(...args) {
   const errors = new Response(child.stderr).text();
   const code = await child.exited;
   const text = await output;
-  await errors;
+  const stderr = (await errors).trim();
   log.push(`simctl ${args[0]} exited ${code}`);
-  if (code !== 0) throw new Error(`simctl ${args[0]} failed (${code})`);
+  if (code !== 0) throw new Error(`simctl ${args[0]} failed (${code}): ${stderr}`);
   return text.trim();
 }
 
@@ -34,20 +34,20 @@ for (const family of ['iPhone', 'iPad']) {
     await simctl('bootstatus', device, '-b');
     await simctl('install', device, app);
     for (const phase of ['cold-launch', 'relaunch']) {
-      const launched = await simctl('launch', device, identifier);
+      const launched = await simctl('launch', device, bundleId);
       const pid = launched.match(/: (\d+)$/)?.[1];
       assert.ok(pid, `Missing process id: ${launched}`);
       for (let tick = 0; tick < 5; tick++) {
         await Bun.sleep(1000);
         const processes = await simctl('spawn', device, 'launchctl', 'list');
-        assert.ok(processes.split('\n').some(line => line.startsWith(`${pid}\t`) && line.includes(identifier)), 'Simulator app exited after launch');
+        assert.ok(processes.split('\n').some(line => line.startsWith(`${pid}\t`) && line.includes(bundleId)), 'Simulator app exited after launch');
       }
       const path = resolve(artifacts, `ios-${family}-${phase}.png`);
       await simctl('io', device, 'screenshot', path);
-      checkScreen(PNG.sync.read(Buffer.from(await Bun.file(path).arrayBuffer())));
-      await simctl('terminate', device, identifier);
+      checkScreen(PNG.sync.read(readFileSync(path)));
+      await simctl('terminate', device, bundleId);
     }
-    await exerciseLauncher(device);
+    await exerciseLauncher(device, family);
     console.log(family, 'simulator launcher checks passed');
   } catch (error) {
     if (device) await simctl('io', device, 'screenshot', resolve(artifacts, `ios-${family}-failure.png`)).catch(() => {});
@@ -61,7 +61,7 @@ for (const family of ['iPhone', 'iPad']) {
   }
 }
 
-async function exerciseLauncher(device) {
+async function exerciseLauncher(device, family) {
   const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
   await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
   let visits = 0;
@@ -86,19 +86,28 @@ async function exerciseLauncher(device) {
         </script>`, { headers: { 'Content-Type': 'text/html' } });
     },
   });
+  let stalledRequests = 0;
   const stalled = Bun.serve({
     hostname: '127.0.0.1', port: 0,
-    fetch: () => new Promise(() => {}),
+    idleTimeout: 0,
+    fetch(request) {
+      if (request.method !== 'GET' || new URL(request.url).pathname !== '/') return new Response(null, { status: 404 });
+      stalledRequests++;
+      return new Promise(() => {});
+    },
   });
   try {
     await Bun.write(resolve(cwd, 'Fixture.swift'), `let fixtureURL = "http://127.0.0.1:${server.port}/mount/"
 let stalledURL = "http://127.0.0.1:${stalled.port}/"
 `);
+    const bundle = resolve(artifacts, `ios-${family}.xcresult`);
+    await rm(bundle, { recursive: true, force: true });
     for (const cmd of [['xcodegen', 'generate'], ['xcodebuild', 'test', '-project', 'Launcher.xcodeproj',
-      '-scheme', 'Harness', '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO']]) {
+      '-scheme', 'Harness', '-destination', `platform=iOS Simulator,id=${device}`, '-parallel-testing-enabled', 'NO', '-resultBundlePath', bundle]]) {
       const proc = Bun.spawn(cmd, { cwd, stdout: 'inherit', stderr: 'inherit' });
       assert.equal(await proc.exited, 0, 'Simulator interaction failed');
     }
+    assert.ok(stalledRequests >= 2, `Expected Retry to issue a second root GET, observed ${stalledRequests}`);
   } finally {
     stalled.stop(true);
     server.stop(true);

@@ -211,21 +211,7 @@ impl Switcher {
         {
             return None;
         }
-        self.windows.clear();
-        self.attempt = None;
-        self.committed_url = None;
-        self.document_url = None;
-        self.provisional_url = None;
-        self.navigation_pending = false;
-        self.reload_pending = None;
-        self.chooser_source = None;
-        self.focused_window = None;
-        self.chooser_open = true;
-        self.chooser_focused = false;
-        self.chooser_return_pending = false;
-        self.commit_document();
-        self.generation += 1;
-        Some(self.generation)
+        Some(self.reset_single_webview_to_launcher().0)
     }
 
     #[cfg(any(target_os = "ios", test))]

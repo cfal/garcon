@@ -4,6 +4,7 @@ import { version } from '../../package.json';
 
 export class VerificationError extends Error {}
 
+export const bundle = 'com.garconcode.garcon';
 export const root = resolve(import.meta.dir, '../..');
 export const apple = resolve(root, 'native/src-tauri/gen/apple');
 
@@ -15,7 +16,7 @@ export function sole(directory: string, suffix: string) {
 
 export function run(...cmd: string[]) {
   const result = Bun.spawnSync(cmd, { stderr: 'pipe', stdout: 'pipe' });
-  if (result.exitCode !== 0) throw new VerificationError('Release tool failed');
+  if (result.exitCode !== 0) throw new VerificationError(`${cmd[0]} failed`);
   return result.stdout.toString().trim();
 }
 
@@ -25,7 +26,7 @@ export function plist(path: string) {
 
 export function validateDevice(info: Record<string, unknown>, architectures: string, build: string) {
   const family = info.UIDeviceFamily;
-  if (info.CFBundleIdentifier !== 'com.garconcode.garcon' || info.CFBundleShortVersionString !== version
+  if (info.CFBundleIdentifier !== bundle || info.CFBundleShortVersionString !== version
     || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
     || info.ITSAppUsesNonExemptEncryption !== false
     || !Array.isArray(family) || !family.includes(1) || !family.includes(2)

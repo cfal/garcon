@@ -2,10 +2,9 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { version } from '../../package.json';
-import { apple, checkCheckout, deviceApp, plist, run, sole, VerificationError } from './ios-device';
+import { apple, bundle, checkCheckout, deviceApp, plist, run, sole, VerificationError } from './ios-device';
 
 type Fields = Record<string, unknown>;
-const bundle = 'com.garconcode.garcon';
 
 export function checkOptions(options: Fields, team: string) {
   if (!team || !['app-store', 'app-store-connect'].includes(String(options.method))
@@ -60,6 +59,7 @@ function verify(directory: string, symbols: string, team: string, build: string)
   checkSigning(team, decoded(['codesign', '-d', '--entitlements', '-', '--xml', app]),
     decoded(['security', 'cms', '-D', '-i', resolve(app, 'embedded.mobileprovision')]), identity.stderr.toString());
   checkSymbols(run('dwarfdump', '--uuid', executable), symbols);
+  return executable;
 }
 
 function stage(team: string) {
@@ -72,14 +72,14 @@ function stage(team: string) {
   const temp = mkdtempSync(resolve(artifacts, '.verify-'));
   try {
     const symbols = run('dwarfdump', '--uuid', resolve(archive, 'dSYMs/Garcon.app.dSYM'));
-    verify(resolve(archive, 'Products/Applications'), symbols, team, build);
+    const executable = verify(resolve(archive, 'Products/Applications'), symbols, team, build);
     run('ditto', '-x', '-k', ipa, temp);
     verify(resolve(temp, 'Payload'), symbols, team, build);
     const output = resolve(temp, 'release');
     mkdirSync(output);
     copyFileSync(ipa, resolve(output, 'Garcon.ipa'));
     run('ditto', '-c', '-k', '--keepParent', resolve(archive, 'dSYMs'), resolve(output, 'Garcon.dSYM.zip'));
-    writeFileSync(resolve(output, 'undefined-symbols.txt'), run('nm', '-u', resolve(archive, 'Products/Applications/Garcon.app/Garcon')) + '\n');
+    writeFileSync(resolve(output, 'undefined-symbols.txt'), run('nm', '-u', executable) + '\n');
     const hashes = Object.fromEntries(['Garcon.ipa', 'Garcon.dSYM.zip', 'undefined-symbols.txt'].map(name =>
       [name, createHash('sha256').update(readFileSync(resolve(output, name))).digest('hex')]));
     const tools = { bun: Bun.version, rust: run('rustc', '--version'), xcode: run('xcodebuild', '-version'),

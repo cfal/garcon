@@ -165,20 +165,10 @@ test.skipIf(process.platform !== 'linux')('Android CI installs the Gradle mirror
 test('launcher screenshot checks distinguish uncovered safe areas from clipped controls', () => {
   const width = 100;
   const height = 200;
-  const data = Buffer.alloc(width * height * 4);
-  for (let offset = 0; offset < data.length; offset += 4) {
-    data[offset] = 20;
-    data[offset + 1] = 23;
-    data[offset + 2] = 25;
-    data[offset + 3] = 255;
-  }
+  const data = Buffer.alloc(width * height * 4, Buffer.from([20, 23, 25, 255]));
   const rectangle = (top, bottom, left, right, color) => {
-    for (let y = top; y < bottom; y++) {
-      for (let x = left; x < right; x++) {
-        const offset = (y * width + x) * 4;
-        data.set(color, offset);
-      }
-    }
+    const pixel = Buffer.from(color);
+    for (let y = top; y < bottom; y++) data.fill(pixel, (y * width + left) * 4, (y * width + right) * 4);
   };
   rectangle(20, 40, 10, 90, [32, 38, 42, 255]);
   rectangle(60, 80, 10, 90, [32, 38, 42, 255]);
@@ -188,8 +178,14 @@ test('launcher screenshot checks distinguish uncovered safe areas from clipped c
   rectangle(180, 190, 0, width, [255, 255, 255, 255]);
   expect(() => checkScreen(screen())).toThrow('Uncovered safe area');
   rectangle(180, 190, 0, width, [20, 23, 25, 255]);
-  rectangle(100, 120, 0, 90, [9, 107, 75, 255]);
-  expect(() => checkScreen(screen())).toThrow('Clipped control');
+  for (const [left, rightInset] of [[0, 10], [10, 0], [1, 3], [3, 1], [2, 7], [7, 2]]) {
+    rectangle(100, 120, 0, width, [20, 23, 25, 255]);
+    rectangle(100, 120, left, width - rightInset, [9, 107, 75, 255]);
+    expect(() => checkScreen(screen())).toThrow('Clipped control');
+  }
+  rectangle(100, 120, 0, width, [20, 23, 25, 255]);
+  rectangle(100, 120, 2, width - 6, [9, 107, 75, 255]);
+  expect(() => checkScreen(screen())).not.toThrow();
 });
 
 test('mobile safety and artifact gates precede uploads without signing secrets', () => {

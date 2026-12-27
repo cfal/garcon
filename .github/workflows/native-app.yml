@@ -294,6 +294,7 @@ jobs:
           path: |
             native/artifacts/ios-*.png
             native/artifacts/ios-launch.log
+            native/artifacts/*.xcresult
           if-no-files-found: ignore
 
   ios-device:
@@ -313,7 +314,7 @@ jobs:
       - name: Select newest installed Xcode 27
         run: |
           set -euo pipefail
-          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | grep -E '/Xcode_27(\.[0-9]+)*\.app$' | while IFS= read -r app; do printf '%s\n' "${app%.app}"; done | sort -V | tail -n 1 || true)
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
           if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
           xcode_dev="$xcode_app.app/Contents/Developer"
           sudo xcode-select -s "$xcode_dev"

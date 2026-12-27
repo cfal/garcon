@@ -15,14 +15,14 @@ add_path() {
   export PATH="$1:$PATH"
   if [[ -n "${GITHUB_PATH:-}" ]]; then printf '%s\n' "$1" >> "$GITHUB_PATH"; fi
 }
-export -n APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY APPLE_DEVELOPMENT_TEAM ALLOW_SIGNING_CREATE 2>/dev/null || true
 unset APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY APPLE_DEVELOPMENT_TEAM ALLOW_SIGNING_CREATE
 xcode=$(xcodebuild -version)
 sdk=$(xcrun --sdk iphoneos --show-sdk-version)
 printf '%s\nSDK %s\n' "$xcode" "$sdk"
 xcode_re='^Xcode ([0-9]+)([.]|$)'
 sdk_re='^([0-9]+)([.][0-9]+)*$'
-if [[ ! "$xcode" =~ $xcode_re || "${BASH_REMATCH[1]:-0}" -lt 27 ]]; then fail XCODE; fi
+xcode_line=${xcode%%$'\n'*}
+if [[ ! "$xcode_line" =~ $xcode_re || "${BASH_REMATCH[1]:-0}" -lt 27 ]]; then fail XCODE; fi
 if [[ ! "$sdk" =~ $sdk_re || "${BASH_REMATCH[1]:-0}" -lt 27 ]]; then fail IPHONEOS_SDK; fi
 tools=$(mktemp -d "${TMPDIR:-/tmp}/garcon-ios-release-tools.XXXXXX")
 mkdir -p "$tools/downloads"
@@ -35,7 +35,6 @@ fi
 channel=$(awk -F'"' '/^channel *=/ { print $2 }' rust-toolchain.toml)
 if [[ -z "$channel" ]]; then fail RUST_VERSION; fi
 rust=$(rustc --version 2>/dev/null || true)
-installed_rust_home=false
 if [[ "$rust" != "rustc $channel "* ]]; then
   export RUSTUP_HOME="$tools/rustup"
   export CARGO_HOME="$tools/cargo"
@@ -44,20 +43,17 @@ if [[ "$rust" != "rustc $channel "* ]]; then
   chmod 755 "$tools/rustup-init"
   "$tools/rustup-init" -y --no-modify-path --profile minimal --default-toolchain "$channel" >/dev/null
   add_path "$CARGO_HOME/bin"
-  installed_rust_home=true
+  if [[ -n "${CM_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$CM_ENV"; fi
+  if [[ -n "${GITHUB_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$GITHUB_ENV"; fi
+  sysroot=$(rustc --print sysroot 2>/dev/null) || fail RUST_SYSROOT
+  if [[ -z "$sysroot" ]]; then fail RUST_SYSROOT; fi
+  add_path "$sysroot/bin"
 fi
 if [[ "$(xcodegen --version 2>/dev/null || true)" != 'Version: 2.49.1' ]]; then
   mkdir -p "$tools/xcodegen"
   download https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$tools/downloads/xcodegen.zip"
   ditto -x -k "$tools/downloads/xcodegen.zip" "$tools/xcodegen"
   add_path "$tools/xcodegen/xcodegen/bin"
-fi
-if [[ "$installed_rust_home" == true ]]; then
-  if [[ -n "${CM_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$CM_ENV"; fi
-  if [[ -n "${GITHUB_ENV:-}" ]]; then printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >> "$GITHUB_ENV"; fi
-  sysroot=$(rustc --print sysroot 2>/dev/null) || fail RUST_SYSROOT
-  if [[ -z "$sysroot" ]]; then fail RUST_SYSROOT; fi
-  add_path "$sysroot/bin"
 fi
 if [[ -n "${CM_ENV:-}" ]]; then printf 'PATH=%s\n' "$PATH" >> "$CM_ENV"; fi
 if [[ "$(bun --version 2>/dev/null || true)" != 1.4.3 ]]; then fail BUN_VERSION; fi

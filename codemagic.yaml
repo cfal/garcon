@@ -13,13 +13,8 @@ workflows:
         script: bash native/scripts/ios-preflight.sh
       - name: Install pinned tools, validate and generate the Apple project
         script: bash native/scripts/ios-prepare.sh
-      - name: Sign, archive and export
+      - name: Sign, archive, export and verify the upload candidate
         script: bash native/scripts/ios-archive.sh
-      - name: Verify and stage the sole upload candidate
-        script: |
-          export -n APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY 2>/dev/null || true
-          unset APP_STORE_CONNECT_PRIVATE_KEY APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID CERTIFICATE_PRIVATE_KEY
-          bun native/scripts/verify-ios-release.ts
     artifacts:
       - $CM_BUILD_DIR/native/artifacts/ios-release/*.ipa
       - $CM_BUILD_DIR/native/artifacts/ios-release/*.dSYM.zip

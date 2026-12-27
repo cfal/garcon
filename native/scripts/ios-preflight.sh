@@ -9,9 +9,9 @@ num_re='^[1-9][0-9]*$'
 if [[ "${CM_BRANCH:-}" != main ]]; then fail CM_BRANCH; fi
 if [[ "${BUNDLE_ID:-}" != com.garconcode.garcon ]]; then fail BUNDLE_ID; fi
 if [[ ! "${APPROVED_SHA:-}" =~ $sha_re ]]; then fail APPROVED_SHA; fi
-if [[ ! "${CM_COMMIT:-}" =~ $sha_re || "${CM_COMMIT:-}" != "${APPROVED_SHA:-}" ]]; then fail CM_COMMIT; fi
+if [[ "${CM_COMMIT:-}" != "$APPROVED_SHA" ]]; then fail CM_COMMIT; fi
 head_sha=$(git rev-parse HEAD 2>/dev/null) || fail HEAD
-if [[ ! "$head_sha" =~ $sha_re || "$head_sha" != "$CM_COMMIT" ]]; then fail HEAD; fi
+if [[ "$head_sha" != "$APPROVED_SHA" ]]; then fail HEAD; fi
 dirty=$(git status --porcelain --untracked-files=normal 2>/dev/null) || fail DIRTY_WORKTREE
 if [[ -n "$dirty" ]]; then fail DIRTY_WORKTREE; fi
 if [[ -e native/src-tauri/gen/apple ]]; then fail STALE_APPLE_PROJECT; fi
