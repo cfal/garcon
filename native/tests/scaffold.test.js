@@ -141,6 +141,8 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toMatch(/SingleWebviewNavigation::Allow[\s\S]*update_steer_shortcut/);
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
+  expect(ios).toContain('UIKeyboardDidChangeFrameNotification');
+  expect(ios).toContain('UIKeyboardDidHideNotification');
   expect(ios).not.toContain('UIKeyboardDidShowNotification');
   expect(config.bundle.iOS.frameworks).toContain('GameController');
   expect(ios).toContain('#[link(name = "GameController", kind = "framework")]');

@@ -19,8 +19,9 @@ use objc2_ui_kit::{
     UIAlertController, UIAlertControllerStyle, UIApplication,
     UIApplicationDidBecomeActiveNotification, UIApplicationOpenExternalURLOptionsKey,
     UIApplicationWillResignActiveNotification, UIColor, UIDevice, UIEvent, UIEventButtonMask,
-    UIEventType, UIKeyCommand, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
-    UIKeyboardHIDUsage, UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
+    UIEventType, UIKeyCommand, UIKeyModifierFlags, UIKeyboardDidChangeFrameNotification,
+    UIKeyboardDidHideNotification, UIKeyboardFrameEndUserInfoKey, UIKeyboardHIDUsage,
+    UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
     UIKeyboardWillShowNotification, UIMenuAutoFill, UIMenuBuilder, UIMenuFind, UIMenuFormat,
     UIMenuLearn, UIMenuLookup, UIMenuReplace, UIMenuShare, UIMenuSpeech, UIMenuSpelling,
     UIMenuStandardEdit, UIMenuSubstitutions, UIMenuSystem, UIMenuTextStyle, UIMenuTransformations,
@@ -463,7 +464,9 @@ fn install_keyboard_observers(app: &AppHandle) {
             [
                 UIKeyboardWillShowNotification,
                 UIKeyboardWillChangeFrameNotification,
+                UIKeyboardDidChangeFrameNotification,
                 UIKeyboardWillHideNotification,
+                UIKeyboardDidHideNotification,
                 UIApplicationDidBecomeActiveNotification,
                 UIApplicationWillResignActiveNotification,
                 GCKeyboardDidConnectNotification,
@@ -485,19 +488,18 @@ fn install_keyboard_observers(app: &AppHandle) {
                         publish_environment(&app, software_height(Some(notification)), false);
                         if showing {
                             refresh_assistant();
+                            defer_main(&app, |_| refresh_assistant());
                         }
-                        defer_main(&app, move |app| {
-                            publish_environment(&app, settled_software_height(), false);
-                            if showing {
-                                refresh_assistant();
-                            }
-                        });
-                    } else if &*name == UIKeyboardWillHideNotification {
+                    } else if &*name == UIKeyboardWillHideNotification
+                        || &*name == UIKeyboardDidHideNotification
+                    {
                         publish_environment(&app, Some(0), false);
                     } else if &*name == UIApplicationWillResignActiveNotification {
                         reset_input();
                         SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
-                    } else if &*name == UIApplicationDidBecomeActiveNotification {
+                    } else if &*name == UIKeyboardDidChangeFrameNotification
+                        || &*name == UIApplicationDidBecomeActiveNotification
+                    {
                         publish_environment(&app, settled_software_height(), false);
                     } else {
                         publish_environment(&app, None, false);
@@ -1285,19 +1287,25 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
     };
     if swallowed != 0 || touches.count() != 1 {
         let all = touches.allObjects();
-        let mut matched = false;
+        let mut matched_phase = None;
+        let mut all_other_stationary = true;
         for index in 0..all.count() {
             let touch = all.objectAtIndex(index);
+            let phase = touch.phase();
             if Retained::as_ptr(&touch) as usize == swallowed {
-                matched = true;
-                if matches!(touch.phase(), UITouchPhase::Ended | UITouchPhase::Cancelled) {
-                    SWALLOWED_SECONDARY_TOUCH.set(0);
+                matched_phase = Some(phase);
+            } else {
+                all_other_stationary &= phase == UITouchPhase::Stationary;
+                if touches.count() > 1 && phase == UITouchPhase::Began {
+                    SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
                 }
-            } else if touches.count() > 1 && touch.phase() == UITouchPhase::Began {
-                SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
             }
         }
-        if matched {
+        if let Some(phase) = matched_phase {
+            if matches!(phase, UITouchPhase::Ended | UITouchPhase::Cancelled) {
+                SWALLOWED_SECONDARY_TOUCH.set(0);
+                return all_other_stationary;
+            }
             return touches.count() == 1;
         }
         SWALLOWED_SECONDARY_TOUCH.set(0);
