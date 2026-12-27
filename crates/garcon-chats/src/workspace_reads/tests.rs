@@ -55,6 +55,13 @@ impl MetadataTranscriptSource for NoPreview {
 }
 
 async fn fixture(path: &std::path::Path) -> (Rc<ChatRegistry>, ChatListProjector) {
+    fixture_with_options(path, Default::default()).await
+}
+
+async fn fixture_with_options(
+    path: &std::path::Path,
+    options: crate::store::ChatRegistryOptions,
+) -> (Rc<ChatRegistry>, ChatListProjector) {
     let entry = |executor| {
         json!({
             "agentId": "shell", "agentOwnershipEpoch": "fixture-epoch", "agentSettingsById": {},
@@ -75,7 +82,9 @@ async fn fixture(path: &std::path::Path) -> (Rc<ChatRegistry>, ChatListProjector
     )
     .await
     .unwrap();
-    let registry = ChatRegistry::open(path).await.unwrap();
+    let registry = ChatRegistry::open_with_options(path, options)
+        .await
+        .unwrap();
     let metadata = MetadataIndex::open(
         registry.clone(),
         Rc::new(NoPreview),
@@ -792,6 +801,108 @@ async fn session_filter_and_search_budget_apply_to_script_reads() {
             assert_eq!(union_hits.results.len(), 3);
             assert_eq!(union_hits.page.total, 3);
             registry.drain().await;
+        })
+        .await;
+}
+
+struct UnconfirmedSave;
+
+#[async_trait::async_trait(?Send)]
+impl crate::store::RegistryWriter for UnconfirmedSave {
+    async fn write(
+        &self,
+        _: &std::path::Path,
+        _: &crate::registry_contracts::ChatRegistrySnapshot,
+    ) -> Result<(), crate::store::RegistryWriteFailure> {
+        Err(crate::store::RegistryWriteFailure {
+            renamed: true,
+            cause: std::io::Error::other("synthetic sync failure").into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn unscoped_cli_pages_include_unconfirmed_chats_but_script_search_excludes_them_before_indexing()
+ {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let options = crate::store::ChatRegistryOptions {
+                writer: Rc::new(UnconfirmedSave),
+                ..Default::default()
+            };
+            let (registry, projector) = fixture_with_options(dir.path(), options).await;
+            registry
+                .update_chat_phased(
+                    LOCAL_CHAT,
+                    crate::store::ChatRegistryPatch {
+                        tags: Some(vec!["pending".into()]),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(registry.chat_ownership(LOCAL_CHAT, "local").is_none());
+            let signal = CancellationToken::new();
+            let index = SessionSearch {
+                seen_ids: Default::default(),
+                large: true,
+            };
+            let request = SearchTranscriptsRequest {
+                role: None,
+                query: "hit".into(),
+                filter: Some(format!("id:{LOCAL_CHAT}")),
+                sort: ChatSearchSort::Relevance,
+                offset: 0,
+                limit: 1,
+                snippet_limit: 1,
+            };
+            for executor_id in [None, Some("local")] {
+                let access = ChatListAccess {
+                    executor_id,
+                    transcript_previews: true,
+                };
+                let page = chat_catalog(
+                    &registry,
+                    &projector,
+                    &ListChatsRequest {
+                        filter: request.filter.clone(),
+                        offset: 0,
+                        limit: 1,
+                    },
+                    access,
+                    60_000,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                assert_eq!(page.chats.len(), usize::from(executor_id.is_none()));
+                let search = search_transcripts(
+                    (&registry, &projector, &index),
+                    &request,
+                    access,
+                    60_000,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    search.search.results.len(),
+                    usize::from(executor_id.is_none())
+                );
+                let script = script_search_transcripts(
+                    (&registry, &projector, &index),
+                    &request,
+                    access,
+                    1_024,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                assert!(index.seen_ids.borrow().is_empty());
+                assert!(script.results.is_empty());
+            }
         })
         .await;
 }

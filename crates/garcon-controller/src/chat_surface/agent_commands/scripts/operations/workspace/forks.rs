@@ -134,7 +134,6 @@ impl Operations {
             key.epoch,
             key.incarnation_id(),
             ordinal,
-            scope.chats.ownership_revision(),
         ))
         .map_err(|_| refuse())?;
         let authority = self

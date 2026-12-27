@@ -52,6 +52,7 @@ pub struct HttpRouteContext {
     peer: Option<SocketAddr>,
     assert_executor_authority: Option<garcon_interface::domain_error::AssertAuthority>,
     cli_permissions: Option<garcon_contract::script_permissions::EffectiveCliPermissions>,
+    pub(crate) page_guard: Rc<std::cell::OnceCell<garcon_interface::domain_error::AssertAuthority>>,
     workspace_writes: Option<WorkspaceWriteFence>,
 }
 
@@ -63,6 +64,7 @@ impl HttpRouteContext {
             peer: Some(peer),
             assert_executor_authority: None,
             cli_permissions: None,
+            page_guard: Rc::default(),
             workspace_writes: None,
         }
     }
@@ -80,6 +82,7 @@ impl HttpRouteContext {
             peer: None,
             assert_executor_authority: Some(Rc::new(assert_current)),
             cli_permissions: None,
+            page_guard: Rc::default(),
             workspace_writes: None,
         }
     }
@@ -91,6 +94,7 @@ impl HttpRouteContext {
             peer: None,
             assert_executor_authority: None,
             cli_permissions: None,
+            page_guard: Rc::default(),
             workspace_writes: writes,
         }
     }
@@ -191,6 +195,36 @@ impl HttpRouteContext {
                 transcript_previews: true,
             },
         }
+    }
+
+    pub(crate) fn bind_page<'a>(
+        &self,
+        registry: &Rc<garcon_chats::store::ChatRegistry>,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<(), DomainError> {
+        let Some(executor) = self.chat_list_access().executor_id else {
+            return Ok(());
+        };
+        let executor = executor.to_owned();
+        let registry = registry.clone();
+        let mut targets = Vec::new();
+        for id in ids {
+            let owner = registry
+                .chat_ownership(id, &executor)
+                .ok_or_else(crate::controller_cli_routes::scope_denied)?;
+            targets.push((id.to_owned(), owner));
+        }
+        self.page_guard
+            .set(Rc::new(move || {
+                if targets.iter().all(|(id, owner)| {
+                    registry.chat_ownership(id, &executor).as_ref() == Some(owner)
+                }) {
+                    Ok(())
+                } else {
+                    Err(crate::controller_cli_routes::scope_denied())
+                }
+            }))
+            .map_err(|_| crate::controller_cli_routes::scope_denied())
     }
 
     pub(crate) fn with_workspace_writes(mut self, writes: Option<WorkspaceWriteFence>) -> Self {

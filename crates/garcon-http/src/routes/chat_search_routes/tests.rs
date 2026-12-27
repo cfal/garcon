@@ -145,7 +145,34 @@ impl ChatSearchDep for Index {
             )
             .into());
         }
-        Ok(search_reply(request))
+        let mut reply = search_reply(request);
+        if self.state == "mixed" {
+            use garcon_contract::chat_search::{
+                ChatSearchFailedChat, ChatSearchFailureRecovery, ChatSearchFailureStage,
+                ChatSearchResult,
+            };
+            assert_eq!(ids.len(), 2);
+            reply.page.total = 1;
+            reply.index.indexed_chat_count = 1;
+            reply.results.push(ChatSearchResult {
+                chat_id: ids[0].clone(),
+                transcript_view_id: "synthetic-view".into(),
+                score: Number(1.0),
+                matched_message_count: 1,
+                snippets: vec![],
+            });
+            reply.index.failed_chat_count = 1;
+            reply.index.failed_chats.push(ChatSearchFailedChat {
+                chat_id: ids[1].clone(),
+                transcript_view_id: None,
+                stage: ChatSearchFailureStage::Ledger,
+                error_code: "LEDGER_FENCED".into(),
+                indexed_through_ordinal: None,
+                target_through_ordinal: None,
+                recovery: ChatSearchFailureRecovery::SourceRequired,
+            });
+        }
+        Ok(reply)
     }
 }
 
@@ -239,6 +266,37 @@ async fn fixture_with_metadata(
         search_maintenance,
     };
     (dir, deps)
+}
+
+pub(crate) async fn page_routes(registry: &Rc<ChatRegistry>) -> RouteMap<Route> {
+    use crate::routes::chats::{ChatListRoutes, create_chat_list_routes};
+    let metadata =
+        MetadataIndex::open(registry.clone(), Rc::new(NoMetadata), Default::default()).await;
+    let projector = Rc::new(ChatListProjector::new(ChatListProjectorDeps {
+        registry: registry.clone(),
+        settings: Rc::new(NoMetadata),
+        metadata,
+        processing_phase: Rc::new(|_| None),
+        has_pending_user_action: Rc::new(|_| false),
+        can_reload_from_native_history: Rc::new(|_, _| false),
+    }));
+    let mut routes = create_chat_list_routes(&Rc::new(ChatListRoutes {
+        registry: registry.clone(),
+        settings: Rc::new(NoMetadata),
+        projector: projector.clone(),
+        last_selected: Rc::default(),
+        workflow_summaries: Rc::default(),
+    }));
+    routes.extend(create_chat_search_routes(Rc::new(ChatSearchRouteDeps {
+        registry: registry.clone(),
+        chat_list_projector: projector,
+        search_index: Some(Rc::new(Index {
+            state: "mixed".into(),
+            calls: RefCell::default(),
+        })),
+        search_maintenance: None,
+    })));
+    routes
 }
 
 async fn run_route(operation: &str, body: &Value, state: &str) -> Value {
