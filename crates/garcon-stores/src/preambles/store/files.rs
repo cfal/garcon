@@ -179,6 +179,15 @@ async fn stage(
     for entry in &after.preambles {
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
+        if kind == "text"
+            && !text.is_empty()
+            && before
+                .broken
+                .get(&entry.id)
+                .is_some_and(|issue| issue.preserved == text)
+        {
+            continue;
+        }
         if old.map(source) == Some((kind, text))
             && (!text.is_empty() || after.broken.contains_key(&entry.id))
         {

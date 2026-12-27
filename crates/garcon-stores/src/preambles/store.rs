@@ -382,9 +382,6 @@ impl PreambleStore {
                         files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
                             .await
                 {
-                    if matches!(error, StoreError::Message(_)) {
-                        return Err(error);
-                    }
                     file.freeze(format!("Cannot convert {}. {error}", path.display()));
                 }
                 file

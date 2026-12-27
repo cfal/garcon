@@ -66,6 +66,22 @@ async fn restored_matching_text_cannot_break_the_whole_catalog() {
                     "b".repeat(32000)
                 );
             }
+            let store = root.open().await;
+            let mut definition = store.snapshot().preambles[1].definition.clone();
+            definition.enabled = false;
+            let _fault = fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE));
+            store
+                .update(
+                    REMOTE.into(),
+                    definition,
+                    CatalogTimestamp::fixture(EPOCH),
+                    store.revision(),
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            assert!(!root.open().await.snapshot().preambles[1].definition.enabled);
         })
         .await;
 }

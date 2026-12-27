@@ -78,7 +78,7 @@
 						{projectPathBadgeLabel(preamble.scope.rules.length)}
 					</span>
 				{/if}
-				{#if !active}
+				{#if !preamble.enabled && !textError && !scriptError}
 					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
 						{m.preambles_manual_only_badge()}
 					</span>

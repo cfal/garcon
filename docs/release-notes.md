@@ -2,7 +2,7 @@
 
 On first start Garcon keeps the original catalog as `preambles.v1.json` or
 `preambles.v2.json`, then converts it to version 3. If a backup or body file
-already exists with different contents, conversion stops. Keep both copies
+already exists with different contents, Garcon opens the old list read-only. Keep both copies
 and resolve the conflict before restarting.
 
 Back up `preambles.json` and the entire `preambles/` folder together.
