@@ -668,6 +668,74 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		]);
 	});
 
+	it('keeps the fresh signal live when retrying a terminal error', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const listChats = vi.fn<typeof listChatsApi>()
+			.mockRejectedValueOnce(new Error('Unavailable'))
+			.mockResolvedValueOnce(chatListResponse());
+		const store = new ChatSessionsStore({ listChats });
+		await store.refreshChats();
+		expect(store.chatListStatus).toBe('error');
+		await store.retryChatList();
+		expect(listChats.mock.calls[1]?.[0]?.signal?.aborted).toBe(false);
+		expect(store.chatListStatus).toBe('ready');
+		expect(store.chatListError).toBeNull();
+	});
+
+	it('aborts a hung read and awaits the replacement generation', async () => {
+		const fresh = Promise.withResolvers<ChatListResponse>();
+		const listChats = vi.fn<typeof listChatsApi>()
+			.mockImplementationOnce(options => new Promise((_, reject) => {
+				options?.signal?.addEventListener('abort', () => reject(options.signal?.reason));
+			}))
+			.mockReturnValueOnce(fresh.promise);
+		const store = new ChatSessionsStore({ listChats });
+		const first = store.refreshChats();
+		const done = vi.fn();
+		const retry = store.retryChatList().then(done);
+		expect(listChats.mock.calls[0]?.[0]?.signal?.aborted).toBe(true);
+		await first;
+		await flushMicrotasks();
+		expect(listChats).toHaveBeenCalledTimes(2);
+		expect(listChats.mock.calls[1]?.[0]?.signal?.aborted).toBe(false);
+		expect(done).not.toHaveBeenCalled();
+		fresh.resolve(chatListResponse());
+		await retry;
+		expect(store.chatListStatus).toBe('ready');
+	});
+
+	it('coalesces offline retries with reconnect and drops them on owner retirement', async () => {
+		const listChats = vi.fn(async () => chatListResponse());
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('a');
+		store.setConnected(true);
+		store.setConnected(false);
+		const retries = [store.retryChatList(), store.retryChatList()];
+		expect(store.isLoadingChats).toBe(true);
+		expect(listChats).not.toHaveBeenCalled();
+		store.setConnected(true);
+		await Promise.all([...retries, store.refreshAfterReconnect()]);
+		expect(listChats).toHaveBeenCalledOnce();
+		expect(store.chatListStatus).toBe('ready');
+		store.setConnected(false);
+		const abandoned = store.retryChatList();
+		store.setOwner(null);
+		await abandoned;
+		store.setConnected(true);
+		expect(listChats).toHaveBeenCalledOnce();
+		expect(store.isLoadingChats).toBe(false);
+	});
+
+	it('localizes a timeout while waiting for the automatic retry', async () => {
+		const listChats = vi.fn().mockRejectedValueOnce(new DOMException('raw', 'TimeoutError'))
+			.mockResolvedValueOnce(chatListResponse());
+		const store = new ChatSessionsStore({ listChats });
+		const first = store.refreshChats();
+		await flushMicrotasks();
+		expect(store.chatListError).toBe('The request timed out. Please try again.');
+		await Promise.all([first, store.retryChatList()]);
+	});
+
 	it('cancels backoff for an immediate manual retry without a later duplicate read', async () => {
 		vi.useFakeTimers();
 		const recovered = Promise.withResolvers<ChatListResponse>();

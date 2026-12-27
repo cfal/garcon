@@ -1,3 +1,4 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import { RecentChatHistoryState } from './recent-chat-history.svelte.js';
 import { ChatPresentationFallbackState } from './chat-presentation-fallback.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
@@ -83,7 +84,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	readonly #presentationFallback = new ChatPresentationFallbackState();
 	readonly #fetchCoordinator = new ChatListFetchCoordinator({
 		onLoadingIntent: () => {
-			if (this.chatListStatus !== 'ready') this.isLoadingChats = true;
+			if (this.chatListStatus !== 'ready' || this.chatListError !== null) this.isLoadingChats = true;
 		},
 		onRetire: () => {
 			this.#fetchController?.abort();
@@ -288,6 +289,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		const initial = this.chatListStatus !== 'ready';
 		try {
 			for (let attempt = 0; attempt <= CHAT_LIST_RETRY_DELAYS_MS.length; attempt += 1) {
+				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
 				if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || !this.#fetchCoordinator.available) return 'abandoned';
 				const controller = new AbortController();
 				this.#fetchController = controller;
@@ -321,10 +323,9 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					return 'accepted';
 				} catch (err) {
 					if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || controller.signal.aborted) return 'abandoned';
-					this.chatListError = err instanceof Error ? err.message : String(err);
+					this.chatListError = formatRequestErrorMessage(err);
 					if (initial) this.chatListStatus = 'error';
 					this.isLoadingChats = false;
-					const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
 					if (retryDelay === undefined || !retryableChatListError(err)) {
 						const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
 						console.error(`[ChatSessionsStore] ${prefix}:`, err);
@@ -333,12 +334,14 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					}
 				} finally {
 					if (this.#fetchController === controller) this.#fetchController = null;
-					if ((showLoading || attempt > 0) && ownerEpoch === this.#fetchCoordinator.authorityEpoch) {
+					if (
+						(showLoading || attempt > 0) &&
+						!controller.signal.aborted &&
+						ownerEpoch === this.#fetchCoordinator.authorityEpoch
+					) {
 						this.isLoadingChats = false;
 					}
 				}
-				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
-				if (retryDelay === undefined) return this.#failFetch();
 				if (!(await this.#fetchCoordinator.waitForRetry(retryDelay))) return 'abandoned';
 			}
 			return this.#failFetch();
@@ -357,20 +360,15 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	async refreshAfterReconnect(initialConnection = false): Promise<void> {
-		if (
-			initialConnection &&
-			this.#fetchCoordinator.generation > 0 &&
-			this.#fetchCoordinator.lastRefreshHadSocketCoverage &&
-			(this.chatListStatus !== 'error' || this.#fetchCoordinator.active)
-		) {
-			return;
-		}
-		await this.#fetchCoordinator.refresh(this.chatListStatus !== 'ready');
+		await this.#fetchCoordinator.refreshAfterReconnect(initialConnection, this.chatListStatus);
 	}
 
 	async retryChatList(): Promise<void> {
+		const previous = this.#fetchController;
+		const pending = this.#fetchCoordinator.refresh(true);
 		this.#fetchCoordinator.cancelRetry();
-		await this.#fetchCoordinator.refresh(true);
+		previous?.abort();
+		await pending;
 	}
 
 	onChatListFetchStart(callback: (generation: number) => void): () => void {

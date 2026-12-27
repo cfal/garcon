@@ -1,5 +1,7 @@
 <script lang="ts">
 
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
+	import { newChatPathFeedback, getOptionalWsLastConnectedAt } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
@@ -54,6 +56,7 @@
 	const sessions = getChatSessions();
 	const workspaceLayout = getWorkspaceLayout();
 	const controller = new NewChatFormController({
+		getWsLastConnectedAt: getOptionalWsLastConnectedAt(),
 		localSettings,
 		appShell: getAppShell(),
 		modelCatalog: rootModelCatalog,
@@ -77,7 +80,9 @@
 		},
 	});
 	onMount(() => controller.mount());
-	onDestroy(() => controller.dispose());
+	onDestroy(() => {
+		controller.dispose();
+	});
 	const { composer, form } = controller;
 	const toolbarSettings = $derived(
 		newChatToolbarSettings({
@@ -142,14 +147,7 @@
 						onSelect: (path) => controller.selectBrowsedPath(path),
 						onClose: (reason) => controller.closeFileBrowser(reason),
 					}}
-					feedback={{
-						class: '-mt-1',
-						error: form.validationStatus === 'invalid' ? form.validationError : null,
-						worktree:
-							form.gitAvailable && form.gitRepoStatus === 'git'
-								? { disabled: form.isUpdatingPinnedPath, onOpen: () => void form.worktreePicker.open() }
-								: undefined,
-					}}
+					feedback={newChatPathFeedback(form)}
 				>
 					{#snippet leading()}
 						<ExecutorSelector
@@ -201,12 +199,13 @@
 				{#if form.displayedError}
 					<div role="status" class="flex items-center gap-2 text-sm text-destructive">
 						<span>{form.displayedError}</span>
-						{#if form.executorReady && controller.catalog.error}
-							<button
-								type="button"
-								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-								onclick={() => controller.retryCatalog()}>{m.common_retry()}</button
-							>
+						{#if form.executorReady && !form.modelCatalogValidated && controller.catalog.error}
+							<RetryButton
+								class="text-foreground underline"
+								retrying={controller.catalog.isRefreshing && controller.catalog.error !== null}
+								resetKey={form.executorId}
+								onRetry={() => controller.retryCatalog()}
+							/>
 						{:else if form.scriptPermissions.limitsStatus === 'error'}
 							<button
 								type="button"

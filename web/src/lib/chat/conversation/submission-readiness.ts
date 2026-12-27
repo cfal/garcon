@@ -15,6 +15,7 @@ export interface SubmissionReadinessInput {
 	inheritsQueuedOwner: boolean;
 	agentAvailable: boolean;
 	executorReady: boolean;
+	catalogValidated: boolean;
 	providerAvailable: boolean;
 }
 
@@ -39,6 +40,7 @@ type BlockReason =
 	| 'unsupported-attachments'
 	| 'command-unavailable'
 	| 'restoring-settings'
+	| 'catalog-loading'
 	| 'agent-unavailable'
 	| 'executor-unavailable'
 	| 'provider-unavailable'
@@ -49,18 +51,19 @@ export type SubmissionReadiness = { kind: 'ready' } | { kind: 'blocked'; reason:
 export function resolveSubmissionReadiness(input: SubmissionReadinessInput): SubmissionReadiness {
 	if (!input.chat) return { kind: 'blocked', reason: 'missing-chat' };
 	if (input.directAdmissionPending) return { kind: 'blocked', reason: 'admission-pending' };
-	if (input.caller === 'composer') {
-		if (input.transformPending) return { kind: 'blocked', reason: 'transform-pending' };
-		if (input.unsupportedAttachments) return { kind: 'blocked', reason: 'unsupported-attachments' };
-	}
 	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
 		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
-			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
+			if (!input.catalogValidated) return { kind: 'blocked', reason: 'catalog-loading' };
+			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
 			if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
 		}
+	}
+	if (input.caller === 'composer') {
+		if (input.transformPending) return { kind: 'blocked', reason: 'transform-pending' };
+		if (input.unsupportedAttachments) return { kind: 'blocked', reason: 'unsupported-attachments' };
 	}
 	if (!input.text.trim() && !input.attachmentCount) return { kind: 'blocked', reason: 'empty' };
 	return { kind: 'ready' };

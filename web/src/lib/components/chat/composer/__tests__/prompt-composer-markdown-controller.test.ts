@@ -85,6 +85,34 @@ afterEach(() => {
 });
 
 describe('formatted composer input format', () => {
+	it.each([true, false])('restores editable source after paste parsing times out with queued=%s', async queued => {
+		const worker = await vi.importActual<typeof import('../composer-markdown-worker.js')>('../composer-markdown-worker.js');
+		vi.mocked(parseComposerMarkdownInWorker).mockImplementationOnce(worker.parseComposerMarkdownInWorker);
+		vi.useFakeTimers();
+		vi.stubGlobal('Worker', class { postMessage = vi.fn(); terminate = vi.fn(); });
+		const abort = new AbortController();
+		const { controller, ui, options } = fixture();
+		try {
+			if (queued) void worker.parseComposerMarkdownInWorker({ source: 'draft' }, abort.signal);
+			ui.formattedDraft = { source: table, ...parsed };
+			const apply = vi.fn();
+			const pasted = controller.pasteMarkdown('raw paste', 9, apply);
+			await vi.advanceTimersByTimeAsync(9_999);
+			expect(ui.formattedPastePending).toBe(true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(ui.formattedPastePending).toBe(false);
+			await pasted;
+			expect(options.composer.inputText).toBe('raw paste');
+			expect(ui.formattedDraft).toBeNull();
+			expect(apply).not.toHaveBeenCalled();
+		} finally {
+			abort.abort();
+			controller.destroy();
+			vi.unstubAllGlobals();
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps raw clipboard text when a later Source handoff cancels formatting', async () => {
 		const { controller, ui, options } = fixture();
 		ui.formattedDraft = { source: table, ...parsed };

@@ -34,7 +34,7 @@ describe.each(['local', '22222222-2222-4222-8222-222222222222'])('cached catalog
 		vi.mocked(apiFetch).mockReset();
 	});
 
-	it.each([200, 304])('keeps new and scheduled admission closed until a successful %s retry', async (status) => {
+	it.each([200, 304])('preserves admission on transient failure and recovers from refusal on %s', async (status) => {
 		const root = createModelCatalogStore();
 		const catalog = root.forExecutor(executorId);
 		vi.mocked(apiFetch).mockResolvedValueOnce(Response.json(catalogBody));
@@ -66,19 +66,29 @@ describe.each(['local', '22222222-2222-4222-8222-222222222222'])('cached catalog
 		expectAdmission(true);
 		vi.mocked(apiFetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
 		await catalog.forceRefresh();
-		expectAdmission(false);
+		expectAdmission(true);
 		expect(catalog.lastValidatedAt).not.toBeNull();
+		expect(catalog.error).toBeNull();
+		const unavailable = () => Response.json({
+			error: 'Executor offline', errorCode: 'EXECUTOR_UNAVAILABLE',
+		}, { status: 503 });
+		vi.mocked(apiFetch).mockResolvedValueOnce(unavailable());
+		await catalog.forceRefresh();
+		expectAdmission(false);
+		expect(catalog.lastValidatedAt).toBeNull();
 
 		for (const outcome of ['failure', 'success'] as const) {
 			const response = Promise.withResolvers<Response>();
 			vi.mocked(apiFetch).mockReturnValueOnce(response.promise);
 			const pending = catalog.forceRefresh();
 			expect(catalog.isRefreshing).toBe(true);
-			expect(catalog.error).toBe('Failed to fetch model catalog: 503');
+			expect(catalog.error).toBe('Executor offline');
 			expectAdmission(false);
-			expect(newChat.modelSelectionPending).toBe(true);
-			expect(scheduled.startup.modelSelectionPending).toBe(true);
-			response.resolve(outcome === 'failure' ? new Response(null, { status: 503 })
+			for (const startup of [newChat, scheduled.startup]) {
+				expect(startup.modelSelectionPending).toBe(false);
+				expect(startup.modelSelectionError).toBe('Executor offline');
+			}
+			response.resolve(outcome === 'failure' ? unavailable()
 				: status === 304 ? new Response(null, { status }) : Response.json(catalogBody));
 			await pending;
 			expectAdmission(outcome === 'success');

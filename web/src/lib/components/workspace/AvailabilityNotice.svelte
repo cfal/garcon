@@ -1,16 +1,20 @@
 <script lang="ts">
-	import * as m from '$lib/paraglide/messages.js';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
 
 	let {
 		title,
 		detail,
 		subject,
 		onRetry,
+		retrying = false,
+		retryResetKey,
 		action,
 	}: {
 		title: string;
 		detail: string;
 		subject?: string;
+		retrying?: boolean;
+		retryResetKey?: unknown;
 		onRetry?: () => void;
 		action?: { label: string; onClick: () => void };
 	} = $props();
@@ -25,13 +29,12 @@
 	{#if onRetry || action}
 		<div class="mt-3 flex justify-center gap-2">
 			{#if onRetry}
-				<button
-					type="button"
-					class="rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-					onclick={onRetry}
-				>
-					{m.common_retry()}
-				</button>
+				<RetryButton
+					{onRetry}
+					{retrying}
+					resetKey={retryResetKey}
+					class="rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent"
+				/>
 			{/if}
 			{#if action}
 				<button

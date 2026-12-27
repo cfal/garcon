@@ -435,7 +435,7 @@ export class PromptComposerMarkdownController {
 		this.options.onChange(text);
 		this.options.ui.formattedPastePending = true;
 		const parsed = isComposerMarkdownSized(text)
-			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal).catch(
+			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal, { paste: true }).catch(
 					reportMarkdownFailure,
 				)
 			: null;
