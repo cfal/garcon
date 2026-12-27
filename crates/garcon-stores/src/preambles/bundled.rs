@@ -24,6 +24,7 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
     BundledPreambleDefinition {
         id: SCRIPT_PREAMBLE_ID.to_owned(),
         definition: PreambleDefinition {
+            text_error: None,
             enabled: false,
             title: "Garcon: Script (overlap)".to_owned(),
             snippet_short_name: None,

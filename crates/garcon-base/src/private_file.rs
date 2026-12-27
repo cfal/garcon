@@ -86,15 +86,25 @@ pub fn repair_read_only(path: impl AsRef<Path>) -> io::Result<()> {
 }
 
 pub fn is_regular_file(metadata: &fs::Metadata) -> bool {
+    metadata.is_file() && !is_reparse_point(metadata)
+}
+
+pub fn is_directory(metadata: &fs::Metadata) -> bool {
+    metadata.is_dir() && !is_reparse_point(metadata)
+}
+
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return false;
-        }
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
-    metadata.is_file()
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
 }
 
 #[cfg(windows)]

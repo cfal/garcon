@@ -2,15 +2,8 @@ use super::*;
 use crate::preambles::catalog_budget::Violation;
 use garcon_contract::preambles::ScriptSource;
 
-#[derive(Debug, Clone)]
-pub(in crate::preambles::store) struct Broken {
-    pub(super) digest: String,
-    pub(in crate::preambles::store) preserved: String,
-    pub(in crate::preambles::store) text_error: Option<String>,
-}
-
 struct Record {
-    kind: String,
+    script: bool,
     digest: String,
 }
 
@@ -25,24 +18,17 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             return Err("Unexpected body in preambles.json".into());
         }
         let fields = row.as_object_mut().ok_or("Invalid preamble")?;
-        let kind = fields
-            .remove("kind")
-            .and_then(|v| v.as_str().map(String::from))
-            .ok_or("Missing preamble kind")?;
+        let script = match fields.remove("kind").as_ref().and_then(Value::as_str) {
+            Some("text") => false,
+            Some("script") if !fields.contains_key("snippetShortName") => true,
+            _ => return Err("Invalid preamble kind or snippet name".into()),
+        };
         let digest = fields
             .remove("sha256")
             .and_then(|v| v.as_str().map(String::from))
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("Invalid preamble hash")?;
-        match kind.as_str() {
-            "text" => row["content"] = "unavailable".into(),
-            "script" => {
-                row["script"] = "unavailable".into();
-                row["content"] = "".into();
-            }
-            _ => return Err("Unknown preamble kind".into()),
-        }
-        records.push(Record { kind, digest });
+        records.push(Record { script, digest });
     }
     Ok(records)
 }
@@ -60,9 +46,8 @@ impl Body {
         }
         match read(&self.pending).await {
             Ok(pending) if pending.digest == digest => Ok(Resolution::Finish(pending)),
-            Ok(_) => Ok(Resolution::Current(current)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Resolution::Current(current)),
-            Err(e) => Err(e),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(Resolution::Current(current)),
         }
     }
 }
@@ -76,7 +61,7 @@ async fn resolve(
     let dir = folder(path, id, false)
         .await?
         .ok_or("Missing preamble folder")?;
-    let body = Body::new(&dir, &record.kind);
+    let body = Body::new(&dir, if record.script { "script" } else { "text" });
     if metadata(&body.other).await?.is_some()
         || metadata(&body.other.with_added_extension("new"))
             .await?
@@ -100,26 +85,18 @@ async fn resolve(
 fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: String) {
     let entry = &mut file.preambles[index];
     let definition = &mut entry.definition;
-    let preserved = std::mem::take(&mut definition.content);
-    let text_error = if record.kind == "script" {
+    if record.script {
         let source = definition.script.as_deref().unwrap_or_default();
         definition.script = Some(ScriptSource::unavailable(source, reason));
-        None
     } else {
-        Some(reason)
-    };
-    file.broken.insert(
-        entry.id.clone(),
-        Broken {
-            digest: record.digest.clone(),
-            preserved,
-            text_error,
-        },
-    );
+        definition.text_error = Some(reason);
+    }
+    file.broken.insert(entry.id.clone(), record.digest.clone());
 }
 
 fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble> {
-    if record.kind == "script" {
+    if record.script {
+        row["content"] = "".into();
         row["script"] = text.into();
     } else {
         row["content"] = text.into();
@@ -164,8 +141,6 @@ pub(in crate::preambles::store) async fn restore(
             Ok(entry) => file.preambles[index] = entry,
             Err(e) => {
                 create_logger("preambles").warn(&format!("Preamble {id} is unavailable. {e}"));
-                file.preambles[index].definition.content.clear();
-                file.preambles[index].definition.script = None;
                 disable(&mut file, index, record, e.to_string());
             }
         }

@@ -113,6 +113,7 @@ describe('PreamblesSection', () => {
 		});
 		expect(screen.getByText('Missing content.txt')).toBeTruthy();
 		expect(screen.getByText('Healthy')).toBeTruthy();
+		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 		expect(automatic[0]?.getAttribute('aria-checked')).toBe('false');
@@ -143,10 +144,11 @@ describe('PreamblesSection', () => {
 			},
 		});
 
-		const errors = document.querySelectorAll('[data-slot="preamble-row-script-error"]');
+		const errors = document.querySelectorAll('[data-slot="preamble-row-error"]');
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 	});

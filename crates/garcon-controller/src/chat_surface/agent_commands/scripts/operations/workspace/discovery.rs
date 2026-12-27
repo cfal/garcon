@@ -97,7 +97,7 @@ fn selected_models(
 }
 
 fn preamble_selectable_on(preamble: &Preamble, executor_id: &str) -> bool {
-    if preamble.definition.content.is_empty() && preamble.definition.script.is_none() {
+    if preamble.definition.unavailable() {
         return false;
     }
     match &preamble.definition.scope {
@@ -386,7 +386,6 @@ impl Operations {
                     let items = catalog
                         .preambles
                         .into_iter()
-                        .filter(|entry| !catalog.text_errors.contains_key(&entry.id))
                         .filter(|entry| preamble_selectable_on(entry, &executor_id))
                         .filter_map(|entry| {
                             let (description, groups) = match &entry.definition.script {
@@ -572,7 +571,7 @@ mod tests {
         assert!(preamble_selectable_on(&global_disabled, "local"));
         assert!(!global_disabled.definition.enabled);
         let mut broken = global_disabled.clone();
-        broken.definition.content.clear();
+        broken.definition.text_error = Some("Missing".into());
         assert!(!preamble_selectable_on(&broken, "local"));
         let remote_only: Preamble = serde_json::from_value(serde_json::json!({
             "id":"11111111-1111-4111-8111-111111111112","enabled":true,"title":"Remote",
