@@ -80,7 +80,7 @@ async fn sample(
                     reply,
                     ScriptStepReply::Done {
                         result: ScriptReturn::Value(ScriptValue::Number(i64::from(calls).into())),
-                        persist: None,
+                        chat_data: None,
                     }
                 );
             } else {

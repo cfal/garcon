@@ -157,14 +157,24 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
             "/api/v1/preambles/data".into(),
             [
                 (Method::POST, data_route::<ReadPreambleDataRequest>()),
-                (Method::PUT, data_route::<SetPreambleDataRequest>().workspace_mutation()),
-                (Method::DELETE, data_route::<DeletePreambleDataRequest>().workspace_mutation()),
+                (
+                    Method::PUT,
+                    data_route::<SetPreambleDataRequest>().workspace_mutation(),
+                ),
+                (
+                    Method::DELETE,
+                    data_route::<DeletePreambleDataRequest>().workspace_mutation(),
+                ),
             ]
             .into(),
         ),
         (
             "/api/v1/preambles/data/clear".into(),
-            [(Method::POST, data_route::<ClearPreambleDataRequest>().workspace_mutation())].into(),
+            [(
+                Method::POST,
+                data_route::<ClearPreambleDataRequest>().workspace_mutation(),
+            )]
+            .into(),
         ),
         (
             "/api/v1/preambles".into(),

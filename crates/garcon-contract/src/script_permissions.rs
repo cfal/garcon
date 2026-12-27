@@ -107,7 +107,7 @@ pub enum ScriptPreset {
 
 const EARLIER_RULES: [&str; 28] = [
     "chat_id",
-    "persist",
+    "chat_data",
     "list_children",
     "start_chat",
     "resume_chat",
@@ -143,7 +143,9 @@ impl ScriptPreset {
             let known = key == "change_target" || EARLIER_RULES.contains(&key.as_str());
             known
                 && match value.as_str() {
-                    Some("ask") => !matches!(key.as_str(), "chat_id" | "persist" | "list_children"),
+                    Some("ask") => {
+                        !matches!(key.as_str(), "chat_id" | "chat_data" | "list_children")
+                    }
                     value => matches!(value, Some("global" | "deny" | "allow")),
                 }
         });

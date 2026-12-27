@@ -11,7 +11,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     script::{SCRIPT_MAX_VALUE_BYTES, ScriptObject, object_depth_is_valid, script_fits_encoded},
-    script_result::ScriptPersistStatus,
+    script_result::ScriptChatDataStatus,
 };
 use garcon_ledger::{
     contracts::TranscriptViewId,
@@ -78,21 +78,21 @@ pub enum ScriptStateError {
 impl ScriptStateError {
     pub fn code(self) -> &'static str {
         match self {
-            Self::Unavailable => "STATE_UNAVAILABLE",
-            Self::Corrupt => "STATE_CORRUPT",
-            Self::Invalid => "INVALID_PERSIST",
-            Self::Conflict => "STATE_CONFLICT",
+            Self::Unavailable => "CHAT_DATA_UNAVAILABLE",
+            Self::Corrupt => "CHAT_DATA_CORRUPT",
+            Self::Invalid => "INVALID_CHAT_DATA",
+            Self::Conflict => "CHAT_DATA_CONFLICT",
             Self::Cancelled => "CANCELLED",
-            Self::WriteFailed => "STATE_WRITE_FAILED",
-            Self::Unknown => "STATE_WRITE_UNKNOWN",
+            Self::WriteFailed => "CHAT_DATA_WRITE_FAILED",
+            Self::Unknown => "CHAT_DATA_WRITE_UNKNOWN",
         }
     }
 
-    pub fn persist_status(self) -> ScriptPersistStatus {
+    pub fn chat_data_status(self) -> ScriptChatDataStatus {
         match self {
-            Self::Unknown => ScriptPersistStatus::Unknown,
-            Self::Conflict => ScriptPersistStatus::Conflict,
-            _ => ScriptPersistStatus::Discarded,
+            Self::Unknown => ScriptChatDataStatus::Unknown,
+            Self::Conflict => ScriptChatDataStatus::Conflict,
+            _ => ScriptChatDataStatus::Discarded,
         }
     }
 }
@@ -147,7 +147,7 @@ impl ScriptStateStore {
         snapshot: &ScriptStateSnapshot,
         data: ScriptObject,
         guard: Rc<dyn Fn() -> bool>,
-    ) -> Result<ScriptPersistStatus, ScriptStateError> {
+    ) -> Result<ScriptChatDataStatus, ScriptStateError> {
         if !object_depth_is_valid(&data) || !script_fits_encoded(&data, SCRIPT_MAX_VALUE_BYTES) {
             return Err(ScriptStateError::Invalid);
         }
@@ -158,9 +158,9 @@ impl ScriptStateStore {
         };
         let saved = self.access(key, view, Some(update)).await?;
         Ok(if saved.revision == snapshot.revision {
-            ScriptPersistStatus::Unchanged
+            ScriptChatDataStatus::Unchanged
         } else {
-            ScriptPersistStatus::Committed
+            ScriptChatDataStatus::Committed
         })
     }
 

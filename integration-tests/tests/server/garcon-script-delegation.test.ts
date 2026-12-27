@@ -32,11 +32,11 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     const { parent, run } = delegation(fixture);
     const slow = openAi.holdNext({ lastUserText: 'Synthetic slow task' });
     const failed = await run([
-      'persist["slow"] = start_child_chat("Synthetic slow task", ref="slow")',
+      'chat_data["slow"] = start_child_chat("Synthetic slow task", ref="slow")',
       'return 1 // 0',
     ].join('\n'));
     expect(failed).toMatchObject({
-      status: 'error', error: { phase: 'runtime' }, persistStatus: 'discarded',
+      status: 'error', error: { phase: 'runtime' }, chatDataStatus: 'discarded',
       effects: [{ kind: 'start_child_chat', status: 'accepted', ref: 'slow' }],
     });
     const [launch] = failed.effects as [{ chatId: string; turnId: string }];

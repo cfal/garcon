@@ -37,7 +37,7 @@ fn done(script: &ScriptStepRequest, expected: Value) {
         step(script, &Interrupt::new()),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(serde_json::from_value::<ScriptValue>(expected).unwrap()),
-            persist: None,
+            chat_data: None,
         }
     );
 }
@@ -122,7 +122,7 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
                 },
                 "removed_stale_result_count":0
             })).unwrap()),
-            persist: None,
+            chat_data: None,
         }
     );
 }

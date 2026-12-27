@@ -86,7 +86,7 @@ fn pinned(x: &str) -> bool {
         || is_script_builtin(x)
         || has(SCRIPT, x)
         || has(DECLARE, x)
-        || has("persist tickets emit_signal args", x)
+        || has("chat_data tickets emit_signal args", x)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Symbol {
@@ -148,7 +148,7 @@ struct Gate<'a> {
     edits: Vec<(usize, usize, String)>,
     error: Option<(usize, Option<ScriptFailureDetail>)>,
     code: Code,
-    persist: bool,
+    chat_data: bool,
     definitions: BTreeSet<String>,
 }
 trait Refused {
@@ -659,8 +659,8 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     && n.names
                         .iter()
                         .all(|x| self.symbol(x) == Some(Symbol::Variable)) => {}
-            Stmt::Delete(d) if d.targets.iter().any(|x| self.text(x) == "persist") => {
-                self.code = Code::InvalidPersist;
+            Stmt::Delete(d) if d.targets.iter().any(|x| self.text(x) == "chat_data") => {
+                self.code = Code::InvalidChatData;
                 self.fail(s)
             }
             Stmt::Assign(_) | Stmt::Expr(_) | Stmt::Pass(_) => {}
@@ -693,8 +693,8 @@ impl<'a> Visitor<'a> for Gate<'_> {
         match e {
             Expr::Name(n) => {
                 let x = n.id.as_str();
-                if x == "persist" && n.ctx != ExprContext::Load {
-                    self.code = Code::InvalidPersist;
+                if x == "chat_data" && n.ctx != ExprContext::Load {
+                    self.code = Code::InvalidChatData;
                 }
                 if unsafe_name(x)
                     || self.symbol(x) == Some(Symbol::Receiver)
@@ -706,7 +706,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || has(DECLARE, x)
                     || self.workflow() && has(SPEC, x)
                     || has("tickets emit_signal", x)
-                    || x == "persist" && !self.persist
+                    || x == "chat_data" && !self.chat_data
                     || x == "args" && self.profile != Profile::Interactive
                 {
                     self.fail(e)
@@ -863,7 +863,7 @@ fn literal(expr: &Expr, depth: usize) -> bool {
 fn check<'a>(
     source: &'a str,
     profile: Profile,
-    persist: bool,
+    chat_data: bool,
     bundle: &'a Bundle,
     position: &mut Position,
     unit: Unit<'_>,
@@ -891,7 +891,7 @@ fn check<'a>(
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect(),
         profile,
-        persist,
+        chat_data,
         bundle,
         helper: matches!(unit, Unit::Helper),
         library_offset: match unit {
@@ -1040,7 +1040,7 @@ impl LibraryMap {
 pub(super) fn compile(
     source: &str,
     p: Profile,
-    persist: bool,
+    chat_data: bool,
     bundle: &Bundle,
     position: &mut Position,
     libraries: &[ScriptLibrary],
@@ -1107,7 +1107,7 @@ pub(super) fn compile(
             let gate = check(
                 &lib.source,
                 p,
-                persist,
+                chat_data,
                 bundle,
                 position,
                 Unit::Library(HOST_LIBRARY_BASE + offset + 1),
@@ -1137,7 +1137,14 @@ pub(super) fn compile(
         code.push_str("def _g_entry():\n");
         code.push_str(&bindings);
     }
-    let gate = check(source, p, persist, bundle, position, Unit::Entry(&exports))?;
+    let gate = check(
+        source,
+        p,
+        chat_data,
+        bundle,
+        position,
+        Unit::Entry(&exports),
+    )?;
     for site in &gate.sites {
         code.push_str(site);
     }
@@ -1147,7 +1154,7 @@ pub(super) fn compile(
     code.push_str(match p {
         Profile::Inspect => "\nNone",
         Profile::Workflow => "\n_g_finish(await _g_run(), None)",
-        _ if persist => "\n    return _g_silent\n_g_finish(_g_entry(), persist)",
+        _ if chat_data => "\n    return _g_silent\n_g_finish(_g_entry(), chat_data)",
         _ => "\n    return _g_silent\n_g_finish(_g_entry(), None)",
     });
     Ok((code, offset, columns))

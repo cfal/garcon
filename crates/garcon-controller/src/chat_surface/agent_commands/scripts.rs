@@ -654,7 +654,7 @@ impl ScriptInvocationPorts for Ports {
         self.scope.chat_id_denial(origin)
     }
 
-    fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool {
+    fn allows_chat_data(&self, origin: &ScriptInvocationOrigin) -> bool {
         self.scope.allows(origin)
     }
 

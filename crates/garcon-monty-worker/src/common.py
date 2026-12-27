@@ -23,9 +23,9 @@ def _g_returned(line, column, value):
     return value
 
 def _g_check(x, budget, depth, measured=None, saving=False, returned=False, function=None):
-    bad = "persist" if saving else ("result" if returned else "invalid")
+    bad = "chat_data" if saving else ("result" if returned else "invalid")
     if depth > 32 or budget[0] < 1:
-        _g_fail("persist" if saving else "limit")
+        _g_fail("chat_data" if saving else "limit")
     budget[0] -= 1
     t = type(x)
     if t is _g_ref and len(budget) == 2 and x._g_display is not None:
@@ -33,7 +33,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
         budget[0] -= 18 + len(x._g_display)
     elif t is str:
         if len(x) > budget[0]:
-            _g_fail("persist" if saving else "limit")
+            _g_fail("chat_data" if saving else "limit")
         budget[0] -= len(x.encode())
     elif t is list or t is dict or (returned and t is tuple):
         if measured is None:
@@ -42,7 +42,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
         if prior is not None and prior[0] is x:
             budget[0] -= prior[1]
             if budget[0] < 0:
-                _g_fail("persist" if saving else "limit")
+                _g_fail("chat_data" if saving else "limit")
             return
         before = budget[0]
         for k in x:
@@ -62,7 +62,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
     elif t is not bool and t is not float:
         _g_fail(bad, t.__name__, False, function)
     if budget[0] < 0:
-        _g_fail("persist" if saving else "limit")
+        _g_fail("chat_data" if saving else "limit")
 
 def _g_args(kind, name, args):
     result = []

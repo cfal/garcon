@@ -197,11 +197,11 @@ fn run_pass(
         return Err(PassFailure::Cancelled.into());
     }
     let input = match &request.profile {
-        ScriptProfile::Interactive { args, persist } => PassInput::Interactive {
+        ScriptProfile::Interactive { args, chat_data } => PassInput::Interactive {
             libraries: request.libraries.clone(),
             source: request.source.clone(),
             args: args.as_ref().map_or_else(|| json!({}), |v| json!(v)),
-            persist: persist.as_ref().map(|v| json!(v)),
+            chat_data: chat_data.as_ref().map(|v| json!(v)),
         },
         ScriptProfile::EmitOnly => PassInput::EmitOnly {
             source: request.source.clone(),
@@ -278,7 +278,7 @@ fn evaluate(
                     DiagnosticCode::Runtime => Code::Runtime,
                     DiagnosticCode::InvalidArgument => Code::InvalidArgument,
                     DiagnosticCode::InvalidResult => Code::InvalidResult,
-                    DiagnosticCode::InvalidPersist => Code::InvalidPersist,
+                    DiagnosticCode::InvalidChatData => Code::InvalidChatData,
                     DiagnosticCode::DataLimit => Code::ResultTooLarge,
                     DiagnosticCode::MemoryLimit => Code::MemoryLimit,
                     DiagnosticCode::DeadlineExceeded => Code::DeadlineExceeded,
@@ -394,14 +394,14 @@ fn finish(
         }
         (
             ScriptProfile::Interactive {
-                persist: initial, ..
+                chat_data: initial, ..
             },
             PassOutput::Interactive {
                 silent,
                 value,
-                persist,
+                chat_data,
             },
-        ) if initial.is_some() == persist.is_some() && (!silent || value.is_null()) => {
+        ) if initial.is_some() == chat_data.is_some() && (!silent || value.is_null()) => {
             let result = if silent {
                 ScriptReturn::Silent
             } else if value.is_null() {
@@ -412,21 +412,23 @@ fn finish(
                         .map_err(|_| Failure::new(Code::InvalidResult, "Invalid script value."))?,
                 )
             };
-            let persist: Option<ScriptObject> = persist
+            let chat_data: Option<ScriptObject> = chat_data
                 .map(serde_json::from_value)
                 .transpose()
-                .map_err(|_| Failure::new(Code::InvalidPersist, "Invalid persist dictionary."))?;
+                .map_err(|_| {
+                    Failure::new(Code::InvalidChatData, "Invalid chat_data dictionary.")
+                })?;
             if !script_fits_encoded(&result, SCRIPT_MAX_VALUE_BYTES) {
                 return Err(
                     Failure::new(Code::ResultTooLarge, "Script result exceeds limit.").into(),
                 );
             }
-            if persist.as_ref().is_some_and(|v| {
+            if chat_data.as_ref().is_some_and(|v| {
                 !object_depth_is_valid(v) || !script_fits_encoded(v, SCRIPT_MAX_VALUE_BYTES)
             }) {
-                return Err(Failure::new(Code::InvalidPersist, "Persist exceeds limit.").into());
+                return Err(Failure::new(Code::InvalidChatData, "ChatData exceeds limit.").into());
             }
-            Ok(ScriptStepReply::Done { result, persist })
+            Ok(ScriptStepReply::Done { result, chat_data })
         }
         _ => Err(PassFailure::Protocol.into()),
     }
@@ -504,7 +506,7 @@ mod tests {
             output: Box::new(PassOutput::Interactive {
                 silent: false,
                 value: json!(true),
-                persist: Some(json!({"saved":true})),
+                chat_data: Some(json!({"saved":true})),
             }),
         };
         let need = Event::Call {
@@ -522,7 +524,7 @@ mod tests {
         };
         let interactive = ScriptProfile::Interactive {
             args: None,
-            persist: Some(Default::default()),
+            chat_data: Some(Default::default()),
         };
         for failure in [PassFailure::Crash, PassFailure::Protocol, PassFailure::Io] {
             for event in [&diagnostic, &done, &need] {
@@ -548,7 +550,7 @@ mod tests {
     fn generated_positions_do_not_escape_the_source() {
         for (position, expected) in [(0, None), (1, Some(1)), (2, None), (u32::MAX, None)] {
             let diagnostic = garcon_eval_protocol::EvalDiagnostic {
-                code: DiagnosticCode::InvalidPersist,
+                code: DiagnosticCode::InvalidChatData,
                 file: "main.py".into(),
                 line: position,
                 column: 1,
@@ -558,14 +560,14 @@ mod tests {
             let reply = run(
                 ScriptProfile::Interactive {
                     args: None,
-                    persist: Some(ScriptObject::new()),
+                    chat_data: Some(ScriptObject::new()),
                 },
                 vec![Ok(Event::Failed { diagnostic })],
                 Ok(()),
             )
             .unwrap();
             assert!(
-                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidPersist,detail:None,library_id:None,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
+                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidChatData,detail:None,library_id:None,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
             );
             let mut event = emit(1, json!([]));
             if let Event::Call { request } = &mut event {
@@ -593,8 +595,8 @@ mod tests {
                 ScriptErrorCode::InvalidResult,
             ),
             (
-                DiagnosticCode::InvalidPersist,
-                ScriptErrorCode::InvalidPersist,
+                DiagnosticCode::InvalidChatData,
+                ScriptErrorCode::InvalidChatData,
             ),
             (DiagnosticCode::DataLimit, ScriptErrorCode::ResultTooLarge),
             (DiagnosticCode::MemoryLimit, ScriptErrorCode::MemoryLimit),
@@ -617,7 +619,7 @@ mod tests {
             let reply = run(
                 ScriptProfile::Interactive {
                     args: None,
-                    persist: Some(ScriptObject::new()),
+                    chat_data: Some(ScriptObject::new()),
                 },
                 vec![Ok(Event::Failed { diagnostic })],
                 Ok(()),
@@ -646,7 +648,7 @@ mod tests {
             version: 1,
             profile: ScriptProfile::Interactive {
                 args: None,
-                persist: None,
+                chat_data: None,
             },
             answers: vec![],
             source: "return chat_id()".into(),
@@ -738,20 +740,20 @@ mod tests {
 
     #[test]
     fn contradictory_return_or_unrequested_state_is_a_protocol_fault() {
-        for (silent, value, persist) in
+        for (silent, value, chat_data) in
             [(true, json!(1), None), (true, Json::Null, Some(json!({})))]
         {
             assert_eq!(
                 run(
                     ScriptProfile::Interactive {
                         args: None,
-                        persist: None
+                        chat_data: None
                     },
                     vec![Ok(Event::Finished {
                         output: Box::new(PassOutput::Interactive {
                             silent,
                             value,
-                            persist
+                            chat_data
                         })
                     })],
                     Ok(())

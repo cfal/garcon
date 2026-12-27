@@ -1,7 +1,7 @@
 use super::*;
 use monty_types::ObjectRef;
 use serde_json::Value as J;
-pub(crate) fn initial_persist(value: J) -> Result<V, Code> {
+pub(crate) fn initial_chat_data(value: J) -> Result<V, Code> {
     fn valid(value: &J, depth: u32) -> bool {
         if depth > 32 {
             return false;
@@ -17,9 +17,9 @@ pub(crate) fn initial_persist(value: J) -> Result<V, Code> {
         || encode(&value, limit(Profile::Interactive)).is_err()
         || !valid(&value, 0)
     {
-        return Err(Code::InvalidPersist);
+        return Err(Code::InvalidChatData);
     }
-    input(value).map_err(|_| Code::InvalidPersist)
+    input(value).map_err(|_| Code::InvalidChatData)
 }
 pub(crate) fn input(x: J) -> Result<V, Code> {
     Ok(match x {
@@ -141,13 +141,13 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     Ok(match p {
         Profile::Interactive => {
             let x = data(*saved, limit(p), false).map_err(|failure| Failure {
-                code: Code::InvalidPersist,
+                code: Code::InvalidChatData,
                 detail: failure.detail,
             })?;
             PassOutput::Interactive {
                 silent,
                 value,
-                persist: (!x.is_null()).then_some(x),
+                chat_data: (!x.is_null()).then_some(x),
             }
         }
         Profile::EmitOnly if silent => PassOutput::EmitOnly {},

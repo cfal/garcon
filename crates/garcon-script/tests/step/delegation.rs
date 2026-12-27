@@ -26,7 +26,7 @@ fn replay(source: &str, expected: Value, mut receipt: Value) {
         step(&script, &interrupt),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(serde_json::from_value(receipt).unwrap()),
-            persist: None,
+            chat_data: None,
         }
     );
 }

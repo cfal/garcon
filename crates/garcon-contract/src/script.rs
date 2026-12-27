@@ -123,8 +123,8 @@ impl ScriptStepRequest {
             ));
         }
         match &self.profile {
-            ScriptProfile::Interactive { persist, args } => {
-                for object in persist.iter().chain(args) {
+            ScriptProfile::Interactive { chat_data, args } => {
+                for object in chat_data.iter().chain(args) {
                     if !object_depth_is_valid(object)
                         || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
                     {
@@ -179,7 +179,7 @@ pub enum ScriptProfile {
             deserialize_with = "present",
             skip_serializing_if = "Option::is_none"
         )]
-        persist: Option<ScriptObject>,
+        chat_data: Option<ScriptObject>,
         #[serde(
             default,
             deserialize_with = "present",
@@ -220,7 +220,7 @@ pub enum ScriptStepReply {
             deserialize_with = "present",
             skip_serializing_if = "Option::is_none"
         )]
-        persist: Option<ScriptObject>,
+        chat_data: Option<ScriptObject>,
     },
     Emitted {
         items: Vec<ScriptSignal>,
@@ -387,7 +387,7 @@ pub enum ScriptErrorCode {
     HostUnknown,
     InvalidResult,
     ResultTooLarge,
-    InvalidPersist,
+    InvalidChatData,
     MemoryLimit,
     DepthLimit,
     DeadlineExceeded,

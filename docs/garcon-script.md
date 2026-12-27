@@ -24,7 +24,7 @@ and records that the check ran.
 ```xml
 <garcon-script>
 page = list_chats(limit=10, offset=0)
-persist["checked"] = True
+chat_data["checked"] = True
 return page
 </garcon-script>
 ```
@@ -93,7 +93,7 @@ at runtime. The stub provides types only. Imports are invalid in the block.
 Pass booleans, UTF-8 strings, signed 64-bit integers, finite numbers, lists
 and dictionaries with string keys. Empty lists and dictionaries stay distinct.
 A returned value may also hold `None` and tuples, which become `null` and lists.
-In arguments and `persist`, nested nulls, cycles, handles and oversized values are rejected. Each step
+In arguments and `chat_data`, nested nulls, cycles, handles and oversized values are rejected. Each step
 starts fresh and checks prior calls against recorded answers. No evaluator
 stays alive waiting for [approval](script-permissions.md).
 
@@ -119,7 +119,7 @@ notification is not new input. New input restores the 25 commands. Stop
 invalidates pending work and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
-The chat-private `persist` dictionary is available whenever Script is on. Mutate entries
+The chat-private `chat_data` dictionary is available whenever Script is on. Mutate entries
 without rebinding or deleting the root. Evaluation failure discards pending
 changes. Check the result for persistence status and receipts for effects already admitted.
 Do not automatically retry an operation with an unknown outcome.

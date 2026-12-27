@@ -394,7 +394,7 @@ async fn managed_local_runs_the_same_bulk_script_step_without_a_provider() {
                 version: SCRIPT_VERSION,
                 source: "return chat_id()".into(),
                 profile: ScriptProfile::Interactive {
-                    persist: None,
+                    chat_data: None,
                     args: None,
                 },
                 answers: Vec::new(),

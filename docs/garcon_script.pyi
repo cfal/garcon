@@ -14,7 +14,7 @@ Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 Result = bool | int | float | str | list["Result"] | dict[str, "Result"] | tuple["Result", ...] | None
 
 args: dict[str, Value]
-persist: dict[str, Value]
+chat_data: dict[str, Value]
 
 Rule = Literal["allow", "deny", "ask"]
 

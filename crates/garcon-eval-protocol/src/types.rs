@@ -39,7 +39,7 @@ pub enum DiagnosticCode {
     DataLimit,
     InvalidArgument,
     InvalidResult,
-    InvalidPersist,
+    InvalidChatData,
     MemoryLimit,
     DeadlineExceeded,
 }
@@ -76,7 +76,7 @@ pub enum PassInput {
         source: String,
         libraries: Vec<ScriptLibrary>,
         args: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {
         source: String,
@@ -110,7 +110,7 @@ pub enum PassOutput {
     Interactive {
         silent: bool,
         value: Value,
-        persist: Option<Value>,
+        chat_data: Option<Value>,
     },
     EmitOnly {},
     Inspect {},

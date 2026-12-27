@@ -73,7 +73,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `read_tickets` | Read tickets | Allow | Allow |
 | `write_tickets` | Change tickets | Deny | Ask |
 
-When Script is on, you can always get the current chat ID, persist data,
+When Script is on, you can always get the current chat ID, use `chat_data`,
 add a row to this chat, list children, watch or read child turns, list agents
 and models, and read schedules and saved workflows. The `workflows` rule controls creating, changing and deleting saved workflows across the workspace. Starting a run requires `run_child_chats`. XML commands follow the same rules.
 

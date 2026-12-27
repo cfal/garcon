@@ -47,7 +47,7 @@ pub struct Library {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct LibraryGroup {
-    pub requires_persist: bool,
+    pub requires_chat_data: bool,
     pub guidance: String,
     pub signatures: Vec<String>,
     pub exports: Vec<String>,
@@ -203,7 +203,7 @@ fn located(source: &str, offset: usize, error: impl std::fmt::Display) -> String
 
 #[derive(Default)]
 struct Definition {
-    requires_persist: bool,
+    requires_chat_data: bool,
     dependencies: BTreeSet<String>,
     references: BTreeMap<usize, (usize, String)>,
     signature: Option<String>,
@@ -325,7 +325,7 @@ impl LibraryGroup {
         }
         let mut cursor = 0;
         for (start, (end, definition)) in selected {
-            self.requires_persist |= definition.requires_persist;
+            self.requires_chat_data |= definition.requires_chat_data;
             self.source
                 .extend(source[cursor..start].chars().filter(|c| *c == '\n'));
             let offset = self.source.len();

@@ -39,7 +39,7 @@ restriction. To limit the child to replies and calls without a rule, add
 `script_permissions={"reply_parent": "allow"}` to the start call.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
-parent's roster. Each chat has its own `persist`. The parent can call
+parent's roster. Each chat has its own `chat_data`. The parent can call
 `message_team("review", "Check the retry path too")` to start or steer work.
 Inspect the delivery receipt. Wait for the child to finish before calling
 `remove_agent("review")`, which archives the child and keeps history.
@@ -146,7 +146,7 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager example stores its roster in `persist["garcon_manager_roster"]`
+The Manager example stores its roster in `chat_data["garcon_manager_roster"]`
 and reserves the `team-` reference prefix. Use unique labels such as
 `review` with at most 59 ASCII letters, digits, dots, underscores or hyphens.
 Run `garcon_manager_init()` to rebuild missing roster entries

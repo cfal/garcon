@@ -31,7 +31,7 @@ pub(super) fn reserved(name: &str) -> bool {
         || ScriptFunction::from_qualified_name(name).is_some()
         || pure(name)
         || has(
-            "preamble persist tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
+            "preamble chat_data tickets args emit_signal agent shell user_decision workflow bundled_text type eval exec hash id repr print format open getattr setattr globals locals asyncio object super vars dir input bytes set frozenset",
             name,
         )
 }
@@ -329,8 +329,8 @@ impl<'a> Visitor<'a> for Analysis<'_> {
                     self.bind(name)
                 } else if matches!(self.symbols.get(name), Some(Stmt::Assign(_))) {
                     self.scope.definition.dependencies.insert(name.into());
-                } else if name == "persist" {
-                    self.scope.definition.requires_persist = true;
+                } else if name == "chat_data" {
+                    self.scope.definition.requires_chat_data = true;
                 } else if name != "args"
                     && !self
                         .scope

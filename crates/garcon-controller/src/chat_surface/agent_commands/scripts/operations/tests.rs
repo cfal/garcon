@@ -844,7 +844,7 @@ mod permission_step_stop {
             false
         }
 
-        fn allows_persist(&self, _: &ScriptInvocationOrigin) -> bool {
+        fn allows_chat_data(&self, _: &ScriptInvocationOrigin) -> bool {
             false
         }
 
@@ -900,7 +900,7 @@ mod permission_step_stop {
             } else {
                 Ok(ScriptStepReply::Done {
                     result: ScriptReturn::Value(ScriptValue::String(COMPLETE.to_owned())),
-                    persist: None,
+                    chat_data: None,
                 })
             }
         }

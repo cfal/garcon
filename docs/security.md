@@ -113,6 +113,10 @@ entry and a client-supplied value would otherwise select a fresh quota.
 
 ## Executor Trust Boundary
 
+Garcon Script sends the chat’s `chat_data` dictionary to the selected
+executor. It is plain text. Keep secrets out of it and check permissions
+again before acting on stored identifiers.
+
 An executor is a trusted host/OS-account boundary, not a sandbox for mutually
 untrusted agents. Provider subprocesses, native sessions, files, Git operations,
 and terminals run with that worker account's authority. Other processes under

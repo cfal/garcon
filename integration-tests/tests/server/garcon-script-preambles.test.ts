@@ -13,11 +13,11 @@ const library = `def private_label():
     return "original"
 
 def remember():
-    persist["label"] = private_label()
-    return persist["label"]
+    chat_data["label"] = private_label()
+    return chat_data["label"]
 
 def stored_label():
-    return persist["label"]
+    return chat_data["label"]
 
 def recall():
     return stored_label()
@@ -93,7 +93,7 @@ function scripts(fixture: IntegrationFixture, chatId: string) {
   };
 }
 
-test('script preambles preview, isolate helpers and restore selected exports and persist after restart', async () => {
+test('script preambles preview, isolate helpers and restore selected exports and chat_data after restart', async () => {
   await scenario('script-library-restart', async fixture => {
     const preview = await fixture.client.post<ScriptPreamblePreview>(`${catalog}/preview`, { script: library });
     expect(preview).toMatchObject({
@@ -119,7 +119,7 @@ test('script preambles preview, isolate helpers and restore selected exports and
     for (const hidden of ['private_label', 'report(body)', `Review ${chatId}`, 'self:member']) {
       expect(prompt).not.toContain(hidden);
     }
-    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], persistStatus: 'committed' });
+    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], chatDataStatus: 'committed' });
     for (const source of ['return private_label()', 'return report("hidden")']) {
       expect((await run(source)).result).toMatchObject({ status: 'error', effects: [] });
     }

@@ -12,10 +12,10 @@ def garcon_manager_init():
             if label in roster:
                 return {"error": "Ambiguous child reference", "ref": label}
             roster[label] = child["chat_id"]
-    for label, previous in persist.get(ROSTER, {}).items():
+    for label, previous in chat_data.get(ROSTER, {}).items():
         if roster.get(label) != previous:
             return {"error": "Check missing or changed child", "ref": label}
-    persist[ROSTER] = roster
+    chat_data[ROSTER] = roster
     return {"members": roster}
 
 
@@ -27,19 +27,19 @@ def add_agent(label, task):
     if key in team["members"]:
         return {"error": "Already assigned", "chat_id": team["members"][key]}
     child = start_child_chat(task, ref=key, preambles=["self:member"])
-    persist[ROSTER][key] = child["chat_id"]
+    chat_data[ROSTER][key] = child["chat_id"]
     return child
 
 
 def message_team(label, body):
-    target = persist[ROSTER]["team-" + label]
+    target = chat_data[ROSTER]["team-" + label]
     return resume_child_chat(target, body, allow_steer=True)
 
 
 def remove_agent(label):
     key = "team-" + label
-    receipt = archive_child_chat(persist[ROSTER][key])
-    persist[ROSTER].pop(key)
+    receipt = archive_child_chat(chat_data[ROSTER][key])
+    chat_data[ROSTER].pop(key)
     return receipt
 
 
