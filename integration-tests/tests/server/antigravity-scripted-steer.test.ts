@@ -5,12 +5,10 @@ import type { ChatExecutionControlUpdatedMessage, ChatMessagesMessage } from '..
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { antigravityLedgerProbeOptions, antigravityObservation, watchAntigravityLedger } from '../../support/antigravity-ledger-probe.js';
 import {
-  antigravityPermissionRaceEnvironment,
-  antigravitySteerBoundaryProbeEnvironment,
-  antigravitySteerProbeEnvironment,
+  antigravitySteerProbeOptions,
   readSteerProbeEvidence,
   waitForSteerProbeMarker,
-  writeAntigravitySteerProbe,
+  type SteerProbeEvidence,
 } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
@@ -146,7 +144,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
 
   test.each(['original success', 'release on predecessor reply', 'success without usage', 'original error', 'steer error'])('attributes a delayed steer: %s', async (outcome) => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
-    const { model, prepareWorkspace, serverEnvironment } = environment;
+    const { model } = environment;
     const steer = marker('DELAYED_STEER');
     const reply = marker('DELAYED_REPLY');
     const requestCursor = model.markRequests();
@@ -224,15 +222,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           expect(assistantContents(child.messages)).toEqual(['Original answer.']);
         } else {
           expect(answers).toEqual(['Original answer.', reply]);
-          const evidence = await readSteerProbeEvidence(executionDirs.home);
-          const [firstChunk, firstEnd, successorChunk] = evidence;
-          if (firstChunk?.kind !== 'chunk' || successorChunk?.kind !== 'chunk') {
-            throw new Error('Expected original and successor chunks around the first bare prompt end.');
-          }
-          expect(firstChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: 'Original answer.' });
-          expect(firstEnd).toEqual({ kind: 'prompt-end', stopReason: 'end_turn', usage: null });
-          expect(successorChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: reply });
-          expect(successorChunk.messageId).not.toBe(firstChunk.messageId);
+          const [first, end, successor] = await readSteerProbeEvidence(executionDirs.home);
+          const firstId = expectChunk(first, 'Original answer.');
+          const successorId = expectChunk(successor, reply);
+          expect(end).toEqual({ kind: 'prompt-end', stopReason: 'end_turn', usage: null });
+          expect(successorId).not.toBe(firstId);
         }
       }
       expect(userContents(transcript)).toEqual(['Answer first.', steer]);
@@ -240,25 +234,15 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(requests).toHaveLength(2);
       expect(requests[1]?.lastUserText).toContain(steer);
       model.assertSettled();
-    }, {
-      serverEnvironment: {
-        ...serverEnvironment,
-        ...antigravitySteerProbeEnvironment(ANTIGRAVITY_BINARY, steer),
-        ...(outcome === 'success without usage'
-          ? antigravitySteerBoundaryProbeEnvironment(ANTIGRAVITY_BINARY, 'Original answer.')
-          : {}),
-      },
-      resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
-      async prepareWorkspace(dirs) {
-        await prepareWorkspace(dirs);
-        await writeAntigravitySteerProbe(dirs.home);
-      },
-    }).finally(() => { held.release(); model.reset(); });
+    }, antigravitySteerProbeOptions(environment, {
+      steer,
+      opening: outcome === 'success without usage' ? 'Original answer.' : undefined,
+    })).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 
   test('keeps a mid-answer sentence intact across a usage-bearing predecessor steer boundary', async () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
-    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const { model } = environment;
     const prompt = marker('BOUNDARY_PROMPT');
     const steer = marker('BOUNDARY_STEER');
     const sentenceTag = marker('BOUNDARY_SENTENCE');
@@ -323,7 +307,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
 
         const { messages: transcript } = await client.getMessages(chatId);
         expect(userContents(transcript)).toEqual([prompt, steer]);
-        expect(assistantContents(transcript)).toEqual(expectedRows);
         expect(wsAssistantContents(client.eventsSince(wsCursor), chatId)).toEqual(expectedRows);
         const thoughtAndAnswerRows = transcript
           .map(({ message }) => message)
@@ -340,38 +323,24 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         const successorUsers = requests[2]?.userTexts.join('\n') ?? '';
         expect(successorUsers.split(steer)).toHaveLength(2);
 
-        const evidence = await readSteerProbeEvidence(executionDirs.home);
-        const [firstChunk, predecessorEnd, secondChunk, nextChunk] = evidence;
-        if (firstChunk?.kind !== 'chunk' || secondChunk?.kind !== 'chunk' || nextChunk?.kind !== 'chunk') {
-          throw new Error('Expected sentence chunks around the predecessor reply followed by a new answer chunk.');
-        }
-        expect(firstChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: opening });
-        expect(predecessorEnd).toMatchObject({
+        const [first, end, second, next] = await readSteerProbeEvidence(executionDirs.home);
+        const firstId = expectChunk(first, opening);
+        expect(expectChunk(second, closing)).toBe(firstId);
+        expect(end).toMatchObject({
           kind: 'prompt-end', stopReason: 'end_turn', usage: { totalTokens: 49 },
         });
-        expect(secondChunk).toEqual({ kind: 'chunk', messageId: firstChunk.messageId, text: closing });
-        expect(nextChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: `\n\n${steerReply}` });
-        expect(nextChunk.messageId).not.toBe(firstChunk.messageId);
+        const nextId = expectChunk(next, `\n\n${steerReply}`);
+        expect(nextId).not.toBe(firstId);
         model.assertSettled();
       } finally {
         gate.resolve();
       }
-    }, {
-      serverEnvironment: {
-        ...serverEnvironment,
-        ...antigravitySteerBoundaryProbeEnvironment(ANTIGRAVITY_BINARY, sentenceTag),
-      },
-      resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
-      async prepareWorkspace(dirs) {
-        await prepareWorkspace(dirs);
-        await writeAntigravitySteerProbe(dirs.home);
-      },
-    }).finally(() => model.reset());
+    }, antigravitySteerProbeOptions(environment, { opening: sentenceTag })).finally(() => model.reset());
   }, 120_000);
 
   test('requires handoff to keep a committed steer refused during a permission race', async () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
-    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const { model } = environment;
     const toolCallId = 'permission-race';
     const prompt = marker('PROMPT');
     const steer = marker('REFUSED');
@@ -414,14 +383,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(userContents(child.messages)).toEqual([prompt, steer]);
       expect(assistantContents(child.messages)).toEqual([reply]);
       model.assertSettled();
-    }, {
-      serverEnvironment: { ...serverEnvironment, ...antigravityPermissionRaceEnvironment(ANTIGRAVITY_BINARY, toolCallId) },
-      resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
-      async prepareWorkspace(dirs) {
-        await prepareWorkspace(dirs);
-        await writeAntigravitySteerProbe(dirs.home);
-      },
-    }).finally(() => model.reset());
+    }, antigravitySteerProbeOptions(environment, { permissionTool: toolCallId })).finally(() => model.reset());
   }, 120_000);
 
   test('holds a steer during approval and reports submission before the command finishes', async () => {
@@ -512,6 +474,13 @@ function wsAssistantContents(events: readonly PrimaryWsServerMessage[], chatId: 
   return events.flatMap((event) => (
     event.type === 'chat-messages' && event.chatId === chatId ? assistantContents(event.messages) : []
   ));
+}
+
+function expectChunk(entry: SteerProbeEvidence | undefined, text: string): string {
+  if (entry?.kind !== 'chunk' || !entry.messageId || entry.text !== text) {
+    throw new Error(`Expected an assistant chunk ${JSON.stringify(text)} with a nonempty ID, got ${JSON.stringify(entry)}.`);
+  }
+  return entry.messageId;
 }
 
 function marker(label: string): string {

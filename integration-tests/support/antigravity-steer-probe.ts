@@ -5,29 +5,39 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { withTimeout } from './deferred.js';
+import type { IntegrationFixtureOptions } from './integration-fixture.js';
 import { completeJsonLines } from './json-lines.js';
+import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
 import { superviseProbePipeline } from './supervised-probe-pipeline.js';
 
 const probePath = fileURLToPath(import.meta.url);
 
-function probeEnvironment(binary: string) {
+export function antigravitySteerProbeEnvironment(binary: string, steer?: string) {
   return {
     SCRIPTED_AGY: binary,
     SCRIPTED_STEER_BUN: process.execPath,
     SCRIPTED_STEER_PROBE: probePath,
+    ...(steer === undefined ? {} : { SCRIPTED_STEER_TEXT: steer }),
   };
 }
 
-export function antigravitySteerProbeEnvironment(binary: string, steer: string) {
-  return { ...probeEnvironment(binary), SCRIPTED_STEER_TEXT: steer };
-}
-
-export function antigravitySteerBoundaryProbeEnvironment(binary: string, opening: string) {
-  return { ...probeEnvironment(binary), SCRIPTED_STEER_OPENING: opening };
-}
-
-export function antigravityPermissionRaceEnvironment(binary: string, toolCallId: string) {
-  return { ...probeEnvironment(binary), SCRIPTED_STEER_PERMISSION_TOOL: toolCallId };
+export function antigravitySteerProbeOptions(
+  environment: ScriptedAntigravityTestEnvironment,
+  probe: { readonly steer?: string; readonly opening?: string; readonly permissionTool?: string },
+): Pick<IntegrationFixtureOptions, 'serverEnvironment' | 'resolveServerEnvironment' | 'prepareWorkspace'> {
+  return {
+    serverEnvironment: {
+      ...environment.serverEnvironment,
+      ...antigravitySteerProbeEnvironment(environment.serverEnvironment.GARCON_ANTIGRAVITY_BINARY, probe.steer),
+      ...(probe.opening === undefined ? {} : { SCRIPTED_STEER_OPENING: probe.opening }),
+      ...(probe.permissionTool === undefined ? {} : { SCRIPTED_STEER_PERMISSION_TOOL: probe.permissionTool }),
+    },
+    resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
+    async prepareWorkspace(dirs) {
+      await environment.prepareWorkspace(dirs);
+      await writeAntigravitySteerProbe(dirs.home);
+    },
+  };
 }
 
 export async function writeAntigravitySteerProbe(home: string): Promise<string> {
@@ -75,36 +85,46 @@ async function forward(line: string): Promise<void> {
   if (!process.stdout.write(`${line}\n`)) await once(process.stdout, 'drain');
 }
 
-function parseFrame(line: string): Record<string, unknown> | undefined {
+interface ProbeFrame {
+  readonly method?: unknown;
+  readonly result?: {
+    readonly stopReason?: unknown;
+    readonly usage?: { readonly totalTokens?: number } | null;
+  } | null;
+  readonly params?: {
+    readonly update?: {
+      readonly sessionUpdate?: unknown;
+      readonly messageId?: unknown;
+      readonly content?: { readonly text?: unknown } | null;
+    } | null;
+  } | null;
+}
+
+function parseFrame(line: string): ProbeFrame | undefined {
   try {
     const value: unknown = JSON.parse(line);
-    return value !== null && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+    return value !== null && typeof value === 'object' ? value as ProbeFrame : undefined;
   } catch { return undefined; }
 }
 
-function recordEvidence(home: string, frame: Record<string, unknown>, opening: string): void {
-  const result = frame.result as { stopReason?: unknown; usage?: { totalTokens?: number } | null } | undefined;
-  if (result && typeof result === 'object' && result.stopReason !== undefined) {
-    const entry = {
+function evidenceRecord(frame: ProbeFrame): SteerProbeEvidence | undefined {
+  const result = frame.result;
+  if (result && result.stopReason !== undefined) {
+    return {
       kind: 'prompt-end',
       stopReason: typeof result.stopReason === 'string' ? result.stopReason : null,
       usage: result.usage ?? null,
-    } satisfies SteerProbeEvidence;
-    appendFileSync(join(home, 'steer-evidence.jsonl'), `${JSON.stringify(entry)}\n`);
-    return;
+    };
   }
-  const params = frame.params as { update?: Record<string, unknown> } | undefined;
-  const update = params?.update;
+  const update = frame.params?.update;
   if (frame.method !== 'session/update' || update?.sessionUpdate !== 'agent_message_chunk') return;
-  const content = update.content as { text?: unknown } | undefined;
-  const text = content?.text;
+  const text = update.content?.text;
   if (typeof text !== 'string' || text.length === 0) return;
-  const messageId = typeof update.messageId === 'string' && update.messageId.length > 0 ? update.messageId : null;
-  const entry = { kind: 'chunk', messageId, text } satisfies SteerProbeEvidence;
-  appendFileSync(join(home, 'steer-evidence.jsonl'), `${JSON.stringify(entry)}\n`);
-  if (messageId !== null && text.includes(opening) && !existsSync(join(home, 'steer-opening-chunk'))) {
-    appendFileSync(join(home, 'steer-opening-chunk'), '');
-  }
+  return {
+    kind: 'chunk',
+    messageId: typeof update.messageId === 'string' && update.messageId.length > 0 ? update.messageId : null,
+    text,
+  };
 }
 
 async function relay(input: boolean): Promise<void> {
@@ -119,9 +139,16 @@ async function relay(input: boolean): Promise<void> {
     await forward(line);
     if (input) continue;
     const frame = parseFrame(line);
-    const promptEnd = (frame?.result as { stopReason?: unknown } | undefined)?.stopReason === 'end_turn';
-    if (promptEnd) await writeFile(join(home, 'agy-original-reply'), '');
-    if (opening && frame) recordEvidence(home, frame, opening);
+    const record = frame ? evidenceRecord(frame) : undefined;
+    if (record?.kind === 'prompt-end' && record.stopReason === 'end_turn') {
+      await writeFile(join(home, 'agy-original-reply'), '');
+    }
+    if (!opening || !record) continue;
+    appendFileSync(join(home, 'steer-evidence.jsonl'), `${JSON.stringify(record)}\n`);
+    if (record.kind === 'chunk' && record.messageId !== null && record.text.includes(opening)
+      && !existsSync(join(home, 'steer-opening-chunk'))) {
+      appendFileSync(join(home, 'steer-opening-chunk'), '');
+    }
   }
 }
 
