@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as agentApi from '$lib/api/agents.js';
+import { readPersisted } from '../model-catalog-snapshot';
 import * as clientApi from '$lib/api/client';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { createModelCatalogStore as createCatalog } from '../model-catalog-store.svelte';
@@ -1000,5 +1002,82 @@ describe('ModelCatalogStore', () => {
 		cold.resolve(mockResponse(catalogBody([agentEntry('sample')])));
 		await pending;
 		expect(store.isValidated).toBe(true);
+	});
+
+	it.each([
+		{ fallback: false, settledBeforeRecovery: false, warm: true, status: 200 },
+		{ fallback: false, settledBeforeRecovery: true, warm: false, status: 200 },
+		{ fallback: false, settledBeforeRecovery: false, warm: true, status: 304 },
+		{ fallback: true, settledBeforeRecovery: false, warm: false, status: 200 },
+	])('rechecks login results from the previous reconnect generation %j', async ({
+		fallback, settledBeforeRecovery, warm, status,
+	}) => {
+		vi.useFakeTimers();
+		const store = createModelCatalogStore();
+		try {
+			const instanceId = localExecutor.instanceId;
+			store.reconcileExecutors([localExecutor]);
+			const api = vi.mocked(clientApi.apiFetch);
+			const snapshot = (model: string, code = 200) => mockResponse(catalogBody([agentEntry('sample', {
+				models: [{ value: model, label: model }],
+			})]), code, { etag: model, 'X-Garcon-Executor-Instance': instanceId });
+			if (warm) {
+				api.mockResolvedValueOnce(snapshot('initial'));
+				await store.forceRefresh();
+				api.mockClear();
+			}
+			const previousValidation = store.lastValidatedAt;
+			await vi.advanceTimersByTimeAsync(100);
+			vi.spyOn(agentApi, 'launchAgentAuthLogin').mockResolvedValue({
+				sessionId: 'login', launched: true, alreadyRunning: false,
+			});
+			vi.spyOn(agentApi, 'getAgentAuthLoginStatus').mockResolvedValue({
+				state: 'succeeded', running: false, sessionId: 'login', instanceId,
+			});
+			vi.spyOn(agentApi, 'getAgentAuthStatus').mockResolvedValue({
+				authenticated: true, canReauth: true, label: 'Account',
+			});
+			const old = Promise.withResolvers<Response>();
+			const fresh = Promise.withResolvers<Response>();
+			if (fallback) api.mockRejectedValueOnce(new clientApi.ApiError(503, 'Busy', 'MODEL_DISCOVERY_UNAVAILABLE'));
+			api.mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+			await store.beginLogin('antigravity');
+			await vi.advanceTimersByTimeAsync(0);
+			const calls = fallback ? 2 : 1;
+			expect(api).toHaveBeenCalledTimes(calls);
+			expect(api.mock.calls[0]?.[0]).toContain('loginInstance=');
+			if (fallback) expect(api.mock.calls[1]?.[0]).toBe('/api/v1/models');
+			const pending = store.syncWithServer();
+			store.markAllReconnectStale();
+			store.reconcileExecutors([localExecutor]);
+			const recovery = settledBeforeRecovery ? null : store.recoverActive();
+			expect(api.mock.calls[calls - 1]?.[1]?.signal?.aborted).toBe(false);
+			old.resolve(snapshot('previous', status));
+			await pending;
+			expect(store.isStale()).toBe(true);
+			expect(store.lastValidatedAt).toBe(previousValidation);
+			expect(readPersisted('local', 'test-owner')).toMatchObject({
+				reconnectStale: true, lastValidatedAt: previousValidation,
+			});
+			const completion = recovery ?? store.recoverActive();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(api).toHaveBeenCalledTimes(calls + 1);
+			const next = api.mock.calls[calls];
+			if (fallback) expect(next?.[0]).toBe(api.mock.calls[0]?.[0]);
+			else {
+				expect(next?.[0]).toBe('/api/v1/models');
+				expect(next?.[1]?.headers).toEqual({ 'If-None-Match': 'previous' });
+			}
+			fresh.resolve(snapshot('updated'));
+			await completion;
+			expect(store.getModels('sample')[0]?.value).toBe('updated');
+			expect(store.isStale()).toBe(false);
+			expect(store.isValidated).toBe(true);
+			expect(api).toHaveBeenCalledTimes(calls + 1);
+		} finally {
+			store.dispose();
+			vi.restoreAllMocks();
+			vi.useRealTimers();
+		}
 	});
 });

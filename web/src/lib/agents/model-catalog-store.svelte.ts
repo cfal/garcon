@@ -68,6 +68,7 @@ export class ModelCatalogStore {
 	#retryAttempt = 0;
 	#refreshDirty = $state(false);
 	#reconnectGeneration = 0;
+	#interruptedByReconnect = false;
 	#reconnectStale = $state(false);
 	#mismatches = new Set<string | null>();
 	#lastSyncAttemptAt = -Infinity;
@@ -145,7 +146,7 @@ export class ModelCatalogStore {
 				const inventory = enabled && availability === 'ready' ? instanceId : null;
 				if (catalog.#inventoryInstance !== inventory) catalog.#mismatches.clear();
 				catalog.#inventoryInstance = inventory;
-				if (!enabled || availability !== 'ready') clearTimeout(catalog.#retryTimer);
+				if (!enabled || availability !== 'ready') catalog.#clearRetryTimer();
 			}
 			const changed = previous && (enabled !== previous.enabled || availability !== previous.availability || instanceId !== previous.instanceId);
 			const cachedInstance = catalog ? catalog.#instanceId ?? persistedInstance : persistedInstance;
@@ -178,8 +179,13 @@ export class ModelCatalogStore {
 		if (owner !== null && snapshotsChanged) writeExecutorSnapshots(owner, persisted);
 	}
 
-	#supersedeRefresh(): void {
+	#clearRetryTimer(): void {
 		clearTimeout(this.#retryTimer);
+		this.#retryTimer = undefined;
+	}
+
+	#supersedeRefresh(): void {
+		this.#clearRetryTimer();
 		this.#syncController?.abort();
 		this.#syncController = null;
 		this.#requestVersion += 1;
@@ -189,6 +195,7 @@ export class ModelCatalogStore {
 	}
 
 	invalidate(): void {
+		this.#interruptedByReconnect = false;
 		this.error = null;
 		this.#refreshDirty = false;
 		this.#reconnectStale = false;
@@ -443,6 +450,9 @@ export class ModelCatalogStore {
 	}
 
 	#markReconnectStale(): void {
+		this.#retryAttempt = 0;
+		if (this.#syncPromise !== null || this.error !== null || this.#retryTimer !== undefined)
+			this.#interruptedByReconnect = true;
 		this.#reconnectGeneration++;
 		this.#reconnectStale = true;
 		if (this.#loginRefreshInstance === null) this.#supersedeRefresh();
@@ -473,6 +483,14 @@ export class ModelCatalogStore {
 
 	async recoverActive(options: { supersedeStartedBefore?: number; activeExecutorIds?: readonly string[] } = {}): Promise<void> {
 		const ids = new Set(['local', ...(options.activeExecutorIds ?? []).map(effectiveExecutorId)]);
+		for (const [id, catalog] of this.catalogs) {
+			if (catalog.#interruptedByReconnect) ids.add(id);
+			if (ids.has(id) || !this.#ready(id)) continue;
+			if (catalog.#loginRefreshInstance === null && catalog.#syncPromise &&
+				options.supersedeStartedBefore !== undefined && catalog.#syncStartedAt < options.supersedeStartedBefore)
+				catalog.#supersedeRefresh();
+			if (catalog.isStale() || catalog.error) catalog.version += 1;
+		}
 		await Promise.all([...ids].map(async id => {
 			if (!this.#ready(id)) return;
 			const catalog = this.forExecutor(id);
@@ -482,7 +500,16 @@ export class ModelCatalogStore {
 
 	async revalidate(options: { supersedeStartedBefore?: number } = {}): Promise<void> {
 		this.#retryAttempt = 0;
-		if (this.#loginRefreshInstance !== null && this.#syncPromise) return this.#syncPromise;
+		if (this.#loginRefreshInstance !== null && this.#syncPromise) {
+			const pending = this.#syncPromise;
+			const owner = this.#owner;
+			const reconnectGeneration = this.#reconnectGeneration;
+			await pending;
+			if (owner !== this.#owner || !this.#ready(this.executorId) || this.catalogs.get(this.executorId) !== this) return;
+			if (!this.#reconnectStale && this.#reconnectGeneration === reconnectGeneration) return;
+			await this.syncWithServer({ bypassThrottle: true });
+			return;
+		}
 		if (this.#syncPromise && options.supersedeStartedBefore !== undefined &&
 			this.#syncStartedAt < options.supersedeStartedBefore) this.#supersedeRefresh();
 		await this.syncWithServer({ bypassThrottle: true });
@@ -500,7 +527,8 @@ export class ModelCatalogStore {
 		if (this.#syncPromise) return this.#syncPromise;
 		if (!options.force && !options.bypassThrottle && now - this.#lastSyncAttemptAt < VALIDATION_RETRY_MS) return;
 
-		clearTimeout(this.#retryTimer);
+		this.#clearRetryTimer();
+		this.#interruptedByReconnect = false;
 		this.#syncController = new AbortController();
 		this.#syncStartedAt = now;
 		this.#lastSyncAttemptAt = now;
@@ -560,7 +588,7 @@ export class ModelCatalogStore {
 			if (response.status === 304) {
 				if (ordinaryFallback) throw new Error('Expected a complete executor model catalog.');
 				this.etag = responseEtag ?? this.etag;
-				this.#recordValidation(Date.now(), servingInstance, confirmation);
+				this.#recordValidation(Date.now(), servingInstance, confirmation, requestReconnectGeneration);
 				return;
 			}
 
@@ -574,7 +602,7 @@ export class ModelCatalogStore {
 
 			this.etag = responseEtag;
 			this.lastFetchedAt = Date.now();
-			this.#recordValidation(this.lastFetchedAt, servingInstance, ordinaryFallback ? null : confirmation);
+			this.#recordValidation(this.lastFetchedAt, servingInstance, ordinaryFallback ? null : confirmation, requestReconnectGeneration);
 		} catch (error) {
 			if (!isCurrent()) return;
 			if (error instanceof ApiError && error.errorCode === 'LOGIN_INSTANCE_CHANGED') this.#loginRefreshInstance = null;
@@ -585,7 +613,10 @@ export class ModelCatalogStore {
 			const delay = CATALOG_RETRY_DELAYS_MS[this.#retryAttempt];
 			if (retryable && delay !== undefined && this.#loginRefreshInstance === null && this.#ready(this.executorId)) {
 				this.#retryAttempt++;
-				this.#retryTimer = setTimeout(() => void this.syncWithServer({ bypassThrottle: true }), delay);
+				this.#retryTimer = setTimeout(() => {
+					this.#clearRetryTimer();
+					void this.syncWithServer({ bypassThrottle: true });
+				}, delay);
 			}
 		} finally {
 			if (requestVersion === this.#requestVersion) this.isRefreshing = false;
@@ -611,17 +642,23 @@ export class ModelCatalogStore {
 		}, this.#owner);
 	}
 
-	#recordValidation(checkedAt: number, instanceId: string | null, confirmedLogin: string | null): void {
+	#recordValidation(
+		checkedAt: number,
+		instanceId: string | null,
+		confirmedLogin: string | null,
+		requestReconnectGeneration: number,
+	): void {
+		const staleAfterReconnect = requestReconnectGeneration !== this.#reconnectGeneration;
 		this.#retryAttempt = 0;
 		this.#refreshDirty = false;
-		this.#reconnectStale = false;
+		this.#reconnectStale = staleAfterReconnect;
 		this.#instanceId = instanceId;
 		this.#requiresInventoryMatch = false;
 		if (confirmedLogin !== null) {
 			this.#loginAgents.clear();
 			this.#loginRefreshInstance = null;
 		}
-		this.lastValidatedAt = checkedAt;
+		if (!staleAfterReconnect) this.lastValidatedAt = checkedAt;
 		this.error = null;
 		this.#persistSnapshot();
 		this.version += 1;

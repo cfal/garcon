@@ -1,6 +1,8 @@
+import { flushSync, untrack } from 'svelte';
+import { toStore } from 'svelte/store';
 import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
-import { localExecutor } from '$lib/executors/__tests__/fixtures';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { nativeCatalogAgent } from '../../../test/model-catalog';
 import { CATALOG_INSTANCE_HEADER } from '$shared/model-catalog';
 import { expect, it, vi } from 'vitest';
@@ -118,5 +120,101 @@ it('fences a late ordinary response until the real inventory publishes a replace
 		reconcile();
 		modelCatalog.dispose();
 		executors.destroy();
+	}
+});
+
+const workflow = { ...remoteExecutor, label: 'remote-wf' };
+const idle = {
+	...remoteExecutor, id: '33333333-3333-4333-8333-333333333333', label: 'remote-idle', instanceId: 'idle',
+};
+
+function remoteFixture(inventoryFails = false) {
+	const inventory = [localExecutor, workflow, idle];
+	const executors = new ExecutorsStore(async () => {
+		if (inventoryFails) throw new TypeError('offline');
+		return inventory;
+	});
+	const modelCatalog = createModelCatalogStore();
+	const unsubscribe = executors.onChanged(() => modelCatalog.reconcileExecutors(executors.executors));
+	executors.applySnapshot(inventory);
+	const recovery = new ForegroundRecoveryCoordinator({
+		...fixture(), executors, modelCatalog, activeExecutorIds: () => ['local'],
+	});
+	const remote = modelCatalog.forExecutor(workflow.id);
+	const unused = modelCatalog.forExecutor(idle.id);
+	const fetchCatalog = vi.fn(async (url: string) => {
+		const id = new URL(url, 'https://example.test').searchParams.get('executorId') ?? 'local';
+		const executor = inventory.find(entry => entry.id === id);
+		if (!executor) throw new Error('Unknown executor');
+		return Response.json({
+			catalog: { agents: [nativeCatalogAgent('sample')], apiProviders: [] },
+		}, { headers: { [CATALOG_INSTANCE_HEADER]: executor.instanceId, etag: 'fresh' } });
+	});
+	vi.stubGlobal('fetch', fetchCatalog);
+	return {
+		recovery, executors, remote, unused, fetchCatalog,
+		dispose() {
+			recovery.dispose();
+			unsubscribe();
+			modelCatalog.dispose();
+			executors.destroy();
+			vi.unstubAllGlobals();
+		},
+	};
+}
+
+it.each(['in flight', 'backoff', 'inventory failure'])('restarts only interrupted remote demand during %s', async scenario => {
+	vi.useFakeTimers();
+	const { recovery, executors, remote, unused, fetchCatalog, dispose } = remoteFixture(scenario === 'inventory failure');
+	try {
+		const old = Promise.withResolvers<Response>();
+		if (scenario === 'backoff') fetchCatalog.mockRejectedValueOnce(new TypeError('offline'));
+		else fetchCatalog.mockReturnValueOnce(old.promise);
+		const pending = remote.refreshIfStale();
+		if (scenario === 'backoff') {
+			await pending;
+			expect(remote.error).toBe('offline');
+		}
+		fetchCatalog.mockClear();
+		await recovery.reconnect();
+		if (scenario === 'inventory failure') expect(executors.error).toBe('offline');
+		old.resolve(new Response(null, { status: 503 }));
+		await pending;
+		if (scenario === 'backoff') await vi.advanceTimersByTimeAsync(30_000);
+		expect(remote.isValidated).toBe(true);
+		expect(unused.isStale()).toBe(true);
+		expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
+			'/api/v1/models', `/api/v1/models?executorId=${workflow.id}`,
+		]);
+	} finally {
+		dispose();
+		vi.useRealTimers();
+	}
+});
+
+it('notifies mounted workflow demand without fetching an idle catalog', async () => {
+	const { recovery, executors, remote, unused, fetchCatalog, dispose } = remoteFixture();
+	let unsubscribe: (() => void) | undefined;
+	try {
+		await remote.forceRefresh();
+		await unused.forceRefresh();
+		let demand = Promise.resolve();
+		const version = toStore(() => executors.isReady(workflow.id) ? remote.version : null);
+		unsubscribe = version.subscribe(value => {
+			if (value !== null) demand = untrack(() => remote.refreshIfStale());
+		});
+		await demand;
+		fetchCatalog.mockClear();
+		await recovery.reconnect();
+		flushSync();
+		await demand;
+		expect(remote.isStale()).toBe(false);
+		expect(unused.isStale()).toBe(true);
+		expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
+			'/api/v1/models', `/api/v1/models?executorId=${workflow.id}`,
+		]);
+	} finally {
+		unsubscribe?.();
+		dispose();
 	}
 });
