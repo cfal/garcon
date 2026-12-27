@@ -1,3 +1,5 @@
+import { flushSync } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ProjectTarget } from '$shared/project-resolution';
@@ -35,6 +37,39 @@ function chat(overrides: Partial<ChatSessionRecord> = {}): ChatSessionRecord {
 }
 
 describe('PromptComposerProjectState', () => {
+	it('retains one retry lease, hands it to completion and releases on target changes and destroy', async () => {
+		const flags = new SvelteMap([['completion', false], ['changed', false]]);
+		const fetchResolution = vi.fn(async (target: ProjectTarget) => ({
+			target, resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
+		}));
+		const projectResolution = new ProjectResolutionStore(fetchResolution);
+		const retain = vi.spyOn(projectResolution, 'retain');
+		const project = new PromptComposerProjectState({
+			get selectedChat() { return chat({ projectPath: flags.get('changed') ? '/b' : '/a' }); },
+			get completionDemand() { return Boolean(flags.get('completion')); },
+			projectResolution,
+		});
+		flushSync();
+		project.retry();
+		project.retry();
+		await vi.waitFor(() => expect(project.snapshot.kind).toBe('available'));
+		expect(retain).toHaveBeenCalledOnce();
+		expect(fetchResolution).toHaveBeenCalledTimes(2);
+		flushSync(() => flags.set('completion', true));
+		expect(project.snapshot.kind).toBe('available');
+		flushSync(() => flags.set('completion', false));
+		expect(project.snapshot.kind).toBe('unchecked');
+		project.retry();
+		const old = project.target!;
+		flushSync(() => flags.set('changed', true));
+		expect(projectResolution.snapshotFor(old).kind).toBe('unchecked');
+		project.retry();
+		expect(project.snapshot.kind).toBe('resolving');
+		project.destroy();
+		expect(project.snapshot.kind).toBe('unchecked');
+		projectResolution.destroy();
+	});
+
 	it('preserves snippet path identity without triggering project resolution', () => {
 		const selectedChat = chat({ projectPath: '/project ' });
 		const fetchResolution = vi.fn(async (target: ProjectTarget) => ({

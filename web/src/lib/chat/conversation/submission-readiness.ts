@@ -15,6 +15,7 @@ export interface SubmissionReadinessInput {
 	inheritsQueuedOwner: boolean;
 	agentAvailable: boolean;
 	executorReady: boolean;
+	catalogValidated?: boolean;
 	providerAvailable: boolean;
 }
 
@@ -39,6 +40,7 @@ type BlockReason =
 	| 'unsupported-attachments'
 	| 'command-unavailable'
 	| 'restoring-settings'
+	| 'catalog-loading'
 	| 'agent-unavailable'
 	| 'executor-unavailable'
 	| 'provider-unavailable'
@@ -57,8 +59,9 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
 		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
-			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
+			if (input.catalogValidated === false) return { kind: 'blocked', reason: 'catalog-loading' };
+			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
 			if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
 		}
 	}

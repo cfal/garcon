@@ -3,6 +3,7 @@ import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ExpandSnippetResponse, SnippetExpansionContext } from '$shared/snippets';
 import type { ProjectTarget } from '$shared/project-resolution';
 import type {
+	ProjectResolutionLease,
 	ProjectResolutionSnapshot,
 	ProjectResolutionStore,
 } from '$lib/project-paths/project-resolution-store.svelte.js';
@@ -23,6 +24,8 @@ export interface PromptComposerSnippetContext {
 }
 
 export class PromptComposerProjectState {
+	#retryLease: { key: string; lease: ProjectResolutionLease } | null = null;
+	#retryFailure = $state.raw<{ key: string; snapshot: ProjectResolutionSnapshot } | null>(null);
 	readonly #destroyEffects: () => void;
 
 	constructor(private readonly deps: PromptComposerProjectStateDeps) {
@@ -32,11 +35,15 @@ export class PromptComposerProjectState {
 				return target ? this.deps.projectResolution.lifecycleKey(target) : null;
 			});
 			$effect(() => {
-				if (!targetKey || !this.deps.completionDemand) return;
+				if (!targetKey || !this.deps.completionDemand) {
+					if (this.#retryLease?.key !== targetKey) untrack(() => this.#releaseRetry());
+					return;
+				}
 				const lease = untrack(() => {
 					const target = this.target;
 					if (!target) return null;
 					const retained = this.deps.projectResolution.retain(target);
+					this.#releaseRetry();
 					void retained.resolve();
 					return retained;
 				});
@@ -76,11 +83,37 @@ export class PromptComposerProjectState {
 		return this.snapshot.kind === 'available' ? (this.target?.projectPath ?? '') : '';
 	}
 
+	get noticeSnapshot(): ProjectResolutionSnapshot {
+		const snapshot = this.snapshot;
+		const target = this.target;
+		if (snapshot.kind === 'resolving' && target && this.#retryFailure?.key === this.deps.projectResolution.lifecycleKey(target)) {
+			return this.#retryFailure.snapshot;
+		}
+		return snapshot;
+	}
+
 	retry(): void {
 		const target = this.target;
 		if (!target) return;
-		const lease = this.deps.projectResolution.retain(target);
-		void lease.retry().finally(() => lease.release());
+		const key = this.deps.projectResolution.lifecycleKey(target);
+		const snapshot = this.noticeSnapshot;
+		const failure = snapshot.kind === 'unavailable' || snapshot.kind === 'request-failed'
+			? { key, snapshot }
+			: null;
+		this.#retryFailure = failure;
+		if (this.#retryLease?.key !== key) {
+			const lease = this.deps.projectResolution.retain(target);
+			this.#releaseRetry();
+			this.#retryLease = { key, lease };
+		}
+		void this.#retryLease.lease.retry().finally(() => {
+			if (this.#retryFailure === failure) this.#retryFailure = null;
+		});
+	}
+
+	#releaseRetry(): void {
+		this.#retryLease?.lease.release();
+		this.#retryLease = null;
 	}
 
 	matchesSnippetContext(operation: PromptComposerSnippetContext, response: Pick<ExpandSnippetResponse, 'contextExecutorId' | 'contextProjectPath'>): boolean {
@@ -112,5 +145,6 @@ export class PromptComposerProjectState {
 
 	destroy(): void {
 		this.#destroyEffects();
+		this.#releaseRetry();
 	}
 }

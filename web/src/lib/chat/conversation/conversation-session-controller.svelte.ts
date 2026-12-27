@@ -516,7 +516,8 @@ export class ConversationSessionController {
 			inheritsQueuedOwner: input.commandTarget === null &&
 				this.deps.sessions.selectedChatId === chat.id && this.inheritsQueuedOwner(chat.id),
 			agentAvailable: Boolean(agent),
-			executorReady: this.deps.canSubmitToExecutor(executorId),
+			executorReady: this.deps.isExecutorReady?.(executorId) ?? this.deps.canSubmitToExecutor(executorId),
+			catalogValidated: catalog.isValidated,
 			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
 		});
 		return { readiness, agent };

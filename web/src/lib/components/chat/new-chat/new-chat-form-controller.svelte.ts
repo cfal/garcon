@@ -116,9 +116,21 @@ export class NewChatFormController {
 				form.validateChangedPath();
 			});
 		});
-		return executors.onChanged(() => {
+		const controller = new AbortController();
+		const retryPath = () => {
+			if (form.validationStatus === 'error' && form.executorReady) form.retryPathValidation();
+		};
+		window.addEventListener('online', retryPath, { signal: controller.signal });
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') retryPath();
+		}, { signal: controller.signal });
+		const unsubscribe = executors.onChanged(() => {
 			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
 		});
+		return () => {
+			controller.abort();
+			unsubscribe();
+		};
 	}
 
 	dispose(): void {

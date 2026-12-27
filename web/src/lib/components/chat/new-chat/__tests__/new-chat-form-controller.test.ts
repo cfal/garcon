@@ -81,6 +81,27 @@ describe('NewChatFormController', () => {
 		localStorage.clear();
 	});
 
+	it('only retries failed checks on foreground recovery while mounted', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const { controller, unmount } = await renderController(catalog);
+		const retry = vi.spyOn(controller.form, 'retryPathValidation').mockImplementation(() => {});
+		controller.form.validationStatus = 'invalid';
+		window.dispatchEvent(new Event('online'));
+		controller.form.validationStatus = 'error';
+		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(retry).not.toHaveBeenCalled();
+		visibility.mockReturnValue('visible');
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(retry).toHaveBeenCalledOnce();
+		unmount();
+		window.dispatchEvent(new Event('online'));
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(retry).toHaveBeenCalledOnce();
+	});
+
 	it('keeps the chosen model when the selected executor catalog is confirmed later', async () => {
 		const catalog = new ModelCatalogStore();
 		configureModels(

@@ -4,7 +4,8 @@
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { Button } from '$lib/components/ui/button';
 	import SidebarChatList from './SidebarChatList.svelte';
@@ -75,6 +76,10 @@
 	let viewportHeight = $state(0);
 	let showBackToTop = $state(false);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
+	const retryState = new RetryButtonState();
+	$effect(() => retryState.sync(isLoading));
+	onDestroy(() => retryState.destroy());
+
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
 	let runsUnavailable = $derived(workflowControls?.runsAvailable === false);
 	let listErrorMessage = $derived(
@@ -155,11 +160,12 @@
 			variant="outline"
 			size="sm"
 			class="shrink-0"
-			disabled={isLoading}
+			disabled={retryState.coolingDown}
+			aria-busy={isLoading ? 'true' : undefined}
 			data-sidebar-list-retry
-			onclick={() => void onRetry()}
+			onclick={() => retryState.trigger(onRetry)}
 		>
-			{m.common_retry()}
+			{isLoading ? m.common_retrying() : m.common_retry()}
 		</Button>
 	</div>
 {/if}

@@ -267,6 +267,7 @@
 			return modelCatalog;
 		},
 		modelCatalogForExecutor: (executorId) => rootModelCatalog.forExecutor(executorId),
+		isExecutorReady: (executorId) => executors.isReady(executorId),
 		canSubmitToExecutor: (executorId) =>
 			executors.isReady(executorId) && rootModelCatalog.forExecutor(executorId).isValidated,
 		getExecutionDefaults: (agentId, executorId) => {

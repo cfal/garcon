@@ -6,10 +6,12 @@
 
 	let {
 		notice,
+		retrying = false,
 		onRetryProject,
 		onChooseProjectFolder,
 		onRetryCatalog,
 	}: {
+		retrying?: boolean;
 		notice: ComposerAvailabilityNotice;
 		onRetryProject: () => void;
 		onChooseProjectFolder?: () => void;
@@ -28,13 +30,15 @@
 			projectPath={notice.projectPath}
 			reason={notice.reason}
 			requestError={notice.requestError}
+			{retrying}
 			onRetry={onRetryProject}
 			onChooseFolder={onChooseProjectFolder}
 		/>
-	{:else if notice.kind === 'catalog-failed'}
+	{:else if notice.kind === 'catalog-failed' || notice.kind === 'catalog-loading'}
 		<AvailabilityNotice
-			title={m.chat_composer_catalog_failed()}
-			detail={notice.message}
+			{retrying}
+			title={notice.kind === 'catalog-failed' ? m.chat_composer_catalog_failed() : m.chat_composer_loading_models()}
+			detail={notice.kind === 'catalog-failed' ? notice.message : m.chat_composer_catalog_loading_detail()}
 			onRetry={onRetryCatalog}
 		/>
 	{:else if notice.kind === 'provider-unavailable'}

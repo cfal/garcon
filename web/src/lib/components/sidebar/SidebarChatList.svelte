@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import SidebarRunDialog from './SidebarRunDialog.svelte';
 	import { setRunConfirmation, type Confirmation } from './sidebar-run-confirmation';
 	import { createRandomId } from '$lib/utils/random-id.js';
@@ -77,8 +78,12 @@
 	}: SidebarChatListProps = $props();
 	let isFiltered = $derived(searchFilter.trim().length > 0);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
+	const retryState = new RetryButtonState();
+	$effect(() => retryState.sync(isLoading));
+	onDestroy(() => retryState.destroy());
+
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
-	let showChatsLoading = $derived((isLoading || chatListStatus === 'loading') && !hasVisibleRows);
+	let showChatsLoading = $derived((isLoading || chatListStatus === 'loading') && !hasVisibleRows && !hasListError);
 	let showCombinedEmpty = $derived(isFiltered && workflowControls !== undefined);
 	const appShell = getAppShell();
 	let pending = $state.raw<Confirmation | null>(null);
@@ -105,11 +110,12 @@
 		variant="outline"
 		size="sm"
 		class="shrink-0"
-		disabled={isLoading}
+		disabled={retryState.coolingDown}
+		aria-busy={isLoading ? 'true' : undefined}
 		data-sidebar-list-retry
-		onclick={() => void onRetry()}
+		onclick={() => retryState.trigger(onRetry)}
 	>
-		{m.common_retry()}
+		{isLoading ? m.common_retrying() : m.common_retry()}
 	</Button>
 {/snippet}
 

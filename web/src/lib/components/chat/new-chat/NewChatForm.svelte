@@ -144,7 +144,10 @@
 					}}
 					feedback={{
 						class: '-mt-1',
-						error: form.validationStatus === 'invalid' ? form.validationError : null,
+						error: form.validationStatus === 'invalid' || form.validationStatus === 'error' ? form.validationError : null,
+						retry: form.validationStatus === 'error'
+							? { onclick: () => form.retryPathValidation() }
+							: undefined,
 						worktree:
 							form.gitAvailable && form.gitRepoStatus === 'git'
 								? { disabled: form.isUpdatingPinnedPath, onOpen: () => void form.worktreePicker.open() }

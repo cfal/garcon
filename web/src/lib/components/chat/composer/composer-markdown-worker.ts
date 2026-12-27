@@ -40,6 +40,7 @@ function runComposerMarkdownWorker(
 			request,
 			deadlineMs,
 			complete(result) {
+				clearTimeout(pasteDeadline);
 				signal.removeEventListener('abort', cancel);
 				resolve(result);
 			},
@@ -53,6 +54,7 @@ function runComposerMarkdownWorker(
 				work.complete(null);
 			}
 		};
+		const pasteDeadline = request.type === 'paste' ? setTimeout(cancel, PASTE_TIMEOUT_MS) : undefined;
 		signal.addEventListener('abort', cancel, { once: true });
 		pendingWork.push(work);
 		startNextWork();
@@ -66,6 +68,7 @@ interface PendingWork {
 }
 
 const pendingWork: PendingWork[] = [];
+const PASTE_TIMEOUT_MS = 10_000;
 const IDLE_TIMEOUT_MS = 30_000;
 const STARTUP_TIMEOUT_MS = 90_000;
 let activeWork: PendingWork | undefined;
@@ -116,6 +119,7 @@ function createWorker(): Worker {
 
 function armDeadline(): void {
 	clearDeadline();
+	if (activeWork?.request.type === 'paste') return;
 	const timeoutMs = ready ? activeWork?.deadlineMs : STARTUP_TIMEOUT_MS;
 	if (timeoutMs !== undefined) {
 		deadline = setTimeout(() => {

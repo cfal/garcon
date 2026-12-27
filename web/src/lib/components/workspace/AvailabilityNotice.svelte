@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
@@ -6,14 +8,20 @@
 		detail,
 		subject,
 		onRetry,
+		retrying = false,
 		action,
 	}: {
 		title: string;
 		detail: string;
 		subject?: string;
+		retrying?: boolean;
 		onRetry?: () => void;
 		action?: { label: string; onClick: () => void };
 	} = $props();
+
+	const retryState = new RetryButtonState();
+	$effect(() => retryState.sync(retrying));
+	onDestroy(() => retryState.destroy());
 </script>
 
 <div class="mx-auto max-w-md text-center" role="status">
@@ -28,9 +36,11 @@
 				<button
 					type="button"
 					class="rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-					onclick={onRetry}
+					aria-busy={retrying ? 'true' : undefined}
+					disabled={retryState.coolingDown}
+					onclick={() => onRetry && retryState.trigger(onRetry)}
 				>
-					{m.common_retry()}
+					{retrying ? m.common_retrying() : m.common_retry()}
 				</button>
 			{/if}
 			{#if action}

@@ -1,3 +1,4 @@
+import type { ChatListLoadStatus } from './chat-sessions-contract.js';
 import { ApiError, isTransientRequestFailure } from '$lib/api/client.js';
 
 export type ChatListFetchOutcome = 'accepted' | 'failed' | 'superseded' | 'abandoned';
@@ -27,6 +28,7 @@ interface ChatListFetchCoordinatorOptions {
 }
 
 export class ChatListFetchCoordinator {
+	#reconnectRefresh: Promise<boolean> | null = null;
 	#inFlight = false;
 	#generation = 0;
 	#needsFollowUp = false;
@@ -64,10 +66,13 @@ export class ChatListFetchCoordinator {
 		return this.#authorityEpoch;
 	}
 
+	get #ownerReady(): boolean {
+		return !this.#ownerInitialized || (this.#owner !== null && this.#ownerActive);
+	}
+
 	get available(): boolean {
-		const ownerReady = !this.#ownerInitialized || (this.#owner !== null && this.#ownerActive);
 		const connectionReady = !this.#connectionInitialized || !this.#hasConnected || this.#connected;
-		return ownerReady && connectionReady;
+		return this.#ownerReady && connectionReady;
 	}
 
 	setOwner(
@@ -124,8 +129,8 @@ export class ChatListFetchCoordinator {
 			return;
 		}
 		this.#connected = connected;
-		if (connected) return;
-		this.#retire();
+		if (connected) this.#pump();
+		else this.#retire();
 	}
 
 	confirmController(serverInstanceId: string): void {
@@ -137,11 +142,28 @@ export class ChatListFetchCoordinator {
 		this.options.onReplaceController();
 	}
 
+	async refreshAfterReconnect(initialConnection: boolean, status: ChatListLoadStatus): Promise<void> {
+		if (this.#reconnectRefresh) {
+			const pending = this.#reconnectRefresh;
+			this.#reconnectRefresh = null;
+			await pending;
+			return;
+		}
+		if (
+			initialConnection &&
+			this.generation > 0 &&
+			this.lastRefreshHadSocketCoverage &&
+			(status !== 'error' || this.active)
+		) return;
+		await this.refresh(status !== 'ready');
+	}
+
 	refresh(showLoading: boolean): Promise<boolean> {
-		if (!this.available) return Promise.resolve(false);
+		if (!this.#ownerReady || (!showLoading && !this.available)) return Promise.resolve(false);
 		const generation = this.#generation + 1;
 		const waiter = this.#waiters.get(generation) ?? Promise.withResolvers<boolean>();
 		this.#waiters.set(generation, waiter);
+		if (!this.available) this.#reconnectRefresh = waiter.promise;
 		if (showLoading) {
 			this.#pendingShowLoading = true;
 			this.options.onLoadingIntent();
@@ -152,6 +174,9 @@ export class ChatListFetchCoordinator {
 	}
 
 	abandon(): void {
+		this.#needsFollowUp = false;
+		this.#pendingShowLoading = false;
+		this.#reconnectRefresh = null;
 		this.#clearColdStartTimer();
 		this.cancelRetry();
 		const waiters = [...this.#waiters.values()];

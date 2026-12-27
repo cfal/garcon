@@ -1,3 +1,4 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import { validateStart, type ValidateStartErrorCode } from '$lib/api/chats.js';
 import type { PathValidationStatus } from './new-chat-submit.js';
 import type { NewChatPreambleSelectionState } from '$lib/preambles/new-chat-preamble-selection-state.svelte.js';
@@ -18,7 +19,7 @@ interface NewChatPathValidationForm {
 
 export class NewChatPathValidationController {
 	#validationTimer: ReturnType<typeof setTimeout> | null = null;
-	#validationRequestVersion = 0;
+	#validationController: AbortController | null = null;
 	#validationTargetKey: string | null = null;
 	readonly #form: NewChatPathValidationForm;
 
@@ -31,8 +32,12 @@ export class NewChatPathValidationController {
 		if (validate) void validate();
 	}
 
+	retryValidation(): void {
+		if (this.#form.nonblankPath) this.validateSelectedPath();
+	}
+
 	validateChangedPath(): void {
-		if (this.#validationTargetKey === this.#currentValidationTargetKey) return;
+		if (this.#form.validationStatus !== 'error' && this.#validationTargetKey === this.#currentValidationTargetKey) return;
 		this.validatePath();
 	}
 
@@ -59,12 +64,12 @@ export class NewChatPathValidationController {
 		this.#form.validationStatus = 'checking';
 		this.#form.validationError = null;
 
-		if (this.#validationTimer) clearTimeout(this.#validationTimer);
-		this.#validationTimer = null;
+		this.#cancelValidation();
 		this.#validationTargetKey = this.#currentValidationTargetKey;
-		const requestVersion = ++this.#validationRequestVersion;
+		const controller = new AbortController();
+		this.#validationController = controller;
 		const current = () =>
-			requestVersion === this.#validationRequestVersion &&
+			!controller.signal.aborted &&
 			contextKey === this.#form.pathContextKey &&
 			executorId === this.#form.executorId &&
 			path === this.#form.nonblankPath;
@@ -72,7 +77,7 @@ export class NewChatPathValidationController {
 		return async () => {
 			this.#validationTimer = null;
 			try {
-				const data = await validateStart(path, { executorId });
+				const data = await validateStart(path, { executorId, signal: controller.signal });
 				if (!current()) return;
 				if (data.valid) {
 					this.#form.validationStatus = 'valid';
@@ -87,12 +92,13 @@ export class NewChatPathValidationController {
 				}
 			} catch (err) {
 				if (!current()) return;
-				this.#form.validationStatus = 'invalid';
-				this.#form.validationError =
-					err instanceof Error ? err.message : m.chat_new_chat_errors_invalid_directory();
-				this.#form.gitRepoStatus = 'non-git';
+				this.#form.validationStatus = 'error';
+				this.#form.validationError = formatRequestErrorMessage(err, m.chat_new_chat_errors_invalid_directory());
+				this.#form.gitRepoStatus = 'unknown';
 				this.#form.preambles.invalidatePreview();
 				console.warn('[NewChatPathValidationController] Path validation request failed', err);
+			} finally {
+				if (this.#validationController === controller) this.#validationController = null;
 			}
 		};
 	}
@@ -107,21 +113,22 @@ export class NewChatPathValidationController {
 
 	clear(): void {
 		this.#validationTargetKey = null;
-		if (this.#validationTimer) {
-			clearTimeout(this.#validationTimer);
-			this.#validationTimer = null;
-		}
-		this.#validationRequestVersion += 1;
+		this.#cancelValidation();
 		this.#form.validationStatus = 'idle';
 		this.#form.validationError = null;
 		this.#form.gitRepoStatus = 'unknown';
 		this.#form.preambles.invalidatePreview();
 	}
 
-	dispose(): void {
+	#cancelValidation(): void {
 		if (this.#validationTimer) clearTimeout(this.#validationTimer);
 		this.#validationTimer = null;
-		this.#validationRequestVersion += 1;
+		this.#validationController?.abort();
+		this.#validationController = null;
+	}
+
+	dispose(): void {
+		this.#cancelValidation();
 		this.#form.preambles.invalidatePreview();
 	}
 }

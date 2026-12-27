@@ -761,7 +761,7 @@ describe('NewChatForm', () => {
 		expect(pathInput.value).toBe(projectPath);
 		await waitFor(() => expect(submit.disabled).toBe(false));
 		expect(screen.queryByText('Path does not exist.')).toBeNull();
-		expect(validate).toHaveBeenLastCalledWith(projectPath, { executorId: executor.id });
+		expect(validate).toHaveBeenLastCalledWith(projectPath, { signal: expect.any(AbortSignal), executorId: executor.id });
 		if (isMobile) await fireEvent.click(submit);
 		else await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -1259,7 +1259,7 @@ describe('NewChatForm', () => {
 		validate.mockClear().mockReturnValue(validation.promise);
 		pin.focus();
 		executors.applySnapshot([{ ...localExecutor, instanceId: 'discovered-instance' }]);
-		await waitFor(() => expect(validate).toHaveBeenCalledWith('/workspace/project', { executorId: 'local' }));
+		await waitFor(() => expect(validate).toHaveBeenCalledWith('/workspace/project', { signal: expect.any(AbortSignal), executorId: 'local' }));
 		validation.resolve({ valid: true, isGitRepo: false });
 		await waitFor(() => expect(document.querySelector(marker)).toBeTruthy());
 		expect(document.activeElement).toBe(pin);
@@ -1318,6 +1318,22 @@ describe('NewChatForm', () => {
 		await waitFor(() => {
 			expect(toggleButton.getAttribute('aria-busy')).toBe('false');
 		});
+	});
+
+	it.each(['click', 'online', 'visibilitychange'])('recovers a failed project check on %s', async trigger => {
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+		);
+		validate.mockRejectedValueOnce(new DOMException('raw', 'TimeoutError'))
+			.mockResolvedValueOnce({ valid: true, isGitRepo: true });
+		render(NewChatFormTestHost);
+		expect(await screen.findByText('The request timed out. Please try again.')).toBeTruthy();
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		if (trigger === 'click') await fireEvent.click(retry);
+		else if (trigger === 'online') window.dispatchEvent(new Event('online'));
+		else document.dispatchEvent(new Event('visibilitychange'));
+		expect(await screen.findByRole('button', { name: 'Select a different worktree' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 	});
 
 	it('opens the worktree picker as a separate dialog when the project is a git repo', async () => {
@@ -2501,7 +2517,7 @@ describe('NewChatForm', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Worker: /worker/pin' }));
 		const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
 		await waitFor(() => {
-			expect(validate).toHaveBeenLastCalledWith('/worker/pin', { executorId: remoteExecutor.id });
+			expect(validate).toHaveBeenLastCalledWith('/worker/pin', { signal: expect.any(AbortSignal), executorId: remoteExecutor.id });
 			expect(start.disabled).toBe(false);
 		});
 		expect(screen.queryByText('Executor is unavailable')).toBeNull();
@@ -2735,7 +2751,7 @@ describe('New Chat executor pin scope', () => {
 				expect(document.activeElement).toBe(intendedPin);
 				await fireEvent.click(intendedPin);
 				expect(screen.getByRole('button', { name: '/same' }).getAttribute('aria-pressed')).toBe('true');
-				await waitFor(() => expect(validate).toHaveBeenLastCalledWith('/same', { executorId: remoteExecutor.id }));
+				await waitFor(() => expect(validate).toHaveBeenLastCalledWith('/same', { signal: expect.any(AbortSignal), executorId: remoteExecutor.id }));
 			} else if (mobile) {
 				expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
 			} else {
@@ -2790,6 +2806,7 @@ describe('New Chat executor pin scope', () => {
 		expect(prompt.value).toBe('Synthetic retained draft');
 		await waitFor(() =>
 			expect(validate).toHaveBeenLastCalledWith('/same', {
+				signal: expect.any(AbortSignal),
 				executorId: remoteExecutor.id,
 			}),
 		);

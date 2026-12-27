@@ -579,6 +579,10 @@ export class NewChatFormState {
 		this.#pathValidation.validateSelectedPath();
 	}
 
+	retryPathValidation(): void {
+		this.#pathValidation.retryValidation();
+	}
+
 	validateChangedPath(): void {
 		this.#pathValidation.validateChangedPath();
 	}
@@ -673,7 +677,7 @@ export class NewChatFormState {
 			this.error = m.chat_new_chat_errors_invalid_directory();
 			return null;
 		}
-		if (this.validationStatus === 'invalid' || this.validationStatus === 'idle') {
+		if (this.validationStatus !== 'valid') {
 			this.error = this.validationError || m.chat_new_chat_errors_invalid_directory();
 			return null;
 		}

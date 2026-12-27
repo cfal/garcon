@@ -5,6 +5,7 @@
 	import { PromptComposerMarkdownController } from './prompt-composer-markdown-controller.js';
 	import FileMentionMenu from './FileMentionMenu.svelte';
 	import SlashCommandMenu from './SlashCommandMenu.svelte';
+	import { ComposerLoadingIndicator } from './composer-loading-indicator.svelte.js';
 	import ComposerBottomBar from './ComposerBottomBar.svelte';
 	import ComposerAttachmentList from './ComposerAttachmentList.svelte';
 	import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
@@ -126,7 +127,16 @@
 			? m.chat_composer_remove_attachments({ agent: executionAgent.label })
 			: null,
 	);
-	const providerAvailable = $derived(isCustomProviderSelectionAvailable(modelCatalog, agentState));
+	const loading = new ComposerLoadingIndicator();
+	const { submissionSelection, submissionExecutorId, submissionCatalog } = $derived.by(() => {
+		const chat = sessions.selectedChat;
+		const submissionSelection = chat
+			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
+			: agentState;
+		const submissionExecutorId = submissionSelection.executorId ?? 'local';
+		return { submissionSelection, submissionExecutorId, submissionCatalog: rootModelCatalog.forExecutor(submissionExecutorId) };
+	});
+	const providerAvailable = $derived(isCustomProviderSelectionAvailable(submissionCatalog, submissionSelection));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
 
 	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
@@ -138,10 +148,14 @@
 	$effect(() => {
 		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
 	});
-
 	$effect(() => {
 		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
 			refreshCatalog(modelCatalog, agentState.executorId);
+		}
+	});
+	$effect(() => {
+		if (sessions.selectedChatId && submissionExecutorId !== chatExecutorId && submissionCatalog !== modelCatalog) {
+			refreshCatalog(submissionCatalog, submissionExecutorId);
 		}
 	});
 	const notifications = getNotifications();
@@ -278,20 +292,20 @@
 	const selectedProjectTarget = $derived(projectState.target);
 	const snippetInteractionKey = $derived(projectState.snippetInteractionKey);
 	const selectedProjectResolution = $derived(projectState.snapshot);
-	const availabilityNotice = $derived(
-		resolveComposerAvailabilityNotice({
-			executorId: agentState.executorId,
-			executors,
-			projectTarget: selectedProjectTarget,
-			projectResolution: selectedProjectResolution,
-			catalog: modelCatalog,
-			providerAvailable,
-		}),
-	);
-	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
-	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
+	const submissionProject = $derived((selectedProjectTarget?.executorId ?? 'local') === submissionExecutorId ? selectedProjectTarget : null);
+	const availabilityNotice = $derived(resolveComposerAvailabilityNotice({
+		executorId: submissionExecutorId,
+		executors,
+		projectTarget: submissionProject,
+		projectResolution: projectState.noticeSnapshot,
+		catalog: submissionCatalog,
+		providerAvailable,
+		showCatalogLoading: loading.showNotice,
+	}));
+	const projectBlocked = $derived(selectedProjectResolution.kind === 'unavailable' || selectedProjectResolution.kind === 'request-failed');
+	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !projectBlocked);
 	const slashMenuVisible = $derived(
-		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !showProjectNotice,
+		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !projectBlocked,
 	);
 	const completionProjectPath = $derived(projectState.completionProjectPath);
 	const canChooseProjectFolder = $derived(
@@ -307,24 +321,24 @@
 		const chatId = sessions.selectedChatId;
 		const notice = availabilityNotice;
 		if (!isVisible || !chatId || !notice) return null;
-		const catalog = modelCatalog;
-		const projectPath = selectedProjectTarget?.projectPath;
+		const catalog = submissionCatalog;
+		const project = submissionProject;
+		const current = () => sessions.selectedChatId === chatId && submissionCatalog === catalog && submissionProject === project;
 		return {
 			chatId,
 			notice,
+			retrying: notice.kind === 'project-unavailable' ? selectedProjectResolution.kind === 'resolving' : catalog.isRefreshing,
 			onRetryProject: () => {
-				if (
-					sessions.selectedChatId !== chatId ||
-					modelCatalog !== catalog ||
-					selectedProjectTarget?.projectPath !== projectPath
-				)
-					return;
+				if (!current() || !project) return;
 				projectState.retry();
+				if (!catalog.isValidated && catalog.error) void catalog.forceRefresh();
 			},
-			onChooseProjectFolder: canChooseProjectFolder
-				? () => onChooseProjectFolder?.(chatId)
-				: undefined,
-			onRetryCatalog: () => void catalog.forceRefresh(),
+			onChooseProjectFolder: canChooseProjectFolder ? () => onChooseProjectFolder?.(chatId) : undefined,
+			onRetryCatalog: () => {
+				if (!current()) return;
+				void catalog.forceRefresh();
+				if (project && selectedProjectResolution.kind === 'request-failed') projectState.retry();
+			},
 		};
 	});
 	$effect(() => {
@@ -433,6 +447,7 @@
 		nativeInteraction.destroy();
 		destroyed = true;
 		markdown.destroy();
+		loading.destroy();
 		projectState.destroy();
 		snippetExpansion.cancel();
 		promptRefinement.destroy();
@@ -668,39 +683,30 @@
 			chatCatalog.supportsFork(capabilityAgentId),
 		);
 	});
-	const modelsLoading = $derived(
-		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
-	);
+	const submissionReadiness = $derived(resolveSubmissionReadiness({
+		caller: 'composer',
+		chat: sessions.selectedChat,
+		text: composerState.inputText,
+		attachmentCount: composerState.images.length,
+		transformPending: promptTransformPending,
+		unsupportedAttachments: attachmentError !== null,
+		directAdmissionPending,
+		commandTarget,
+		restoringQueuedSettings,
+		inheritsQueuedOwner,
+		agentAvailable: Boolean(submissionCatalog.getAgent(submissionSelection.agentId ?? '')),
+		executorReady: executors.isReady(submissionExecutorId),
+		catalogValidated: submissionCatalog.isValidated,
+		providerAvailable,
+	}));
+	const canSubmit = $derived(!ui.formattedSwitchPending && submissionReadiness.kind === 'ready');
+	const modelsLoading = $derived(submissionReadiness.kind === 'blocked' &&
+		submissionReadiness.reason === 'catalog-loading' && !submissionCatalog.error);
+	$effect(() => loading.sync(modelsLoading));
 	const sendTitle = $derived.by(() => {
-		if (commandTarget) return m.chat_composer_send_message();
-		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
-		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
+		if (modelsLoading) return m.chat_composer_loading_models();
+		if (!commandTarget && requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
-	});
-
-	const canSubmit = $derived.by(() => {
-		if (ui.formattedSwitchPending) return false;
-		const chat = sessions.selectedChat;
-		const selection = chat
-			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
-			: agentState;
-		const executorId = selection.executorId ?? 'local';
-		const catalog = rootModelCatalog.forExecutor(executorId);
-		return resolveSubmissionReadiness({
-			caller: 'composer',
-			chat,
-			text: composerState.inputText,
-			attachmentCount: composerState.images.length,
-			transformPending: promptTransformPending,
-			unsupportedAttachments: attachmentError !== null,
-			directAdmissionPending,
-			commandTarget,
-			restoringQueuedSettings,
-			inheritsQueuedOwner,
-			agentAvailable: Boolean(catalog.getAgent(selection.agentId ?? '')),
-			executorReady: executors.isReady(executorId) && catalog.isValidated,
-			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
-		}).kind === 'ready';
 	});
 	const promptTransformStatus = $derived(
 		ui.formattedPastePending ? m.chat_composer_pasting() : promptRefinement.pending ? m.chat_composer_refining_prompt() : m.snippets_expanding(),
@@ -896,7 +902,7 @@
 							onThinkingModeChange?.(mode);
 						}),
 				}}
-				send={{ enabled: canSubmit, title: sendTitle, onSend: () => handleFormSubmit() }}
+				send={{ enabled: canSubmit, loading: loading.showSpinner, title: sendTitle, onSend: () => handleFormSubmit() }}
 				executor={{
 					executors,
 					executorId: agentState.executorId,
