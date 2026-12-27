@@ -21,7 +21,7 @@ test('presets are complete, Privileged asks before answering requests and Standa
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(15);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(16);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
 	expect(scriptPreset('privileged').answer_requests).toBe('ask');
