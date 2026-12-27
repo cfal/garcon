@@ -182,9 +182,7 @@ impl Operations {
         let captured = read_chat::TranscriptTarget::for_request(&self.scope, request, &chat)
             .await
             .ok_or_else(refused)?;
-        let exact = captured
-            .binding(&self.scope.chats.ownership_revision())
-            .map_err(|_| refused())?;
+        let exact = captured.binding(&()).map_err(|_| refused())?;
         let details = vec![
             format!("Chat {chat} on {}", captured.executor_id()),
             approval_preview(serde_json::to_string(&request.call).map_err(|_| refused())?),

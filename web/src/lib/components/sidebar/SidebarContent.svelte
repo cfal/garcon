@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
+	import { cn } from '$lib/utils/cn';
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
@@ -30,6 +32,7 @@
 		chatListStatus: ChatListLoadStatus;
 		chatListError: string | null;
 		onRetry: () => Promise<void> | void;
+		dockSide?: ChatListDock;
 		isMobile?: boolean;
 		currentTime: Date;
 		searchFilter: string;
@@ -52,6 +55,7 @@
 		chatListStatus,
 		chatListError,
 		onRetry,
+		dockSide = 'left',
 		isMobile = false,
 		currentTime,
 		searchFilter,
@@ -64,6 +68,8 @@
 		newWindowEdges,
 	}: SidebarContentProps = $props();
 
+	let scrollContainerRef = $state<HTMLDivElement | null>(null);
+	let isSidebarDragging = $state(false);
 	let viewportRef = $state<HTMLElement | null>(null);
 	let measuredViewport = $state<HTMLElement | null>(null);
 	let viewportHeight = $state(0);
@@ -128,7 +134,7 @@
 </script>
 
 {#snippet backToTopOverlay()}
-	{#if showBackToTop}
+	{#if showBackToTop && !isSidebarDragging}
 		<SidebarBackToTop {isMobile} onActivate={scrollBackToTop} />
 	{/if}
 {/snippet}
@@ -159,9 +165,10 @@
 {/if}
 
 <ScrollArea
+	bind:ref={scrollContainerRef}
 	bind:viewportRef
 	class="flex-1 overflow-y-auto overscroll-contain"
-	scrollbarYClasses="w-1.5"
+	scrollbarYClasses={cn('w-1.5', isSidebarDragging && 'pointer-events-none')}
 	viewportAttributes={{
 		tabindex: -1,
 		role: 'region',
@@ -171,6 +178,9 @@
 >
 	<SidebarChatList
 		{viewportRef}
+		{dockSide}
+		{scrollContainerRef}
+		onDraggingChange={(dragging) => (isSidebarDragging = dragging)}
 		viewportHeight={measuredViewport === viewportRef ? viewportHeight : 0}
 		{projection}
 		{workflowControls}

@@ -157,6 +157,13 @@ including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
 paths with `/` or `\` stay text without quotes. Quote other colon forms such as
 `mailto:user@example.com` and `C:relative` to keep them as text.
 
+Scripts skip chats whose ownership cannot be confirmed before paging or searching.
+Executor-scoped lists and searches skip chats that change owners during
+selection. If a hit or failed chat changes owners, Garcon retries the search
+once without the moved chats. Off-page changes can leave totals slightly out
+of date. If the retry returns `CLI_SERVICE_BUSY`, run the search again.
+Creating an unrelated chat does not invalidate a session approval.
+
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
 **Transcript search** setting under **Settings > General**.
@@ -581,6 +588,19 @@ exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `persist` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 
+Between new input a chat can run 25 script blocks, including reading calls.
+One script block counts as one command regardless of how many host calls it
+makes. The next script block is not run: Garcon adds one chat notice and, with
+Script on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED`
+error: "Not run: 25 commands used since the last message. Sum up what is done,
+name open helper chats, and wait for a new message. Further blocks get no
+answer. Watch notices and workflow reports still arrive, but allow no further
+blocks." Later blocks add no notice and get no result. Watch notices, workflow
+reports and script results bring no new commands and neither count toward nor
+reset this budget; only new input restores it. If the refused command is an
+old XML command, only the notice appears. Turning Script off, stopping the
+chat or revoking its rights suppresses the answer.
+
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
@@ -600,6 +620,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
+| `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 

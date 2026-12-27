@@ -4,10 +4,7 @@ import { createSidebarProjectCollapseStore } from '../../projects/sidebar-projec
 import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../sidebar-row-model';
-import {
-	sidebarEntries,
-	buildSidebarWorkflowRows,
-} from '../sidebar-workflow-rows';
+import { sidebarEntries, buildSidebarWorkflowRows } from '../sidebar-workflow-rows';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
 function manualRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
 	return {
@@ -435,18 +432,13 @@ describe('shared drag gestures', () => {
 			sort: async () => ({ changed: false }),
 			onError: () => {},
 		});
-		controller.begin('normal', 'run-a', { ids: ['other', 'run-a'] });
-		const preview = (targetChatId: string) =>
-			controller.preview({
-				list: 'normal',
-				sourceChatId: 'run-a',
-				targetChatId,
-				closestEdge: 'top',
-			});
-		expect(preview('owned')).toBe(false);
-		expect(preview('old')).toBe(false);
-		expect(preview('other')).toBe(true);
-		expect(controller.finish('normal')).toMatchObject({
+		const finish = (targetChatId: string) => {
+			controller.begin('normal', 'run-a', { ids: ['other', 'run-a'] });
+			return controller.finish({ targetChatId, closestEdge: 'top' });
+		};
+		expect(finish('owned')).toBeNull();
+		expect(finish('old')).toBeNull();
+		expect(finish('other')).toMatchObject({
 			chatId: 'run-a',
 			placement: { referenceChatId: 'other', position: 'before' },
 		});
