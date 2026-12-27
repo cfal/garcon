@@ -1,5 +1,6 @@
 import { ConversationFeedMeasurement } from './conversation-feed-measurement.js';
 import { untrack } from 'svelte';
+import { observeDisplayMetrics } from '$lib/theme/display-scale.js';
 import { observeTypographyChanges } from '$lib/theme/typography.js';
 import type { Attachment } from 'svelte/attachments';
 import type { ConversationNativeScrollActivity } from '$lib/chat/transcript/conversation-native-scroll-settlement.js';
@@ -179,6 +180,15 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		$effect(() => this.#acknowledgeData(options.projectedDataRevision));
 		$effect(() => this.#publishPinned(options.pinned));
 		$effect(() => this.#publishVisibility(options.visible));
+		$effect(() => {
+			let previous: { uiScale: number; densityScale: number } | undefined;
+			return observeDisplayMetrics(document, metrics => {
+				const changed = previous && (previous.uiScale !== metrics.uiScale ||
+					previous.densityScale !== metrics.densityScale);
+				previous = metrics;
+				if (changed) untrack(() => this.#invalidateMeasurements());
+			});
+		});
 		$effect(() =>
 			observeTypographyChanges(document, () => untrack(() => this.#invalidateMeasurements()), FONT_SCOPES),
 		);

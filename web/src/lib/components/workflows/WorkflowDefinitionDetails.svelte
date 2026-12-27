@@ -247,7 +247,7 @@
 		else onclose();
 	}}
 >
-	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-definition-details>
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] overflow-auto sm:max-w-3xl" data-workflow-definition-details>
 		{#if restoreOpen && prepared && selected && latest}
 			<Dialog.Header>
 				<Dialog.Title>{m.workflow_detail_restore_title()}</Dialog.Title>

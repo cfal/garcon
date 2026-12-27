@@ -480,23 +480,26 @@ describe('unified sidebar run menu', () => {
 		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
 	});
 
-	it('ignores right-click on a run row while a pin mutation is pending', async () => {
-		const run = makeRun({ status: 'completed' });
-		renderRun(run);
-		const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
-		vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
-		const trigger = screen.getByRole('button', { name: 'Run actions' });
-		await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
+	it.each([false, true])(
+		'prevents native right-click without opening a menu while a pin mutation is pending (mobile=%s)',
+		async (isMobile) => {
+			const run = makeRun({ status: 'completed' });
+			renderRun(run, isMobile);
+			const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
+			vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
+			await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+			const trigger = screen.getByRole('button', { name: 'Run actions' });
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
 
-		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
-		await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 });
-		expect(trigger.getAttribute('aria-expanded')).toBe('false');
-		expect(trigger.getAttribute('data-state')).toBe('closed');
-		pending.resolve({ success: true, isPinned: true });
-		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
-	});
+			const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
+			expect(await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 })).toBe(false);
+			expect(trigger.getAttribute('aria-expanded')).toBe('false');
+			expect(trigger.getAttribute('data-state')).toBe('closed');
+			pending.resolve({ success: true, isPinned: true });
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+		},
+	);
 
 	it('reports a failed pin and refreshes history without replaying the toggle', async () => {
 		const { calls, error } = renderRun(makeRun({ status: 'completed' }));

@@ -623,7 +623,19 @@ describe('ConversationScrollController', () => {
 		expect(loadEarlierPage).not.toHaveBeenCalled();
 	});
 
-	it('fetches immediately but defers page application through post-touch momentum', async () => {
+	it('cancels navigation immediately while native wheel momentum continues', () => {
+		vi.useFakeTimers();
+		const { controller, viewport } = controllerFixture();
+		controller.noteUserScrollIntent('earlier', 'native-wheel');
+		expect(viewport.cancelForUserIntent).toHaveBeenCalledWith('earlier');
+		expect(viewport.setNativeScrollActivity.mock.calls).toEqual([['coasting']]);
+		vi.advanceTimersByTime(NATIVE_SCROLL_SETTLE_DELAY_MS);
+		expect(viewport.setNativeScrollActivity).toHaveBeenLastCalledWith('idle');
+		controller.noteUserScrollIntent('later', 'other');
+		expect(viewport.setNativeScrollActivity).toHaveBeenLastCalledWith('idle');
+	});
+
+	it.each(['native-touch', 'native-wheel'] as const)('defers staged page application through %s momentum', async source => {
 		vi.useFakeTimers();
 		let applied = false;
 		const clock = mutationClock();
@@ -644,13 +656,14 @@ describe('ConversationScrollController', () => {
 			scroller: { clientHeight: 400, scrollTop: 700 },
 		});
 
-		fixture.controller.noteNativeTouchLifecycle('move');
-		fixture.controller.noteUserScrollIntent('earlier', 'native-touch');
+		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('move');
+		fixture.controller.noteUserScrollIntent('earlier', source);
 		const request = fixture.controller.requestPage('earlier', 'scroll');
 
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
 		expect(applied).toBe(false);
-		fixture.controller.noteNativeTouchLifecycle('end');
+		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('end');
+		else fixture.controller.noteUserScrollIntent('earlier', source);
 		await vi.advanceTimersByTimeAsync(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
 		expect(applied).toBe(false);
 
@@ -663,7 +676,7 @@ describe('ConversationScrollController', () => {
 		await expect(request).resolves.toBe('loaded');
 		expect(applied).toBe(true);
 		expect(fixture.viewport.setNativeScrollActivity.mock.calls).toEqual([
-			['dragging'],
+			...(source === 'native-touch' ? [['dragging']] : []),
 			['coasting'],
 			['idle'],
 		]);

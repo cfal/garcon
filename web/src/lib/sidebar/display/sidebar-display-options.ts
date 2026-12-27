@@ -20,9 +20,16 @@ export interface SidebarDisplayOptions {
 	chatItemLayout: ChatItemLayout;
 	showProjectPath: boolean;
 	chatFontScale: number;
+	uiScale?: number;
+	densityScale?: number;
 	sortMode: SidebarSortMode;
 	pinnedInsertPosition: PinnedInsertPosition;
 }
+
+export type SidebarRowSizing = Pick<
+	SidebarDisplayOptions,
+	'chatItemLayout' | 'showProjectPath' | 'chatFontScale' | 'uiScale' | 'densityScale'
+>;
 
 export type SidebarDisplaySection = 'overview' | 'grouping' | 'delegation' | 'position';
 
@@ -84,7 +91,10 @@ export function defaultSidebarDisplayPreferences(
 
 export function sidebarDisplayOptions(
 	preferences: SidebarDisplayPreferences,
-	ambient: Pick<SidebarDisplayOptions, 'sortMode' | 'pinnedInsertPosition' | 'chatFontScale'>,
+	ambient: Pick<
+		SidebarDisplayOptions,
+		'sortMode' | 'pinnedInsertPosition' | 'chatFontScale' | 'uiScale' | 'densityScale'
+	>,
 ): SidebarDisplayOptions {
 	return {
 		groupingFields: preferences.sidebarGroupingFields,

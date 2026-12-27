@@ -1185,6 +1185,143 @@ describe('PromptComposer focus', () => {
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
 	});
 
+	it.each([
+		{ steerWithCtrlEnter: true, steers: true },
+		{ steerWithCtrlEnter: false, steers: false },
+	])(
+		'routes Cmd+Enter by steering preference ($steerWithCtrlEnter)',
+		async ({ steerWithCtrlEnter, steers }) => {
+			const onsubmit = vi.fn();
+			const onSteerPreferredSubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				steerWithCtrlEnter,
+				onsubmit,
+				onSteerPreferredSubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Steer or send from Cmd' } });
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				metaKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+
+			textarea.dispatchEvent(event);
+
+			expect(event.defaultPrevented).toBe(true);
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(steers ? 1 : 0);
+			expect(onsubmit).toHaveBeenCalledTimes(steers ? 0 : 1);
+		},
+	);
+
+	describe('mobile layout composer shortcuts', () => {
+		it('keeps Enter and Shift+Enter as newline by default while Cmd+Enter steers and Send button submits', async () => {
+			const onsubmit = vi.fn();
+			const onSteerPreferredSubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				isMobile: true,
+				sendByShiftEnter: true,
+				mobileSendKey: 'none',
+				onsubmit,
+				onSteerPreferredSubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Narrow window draft' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true);
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
+			expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('sends hardware Shift+Enter for shift-enter and guards software keyboard Return', async () => {
+			const onsubmit = vi.fn();
+			const { rerender } = render(PromptComposerTestHost, {
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'iPhone software Return' } });
+
+			const autoCapitalReturn = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+			textarea.dispatchEvent(autoCapitalReturn);
+			expect(autoCapitalReturn.defaultPrevented).toBe(false);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await rerender({
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				keyboardHeight: 0,
+				onsubmit,
+			});
+			const hardwareShiftEnter = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+			textarea.dispatchEvent(hardwareShiftEnter);
+			expect(hardwareShiftEnter.defaultPrevented).toBe(true);
+			expect(onsubmit).toHaveBeenCalledOnce();
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true);
+		});
+
+		it('sends on Enter and leaves Shift+Enter newline when mobileSendKey is enter', async () => {
+			const onsubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				isMobile: true,
+				mobileSendKey: 'enter',
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Mobile Enter send' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })).toBe(false);
+			expect(onsubmit).toHaveBeenCalledOnce();
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('guards auto-capitalized Shift+Enter on wide iPad desktop layout while keyboard is open', async () => {
+			const onsubmit = vi.fn();
+			const { rerender } = render(PromptComposerTestHost, {
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Wide iPad docked keyboard' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await rerender({
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight: 0,
+				onsubmit,
+			});
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(false);
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+	});
+
 	it('applies the shared submit gate before Ctrl+Enter steering', async () => {
 		const onSteerPreferredSubmit = vi.fn();
 		const { rerender } = render(PromptComposerTestHost, { onSteerPreferredSubmit });

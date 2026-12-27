@@ -1,28 +1,41 @@
 import { Extension, type JSONContent } from '@tiptap/core';
-import { Plugin } from '@tiptap/pm/state';
+import type { Node } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 
-export function composerMarkdownCaretMarks(position: number, marks: JSONContent['marks'] = []) {
+const composerMarkdownCaretMarksKey = new PluginKey('composerMarkdownCaretMarks');
+
+export interface ComposerMarkdownCaretMarks {
+	position: number;
+	marks: JSONContent['marks'];
+	document: Node;
+}
+
+export function composerMarkdownCaretMarks(ref: {
+	current: ComposerMarkdownCaretMarks | undefined;
+}) {
 	return Extension.create({
 		name: 'composerMarkdownCaretMarks',
 		priority: 1,
 		addProseMirrorPlugins() {
-			const { schema } = this.editor;
-			let pending = true;
-			let initial: unknown;
 			return [
 				new Plugin({
-					view(view) {
-						initial = view.state.doc;
-						return {};
-					},
+					key: composerMarkdownCaretMarksKey,
 					props: {
 						handleTextInput(view, from, to, text) {
-							if (!pending || view.composing) return false;
-							pending = false;
-							if (from !== position || to !== position || view.state.doc !== initial) return false;
+							const target = ref.current;
+							if (!target || view.composing) return false;
+							ref.current = undefined;
+							if (
+								from !== target.position ||
+								to !== target.position ||
+								view.state.doc !== target.document
+							)
+								return false;
 							view.dispatch(
 								view.state.tr
-									.setStoredMarks(marks.map((mark) => schema.markFromJSON(mark)))
+									.setStoredMarks(
+										(target.marks ?? []).map((mark) => view.state.schema.markFromJSON(mark)),
+									)
 									.insertText(text, from, to),
 							);
 							return true;

@@ -6,6 +6,11 @@ import type { FileSessionRegistry } from '$lib/files/sessions/file-session-regis
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 import {
+	clearPendingComposerFocus,
+	preserveComposerFocusOnMouseDown,
+	restorePendingComposerFocusOnClick,
+} from '$lib/components/layout/preserve-composer-focus.js';
+import {
 	surfaceKind,
 	type ActiveSurfaceKind,
 	type WorkspaceWindowId,
@@ -315,6 +320,7 @@ export class WorkspaceWindowTabStripState {
 	}
 
 	startTabDrag(event: DragEvent, surfaceId: string): void {
+		clearPendingComposerFocus();
 		const sourceIndex = this.props.tabs.order.indexOf(surfaceId);
 		if (sourceIndex >= 0)
 			this.props.dnd.beginSurfaceTabDrag(surfaceId, this.props.windowId, sourceIndex, event);
@@ -340,6 +346,12 @@ export class WorkspaceWindowTabStripState {
 		return target.referenceSurfaceId === surfaceId ? target.position : null;
 	}
 
+	mouseDownTab(event: MouseEvent, surfaceId: string): void {
+		if (!this.isInlineCloseTarget(event.target, surfaceId) && this.kindForSurface(surfaceId) === 'chat') {
+			preserveComposerFocusOnMouseDown(event);
+		}
+	}
+
 	pressTab(event: PointerEvent, surfaceId: string): void {
 		if (this.isInlineCloseTarget(event.target, surfaceId)) {
 			event.preventDefault();
@@ -353,8 +365,14 @@ export class WorkspaceWindowTabStripState {
 	clickTab(event: MouseEvent, surfaceId: string): void {
 		if (!this.isInlineCloseTarget(event.target, surfaceId)) {
 			this.props.onSelect(surfaceId);
+			if (this.kindForSurface(surfaceId) === 'chat') {
+				restorePendingComposerFocusOnClick();
+			} else {
+				clearPendingComposerFocus();
+			}
 			return;
 		}
+		clearPendingComposerFocus();
 		event.stopPropagation();
 		void this.closeTab(surfaceId, event.currentTarget as HTMLButtonElement);
 	}

@@ -45,6 +45,7 @@ interface WorkspaceWindowDestructionServiceDeps {
 	commitDestroyedRemovals(
 		surfaceIds: readonly string[],
 		plan: WorkspaceMutationPlan,
+		resolveTarget?: (next: WorkspaceLayoutSnapshot) => string | null,
 	): Promise<boolean>;
 	confirmClose(request: SurfaceCloseGuardRequest): Promise<boolean>;
 	clearAttachmentError(surfaceId: string): void;
@@ -157,7 +158,15 @@ export class WorkspaceWindowDestructionService {
 					? target.windowIds.map((windowId) => ({ type: 'close-window', windowId }))
 					: removedDescriptors.map(surfaceCloseMutation);
 			};
-			const current = await this.deps.commitDestroyedRemovals(affectedSurfaceIds, plan);
+			const fallbackFocusSurface = (snapshot: WorkspaceLayoutSnapshot): string | null => {
+				const focusWindow = focusWindowId
+					? windowNodeById(snapshot.desktopRoot, focusWindowId)
+					: collectWindowNodes(snapshot.desktopRoot)[0];
+				return focusWindow?.tabs.activeId ?? null;
+			};
+			const current = await this.deps.commitDestroyedRemovals(affectedSurfaceIds, plan, (next) =>
+				removalPlanned ? fallbackFocusSurface(next) : null,
+			);
 			if (!removalPlanned) return false;
 			releasedTerminalIds = removedDescriptors.flatMap((surface) =>
 				surface.type === 'terminal' ? [surface.terminalId] : [],
@@ -167,11 +176,8 @@ export class WorkspaceWindowDestructionService {
 				if (disposal) await disposal;
 			}
 			if (current) {
-				const snapshot = this.deps.layout.snapshot;
-				const focusWindow = focusWindowId
-					? windowNodeById(snapshot.desktopRoot, focusWindowId)
-					: collectWindowNodes(snapshot.desktopRoot)[0];
-				if (focusWindow) this.deps.present(focusWindow.tabs.activeId);
+				const focusSurfaceId = fallbackFocusSurface(this.deps.layout.snapshot);
+				if (focusSurfaceId) this.deps.present(focusSurfaceId);
 			}
 			return true;
 		} finally {

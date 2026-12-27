@@ -88,6 +88,7 @@ function renderHost(
 		isMobile?: boolean;
 		controls?: SidebarWorkflowControls;
 		executors?: readonly ExecutorSnapshot[];
+		onRequest?: (request: Confirmation) => void;
 	} = {},
 ) {
 	return render(SidebarRunDetailsHost, {
@@ -97,6 +98,7 @@ function renderHost(
 		executors: options.executors,
 		onMoveUp: () => {},
 		onMoveDown: () => {},
+		onRequest: options.onRequest,
 	});
 }
 
@@ -362,6 +364,28 @@ describe('SidebarRunDetailsDialog', () => {
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
+	it('closes on Escape on mobile and returns focus to the mobile menu trigger', async () => {
+		const requests: Confirmation[] = [];
+		const { trigger, dialog } = await openDetails(makeRun(), {
+			isMobile: true,
+			onRequest: (request) => requests.push(request),
+		});
+
+		expect(requests).toHaveLength(1);
+		const detailsRequest = requests[0];
+		expect(detailsRequest?.action).toBe('details');
+		if (detailsRequest?.action !== 'details') {
+			throw new Error('Expected a details request');
+		}
+		expect(detailsRequest.returnFocusTo).toBe(trigger);
+		expect(trigger.isConnected).toBe(true);
+
+		await fireEvent.keyDown(dialog, { key: 'Escape' });
+
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(trigger));
+	});
+
 	it('closes from the close button and without a focus target when the row is gone', async () => {
 		const first = await openDetails(makeRun());
 		await fireEvent.click(within(first.dialog).getByRole('button', { name: 'Close' }));
@@ -463,7 +487,7 @@ describe('SidebarRunMenu right-click and icons', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
-	it('dismisses right-click menu on Escape and leaves mobile right-click untouched', async () => {
+	it('dismisses right-click menu on Escape and restores the mobile ellipsis trigger after right-click', async () => {
 		const desktop = renderHost(makeRun());
 		const desktopTrigger = desktop.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
 		await fireEvent.contextMenu(desktopTrigger, { clientX: 50, clientY: 30 });
@@ -479,9 +503,57 @@ describe('SidebarRunMenu right-click and icons', () => {
 		desktop.unmount();
 
 		const mobile = renderHost(makeRun(), { isMobile: true });
+		const itemEl = mobile.container.firstElementChild as HTMLElement;
+		vi.spyOn(itemEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 360, 76));
 		const mobileTrigger = mobile.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
-		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 50, clientY: 30 })).toBe(true);
-		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false');
+		const inFlowWrapper = mobileTrigger.parentElement as HTMLElement;
+		const inFlowWrapperClass = inFlowWrapper.className;
+		const inFlowTriggerClass = mobileTrigger.className;
+		vi.spyOn(mobileTrigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(326, 20, 44, 76));
+		expect(inFlowWrapper.classList.contains('flex')).toBe(true);
+		expect(inFlowWrapper.classList.contains('absolute')).toBe(false);
+		expect(mobileTrigger.classList.contains('pl-1')).toBe(true);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileTrigger.tabIndex).toBe(0);
+
+		const cursorAnchor = itemEl.querySelector<HTMLElement>('div[aria-hidden="true"]')!;
+		expect(cursorAnchor).not.toBeNull();
+		expect(cursorAnchor.style.left).toBe('');
+
+		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 90, clientY: 50 })).toBe(false);
+		await screen.findByRole('menu');
+		expect(document.querySelector('[data-slot="dropdown-menu-trigger"]')).toBe(mobileTrigger);
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.getAttribute('data-state')).toBe('open');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileTrigger.tabIndex).toBe(0);
+		expect(cursorAnchor.classList.contains('size-px')).toBe(true);
+		expect(cursorAnchor.classList.contains('opacity-0')).toBe(true);
+		expect(cursorAnchor.classList.contains('absolute')).toBe(true);
+		expect(cursorAnchor.classList.contains('pointer-events-none')).toBe(true);
+		expect(cursorAnchor.style.left).toBe('80px');
+		expect(cursorAnchor.style.top).toBe('30px');
+
+		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false'));
+		expect(mobileTrigger.getAttribute('data-state')).toBe('closed');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
+		expect(cursorAnchor.style.left).toBe('');
+
+		await fireEvent.click(mobileTrigger);
+		await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.parentElement).toBe(inFlowWrapper);
+		expect(inFlowWrapper.className).toBe(inFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(inFlowTriggerClass);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(cursorAnchor.style.left).toBe('');
 	});
 });
 

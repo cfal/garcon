@@ -59,6 +59,8 @@
 		data-workspace-live-chat-body
 		data-workspace-live-chat-body-top-px={topPx}
 		data-workspace-surface-id={surfaceId}
+		data-workspace-left-separator={leftSeparator ? 'true' : undefined}
+		data-workspace-right-separator={rightSeparator ? 'true' : undefined}
 		onpointerdowncapture={noteFocus}
 		onfocusincapture={noteFocus}
 		{@attach attachFrame}

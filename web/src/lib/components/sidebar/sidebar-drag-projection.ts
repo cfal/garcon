@@ -1,10 +1,10 @@
-import type { ChatItemLayout } from '$lib/layout/chat-item-layout';
 import { clamp } from '$lib/utils/clamp';
 import {
 	estimateSidebarVirtualRowSize,
 	type SidebarVirtualChatRow,
 	type SidebarVirtualRow,
 } from '$lib/sidebar/display/sidebar-virtual-chat-list';
+import type { SidebarRowSizing } from '$lib/sidebar/display/sidebar-display-options';
 
 interface SidebarDropInstruction {
 	readonly targetChatId: string;
@@ -18,24 +18,9 @@ export function sortableRow(row: SidebarVirtualRow): SidebarVirtualChatRow | nul
 
 const ENTRY_ROW_THRESHOLD = 0.3;
 
-interface SidebarDragRowSizing {
-	readonly chatItemLayout: ChatItemLayout;
-	readonly showProjectPath: boolean;
-	readonly chatFontScale: number;
-}
-
 export interface FoldedSidebarDragBranch {
 	readonly rows: SidebarVirtualRow[];
 	readonly foldedCount: number;
-}
-
-function rowSize(row: SidebarVirtualRow, sizing: SidebarDragRowSizing): number {
-	return estimateSidebarVirtualRowSize(
-		row,
-		sizing.chatItemLayout,
-		sizing.showProjectPath,
-		sizing.chatFontScale,
-	);
 }
 
 function branchEnd(rows: readonly SidebarVirtualRow[], index: number): number {
@@ -97,7 +82,7 @@ export interface SidebarDragLayout {
 	readonly totalContentHeight: number;
 }
 
-export interface SidebarDragLayoutOptions extends SidebarDragRowSizing {
+export interface SidebarDragLayoutOptions extends SidebarRowSizing {
 	readonly includeWorkflowRuns: boolean;
 }
 
@@ -111,7 +96,8 @@ export function buildSidebarDragLayout(
 	if (!source) return null;
 	const eligibleIds = new Set(source.reorderScopeIds);
 	const offsets = [0];
-	for (const row of rows) offsets.push(offsets[offsets.length - 1] + rowSize(row, options));
+	for (const row of rows)
+		offsets.push(offsets[offsets.length - 1] + estimateSidebarVirtualRowSize(row, options));
 	let sourceBlockIndex = -1;
 	const blocks: SidebarDragBlock[] = [];
 	for (let index = 0; index < rows.length;) {

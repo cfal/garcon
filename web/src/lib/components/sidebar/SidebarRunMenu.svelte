@@ -82,7 +82,8 @@
 	}
 	let menuOpen = $state(false);
 	let rightClickPos = $state<{ x: number; y: number } | null>(null);
-	let isAtCursor = $derived(!isMobile && rightClickPos !== null);
+	let isAtCursor = $derived(rightClickPos !== null);
+	let cursorAnchorEl = $state<HTMLDivElement | null>(null);
 	let retainMenuContent = $state(false);
 	let menuFocusReturnTarget: HTMLButtonElement | null = null;
 	const cursorAnchorStyle = $derived(
@@ -95,9 +96,9 @@
 	});
 
 	export function handleRightClick(event: MouseEvent): void {
-		if (isMobile || busy) return;
+		if (event.defaultPrevented) return;
 		event.preventDefault();
-		if (!itemEl) return;
+		if (busy || !itemEl) return;
 		const rect = itemEl.getBoundingClientRect();
 		menuFocusReturnTarget = null;
 		rightClickPos = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -105,105 +106,122 @@
 	}
 </script>
 
-<div
-	class={isMobile
-		? 'flex self-stretch'
-		: isAtCursor
-			? 'absolute z-20'
-			: cn(
-					'absolute z-20',
-					workflowMenuAnchorClass,
-					hasAdditionalLines ? 'top-1' : 'top-1/2 -translate-y-1/2',
-				)}
-	style={isAtCursor ? cursorAnchorStyle : undefined}
+<DropdownMenu
+	bind:open={menuOpen}
+	onOpenChange={(open) => {
+		if (open) {
+			menuFocusReturnTarget = !isMobile && !isAtCursor ? menuTrigger : null;
+		} else {
+			rightClickPos = null;
+		}
+	}}
+	onOpenChangeComplete={(open) => {
+		if (!open && !menuOpen) retainMenuContent = false;
+	}}
 >
-	<DropdownMenu
-		bind:open={menuOpen}
-		onOpenChange={(open) => {
-			if (open) {
-				menuFocusReturnTarget = !isMobile && !isAtCursor ? menuTrigger : null;
-			} else {
-				rightClickPos = null;
-			}
-		}}
-		onOpenChangeComplete={(open) => {
-			if (!open && !menuOpen) retainMenuContent = false;
-		}}
-	>
-		<DropdownMenuTrigger
-			bind:ref={menuTrigger}
-			class={isMobile
-				? mobileMenuTriggerClass
-				: isAtCursor
-					? 'block w-px h-px opacity-0 pointer-events-none'
-					: menuTriggerClass}
-			tabindex={isAtCursor ? -1 : 0}
-			data-sidebar-touch-drag-ignore
-			data-sidebar-run-menu={run.runId}
-			aria-label={m.sidebar_run_menu({ name: run.name })}
-			disabled={busy}
-			oncontextmenu={isMobile ? undefined : handleRightClick}
-		>
-			{#if !isAtCursor}
-				<EllipsisVertical class={isMobile ? 'size-4' : 'size-3.5'} />
-			{/if}
-		</DropdownMenuTrigger>
-		{#if isMobile || menuOpen || retainMenuContent}
-			<DropdownMenuContent
-				align={isAtCursor ? 'start' : 'end'}
-				getFocusReturnTarget={() => menuFocusReturnTarget}
+	{#if isMobile}
+		<div class="flex self-stretch">
+			<DropdownMenuTrigger
+				bind:ref={menuTrigger}
+				class={mobileMenuTriggerClass}
+				data-sidebar-touch-drag-ignore
+				data-sidebar-run-menu={run.runId}
+				aria-label={m.sidebar_run_menu({ name: run.name })}
+				disabled={busy}
+				oncontextmenu={handleRightClick}
 			>
-				<SidebarBranchMenuItem
-					delegatedChatsCollapsed={row.sortable.branch || row.collapsible
-						? row.isCollapsed
-						: undefined}
-					onToggleDelegatedChats={row.collapsible ? () => controls.toggle(row.key) : undefined}
-				/>
-				{#if onMoveUp || onMoveDown}
-					{#if onMoveUp}
-						<DropdownMenuItem onclick={onMoveUp}
-							><ArrowUp class="size-4" />{m.sidebar_move_up()}</DropdownMenuItem
-						>
-					{/if}
-					{#if onMoveDown}
-						<DropdownMenuItem onclick={onMoveDown}
-							><ArrowDown class="size-4" />{m.sidebar_move_down()}</DropdownMenuItem
-						>
-					{/if}
-					<DropdownMenuSeparator />
+				<EllipsisVertical class="size-4" />
+			</DropdownMenuTrigger>
+		</div>
+		<div
+			bind:this={cursorAnchorEl}
+			aria-hidden="true"
+			class="pointer-events-none absolute z-20 size-px opacity-0"
+			style={cursorAnchorStyle}
+		></div>
+	{:else}
+		<div
+			class={isAtCursor
+				? 'absolute z-20'
+				: cn(
+						'absolute z-20',
+						workflowMenuAnchorClass,
+						hasAdditionalLines ? 'top-1' : 'top-1/2 -translate-y-1/2',
+					)}
+			style={isAtCursor ? cursorAnchorStyle : undefined}
+		>
+			<DropdownMenuTrigger
+				bind:ref={menuTrigger}
+				class={isAtCursor ? 'block w-px h-px opacity-0 pointer-events-none' : menuTriggerClass}
+				tabindex={isAtCursor ? -1 : 0}
+				data-sidebar-touch-drag-ignore
+				data-sidebar-run-menu={run.runId}
+				aria-label={m.sidebar_run_menu({ name: run.name })}
+				disabled={busy}
+				oncontextmenu={handleRightClick}
+			>
+				{#if !isAtCursor}
+					<EllipsisVertical class="size-3.5" />
 				{/if}
-				{#if !run.isArchived}
-					<DropdownMenuItem onSelect={() => void pin()}>
-						<Pin />
-						{run.isPinned ? m.sidebar_chats_unpin() : m.sidebar_chats_pin()}
-					</DropdownMenuItem>
-					{#if actions.archive}
-						<DropdownMenuItem onclick={() => openConfirmation('archive')}>
-							<Archive />
-							{m.workflow_archive()}
-						</DropdownMenuItem>
-					{/if}
-					<DropdownMenuSeparator />
+			</DropdownMenuTrigger>
+		</div>
+	{/if}
+	{#if isMobile || menuOpen || retainMenuContent}
+		<DropdownMenuContent
+			align={isAtCursor ? 'start' : 'end'}
+			customAnchor={isMobile && isAtCursor ? (cursorAnchorEl ?? undefined) : undefined}
+			getFocusReturnTarget={() => menuFocusReturnTarget}
+		>
+			<SidebarBranchMenuItem
+				delegatedChatsCollapsed={row.sortable.branch || row.collapsible
+					? row.isCollapsed
+					: undefined}
+				onToggleDelegatedChats={row.collapsible ? () => controls.toggle(row.key) : undefined}
+			/>
+			{#if onMoveUp || onMoveDown}
+				{#if onMoveUp}
+					<DropdownMenuItem onclick={onMoveUp}
+						><ArrowUp class="size-4" />{m.sidebar_move_up()}</DropdownMenuItem
+					>
 				{/if}
-				<DropdownMenuItem onclick={openDetails} data-sidebar-run-details-action={run.runId}>
-					<Info />
-					{m.sidebar_chats_details()}
+				{#if onMoveDown}
+					<DropdownMenuItem onclick={onMoveDown}
+						><ArrowDown class="size-4" />{m.sidebar_move_down()}</DropdownMenuItem
+					>
+				{/if}
+				<DropdownMenuSeparator />
+			{/if}
+			{#if !run.isArchived}
+				<DropdownMenuItem onSelect={() => void pin()}>
+					<Pin />
+					{run.isPinned ? m.sidebar_chats_unpin() : m.sidebar_chats_pin()}
 				</DropdownMenuItem>
-				<DropdownMenuItem
-					onclick={() => openConfirmation('rename')}
-					data-sidebar-run-rename-action={run.runId}
-				>
-					<Edit2 />
-					{m.sidebar_tooltips_edit_chat_name()}
-				</DropdownMenuItem>
-				{#if actions.delete}
-					<DropdownMenuSeparator />
-					<DropdownMenuItem variant="destructive" onclick={() => openConfirmation('delete')}>
-						<Trash2 />
-						{m.sidebar_tooltips_delete_chat()}
+				{#if actions.archive}
+					<DropdownMenuItem onclick={() => openConfirmation('archive')}>
+						<Archive />
+						{m.workflow_archive()}
 					</DropdownMenuItem>
 				{/if}
-			</DropdownMenuContent>
-		{/if}
-	</DropdownMenu>
-</div>
+				<DropdownMenuSeparator />
+			{/if}
+			<DropdownMenuItem onclick={openDetails} data-sidebar-run-details-action={run.runId}>
+				<Info />
+				{m.sidebar_chats_details()}
+			</DropdownMenuItem>
+			<DropdownMenuItem
+				onclick={() => openConfirmation('rename')}
+				data-sidebar-run-rename-action={run.runId}
+			>
+				<Edit2 />
+				{m.sidebar_tooltips_edit_chat_name()}
+			</DropdownMenuItem>
+			{#if actions.delete}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem variant="destructive" onclick={() => openConfirmation('delete')}>
+					<Trash2 />
+					{m.sidebar_tooltips_delete_chat()}
+				</DropdownMenuItem>
+			{/if}
+		</DropdownMenuContent>
+	{/if}
+</DropdownMenu>

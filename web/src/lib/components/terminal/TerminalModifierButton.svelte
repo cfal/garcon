@@ -29,6 +29,7 @@
 
 <button
 	type="button"
+	data-owns-pointer-focus
 	class={cn(
 		buttonVariants({ variant: 'outline', size: 'sm' }),
 		'relative px-2 text-xs has-[>svg]:px-2',

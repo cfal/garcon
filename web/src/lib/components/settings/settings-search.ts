@@ -83,6 +83,8 @@ export function settingsSearchEntries({
 			m.settings_tab_appearance(),
 			m.settings_theme_title(),
 			m.settings_ui_style(),
+			m.settings_ui_zoom(),
+			m.settings_display_density(),
 			m.settings_typography(),
 			m.settings_model_controls_left(),
 			m.settings_highlight_active_window(),
@@ -130,6 +132,7 @@ export function settingsSearchEntries({
 		...[
 			m.settings_tab_shortcuts(),
 			m.settings_chat_send_by_shift_enter(),
+			m.settings_chat_mobile_send_key(),
 			m.settings_shortcut_steer_with_ctrl_enter(),
 			m.settings_shortcut_send_message(),
 			m.settings_shortcuts_group_global(),

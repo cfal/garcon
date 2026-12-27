@@ -14,6 +14,8 @@ import { FakePrimaryConnection } from '$lib/ws/__tests__/fake-primary-connection
 import { BROWSER_MAX_TEXT_BYTES, type BrowserTab } from '$shared/browser';
 import BrowserSurface from '../BrowserSurface.svelte';
 import { BrowserSurfaceState } from '../browser-surface-state.svelte.js';
+import { BrowserViewerController } from '$lib/browser/viewer/browser-viewer-controller.svelte.js';
+import { bindIosContextMenuSuppression } from '$lib/components/layout/suppress-ios-context-menu.js';
 
 const harness = vi.hoisted(() => ({
 	registry: null as unknown,
@@ -230,6 +232,88 @@ describe('BrowserSurface', () => {
 				expect.objectContaining({ key: key.key, action: 'down' }),
 			);
 			await fireEvent.keyUp(input, { ...key, code: key.key });
+		}
+	});
+
+	it('keeps the hidden textarea focused and keys forwarding on canvas right-click and Ctrl+Click', async () => {
+		await mount(browserTab({ holder: 'user' }));
+		const send = vi.spyOn(registry, 'sendInput');
+		const releaseKeys = vi.spyOn(BrowserViewerController.prototype, 'releaseKeys');
+		const canvas = document.querySelector('canvas')!;
+		const input = document.querySelector('textarea')!;
+		const cleanup = bindIosContextMenuSuppression(true)!;
+		try {
+			expect(canvas.hasAttribute('data-owns-pointer-focus')).toBe(true);
+			input.focus();
+			expect(document.activeElement).toBe(input);
+
+			await fireEvent.pointerDown(canvas, {
+				button: 2,
+				pointerType: 'mouse',
+				pointerId: 1,
+			});
+			await fireEvent.mouseDown(canvas, { button: 2 });
+			expect(
+				canvas.dispatchEvent(
+					new MouseEvent('contextmenu', {
+						bubbles: true,
+						cancelable: true,
+						button: 2,
+					}),
+				),
+			).toBe(false);
+			expect(document.activeElement).toBe(input);
+			expect(releaseKeys).not.toHaveBeenCalled();
+
+			await fireEvent.keyDown(input, { key: 'ArrowDown', code: 'ArrowDown' });
+			expect(send).toHaveBeenCalledWith(
+				ref,
+				expect.objectContaining({ kind: 'key', key: 'ArrowDown', action: 'down' }),
+			);
+			await fireEvent.keyUp(input, { key: 'ArrowDown', code: 'ArrowDown' });
+			expect(document.activeElement).toBe(input);
+
+			await fireEvent.pointerDown(canvas, {
+				button: 0,
+				ctrlKey: true,
+				pointerType: 'mouse',
+				pointerId: 2,
+			});
+			await fireEvent.mouseDown(canvas, { button: 0, ctrlKey: true });
+			expect(
+				canvas.dispatchEvent(
+					new MouseEvent('contextmenu', {
+						bubbles: true,
+						cancelable: true,
+						button: 0,
+						ctrlKey: true,
+					}),
+				),
+			).toBe(false);
+			expect(document.activeElement).toBe(input);
+			expect(releaseKeys).not.toHaveBeenCalled();
+
+			send.mockClear();
+			await fireEvent.keyDown(input, { key: 'ArrowDown', code: 'ArrowDown' });
+			await fireEvent.keyUp(input, { key: 'ArrowDown', code: 'ArrowDown' });
+			expect(send).toHaveBeenCalledWith(
+				ref,
+				expect.objectContaining({ kind: 'key', key: 'ArrowDown', action: 'down' }),
+			);
+
+			expect(
+				await fireEvent.keyDown(input, {
+					key: 'Escape',
+					code: 'Escape',
+					shiftKey: true,
+				}),
+			).toBe(false);
+			expect(document.activeElement).toBe(
+				screen.getByRole('textbox', { name: 'Address' }),
+			);
+		} finally {
+			cleanup();
+			releaseKeys.mockRestore();
 		}
 	});
 

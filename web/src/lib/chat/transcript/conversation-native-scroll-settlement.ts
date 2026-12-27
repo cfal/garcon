@@ -45,6 +45,12 @@ export class ConversationNativeScrollSettlement {
 		this.#scheduleSettlement();
 	}
 
+	noteWheel(): void {
+		if (this.#touchDown) return;
+		this.#setActivity('coasting');
+		this.#scheduleSettlement();
+	}
+
 	noteScroll(): void {
 		if (this.#activity === 'coasting' && !this.#touchDown) this.#scheduleSettlement();
 	}

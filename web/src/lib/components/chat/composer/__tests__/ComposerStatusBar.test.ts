@@ -137,6 +137,22 @@ describe('ComposerStatusBar', () => {
 		expect(screen.queryByText('Loading Git status...')).toBeNull();
 	});
 
+	it.each([
+		{ ownsComposer: false, chatMaxWidth: 'none', expected: ['pb-2'], absent: ['lg:pb-4'] },
+		{ ownsComposer: false, chatMaxWidth: 'medium', expected: ['pb-2', 'lg:pb-4'], absent: [] },
+		{ ownsComposer: true, chatMaxWidth: 'none', expected: [], absent: ['pb-2', 'lg:pb-4'] },
+		{ ownsComposer: true, chatMaxWidth: 'medium', expected: [], absent: ['pb-2', 'lg:pb-4'] },
+	] as const)(
+		'applies non-focused quick tray bottom spacing for ownsComposer=$ownsComposer chatMaxWidth=$chatMaxWidth',
+		({ ownsComposer, chatMaxWidth, expected, absent }) => {
+			const { container } = renderBar({ chatMaxWidth, ownsComposer });
+			const dock = container.querySelector('[data-conversation-panel-status-dock]');
+			expect(dock).not.toBeNull();
+			for (const className of expected) expect(dock!.classList.contains(className)).toBe(true);
+			for (const className of absent) expect(dock!.classList.contains(className)).toBe(false);
+		},
+	);
+
 	it('keeps the processing announcement when the spinner no longer fits', async () => {
 		renderBar({ processing: { isVisible: true, status: null, onAbort: vi.fn() } });
 		const row = screen.getByRole('status');
@@ -381,7 +397,7 @@ describe('ComposerStatusBar', () => {
 		});
 
 		const menuClass = document.querySelector('[data-slot="popover-content"]')?.className ?? '';
-		expect(menuClass).toContain('w-[min(36rem,calc(100vw-2rem))]');
+		expect(menuClass).toContain('w-[min(36rem,calc(var(--app-width,100vw)-2rem))]');
 
 		const search = screen.getByRole('combobox', { name: 'Find a ref' });
 		await fireEvent.input(search, { target: { value: 'feature' } });
@@ -449,7 +465,7 @@ describe('ComposerStatusBar', () => {
 		const branchText = within(heading).getByText(longBranch);
 		const dialogClass = heading.closest('[data-slot="dialog-content"]')?.className ?? '';
 		const headerClass = heading.closest('[data-slot="dialog-header"]')?.className ?? '';
-		expect(dialogClass).toContain('w-[calc(100%-2rem)]');
+		expect(dialogClass).toContain('w-[calc(var(--app-width,100%)-2rem)]');
 		expect(dialogClass).toContain('sm:max-w-2xl');
 		expect(headerClass).toContain('min-w-0');
 		expect(headerClass).toContain('max-w-full');

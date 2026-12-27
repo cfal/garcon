@@ -3,6 +3,7 @@ import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 import type { PersistedChatOrderGroup } from '$shared/chat-order-contracts';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { SidebarEntry } from './sidebar-workflow-rows';
+import type { SidebarRowSizing } from './sidebar-display-options.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 export const SINGLE_LINE_CHAT_ROW_HEIGHT = 40;
@@ -175,34 +176,108 @@ export function sidebarDisplayRows(
 	);
 }
 
+type ResolvedRowSizing = {
+	chatItemLayout: ChatItemLayout;
+	showProjectPath: boolean;
+	chatFontScale: number;
+	uiScale: number;
+	densityScale: number;
+};
+
+function resolveRowSizing(
+	sizingOrLayout: SidebarRowSizing | ChatItemLayout,
+	showProjectPath: boolean,
+	chatFontScale: number,
+	uiScale: number,
+	densityScale: number,
+): ResolvedRowSizing {
+	if (typeof sizingOrLayout === 'string') {
+		return {
+			chatItemLayout: sizingOrLayout,
+			showProjectPath,
+			chatFontScale,
+			uiScale,
+			densityScale,
+		};
+	}
+	return {
+		chatItemLayout: sizingOrLayout.chatItemLayout,
+		showProjectPath: sizingOrLayout.showProjectPath,
+		chatFontScale: sizingOrLayout.chatFontScale,
+		uiScale: sizingOrLayout.uiScale ?? 1,
+		densityScale: sizingOrLayout.densityScale ?? 1,
+	};
+}
+
+export function estimateSidebarVirtualRowSize(
+	row: SidebarVirtualRow | undefined,
+	sizing: SidebarRowSizing,
+): number;
 export function estimateSidebarVirtualRowSize(
 	row: SidebarVirtualRow | undefined,
 	chatItemLayout: ChatItemLayout,
+	showProjectPath?: boolean,
+	chatFontScale?: number,
+	uiScale?: number,
+	densityScale?: number,
+): number;
+export function estimateSidebarVirtualRowSize(
+	row: SidebarVirtualRow | undefined,
+	sizingOrLayout: SidebarRowSizing | ChatItemLayout,
 	showProjectPath = false,
-	chatFontScale: number,
+	chatFontScale = 1,
+	uiScale = 1,
+	densityScale = 1,
 ): number {
+	const sizing = resolveRowSizing(
+		sizingOrLayout,
+		showProjectPath,
+		chatFontScale,
+		uiScale,
+		densityScale,
+	);
 	if (row?.type === 'executor-header') {
-		return EXECUTOR_HEADER_ROW_HEIGHT;
+		return Math.ceil(
+			(16 + (EXECUTOR_HEADER_ROW_HEIGHT - 16) * sizing.densityScale) * sizing.uiScale,
+		);
 	}
 	if (row?.type === 'project-header') {
-		return PROJECT_HEADER_ROW_HEIGHT;
+		return Math.ceil(
+			(16 + (PROJECT_HEADER_ROW_HEIGHT - 16) * sizing.densityScale) * sizing.uiScale,
+		);
 	}
 	if (row?.type === 'section-header') {
-		return SECTION_HEADER_ROW_HEIGHT;
+		return Math.ceil(
+			(14 + (SECTION_HEADER_ROW_HEIGHT - 14) * sizing.densityScale) * sizing.uiScale,
+		);
 	}
-	const scale = Math.max(1, chatFontScale);
-	const pathHeight =
-		showProjectPath && (row?.type === 'workflow-run' ? row.run : row?.chat)?.projectPath?.trim()
-			? PROJECT_PATH_LINE_HEIGHT
-			: 0;
-	switch (chatItemLayout) {
+	const textScale = Math.max(1, sizing.chatFontScale) * sizing.uiScale;
+	const hasPath = Boolean(
+		sizing.showProjectPath &&
+		(row?.type === 'workflow-run' ? row.run : row?.chat)?.projectPath?.trim(),
+	);
+	const pathText = hasPath ? 15 : 0;
+	const pathSpacing = hasPath ? PROJECT_PATH_LINE_HEIGHT - 15 : 0;
+	let baseText: number;
+	let baseSpacing: number;
+	switch (sizing.chatItemLayout) {
 		case 'single-line':
-			return Math.ceil((SINGLE_LINE_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 24;
+			baseSpacing = SINGLE_LINE_CHAT_ROW_HEIGHT - 24;
+			break;
 		case 'compact':
-			return Math.ceil((COMPACT_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 50;
+			baseSpacing = COMPACT_CHAT_ROW_HEIGHT - 50;
+			break;
 		case 'detailed':
-			return Math.ceil((DESKTOP_CHAT_ROW_HEIGHT + pathHeight) * scale);
+			baseText = 66;
+			baseSpacing = DESKTOP_CHAT_ROW_HEIGHT - 66;
+			break;
 	}
+	return Math.ceil(
+		(baseText + pathText) * textScale +
+			(baseSpacing + pathSpacing) * textScale * sizing.densityScale,
+	);
 }
 
 function snapCssPixel(value: number, pixelRatio: number): number {

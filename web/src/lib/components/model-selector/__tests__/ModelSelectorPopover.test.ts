@@ -853,7 +853,7 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		expect(await screen.findByText('Provider')).toBeTruthy();
 		expect(document.querySelector('[data-popover-content]')?.getAttribute('class')).toContain(
-			'w-[min(50rem,calc(100vw-1rem))]',
+			'w-[50rem]',
 		);
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Amp' }));
@@ -862,7 +862,7 @@ describe('ModelSelectorPopover', () => {
 			expect(screen.queryByText('Provider')).toBeNull();
 		});
 		expect(document.querySelector('[data-popover-content]')?.getAttribute('class')).toContain(
-			'w-[min(50rem,calc(100vw-1rem))]',
+			'w-[50rem]',
 		);
 		const listbox = await screen.findByRole('listbox', { name: 'Model' });
 		expect(within(listbox).getByText('Amp Medium')).toBeTruthy();
@@ -1125,7 +1125,7 @@ describe('ModelSelectorPopover', () => {
 		const contentClass = document
 			.querySelector('[data-slot="dialog-content"]')
 			?.getAttribute('class');
-		expect(contentClass).toContain('top-[var(--app-viewport-center-y)]');
+		expect(contentClass).toContain('top-[var(--app-viewport-center-y,50%)]');
 		expect(contentClass).toContain('translate-y-[-50%]');
 		expect(contentClass).toContain('safe-viewport-dialog');
 		expect(contentClass).toContain('h-[min(36rem,calc(var(--app-height)-1rem))]');

@@ -110,20 +110,49 @@ describe('SidebarSearchResults', () => {
 			const viewport = view.container.querySelector<HTMLElement>(
 				'[data-slot="search-dialog-results"]',
 			)!;
-			viewport.scrollTop = 1040;
+			viewport.scrollTop = 1100;
 			await fireEvent.scroll(viewport);
 			document.documentElement.dataset.interfaceFontSize = '20';
-			await waitFor(() => expect(viewport.scrollTop).toBe(1490));
+			await waitFor(() => expect(viewport.scrollTop).toBe(1580));
 			const row = view.container.querySelector<HTMLElement>('[data-search-dialog-virtual-row]')!;
-			expect(row.style.height).toBe('149px');
+			expect(row.style.height).toBe('158px');
 			expect(row.querySelector('[data-typography-chat-list]')).toBeNull();
-			viewport.scrollTop = 1490 + 130;
+			viewport.scrollTop = 1580 + 130;
 			await fireEvent.scroll(viewport);
 			document.documentElement.dataset.interfaceFontSize = 'default';
-			await waitFor(() => expect(viewport.scrollTop).toBeCloseTo(1040 + (130 / 149) * 104));
+			await waitFor(() => expect(viewport.scrollTop).toBeCloseTo(1100 + (130 / 158) * 110));
 		} finally {
 			view.unmount();
 			delete document.documentElement.dataset.interfaceFontSize;
+		}
+	});
+
+	it('scales virtual row height with display density and UI zoom without shrinking text lines', async () => {
+		const view = render(SidebarSearchResults, {
+			results: mergeSidebarSearchResults(makeChats(200)),
+			currentTime,
+			highlightedIndex: 0,
+			onSelectChat: vi.fn(),
+			onHighlightChange: vi.fn(),
+		});
+		try {
+			await tick();
+			const row = () =>
+				view.container.querySelector<HTMLElement>('[data-search-dialog-virtual-row]')!;
+			expect(row().style.height).toBe('110px');
+
+			document.documentElement.setAttribute('data-display-density', 'compact');
+			await waitFor(() => expect(row().style.height).toBe('106px'));
+
+			document.documentElement.setAttribute('data-display-density', 'comfortable');
+			await waitFor(() => expect(row().style.height).toBe('115px'));
+
+			document.documentElement.setAttribute('data-ui-zoom', '125');
+			await waitFor(() => expect(row().style.height).toBe('144px'));
+		} finally {
+			view.unmount();
+			document.documentElement.removeAttribute('data-display-density');
+			document.documentElement.removeAttribute('data-ui-zoom');
 		}
 	});
 	afterEach(() => {

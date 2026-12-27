@@ -23,10 +23,11 @@
 		localSettings: {
 			allowDirectChats: false,
 			sendByShiftEnter: false,
+			mobileSendKey: 'none',
 			composerInputMode: 'source',
 			snippetTrigger: ';;',
 		},
-		appShell: { isMobile: false, openSnippets: () => {} },
+		appShell: { isMobile: false, keyboardHeight: 0, openSnippets: () => {} },
 		modelCatalog: catalog,
 		executors,
 		remoteSettings,

@@ -586,6 +586,51 @@ describe('SidebarVirtualSortableChatList', () => {
 		await fireEvent.touchEnd(window, { touches: [], changedTouches: [press] });
 		expect(select).toHaveBeenCalledTimes(1);
 	});
+	it('sets data-sidebar-drag-active only after mobile touch drag activation and clears on end or cancel', async () => {
+		vi.useFakeTimers();
+		try {
+			const select = vi.fn();
+			render(SidebarVirtualSortableChatListHost, {
+				rows: makeRows(3),
+				isMobile: true,
+				viewportHeight: 640,
+				onEnterMultiSelect: select,
+			});
+			const list = document.querySelector<HTMLElement>('[data-sidebar-virtual-list]')!;
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			const press = touchAt(1, 20, 20);
+			const source = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]')!;
+			await fireEvent.touchStart(source, { touches: [press], changedTouches: [press] });
+			vi.advanceTimersByTime(200);
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			vi.advanceTimersByTime(160);
+			await tick();
+			expect(list.getAttribute('data-sidebar-drag-active')).toBe('true');
+
+			await fireEvent.touchCancel(window, { touches: [], changedTouches: [press] });
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			const secondPress = touchAt(2, 20, 20);
+			await fireEvent.touchStart(source, {
+				touches: [secondPress],
+				changedTouches: [secondPress],
+			});
+			vi.advanceTimersByTime(360);
+			await tick();
+			expect(list.getAttribute('data-sidebar-drag-active')).toBe('true');
+
+			await fireEvent.touchEnd(window, { touches: [], changedTouches: [secondPress] });
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+			expect(select).toHaveBeenCalledExactlyOnceWith('chat-0');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('preserves bottom fold padding through an insertion above the anchored target', async () => {
 		vi.useFakeTimers();
 		const chats = [
@@ -4502,7 +4547,7 @@ describe('workflow rows in the virtual sidebar list', () => {
 		await waitFor(() => expect(document.activeElement).toBe(trigger));
 	});
 
-	it('gives right-click and ellipsis identical items and keeps right-click off links and mobile', async () => {
+	it('gives right-click and ellipsis identical items and keeps right-click off links', async () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: [
 				makeWorkflowRunRow(makeSidebarRun(), { jumpChatIds: ['linked-0', 'linked-1', 'linked-2'] }),
@@ -4552,13 +4597,54 @@ describe('workflow rows in the virtual sidebar list', () => {
 		const mobileAction = document.querySelector<HTMLElement>(
 			'[data-sidebar-workflow-run="run-1"]',
 		)!;
-		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(true);
-		expect(
-			document
-				.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')
-				?.getAttribute('aria-expanded'),
-		).toBe('false');
+		const mobileTrigger = document.querySelector<HTMLElement>(
+			'[data-sidebar-run-menu="run-1"]',
+		)!;
+		const mobileInFlowWrapper = mobileTrigger.parentElement!;
+		const mobileInFlowWrapperClass = mobileInFlowWrapper.className;
+		const mobileTriggerClass = mobileTrigger.className;
+		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(false);
+		const mobileMenu = await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.parentElement).toBe(mobileInFlowWrapper);
+		expect(mobileInFlowWrapper.classList.contains('flex')).toBe(true);
+		expect(mobileInFlowWrapper.classList.contains('absolute')).toBe(false);
+		expect(within(mobileMenu).getByRole('menuitem', { name: 'Details' })).toBeTruthy();
+		expect(within(mobileMenu).getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+
+		await fireEvent.keyDown(mobileMenu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() =>
+			expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false'),
+		);
+		expect(mobileTrigger.tabIndex).toBe(0);
+		expect(mobileTrigger.querySelector('svg')).not.toBeNull();
+		expect(mobileInFlowWrapper.className).toBe(mobileInFlowWrapperClass);
+		expect(mobileTrigger.className).toBe(mobileTriggerClass);
+
+		await fireEvent.click(mobileTrigger);
+		await screen.findByRole('menu');
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('true');
+		expect(mobileTrigger.tabIndex).toBe(0);
+		expect(mobileTrigger.parentElement).toBe(mobileInFlowWrapper);
+		expect(mobileInFlowWrapper.classList.contains('flex')).toBe(true);
 	});
+
+	it.each([false, true])(
+		'applies coarse-pointer touch-callout suppression to virtual rows with isMobile=%s',
+		(isMobile) => {
+			const view = render(SidebarVirtualSortableChatListHost, {
+				rows: makeRows(1),
+				isMobile,
+			});
+			const row = view.container.querySelector<HTMLElement>(
+				'[data-sidebar-virtual-row="chat-0"]',
+			)!;
+			expect(row.className).toContain('any-pointer-coarse:[-webkit-touch-callout:none]');
+			expect(row.className.includes('select-none')).toBe(isMobile);
+			view.unmount();
+		},
+	);
 
 	it('uses hover and focus-visible without focus-within for desktop ellipsis and timestamp', async () => {
 		render(SidebarVirtualSortableChatListHost, {

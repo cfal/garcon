@@ -47,6 +47,16 @@ describe('composer Markdown worker', () => {
 		expect(await result).toBeNull();
 		expect(worker.terminate).toHaveBeenCalledOnce();
 	});
+	it('terminates a worker that never reports ready within the startup deadline', async () => {
+		const result = parseComposerMarkdownInWorker({ source: 'draft' }, new AbortController().signal);
+		const worker = FakeWorker.instances[0];
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(worker.terminate).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(await result).toBeNull();
+		expect(worker.terminate).toHaveBeenCalledOnce();
+	});
+
 	it('returns a parse that finishes within its deadline', async () => {
 		const result = parseComposerMarkdownInWorker({ source: 'draft' }, new AbortController().signal);
 		const worker = FakeWorker.instances[0];

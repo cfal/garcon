@@ -143,6 +143,7 @@
 		isActiveChat && 'bg-sidebar-chat-item-selected-bg',
 		(canMoveEarlier || canMoveLater) && 'cursor-grab active:cursor-grabbing',
 		isMobile && 'select-none [-webkit-touch-callout:none] [-webkit-user-select:none]',
+		'any-pointer-coarse:[-webkit-touch-callout:none]',
 		dragMode === 'workspace' && 'opacity-65',
 	)}
 	data-sidebar-drag-mode={dragMode}

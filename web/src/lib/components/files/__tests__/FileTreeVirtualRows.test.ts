@@ -600,4 +600,27 @@ describe('FileTreeVirtualRows', () => {
 
 		expect(sortEntries).toHaveBeenCalledTimes(callsAfterModelBuild);
 	});
+
+	it('binds column header height to zoomed virtual geometry rather than density spacing', async () => {
+		const { container } = renderRows(10);
+		try {
+			const treegrid = container.querySelector<HTMLElement>('[data-file-tree-grid]')!;
+			const header = container.querySelector<HTMLElement>('[data-file-tree-column-grid]')!;
+			expect(treegrid.style.getPropertyValue('--file-tree-header-height')).toBe('32px');
+			expect(header.classList.contains('h-[var(--file-tree-header-height,2rem)]')).toBe(true);
+			expect(header.classList.contains('h-8')).toBe(false);
+
+			document.documentElement.setAttribute('data-display-density', 'comfortable');
+			await Promise.resolve();
+			expect(treegrid.style.getPropertyValue('--file-tree-header-height')).toBe('32px');
+
+			document.documentElement.setAttribute('data-ui-zoom', '125');
+			await waitFor(() =>
+				expect(treegrid.style.getPropertyValue('--file-tree-header-height')).toBe('40px'),
+			);
+		} finally {
+			document.documentElement.removeAttribute('data-display-density');
+			document.documentElement.removeAttribute('data-ui-zoom');
+		}
+	});
 });

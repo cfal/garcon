@@ -213,8 +213,8 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			gitMutations: deps.gitMutations,
 			surfaceReservations: this.#reservedSurfaceIds,
 			windowReservations: this.#reservedWindowIds,
-			commitDestroyedRemovals: (surfaceIds, plan) =>
-				this.#presentation.commitDestroyedRemovals(surfaceIds, plan),
+			commitDestroyedRemovals: (surfaceIds, plan, resolveTarget) =>
+				this.#presentation.commitDestroyedRemovals(surfaceIds, plan, resolveTarget),
 			confirmClose: (request) => this.#confirmClose(request),
 			clearAttachmentError: (surfaceId) => this.#presentation.clearAttachmentError(surfaceId),
 			afterTerminalReleased: (terminalId) =>
@@ -522,8 +522,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	async closeSurface(surfaceId: string): Promise<boolean> {
 		const surface = this.layout.surface(surfaceId);
 		if (!surface || this.isSurfaceCloseBlocked(surfaceId)) return false;
-		const ownedFocus =
-			this.focusOwner.kind !== 'chat-list' && this.focusOwner.surfaceId === surfaceId;
 		this.#reservedSurfaceIds.add(surfaceId);
 		const lifecycle = {
 			files: this.#deps.files,
@@ -540,6 +538,8 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			const preparation = prepareSurfaceClose(lifecycle, [surface]);
 			lease = preparation instanceof Promise ? await preparation : preparation;
 			if (!lease) return false;
+			const ownedFocus =
+				this.focusOwner.kind !== 'chat-list' && this.focusOwner.surfaceId === surfaceId;
 			const { canPublish } = lease;
 			const sourceWindowId = this.#presentation.windowOf(surfaceId);
 			const wasDialog = this.layout.snapshot.dialogFileSurfaceId === surfaceId;
@@ -575,10 +575,19 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				surface.type === 'terminal'
 					? await this.#presentation.commit(removalPlan)
 					: await this.#presentation.commitDestroyedRemovals([surfaceId], removalPlan);
+			const focusRevisionAfterCommit = this.focusOwnerRevision;
+			const windowAfterCommit = this.currentWindowId;
+			const anchorAfterCommit = this.composerAnchorSurfaceId;
 			if (removalBlocked) return false;
 			if (wasDialog) this.#fileDialog.clearReturnSurface();
 			const disposal = disposeClosedSurface(lifecycle, surface);
 			if (disposal) await disposal;
+			if (
+				this.focusOwnerRevision !== focusRevisionAfterCommit ||
+				this.currentWindowId !== windowAfterCommit ||
+				this.composerAnchorSurfaceId !== anchorAfterCommit
+			)
+				return true;
 			if (!current) return true;
 			const shouldRestorePresentation = ownedFocus || wasDialog || mobileFallbackId !== null;
 			if (!shouldRestorePresentation) return true;
@@ -590,7 +599,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				(wasDialog ? this.#presentation.eligibleDesktopReturn(dialogReturnSurfaceId) : null) ??
 				sourceWindowActive ??
 				this.defaultActiveId;
-			if (fallbackSurfaceId === emptyChatSurfaceId) {
+			if (
+				fallbackSurfaceId === emptyChatSurfaceId ||
+				(fallbackSurfaceId === sourceWindowActive &&
+					this.layout.surface(fallbackSurfaceId)?.type === 'chat')
+			) {
 				this.#presentation.presentSurface(fallbackSurfaceId);
 				return true;
 			}

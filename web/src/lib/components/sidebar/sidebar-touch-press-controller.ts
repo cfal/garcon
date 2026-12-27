@@ -270,11 +270,7 @@ export class SidebarTouchPressController {
 	};
 
 	#contextMenu = (event: Event): void => {
-		if (
-			(this.#press && this.#press.phase.kind !== 'pending') ||
-			performance.now() < this.#suppressClickUntil
-		)
-			event.preventDefault();
+		event.preventDefault();
 	};
 
 	#click = (event: MouseEvent): void => {

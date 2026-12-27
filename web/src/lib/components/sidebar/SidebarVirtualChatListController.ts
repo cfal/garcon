@@ -1,5 +1,4 @@
 import type { Attachment } from 'svelte/attachments';
-import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import {
 	indexesInRange,
@@ -13,12 +12,12 @@ import {
 	estimateSidebarVirtualRowSize,
 	type SidebarVirtualRow,
 } from '../../sidebar/display/sidebar-virtual-chat-list.js';
+import type { SidebarRowSizing } from '../../sidebar/display/sidebar-display-options.js';
 
-interface SidebarVirtualGeometryUpdate {
+type ResolvedRowSizing = Required<SidebarRowSizing>;
+
+interface SidebarVirtualGeometryUpdate extends SidebarRowSizing {
 	readonly rows: readonly SidebarVirtualRow[];
-	readonly chatItemLayout: ChatItemLayout;
-	readonly showProjectPath: boolean;
-	readonly chatFontScale: number;
 	readonly preserveScrollOffset: boolean;
 }
 
@@ -27,10 +26,7 @@ export class SidebarVirtualChatListController {
 	readonly sizer: Attachment<HTMLElement>;
 
 	#virt: VirtualListController;
-	#lastEstimatedLayout: ChatItemLayout | undefined;
-
-	#lastShowProjectPath = false;
-	#lastChatFontScale = 1;
+	#lastSizing: ResolvedRowSizing | undefined;
 	#source: { keys: string[]; estimates: number[] } | undefined;
 
 	constructor() {
@@ -50,27 +46,36 @@ export class SidebarVirtualChatListController {
 	}
 
 	update(input: SidebarVirtualGeometryUpdate): void {
+		const sizing: ResolvedRowSizing = {
+			chatItemLayout: input.chatItemLayout,
+			showProjectPath: input.showProjectPath,
+			chatFontScale: input.chatFontScale,
+			uiScale: input.uiScale ?? 1,
+			densityScale: input.densityScale ?? 1,
+		};
+		const lastSizing = this.#lastSizing;
 		const sizingOptionsChanged =
-			this.#lastEstimatedLayout !== undefined &&
-			(this.#lastEstimatedLayout !== input.chatItemLayout ||
-				this.#lastShowProjectPath !== input.showProjectPath ||
-				this.#lastChatFontScale !== input.chatFontScale);
+			lastSizing !== undefined &&
+			(lastSizing.chatItemLayout !== sizing.chatItemLayout ||
+				lastSizing.showProjectPath !== sizing.showProjectPath ||
+				lastSizing.chatFontScale !== sizing.chatFontScale ||
+				lastSizing.uiScale !== sizing.uiScale ||
+				lastSizing.densityScale !== sizing.densityScale);
 		const source = this.#source;
 		if (
 			!sizingOptionsChanged &&
 			source?.keys.length === input.rows.length &&
 			input.rows.every(
 				(row, i) =>
-					row.key === source.keys[i] && this.#estimateRow(row, input) === source.estimates[i],
+					row.key === source.keys[i] &&
+					estimateSidebarVirtualRowSize(row, sizing) === source.estimates[i],
 			)
 		)
 			return;
-		this.#lastEstimatedLayout = input.chatItemLayout;
-		this.#lastShowProjectPath = input.showProjectPath;
-		this.#lastChatFontScale = input.chatFontScale;
+		this.#lastSizing = sizing;
 		const nextSource = {
 			keys: input.rows.map((row) => row.key),
-			estimates: input.rows.map((row) => this.#estimateRow(row, input)),
+			estimates: input.rows.map((row) => estimateSidebarVirtualRowSize(row, sizing)),
 		};
 		const nextKeys = new Set(nextSource.keys);
 		const needsAnchor = sizingOptionsChanged || !input.preserveScrollOffset;
@@ -126,15 +131,6 @@ export class SidebarVirtualChatListController {
 	destroy(): void {
 		this.#source = undefined;
 		this.#virt.destroy();
-	}
-
-	#estimateRow(row: SidebarVirtualRow, input: SidebarVirtualGeometryUpdate): number {
-		return estimateSidebarVirtualRowSize(
-			row,
-			input.chatItemLayout,
-			input.showProjectPath,
-			input.chatFontScale,
-		);
 	}
 
 	#anchor(nextKeys: ReadonlySet<string>) {

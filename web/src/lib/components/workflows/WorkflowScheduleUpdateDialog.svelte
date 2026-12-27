@@ -48,7 +48,7 @@
 {/snippet}
 
 <Dialog.Root open requestClose={() => { if (!review.savePending) onclose(); }}>
-	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-schedule-dialog data-workflow-schedule-review>
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] overflow-auto sm:max-w-3xl" data-workflow-schedule-dialog data-workflow-schedule-review>
 		<Dialog.Header>
 			<Dialog.Title>{m.workflow_schedule_review_title({ name: review.titleName })}</Dialog.Title>
 			<Dialog.Description>{m.workflow_schedule_review_description()}</Dialog.Description>

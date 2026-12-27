@@ -100,13 +100,13 @@
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
 	<Dialog.Content
-		class="h-dvh w-full max-w-full rounded-none border-0 p-6 sm:h-auto sm:max-w-md sm:rounded-lg sm:border"
+		class="h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none overflow-y-auto rounded-none border-0 p-6 sm:h-auto sm:max-h-[calc(var(--app-height,100dvh)-2rem)] sm:max-w-md sm:rounded-lg sm:border"
 	>
 		<Dialog.Header>
 			<Dialog.Title>{m.sidebar_saved_searches_manage_title()}</Dialog.Title>
 		</Dialog.Header>
 
-		<div class="space-y-1 min-h-[100px] max-h-[50vh] overflow-y-auto">
+		<div class="space-y-1 min-h-[100px] max-h-[calc(var(--app-height,100dvh)*0.5)] overflow-y-auto">
 			{#if searches.length === 0}
 				<div class="py-8 text-center text-sm text-muted-foreground">
 					{m.sidebar_saved_searches_empty()}

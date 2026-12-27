@@ -44,6 +44,19 @@ describe('settings search', () => {
 			section: 'Appearance',
 		});
 	});
+	it('finds the mobile send key and steering settings under Shortcuts', () => {
+		const entries = settingsSearchEntries();
+		expect(searchSettings(entries, 'mobile layout send key')).toContainEqual({
+			tab: 'shortcuts',
+			label: 'Send key (mobile layout)',
+			section: 'Shortcuts',
+		});
+		expect(searchSettings(entries, 'Cmd+Enter steer')).toContainEqual({
+			tab: 'shortcuts',
+			label: 'Steer with Ctrl+Enter or Cmd+Enter',
+			section: 'Shortcuts',
+		});
+	});
 	it('finds individual hidden tool call types under Behavior', () => {
 		expect(searchSettings(settingsSearchEntries(), 'web searches')).toContainEqual({
 			tab: 'behavior',

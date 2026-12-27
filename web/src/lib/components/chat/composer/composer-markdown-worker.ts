@@ -67,6 +67,7 @@ interface PendingWork {
 
 const pendingWork: PendingWork[] = [];
 const IDLE_TIMEOUT_MS = 30_000;
+const STARTUP_TIMEOUT_MS = 90_000;
 let activeWork: PendingWork | undefined;
 let worker: Worker | undefined;
 let ready = false;
@@ -81,7 +82,7 @@ function startNextWork(): void {
 	try {
 		worker ??= createWorker();
 		worker.postMessage(activeWork.request);
-		if (ready) armDeadline();
+		armDeadline();
 	} catch (error) {
 		console.error('Failed to start the composer Markdown worker', error);
 		finishActiveWork(null, true);
@@ -114,10 +115,19 @@ function createWorker(): Worker {
 }
 
 function armDeadline(): void {
-	const deadlineMs = activeWork?.deadlineMs;
-	if (deadlineMs !== undefined) {
-		deadline = setTimeout(() => finishActiveWork(null, true), deadlineMs);
+	clearDeadline();
+	const timeoutMs = ready ? activeWork?.deadlineMs : STARTUP_TIMEOUT_MS;
+	if (timeoutMs !== undefined) {
+		deadline = setTimeout(() => {
+			deadline = undefined;
+			finishActiveWork(null, true);
+		}, timeoutMs);
 	}
+}
+
+function clearDeadline(): void {
+	clearTimeout(deadline);
+	deadline = undefined;
 }
 
 function stopWorker(): void {
@@ -127,8 +137,7 @@ function stopWorker(): void {
 }
 
 function finishActiveWork(result: ComposerMarkdownResult | null, terminate: boolean): void {
-	clearTimeout(deadline);
-	deadline = undefined;
+	clearDeadline();
 	clearTimeout(idleTimer);
 	idleTimer = undefined;
 	const completed = activeWork;

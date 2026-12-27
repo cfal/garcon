@@ -5,6 +5,7 @@
 	import PromptComposer from '../PromptComposer.svelte';
 	import ComposerAvailabilityNotice from '../ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
+	import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 	import { chatDockFrameClass } from '$lib/chat/conversation/chat-max-width.js';
 	import AgentsButton from '../../AgentsButton.svelte';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
@@ -79,6 +80,7 @@
 		executors?: readonly ExecutorSnapshot[];
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
+		initialDrafts?: Record<string, string>;
 		currentSelectionMissing?: boolean;
 		projectPath?: string;
 		executionProjectPath?: string;
@@ -102,6 +104,9 @@
 		allowDirectChats?: boolean;
 		reduceMotion?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		inheritsQueuedOwner?: boolean;
 		steerWithCtrlEnter?: boolean;
 		chatMaxWidth?: ChatMaxWidth;
@@ -133,6 +138,7 @@
 		executors: executorSnapshots,
 		catalog,
 		selectedChatId = 'chat-1',
+		initialDrafts = {},
 		currentSelectionMissing = false,
 		projectPath = '/workspace/project',
 		executionProjectPath,
@@ -156,6 +162,9 @@
 		allowDirectChats = false,
 		reduceMotion = false,
 		sendByShiftEnter = false,
+		mobileSendKey = 'none',
+		isMobile = false,
+		keyboardHeight = 0,
 		inheritsQueuedOwner = false,
 		steerWithCtrlEnter = true,
 		chatMaxWidth = 'medium',
@@ -182,6 +191,11 @@
 
 	let composerNotice = $state.raw<ComposerAvailabilityNoticePresentation | null>(null);
 	const chatDrafts = new ChatDraftStore();
+	untrack(() => {
+		for (const [chatId, text] of Object.entries(initialDrafts)) {
+			chatDrafts.setText(chatId, text);
+		}
+	});
 	const composer = new ComposerState(chatDrafts, {
 		get activeChatId() {
 			return selectedChatId;
@@ -204,6 +218,12 @@
 	const agent = new AgentState();
 	const lifecycle = new ConversationLifecycleState();
 	const appShell = new AppShellStore();
+	appShell.isMobile = untrack(() => isMobile);
+	appShell.keyboardHeight = untrack(() => keyboardHeight);
+	$effect(() => {
+		appShell.isMobile = isMobile;
+		appShell.keyboardHeight = keyboardHeight;
+	});
 	let sidebarRecenterRequestCount = $state(0);
 	const unsubscribeSidebarRecenter = appShell.onSidebarRecenterRequested(() => {
 		sidebarRecenterRequestCount += 1;
@@ -367,6 +387,9 @@
 		},
 		get sendByShiftEnter() {
 			return sendByShiftEnter;
+		},
+		get mobileSendKey() {
+			return mobileSendKey;
 		},
 		get steerWithCtrlEnter() {
 			return steerWithCtrlEnter;

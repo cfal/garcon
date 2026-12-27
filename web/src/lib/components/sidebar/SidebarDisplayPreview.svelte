@@ -54,12 +54,7 @@
 	>
 		<div inert>
 			{#each displayRows as row (row.key)}
-				{@const height = estimateSidebarVirtualRowSize(
-					row,
-					options.chatItemLayout,
-					options.showProjectPath,
-					options.chatFontScale,
-				)}
+				{@const height = estimateSidebarVirtualRowSize(row, options)}
 				<div class="relative" style={`height:${height}px`}>
 					{#if row.type === 'executor-header'}<SidebarExecutorHeaderRow {row} preview />
 					{:else if row.type === 'project-header'}<SidebarProjectHeaderRow {row} preview />

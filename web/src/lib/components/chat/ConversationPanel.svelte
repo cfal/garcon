@@ -382,7 +382,7 @@
 			} else {
 				panel.scroll.noteUserScrollIntent(
 					intent.direction,
-					intent.touch === null ? 'other' : 'native-touch',
+					intent.nativeWheel ? 'native-wheel' : intent.touch === null ? 'other' : 'native-touch',
 				);
 			}
 		});
@@ -465,7 +465,12 @@
 		<ConversationPanelScrollControls {panel} {reserveMobileToolbar} />
 	</div>
 
-	<div bind:this={queueControlsContainer} class={queueShellClass}>
+	<div
+		bind:this={queueControlsContainer}
+		class={queueShellClass}
+		data-conversation-panel-queue
+		data-chat-max-width={localSettings.chatMaxWidth}
+	>
 		<div class={cn(dockFrameClass, 'flex min-h-0 flex-col')}>
 			<QueueControls
 				bind:this={queuePresentation}
@@ -498,6 +503,7 @@
 		<div
 			class={dockShellClass}
 			data-conversation-panel-notice
+			data-chat-max-width={localSettings.chatMaxWidth}
 		>
 			<div class={dockFrameClass}>
 				<ComposerAvailabilityNotice {...availabilityNotice} />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	SINGLE_LINE_CHAT_ROW_HEIGHT,
+	estimateSidebarVirtualRowSize,
 	type SidebarVirtualChatRow,
 	type SidebarVirtualProjectHeaderRow,
 	type SidebarVirtualRow,
@@ -291,6 +292,90 @@ describe('buildSidebarDragLayout', () => {
 		);
 		expect(layout(rows, '0').blocks).toHaveLength(2000);
 		expect(scope.reads).toBeLessThanOrEqual(2005);
+	});
+
+	it('scales cumulative block bounds and cursor drop thresholds by uiScale and densityScale', () => {
+		const ids = ['a', 'b', 'c'];
+		const scaledSizing = {
+			chatItemLayout: 'compact' as const,
+			showProjectPath: true,
+			chatFontScale: 1,
+			uiScale: 1.3,
+			densityScale: 1.25,
+		};
+		const rows: SidebarVirtualRow[] = [
+			sectionHeaderRow('s', 0),
+			...ids.map((id) =>
+				chatRow(id, {
+					reorderScopeIds: ids,
+					chat: chat(id, { projectPath: `/tmp/project-${id}` }),
+				}),
+			),
+		];
+		const sizeAt = (row: SidebarVirtualRow, uiScale: number, densityScale: number) =>
+			estimateSidebarVirtualRowSize(
+				row,
+				scaledSizing.chatItemLayout,
+				scaledSizing.showProjectPath,
+				scaledSizing.chatFontScale,
+				uiScale,
+				densityScale,
+			);
+		const headerSize = sizeAt(rows[0], scaledSizing.uiScale, scaledSizing.densityScale);
+		const [sizeA, sizeB, sizeC] = rows
+			.slice(1)
+			.map((row) => sizeAt(row, scaledSizing.uiScale, scaledSizing.densityScale));
+		const [unscaledHeader, unscaledA, unscaledB] = [
+			sizeAt(rows[0], 1, 1),
+			sizeAt(rows[1], 1, 1),
+			sizeAt(rows[2], 1, 1),
+		];
+		expect(headerSize).not.toBe(unscaledHeader);
+		expect(sizeA).not.toBe(unscaledA);
+		expect(sizeB).not.toBe(unscaledB);
+
+		const drag = buildSidebarDragLayout(rows, 'a', {
+			...scaledSizing,
+			includeWorkflowRuns: true,
+		})!;
+		const blockA = {
+			top: headerSize,
+			bottom: headerSize + sizeA,
+			height: sizeA,
+		};
+		const blockB = {
+			top: blockA.bottom,
+			bottom: blockA.bottom + sizeB,
+			height: sizeB,
+		};
+		expect(drag.blocks.map(({ top, bottom, height }) => ({ top, bottom, height }))).toEqual([
+			blockA,
+			blockB,
+			{ top: blockB.bottom, bottom: blockB.bottom + sizeC, height: sizeC },
+		]);
+		expect(drag.totalContentHeight).toBe(blockB.bottom + sizeC);
+		expect(drag.blocks[1]).toMatchObject({
+			enterTop: blockB.top + 0.3 * sizeB,
+			enterBottom: blockB.bottom - 0.3 * sizeB,
+		});
+
+		const grabY = sizeA / 2;
+		const shift = blockB.top + 0.3 * sizeB;
+		const unscaledShift = unscaledHeader + unscaledA + 0.3 * unscaledB;
+		expect(shift).not.toBe(unscaledShift);
+		const at = (contentY: number) =>
+			projectSidebarDrag(drag, { contentY, grabY, insideViewport: true });
+		expect(at(shift)).toMatchObject({
+			kind: 'origin',
+			instruction: null,
+			slot: { top: blockA.top, height: sizeA, state: 'origin' },
+		});
+		expect(at(shift + 0.01)).toMatchObject({
+			kind: 'target',
+			instruction: { targetChatId: 'b', closestEdge: 'bottom' },
+			displacement: { startIndex: 2, endIndex: 2, deltaY: -sizeA },
+			slot: { top: blockB.bottom - sizeA, height: sizeA, state: 'target' },
+		});
 	});
 });
 
