@@ -8,8 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     query::{
-        FIRST_PASS_LIMIT, SEARCH_QUERY_SCAN_BUDGET, SearchError, SearchIndexOptions,
-        SearchScanBudget, search_transcript_index_with,
+        SEARCH_QUERY_SCAN_BUDGET, SearchError, SearchIndexOptions, SearchScanBudget,
+        search_transcript_index_with,
     },
     schema::{
         ChunkBodyDecoder, ChunkBodyError, SEARCH_INDEX_CORRUPT, SEARCH_SCHEMA_INVALID,
@@ -56,7 +56,6 @@ struct Reader {
     decoder: ChunkBodyDecoder,
     searches: HashMap<u64, PendingSearch>,
     scan_budget: Duration,
-    first_pass_limit: Duration,
 }
 
 impl Default for Reader {
@@ -66,7 +65,6 @@ impl Default for Reader {
             decoder: ChunkBodyDecoder::default(),
             searches: HashMap::new(),
             scan_budget: SEARCH_QUERY_SCAN_BUDGET,
-            first_pass_limit: FIRST_PASS_LIMIT,
         }
     }
 }
@@ -192,7 +190,6 @@ impl Reader {
                 let budget = SearchScanBudget::new(
                     options.started.into_std(),
                     self.scan_budget,
-                    self.first_pass_limit,
                     move || sender.is_closed() || retiring.is_cancelled(),
                 );
                 let result = interruptible(connection, &budget, |connection| {

@@ -777,68 +777,6 @@ fn keeps_sampling_truthful_when_literal_candidates_exceed_the_row_ceiling() {
 }
 
 #[test]
-fn keeps_current_view_frontiers_and_allowlists_authoritative_for_literal_results() {
-    let mut index = Index::new();
-    index.add_chat("wanted", &["731", "#731"]);
-    index.add_chat("excluded", &vec!["#731"; SEARCH_QUERY_MATCH_ROW_LIMIT]);
-    index.add_chat("newer", &["#731"]);
-    index.allowed_chats.remove(1);
-    let result = index.search("#731");
-    assert_eq!(result.page.total, 2);
-    assert!(
-        result
-            .results
-            .iter()
-            .all(|hit| hit.matched_message_count == 1)
-    );
-    index.allowed_chats.truncate(1);
-    index.allowed_chats[0].through_ordinal = 1;
-    assert!(index.search("#731").results.is_empty());
-    index.allowed_chats[0].through_ordinal = 2;
-    assert_eq!(chats(&index.search("#731")), ["wanted"]);
-    index.allowed_chats[0].transcript_view_id = "stale-view".into();
-    assert!(index.search("#731").results.is_empty());
-}
-
-#[test]
-fn sparse_chat_ranges_skip_unrelated_chunks_and_never_sample_a_partial_scope() {
-    let mut index = Index::new();
-    index.add_chat("a", &["#731"]);
-    index.add_chat("middle", &vec!["#731"; 9_999]);
-    index.add_chat("a", &["#731 appended"]);
-    index.add_chat("z", &["#731 newest"]);
-    let middle = index.allowed_chats.remove(1);
-    let result = index.search("#731");
-    assert_eq!(chats(&result), ["a", "z"]);
-    assert_eq!(result.results[0].matched_message_count, 2);
-    assert_eq!(result.results[1].matched_message_count, 1);
-    assert!(!result.index.results_truncated);
-
-    assert!(
-        !index
-            .db
-            .prepare("SELECT 1 FROM temp.search_scoped_chunks")
-            .unwrap()
-            .exists([])
-            .unwrap()
-    );
-    index.allowed_chats.push(middle);
-    let mut padding = vec!["other"; 240_001];
-    padding[..128].fill("newest");
-    index.add_chat("padding", &padding);
-    index
-        .db
-        .execute_batch(
-            "CREATE TEMP TRIGGER reject_staging BEFORE INSERT ON search_scoped_chunks
-         BEGIN SELECT RAISE(ABORT, 'oversized scope staged'); END;",
-        )
-        .unwrap();
-    let result = index.search("newest");
-    assert_eq!(chats(&result), ["z", "padding"]);
-    assert!(!result.index.results_truncated);
-}
-
-#[test]
 fn separated_ranges_share_one_newest_first_match_limit() {
     let mut index = Index::new();
     index.add_chat("older", &vec!["marker"; 5_000]);

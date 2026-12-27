@@ -132,7 +132,8 @@ If one item is too large, skip it, or shorten long messages with `text_limit` in
 missing hits. `results_truncated` means only the newest matches were checked or
 only some snippets are missing because a row cap or the shared scan budget
 stopped at least one term. A missing
-hit proves nothing and `total` is a lower bound. Every returned chat still
+hit proves nothing and `total` is a lower bound. Snippets can be missing even
+when every term finished. Every returned chat still
 matches all terms. Use a rarer word or search single chats. When role filtering
 falls back to scanning individual matches, the index reports
 `results_truncated` after 12,000 candidates per term. Each hit has

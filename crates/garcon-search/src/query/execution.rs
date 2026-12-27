@@ -30,14 +30,12 @@ use crate::schema::{ChunkBodyDecoder, ChunkBodyError, read_counter};
 
 pub const SEARCH_QUERY_MATCH_ROW_LIMIT: usize = 10_000;
 pub(crate) const SEARCH_QUERY_SCAN_BUDGET: Duration = Duration::from_millis(3_500);
-pub(crate) const FIRST_PASS_LIMIT: Duration = Duration::from_millis(350);
 const HYDRATION_BUDGET: Duration = Duration::from_millis(4_500);
 
 #[derive(Clone)]
 pub(crate) struct SearchScanBudget {
     started: Instant,
     duration: Duration,
-    first_pass_limit: Duration,
     deadline: Arc<AtomicU64>,
     cancelled: Arc<dyn Fn() -> bool + Send + Sync>,
 }
@@ -46,13 +44,11 @@ impl SearchScanBudget {
     pub(crate) fn new(
         started: Instant,
         duration: Duration,
-        first_pass_limit: Duration,
         cancelled: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             started,
             duration,
-            first_pass_limit,
             deadline: Arc::new(AtomicU64::new(nanos(duration))),
             cancelled: Arc::new(cancelled),
         }
@@ -107,9 +103,11 @@ impl SearchScanBudget {
         self.set_relative(Duration::MAX);
     }
 
-    fn start_term(&self, remaining_terms: usize, maximum: Duration) {
-        let share = (self.remaining() / remaining_terms as u32).min(maximum);
-        self.set_relative(share);
+    fn start_term(&self, remaining_terms: usize, total_terms: usize) {
+        let reserve = (self.duration / (2 * total_terms as u32))
+            .min(Duration::from_millis(350))
+            .saturating_mul(remaining_terms.saturating_sub(1) as u32);
+        self.set_relative(self.remaining().saturating_sub(reserve));
     }
 
     fn hydrate(&self) {
@@ -220,8 +218,6 @@ struct TermMatch {
 struct TermMatches {
     matches: IndexMap<Key, TermMatch>,
     truncated: bool,
-    budget_cut: bool,
-    progress: usize,
 }
 
 const READ_CHUNK: &str = "SELECT body_zstd, role, timestamp FROM search_chunks WHERE id = ?";
@@ -292,6 +288,9 @@ fn stage_chunks(
     {
         return Ok(false);
     }
+    if budget.should_interrupt() {
+        return Err(interrupted());
+    }
     budget.lift();
     db.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS search_scoped_chunks (
@@ -348,7 +347,6 @@ fn term_matches(
         if budget.cut_by_budget() {
             return Ok(TermMatches {
                 truncated: true,
-                budget_cut: true,
                 ..TermMatches::default()
             });
         }
@@ -394,7 +392,6 @@ fn term_matches(
         .transpose()?;
     let mut matches = IndexMap::<Key, TermMatch>::new();
     let mut scanned = 0;
-    let mut processed = 0;
     let mut candidates = 0;
     let mut budget_cut = false;
     'ranges: for &(start, end) in ranges {
@@ -437,7 +434,6 @@ fn term_matches(
                     break 'ranges;
                 }
                 if row.get::<_, i64>(5)? != code {
-                    processed += 1;
                     continue;
                 }
             }
@@ -460,11 +456,9 @@ fn term_matches(
                     Err(error) => return Err(error),
                 };
                 if literal.first_span(&text).is_none() {
-                    processed += 1;
                     continue;
                 }
             }
-            processed += 1;
             let key = (row.get(1)?, row.get(2)?);
             let group = matches.entry(key).or_insert_with(|| TermMatch {
                 rank: candidate.rank,
@@ -476,12 +470,7 @@ fn term_matches(
     }
     let truncated =
         budget_cut || scanned > ROLE_SCAN_LIMIT || candidates > SEARCH_QUERY_MATCH_ROW_LIMIT;
-    Ok(TermMatches {
-        matches,
-        truncated,
-        budget_cut,
-        progress: processed,
-    })
+    Ok(TermMatches { matches, truncated })
 }
 
 fn by_rank(left: f64, right: f64) -> Ordering {
@@ -624,42 +613,18 @@ fn scan_terms(
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<Vec<TermMatches>, SearchError> {
     let mut matches = Vec::with_capacity(terms.len());
-    let mut unfinished = Vec::new();
     for (index, term) in terms.iter().enumerate() {
-        let maximum = if terms.len() == 1 {
-            SEARCH_QUERY_SCAN_BUDGET
-        } else {
-            budget.first_pass_limit
-        };
-        budget.start_term(terms.len() - index, maximum);
-        let found = match term_matches(db, ranges, staged, role, term, budget, decoder) {
-            Ok(found) => found,
-            Err(error) if budget.interrupted_search(&error) => TermMatches {
-                truncated: true,
-                budget_cut: true,
-                ..TermMatches::default()
+        budget.start_term(terms.len() - index, terms.len());
+        matches.push(
+            match term_matches(db, ranges, staged, role, term, budget, decoder) {
+                Ok(found) => found,
+                Err(error) if budget.interrupted_search(&error) => TermMatches {
+                    truncated: true,
+                    ..TermMatches::default()
+                },
+                Err(error) => return Err(error),
             },
-            Err(error) => return Err(error),
-        };
-        if found.budget_cut {
-            unfinished.push(index);
-        }
-        matches.push(found);
-    }
-    for (position, index) in unfinished.iter().copied().enumerate() {
-        budget.start_term(unfinished.len() - position, SEARCH_QUERY_SCAN_BUDGET);
-        let retry = match term_matches(db, ranges, staged, role, &terms[index], budget, decoder) {
-            Ok(found) => found,
-            Err(error) if budget.interrupted_search(&error) => TermMatches {
-                truncated: true,
-                budget_cut: true,
-                ..TermMatches::default()
-            },
-            Err(error) => return Err(error),
-        };
-        if !retry.budget_cut || retry.progress > matches[index].progress {
-            matches[index] = retry;
-        }
+        );
     }
     Ok(matches)
 }
@@ -668,12 +633,7 @@ pub fn search_transcript_index_v1(
     db: &mut Connection,
     options: SearchIndexOptions<'_>,
 ) -> Result<SearchIndexResult, SearchError> {
-    let budget = SearchScanBudget::new(
-        Instant::now(),
-        SEARCH_QUERY_SCAN_BUDGET,
-        FIRST_PASS_LIMIT,
-        || false,
-    );
+    let budget = SearchScanBudget::new(Instant::now(), SEARCH_QUERY_SCAN_BUDGET, || false);
     let progress = budget.clone();
     db.progress_handler(1000, Some(move || progress.should_interrupt()))?;
     let result =
@@ -761,26 +721,37 @@ pub(crate) fn search_transcript_index_with(
     }
 
     budget.stage();
-    let ranges = match candidate_ranges(&snapshot, allowed.len()) {
-        Ok(ranges) => ranges,
-        Err(error) if budget.interrupted_by_budget(&error) => {
-            vec![(i64::MIN, i64::MAX)]
+    let no_scan_time = budget.should_interrupt();
+    if no_scan_time && !budget.cut_by_budget() {
+        return Err(interrupted().into());
+    }
+    let ranges = if no_scan_time {
+        vec![(i64::MIN, i64::MAX)]
+    } else {
+        match candidate_ranges(&snapshot, allowed.len()) {
+            Ok(ranges) => ranges,
+            Err(error) if budget.interrupted_by_budget(&error) => vec![(i64::MIN, i64::MAX)],
+            Err(error) => return Err(error.into()),
         }
-        Err(error) => return Err(error.into()),
     };
     let role = options
         .role
         .and_then(|role| crate::schema::role_code(&role.into()));
-    let covered = match crate::schema::has_role_index(&snapshot) {
-        Ok(covered) => role.is_some() && covered,
-        Err(error) if budget.interrupted_by_budget(&error) => false,
-        Err(error) => return Err(error.into()),
+    let covered = if no_scan_time {
+        false
+    } else {
+        match crate::schema::has_role_index(&snapshot) {
+            Ok(covered) => role.is_some() && covered,
+            Err(error) if budget.interrupted_by_budget(&error) => false,
+            Err(error) => return Err(error.into()),
+        }
     };
-    let eligible = covered
-        || allowed.len() <= MAX_SCOPED_CHATS
-            && ranges.iter().any(|(start, end)| {
-                end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
-            });
+    let eligible = !no_scan_time
+        && (covered
+            || allowed.len() <= MAX_SCOPED_CHATS
+                && ranges.iter().any(|(start, end)| {
+                    end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
+                }));
     let mut staged = false;
     if eligible {
         match has_enough_hits_to_stage(&snapshot, &ranges, &terms) {
@@ -805,10 +776,11 @@ pub(crate) fn search_transcript_index_with(
         budget,
         decoder,
     )?;
-    budget.hydrate();
     if staged {
+        budget.lift();
         snapshot.execute("DELETE FROM temp.search_scoped_chunks", [])?;
     }
+    budget.hydrate();
     let ordered = coverage(&matches, &allowed, options.order);
     page.total = ordered.len() as u64;
     let start = (offset.min(page.total)) as usize;

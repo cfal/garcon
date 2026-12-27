@@ -151,29 +151,30 @@ fn scan_budget_preserves_partial_multi_term_results_and_reader_reuse() {
         scan_budget: Duration::from_nanos(1),
         ..Reader::default()
     };
-    let mut budget = Duration::from_nanos(1);
-    reader.first_pass_limit = Duration::ZERO;
-    let result = loop {
-        reader.scan_budget = budget;
-        let result = search(&mut reader, 1, "\"alpha\" \"rare\"", allowed_chats()).unwrap();
-        if !result.results.is_empty() && result.index.results_truncated {
-            break result;
-        }
+    for (request_id, text) in [(1, "\"alpha\" \"rare\""), (2, "\"rare\" \"alpha\"")] {
+        let mut budget = Duration::from_nanos(1);
+        let result = loop {
+            reader.scan_budget = budget;
+            let result = search(&mut reader, request_id, text, allowed_chats()).unwrap();
+            if !result.results.is_empty() && result.index.results_truncated {
+                break result;
+            }
+            assert!(
+                budget < Duration::from_secs(30),
+                "no partial result: {result:?}"
+            );
+            budget *= 2;
+        };
+        assert_eq!(result.page.total, result.results.len() as u64);
+        assert!(result.page.total <= 12);
         assert!(
-            budget < Duration::from_secs(30),
-            "no partial result: {result:?}"
+            result
+                .results
+                .iter()
+                .flat_map(|hit| &hit.snippets)
+                .all(|snippet| snippet.text.contains("rare") && snippet.text.contains("alpha"))
         );
-        budget *= 2;
-    };
-    assert_eq!(result.page.total, result.results.len() as u64);
-    assert!(result.page.total <= 12);
-    assert!(
-        result
-            .results
-            .iter()
-            .flat_map(|hit| &hit.snippets)
-            .all(|snippet| snippet.text.contains("rare") && snippet.text.contains("alpha"))
-    );
+    }
 
     reader.scan_budget = Duration::from_secs(30);
     for (request_id, text, expected) in [
@@ -282,6 +283,12 @@ fn author_filter_cut_and_reader_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     seed_filtered_scan(&path);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "UPDATE search_chunks SET role=CASE WHEN id%2=0 THEN 0 ELSE 1 END WHERE chat_id='outside'",
+    )
+    .unwrap();
+    drop(db);
     let mut reader = Reader {
         db: Some(open_search_read_database(&path).unwrap()),
         scan_budget: Duration::from_nanos(1),
@@ -291,7 +298,7 @@ fn author_filter_cut_and_reader_reuse() {
     scope.push(TranscriptSearchAllowedChat {
         chat_id: "outside".into(),
         transcript_view_id: "view".into(),
-        through_ordinal: 200_000,
+        through_ordinal: 9_000,
     });
     let mut budget = Duration::from_nanos(1);
     loop {
@@ -304,7 +311,7 @@ fn author_filter_cut_and_reader_reuse() {
             Some(ChatSearchRole::Assistant),
         )
         .unwrap();
-        if result.index.results_truncated {
+        if result.index.results_truncated && !result.results.is_empty() {
             break;
         }
         assert!(budget < Duration::from_secs(30), "author scan was not cut");

@@ -426,10 +426,10 @@ materializes at most 10,000 newest matching derived rows and sets
 before reader acquisition. Staging gets at most one third of the time left and
 falls back to the ordinary ranges when interrupted. Once its probe succeeds,
 the staging write runs with only cancellation able to interrupt it, so a budget
-interrupt cannot roll back the read snapshot. Single clauses use the full
-remaining budget. Multiple clauses first get short tries capped at 350 ms;
-unfinished clauses are scanned again from the start
-with shares of the remaining time, and the farther of the two samples wins.
+interrupt cannot roll back the read snapshot. Each clause is scanned once. Its
+deadline is the time left minus a reserve for every later clause, capped at
+350 ms per clause or the total budget divided by twice the clause count. No
+clause is scanned twice, and unused time remains available to later clauses.
 Literal verification runs in the same row loop and share. Snippet hydration has
 a separate 4.5-second ceiling and omits only unfinished snippets, never the
 rest of the selected chats. Caller cancellation and worker retirement still
@@ -2409,10 +2409,10 @@ model context, carryover, or export.
   before reader acquisition. Staging is capped at one third of the remaining
   time and falls back when interrupted. Successful staging probes finish their
   writes with only cancellation able to interrupt them, preserving the read
-  snapshot. Each clause gets a short first try;
-  unfinished clauses retry from the start with shares of the remaining time,
-  keeping whichever attempt got farther. Literal verification stays inside
-  those scans. Ranking, clause intersection, and result counts therefore
+  snapshot. Every clause gets one deadline: the time left minus a reserve for
+  every later clause, capped at 350 ms per clause or the total budget divided
+  by twice the clause count. No clause is scanned twice. Literal verification
+  stays inside those scans. Ranking, clause intersection, and result counts therefore
   describe a bounded recent sample rather than an unbounded complete match
   set, and every returned chat still intersects every retained clause sample.
   Snippet hydration stops at 4.5 seconds but retains every selected chat and
@@ -3445,7 +3445,7 @@ relevant-entry definition under the 10.2 obligation.
 | Native session used externally while Garcon is idle | Expected, not a violation; a later active newest-history load may warn, and manual reload adopts it. |
 | Chat deletion | Tombstone first; the ledger connection closes before the chat directory is removed. |
 | HTTP client abort or five-second search deadline during synchronous reader work | Caller cancellation aborts the request. A deadline returns `SEARCH_TIMEOUT`. Both close the reply channel, so the SQLite progress handler interrupts the query. The peer stays available and the reader returns to the pool when it finishes handling the request. |
-| The shared 3.5-second clause-scan budget expires | The SQLite progress handler interrupts the current scan unless cancellation or retirement already requested the interrupt. Staging falls back to ordinary ranges. The reader keeps the farther newest-first sample of each clause's first try and retry, returns `resultsTruncated: true`, and leaves the connection usable. Literal verification is inside the same budget. |
+| The shared 3.5-second clause-scan budget expires | The SQLite progress handler interrupts the current scan unless cancellation or retirement already requested the interrupt. Staging falls back to ordinary ranges. Each clause has one deadline that preserves a reserve for every later clause, so no clause is scanned twice. The reader returns `resultsTruncated: true` and leaves the connection usable. Literal verification is inside the same budget. |
 | Snippet hydration reaches 4.5 seconds from request start | The reader returns `resultsTruncated: true`, retains every chat selected for the page, and omits only the snippets that have not finished. Totals and continuation offsets still describe those chats. |
 | A compiled search clause has more than 10,000 matching rows | The reader consumes only the 10,000 newest rows plus the successor probe and returns `resultsTruncated: true`; the UI discloses that recent-match sampling occurred. |
 
@@ -3519,9 +3519,8 @@ Every deliberate gap, in one place, so it is not "fixed" later:
     while allowing the chat and its current binding to remain usable.
 18. A query clause matching more than 10,000 derived rows is evaluated over
     only its newest 10,000 matches. The shared 3.5-second deadline can cut a
-    clause scan earlier; the short first tries and remaining-time retries do
-    not guarantee completion even when all clauses together would need less
-    time than the budget. Multi-clause intersection, ranking, counts, and
+    clause scan earlier; each clause's deadline preserves a reserve for every
+    later clause and no clause is scanned twice. Multi-clause intersection, ranking, counts, and
     snippets can therefore omit older qualifying chats or rows. The response
     and UI disclose this with `resultsTruncated`; queries that finish within
     the deadline and below the cap remain complete. This bounded degradation

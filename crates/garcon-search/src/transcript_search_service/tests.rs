@@ -1217,6 +1217,28 @@ async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
 }
 
 #[tokio::test]
+async fn reader_originated_timeout_is_counted_and_logged() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let signal = CancellationToken::new();
+            let mut request = search_request(CHAT, 20, &signal);
+            request.search.started = tokio::time::Instant::now() - Duration::from_secs(5);
+            assert!(matches!(
+                service.search(request).await,
+                Err(SearchServiceError::Timeout)
+            ));
+            assert_eq!(service.query_stats().timed_out, 1);
+            assert_eq!(logs.timeouts().len(), 1);
+            service.close().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_stale_cancellation_does_not_retire_the_replacement_reader() {
     LocalSet::new()
         .run_until(async {
