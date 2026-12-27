@@ -114,17 +114,21 @@ pub(crate) async fn connect_server(
         return Err("Server connections are unavailable in the Android build-only preview.".into());
     }
     let deployment = Deployment::parse(&url)?;
-    let id = if mode == ConnectionMode::SingleWebview {
+    let (id, attempt_generation) = if mode == ConnectionMode::SingleWebview {
         let mut host = locked(app.state::<Host>().inner())?;
-        begin_single_webview(
+        let id = begin_single_webview(
             &mut host,
             generation,
             deployment.clone(),
             name,
             app.config().build.dev_url.as_ref(),
-        )?
+        )?;
+        (id, host.generation)
     } else {
-        locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?
+        (
+            locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?,
+            0,
+        )
     };
     if mode == ConnectionMode::SingleWebview {
         let result = window
@@ -133,16 +137,15 @@ pub(crate) async fn connect_server(
         if result.is_ok() {
             #[cfg(target_os = "ios")]
             {
-                let generation = locked(app.state::<Host>().inner())?.generation;
-                crate::ios_webview::arm_connection_timeout(&app, id, generation);
+                crate::ios_webview::arm_connection_timeout(&app, id, attempt_generation);
             }
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
                 crate::switcher::CHOOSER_UPDATE_EVENT
             ));
         } else {
-            let generation = locked(app.state::<Host>().inner())?.generation;
-            let _ = locked(app.state::<Host>().inner())?.cancel_attempt_if_current(id, generation);
+            let _ = locked(app.state::<Host>().inner())?
+                .cancel_attempt_if_current(id, attempt_generation);
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
                 crate::switcher::CHOOSER_UPDATE_EVENT
@@ -213,13 +216,15 @@ pub(crate) fn cancel_connection(
     launcher(&window)?;
     let mode = connection_mode(std::env::consts::OS);
     if mode == ConnectionMode::SingleWebview {
-        locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
-        #[cfg(target_os = "ios")]
-        crate::ios_webview::stop_loading(&window);
-        let _ = window.eval(format!(
-            "window.dispatchEvent(new Event('{}'));",
-            crate::switcher::CHOOSER_UPDATE_EVENT
-        ));
+        let cancelled = locked(app.state::<Host>().inner())?.cancel_single_webview_attempt(id)?;
+        if cancelled {
+            #[cfg(target_os = "ios")]
+            crate::ios_webview::stop_loading(&window);
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_UPDATE_EVENT
+            ));
+        }
         return Ok(());
     }
     #[cfg(desktop)]

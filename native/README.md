@@ -347,10 +347,14 @@ records the authoritative committed URL. A synchronous navigation error cancels
 immediately; otherwise a ten-second no-commit timer marks the attempt failed with
 **The server did not respond in time.**, stops the in-flight load, and exposes
 working **Retry** and **Cancel** controls without a **Show page** action. Cancel
-also stops loading and clears the attempt. Retry dispatches a fresh attempt with
-a new identity and timeout. `garcon-chooser-update` refreshes these states while
-preserving the visible form's edited URL and name. External prompts and keyboard
-activation require that committed deployment, never a provisional
+also stops loading and clears the attempt. It is idempotent across IPC fallback
+retries, so a duplicate cancellation is a no-op rather than an error. Retry
+dispatches a fresh attempt with a new identity and timeout. Servers that need
+more than ten seconds for an initial response require Retry to start a fresh
+request. The local launcher remains reloadable while an attempt is uncommitted or
+timed out, including after WebContent process recovery. `garcon-chooser-update`
+refreshes these states while preserving the visible form's edited URL and name.
+External prompts and keyboard activation require that committed deployment, never a provisional
 `WKWebView.URL`.
 
 **Open server** starts a staged launcher return and finalizes only when a local
@@ -362,9 +366,11 @@ the stage instead. If the launcher commits after that timeout, the host still
 reconciles to a functional chooser and clears any uncommitted attempt or stale
 active window. Late or orphaned remote commits that do not belong to the current
 attempt/deployment are stopped or replaced by a return to the launcher, including
-late server A commits after a retry to server B. **Reload** uses the committed
-current URL with the deployment base as fallback and has equivalent no-commit
-recovery. Cancel and Escape cannot hide the only iOS window. Exiting and
+late server A commits after a retry to server B. **Reload** targets the committed
+document's validated live same-document route and falls back to the last
+validated route or committed URL during a provisional full navigation or when
+unavailable, never an uncommitted provisional target. It has equivalent
+revision-fenced no-commit recovery. Cancel and Escape cannot hide the only iOS window. Exiting and
 reopening the app remains the recovery path when the WebView itself is unusable. Physical failed-load, retry, and background/resume
 behavior still requires device verification.
 
@@ -373,11 +379,12 @@ behavior still requires device verification.
 Garcon's `history.pushState` and SvelteKit `goto` change `WKWebView.URL` without a
 `didCommitNavigation` event. The last real document commit remains proof of the
 active deployment while the live same-document route changes. Native steering
-and Reload accept any current URL inside that deployment's origin/mount, so chat
-routes keep working and Reload stays on the current chat instead of returning to
-the initial route. Out-of-mount or uncommitted provisional URLs remain rejected.
-A real document commit replaces this state and fences older shortcut updates and
-external alerts.
+accepts any current URL inside that deployment's origin/mount. Reload targets the
+validated live same-document route, falling back to the last validated route or
+committed URL when a provisional full navigation is in flight or the live URL is
+unavailable. An uncommitted provisional target is never used. Out-of-mount or
+uncommitted provisional URLs remain rejected for steering. A real document commit
+replaces this state and fences older shortcut updates and external alerts.
 
 ## Chooser Contract
 
@@ -411,9 +418,10 @@ fenced by deployment and document generations handles a missing commit and
 restores the latest desired shortcut state. An in-mount commit supersedes the
 stage, while a late launcher commit still reconciles the host to the chooser.
 Finalization clears only active state, preserves the saved server selection, and
-advances the generation. Reload captures the committed current URL, falling back
-to the deployment base URL when needed, and revisits it only if identity and both
-revisions remain current. Readiness remains an advisory no-op for this
+advances the generation. Reload targets the committed document's validated live
+same-document route and falls back to the last validated route or committed URL
+during a provisional full navigation or when unavailable, never an uncommitted
+provisional target. It revisits only if identity and both revisions remain current. Readiness remains an advisory no-op for this
 single-WebView flow. The iOS adapter omits `titlebar`.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` capability. This avoids wildcard remote ACLs and

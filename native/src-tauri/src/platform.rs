@@ -49,11 +49,13 @@ pub(crate) fn main_navigation_allowed(
 pub(crate) fn single_webview_navigation(
     active: Option<&Deployment>,
     chooser_return_pending: bool,
+    attempt_pending: bool,
     url: &Url,
     dev_url: Option<&Url>,
 ) -> SingleWebviewNavigation {
     if is_reserved_launcher_origin(url, dev_url) {
-        return if (active.is_none() || chooser_return_pending) && launcher_url_allowed(url, dev_url)
+        return if (active.is_none() || chooser_return_pending || attempt_pending)
+            && launcher_url_allowed(url, dev_url)
         {
             SingleWebviewNavigation::Allow
         } else {
@@ -246,17 +248,18 @@ mod tests {
         ] {
             let url = Url::parse(request).unwrap();
             assert_eq!(
-                single_webview_navigation(Some(&deployment), false, &url, None),
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
                 expected
             );
             assert_eq!(
-                single_webview_navigation(None, false, &url, None),
+                single_webview_navigation(None, false, false, &url, None),
                 SingleWebviewNavigation::Deny
             );
         }
         assert_eq!(
             single_webview_navigation(
                 Some(&deployment),
+                false,
                 false,
                 &Url::parse("garcon-host://switch-server/?other=1").unwrap(),
                 None,
@@ -274,12 +277,12 @@ mod tests {
         ] {
             let url = Url::parse(input).unwrap();
             assert_eq!(
-                single_webview_navigation(Some(&deployment), false, &url, None),
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
                 SingleWebviewNavigation::PromptExternal,
                 "{input}"
             );
             assert_eq!(
-                single_webview_navigation(None, false, &url, None),
+                single_webview_navigation(None, false, false, &url, None),
                 SingleWebviewNavigation::Deny,
                 "{input}"
             );
@@ -287,6 +290,7 @@ mod tests {
         assert_eq!(
             single_webview_navigation(
                 Some(&deployment),
+                false,
                 false,
                 &Url::parse("https://synthetic.test/mount/chat/1").unwrap(),
                 None,
@@ -305,6 +309,7 @@ mod tests {
             assert_eq!(
                 single_webview_navigation(
                     Some(&deployment),
+                    false,
                     false,
                     &Url::parse(input).unwrap(),
                     None,
@@ -331,6 +336,7 @@ mod tests {
                 single_webview_navigation(
                     Some(&deployment),
                     false,
+                    false,
                     &Url::parse(input).unwrap(),
                     None,
                 ),
@@ -342,6 +348,7 @@ mod tests {
         assert_eq!(
             single_webview_navigation(
                 Some(&deployment),
+                false,
                 false,
                 &Url::parse(&overlong).unwrap(),
                 None,
@@ -362,6 +369,7 @@ mod tests {
                 single_webview_navigation(
                     Some(&deployment),
                     false,
+                    false,
                     &Url::parse(input).unwrap(),
                     None,
                 ),
@@ -372,7 +380,13 @@ mod tests {
         for input in ["tauri://localhost/help", "https://tauri.localhost/help"] {
             for active in [None, Some(&deployment)] {
                 assert_eq!(
-                    single_webview_navigation(active, true, &Url::parse(input).unwrap(), None,),
+                    single_webview_navigation(
+                        active,
+                        true,
+                        false,
+                        &Url::parse(input).unwrap(),
+                        None,
+                    ),
                     SingleWebviewNavigation::Deny,
                     "{input}"
                 );
@@ -382,6 +396,7 @@ mod tests {
             single_webview_navigation(
                 Some(&deployment),
                 true,
+                false,
                 &Url::parse("tauri://localhost/").unwrap(),
                 None,
             ),
@@ -389,7 +404,7 @@ mod tests {
         );
         let dev_url = Url::parse("http://127.0.0.1:1430/").unwrap();
         assert_eq!(
-            single_webview_navigation(Some(&deployment), false, &dev_url, Some(&dev_url)),
+            single_webview_navigation(Some(&deployment), false, false, &dev_url, Some(&dev_url)),
             if tauri::is_dev() {
                 SingleWebviewNavigation::Deny
             } else {
@@ -398,7 +413,7 @@ mod tests {
         );
         let dev_help = dev_url.join("help").unwrap();
         assert_eq!(
-            single_webview_navigation(Some(&deployment), true, &dev_help, Some(&dev_url),),
+            single_webview_navigation(Some(&deployment), true, false, &dev_help, Some(&dev_url),),
             if tauri::is_dev() {
                 SingleWebviewNavigation::Deny
             } else {
@@ -406,12 +421,40 @@ mod tests {
             }
         );
         assert_eq!(
-            single_webview_navigation(None, false, &dev_url, Some(&dev_url)),
+            single_webview_navigation(None, false, false, &dev_url, Some(&dev_url)),
             if tauri::is_dev() {
                 SingleWebviewNavigation::Allow
             } else {
                 SingleWebviewNavigation::Deny
             }
         );
+    }
+
+    #[test]
+    fn ios_pending_attempt_allows_launcher_roots_but_not_reserved_paths() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for input in ["tauri://localhost/", "https://tauri.localhost/index.html"] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, true, &url, None),
+                SingleWebviewNavigation::Allow
+            );
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
+                SingleWebviewNavigation::Deny
+            );
+        }
+        for input in ["tauri://localhost/help", "https://tauri.localhost/help"] {
+            assert_eq!(
+                single_webview_navigation(
+                    Some(&deployment),
+                    false,
+                    true,
+                    &Url::parse(input).unwrap(),
+                    None,
+                ),
+                SingleWebviewNavigation::Deny
+            );
+        }
     }
 }

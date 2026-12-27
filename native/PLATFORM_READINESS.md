@@ -131,8 +131,11 @@ authoritative committed URL. A synchronous error cancels immediately; a
 ten-second no-commit timer marks a retryable failure, stops the in-flight load,
 and presents **The server did not respond in time.** with working **Retry** and
 **Cancel** controls and no **Show page** action. Cancel stops loading and clears
-the attempt; Retry creates a fresh attempt and timeout. All connection refreshes
-use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
+the attempt, remaining idempotent across IPC fallback retries. Retry creates a
+fresh attempt and timeout for servers that need more than ten seconds for an
+initial response. The local launcher remains reloadable while an attempt is
+uncommitted or timed out, including WebContent process recovery. All connection
+refreshes use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
 origins are rejected before persistence, without changing recents or generations.
 
 Chooser return remains staged until a matching local launcher route commits.
@@ -144,8 +147,10 @@ desired shortcut state, not a dispatch snapshot. An intervening in-mount commit
 supersedes the stage. A late launcher commit still reconciles to a functional
 chooser and clears stale attempts/windows. Orphaned late remote commits return to
 the launcher rather than being accepted by a different attempt or stranding the
-user. Reload uses the committed current URL with the deployment base as fallback
-and equivalent revision-fenced no-commit recovery. All
+user. Reload targets the committed document's validated live same-document route
+and falls back to the last validated route or committed URL during a provisional
+full navigation or when unavailable, never an uncommitted provisional target,
+with equivalent revision-fenced no-commit recovery. All
 navigation-triggered UI work is spawned onto a later main-loop turn before
 calling the main-thread runtime, avoiding synchronous WebKit policy-callback
 re-entrancy. Native shortcut activation is removed for chooser return, reload,
@@ -190,10 +195,12 @@ following in both source and formatted composer modes:
 
 Same-document `history.pushState` and SvelteKit `goto` routing does not create a
 new document commit. The committed deployment remains authoritative while the
-live route changes. Steering and Reload accept a current URL anywhere inside the
-active origin/mount, preserving chat routes on Reload. Provisional or out-of-mount
-URLs remain rejected, and a real document commit resets desired shortcut state
-and fences older alerts and revisions.
+live route changes. Steering accepts a current URL anywhere inside the active
+origin/mount. Reload targets the validated live same-document route and falls
+back to the last validated route or committed URL during a provisional full
+navigation or when the live URL is unavailable, never an uncommitted provisional
+target. Out-of-mount or provisional URLs remain rejected for steering, and a real
+document commit resets desired shortcut state and fences older alerts/revisions.
 
 Failed first loads remain pending attempts until commit. Navigation errors cancel;
 the ten-second no-commit timer marks a retryable failure and stops loading, while

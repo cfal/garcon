@@ -103,6 +103,10 @@ pub(crate) struct Switcher {
     #[cfg(any(target_os = "ios", test))]
     pub committed_url: Option<Url>,
     #[cfg(any(target_os = "ios", test))]
+    pub document_url: Option<Url>,
+    #[cfg(any(target_os = "ios", test))]
+    pub provisional_url: Option<Url>,
+    #[cfg(any(target_os = "ios", test))]
     pub desired_steer_shortcut: bool,
     #[cfg(any(target_os = "ios", test))]
     pub reload_pending: Option<PendingReload>,
@@ -130,6 +134,10 @@ impl Switcher {
             chooser_return_pending: false,
             #[cfg(any(target_os = "ios", test))]
             committed_url: None,
+            #[cfg(any(target_os = "ios", test))]
+            document_url: None,
+            #[cfg(any(target_os = "ios", test))]
+            provisional_url: None,
             #[cfg(any(target_os = "ios", test))]
             desired_steer_shortcut: false,
             #[cfg(any(target_os = "ios", test))]
@@ -160,12 +168,13 @@ impl Switcher {
 
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn stage_chooser_return(&mut self) -> Option<u64> {
-        if self.windows.is_empty() || self.chooser_return_pending {
+        if self.active_committed_deployment().is_none() || self.chooser_return_pending {
             return None;
         }
         if self.reload_pending.take().is_some() {
             self.generation += 1;
         }
+        self.provisional_url = None;
         self.chooser_return_pending = true;
         self.steer_shortcut_generation += 1;
         self.generation += 1;
@@ -198,6 +207,8 @@ impl Switcher {
         self.windows.clear();
         self.attempt = None;
         self.committed_url = None;
+        self.document_url = None;
+        self.provisional_url = None;
         self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
@@ -243,19 +254,73 @@ impl Switcher {
         let Some((_, deployment, _)) = self.active_committed_deployment() else {
             return false;
         };
-        current_url.is_some_and(|url| deployment.allows(url))
+        current_url
+            .is_some_and(|url| deployment.allows(url) && self.provisional_url.as_ref() != Some(url))
     }
 
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn reload_target(&self, current_url: Option<&Url>) -> Option<Url> {
         let (_, deployment, committed) = self.active_committed_deployment()?;
+        let fallback = self
+            .document_url
+            .clone()
+            .filter(|url| deployment.allows(url))
+            .unwrap_or(committed);
         Some(
             current_url
-                .filter(|url| deployment.allows(url))
+                .filter(|url| deployment.allows(url) && self.provisional_url.as_ref() != Some(*url))
                 .cloned()
-                .unwrap_or(committed),
+                .unwrap_or(fallback),
         )
-        .or_else(|| Some(deployment.url().clone()))
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn is_same_document_fragment(current: &Url, destination: &Url) -> bool {
+        if destination.fragment().is_none() {
+            return false;
+        }
+        let mut current = current.clone();
+        current.set_fragment(None);
+        let mut destination = destination.clone();
+        destination.set_fragment(None);
+        current == destination
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn note_in_mount_navigation(
+        &mut self,
+        current_url: Option<&Url>,
+        destination: &Url,
+    ) {
+        if self.chooser_return_pending || self.reload_pending.is_some() {
+            return;
+        }
+        let Some((_, deployment, committed)) = self.active_committed_deployment() else {
+            return;
+        };
+        if !deployment.allows(destination) {
+            return;
+        }
+        let live = current_url
+            .filter(|url| {
+                deployment.allows(url)
+                    && *url != destination
+                    && self.provisional_url.as_ref() != Some(*url)
+            })
+            .cloned()
+            .or_else(|| {
+                self.document_url
+                    .clone()
+                    .filter(|url| deployment.allows(url))
+            })
+            .unwrap_or(committed);
+        if Self::is_same_document_fragment(&live, destination) {
+            self.document_url = Some(destination.clone());
+            self.provisional_url = None;
+            return;
+        }
+        self.document_url = Some(live.clone());
+        self.provisional_url = (destination != &live).then(|| destination.clone());
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -279,6 +344,7 @@ impl Switcher {
         };
         if crate::platform::is_reserved_launcher_origin(source, dev_url)
             || !deployment.allows(source)
+            || self.provisional_url.as_ref() == Some(source)
         {
             return KeyboardMessageOutcome::default();
         }
@@ -336,6 +402,7 @@ impl Switcher {
     #[cfg(any(target_os = "ios", test))]
     pub(crate) fn start_reload(&mut self) -> Option<SingleWebviewCapture> {
         self.active_committed_deployment()?;
+        self.provisional_url = None;
         if self.chooser_return_pending {
             self.chooser_return_pending = false;
             self.generation += 1;
@@ -363,6 +430,17 @@ impl Switcher {
         self.reload_pending = None;
         self.generation += 1;
         Some(self.desired_steer_shortcut)
+    }
+
+    pub(crate) fn cancel_single_webview_attempt(&mut self, id: u64) -> Result<bool, String> {
+        let Some(attempt) = self.attempt.as_ref() else {
+            return Ok(false);
+        };
+        if attempt.id != id {
+            return Err("The connection attempt changed.".into());
+        }
+        self.cancel_attempt(id)?;
+        Ok(true)
     }
 
     pub(crate) fn cancel_attempt_if_current(&mut self, id: u64, generation: u64) -> bool {
@@ -400,6 +478,8 @@ impl Switcher {
         }
         self.windows.clear();
         self.committed_url = None;
+        self.document_url = None;
+        self.provisional_url = None;
         self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
@@ -421,6 +501,8 @@ impl Switcher {
         self.commit_document();
         if crate::platform::is_local_launcher_url(url, dev_url) {
             self.committed_url = None;
+            self.document_url = None;
+            self.provisional_url = None;
             self.reload_pending = None;
             if self.chooser_return_pending {
                 let generation = self.generation;
@@ -488,6 +570,8 @@ impl Switcher {
             self.generation += 1;
         }
         self.committed_url = Some(url.clone());
+        self.document_url = Some(url.clone());
+        self.provisional_url = None;
         CommittedPageLoadOutcome::default()
     }
 
@@ -560,6 +644,8 @@ impl Switcher {
         #[cfg(any(target_os = "ios", test))]
         {
             self.committed_url = None;
+            self.document_url = None;
+            self.provisional_url = None;
             self.reload_pending = None;
         }
         self.windows.insert(id, target.server.clone());
@@ -589,6 +675,8 @@ impl Switcher {
         #[cfg(any(target_os = "ios", test))]
         {
             self.committed_url = None;
+            self.document_url = None;
+            self.provisional_url = None;
             self.reload_pending = None;
         }
         #[cfg(any(target_os = "ios", test))]
@@ -1441,6 +1529,163 @@ mod tests {
         assert!(host.attempt.is_none());
         assert!(host.windows.is_empty());
         assert!(host.chooser_open);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_cancel_connection_is_idempotent_and_fenced_by_attempt_id() {
+        let (mut host, directory) = fixture("ios-idempotent-cancel");
+        let id = host
+            .begin(
+                host.generation,
+                Deployment::parse("https://a.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(host.cancel_single_webview_attempt(id), Ok(true));
+        assert!(host.attempt.is_none());
+        assert!(host.windows.is_empty());
+        assert_eq!(host.cancel_single_webview_attempt(id), Ok(false));
+        let next = host
+            .begin(
+                host.generation,
+                Deployment::parse("https://b.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        assert_ne!(next, id);
+        assert_eq!(
+            host.cancel_single_webview_attempt(id),
+            Err("The connection attempt changed.".into())
+        );
+        assert_eq!(host.attempt.as_ref().map(|attempt| attempt.id), Some(next));
+        assert!(host.windows.contains_key(&next));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_timeout_allows_launcher_reload_and_reconciles_attempt() {
+        let (mut host, directory) = fixture("ios-timeout-launcher-reload");
+        let id = host
+            .begin(
+                host.generation,
+                Deployment::parse("https://a.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        let generation = host.generation;
+        assert!(host.timeout_single_webview_attempt(id, generation));
+        assert_eq!(host.generation, generation + 1);
+        assert!(!host.timeout_single_webview_attempt(id, generation));
+        let launcher = Url::parse("tauri://localhost/").unwrap();
+        assert_eq!(
+            crate::platform::single_webview_navigation(
+                host.active_deployment(),
+                host.chooser_return_pending,
+                host.attempt.is_some(),
+                &launcher,
+                None,
+            ),
+            crate::platform::SingleWebviewNavigation::Allow
+        );
+        let outcome = host.handle_committed_page_load(&launcher, None);
+        assert!(outcome.refresh_launcher);
+        assert!(host.attempt.is_none());
+        assert!(host.windows.is_empty());
+        assert!(host.committed_url.is_none());
+        assert!(host.chooser_open);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_timeout_late_remote_commit_returns_to_launcher() {
+        let (mut host, directory) = fixture("ios-timeout-late-remote");
+        let deployment = Deployment::parse("https://a.test/mount/").unwrap();
+        let source = deployment.url().clone();
+        let id = host.begin(host.generation, deployment, None).unwrap();
+        let generation = host.generation;
+        assert!(host.timeout_single_webview_attempt(id, generation));
+        assert_eq!(host.generation, generation + 1);
+        assert!(!host.timeout_single_webview_attempt(id, generation));
+        let outcome = host.handle_committed_page_load(&source, None);
+        assert_eq!(
+            outcome,
+            crate::switcher::CommittedPageLoadOutcome {
+                refresh_launcher: true,
+                return_to_launcher: true,
+            }
+        );
+        assert!(host.attempt.is_none());
+        assert!(host.windows.is_empty());
+        assert!(host.committed_url.is_none());
+        assert!(host.chooser_open);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_spa_route_remains_dispatchable_without_document_commit() {
+        let (mut host, directory) = fixture("ios-spa-live-route");
+        let committed = Url::parse("https://a.test/mount/").unwrap();
+        let live = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        open(&mut host, committed.as_str(), None);
+        assert!(host.provisional_url.is_none());
+        assert!(host.can_dispatch_steer_shortcut(Some(&live)));
+        assert_eq!(host.reload_target(Some(&live)), Some(live));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_provisional_full_navigation_blocks_steering_and_reload_target() {
+        let (mut host, directory) = fixture("ios-provisional-full-navigation");
+        let a = Url::parse("https://a.test/mount/").unwrap();
+        let a1 = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        let b = Url::parse("https://a.test/mount/chat/B").unwrap();
+        open(&mut host, a.as_str(), None);
+        host.note_in_mount_navigation(Some(&a1), &b);
+        assert_eq!(host.provisional_url, Some(b.clone()));
+        assert!(!host.can_dispatch_steer_shortcut(Some(&b)));
+        assert_eq!(host.reload_target(Some(&b)), Some(a1.clone()));
+        assert!(!host.keyboard_message(true, "on", &b, None).accepted);
+        assert!(host.can_dispatch_steer_shortcut(Some(&a1)));
+        assert_eq!(host.reload_target(Some(&a1)), Some(a1.clone()));
+        host.note_in_mount_navigation(Some(&a1), &b);
+        host.handle_committed_page_load(&b, None);
+        assert!(host.provisional_url.is_none());
+        assert_eq!(host.document_url, Some(b.clone()));
+        assert!(host.can_dispatch_steer_shortcut(Some(&b)));
+        assert_eq!(host.reload_target(Some(&b)), Some(b));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_fragment_and_chained_provisional_routes_never_replace_live_route() {
+        let (mut host, directory) = fixture("ios-fragment-chained-provisional");
+        let a = Url::parse("https://a.test/mount/").unwrap();
+        let a1 = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        let fragment = Url::parse("https://a.test/mount/chat/A1#section").unwrap();
+        let b = Url::parse("https://a.test/mount/chat/B").unwrap();
+        let c = Url::parse("https://a.test/mount/chat/C").unwrap();
+        open(&mut host, a.as_str(), None);
+        host.note_in_mount_navigation(Some(&a1), &fragment);
+        assert!(host.provisional_url.is_none());
+        assert!(host.can_dispatch_steer_shortcut(Some(&fragment)));
+        assert_eq!(host.reload_target(Some(&fragment)), Some(fragment.clone()));
+        host.note_in_mount_navigation(Some(&a1), &b);
+        host.note_in_mount_navigation(Some(&b), &c);
+        assert_eq!(host.reload_target(Some(&c)), Some(a1.clone()));
+        host.stage_chooser_return().unwrap();
+        assert!(!host.can_dispatch_steer_shortcut(Some(&a1)));
+        let generation = host.generation;
+        let document = host.document_generation;
+        host.cancel_chooser_return(generation, document);
+        host.start_reload().unwrap();
+        assert!(!host.can_dispatch_steer_shortcut(Some(&a1)));
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }

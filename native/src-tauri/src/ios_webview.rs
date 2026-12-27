@@ -388,10 +388,17 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
     match crate::platform::single_webview_navigation(
         host.active_deployment(),
         host.chooser_return_pending,
+        host.attempt.is_some(),
         url,
         dev_url,
     ) {
-        SingleWebviewNavigation::Allow => true,
+        SingleWebviewNavigation::Allow => {
+            let current = app
+                .get_webview_window("main")
+                .and_then(|window| window.url().ok());
+            host.note_in_mount_navigation(current.as_ref(), url);
+            true
+        }
         SingleWebviewNavigation::Deny | SingleWebviewNavigation::Ready => false,
         SingleWebviewNavigation::ReturnToChooser => {
             let Some(generation) = host.stage_chooser_return() else {
@@ -408,13 +415,13 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             false
         }
         SingleWebviewNavigation::Reload => {
-            let Some(capture) = host.start_reload() else {
-                return false;
-            };
             let current = app
                 .get_webview_window("main")
                 .and_then(|window| window.url().ok());
             let Some(target) = host.reload_target(current.as_ref()) else {
+                return false;
+            };
+            let Some(capture) = host.start_reload() else {
                 return false;
             };
             drop(host);

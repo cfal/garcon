@@ -275,6 +275,10 @@ test('SingleWebview timeout blocks duplicate submits and preserves drafts throug
       connection = null;
       window.dispatchEvent(new window.Event('garcon-chooser-update'));
     }
+    if (command === 'retry_connection') {
+      connection = { id: 9, server: attemptedName, url: attemptedUrl, message: null, ready: false, canRetry: false, canShow: false };
+      window.dispatchEvent(new window.Event('garcon-chooser-update'));
+    }
   });
   const document = window.document;
   document.querySelector('#server-url').value = attemptedUrl;
@@ -298,9 +302,12 @@ test('SingleWebview timeout blocks duplicate submits and preserves drafts throug
   expect(document.querySelector('#show-connection').hidden).toBe(true);
   document.querySelector('#retry-connection').click();
   await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('#retry-connection').disabled).toBe(true);
+  expect(document.querySelector('#cancel-connection').disabled).toBe(false);
+  expect(document.querySelector('#show-connection').hidden).toBe(true);
   document.querySelector('#cancel-connection').click();
   await new Promise(resolve => setTimeout(resolve, 0));
-  expect(commands.slice(1)).toEqual([['retry_connection', { id: 8 }], ['cancel_connection', { id: 8 }]]);
+  expect(commands.slice(1)).toEqual([['retry_connection', { id: 8 }], ['cancel_connection', { id: 9 }]]);
   expect(document.querySelector('#server-selection').hidden).toBe(false);
   expect(document.querySelector('#server-url').value).toBe(attemptedUrl);
   expect(document.querySelector('#server-name').value).toBe(attemptedName);
