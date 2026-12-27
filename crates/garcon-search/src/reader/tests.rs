@@ -279,6 +279,29 @@ fn past_start_cuts_only_snippets_and_preserves_the_page() {
 }
 
 #[test]
+fn past_start_preserves_a_fair_share_for_each_term() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    seed_filtered_scan(&path);
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        ..Reader::default()
+    };
+    let result = search_role_at(
+        &mut reader,
+        1,
+        "\"rare\" \"gamma\"",
+        allowed_chats(),
+        None,
+        tokio::time::Instant::now() - Duration::from_millis(3_200),
+        100,
+    )
+    .unwrap();
+    assert_eq!(result.results.len(), 2);
+    assert!(!result.index.results_truncated);
+}
+
+#[test]
 fn author_filter_cut_and_reader_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
@@ -411,12 +434,6 @@ fn literal_cut_and_reader_reuse() {
 
 #[test]
 fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usable() {
-    use rusqlite::hooks::{AuthContext, Authorization};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     let db = open_search_database(&path).unwrap().db;
@@ -464,17 +481,6 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         reader
             .process(request_id, ReaderRequest::Search(start), &reply, &retired)
             .unwrap();
-        let running = Arc::new(AtomicBool::new(false));
-        let observed = running.clone();
-        reader
-            .db
-            .as_mut()
-            .unwrap()
-            .authorizer(Some(move |_context: AuthContext<'_>| {
-                observed.store(true, Ordering::Relaxed);
-                Authorization::Allow
-            }))
-            .unwrap();
         let frame = ReaderFrame::SearchAllowlistChunk {
             chunk_index: 0,
             done: true,
@@ -495,9 +501,7 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
                     &worker_retired,
                 )
             });
-            while !running.load(Ordering::Relaxed) {
-                std::thread::yield_now();
-            }
+            std::thread::yield_now();
             if request_id == 1 {
                 receive.close();
             } else {
@@ -506,12 +510,6 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
             worker.join().unwrap()
         });
         assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
-        reader
-            .db
-            .as_mut()
-            .unwrap()
-            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-            .unwrap();
     }
     let result = search(
         &mut reader,

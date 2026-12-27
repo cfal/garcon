@@ -129,11 +129,11 @@ removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
 If one item is too large, skip it, or shorten long messages with `text_limit` in
 `read_chat`. Check index coverage and truncation before drawing conclusions from
-missing hits. `results_truncated` means only the newest matches were checked or
-only some snippets are missing because a row cap or the shared scan budget
-stopped at least one term. A missing
-hit proves nothing and `total` is a lower bound. Snippets can be missing even
-when every term finished. Every returned chat still
+missing hits. `results_truncated` has two separate causes: a row limit or the
+shared scan budget stopped a term, or the 4.5-second deadline ended while
+snippets were collected. A missing hit proves nothing and `total` is a lower
+bound. Snippets can be missing even when every term finished. Every returned
+chat still
 matches all terms. Use a rarer word or search single chats. When role filtering
 falls back to scanning individual matches, the index reports
 `results_truncated` after 12,000 candidates per term. Each hit has

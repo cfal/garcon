@@ -985,11 +985,11 @@ unsupported chats mean the result cannot establish absence. Failed coverage
 includes up to 20 typed chat details with the affected chat ID, failure stage,
 error code, indexed frontier where available, and recovery classification; an
 omitted count preserves the total when more failures exist. Likewise,
-`resultsTruncated` means only the newest matches were checked or only some
-snippets are missing because a row cap or the shared 3.5-second scan budget
-stopped at least one term. A missing hit
-proves nothing and `page.total` is a lower bound. Snippets can be missing even
-when every term finished. Every returned chat still
+`resultsTruncated` has two separate causes: a row limit or the shared
+3.5-second scan budget stopped a term, or the 4.5-second deadline ended while
+snippets were collected. A missing hit proves nothing and `page.total` is a
+lower bound. Snippets can be missing even when every term finished. Every
+returned chat still
 matches all terms. Use a rarer word or search single chats before drawing a
 negative conclusion. Literal verification uses the same bounded FTS candidate
 sample, so punctuation-only differences do not bypass the sampling ceiling.

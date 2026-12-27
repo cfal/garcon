@@ -428,8 +428,8 @@ falls back to the ordinary ranges when interrupted. Once its probe succeeds,
 the staging write runs with only cancellation able to interrupt it, so a budget
 interrupt cannot roll back the read snapshot. Each clause is scanned once. Its
 deadline is the time left minus a reserve for every later clause, capped at
-350 ms per clause or the total budget divided by twice the clause count. No
-clause is scanned twice, and unused time remains available to later clauses.
+350 ms per clause, the total budget divided by twice the clause count, and the
+remaining time divided by the clauses still to scan. No clause is scanned twice,
 Literal verification runs in the same row loop and share. Snippet hydration has
 a separate 4.5-second ceiling and omits only unfinished snippets, never the
 rest of the selected chats. Caller cancellation and worker retirement still
@@ -2410,8 +2410,9 @@ model context, carryover, or export.
   time and falls back when interrupted. Successful staging probes finish their
   writes with only cancellation able to interrupt them, preserving the read
   snapshot. Every clause gets one deadline: the time left minus a reserve for
-  every later clause, capped at 350 ms per clause or the total budget divided
-  by twice the clause count. No clause is scanned twice. Literal verification
+  every later clause, capped at 350 ms per clause, the total budget divided by
+  twice the clause count, and the remaining time divided by the clauses still
+  to scan. No clause is scanned twice. Literal verification
   stays inside those scans. Ranking, clause intersection, and result counts therefore
   describe a bounded recent sample rather than an unbounded complete match
   set, and every returned chat still intersects every retained clause sample.

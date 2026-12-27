@@ -104,10 +104,12 @@ impl SearchScanBudget {
     }
 
     fn start_term(&self, remaining_terms: usize, total_terms: usize) {
+        let remaining = self.remaining();
         let reserve = (self.duration / (2 * total_terms as u32))
             .min(Duration::from_millis(350))
+            .min(remaining / remaining_terms as u32)
             .saturating_mul(remaining_terms.saturating_sub(1) as u32);
-        self.set_relative(self.remaining().saturating_sub(reserve));
+        self.set_relative(remaining.saturating_sub(reserve));
     }
 
     fn hydrate(&self) {

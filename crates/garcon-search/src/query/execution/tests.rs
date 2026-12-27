@@ -255,6 +255,9 @@ fn staging_write_finishes_with_the_snapshot_open() {
     let writer = open_search_database(&path).unwrap().db;
     let body = ChunkBodyEncoder::default().encode("common").unwrap();
     writer
+        .execute_batch("DROP INDEX search_chunks_role")
+        .unwrap();
+    writer
         .execute_batch(
             "INSERT INTO search_chat_state VALUES ('original','view','indexed',250000,250000,NULL,'now')",
         )
@@ -277,8 +280,9 @@ fn staging_write_finishes_with_the_snapshot_open() {
         transcript_view_id: "view".into(),
         through_ordinal: 250_000,
     }];
+    reader.execute_batch("PRAGMA temp_store=FILE").unwrap();
     stage_allowed(&reader, &allowed).unwrap();
-    let mut budget = SearchScanBudget::new(Instant::now(), Duration::MAX, || false);
+    let budget = SearchScanBudget::new(Instant::now(), Duration::MAX, || false);
     let progress = budget.clone();
     reader
         .progress_handler(1000, Some(move || progress.should_interrupt()))
@@ -290,10 +294,10 @@ fn staging_write_finishes_with_the_snapshot_open() {
         }),
         Ok("original".into())
     );
-    let mut duration = Duration::from_nanos(1);
+    let mut lower = Duration::from_nanos(1);
+    let upper = Duration::from_secs(8);
     loop {
-        budget.started = Instant::now();
-        budget.duration = duration;
+        let duration = lower + (upper - lower) / 2;
         budget.set_relative(duration);
         match stage_chunks(&snapshot, None, &budget) {
             Ok(staged) => {
@@ -306,11 +310,11 @@ fn staging_write_finishes_with_the_snapshot_open() {
                 if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) =>
             {
                 assert!(!snapshot.is_autocommit());
+                lower = duration;
             }
             Err(error) => panic!("staging failed: {error}"),
         }
-        assert!(duration < Duration::from_secs(8));
-        duration *= 2;
+        assert!(lower < upper);
     }
     assert_eq!(
         snapshot.query_row(
@@ -440,7 +444,7 @@ fn small_scope_skips_unrelated_chunks_with_limited_steps() {
         through_ordinal: 9_999,
     };
     let mut reader = open_search_read_database(&path).unwrap();
-    reader.progress_handler(650_000, Some(|| true)).unwrap();
+    reader.progress_handler(65_000, Some(|| true)).unwrap();
     let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
     let query = compile_chat_search_query("#731", None);
     let result = search_transcript_index_with(
@@ -475,16 +479,17 @@ fn small_scope_skips_unrelated_chunks_with_limited_steps() {
         transcript_view_id: "view".into(),
         through_ordinal: 240_001,
     });
-    db.execute_batch(
-        "CREATE TEMP TABLE search_scoped_chunks (
+    reader
+        .execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS search_scoped_chunks (
             id INTEGER PRIMARY KEY,
             allowed_id INTEGER NOT NULL,
             ordinal INTEGER NOT NULL
          ) STRICT;
         CREATE TEMP TRIGGER reject_staging BEFORE INSERT ON search_scoped_chunks
          BEGIN SELECT RAISE(ABORT, 'oversized scope staged'); END;",
-    )
-    .unwrap();
+        )
+        .unwrap();
     reader.progress_handler(0, None::<fn() -> bool>).unwrap();
     let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
     let query = compile_chat_search_query("newest", None);
