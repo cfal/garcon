@@ -99,8 +99,8 @@ describe('chat max width classes', () => {
 	});
 
 	it('keeps composer-only bottom spacing independent of dock alignment', () => {
-		expect(CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS.none).toBe('pb-2');
-		expect(CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS.large).toContain('lg:pb-4');
+		expect(CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS.none).toBe('pb-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]');
+		expect(CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS.large).toContain('lg:pb-[max(1rem,env(safe-area-inset-bottom,0px))]');
 		expect(CHAT_DOCK_SHELL_BASE_CLASS).not.toContain('pb-');
 	});
 });

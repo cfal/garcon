@@ -587,7 +587,7 @@
 	}
 
 	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
-		if (!canSubmit) return;
+		if (!canSubmit || (action === 'steer-preferred' && !nativeInteraction.acceptCtrlEnter())) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(
@@ -828,6 +828,7 @@
 			/>
 
 			<ComposerInputSurface
+				disableAutocorrect={nativeInteraction.hardwareKeyboardConnected}
 				bind:textarea
 				text={composerState.inputText}
 				draft={formattedDraft}

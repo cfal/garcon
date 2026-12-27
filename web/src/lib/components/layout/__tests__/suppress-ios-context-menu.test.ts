@@ -64,6 +64,42 @@ afterEach(() => {
 });
 
 describe('bindIosContextMenuSuppression', () => {
+	it('publishes clipped, uncovered editable and selection rectangles and clears native policy', () => {
+		const setPointerPolicy = vi.fn();
+		const suppressContextMenu = vi.fn();
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {}, setPointerPolicy, suppressContextMenu,
+		} };
+		try {
+			const input = attach('<textarea></textarea>');
+			const covered = attach('<input>');
+			const text = attach('<p>Selected</p>');
+			const overlay = attach('<div></div>');
+			vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(-10, 0, 30, 20));
+			vi.spyOn(covered, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 0, 20, 20));
+			vi.spyOn(document, 'elementFromPoint').mockImplementation(x => x < 30 ? input : x < 60 ? overlay : text);
+			const range = document.createRange();
+			range.selectNodeContents(text);
+			window.getSelection()?.addRange(range);
+			vi.spyOn(range, 'getClientRects').mockReturnValue([new DOMRect(80, 0, 10, 10)] as unknown as DOMRectList);
+			let frame!: FrameRequestCallback;
+			vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
+			const dispose = bindIosContextMenuSuppression(true)!;
+			frame(0);
+			expect(setPointerPolicy).toHaveBeenCalledWith([
+				{ x: 0, y: 0, width: 20, height: 20 }, { x: 80, y: 0, width: 10, height: 10 },
+			]);
+			pointerDown(input, 2);
+			expect(suppressContextMenu).not.toHaveBeenCalled();
+			pointerDown(overlay, 2);
+			expect(suppressContextMenu).toHaveBeenCalledOnce();
+			dispose();
+			expect(setPointerPolicy).toHaveBeenLastCalledWith([]);
+		} finally {
+			delete window.__GARCON_NATIVE__;
+		}
+	});
+
 	it('does nothing when WebKit touch-callout is unsupported', () => {
 		const supports = stubCssSupport(false);
 		const chrome = attach('<div><button type="button">Chrome action</button></div>');

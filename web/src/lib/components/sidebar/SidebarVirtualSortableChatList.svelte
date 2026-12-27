@@ -49,6 +49,7 @@
 	bind:clientWidth={listWidth}
 	class="relative min-h-full"
 	style={`height:${list.totalHeight}px;`}
+	style:margin-bottom={isMobile ? undefined : 'env(safe-area-inset-bottom, 0px)'}
 	data-sidebar-virtual-list
 	data-sidebar-drag-active={list.draggingChatId !== null ? 'true' : undefined}
 	data-sidebar-filtered={isFiltered ? 'true' : 'false'}

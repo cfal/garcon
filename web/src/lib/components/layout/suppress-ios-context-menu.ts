@@ -1,3 +1,4 @@
+import { hasNativeKeyboardHost, setNativePointerPolicy, suppressNativeContextMenu, type NativePointerRect } from '$lib/native/native-keyboard.js';
 import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 
 const ACTIVE_EDITABLE_SELECTOR =
@@ -88,9 +89,68 @@ function hasSelectionToClearOnPointerDown(
 	return selection.rangeCount > 0 && isSelectionInsideEditable(selection);
 }
 
+function publishPointerPolicy(): void {
+	const rects: NativePointerRect[] = [];
+	const add = (rect: DOMRect, visible: (hit: Element) => boolean) => {
+		const x = Math.max(0, rect.left);
+		const y = Math.max(0, rect.top);
+		const width = Math.min(window.innerWidth, rect.right) - x;
+		const height = Math.min(window.innerHeight, rect.bottom) - y;
+		if (!(width > 0 && height > 0)) return;
+		const hit = document.elementFromPoint?.(x + width / 2, y + height / 2);
+		if (hit && !visible(hit)) return;
+		rects.push({ x, y, width, height });
+	};
+	const surfaces = document.querySelectorAll(ACTIVE_EDITABLE_SELECTOR + ', select, .xterm');
+	for (const element of surfaces) {
+		if (rects.length >= 64) break;
+		if (element.matches('input[type="hidden"]') || element.closest('[hidden]')) continue;
+		const style = getComputedStyle(element);
+		if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+		add(element.getBoundingClientRect(), hit => element.contains(hit));
+	}
+	const selection = window.getSelection();
+	if (selection && !selection.isCollapsed) {
+		for (let i = 0; i < selection.rangeCount && rects.length < 64; i++) {
+			const range = selection.getRangeAt(i);
+			for (const rect of range.getClientRects()) {
+				if (rects.length >= 64) break;
+				add(rect, hit => range.intersectsNode(hit));
+			}
+		}
+	}
+	setNativePointerPolicy(rects);
+}
+
+function bindPointerPolicy() {
+	const controller = new AbortController();
+	const { signal } = controller;
+	let frame: number | undefined;
+	const schedule = () => {
+		if (frame !== undefined) return;
+		frame = requestAnimationFrame(() => {
+			frame = undefined;
+			publishPointerPolicy();
+		});
+	};
+	for (const event of ['focusin', 'focusout', 'selectionchange']) {
+		document.addEventListener(event, schedule, { signal });
+	}
+	window.addEventListener('scroll', schedule, { capture: true, passive: true, signal });
+	window.addEventListener('resize', schedule, { signal });
+	schedule();
+	return () => {
+		controller.abort();
+		if (frame !== undefined) cancelAnimationFrame(frame);
+		setNativePointerPolicy([]);
+	};
+}
+
 export function bindIosContextMenuSuppression(override?: boolean): (() => void) | undefined {
 	if (typeof window === 'undefined') return undefined;
-	if (!(override ?? isIosWebKit())) return undefined;
+	const native = hasNativeKeyboardHost();
+	if (!(override ?? (native || isIosWebKit()))) return undefined;
+	const disposePolicy = native ? bindPointerPolicy() : undefined;
 
 	function handlePointerDown(event: PointerEvent): void {
 		if (!isSecondaryPointerDown(event)) return;
@@ -98,6 +158,7 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 		if (target?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
 		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) return;
 		if (isComboboxOptionForFocusedInput(target)) return;
+		if (native && !hasSelectionAtTarget(event.target)) suppressNativeContextMenu();
 
 		const selection = window.getSelection();
 		if (hasSelectionToClearOnPointerDown(selection, activeEditableElement() !== null)) {
@@ -120,6 +181,7 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	window.addEventListener('pointerdown', handlePointerDown, true);
 	window.addEventListener('contextmenu', handleContextMenu);
 	return () => {
+		disposePolicy?.();
 		window.removeEventListener('pointerdown', handlePointerDown, true);
 		window.removeEventListener('contextmenu', handleContextMenu);
 	};

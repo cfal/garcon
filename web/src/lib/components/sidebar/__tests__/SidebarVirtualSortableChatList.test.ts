@@ -537,6 +537,20 @@ describe('SidebarVirtualSortableChatList', () => {
 			).toBe('240px');
 		},
 	);
+	it('defers corrections until sidebar scrolling settles', async () => {
+		vi.useFakeTimers();
+		const activity = vi.spyOn(SidebarVirtualChatListController.prototype, 'setScrollActivity');
+		render(SidebarVirtualSortableChatListHost, {
+			rows: buildSidebarRowModel(projectionInput([chat('peer')])).rows, viewportHeight: 120,
+		});
+		const viewport = screen.getByTestId('virtual-sidebar-viewport');
+		await fireEvent.scroll(viewport);
+		expect(activity).toHaveBeenLastCalledWith('coasting');
+		await vi.advanceTimersByTimeAsync(150);
+		expect(activity).toHaveBeenLastCalledWith('idle');
+		activity.mockRestore();
+	});
+
 	it('reduces deficit padding as the folded source scrolls toward the top', async () => {
 		vi.useFakeTimers();
 		const rows = buildSidebarRowModel(

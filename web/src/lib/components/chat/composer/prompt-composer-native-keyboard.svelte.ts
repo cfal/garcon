@@ -1,4 +1,7 @@
 import {
+	getNativeKeyboardEnvironment,
+	hasNativeKeyboardHost,
+	subscribeNativeKeyboardEnvironment,
 	nativeComposerInputContains,
 	nativeSteerOrSubmitAllowed,
 	setNativeSteerShortcutActive,
@@ -17,6 +20,8 @@ interface NativeComposerInteractionOptions {
 }
 
 export class NativeComposerInteraction {
+	hardwareKeyboardConnected = $state(getNativeKeyboardEnvironment()?.hardwareConnected ?? false);
+	#lastShortcut = -Infinity;
 	focused = $state(false);
 	composing = $state(false);
 	#input: HTMLElement | undefined;
@@ -72,10 +77,25 @@ export class NativeComposerInteraction {
 		setNativeSteerShortcutActive(this.steerAllowed());
 	}
 
+	acceptCtrlEnter(): boolean {
+		if (!hasNativeKeyboardHost()) return true;
+		const now = performance.now();
+		if (now - this.#lastShortcut < 50) return false;
+		this.#lastShortcut = now;
+		return true;
+	}
+
 	subscribe(target: Window): () => void {
-		return subscribeNativeKeyboard(target, () => {
+		const environment = subscribeNativeKeyboardEnvironment(target, env => {
+			this.hardwareKeyboardConnected = env.hardwareConnected;
+		});
+		const shortcut = subscribeNativeKeyboard(target, () => {
 			if (this.steerAllowed()) this.options.onSteerOrSubmit();
 		});
+		return () => {
+			environment();
+			shortcut();
+		};
 	}
 
 	destroy(): void {

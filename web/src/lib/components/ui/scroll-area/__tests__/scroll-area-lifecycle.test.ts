@@ -1,3 +1,4 @@
+import ScrollArea from '../scroll-area.svelte';
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,22 @@ describe('ScrollArea lifecycle', () => {
 		cleanup();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
+	});
+
+	it('uses a contained iOS viewport without document wheel interception', async () => {
+		const supports = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports').mockReturnValue(true);
+		const events = vi.spyOn(document, 'addEventListener');
+		try {
+			const { container } = render(ScrollArea);
+			await waitFor(() => expect(container.querySelector('[data-slot="scroll-area-viewport"]')?.classList.contains('overscroll-y-contain')).toBe(true));
+			expect(container.querySelector('[data-scroll-area-viewport]')).toBeTruthy();
+			expect(container.querySelector('[data-scroll-area-root]')).toBeNull();
+			expect(events.mock.calls.filter(([name, , options]) =>
+				name === 'wheel' && !(typeof options === 'object' && options?.passive))).toEqual([]);
+		} finally {
+			events.mockRestore();
+			supports.mockRestore();
+		}
 	});
 
 	it.each(['scroll', 'auto'] as const)(

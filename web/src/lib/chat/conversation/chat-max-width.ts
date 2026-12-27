@@ -35,10 +35,10 @@ export const CHAT_MAX_WIDTH_DOCK_SHELL_CLASS: Record<ChatMaxWidth, string> = {
 };
 
 export const CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS: Record<ChatMaxWidth, string> = {
-	none: 'pb-2',
-	large: 'pb-2 lg:pb-4',
-	medium: 'pb-2 lg:pb-4',
-	small: 'pb-2 lg:pb-4',
+	none: 'pb-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]',
+	large: 'pb-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] lg:pb-[max(1rem,env(safe-area-inset-bottom,0px))]',
+	medium: 'pb-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] lg:pb-[max(1rem,env(safe-area-inset-bottom,0px))]',
+	small: 'pb-2 md:pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] lg:pb-[max(1rem,env(safe-area-inset-bottom,0px))]',
 };
 
 export const CHAT_MAX_WIDTH_DOCK_FRAME_CLASS: Record<ChatMaxWidth, string> = {

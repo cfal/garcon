@@ -1120,6 +1120,43 @@ describe('PromptComposer focus', () => {
 		expect(onsubmit).not.toHaveBeenCalled();
 	});
 
+	it('changes writing assistance only while a native hardware keyboard is connected', async () => {
+		let update!: (connected: boolean) => void;
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {},
+			subscribeEnvironment(listener) {
+				update = hardwareConnected => listener({ hardwareConnected, softwareHeight: 0 });
+				return () => {};
+			},
+		} };
+		render(PromptComposerTestHost);
+		const editor = screen.getByRole('textbox');
+		const attributes = () => ['autocorrect', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
+		const defaults = attributes();
+		update(true);
+		await waitFor(() => expect(attributes()).toEqual(['off', 'false', 'false']));
+		update(false);
+		await waitFor(() => expect(attributes()).toEqual(defaults));
+	});
+
+	it.each([true, false])('deduplicates Ctrl+Enter with native first=%s', async nativeFirst => {
+		mockNativeKeyboard();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, { onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Draft', 5);
+		textarea.focus();
+		const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+		if (nativeFirst) dispatchNativeSteer();
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		if (!nativeFirst) dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+		now.mockReturnValue(150);
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(2);
+		now.mockRestore();
+	});
+
 	it('routes the native steering action through the focused composer', async () => {
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();

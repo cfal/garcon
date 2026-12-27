@@ -403,7 +403,25 @@ export class SidebarVirtualSortableChatListState {
 			const element = this.props.viewportRef;
 			if (!element) return;
 			const cleanup = this.#virtual.viewport(element);
-			return cleanup;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const settle = () => {
+				clearTimeout(timer);
+				this.#virtual.setScrollActivity('idle');
+			};
+			const scroll = () => {
+				if (this.isReordering) return;
+				this.#virtual.setScrollActivity('coasting');
+				clearTimeout(timer);
+				timer = setTimeout(settle, 150);
+			};
+			element.addEventListener('scroll', scroll, { passive: true });
+			element.addEventListener('scrollend', settle);
+			return () => {
+				element.removeEventListener('scroll', scroll);
+				element.removeEventListener('scrollend', settle);
+				settle();
+				cleanup?.();
+			};
 		});
 		$effect(() => {
 			if (!this.#pendingRecenter) return;
@@ -482,6 +500,7 @@ export class SidebarVirtualSortableChatListState {
 		this.#touchPress.cancel();
 	};
 	#beginReorder(row: SidebarVirtualChatRow, x: number, y: number) {
+		this.#virtual.setScrollActivity('idle');
 		this.#armedScope = { list: row.list, reorderScopeKey: row.reorderScopeKey };
 		if (this.props.viewportRef) this.#autoScroll.updatePointer(x, y, true);
 		this.props.reorder.begin(row.list, row.chat.id, { ids: row.reorderScopeIds });
