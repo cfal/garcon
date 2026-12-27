@@ -269,7 +269,7 @@ workflow(name="Branch", run=run)`;
     expect(await run(`return get_child_workflow("${run_id}")`)).toMatchObject({
       value: { questions: [{ question_id: question, text: 'Which branch?', choices: [{ fields: { branch: 'text' } }] }] },
     });
-    const large = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"x"*13000})`;
+    const large = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"x"*80000})`;
     expect(await run(large)).toMatchObject({ error: { message: expect.stringContaining('too large') } });
     const answer = `return answer_child_workflow("${run_id}", "${question}", fields={"branch":"topic"})`;
     await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
