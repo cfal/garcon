@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-amp"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-antigravity"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-claude"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-codex"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1195,7 +1195,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-cursor"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-direct"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-factory"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-fx"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-opencode"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-pi"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agent-shell"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agents-acp"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-agents-common"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-base"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-bench"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1467,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-cases"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "flate2",
  "serde_json",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-chats"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-cli"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1536,7 +1536,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-composition-tests"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-contract"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.23.1",
  "garcon-cases",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-controller"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1645,7 +1645,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-eval-client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-eval-protocol",
  "libc",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-eval-protocol"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-contract",
  "serde",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-execution"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1697,7 +1697,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-executor"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-http"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-interface"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -1805,7 +1805,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-ipc"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-contract",
  "http-body-util",
@@ -1822,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-js"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "icu_collator",
  "icu_properties",
@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-ledger"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "garcon-base",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-link"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-monty-worker"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-cases",
  "garcon-eval-client",
@@ -1925,7 +1925,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-outbound"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "garcon-base",
@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-remote-client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-runtime"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-script"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-cases",
  "garcon-contract",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-search"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "garcon-base",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-stores"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2077,7 +2077,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-test-doubles"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "async-trait",
  "garcon-base",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-tls"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "rcgen",
  "rustls",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-workflows"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-cases",
  "garcon-contract",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "garcon-xtask"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "garcon-cases",
  "tempfile",

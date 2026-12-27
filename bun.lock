@@ -18,7 +18,7 @@
     },
     "native": {
       "name": "garcon-native",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "dependencies": {
         "@tauri-apps/api": "2.12.4",
       },
