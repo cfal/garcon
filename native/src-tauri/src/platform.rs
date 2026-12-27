@@ -1,11 +1,26 @@
 use crate::deployment::Deployment;
 use url::Url;
 
+pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
+pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
+pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConnectionMode {
     Disabled,
     SingleWebview,
     Switcher,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SingleWebviewNavigation {
+    Allow,
+    ReturnToChooser,
+    Reload,
+    Ready,
+    PromptExternal,
+    Deny,
 }
 
 pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
@@ -30,16 +45,59 @@ pub(crate) fn main_navigation_allowed(
     launcher_url_allowed(url, dev_url)
 }
 
-fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn single_webview_navigation(
+    active: Option<&Deployment>,
+    chooser_return_pending: bool,
+    attempt_pending: bool,
+    url: &Url,
+    dev_url: Option<&Url>,
+) -> SingleWebviewNavigation {
+    if is_reserved_launcher_origin(url, dev_url) {
+        return if (active.is_none() || chooser_return_pending || attempt_pending)
+            && launcher_url_allowed(url, dev_url)
+        {
+            SingleWebviewNavigation::Allow
+        } else {
+            SingleWebviewNavigation::Deny
+        };
+    }
+    let Some(active) = active else {
+        return SingleWebviewNavigation::Deny;
+    };
+    match url.as_str() {
+        CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
+        RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
+        READY_REQUEST => return SingleWebviewNavigation::Ready,
+        _ => {}
+    }
+    if active.allows(url) {
+        SingleWebviewNavigation::Allow
+    } else if crate::external_links::destination(active, active.url().as_str(), url.as_str())
+        .is_some()
+    {
+        SingleWebviewNavigation::PromptExternal
+    } else {
+        SingleWebviewNavigation::Deny
+    }
+}
+
+pub(crate) fn is_reserved_launcher_origin(url: &Url, dev_url: Option<&Url>) -> bool {
     let local = matches!(
         (url.scheme(), url.host_str()),
         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
     ) && url.port().is_none();
     let dev = tauri::is_dev() && dev_url.is_some_and(|dev| dev.origin() == url.origin());
-    (local || dev)
-        && url.username().is_empty()
-        && url.password().is_none()
-        && matches!(url.path(), "" | "/" | "/index.html")
+    (local || dev) && url.username().is_empty() && url.password().is_none()
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn is_local_launcher_url(url: &Url, dev_url: Option<&Url>) -> bool {
+    launcher_url_allowed(url, dev_url)
+}
+
+fn launcher_url_allowed(url: &Url, dev_url: Option<&Url>) -> bool {
+    is_reserved_launcher_origin(url, dev_url) && matches!(url.path(), "" | "/" | "/index.html")
 }
 
 #[cfg(test)]
@@ -111,7 +169,7 @@ mod tests {
             "https://tauri.localhost/index.html",
         ] {
             assert!(
-                launcher_url_allowed(&Url::parse(input).unwrap(), None),
+                is_local_launcher_url(&Url::parse(input).unwrap(), None),
                 "{input}"
             );
         }
@@ -122,7 +180,7 @@ mod tests {
             "https://user@tauri.localhost/",
         ] {
             assert!(
-                !launcher_url_allowed(&Url::parse(input).unwrap(), None),
+                !is_local_launcher_url(&Url::parse(input).unwrap(), None),
                 "{input}"
             );
         }
@@ -178,5 +236,225 @@ mod tests {
             deployment.url(),
             Some(&dev_url)
         ));
+    }
+
+    #[test]
+    fn ios_sentinels_are_requests_only_while_a_deployment_is_active() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for (request, expected) in [
+            (CHOOSER_REQUEST, SingleWebviewNavigation::ReturnToChooser),
+            (RELOAD_REQUEST, SingleWebviewNavigation::Reload),
+            (READY_REQUEST, SingleWebviewNavigation::Ready),
+        ] {
+            let url = Url::parse(request).unwrap();
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
+                expected
+            );
+            assert_eq!(
+                single_webview_navigation(None, false, false, &url, None),
+                SingleWebviewNavigation::Deny
+            );
+        }
+        assert_eq!(
+            single_webview_navigation(
+                Some(&deployment),
+                false,
+                false,
+                &Url::parse("garcon-host://switch-server/?other=1").unwrap(),
+                None,
+            ),
+            SingleWebviewNavigation::Deny
+        );
+    }
+
+    #[test]
+    fn ios_external_policy_admits_only_web_urls_outside_an_active_deployment() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for input in [
+            "https://outside.test/guide?q=hello#section",
+            "http://outside.test:8080/guide",
+        ] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
+                SingleWebviewNavigation::PromptExternal,
+                "{input}"
+            );
+            assert_eq!(
+                single_webview_navigation(None, false, false, &url, None),
+                SingleWebviewNavigation::Deny,
+                "{input}"
+            );
+        }
+        assert_eq!(
+            single_webview_navigation(
+                Some(&deployment),
+                false,
+                false,
+                &Url::parse("https://synthetic.test/mount/chat/1").unwrap(),
+                None,
+            ),
+            SingleWebviewNavigation::Allow
+        );
+        for input in [
+            "javascript:alert(1)",
+            "data:text/html,test",
+            "file:///etc/passwd",
+            "mailto:user@outside.test",
+            "ftp://outside.test/file",
+            "https://user@outside.test/",
+            "https://user:password@outside.test/",
+        ] {
+            assert_eq!(
+                single_webview_navigation(
+                    Some(&deployment),
+                    false,
+                    false,
+                    &Url::parse(input).unwrap(),
+                    None,
+                ),
+                SingleWebviewNavigation::Deny,
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn ios_external_policy_rejects_sibling_mounts_auth_and_ambiguous_destinations() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for input in [
+            "https://synthetic.test/other/",
+            "https://auth.openai.com/codex/device",
+            "https://claude.ai/oauth/authorize",
+            "https://outside.test/login",
+            "https://outside.test/?client_id=synthetic",
+            "https://outside.test/%2fother",
+            "https://outside.test//path",
+        ] {
+            assert_eq!(
+                single_webview_navigation(
+                    Some(&deployment),
+                    false,
+                    false,
+                    &Url::parse(input).unwrap(),
+                    None,
+                ),
+                SingleWebviewNavigation::Deny,
+                "{input}"
+            );
+        }
+        let overlong = format!("https://outside.test/{}", "a".repeat(8192));
+        assert_eq!(
+            single_webview_navigation(
+                Some(&deployment),
+                false,
+                false,
+                &Url::parse(&overlong).unwrap(),
+                None,
+            ),
+            SingleWebviewNavigation::Deny
+        );
+    }
+
+    #[test]
+    fn ios_launcher_origins_never_open_as_external_links() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for input in [
+            "tauri://localhost/",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/index.html",
+        ] {
+            assert_eq!(
+                single_webview_navigation(
+                    Some(&deployment),
+                    false,
+                    false,
+                    &Url::parse(input).unwrap(),
+                    None,
+                ),
+                SingleWebviewNavigation::Deny,
+                "{input}"
+            );
+        }
+        for input in ["tauri://localhost/help", "https://tauri.localhost/help"] {
+            for active in [None, Some(&deployment)] {
+                assert_eq!(
+                    single_webview_navigation(
+                        active,
+                        true,
+                        false,
+                        &Url::parse(input).unwrap(),
+                        None,
+                    ),
+                    SingleWebviewNavigation::Deny,
+                    "{input}"
+                );
+            }
+        }
+        assert_eq!(
+            single_webview_navigation(
+                Some(&deployment),
+                true,
+                false,
+                &Url::parse("tauri://localhost/").unwrap(),
+                None,
+            ),
+            SingleWebviewNavigation::Allow
+        );
+        let dev_url = Url::parse("http://127.0.0.1:1430/").unwrap();
+        assert_eq!(
+            single_webview_navigation(Some(&deployment), false, false, &dev_url, Some(&dev_url)),
+            if tauri::is_dev() {
+                SingleWebviewNavigation::Deny
+            } else {
+                SingleWebviewNavigation::PromptExternal
+            }
+        );
+        let dev_help = dev_url.join("help").unwrap();
+        assert_eq!(
+            single_webview_navigation(Some(&deployment), true, false, &dev_help, Some(&dev_url),),
+            if tauri::is_dev() {
+                SingleWebviewNavigation::Deny
+            } else {
+                SingleWebviewNavigation::PromptExternal
+            }
+        );
+        assert_eq!(
+            single_webview_navigation(None, false, false, &dev_url, Some(&dev_url)),
+            if tauri::is_dev() {
+                SingleWebviewNavigation::Allow
+            } else {
+                SingleWebviewNavigation::Deny
+            }
+        );
+    }
+
+    #[test]
+    fn ios_pending_attempt_allows_launcher_roots_but_not_reserved_paths() {
+        let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
+        for input in ["tauri://localhost/", "https://tauri.localhost/index.html"] {
+            let url = Url::parse(input).unwrap();
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, true, &url, None),
+                SingleWebviewNavigation::Allow
+            );
+            assert_eq!(
+                single_webview_navigation(Some(&deployment), false, false, &url, None),
+                SingleWebviewNavigation::Deny
+            );
+        }
+        for input in ["tauri://localhost/help", "https://tauri.localhost/help"] {
+            assert_eq!(
+                single_webview_navigation(
+                    Some(&deployment),
+                    false,
+                    true,
+                    &Url::parse(input).unwrap(),
+                    None,
+                ),
+                SingleWebviewNavigation::Deny
+            );
+        }
     }
 }

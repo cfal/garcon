@@ -1,5 +1,7 @@
 #[cfg(desktop)]
-use crate::switcher::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST, window_label};
+use crate::platform::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
+#[cfg(desktop)]
+use crate::switcher::window_label;
 use crate::{
     deployment::Deployment,
     platform::{ConnectionMode, connection_mode},
@@ -42,7 +44,7 @@ pub(crate) fn server_choices(
     host: tauri::State<'_, Host>,
 ) -> Result<ServerChoices, String> {
     launcher(&window)?;
-    locked(host.inner())?.choices()
+    locked(host.inner())?.choices(connection_mode(std::env::consts::OS))
 }
 
 #[tauri::command]
@@ -68,7 +70,11 @@ pub(crate) fn cancel_chooser(
     host: tauri::State<'_, Host>,
 ) -> Result<(), String> {
     launcher(&window)?;
-    let target = locked(host.inner())?.cancel_chooser(generation)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        return Err("The single server window cannot be cancelled.".into());
+    }
+    let target = locked(host.inner())?.cancel_chooser(generation, mode)?;
     window.hide().map_err(|_| "Unable to close the chooser.")?;
     if let Some(remote) = window
         .app_handle()
@@ -79,6 +85,19 @@ pub(crate) fn cancel_chooser(
         let _ = remote.set_focus();
     }
     Ok(())
+}
+
+fn begin_single_webview(
+    host: &mut Switcher,
+    generation: u64,
+    deployment: Deployment,
+    name: Option<String>,
+    dev_url: Option<&url::Url>,
+) -> Result<u64, String> {
+    if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
+        return Err("The selected URL is reserved for the Garcon launcher.".into());
+    }
+    host.begin(generation, deployment, name)
 }
 
 #[tauri::command]
@@ -95,12 +114,43 @@ pub(crate) async fn connect_server(
         return Err("Server connections are unavailable in the Android build-only preview.".into());
     }
     let deployment = Deployment::parse(&url)?;
-    let id = locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?;
+    let (id, attempt_generation) = if mode == ConnectionMode::SingleWebview {
+        let mut host = locked(app.state::<Host>().inner())?;
+        let id = begin_single_webview(
+            &mut host,
+            generation,
+            deployment.clone(),
+            name,
+            app.config().build.dev_url.as_ref(),
+        )?;
+        (id, host.generation)
+    } else {
+        (
+            locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?,
+            0,
+        )
+    };
     if mode == ConnectionMode::SingleWebview {
         let result = window
             .navigate(deployment.url().clone())
             .map_err(|_| "Unable to open the server.".to_string());
-        locked(app.state::<Host>().inner())?.complete_attempt(id)?;
+        if result.is_ok() {
+            #[cfg(target_os = "ios")]
+            {
+                crate::ios_webview::arm_connection_timeout(&app, id, attempt_generation);
+            }
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_UPDATE_EVENT
+            ));
+        } else {
+            let _ = locked(app.state::<Host>().inner())?
+                .cancel_attempt_if_current(id, attempt_generation);
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_UPDATE_EVENT
+            ));
+        }
         return result;
     }
     #[cfg(desktop)]
@@ -123,6 +173,31 @@ pub(crate) fn retry_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        let (id, target, generation) = {
+            let mut host = locked(app.state::<Host>().inner())?;
+            let id = host.retry_attempt(id)?;
+            let target = host.attempt(id)?.target.url.clone();
+            (id, target, host.generation)
+        };
+        let result = window
+            .navigate(target)
+            .map_err(|_| "Unable to retry the server.".to_string());
+        if result.is_ok() {
+            #[cfg(target_os = "ios")]
+            crate::ios_webview::arm_connection_timeout(&app, id, generation);
+            #[cfg(not(target_os = "ios"))]
+            let _ = generation;
+        } else {
+            locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+        }
+        let _ = window.eval(format!(
+            "window.dispatchEvent(new Event('{}'));",
+            crate::switcher::CHOOSER_UPDATE_EVENT
+        ));
+        return result;
+    }
     #[cfg(desktop)]
     return crate::loading::retry(&app, id);
     #[cfg(mobile)]
@@ -139,6 +214,19 @@ pub(crate) fn cancel_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        let cancelled = locked(app.state::<Host>().inner())?.cancel_single_webview_attempt(id)?;
+        if cancelled {
+            #[cfg(target_os = "ios")]
+            crate::ios_webview::stop_loading(&window);
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_UPDATE_EVENT
+            ));
+        }
+        return Ok(());
+    }
     #[cfg(desktop)]
     return crate::loading::cancel(&app, id);
     #[cfg(mobile)]
@@ -542,5 +630,56 @@ mod tests {
             assert!(presented);
         }
         dispatch_chooser_request(&host, 99, |_, _| panic!("unknown page"));
+    }
+
+    #[test]
+    fn ios_reserved_launcher_deployments_do_not_persist_or_advance_generation() {
+        let directory = std::env::temp_dir().join(format!(
+            "garcon-native-reserved-launcher-{}",
+            std::process::id()
+        ));
+        let selection = crate::selection::ServerSelection::load(directory.join("servers.json"));
+        let mut host = Switcher::new(selection);
+        let first = host
+            .begin(
+                0,
+                Deployment::parse("https://saved.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        host.complete_attempt(first).unwrap();
+        let generation = host.generation;
+        let saved = std::fs::read(directory.join("servers.json")).unwrap();
+        let recents = host.choices(ConnectionMode::Switcher).unwrap().recents;
+        let reserved = Deployment::parse("https://tauri.localhost/help").unwrap();
+        assert!(begin_single_webview(&mut host, generation, reserved, None, None).is_err());
+        let dev_url = url::Url::parse("http://127.0.0.1:5173/").unwrap();
+        if tauri::is_dev() {
+            let dev_reserved = Deployment::parse("http://127.0.0.1:5173/help").unwrap();
+            assert!(
+                begin_single_webview(&mut host, generation, dev_reserved, None, Some(&dev_url),)
+                    .is_err()
+            );
+        }
+        assert_eq!(host.generation, generation);
+        assert!(host.attempt.is_none());
+        assert_eq!(host.windows.len(), 1);
+        assert_eq!(
+            host.choices(ConnectionMode::Switcher)
+                .unwrap()
+                .recents
+                .len(),
+            recents.len()
+        );
+        assert_eq!(
+            std::fs::read(directory.join("servers.json")).unwrap(),
+            saved
+        );
+        let positive = Deployment::parse("http://127.0.0.1:5174/").unwrap();
+        assert!(
+            begin_single_webview(&mut host, generation, positive, None, Some(&dev_url)).is_ok()
+        );
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

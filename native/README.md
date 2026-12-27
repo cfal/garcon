@@ -11,11 +11,14 @@ executor is local to that server, not the phone or desktop client.
 **Android is currently build-only:** its APK displays the launcher but the Rust
 host disables server connections. Android's navigation callback does not cover
 POST forms or their method-preserving redirects. A tested native request guard
-is required before enabling remote pages. **iOS retains its existing confined
-single-WebView connection flow**, without the new switcher capability. The
-desktop chooser uses separate native windows; it is not assumed to work on
-mobile. iOS recovery still requires exiting and reopening the app, and its
-interaction behavior remains unverified without a simulator/device. See
+is required before enabling remote pages. **iOS retains its confined
+single-WebView connection flow** and adds an in-session server switcher, reload,
+and confirmation-gated external links through the associated app or default
+browser. Its iPad keyboard integration uses
+public UIKit APIs to suppress the input accessory and shortcut bars and to
+deliver Ctrl+Enter only while the focused composer is eligible. The desktop chooser uses separate native windows; it is
+not assumed to work on mobile. Physical iPad interaction and App Store
+distribution remain unverified. See
 [platform gates and the pinned Android blocker](PLATFORM_READINESS.md) for the
 regression harness, distribution preflight, and readiness matrix.
 
@@ -45,7 +48,9 @@ The CLI builds the launcher and generates platform icons from the 512 px Jade
 icon in the web manifest. No frontend dev server is required. Enter the complete deployment
 URL, such as `https://example.com/tools/garcon/`. Every cold app launch returns to
 the chooser with the last URL filled in; it never connects automatically.
-Use the server's **base URL**, not a chat, login, or share URL. The first accepted
+Use the server's **base URL**, not a chat, login, or share URL. On iOS, bundled
+and exact development launcher origins are rejected before selection persistence,
+so recents, mount reservations, and the generation remain unchanged. The first accepted
 connection attempt reserves that origin's mount, even if the server fails to load.
 Correcting an incorrect mount later requires a different hostname or resetting
 all app data, including credentials and drafts.
@@ -101,8 +106,8 @@ The Android APK is in
 and x86_64 code. Debug keys generated on ephemeral runners are not stable release
 keys; a later APK may require uninstalling the earlier one, losing app-local data.
 
-The iOS simulator artifact is `artifacts/Garcon-simulator.app.zip`. It is **not an
-iPhone-installable IPA**. Device signing and TestFlight/App Store uploads are
+The iOS simulator artifact is `artifacts/Garcon-simulator.app.zip`. It is **not a
+device-installable IPA**. Device signing and TestFlight/App Store uploads are
 deferred. Hosted macOS runners provide the required Xcode machine; no personal
 Mac is required. iOS supports 17.4+, matching the web app's declared WebKit floor;
 macOS is conservatively set to 14.4+.
@@ -212,12 +217,17 @@ Windows, macOS, or mobile interaction correctness.
 - Only the bundled launcher can invoke the seven native commands. The remote UI
   has no Tauri command permissions, filesystem/process access, or general network bridge.
 - On desktop/iOS, top-level navigation remains restricted to the selected origin
-  and mount. Linux supports the external links described below. Other platforms,
-  same-window external navigation, and provider-login popups remain blocked.
-  Mobile popup behavior still requires device validation.
-- The sidebar menu's **Reload** action opens the trusted loading screen and prepares
-  a replacement of the requesting window, without a confirmation dialog. **Open
-  server** below it opens the host-owned chooser. Neither action registers a
+  and mount. Linux opens validated external links in its OS browser. iOS presents
+  a native confirmation alert for validated cross-origin HTTP(S) destinations
+  and rejects other schemes, same-origin sibling mounts, authentication URLs,
+  and reserved launcher origins. Other platforms and same-window external
+  navigation remain blocked. Wry 0.57.1 drops `on_new_window` handlers on iOS,
+  so provider-login popup and callback behavior still requires device validation.
+- On desktop, the sidebar menu's **Reload** action opens the trusted loading screen and prepares
+  a replacement of the requesting window, without a confirmation dialog. On iOS it revisits the
+  active deployment base URL in the same WebView only when the current URL is
+  unavailable or outside the deployment; otherwise it reloads the current URL.
+  **Open server** opens the host-owned chooser. Neither action registers a
   hotkey; the host does not intercept Ctrl+R, Ctrl+Shift+S or Ctrl+Q. Conventional
   platform editing/system menu behavior is unchanged. The Linux in-window
   menubar is removed and the Windows menubar stays hidden. macOS retains its
@@ -244,10 +254,17 @@ Windows, macOS, or mobile interaction correctness.
   Failed connection attempts do not show success, and routine reconnects do not
   repeat the toast. This uses the existing web notification surface, not another
   privileged window. Ordinary browsers are unchanged.
-- iOS still navigates the original launcher WebView to the selected deployment.
-  It receives no chooser adapter or additional native permissions. It has no new
-  in-session chooser/reload recovery; failed loads retain the baseline exit and
-  reopen recovery path. Android connections remain disabled independently.
+- iOS navigates the original launcher WebView to the selected deployment and
+  injects the same narrow chooser/lifecycle adapter without titlebar controls.
+  **Open server** stages a return to the local launcher while preserving the
+  active deployment until the launcher actually commits, so a failed dispatch or
+  a five-second commit timeout can be retried without losing the page. Successful
+  launcher commit clears only the active deployment, preserves saved recents,
+  and invalidates stale generations.
+  **Reload** keeps the current allowed URL and falls back to the deployment base
+  URL if the native URL is unavailable or out of scope. Neither action grants
+  remote Tauri IPC permissions. Cancel is unavailable for the single iOS window.
+  Android connections remain disabled independently.
 - Opening never closes or replaces another server window. Each window has its own
   deployment-bound navigation and external-link checks. Closing one window leaves
   the others running; closing the last server window returns to the chooser.
@@ -322,10 +339,61 @@ and failures after successful reveal do not use this loading screen. They can
 still show an engine loading/error page. No per-window loading overlay, custom
 hotkeys, right-click interception or network preflight is installed.
 
+## iOS Loading And Recovery
+
+A first iOS connection remains a pending attempt after `window.navigate`
+dispatches. Only an in-deployment `PageLoadEvent::Started` completes it and
+records the authoritative committed URL. A synchronous navigation error cancels
+immediately; otherwise a ten-second no-commit timer marks the attempt failed with
+**The server did not respond in time.**, stops the in-flight load, and exposes
+working **Retry** and **Cancel** controls without a **Show page** action. Cancel
+also stops loading and clears the attempt. It is idempotent across IPC fallback
+retries, so a duplicate cancellation is a no-op rather than an error. Retry
+dispatches a fresh attempt with a new identity and timeout. Servers that need
+more than ten seconds for an initial response require Retry to start a fresh
+request. The local launcher remains reloadable while an attempt is uncommitted or
+timed out, including after WebContent process recovery. `garcon-chooser-update`
+refreshes these states while preserving the visible form's edited URL and name.
+External prompts and keyboard activation require that committed deployment, never a provisional
+`WKWebView.URL`.
+
+**Open server** starts a staged launcher return and finalizes only when a local
+launcher route commits. Staging preserves the current desired shortcut without
+inventing a document commit. Its five-second timeout is fenced by both deployment
+and document generations, restores the latest desired shortcut state, and leaves
+the active deployment available for retry. An intervening in-mount commit cancels
+the stage instead. If the launcher commits after that timeout, the host still
+reconciles to a functional chooser and clears any uncommitted attempt or stale
+active window. Late or orphaned remote commits that do not belong to the current
+attempt/deployment are stopped or replaced by a return to the launcher, including
+late server A commits after a retry to server B. **Reload** targets the committed
+document's validated live same-document route and falls back to the last
+validated route or committed URL during a provisional full navigation or when
+unavailable, never an uncommitted provisional target. It has equivalent
+revision-fenced no-commit recovery. Cancel and Escape cannot hide the only iOS window. Exiting and
+reopening the app remains the recovery path when the WebView itself is unusable. Physical failed-load, retry, and background/resume
+behavior still requires device verification.
+
+## iOS Same-Document Routing
+
+Garcon's `history.pushState` and SvelteKit `goto` change `WKWebView.URL` without a
+`didCommitNavigation` event. The last real document commit remains proof of the
+active deployment while the live same-document route changes. Native steering
+accepts any current URL inside that deployment's origin/mount. Reload targets the
+validated live same-document route, falling back to the last validated route or
+committed URL when a provisional full navigation is in flight or the live URL is
+unavailable. An uncommitted provisional target is never used. Public
+`WKWebView.isLoading` reconciliation clears failed provisional loads after they
+settle, and a timed-out native Reload calls `stopLoading` while preserving the
+validated live route across uncommitted redirects. Out-of-mount or
+uncommitted provisional URLs remain rejected for steering. A real document commit
+replaces this state and fences older shortcut updates and external alerts.
+
 ## Chooser Contract
 
 The remote page receives an optional, top-frame-only capability:
 `window.__GARCON_NATIVE__ = { version: 1, requestServerChooser(): void, lifecycle, titlebar }`.
+`titlebar` is omitted on iOS, where desktop window controls do not apply.
 The browser application discovers it through
 `web/src/lib/native/server-chooser.ts`; ordinary browsers have no capability.
 This is a request, not an acknowledgement or a navigation API. It takes no URL,
@@ -346,6 +414,18 @@ a target URL or another window ID. Readiness can reveal only the current candida
 These requests share the WebView-level, not frame-authenticated, caller model;
 a subframe may request a reload of its own containing window or advisory readiness.
 No saved data or navigation authority is returned.
+On iOS, the chooser request stages a launcher return while retaining the active
+in-memory deployment. A failed navigation cancels that stage and permits retry;
+only a matching local launcher commit finalizes the return. A five-second timeout
+fenced by deployment and document generations handles a missing commit and
+restores the latest desired shortcut state. An in-mount commit supersedes the
+stage, while a late launcher commit still reconciles the host to the chooser.
+Finalization clears only active state, preserves the saved server selection, and
+advances the generation. Reload targets the committed document's validated live
+same-document route and falls back to the last validated route or committed URL
+during a provisional full navigation or when unavailable, never an uncommitted
+provisional target. It revisits only if identity and both revisions remain current. Readiness remains an advisory no-op for this
+single-WebView flow. The iOS adapter omits `titlebar`.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
@@ -430,6 +510,67 @@ than infer user intent from remote JavaScript. The Linux hook observes only
 installed. Every replacement remote WebView receives the hook. Its captured
 window identity and its deployment are checked before dispatch; requests from a
 retired page are rejected. Opening another window does not revoke a live page.
+
+## iOS External Links
+
+An external candidate must come from a currently committed page inside the
+active deployment and pass the same canonical destination validator used by the
+Linux host. Same-origin sibling mounts, authentication/OAuth URLs, credentials,
+encoded or repeated-slash paths, oversized or ambiguous URLs, and non-HTTP(S)
+schemes are denied. Every path on a reserved bundled or exact development
+launcher origin is also denied, apart from the launcher root routes used for
+actual launcher navigation. Navigation-triggered work is deferred to a later
+main-loop turn rather than run re-entrantly from WebKit's policy callback.
+
+A valid cross-origin destination presents a public `UIAlertController` titled
+**Open external link?**, showing the target URL with **Cancel** and **Open**
+actions. An already-presented view controller suppresses duplicate alerts.
+**Open** rechecks the active deployment identity, generation, document revision,
+committed source URL, destination, and one-second launch gate before calling
+public `UIApplication.sharedApplication().openURL_options_completionHandler(...)`.
+That API may open an associated app or the default browser, not necessarily
+Safari. No navigation callback opens another application silently.
+
+Wry 0.57.1 drops `new_window_req_handler` on iOS. New-window requests therefore
+remain denied by the portable `.on_new_window(|_, _| NewWindowResponse::Deny)`
+configuration, but cannot be routed through the alert path. Popup, associated
+app/default-browser, alert, and external authentication callback behavior require
+physical device verification.
+
+## iPadOS Keyboard And Multitasking
+
+Only iPad installs Tauri's input-accessory suppression. The host directly clears
+the public `UIResponder.inputAssistantItem` leading and trailing groups at
+setup, on all three public keyboard lifecycle notifications, on every committed
+page load, and for each validated `garconKeyboard` message. Observer tokens and
+the script handler are retained on the main thread. iPhone retains its default
+accessory view, including the keyboard **Done** button. There is no
+`inputAssistantItem` override, class-name check, or private `WKContentView`
+lookup.
+
+A public Control+Return `UIKeyCommand` is created once with priority over system
+behavior, but is added to the hosting `UIViewController` only while a public
+`WKScriptMessageHandler` reports an eligible focused composer. The iOS bridge
+posts strict `"on"`/`"off"` strings through `webkit.messageHandlers`, never
+navigation sentinels. The host requires a main-frame message, an in-deployment
+frame URL, and matching deployment, document, and shortcut revisions. Pending
+chooser return and reload retain the latest desired shortcut per document;
+rollback uses that state rather than a snapshot from dispatch. Every committed
+document removes the command, resets desired state, and fences stale messages. Blur, dialogs,
+terminal focus, completion menus, read-only state, IME composition, disabled
+steering, reload, and chooser return remove it again. The web predicate covers
+both plain and ProseMirror inputs and preserves composition through formatted
+edits until `compositionend`. Ordinary browsers neither subscribe to native-key
+events nor expose the keyboard activation capability.
+
+The key action uses the public Objective-C runtime without private selectors,
+method swizzling, or Wry delegate replacement. `UIMenuBuilder` and
+`canPerformAction` remain untouched to preserve native editing behavior.
+`UIRequiresFullScreen` is false and all four iPad orientations are declared for
+Split View and Stage Manager. Source checks do not establish persistent
+accessory suppression, keyboard, context-menu, multitasking, or App Store
+behavior; the physical checks remain in
+[platform readiness](PLATFORM_READINESS.md#ipados-public-api-qualification).
 
 ## Later Work
 

@@ -76,6 +76,13 @@
 	import { PromptComposerProjectState } from './prompt-composer-project-state.svelte.js';
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
+	import { NativeComposerInteraction } from './prompt-composer-native-keyboard.svelte.js';
+	import {
+		nativeComposerInputContains,
+		nativeSteerOrSubmitAllowed,
+		setNativeSteerShortcutActive,
+		subscribeNativeKeyboard,
+	} from '$lib/native/native-keyboard.js';
 
 	let {
 		onsubmit,
@@ -327,6 +334,7 @@
 
 	onMount(() => {
 		tick().then(() => focusDelivery.requestCurrentChat());
+		return subscribeNativeKeyboard(window, handleNativeSteerOrSubmit);
 	});
 
 	const promptRefinement = createPromptComposerRefinementController({
@@ -428,6 +436,7 @@
 	});
 
 	onDestroy(() => {
+		setNativeSteerShortcutActive(false);
 		destroyed = true;
 		markdown.destroy();
 		projectState.destroy();
@@ -596,6 +605,46 @@
 		else onsubmit();
 	}
 
+	function activeNativeInput(): HTMLElement | undefined {
+		return formattedDraft ? ui.formattedTarget : textarea;
+	}
+
+	function nativeSteerAdmission() {
+		return {
+			presented: isVisible && isPresented && !ui.composerEditorOpen,
+			focused: nativeInteraction.focused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
+			composing: nativeInteraction.composing,
+			readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
+			completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
+			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
+		};
+	}
+
+	const nativeInteraction = new NativeComposerInteraction({
+		input: () => activeNativeInput(),
+		document: () => nativeDocument,
+		chatId: () => sessions.selectedChatId,
+	});
+
+	function handleNativeSteerOrSubmit(): void {
+		if (nativeSteerOrSubmitAllowed(nativeSteerAdmission())) handleFormSubmit('steer-preferred');
+	}
+
+	const nativeFormatted = $derived(Boolean(formattedDraft));
+	const nativeDocument = $derived(formattedDraft?.document);
+	$effect(() => {
+		sessions.selectedChatId;
+		nativeFormatted;
+		nativeDocument;
+		textarea;
+		ui.formattedTarget;
+		nativeInteraction.sync();
+	});
+
+	$effect(() => {
+		setNativeSteerShortcutActive(nativeSteerOrSubmitAllowed(nativeSteerAdmission()));
+	});
+
 	function updateTriggers(value: string, caret: number, composing = false): void {
 		const mode = conversationInput ? 'conversation' : 'literal';
 		ui.updateTriggers(value, caret, localSettings.snippetTrigger, composing, mode);
@@ -708,6 +757,10 @@
 		ondragover={(event) => attachmentController.handleDragOver(event)}
 		ondragleave={(event) => attachmentController.handleDragLeave(event)}
 		ondrop={(event) => attachmentController.handleDrop(event)}
+		onfocusin={nativeInteraction.focus}
+		onfocusout={nativeInteraction.focus}
+		oncompositionstart={nativeInteraction.compose}
+		oncompositionend={nativeInteraction.compose}
 		onpaste={(event) => {
 			attachmentController.handlePaste(event);
 		}}

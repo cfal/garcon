@@ -259,6 +259,60 @@ test('failed opens retain the attempted URL and name across queued host refreshe
   expect(window.document.querySelector('#connection-error').textContent).toBe('Synthetic failure');
 }));
 
+test('SingleWebview timeout blocks duplicate submits and preserves drafts through Retry and Cancel', () => withLauncherDocument(async window => {
+  const attemptedUrl = 'http://attempt.test/';
+  const attemptedName = 'Attempt';
+  let connection = null;
+  const commands = [];
+  await mountLauncher(window.document, async (command, args) => {
+    if (command === 'server_choices') return choices({ generation: 3, lastUrl: connection?.url ?? attemptedUrl, connection, recents: [{ url: attemptedUrl, name: attemptedName }] });
+    commands.push([command, args]);
+    if (command === 'connect_server') {
+      connection = { id: 8, server: attemptedName, url: attemptedUrl, message: null, ready: false, canRetry: false, canShow: false };
+      window.dispatchEvent(new window.Event('garcon-chooser-update'));
+    }
+    if (command === 'cancel_connection') {
+      connection = null;
+      window.dispatchEvent(new window.Event('garcon-chooser-update'));
+    }
+    if (command === 'retry_connection') {
+      connection = { id: 9, server: attemptedName, url: attemptedUrl, message: null, ready: false, canRetry: false, canShow: false };
+      window.dispatchEvent(new window.Event('garcon-chooser-update'));
+    }
+  });
+  const document = window.document;
+  document.querySelector('#server-url').value = attemptedUrl;
+  document.querySelector('#server-name').value = attemptedName;
+  document.querySelector('form').requestSubmit();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  document.querySelector('form').requestSubmit();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(commands).toEqual([['connect_server', { url: attemptedUrl, name: attemptedName, generation: 3 }]]);
+  expect(document.querySelector('#server-selection').hidden).toBe(true);
+  expect(document.querySelector('#retry-connection').disabled).toBe(true);
+  expect(document.querySelector('#cancel-connection').disabled).toBe(false);
+  expect(document.querySelector('#show-connection').hidden).toBe(true);
+
+  connection = { ...connection, message: 'The server did not respond in time.', canRetry: true, canShow: false };
+  window.dispatchEvent(new window.Event('garcon-chooser-update'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('#connection-heading').textContent).toBe('Connection not ready');
+  expect(document.querySelector('#connection-status').textContent).toBe('The server did not respond in time.');
+  expect(document.querySelector('#retry-connection').disabled).toBe(false);
+  expect(document.querySelector('#show-connection').hidden).toBe(true);
+  document.querySelector('#retry-connection').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('#retry-connection').disabled).toBe(true);
+  expect(document.querySelector('#cancel-connection').disabled).toBe(false);
+  expect(document.querySelector('#show-connection').hidden).toBe(true);
+  document.querySelector('#cancel-connection').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(commands.slice(1)).toEqual([['retry_connection', { id: 8 }], ['cancel_connection', { id: 9 }]]);
+  expect(document.querySelector('#server-selection').hidden).toBe(false);
+  expect(document.querySelector('#server-url').value).toBe(attemptedUrl);
+  expect(document.querySelector('#server-name').value).toBe(attemptedName);
+}));
+
 test('loading hides selection while Cancel and Retry remain independently actionable', () => withLauncherDocument(async window => {
   let connection = { id: 8, server: 'Work', url: 'https://synthetic.test/', message: null, ready: false, canRetry: false, canShow: false };
   const commands = [];
