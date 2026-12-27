@@ -8,8 +8,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     query::{
-        SEARCH_QUERY_SCAN_BUDGET, SearchError, SearchIndexOptions, SearchScanBudget,
-        search_transcript_index_with,
+        FIRST_PASS_LIMIT, SEARCH_QUERY_SCAN_BUDGET, SearchError, SearchIndexOptions,
+        SearchScanBudget, search_transcript_index_with,
     },
     schema::{
         ChunkBodyDecoder, ChunkBodyError, SEARCH_INDEX_CORRUPT, SEARCH_SCHEMA_INVALID,
@@ -56,6 +56,7 @@ struct Reader {
     decoder: ChunkBodyDecoder,
     searches: HashMap<u64, PendingSearch>,
     scan_budget: Duration,
+    first_pass_limit: Duration,
 }
 
 impl Default for Reader {
@@ -65,6 +66,7 @@ impl Default for Reader {
             decoder: ChunkBodyDecoder::default(),
             searches: HashMap::new(),
             scan_budget: SEARCH_QUERY_SCAN_BUDGET,
+            first_pass_limit: FIRST_PASS_LIMIT,
         }
     }
 }
@@ -185,8 +187,15 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let budget = SearchScanBudget::new(options.started.into_std(), self.scan_budget);
-                let result = interruptible(connection, reply, retired, &budget, |connection| {
+                let sender = reply.send.clone();
+                let retiring = retired.clone();
+                let budget = SearchScanBudget::new(
+                    options.started.into_std(),
+                    self.scan_budget,
+                    self.first_pass_limit,
+                    move || sender.is_closed() || retiring.is_cancelled(),
+                );
+                let result = interruptible(connection, &budget, |connection| {
                     search_transcript_index_with(
                         connection,
                         SearchIndexOptions {
@@ -204,6 +213,7 @@ impl Reader {
                     )
                 });
                 let result = result.map_err(|error| match error {
+                    SearchError::Timeout => WorkerFailure::new("SEARCH_TIMEOUT", true),
                     SearchError::ChunkBody(ChunkBodyError::Invalid(_)) => {
                         WorkerFailure::new(SEARCH_INDEX_CORRUPT, false)
                     }
@@ -229,36 +239,13 @@ fn unavailable() -> WorkerFailure {
 
 fn interruptible<T, E: From<rusqlite::Error>>(
     db: &mut Connection,
-    reply: &Reply<ReaderEvent>,
-    retired: &CancellationToken,
     budget: &SearchScanBudget,
     query: impl FnOnce(&Connection) -> Result<T, E>,
 ) -> Result<T, E> {
-    let sender = reply.send.clone();
-    let retiring = retired.clone();
     let progress = budget.clone();
-    db.progress_handler(
-        1000,
-        Some(move || {
-            if sender.is_closed() || retiring.is_cancelled() {
-                true
-            } else {
-                progress.should_interrupt()
-            }
-        }),
-    )?;
+    db.progress_handler(1000, Some(move || progress.should_interrupt()))?;
     let result = query(db);
     db.progress_handler(0, None::<fn() -> bool>)?;
-    if result.is_ok()
-        && budget.should_interrupt()
-        && (reply.send.is_closed() || retired.is_cancelled())
-    {
-        return Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
-            None,
-        )
-        .into());
-    }
     result
 }
 

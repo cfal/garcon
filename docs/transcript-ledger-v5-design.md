@@ -424,8 +424,11 @@ FTS ranking still uses global statistics. Each structured query clause
 materializes at most 10,000 newest matching derived rows and sets
 `resultsTruncated` when a successor exists. The 3.5-second scan budget starts
 before reader acquisition. Staging gets at most one third of the time left and
-falls back to the ordinary ranges when interrupted. Every clause first gets a
-short try capped at 350 ms; unfinished clauses are scanned again from the start
+falls back to the ordinary ranges when interrupted. Once its probe succeeds,
+the staging write runs with only cancellation able to interrupt it, so a budget
+interrupt cannot roll back the read snapshot. Single clauses use the full
+remaining budget. Multiple clauses first get short tries capped at 350 ms;
+unfinished clauses are scanned again from the start
 with shares of the remaining time, and the farther of the two samples wins.
 Literal verification runs in the same row loop and share. Snippet hydration has
 a separate 4.5-second ceiling and omits only unfinished snippets, never the
@@ -2404,7 +2407,9 @@ model context, carryover, or export.
   most the 10,000 newest matching FTS rows plus one successor probe. A
   successor sets `resultsTruncated`. All clauses also share 3.5 seconds from
   before reader acquisition. Staging is capped at one third of the remaining
-  time and falls back when interrupted. Each clause gets a short first try;
+  time and falls back when interrupted. Successful staging probes finish their
+  writes with only cancellation able to interrupt them, preserving the read
+  snapshot. Each clause gets a short first try;
   unfinished clauses retry from the start with shares of the remaining time,
   keeping whichever attempt got farther. Literal verification stays inside
   those scans. Ranking, clause intersection, and result counts therefore

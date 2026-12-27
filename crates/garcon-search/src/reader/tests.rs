@@ -28,6 +28,26 @@ fn search_role(
     allowed_chats: Vec<TranscriptSearchAllowedChat>,
     role: Option<ChatSearchRole>,
 ) -> Result<SearchIndexResult, WorkerFailure> {
+    search_role_at(
+        reader,
+        request_id,
+        text,
+        allowed_chats,
+        role,
+        tokio::time::Instant::now(),
+        100,
+    )
+}
+
+fn search_role_at(
+    reader: &mut Reader,
+    request_id: u64,
+    text: &str,
+    allowed_chats: Vec<TranscriptSearchAllowedChat>,
+    role: Option<ChatSearchRole>,
+    started: tokio::time::Instant,
+    limit: u64,
+) -> Result<SearchIndexResult, WorkerFailure> {
     let retired = CancellationToken::new();
     let (send, _receive) = mpsc::channel(1);
     let reply = Reply {
@@ -39,12 +59,12 @@ fn search_role(
     };
     let start = ReaderFrame::SearchStart(ReaderSearch {
         role,
-        started: tokio::time::Instant::now(),
+        started,
         query: compile_chat_search_query(text, None),
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
         offset: 0,
-        limit: 100,
+        limit,
         snippet_limit: 1,
     });
     reader.process(request_id, ReaderRequest::Search(start), &reply, &retired)?;
@@ -132,6 +152,7 @@ fn scan_budget_preserves_partial_multi_term_results_and_reader_reuse() {
         ..Reader::default()
     };
     let mut budget = Duration::from_nanos(1);
+    reader.first_pass_limit = Duration::ZERO;
     let result = loop {
         reader.scan_budget = budget;
         let result = search(&mut reader, 1, "\"alpha\" \"rare\"", allowed_chats()).unwrap();
@@ -198,13 +219,66 @@ fn zero_scan_budget_returns_truncated_empty_results() {
 }
 
 #[test]
-fn staging_cut_with_author_filter_falls_back_and_reader_reuse() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+fn past_start_uses_real_status_when_scan_time_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    seed_filtered_scan(&path);
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        ..Reader::default()
     };
+    let result = search_role_at(
+        &mut reader,
+        1,
+        "rare",
+        allowed_chats(),
+        None,
+        tokio::time::Instant::now() - Duration::from_secs(4),
+        100,
+    )
+    .unwrap();
+    assert_eq!(result.index.indexed_chat_count, 100);
+    assert_eq!(result.index.pending_chat_count, 0);
+    assert!(result.results.is_empty());
+    assert_eq!(result.page.total, 0);
+    assert!(result.index.results_truncated);
+}
 
+#[test]
+fn past_start_cuts_only_snippets_and_preserves_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    seed_filtered_scan(&path);
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        scan_budget: Duration::from_secs(30),
+        ..Reader::default()
+    };
+    let result = search_role_at(
+        &mut reader,
+        1,
+        "rare",
+        allowed_chats(),
+        None,
+        tokio::time::Instant::now() - Duration::from_secs(5),
+        10,
+    )
+    .unwrap();
+    assert_eq!(result.results.len(), 10);
+    assert_eq!(result.page.total, 12);
+    assert!(result.page.has_more);
+    assert_eq!(result.page.next_offset, Some(10));
+    assert!(result.index.results_truncated);
+    assert!(
+        result
+            .results
+            .iter()
+            .all(|hit| hit.matched_message_count > 0 && hit.snippets.is_empty())
+    );
+}
+
+#[test]
+fn author_filter_cut_and_reader_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     seed_filtered_scan(&path);
@@ -213,33 +287,14 @@ fn staging_cut_with_author_filter_falls_back_and_reader_reuse() {
         scan_budget: Duration::from_nanos(1),
         ..Reader::default()
     };
-    let attempted = Arc::new(AtomicBool::new(false));
-    let observing = attempted.clone();
-    reader
-        .db
-        .as_mut()
-        .unwrap()
-        .authorizer(Some(move |context: AuthContext<'_>| {
-            if matches!(
-                context.action,
-                AuthAction::Insert {
-                    table_name: "search_scoped_chunks"
-                }
-            ) {
-                observing.store(true, Ordering::Relaxed);
-            }
-            Authorization::Allow
-        }))
-        .unwrap();
-    let mut budget = Duration::from_nanos(1);
     let mut scope = allowed_chats();
     scope.push(TranscriptSearchAllowedChat {
         chat_id: "outside".into(),
         transcript_view_id: "view".into(),
         through_ordinal: 200_000,
     });
+    let mut budget = Duration::from_nanos(1);
     loop {
-        attempted.store(false, Ordering::Relaxed);
         reader.scan_budget = budget;
         let result = search_role(
             &mut reader,
@@ -249,27 +304,12 @@ fn staging_cut_with_author_filter_falls_back_and_reader_reuse() {
             Some(ChatSearchRole::Assistant),
         )
         .unwrap();
-        let staged = reader
-            .db
-            .as_ref()
-            .unwrap()
-            .prepare("SELECT 1 FROM sqlite_temp_master WHERE name='search_scoped_chunks'")
-            .unwrap()
-            .exists([])
-            .unwrap();
-        if attempted.load(Ordering::Relaxed) && !staged {
-            assert!(result.index.results_truncated || !result.results.is_empty());
+        if result.index.results_truncated {
             break;
         }
-        assert!(budget < Duration::from_secs(30), "staging was not cut");
+        assert!(budget < Duration::from_secs(30), "author scan was not cut");
         budget *= 2;
     }
-    reader
-        .db
-        .as_mut()
-        .unwrap()
-        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
     reader.scan_budget = Duration::from_secs(30);
     let result = search_role(
         &mut reader,
@@ -285,52 +325,68 @@ fn staging_cut_with_author_filter_falls_back_and_reader_reuse() {
 
 #[test]
 fn literal_cut_and_reader_reuse() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("index.sqlite");
     seed_filtered_scan(&path);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let body = ChunkBodyEncoder::default()
+        .encode(&format!("#rare {}", "x".repeat(65_536)))
+        .unwrap();
+    db.execute(
+        "UPDATE search_chunks SET body_zstd=? WHERE id=1000000",
+        [body.clone()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO search_chunks_fts(search_chunks_fts,rowid,body)
+        VALUES('delete',1000000,'rare alpha beta');
+        INSERT INTO search_chunks_fts(rowid,body) VALUES(1000000,'#rare alpha beta');
+        INSERT INTO search_chat_state VALUES ('literal','view','indexed',1000,1000,NULL,'now')",
+    )
+    .unwrap();
+    db.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+        INSERT INTO search_chunks SELECT 900000+i,'literal','view',i,1,NULL,? FROM n",
+        [body.clone()],
+    )
+    .unwrap();
+    db.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+        INSERT INTO search_chunks_fts(rowid,body)
+        SELECT 900000+i,'#rare alpha beta' FROM n",
+    )
+    .unwrap();
+    drop(db);
     let mut reader = Reader {
         db: Some(open_search_read_database(&path).unwrap()),
         scan_budget: Duration::from_nanos(1),
         ..Reader::default()
     };
-    let read = Arc::new(AtomicBool::new(false));
-    let observing = read.clone();
-    reader
-        .db
-        .as_mut()
-        .unwrap()
-        .authorizer(Some(move |context: AuthContext<'_>| {
-            if matches!(
-                context.action,
-                AuthAction::Read {
-                    table_name: "search_chunks",
-                    column_name: "body_zstd"
-                }
-            ) {
-                observing.store(true, Ordering::Relaxed);
-            }
-            Authorization::Allow
-        }))
-        .unwrap();
-    let mut unfiltered = allowed_chats();
-    unfiltered.push(TranscriptSearchAllowedChat {
+    let mut budget = Duration::from_nanos(1);
+    let mut scope = allowed_chats();
+    scope.push(TranscriptSearchAllowedChat {
         chat_id: "outside".into(),
         transcript_view_id: "view".into(),
-        through_ordinal: 5_000,
+        through_ordinal: 8_000,
     });
-    let mut budget = Duration::from_nanos(1);
+    scope.push(TranscriptSearchAllowedChat {
+        chat_id: "literal".into(),
+        transcript_view_id: "view".into(),
+        through_ordinal: 1_000,
+    });
     loop {
-        read.store(false, Ordering::Relaxed);
         reader.scan_budget = budget;
-        let result = search(&mut reader, 1, "#alpha", unfiltered.clone()).unwrap();
-        if read.load(Ordering::Relaxed) && result.index.results_truncated {
-            assert!(result.results.is_empty());
+        let result = search(&mut reader, 1, "#rare", scope.clone()).unwrap();
+        if result.index.results_truncated
+            && result.results.iter().any(|hit| !hit.snippets.is_empty())
+        {
+            assert!(
+                result
+                    .results
+                    .iter()
+                    .flat_map(|hit| &hit.snippets)
+                    .all(|snippet| snippet.text.contains("#rare"))
+            );
             break;
         }
         assert!(
@@ -339,16 +395,11 @@ fn literal_cut_and_reader_reuse() {
         );
         budget *= 2;
     }
-    reader
-        .db
-        .as_mut()
-        .unwrap()
-        .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
     reader.scan_budget = Duration::from_secs(30);
-    let result = search(&mut reader, 2, "#alpha", unfiltered).unwrap();
+    let result = search(&mut reader, 2, "#rare", scope).unwrap();
     assert!(!result.index.results_truncated);
-    assert!(result.results.is_empty());
+    assert_eq!(result.results.len(), 2);
+    assert!(result.results[0].snippets[0].text.contains("#rare"));
 }
 
 #[test]

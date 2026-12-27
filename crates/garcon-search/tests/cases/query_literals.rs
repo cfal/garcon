@@ -783,7 +783,6 @@ fn keeps_current_view_frontiers_and_allowlists_authoritative_for_literal_results
     index.add_chat("excluded", &vec!["#731"; SEARCH_QUERY_MATCH_ROW_LIMIT]);
     index.add_chat("newer", &["#731"]);
     index.allowed_chats.remove(1);
-    index.db.progress_handler(20_000, Some(|| true)).unwrap();
     let result = index.search("#731");
     assert_eq!(result.page.total, 2);
     assert!(
@@ -809,13 +808,11 @@ fn sparse_chat_ranges_skip_unrelated_chunks_and_never_sample_a_partial_scope() {
     index.add_chat("a", &["#731 appended"]);
     index.add_chat("z", &["#731 newest"]);
     let middle = index.allowed_chats.remove(1);
-    index.db.progress_handler(65_000, Some(|| true)).unwrap();
     let result = index.search("#731");
     assert_eq!(chats(&result), ["a", "z"]);
     assert_eq!(result.results[0].matched_message_count, 2);
     assert_eq!(result.results[1].matched_message_count, 1);
     assert!(!result.index.results_truncated);
-    index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
 
     assert!(
         !index

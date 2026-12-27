@@ -222,7 +222,7 @@ pub(crate) fn search_diagnostics(result: &CliChatSearchResult<'_>) -> Vec<String
         }
     }
     if index.results_truncated {
-        diagnostics.push("search coverage: only the newest matches were checked; a missing hit proves nothing and the total is a lower bound; use a rarer word or search single chats".into());
+        diagnostics.push("search coverage: only the newest matches were checked or only some snippets are missing; a missing hit proves nothing and the total is a lower bound; use a rarer word or search single chats".into());
     }
     if result.page.has_more {
         let next = result
