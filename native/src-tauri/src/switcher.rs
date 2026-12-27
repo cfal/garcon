@@ -444,7 +444,9 @@ impl Switcher {
         main_frame
             && !crate::platform::is_reserved_launcher_origin(source, dev_url)
             && self.provisional_url.as_ref() != Some(source)
-            && self.active_committed_deployment().is_some_and(|(_, deployment, _)| deployment.allows(source))
+            && self
+                .active_committed_deployment()
+                .is_some_and(|(_, deployment, _)| deployment.allows(source))
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -1327,8 +1329,18 @@ mod tests {
 
     #[test]
     fn ios_background_colors_are_exact_rgb_hex() {
-        assert_eq!(super::parse_background_color("#00aBff"), Some([0, 171, 255]));
-        for invalid in ["abc123", "#123", "#12345678", "#+12345", "#zzzzzz", "#é1234"] {
+        assert_eq!(
+            super::parse_background_color("#00aBff"),
+            Some([0, 171, 255])
+        );
+        for invalid in [
+            "abc123",
+            "#123",
+            "#12345678",
+            "#+12345",
+            "#zzzzzz",
+            "#é1234",
+        ] {
             assert_eq!(super::parse_background_color(invalid), None);
         }
     }

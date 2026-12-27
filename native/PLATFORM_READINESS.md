@@ -116,12 +116,12 @@ follows the docked keyboard layout guide and extends to the bottom edge when
 the keyboard hides. The bridge reports hardware keyboard availability and
 docked height. On iPad the host clears populated assistant groups at setup,
 document changes, process recovery and keyboard presentation, with one deferred
-check on presentation. Only presentation changes reload input views.
+check on presentation. Foreground activation refreshes the docked height from the layout guide.
 
 The app window handles pure Control+Return while the shortcut is active and
 routes secondary pointer clicks outside registered passthrough regions to
 the committed remote page. The responder keeps its priority key command.
-Menu suppression applies only to context menus for up to one second.
+Suppression applies to the next context menu within one second. Unconfigured and zoomed pages retain native pointer handling.
 The committed main frame can set the WebView and surrounding background with
 a six-digit RGB color. Returning to the launcher restores its dynamic color.
 

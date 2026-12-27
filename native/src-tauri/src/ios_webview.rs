@@ -11,19 +11,22 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel},
 };
 use objc2_foundation::{
-    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol,
-    NSOperationQueue, NSString, NSURL, NSValue,
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
+    NSObjectProtocol, NSOperationQueue, NSString, NSURL, NSValue,
 };
 use objc2_ui_kit::{
-    UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication,
-    UIApplicationOpenExternalURLOptionsKey, UIColor, UIDevice, UIKeyCommand, UIKeyModifierFlags,
-    UIApplicationDidBecomeActiveNotification, UIApplicationWillResignActiveNotification,
-    UIKeyboardFrameEndUserInfoKey, UIKeyboardWillHideNotification, UIKeyboardWillChangeFrameNotification,
-    NSLayoutConstraint, NSValueUIGeometryExtensions, UIScrollView, UIWindow,
-    UIEvent, UIEventType, UIEventButtonMask, UIPressesEvent, UIPressPhase, UIKeyboardHIDUsage,
-    UITouchPhase, UITouchType, UIMenuBuilder, UIMenuSystem, UIMenuRoot,
-    UIKeyboardWillShowNotification, UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle,
-    UIView, UIViewController,
+    NSLayoutConstraint, NSValueUIGeometryExtensions, UIAlertAction, UIAlertActionStyle,
+    UIAlertController, UIAlertControllerStyle, UIApplication,
+    UIApplicationDidBecomeActiveNotification, UIApplicationOpenExternalURLOptionsKey,
+    UIApplicationWillResignActiveNotification, UIColor, UIDevice, UIEvent, UIEventButtonMask,
+    UIEventType, UIKeyCommand, UIKeyModifierFlags, UIKeyboardFrameEndUserInfoKey,
+    UIKeyboardHIDUsage, UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification,
+    UIKeyboardWillShowNotification, UIMenuAutoFill, UIMenuBuilder, UIMenuFind, UIMenuFormat,
+    UIMenuLearn, UIMenuLookup, UIMenuReplace, UIMenuShare, UIMenuSpeech, UIMenuSpelling,
+    UIMenuStandardEdit, UIMenuSubstitutions, UIMenuSystem, UIMenuTextStyle, UIMenuTransformations,
+    UIMenuUndoRedo, UIPressPhase, UIPressesEvent, UIScrollView, UITouch, UITouchPhase, UITouchType,
+    UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
+    UIWindow,
 };
 use objc2_web_kit::{
     WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
@@ -41,6 +44,11 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
+unsafe extern "C" {
+    static GCKeyboardDidConnectNotification: &'static NSNotificationName;
+    static GCKeyboardDidDisconnectNotification: &'static NSNotificationName;
+}
+
 const STEER_SELECTOR: &CStr = c"garconNativeSteerOrSubmit:";
 const OBJECT_ACTION_ENCODING: &CStr = c"v@:@";
 pub(crate) const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";
@@ -57,9 +65,9 @@ thread_local! {
     static MAIN_VIEW: RefCell<Option<Retained<UIView>>> = const { RefCell::new(None) };
     static REMOTE_DOCUMENT: Cell<bool> = const { Cell::new(false) };
     static KEYBOARD_ENV: Cell<(bool, u32)> = const { Cell::new((false, 0)) };
-    static POINTER_PASSTHROUGH_RECTS: RefCell<Vec<[f64; 4]>> = const { RefCell::new(Vec::new()) };
+    static POINTER_PASSTHROUGH_RECTS: RefCell<Option<Vec<[f64; 4]>>> = const { RefCell::new(None) };
     static SUPPRESS_CONTEXT_MENU_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
-    static SWALLOWED_STEER_RETURN: Cell<bool> = const { Cell::new(false) };
+    static SWALLOWED_STEER_PRESS: Cell<usize> = const { Cell::new(0) };
     static SWALLOWED_SECONDARY_TOUCH: Cell<usize> = const { Cell::new(0) };
     static STEER_COMMAND: RefCell<Option<Retained<UIKeyCommand>>> = const { RefCell::new(None) };
     static STEER_ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -102,19 +110,25 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
         };
         let _ = STEER_APP.set(app.clone());
         MAIN_VIEW.set(Some(webview.clone()));
-        // SAFETY: Tauri supplies a live WKWebView whose scrollView property is a UIScrollView.
-        let scroll_view: Retained<UIScrollView> = unsafe { objc2::msg_send![&*webview, scrollView] };
-        scroll_view.setBounces(true);
+        scroll_view(&webview).setBounces(true);
         if let Some(parent) = webview.superview() {
             webview.setTranslatesAutoresizingMaskIntoConstraints(false);
             let guide = parent.keyboardLayoutGuide();
             guide.setFollowsUndockedKeyboard(false);
             guide.setUsesBottomSafeArea(false);
             let constraints = NSArray::from_retained_slice(&[
-                webview.topAnchor().constraintEqualToAnchor(&parent.topAnchor()),
-                webview.leadingAnchor().constraintEqualToAnchor(&parent.leadingAnchor()),
-                webview.trailingAnchor().constraintEqualToAnchor(&parent.trailingAnchor()),
-                webview.bottomAnchor().constraintEqualToAnchor(&guide.topAnchor()),
+                webview
+                    .topAnchor()
+                    .constraintEqualToAnchor(&parent.topAnchor()),
+                webview
+                    .leadingAnchor()
+                    .constraintEqualToAnchor(&parent.leadingAnchor()),
+                webview
+                    .trailingAnchor()
+                    .constraintEqualToAnchor(&parent.trailingAnchor()),
+                webview
+                    .bottomAnchor()
+                    .constraintEqualToAnchor(&guide.topAnchor()),
             ]);
             NSLayoutConstraint::activateConstraints(&constraints, mtm);
         }
@@ -166,44 +180,50 @@ fn apply_background(webview: &UIView, color: &UIColor) {
     }
 }
 
+fn scroll_view(view: &UIView) -> Retained<UIScrollView> {
+    // SAFETY: The installed WKWebView exposes its UIScrollView through this property.
+    unsafe { objc2::msg_send![view, scrollView] }
+}
+
+fn current_webview_url(view: &UIView) -> Option<Url> {
+    // SAFETY: WKWebView.URL is a nullable NSURL on the main thread.
+    let url: Option<Retained<NSURL>> = unsafe { objc2::msg_send![view, URL] };
+    url.and_then(|url| url.absoluteString())
+        .and_then(|value| Url::parse(&value.to_string()).ok())
+}
+
 fn main_view() -> Option<Retained<UIView>> {
     MAIN_VIEW.with_borrow(Clone::clone)
 }
 
-fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) -> bool {
+fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) {
     if !idiom_is_ipad(mtm) {
-        return false;
+        return;
     }
     let item = webview.inputAssistantItem();
-    let mut changed = false;
     if !item.leadingBarButtonGroups().is_empty() {
         item.setLeadingBarButtonGroups(&NSArray::new());
-        changed = true;
     }
     if !item.trailingBarButtonGroups().is_empty() {
         item.setTrailingBarButtonGroups(&NSArray::new());
-        changed = true;
     }
-    changed
 }
 
 fn refresh_assistant() {
-    if let Some(view) = main_view()
-        && clear_input_assistant(&view, view.mtm())
-    {
-        view.reloadInputViews();
+    if let Some(view) = main_view() {
+        clear_input_assistant(&view, view.mtm());
     }
 }
 
 fn reset_input() {
-    SWALLOWED_STEER_RETURN.set(false);
+    SWALLOWED_STEER_PRESS.set(0);
     SWALLOWED_SECONDARY_TOUCH.set(0);
 }
 
 fn reset_document(local: bool) {
     REMOTE_DOCUMENT.set(false);
     reset_input();
-    POINTER_PASSTHROUGH_RECTS.with_borrow_mut(Vec::clear);
+    POINTER_PASSTHROUGH_RECTS.set(None);
     SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
     if local && let Some(view) = main_view() {
         install_launcher_background(&view);
@@ -289,7 +309,11 @@ fn install_keyboard_message_handler(webview: &UIView, app: &AppHandle, mtm: Main
     // SAFETY: The configuration returns its live user content controller on the main thread.
     let controller = unsafe { configuration.userContentController() };
     let handler = GarconKeyboardHandler::new(app.clone(), mtm);
-    for handler_name in [KEYBOARD_MESSAGE_HANDLER, APPEARANCE_MESSAGE_HANDLER, POINTER_POLICY_MESSAGE_HANDLER] {
+    for handler_name in [
+        KEYBOARD_MESSAGE_HANDLER,
+        APPEARANCE_MESSAGE_HANDLER,
+        POINTER_POLICY_MESSAGE_HANDLER,
+    ] {
         let name = NSString::from_str(handler_name);
         // SAFETY: The controller and handler are live on the main thread with a unique message name.
         unsafe {
@@ -338,7 +362,11 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
                 if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload)
                     && let Some(view) = main_view()
                 {
-                    let color = opaque_color(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+                    let color = opaque_color(
+                        f64::from(r) / 255.0,
+                        f64::from(g) / 255.0,
+                        f64::from(b) / 255.0,
+                    );
                     apply_background(&view, &color);
                 }
             }
@@ -366,38 +394,55 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     }
 }
 
-fn software_height(notification: &NSNotification) -> Option<u32> {
+fn settled_software_height() -> Option<u32> {
+    software_height(None)
+}
+
+fn software_height(notification: Option<&NSNotification>) -> Option<u32> {
     let parent = main_view()?.superview()?;
-    let window = parent.window()?;
-    // SAFETY: UIKit supplies a CGRect boxed in NSValue for the keyboard end-frame key.
-    let frame = unsafe {
-        let value = notification.userInfo()?.objectForKey(UIKeyboardFrameEndUserInfoKey)?;
-        value.downcast_ref::<NSValue>()?.CGRectValue()
+    let rect = if let Some(notification) = notification {
+        let window = parent.window()?;
+        // SAFETY: UIKit supplies a CGRect boxed in NSValue for the keyboard end-frame key.
+        let frame = unsafe {
+            let value = notification
+                .userInfo()?
+                .objectForKey(UIKeyboardFrameEndUserInfoKey)?;
+            value.downcast_ref::<NSValue>()?.CGRectValue()
+        };
+        let in_window = window.convertRect_fromWindow(frame, None);
+        parent.convertRect_fromView(in_window, Some(&window))
+    } else {
+        parent.keyboardLayoutGuide().layoutFrame()
     };
-    let in_window = window.convertRect_fromWindow(frame, None);
-    let rect = parent.convertRect_fromView(in_window, Some(&window));
     let bounds = parent.bounds();
     let bottom = rect.max().y.min(bounds.max().y);
     let height = bottom - rect.min().y.max(bounds.min().y);
     let width = rect.max().x.min(bounds.max().x) - rect.min().x.max(bounds.min().x);
-    Some(if height >= 80.0 && width >= bounds.size.width * 0.85 && (bounds.max().y - bottom).abs() <= 2.0 {
-        height.round() as u32
-    } else {
-        0
-    })
+    Some(
+        if height >= 80.0
+            && width >= bounds.size.width * 0.85
+            && (bounds.max().y - bottom).abs() <= 2.0
+        {
+            height.round() as u32
+        } else {
+            0
+        },
+    )
 }
 
 fn publish_environment(app: &AppHandle, height: Option<u32>, force: bool) {
     let hardware = AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
         // SAFETY: The linked GameController framework exposes this nullable GCKeyboard class property.
-        let keyboard: Option<Retained<AnyObject>> = unsafe { objc2::msg_send![cls, coalescedKeyboard] };
+        let keyboard: Option<Retained<AnyObject>> =
+            unsafe { objc2::msg_send![cls, coalescedKeyboard] };
         keyboard.is_some()
     });
     let previous = KEYBOARD_ENV.get();
     let software = height.unwrap_or(previous.1);
     let current = (hardware, software);
     KEYBOARD_ENV.set(current);
-    if REMOTE_DOCUMENT.get() && (force || current != previous)
+    if REMOTE_DOCUMENT.get()
+        && (force || current != previous)
         && let Some(window) = app.get_webview_window("main")
     {
         let detail = serde_json::json!({"hardwareConnected": hardware, "softwareHeight": software});
@@ -412,9 +457,7 @@ fn install_keyboard_observers(app: &AppHandle) {
         }
         let center = NSNotificationCenter::defaultCenter();
         let queue = NSOperationQueue::mainQueue();
-        let connect = NSString::from_str("GCKeyboardDidConnectNotification");
-        let disconnect = NSString::from_str("GCKeyboardDidDisconnectNotification");
-        // SAFETY: UIKit exports immutable notification names for the application lifetime.
+        // SAFETY: UIKit and GameController export immutable notification names for the application lifetime.
         let names = unsafe {
             [
                 UIKeyboardWillShowNotification,
@@ -422,8 +465,8 @@ fn install_keyboard_observers(app: &AppHandle) {
                 UIKeyboardWillHideNotification,
                 UIApplicationDidBecomeActiveNotification,
                 UIApplicationWillResignActiveNotification,
-                &connect,
-                &disconnect,
+                GCKeyboardDidConnectNotification,
+                GCKeyboardDidDisconnectNotification,
             ]
         };
         for name in names {
@@ -437,14 +480,18 @@ fn install_keyboard_observers(app: &AppHandle) {
                     let notification = notification.as_ref();
                     let name = notification.name();
                     if &*name == UIKeyboardWillShowNotification {
+                        publish_environment(&app, software_height(Some(notification)), false);
                         refresh_assistant();
                         defer_main(&app, |_| refresh_assistant());
                     } else if &*name == UIKeyboardWillChangeFrameNotification {
-                        publish_environment(&app, software_height(notification), false);
+                        publish_environment(&app, software_height(Some(notification)), false);
                     } else if &*name == UIKeyboardWillHideNotification {
                         publish_environment(&app, Some(0), false);
                     } else if &*name == UIApplicationWillResignActiveNotification {
                         reset_input();
+                        SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
+                    } else if &*name == UIApplicationDidBecomeActiveNotification {
+                        publish_environment(&app, settled_software_height(), false);
                     } else {
                         publish_environment(&app, None, false);
                     }
@@ -508,21 +555,21 @@ unsafe extern "C-unwind" fn handle_steer_or_submit(
     dispatch_steer_or_submit();
 }
 
-fn dispatch_steer_or_submit() {
+fn dispatch_steer_or_submit() -> bool {
     if !STEER_ACTIVE.with(Cell::get) {
-        return;
+        return false;
     }
     let Some(app) = STEER_APP.get() else {
-        return;
+        return false;
     };
     let Some(window) = app.get_webview_window("main") else {
-        return;
+        return false;
     };
-    let current = window.url().ok();
+    let current = main_view().and_then(|view| current_webview_url(&view));
     let loading = webview_is_loading(&window);
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
-        return;
+        return false;
     };
     let reconcile_update = host.reconcile_load_state(loading);
     let can_dispatch = host.can_dispatch_steer_shortcut(current.as_ref());
@@ -530,10 +577,7 @@ fn dispatch_steer_or_submit() {
     if let Some(update) = reconcile_update {
         update_steer_shortcut(app, update);
     }
-    if !can_dispatch {
-        return;
-    }
-    let _ = window.eval(STEER_EVENT);
+    can_dispatch && window.eval(STEER_EVENT).is_ok()
 }
 
 fn set_steer_shortcut_active(window: &WebviewWindow, active: bool) {
@@ -658,6 +702,18 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
     Url::parse("tauri://localhost/").ok()
 }
 
+pub(crate) fn handle_window_destroyed(app: &AppHandle) {
+    MAIN_VIEW.set(None);
+    reset_document(false);
+    STEER_ACTIVE.set(false);
+    STEER_COMMAND.set(None);
+    KEYBOARD_HANDLER.set(None);
+    KEYBOARD_ENV.set((false, 0));
+    if let Ok(mut host) = app.state::<Host>().lock() {
+        host.reset_single_webview_to_launcher();
+    }
+}
+
 pub(crate) fn handle_content_process_terminate(webview: &tauri::Webview) {
     if webview.label() != "main" {
         return;
@@ -708,7 +764,8 @@ fn navigate_to_launcher(app: &AppHandle, capture: ActiveCapture, generation: u64
             return;
         };
         set_steer_shortcut_active(&window, false);
-        reset_document(true);
+        REMOTE_DOCUMENT.set(false);
+        reset_input();
         if window.navigate(launcher).is_ok() {
             arm_chooser_return_timeout(&app, generation, capture.document_generation);
         } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
@@ -993,7 +1050,9 @@ fn open_external_url(url: &Url, mtm: MainThreadMarker) -> Result<(), String> {
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum PointerPolicy {
-    Rects { rects: Vec<[f64; 4]> },
+    Rects {
+        rects: Vec<[f64; 4]>,
+    },
     SuppressMenu {
         #[serde(rename = "durationMs")]
         duration_ms: u64,
@@ -1003,12 +1062,15 @@ enum PointerPolicy {
 fn update_pointer_policy(payload: &str) {
     match serde_json::from_str(payload) {
         Ok(PointerPolicy::Rects { rects }) => {
-            POINTER_PASSTHROUGH_RECTS.set(
-                rects.into_iter()
-                    .filter(|rect| rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0)
+            POINTER_PASSTHROUGH_RECTS.set(Some(
+                rects
+                    .into_iter()
+                    .filter(|rect| {
+                        rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0
+                    })
                     .take(64)
                     .collect(),
-            );
+            ));
         }
         Ok(PointerPolicy::SuppressMenu { duration_ms }) => {
             let duration = Duration::from_millis(duration_ms.clamp(1, 1000));
@@ -1020,12 +1082,14 @@ fn update_pointer_policy(payload: &str) {
 
 fn install_menu_method(view: &UIView) {
     let class = view.class();
-    let Some(parent) = class.superclass() else { return };
-    if MENU_SUPERCLASS.set(parent).is_err() {
+    let Some(parent) = class.superclass() else {
+        return;
+    };
+    if std::ptr::eq(class, UIView::class()) || MENU_SUPERCLASS.get().is_some() {
         return;
     }
     // SAFETY: The live WebKit subclass inherits the v@:@ responder method with a menu builder argument.
-    unsafe {
+    let added = unsafe {
         let implementation = std::mem::transmute::<
             unsafe extern "C-unwind" fn(&UIView, Sel, &ProtocolObject<dyn UIMenuBuilder>),
             Imp,
@@ -1035,7 +1099,10 @@ fn install_menu_method(view: &UIView) {
             Sel::register(c"buildMenuWithBuilder:"),
             implementation,
             OBJECT_ACTION_ENCODING.as_ptr(),
-        );
+        )
+    };
+    if added.is_true() {
+        let _ = MENU_SUPERCLASS.set(parent);
     }
 }
 
@@ -1044,21 +1111,51 @@ unsafe extern "C-unwind" fn build_menu(
     _: Sel,
     builder: &ProtocolObject<dyn UIMenuBuilder>,
 ) {
-    let Some(&parent) = MENU_SUPERCLASS.get() else { return };
+    let Some(&parent) = MENU_SUPERCLASS.get() else {
+        return;
+    };
     // SAFETY: The registered view's superclass implements the public UIResponder method.
     unsafe {
         let _: () = objc2::msg_send![super(this, parent), buildMenuWithBuilder: builder];
     }
-    if SUPPRESS_CONTEXT_MENU_UNTIL.get().is_some_and(|until| Instant::now() <= until)
-        && std::ptr::eq(&*builder.system(), &*UIMenuSystem::contextSystem(this.mtm()))
+    if SUPPRESS_CONTEXT_MENU_UNTIL
+        .get()
+        .is_some_and(|until| Instant::now() <= until)
+        && std::ptr::eq(
+            &*builder.system(),
+            &*UIMenuSystem::contextSystem(this.mtm()),
+        )
     {
-        // SAFETY: UIKit exports this immutable menu identifier for the process lifetime.
-        builder.removeMenuForIdentifier(unsafe { UIMenuRoot });
+        SUPPRESS_CONTEXT_MENU_UNTIL.take();
+        // SAFETY: UIKit exports these immutable menu identifiers for the process lifetime.
+        let identifiers = unsafe {
+            [
+                UIMenuStandardEdit,
+                UIMenuLookup,
+                UIMenuShare,
+                UIMenuReplace,
+                UIMenuFormat,
+                UIMenuTextStyle,
+                UIMenuSpeech,
+                UIMenuAutoFill,
+                UIMenuLearn,
+                UIMenuSpelling,
+                UIMenuSubstitutions,
+                UIMenuTransformations,
+                UIMenuFind,
+                UIMenuUndoRedo,
+            ]
+        };
+        for identifier in identifiers {
+            builder.removeMenuForIdentifier(identifier);
+        }
     }
 }
 
 fn install_window_method() {
-    let Some(window) = main_view().and_then(|view| view.window()) else { return };
+    let Some(window) = main_view().and_then(|view| view.window()) else {
+        return;
+    };
     let class = window.class();
     if std::ptr::eq(class, UIWindow::class()) {
         return;
@@ -1081,14 +1178,17 @@ fn install_window_method() {
 }
 
 unsafe extern "C-unwind" fn send_event(this: &UIWindow, _: Sel, event: &UIEvent) {
-    if matches!(event.r#type(), UIEventType::Presses | UIEventType::Touches)
+    let object: &AnyObject = event;
+    let presses = object.downcast_ref::<UIPressesEvent>();
+    if (presses.is_some() || event.r#type() == UIEventType::Touches)
         && let Some(view) = main_view()
-        && view.window().is_some_and(|window| std::ptr::eq(&*window, this))
+        && view
+            .window()
+            .is_some_and(|window| std::ptr::eq(&*window, this))
     {
-        let consumed = if event.r#type() == UIEventType::Presses {
-            consume_return(this, event)
-        } else {
-            consume_secondary(this, &view, event)
+        let consumed = match presses {
+            Some(presses) => consume_return(this, presses),
+            None => consume_secondary(this, &view, event),
         };
         if consumed {
             return;
@@ -1101,70 +1201,113 @@ unsafe extern "C-unwind" fn send_event(this: &UIWindow, _: Sel, event: &UIEvent)
 }
 
 fn unobstructed(window: &UIWindow) -> bool {
-    window.rootViewController().is_some_and(|controller| controller.presentedViewController().is_none())
+    window
+        .rootViewController()
+        .is_some_and(|controller| controller.presentedViewController().is_none())
 }
 
-fn consume_return(window: &UIWindow, event: &UIEvent) -> bool {
-    let object: &AnyObject = event;
-    let Some(event) = object.downcast_ref::<UIPressesEvent>() else { return false };
+fn consume_return(window: &UIWindow, event: &UIPressesEvent) -> bool {
     let presses = event.allPresses().allObjects();
-    let mut began = false;
-    let mut ended = false;
+    let swallowed = SWALLOWED_STEER_PRESS.get();
+    let mut tracked_phase = None;
+    let mut candidate = None;
     let mut mixed = false;
     for index in 0..presses.count() {
         let press = presses.objectAtIndex(index);
         let phase = press.phase();
-        if !matches!(phase, UIPressPhase::Began | UIPressPhase::Ended | UIPressPhase::Cancelled) {
+        let address = Retained::as_ptr(&press) as usize;
+        if address == swallowed {
+            tracked_phase = Some(phase);
             continue;
         }
-        let key = press.key(window.mtm()).filter(|key| {
-            matches!(key.keyCode(), UIKeyboardHIDUsage::KeyboardReturnOrEnter | UIKeyboardHIDUsage::KeypadEnter)
-        });
-        let Some(key) = key else {
+        if !matches!(
+            phase,
+            UIPressPhase::Began | UIPressPhase::Ended | UIPressPhase::Cancelled
+        ) {
+            continue;
+        }
+        let Some(key) = press.key(window.mtm()) else {
             mixed = true;
             continue;
         };
-        if phase == UIPressPhase::Began {
-            let mask = UIKeyModifierFlags::Control | UIKeyModifierFlags::Shift
-                | UIKeyModifierFlags::Alternate | UIKeyModifierFlags::Command;
-            began |= key.modifierFlags() & mask == UIKeyModifierFlags::Control;
-        } else {
-            ended = true;
+        match key.keyCode() {
+            UIKeyboardHIDUsage::KeyboardReturnOrEnter | UIKeyboardHIDUsage::KeypadEnter => {
+                let mask = UIKeyModifierFlags::Control
+                    | UIKeyModifierFlags::Shift
+                    | UIKeyModifierFlags::Alternate
+                    | UIKeyModifierFlags::Command;
+                if phase == UIPressPhase::Began
+                    && key.modifierFlags() & mask == UIKeyModifierFlags::Control
+                {
+                    candidate = Some(address);
+                }
+            }
+            UIKeyboardHIDUsage::KeyboardLeftControl | UIKeyboardHIDUsage::KeyboardRightControl
+                if phase == UIPressPhase::Began => {}
+            _ => mixed = true,
         }
     }
-    if ended && SWALLOWED_STEER_RETURN.replace(false) {
-        return !mixed;
+    if swallowed != 0 {
+        return match tracked_phase {
+            Some(UIPressPhase::Ended | UIPressPhase::Cancelled) => {
+                SWALLOWED_STEER_PRESS.set(0);
+                !mixed
+            }
+            Some(UIPressPhase::Changed | UIPressPhase::Began) => !mixed,
+            _ => false,
+        };
     }
-    if !mixed && began && STEER_ACTIVE.get() && unobstructed(window) {
-        SWALLOWED_STEER_RETURN.set(true);
-        dispatch_steer_or_submit();
+    if let Some(address) = candidate
+        && !mixed
+        && STEER_ACTIVE.get()
+        && unobstructed(window)
+        && dispatch_steer_or_submit()
+    {
+        SWALLOWED_STEER_PRESS.set(address);
         return true;
     }
     false
 }
 
 fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool {
-    let swallowed = SWALLOWED_SECONDARY_TOUCH.replace(0);
-    let Some(touch) = event
-        .allTouches()
-        .filter(|set| set.count() == 1)
-        .and_then(|set| set.anyObject())
-    else {
+    let swallowed = SWALLOWED_SECONDARY_TOUCH.get();
+    let Some(touches) = event.allTouches().filter(|touches| touches.count() != 0) else {
+        SWALLOWED_SECONDARY_TOUCH.set(0);
         return false;
     };
-    let address = Retained::as_ptr(&touch) as usize;
-    if swallowed != 0 {
-        if swallowed != address {
-            return false;
+    if swallowed != 0 || touches.count() != 1 {
+        let all = touches.allObjects();
+        let mut matched = false;
+        for index in 0..all.count() {
+            let touch = all.objectAtIndex(index);
+            if Retained::as_ptr(&touch) as usize == swallowed {
+                matched = true;
+                if matches!(touch.phase(), UITouchPhase::Ended | UITouchPhase::Cancelled) {
+                    SWALLOWED_SECONDARY_TOUCH.set(0);
+                }
+            } else if touch.phase() == UITouchPhase::Began {
+                SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
+            }
         }
-        if !matches!(touch.phase(), UITouchPhase::Ended | UITouchPhase::Cancelled) {
-            SWALLOWED_SECONDARY_TOUCH.set(address);
-        }
-        return true;
+        return matched && touches.count() == 1;
     }
-    if touch.r#type() != UITouchType::IndirectPointer || touch.phase() != UITouchPhase::Began {
+    let Some(touch) = touches.anyObject() else {
+        return false;
+    };
+    if touch.phase() != UITouchPhase::Began {
         return false;
     }
+    if touch.r#type() == UITouchType::IndirectPointer
+        && dispatch_secondary(window, view, event, &touch)
+    {
+        SWALLOWED_SECONDARY_TOUCH.set(Retained::as_ptr(&touch) as usize);
+        return true;
+    }
+    SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
+    false
+}
+
+fn dispatch_secondary(window: &UIWindow, view: &UIView, event: &UIEvent, touch: &UITouch) -> bool {
     let flags = event.modifierFlags();
     let control = flags.contains(UIKeyModifierFlags::Control);
     let alternate = flags.contains(UIKeyModifierFlags::Alternate);
@@ -1174,11 +1317,22 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
     if !secondary || !REMOTE_DOCUMENT.get() || !unobstructed(window) {
         return false;
     }
-    let Some(app) = STEER_APP.get() else { return false };
-    let Some(remote) = app.get_webview_window("main") else { return false };
-    let Ok(source) = remote.url() else { return false };
+    let Some(app) = STEER_APP.get() else {
+        return false;
+    };
+    let Some(remote) = app.get_webview_window("main") else {
+        return false;
+    };
+    let Some(source) = current_webview_url(view) else {
+        return false;
+    };
+    let scroll = scroll_view(view);
+    if !(-0.01..=0.01).contains(&(scroll.zoomScale() - scroll.minimumZoomScale())) {
+        return false;
+    }
     if !app.state::<Host>().lock().is_ok_and(|host| {
-        !host.chooser_return_pending && host.reload_pending.is_none()
+        !host.chooser_return_pending
+            && host.reload_pending.is_none()
             && host.is_trusted_active_message(true, &source, app.config().build.dev_url.as_ref())
     }) {
         return false;
@@ -1188,9 +1342,13 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
     let bounds = view.bounds();
     if !(bounds.min().x..bounds.max().x).contains(&x)
         || !(bounds.min().y..bounds.max().y).contains(&y)
-        || POINTER_PASSTHROUGH_RECTS.with_borrow(|rects| rects.iter().any(|&[left, top, w, h]| {
-            (left..left + w).contains(&x) && (top..top + h).contains(&y)
-        }))
+        || POINTER_PASSTHROUGH_RECTS.with_borrow(|policy| {
+            policy.as_ref().is_none_or(|rects| {
+                rects.iter().any(|&[left, top, w, h]| {
+                    (left..left + w).contains(&x) && (top..top + h).contains(&y)
+                })
+            })
+        })
     {
         return false;
     }
@@ -1198,7 +1356,8 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
         "x": x, "y": y, "ctrlKey": control, "altKey": alternate,
         "shiftKey": flags.contains(UIKeyModifierFlags::Shift), "metaKey": command,
     });
-    SWALLOWED_SECONDARY_TOUCH.set(address);
-    let _ = remote.eval(format!("window.dispatchEvent(new CustomEvent('garcon-native-contextmenu', {{detail:{detail}}}))"));
-    true
+    let script = format!(
+        "window.dispatchEvent(new CustomEvent('garcon-native-contextmenu', {{detail:{detail}}}))"
+    );
+    remote.eval(script).is_ok()
 }

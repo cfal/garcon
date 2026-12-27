@@ -394,6 +394,10 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
 *PrivacyInfo.xcprivacy) cat "$FIXTURES/privacy.json" ;;
 *) cat "$FIXTURES/info.json" ;;
 esac`);
+    writeStub(bin, 'otool', `[[ "$#" == 2 && "$1" == -L && "$2" == */Garcon.app/Garcon ]] || exit 1
+if [[ "\${MISSING_FRAMEWORK:-}" != true ]]; then
+  printf '/System/Library/Frameworks/GameController.framework/GameController (compatibility version 1.0.0)\\n'
+fi`);
     writeStub(bin, 'lipo', "printf 'arm64\\n'");
     writeStub(bin, 'xcrun', `case "$1" in
 vtool) printf 'platform IOS\\n' ;;
@@ -452,6 +456,7 @@ printf '_stat\\n_fstat\\n'`);
   });
   for (const [patch, message] of [
     [{ FAIL_PATH: 'Products' }, 'codesign failed'], [{ FAIL_PATH: 'Payload' }, 'codesign failed'],
+    [{ MISSING_FRAMEWORK: 'true' }, 'Missing GameController linkage'],
     [{ FAIL_NM: 'true' }, 'nm failed'],
     [{ invalidPrivacy: true }, 'Invalid privacy manifest'], [{ APPROVED_BUILD_NUMBER: '10' }, 'Invalid build'],
     [{ missingArchive: true }, 'iOS release verification failed'], [{ missingIpa: true }, 'Expected exactly one matching release artifact'],

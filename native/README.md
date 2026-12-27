@@ -565,8 +565,9 @@ edits until `compositionend`. Ordinary browsers neither subscribe to native-key
 events nor expose the keyboard activation capability.
 
 The key action uses the public Objective-C runtime without private selectors,
-method swizzling, or Wry delegate replacement. `UIMenuBuilder` and
-`canPerformAction` remain untouched to preserve native editing behavior.
+method swizzling, or Wry delegate replacement. `UIMenuBuilder` removes specific
+editing actions from the next context menu during a brief suppression request.
+Native editing remains available before pointer policy arrives and while zoomed.
 `UIRequiresFullScreen` is false and all four iPad orientations are declared for
 Split View and Stage Manager. Source checks do not establish persistent
 accessory suppression, keyboard, context-menu, multitasking, or App Store

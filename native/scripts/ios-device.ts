@@ -83,6 +83,9 @@ export function deviceApp(directory: string) {
   if (app !== resolve(directory, 'Garcon.app')) throw new VerificationError('Unexpected app');
   const executable = resolve(app, 'Garcon');
   const info = plist(resolve(app, 'Info.plist'));
+  if (!/\/GameController\.framework\/GameController(?:\s|$)/.test(run('otool', '-L', executable))) {
+    throw new VerificationError('Missing GameController linkage');
+  }
   validateDevice(info, run('lipo', '-archs', executable), run('xcrun', 'vtool', '-show-build', executable));
   const privacy = resolve(app, 'PrivacyInfo.xcprivacy');
   if (!lstatSync(privacy, { throwIfNoEntry: false })?.isFile()) {

@@ -142,7 +142,15 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).not.toContain('UIKeyboardDidShowNotification');
-  expect(read('../src-tauri/build.rs')).toContain('framework=GameController');
+  expect(config.bundle.iOS.frameworks).toContain('GameController');
+  expect(lib).toContain('RunEvent::SceneRequested');
+  expect(lib).toContain('ios_webview::handle_window_destroyed(&handle)');
+  expect(ios).toContain("static GCKeyboardDidConnectNotification: &'static NSNotificationName");
+  expect(ios).toContain('current_webview_url');
+  expect(ios).toContain('minimumZoomScale()');
+  expect(ios).toContain('UIMenuStandardEdit');
+  expect(ios).not.toContain('UIMenuRoot');
+  expect(ios).not.toContain('reloadInputViews');
   for (const api of ['UIKeyboardWillHideNotification', 'keyboardLayoutGuide()', 'setUsesBottomSafeArea(false)',
     'setFollowsUndockedKeyboard(false)', 'setBounces(true)', 'sendEvent:', 'buildMenuWithBuilder:',
     'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:', 'GCKeyboardDidConnectNotification',
