@@ -285,8 +285,8 @@ async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
                 .unwrap();
             assert_eq!(saved.source, "invalid !");
             assert!(saved.workflow.error.unwrap().starts_with("source:1:"));
-            use garcon_contract::script::{ScriptCall, ScriptUpdateWorkflow};
-            let update = ScriptCall::UpdateWorkflow(ScriptUpdateWorkflow {
+            use garcon_contract::script::{ScriptCall, ScriptUpdateSavedWorkflow};
+            let update = ScriptCall::UpdateSavedWorkflow(ScriptUpdateSavedWorkflow {
                 workflow_id: "example".into(),
                 expected_revision: Some(2),
                 source: r#"async def run(wf, inputs):
@@ -3477,7 +3477,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             .unwrap()
             .unwrap();
         assert_eq!(
-            script::child_details(page, vec![], 0, 1024)
+            script::child_details(page, vec![], vec![], 0, 1024)
                 .unwrap()
                 .max_launches,
             100

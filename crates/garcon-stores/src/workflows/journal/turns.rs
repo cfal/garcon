@@ -218,7 +218,7 @@ pub(crate) fn detach(db: &Connection, run: &str, status: RunStatus, now: &str) -
             AND a.accepted_turn=turn_evidence.turn_id
             AND (a.status='claimed' OR (? AND json_extract(a.receipt_json,'$.delivery')='started')))
          WHERE outcome IS NULL",
-        [status == RunStatus::Stopped],
+        [matches!(status, RunStatus::Stopped | RunStatus::Failed)],
     )?;
     db.execute("INSERT OR IGNORE INTO changed_attempts VALUES (?)", [run])?;
     Ok(())
@@ -249,7 +249,7 @@ pub(crate) fn cancellation_targets(db: &Connection) -> FaultResult<Vec<Receipt>>
          CROSS JOIN workflow_attempts a INDEXED BY turn_subscribers
          WHERE t.outcome IS NULL AND t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn
            AND json_extract(a.receipt_json,'$.delivery')='started'
-           AND EXISTS(SELECT 1 FROM execution_state WHERE archived=0 AND status IN ('stopped','abandoned'))
+           AND EXISTS(SELECT 1 FROM execution_state WHERE archived=0 AND (stopped_json IS NOT NULL OR status='abandoned'))
          ORDER BY a.sequence",
         [],|r|json_column(r,0))
 }

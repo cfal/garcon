@@ -108,7 +108,8 @@ pub struct ScriptWorkflowRun {
     pub next_offset: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    pub questions: Vec<String>,
+    pub questions: Vec<WorkflowQuestion>,
+    pub steps: Vec<WorkflowStep>,
     pub chat_ids: Vec<ChatId>,
     pub total_chats: usize,
     pub launches: u32,
@@ -117,19 +118,19 @@ pub struct ScriptWorkflowRun {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptGetWorkflow {
+pub struct ScriptGetSavedWorkflow {
     pub workflow_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptCreateWorkflow {
+pub struct ScriptCreateSavedWorkflow {
     pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptUpdateWorkflow {
+pub struct ScriptUpdateSavedWorkflow {
     pub workflow_id: String,
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,7 +139,7 @@ pub struct ScriptUpdateWorkflow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptDeleteWorkflow {
+pub struct ScriptDeleteSavedWorkflow {
     pub workflow_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_revision: Option<u32>,
@@ -149,4 +150,21 @@ pub struct WorkflowSource {
     #[serde(flatten)]
     pub workflow: SavedWorkflow,
     pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowQuestion {
+    pub question_id: String,
+    pub text: String,
+    pub choices: Vec<crate::workflows::WorkflowChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowStep {
+    pub step_id: String,
+    pub status: crate::workflows::WorkflowOperationStatus,
+    pub attempt: u32,
+    pub line: Option<u32>,
+    pub error: Option<String>,
+    pub can_retry: bool,
 }

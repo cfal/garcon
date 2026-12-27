@@ -49,7 +49,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with each child's title and its complete text. When both texts do not fit one result, each gets the same share and keeps a `next_offset`.
 
-For a truncated or missing report, have the assistant call `get_child_turn(turn)` with the saved receipt. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `incomplete` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
+For a truncated or missing report, have the assistant call `get_child_turn(turn)` with the saved receipt. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `incomplete` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_child_chats()` for the review titles and initial turn IDs before launching anything again.
 
 Use [Workflows](/workflows/) to simulate and repeat a review with an explicit human decision.
 
@@ -91,11 +91,13 @@ Waiting messages are paused.
 
 ## Start a workflow
 
-Ask the assistant to call `list_workflows()`, then start the chosen ID with `start_child_workflow(workflow=workflow_id, inputs=...)`. It can also supply a complete workflow with `source=`. Review any approval request for commands, locations and permission modes. A chat can start a run independently of its own turn. Use `list_child_workflows()` and `get_child_workflow(run_id)` to follow it, or `stop_child_workflow(run_id)` to stop it.
+Ask the assistant to call `list_saved_workflows()`, then start the chosen ID with `start_child_workflow(workflow=workflow_id, inputs=...)`. It can also supply a complete workflow with `source=`. Review any approval request for commands, locations and permission modes. A chat can start a run independently of its own turn. Use `list_child_workflows()` and `get_child_workflow(run_id)` to follow it, or `stop_child_workflow(run_id)` to stop it.
+
+A workflow sends its starting chat a report when it finishes. It also sends one notice when a failed step, unknown outcome or launch limit stops progress. Questions wait silently. The assistant can read open questions and failed steps with `get_child_workflow`, answer with `answer_child_workflow` and retry an eligible chat or command step twice with `retry_child_workflow`. The run view shows who answered. Review unknown outcomes, raise launch limits and approve bypass or new destinations there.
 
 ## Write a block
 
-Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.
+Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_child_chats()` to check existing work before requesting another child.
 
 For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#built-in-command-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
 

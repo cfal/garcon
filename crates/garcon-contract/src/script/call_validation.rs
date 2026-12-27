@@ -62,14 +62,14 @@ impl ScriptCall {
                         .all(|(i, chat)| !message.recipients[..i].contains(chat))
                     && valid_text(&message.body, GARCON_MESSAGE_BODY_MAX_BYTES)
             }
-            Self::GetWorkflow(s) => valid_text(&s.workflow_id, 4096),
-            Self::CreateWorkflow(s) => valid_text(&s.source, super::SCRIPT_MAX_SOURCE_BYTES),
-            Self::UpdateWorkflow(s) => {
+            Self::GetSavedWorkflow(s) => valid_text(&s.workflow_id, 4096),
+            Self::CreateSavedWorkflow(s) => valid_text(&s.source, super::SCRIPT_MAX_SOURCE_BYTES),
+            Self::UpdateSavedWorkflow(s) => {
                 valid_text(&s.workflow_id, 4096)
                     && valid_text(&s.source, super::SCRIPT_MAX_SOURCE_BYTES)
                     && s.expected_revision != Some(0)
             }
-            Self::DeleteWorkflow(s) => {
+            Self::DeleteSavedWorkflow(s) => {
                 valid_text(&s.workflow_id, 4096) && s.expected_revision != Some(0)
             }
             Self::StartChildWorkflow(s) => {
@@ -101,10 +101,14 @@ impl ScriptCall {
                     .all(|v| valid_text(v, 256) && !v.chars().any(char::is_control))
             }
             Self::GetChildWorkflow { limit_bytes, .. } => (1..=65536).contains(limit_bytes),
+            Self::AnswerChildWorkflow { question_id, .. } => !question_id.is_empty(),
+            Self::RetryChildWorkflow {
+                step_id, attempt, ..
+            } => !step_id.is_empty() && *attempt > 0,
             Self::StopChildWorkflow { .. } => true,
-            Self::ListWorkflows { limit, offset }
+            Self::ListSavedWorkflows { limit, offset }
             | Self::ListChildWorkflows { limit, offset }
-            | Self::ListChildren { limit, offset } => valid_page(*limit, *offset),
+            | Self::ListChildChats { limit, offset } => valid_page(*limit, *offset),
             Self::ListChats(request) => {
                 valid_page(request.limit, request.offset)
                     && request

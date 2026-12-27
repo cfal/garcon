@@ -20,6 +20,7 @@ use serde_json::Value;
 pub(super) struct History<'a> {
     pub(super) prefix: ReplayPrefix,
     pub(super) pending_with_receipt: BTreeSet<String>,
+    pub(super) approved_commands: BTreeSet<String>,
     recorded: BTreeMap<OperationKey, &'a OperationRecord>,
     manual_pending: bool,
     fenced: bool,
@@ -91,6 +92,7 @@ pub(super) fn history<'a>(
     }
     let mut confirmed = BTreeMap::new();
     let mut pending_with_receipt = BTreeSet::new();
+    let mut approved_commands = BTreeSet::new();
     let mut fenced = false;
     let mut previous_version = 0;
     for (index, row) in events.iter().enumerate() {
@@ -269,8 +271,18 @@ pub(super) fn history<'a>(
                 lookup(cause_operation_id)?;
                 continue;
             }
-            JournalEventKind::RetryAdmitted { operation_id, .. } => {
-                lookup(operation_id)?;
+            JournalEventKind::RetryAdmitted {
+                operation_id,
+                approved_command_attempt,
+                ..
+            } => {
+                let op = lookup(operation_id)?;
+                if op.status == WorkflowOperationStatus::Pending
+                    && approved_command_attempt
+                        .is_some_and(|number| op.attempts.checked_add(1) == Some(number))
+                {
+                    approved_commands.insert(op.id.clone());
+                }
                 continue;
             }
             JournalEventKind::BudgetExtended { .. } => continue,
@@ -331,6 +343,7 @@ pub(super) fn history<'a>(
     Ok(History {
         prefix,
         pending_with_receipt,
+        approved_commands,
         recorded,
         manual_pending,
         fenced,

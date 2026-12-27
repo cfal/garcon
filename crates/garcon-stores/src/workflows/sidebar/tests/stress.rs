@@ -452,7 +452,7 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
         for index in 0..LIVE_RUN_COUNT {
             let run_id = format!("live-{index:03}");
             let name = format!("Run live-{index:03}");
-            let status = if index % 2 == 0 { "active" } else { "blocked" };
+            let status = "active";
             let updated_at = timestamp(FIXTURE_NOW_MS + 1_000 + (index as i64) * 1_000);
             insert_run
                 .execute(params![
@@ -846,7 +846,7 @@ fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
             continue;
         }
         match run.status {
-            RunStatus::Active | RunStatus::Blocked => {
+            RunStatus::Active => {
                 live_runs += 1;
                 let index = run.run_id.strip_prefix("live-").unwrap();
                 assert_eq!(run.name, format!("Run live-{index}"));
@@ -943,7 +943,7 @@ fn assert_post_stop_snapshot(snapshot: &SidebarSnapshot, revision: u64, stopped_
             continue;
         }
         match run.status {
-            RunStatus::Active | RunStatus::Blocked => {
+            RunStatus::Active => {
                 assert!(!stopped_ids.contains(&run.run_id.as_str()));
                 live_runs += 1;
                 let index = run.run_id.strip_prefix("live-").unwrap();
@@ -1313,7 +1313,7 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     assert_post_stop_snapshot(&warm_pre_stop, FIXTURE_REVISION + 3, &stopped_after_single);
     assert_eq!(
         run_by_id(&warm_pre_stop, "live-003").status,
-        RunStatus::Blocked
+        RunStatus::Active
     );
     assert_eq!(run_by_id(&warm_pre_stop, "live-003").journal_version, 0);
     assert!(stop_d_elapsed >= warm_read_elapsed);

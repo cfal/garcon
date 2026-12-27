@@ -20,7 +20,8 @@ use super::{WorkflowDriver, attempt::Prepared, pass::RunContext, ports::Approved
 
 const UNAVAILABLE: &str = "The workflow could not verify the starting chat's script permissions.";
 const SCOPE: &str = "The target is outside the starting chat's executor scope.";
-const APPROVAL: &str = "This step requires approval that the workflow did not receive.";
+pub(in crate::workflows) const APPROVAL: &str =
+    "This step requires approval that the workflow did not receive.";
 const DENIED: &str = "The starting chat's script permissions forbid this step.";
 
 pub(crate) struct Rights<'a> {
@@ -208,7 +209,7 @@ impl WorkflowDriver {
         for (source, _) in rights.sources() {
             approval |= rights.needs_approval(source, launch)?;
         }
-        if approval {
+        if approval && !(prepared.approved_command && launch.agent_id == "shell") {
             if stored.approved_launches.is_empty() {
                 return Err(APPROVAL);
             }
@@ -362,16 +363,25 @@ impl Rights<'_> {
         }
     }
 
+    fn unrestricted(source: &DelegatingChat, executor: &str) -> bool {
+        unrestricted_script_parent(
+            &source.agent_id,
+            source.permission_mode,
+            source.executor_id == executor,
+        )
+    }
+
+    pub(crate) fn command_needs_approval(&self, executor: &str) -> bool {
+        self.sources()
+            .any(|(source, _)| !Self::unrestricted(source, executor))
+    }
+
     pub(crate) fn needs_approval(
         &self,
         source: &DelegatingChat,
         launch: &ApprovedLaunch,
     ) -> Result<bool, &'static str> {
-        let unrestricted = unrestricted_script_parent(
-            &source.agent_id,
-            source.permission_mode,
-            source.executor_id == launch.executor_id,
-        );
+        let unrestricted = Self::unrestricted(source, &launch.executor_id);
         if launch.agent_id == "shell" {
             return Ok(!unrestricted);
         }

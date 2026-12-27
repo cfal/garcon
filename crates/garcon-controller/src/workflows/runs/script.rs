@@ -71,6 +71,13 @@ pub(super) fn diagnostic(d: &WorkflowDiagnostic, entry: Option<&str>) -> String 
     format!("{}: {}", location(d.source.as_ref(), entry), d.message)
 }
 
+pub(crate) fn run_diagnostic(d: &WorkflowDiagnostic) -> String {
+    match &d.source {
+        Some(source) => format!("source:{}: {}", source.line, d.message),
+        None => d.message.clone(),
+    }
+}
+
 fn summary(
     run: &RunSummary,
     rights: &WorkflowChatRights,
@@ -269,6 +276,7 @@ pub(crate) fn child_summary(
         next_offset: None,
         error: None,
         questions: Vec::new(),
+        steps: Vec::new(),
         total_chats: 0,
         chat_ids: Vec::new(),
         launches: 0,
@@ -279,6 +287,7 @@ pub(crate) fn child_summary(
 pub(crate) fn child_details(
     page: garcon_stores::workflows::records::RunPageRecord,
     ids: Vec<ChatId>,
+    steps: Vec<garcon_contract::script::WorkflowStep>,
     offset: u32,
     limit: u32,
 ) -> ExecutorResult<ScriptWorkflowRun> {
@@ -288,14 +297,22 @@ pub(crate) fn child_details(
     run.chat_ids = ids.into_iter().take(100).collect();
     run.launches = view.budget.launches_used;
     run.max_launches = view.budget.max_launches;
-    run.error = view.diagnostic.map(|d| short(d.message));
+    run.error = view.diagnostic.as_ref().map(|d| short(run_diagnostic(d)));
     run.questions = view
         .pending
         .into_iter()
-        .filter_map(|q| q.prompt)
+        .filter(|q| q.pending_bypass.is_none())
         .take(16)
-        .map(short)
+        .map(|q| garcon_contract::script::WorkflowQuestion {
+            question_id: q.operation_id,
+            text: q.prompt.unwrap_or(q.action_id),
+            choices: q.choices,
+        })
         .collect();
+    run.steps = steps;
+    if !garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
+        return Err("Workflow details exceed the result limit. Open the run view.".into());
+    }
     if let Some(result) = view.result {
         let text = serde_json::to_string(&result)?;
         if offset == 0 && text.len() <= limit as usize {
@@ -354,7 +371,7 @@ fn resolve_saved(
         .collect();
     match matches.len() {
         0 => Err(format!(
-            "No saved workflow matches {name:?}. Call list_workflows() for the names and IDs."
+            "No saved workflow matches {name:?}. Call list_saved_workflows() for the names and IDs."
         )),
         1 => Ok(matches.remove(0)),
         _ => Err(format!(
@@ -646,13 +663,23 @@ fn inputs_for(
         .as_ref()
         .map(|d| d.input_defaults.clone())
         .unwrap_or_default();
-    for (name, value) in &input.inputs {
+    merge_fields(&mut data, &input.inputs, &program.inputs);
+    check_workflow_record(&program.inputs, &data, "input")?;
+    Ok(data)
+}
+
+pub(super) fn merge_fields(
+    data: &mut WorkflowData,
+    fields: &garcon_contract::script::ScriptObject,
+    schema: &garcon_contract::workflows::WorkflowSchema,
+) {
+    for (name, value) in fields {
         let mut value = serde_json::json!(value);
         if let Some(
             kind @ (WorkflowFieldType::Project
             | WorkflowFieldType::ProjectAllowNew
             | WorkflowFieldType::Model),
-        ) = program.inputs.get(name)
+        ) = schema.get(name)
             && let Some(obj) = value.as_object_mut()
         {
             obj.insert(
@@ -683,8 +710,6 @@ fn inputs_for(
         }
         data.insert(name.clone(), value);
     }
-    check_workflow_record(&program.inputs, &data, "input")?;
-    Ok(data)
 }
 
 impl WorkflowRunService {

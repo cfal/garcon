@@ -39,17 +39,33 @@ pub(crate) fn python(mut value: Value) -> Value {
     value
 }
 pub(crate) fn selection(key: &str, value: &Value) -> Result<Value, String> {
-    let v = wire(value.clone())?;
+    let invalid = || selection_error(key, value);
+    let v = wire(value.clone()).map_err(|_| invalid())?;
     if key == "model" {
-        let model: WorkflowModelSpec =
-            serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+        let model: WorkflowModelSpec = serde_json::from_value(v.clone()).map_err(|_| invalid())?;
         if model.agent_id == "shell" {
             return Err("A model cannot select Shell".into());
         }
     } else {
-        serde_json::from_value::<WorkflowProjectSpec>(v.clone()).map_err(|e| e.to_string())?;
+        serde_json::from_value::<WorkflowProjectSpec>(v.clone()).map_err(|_| invalid())?;
     }
     Ok(v)
+}
+fn selection_error(key: &str, value: &Value) -> String {
+    let hint = if key == "model" {
+        r#"Use model=create_model_spec(executor_id=..., agent_id="claude", model="haiku") or a model input."#
+    } else {
+        "Use project=create_project_spec(executor_id=..., project_path=...) or a project input."
+    };
+    let kind = match value {
+        Value::Null => "None",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "a list",
+        Value::Object(_) => return format!("Invalid {key} record. {hint}"),
+    };
+    format!("{key} must be a record, not {kind}. {hint}")
 }
 pub(crate) fn field(kind: Option<&WorkflowFieldType>, value: &Value) -> Value {
     match kind {

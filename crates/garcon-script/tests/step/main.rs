@@ -5,7 +5,7 @@ mod workspace_reads;
 use garcon_contract::script::{
     SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode,
     ScriptFailureDetail, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
-    ScriptStepRequest, ScriptValue,
+    ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
 };
 use garcon_script::Interrupt;
 
@@ -150,19 +150,19 @@ fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
             }),
         ),
         (
-            "return list_children(limit=None)",
+            "return list_child_chats(limit=None)",
             ScriptErrorCode::InvalidArgument,
             Some(ScriptFailureDetail::CallValueType {
-                function: "list_children".into(),
+                function: "list_child_chats".into(),
                 name: "NoneType".into(),
                 key: false,
             }),
         ),
         (
-            "return list_children(limit=1.0)",
+            "return list_child_chats(limit=1.0)",
             ScriptErrorCode::InvalidArgument,
             Some(ScriptFailureDetail::Arguments {
-                function: "list_children".into(),
+                function: "list_child_chats".into(),
             }),
         ),
     ] {
@@ -240,7 +240,7 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
     for source in [
         r#"{"kind":"chat_id","origin":"forged"}"#,
         r#"{"kind":"stop_child_chat","chat_id":"1700000000000001","origin":"forged"}"#,
-        r#"{"kind":"list_children","limit":2,"offset":0,"origin":"forged"}"#,
+        r#"{"kind":"list_child_chats","limit":2,"offset":0,"origin":"forged"}"#,
         r#"{"kind":"list_chats","limit":2,"offset":0,"executorId":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{}},"origin":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{"origin":"forged"}}}"#,
@@ -302,7 +302,7 @@ fn invalid_host_arguments_and_refusal_do_not_resume_execution() {
         "return delete_child_chat('1700000000000001', remove=False)",
         "return delete_child_chat({'chat_id':'1700000000000001'})",
         "return send_message(['1700000000000001', '1700000000000001'], 'hello')",
-        "return list_children(limit=1.0)",
+        "return list_child_chats(limit=1.0)",
         "return start_child_chat(agent_id='claude', prompt='hi')",
         "return start_child_workflow(agent_id='claude', workflow='Review')",
         "return start_child_workflow(provider_id='p', workflow='Review')",
@@ -716,5 +716,33 @@ workflow(name="Paths", run=run)"#;
             step(&request(script), &Interrupt::new()),
             ScriptStepReply::Failed { .. }
         ));
+    }
+}
+
+#[test]
+fn retired_call_names_fail_as_unknown_script_calls() {
+    for (source, expected_name) in [
+        ("return list_children()", "list_children"),
+        ("return get_workflow(\"w\")", "get_workflow"),
+        ("return list_workflows()", "list_workflows"),
+        ("return create_workflow(\"s\")", "create_workflow"),
+        ("return update_workflow(\"id\", \"s\")", "update_workflow"),
+        ("return delete_workflow(\"id\")", "delete_workflow"),
+    ] {
+        let reply = step(&request(source), &Interrupt::new());
+        assert!(
+            matches!(
+                &reply,
+                ScriptStepReply::Failed {
+                    code: ScriptErrorCode::Syntax,
+                    detail: Some(ScriptFailureDetail::Syntax {
+                        construct: ScriptSyntaxConstruct::Call,
+                        name: Some(found),
+                    }),
+                    ..
+                } if found == expected_name
+            ),
+            "expected unknown-call syntax failure for {source}, got {reply:?}"
+        );
     }
 }

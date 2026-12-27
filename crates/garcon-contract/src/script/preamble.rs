@@ -115,24 +115,24 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'Synthetic update')",
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
-        Call::GetWorkflow => ("(\"id\")", "Read a saved workflow and its revision."),
-        Call::CreateWorkflow => (
+        Call::GetSavedWorkflow => ("(\"id\")", "Read a saved workflow and its revision."),
+        Call::CreateSavedWorkflow => (
             r#"(r"""async def run(wf, inputs):
     return 'done'
 workflow(name='Review', run=run)""")"#,
             "Save a new workflow without replacing another. Pass the complete source.",
         ),
-        Call::UpdateWorkflow => (
+        Call::UpdateSavedWorkflow => (
             r#"("id", r"""async def run(wf, inputs):
     return 'checked'
 workflow(name='Review', run=run)""", expected_revision=1)"#,
             "Save a new version of a workflow.",
         ),
-        Call::DeleteWorkflow => (
+        Call::DeleteSavedWorkflow => (
             "(\"id\", expected_revision=1)",
             "Delete a saved workflow and keep its runs.",
         ),
-        Call::ListWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
+        Call::ListSavedWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
         Call::StartChildWorkflow => (
             "(workflow='Review', inputs={'branch': 'main'})",
             "Choose a saved workflow by ID or exact name or pass source with the complete workflow and registration. Keep run_id. The final report arrives automatically. Do not poll. The default limit is 100 starts, resumes, forks and commands.",
@@ -143,13 +143,21 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
         ),
         Call::GetChildWorkflow => (
             "('1700000000000001')",
-            "Read a child workflow by run_id. For a long result collect text with next_offset as offset.",
+            "Read a child workflow by run_id, including questions and steps needing attention. For a long result collect text with next_offset as offset.",
+        ),
+        Call::AnswerChildWorkflow => (
+            "('1700000000000001', 'question-id', choice='yes')",
+            "Answer an open question from get_child_workflow. Pass fields for a typed answer. The first answer wins.",
+        ),
+        Call::RetryChildWorkflow => (
+            "('1700000000000001', 'step-id', 1)",
+            "Retry a step with can_retry from get_child_workflow. Use its step_id and attempt. A chat can retry a step twice. A command may require approval for each retry.",
         ),
         Call::StopChildWorkflow => (
             "('1700000000000001')",
             "Stop this chat's workflow by run_id.",
         ),
-        Call::ListChildren => (
+        Call::ListChildChats => (
             "(limit=5)",
             "List direct child chats, archived ones included, in {items, total, next_offset?}. Pass next_offset as offset while it is present.",
         ),
@@ -506,7 +514,11 @@ mod tests {
             (&[Key::ReplyParent], &["reply_parent("]),
             (
                 &[Key::Workflows],
-                &["create_workflow(", "update_workflow(", "delete_workflow("],
+                &[
+                    "create_saved_workflow(",
+                    "update_saved_workflow(",
+                    "delete_saved_workflow(",
+                ],
             ),
             (
                 &[Key::Schedules],
@@ -589,7 +601,7 @@ mod tests {
             let text = render(custom(&[]), &ScriptPermissions::default(), profile).unwrap();
             for call in [
                 "return chat_id()",
-                "return list_children(",
+                "return list_child_chats(",
                 "return watch_child_turns(",
                 "return get_child_turn(",
                 "return add_row('Example progress note')",

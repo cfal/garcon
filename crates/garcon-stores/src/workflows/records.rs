@@ -297,8 +297,8 @@ pub struct StartedRun {
 pub enum RunStatus {
     Active,
     Completed,
+    #[serde(alias = "blocked")]
     Failed,
-    Blocked,
     Stopped,
     Abandoned,
 }
@@ -311,6 +311,16 @@ pub struct RunAttention {
     pub failed: u32,
     pub unknown: u32,
     pub budget_limited: u32,
+}
+
+impl RunSummary {
+    pub fn stalled(&self) -> bool {
+        let a = &self.attention;
+        self.status == RunStatus::Active
+            && !self.pending_dispatch
+            && a.running == 0
+            && (a.failed > 0 || a.unknown > 0 || a.budget_limited > 0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +348,8 @@ pub struct RunSummary {
     pub bundle_digest: String,
     pub journal_version: u64,
     pub attention: RunAttention,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_dispatch: bool,
     pub budget: BudgetUsage,
     pub created_at: String,
     pub updated_at: String,
@@ -388,9 +400,13 @@ pub struct SidebarLink {
     rename_all_fields = "camelCase"
 )]
 pub enum RunTerminal {
-    Completed { result: Value },
-    Failed { diagnostic: WorkflowDiagnostic },
-    Blocked { diagnostic: WorkflowDiagnostic },
+    Completed {
+        result: Value,
+    },
+    #[serde(alias = "blocked")]
+    Failed {
+        diagnostic: WorkflowDiagnostic,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1081,6 +1097,8 @@ pub enum JournalEventKind {
     RetryAdmitted {
         operation_id: String,
         actor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approved_command_attempt: Option<u32>,
     },
     OperationAdded {
         operation_id: String,

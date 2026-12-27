@@ -530,7 +530,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             ports.pause.set(true);
             let child = ChatId::parse_str("1796000000000002").unwrap();
             let current = Rc::new(Cell::new(true));
-            let answer = ScriptCallResult::ListChildren(ScriptChatListPage {
+            let answer = ScriptCallResult::ListChildChats(ScriptChatListPage {
                 items: vec![ScriptChatItem {
                     reference: None,
                     turn_id: None,
@@ -564,11 +564,11 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildren { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
                 ScriptStepReply::Need { index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
-            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
             wait_for(&ports, || ports.requests.borrow().len() == 1).await;
             ports.gate.notify_one();
             wait_for(&ports, || ports.requests.borrow().len() == 2).await;
@@ -923,7 +923,7 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
                 },
                 ScriptStepReply::Need {
                     index: 0,
-                    call: ScriptCall::ListChildren {
+                    call: ScriptCall::ListChildChats {
                         limit: 0,
                         offset: 0,
                     },
@@ -1127,14 +1127,14 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
         (
             ScriptErrorCode::InvalidArgument,
             Some(Detail::CallValueType {
-                function: "list_children".into(),
+                function: "list_child_chats".into(),
                 name: "NoneType".into(),
                 key: false,
             }),
             Phase::Runtime,
             "INVALID_ARGUMENT",
             "An argument is a `NoneType`, which a call cannot take. Pass strings, numbers, booleans, lists or dictionaries with string keys, and leave an optional argument out instead of passing None.",
-            Some("list_children"),
+            Some("list_child_chats"),
             Some(2),
         ),
         (
@@ -1603,4 +1603,419 @@ async fn failed_steps_show_typed_details_but_refuse_malformed_ones() {
             }
         })
         .await;
+}
+
+const LIMIT_TEXT: &str = "Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.";
+
+fn exhausted_chain() -> Rc<ScriptReplyChain> {
+    let chain = Rc::new(ScriptReplyChain::default());
+    for _ in 0..MAX_COMMANDS_PER_INPUT {
+        assert!(matches!(chain.admit(), ScriptAdmission::Run));
+    }
+    assert!(matches!(chain.admit(), ScriptAdmission::LimitReached));
+    chain
+}
+
+#[test]
+fn reply_chain_exhaustion_guard_tracks_generation_and_lifetime() {
+    let chain = ScriptReplyChain::default();
+    assert!(!chain.still_exhausted(chain.generation()));
+    for _ in 0..MAX_COMMANDS_PER_INPUT {
+        assert!(matches!(chain.admit(), ScriptAdmission::Run));
+    }
+    let budget_generation = chain.generation();
+    assert!(!chain.still_exhausted(budget_generation));
+    assert!(matches!(chain.admit(), ScriptAdmission::LimitReached));
+    assert!(chain.still_exhausted(budget_generation));
+    assert!(matches!(chain.admit(), ScriptAdmission::Refused));
+    assert!(chain.still_exhausted(budget_generation));
+
+    chain.restart_budget();
+    assert!(!chain.still_exhausted(budget_generation));
+    assert_ne!(chain.generation(), budget_generation);
+    for _ in 0..=MAX_COMMANDS_PER_INPUT {
+        chain.admit();
+    }
+    let next_generation = chain.generation();
+    assert_eq!(next_generation, budget_generation + 1);
+    assert!(chain.still_exhausted(next_generation));
+    assert!(!chain.still_exhausted(budget_generation));
+
+    chain.lifetime().cancel();
+    assert!(!chain.still_exhausted(next_generation));
+}
+
+#[tokio::test]
+async fn limit_answer_queues_beyond_eight_without_overtaking_or_running() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let chain = exhausted_chain();
+            let mut base = origin("synthetic-run");
+            base.reply_chain = chain.clone();
+            let scripts = ScriptInvocations::new(ports.clone());
+
+            assert!(scripts.enqueue(&base, 1, "", Ok("return 1")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            for ordinal in 2..=8 {
+                assert!(scripts.enqueue(&base, ordinal, "", Ok("return 1")));
+            }
+            assert!(!scripts.enqueue(&base, 9, "", Ok("return 9")));
+
+            assert!(scripts.enqueue_limit_answer(
+                &base,
+                "00000000-0000-4000-8000-000000000026",
+                26,
+                "",
+                chain.generation(),
+                None,
+            ));
+            assert_eq!(ports.requests.borrow().len(), 1);
+
+            for _ in 0..8 {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 8);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 9);
+            let ordinals: Vec<u64> = results.iter().map(|(ordinal, _)| *ordinal).collect();
+            assert_eq!(ordinals, vec![1, 2, 3, 4, 5, 6, 7, 8, 26]);
+            let (ordinal, limit) = &results[8];
+            assert_eq!(*ordinal, 26);
+            assert_eq!(limit.status, ScriptResultStatus::Error);
+            assert_eq!(limit.persist_status, ScriptPersistStatus::Unchanged);
+            assert_eq!(limit.value, ScriptReturn::Silent);
+            let error = limit.error.as_ref().unwrap();
+            assert_eq!(error.code, "COMMAND_LIMIT_REACHED");
+            assert_eq!(error.phase, ScriptErrorPhase::Limit);
+            assert_eq!(error.message, LIMIT_TEXT);
+            assert!(limit.to_control_input().is_some());
+            assert_eq!(
+                ports.finished_with_current_disclosures.borrow().as_slice(),
+                [true; 9]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queued_limit_answer_drops_when_budget_restarts_before_it_runs() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let chain = exhausted_chain();
+            let mut base = origin("synthetic-run");
+            base.reply_chain = chain.clone();
+            let scripts = ScriptInvocations::new(ports.clone());
+
+            assert!(scripts.enqueue(&base, 1, "", Ok("return 1")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            assert!(scripts.enqueue_limit_answer(
+                &base,
+                "00000000-0000-4000-8000-000000000026",
+                2,
+                "",
+                chain.generation(),
+                None,
+            ));
+
+            chain.restart_budget();
+            assert!(!chain.still_exhausted(chain.generation().wrapping_sub(1)));
+
+            ports
+                .replies
+                .borrow_mut()
+                .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 1);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].0, 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn limit_answer_exempt_from_both_caps_and_at_most_one_per_budget() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert_eq!(16 * MAX_CHAT_REQUESTS, MAX_REQUESTS);
+
+            let mut origins = Vec::new();
+            for chat_index in 0..16_usize {
+                let mut origin = origin("synthetic-run");
+                origin.ledger_key = store
+                    .register_chat_key(&format!("17960000000000{chat_index:02}"))
+                    .unwrap();
+                let base = (chat_index as u64) * 100;
+                assert!(scripts.enqueue(&origin, base + 1, "", Ok("return 1")));
+                let entered = chat_index + 1;
+                wait_for(&ports, || ports.requests.borrow().len() == entered).await;
+                for offset in 2..=8_u64 {
+                    assert!(scripts.enqueue(&origin, base + offset, "", Ok("return 1")));
+                }
+                origins.push(origin);
+            }
+            assert_eq!(scripts.count.get(), MAX_REQUESTS);
+
+            assert!(!scripts.enqueue(&origins[0], 900, "", Ok("return 1")));
+            let mut seventeenth = origin("synthetic-run");
+            seventeenth.ledger_key = store.register_chat_key("1796000000000099").unwrap();
+            assert!(!scripts.enqueue(&seventeenth, 1, "", Ok("return 1")));
+
+            let chain = exhausted_chain();
+            let generation = chain.generation();
+            let mut first_limit = origins[0].clone();
+            first_limit.reply_chain = chain.clone();
+            assert!(scripts.enqueue_limit_answer(
+                &first_limit,
+                "00000000-0000-4000-8000-000000000050",
+                50,
+                "",
+                generation,
+                None,
+            ));
+            assert!(!scripts.enqueue_limit_answer(
+                &first_limit,
+                "00000000-0000-4000-8000-000000000051",
+                51,
+                "",
+                generation,
+                None,
+            ));
+
+            let mut second_limit = origins[1].clone();
+            second_limit.reply_chain = chain.clone();
+            assert!(scripts.enqueue_limit_answer(
+                &second_limit,
+                "00000000-0000-4000-8000-000000000150",
+                150,
+                "",
+                generation,
+                None,
+            ));
+            assert_eq!(scripts.count.get(), MAX_REQUESTS + 2);
+
+            for _ in 0..(16 * MAX_CHAT_REQUESTS) {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports.pause.set(false);
+            ports.gate.notify_waiters();
+            scripts.tasks.close();
+            scripts.drain().await;
+
+            assert_eq!(ports.requests.borrow().len(), 128);
+            let results = ports.results.borrow();
+            assert_eq!(results.len(), 130);
+            let chat0: Vec<u64> = results
+                .iter()
+                .map(|(ordinal, _)| *ordinal)
+                .filter(|ordinal| *ordinal < 100)
+                .collect();
+            assert_eq!(chat0, vec![1, 2, 3, 4, 5, 6, 7, 8, 50]);
+            let chat1: Vec<u64> = results
+                .iter()
+                .map(|(ordinal, _)| *ordinal)
+                .filter(|ordinal| (100..200).contains(ordinal))
+                .collect();
+            assert_eq!(chat1, vec![101, 102, 103, 104, 105, 106, 107, 108, 150]);
+            for (_, result) in results
+                .iter()
+                .filter(|(ordinal, _)| *ordinal == 50 || *ordinal == 150)
+            {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(error.code, "COMMAND_LIMIT_REACHED");
+                assert_eq!(error.message, LIMIT_TEXT);
+                assert!(result.to_control_input().is_some());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn limit_entries_do_not_count_toward_caps_for_later_blocks() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap();
+
+            let ports_a = Rc::new(Fake::default());
+            ports_a.pause.set(true);
+            let scripts_a = ScriptInvocations::new(ports_a.clone());
+            let chain_a = exhausted_chain();
+            let mut chat_a = origin("synthetic-run");
+            chat_a.ledger_key = store.register_chat_key("1796000000000500").unwrap();
+            chat_a.reply_chain = chain_a.clone();
+
+            assert!(scripts_a.enqueue(&chat_a, 1, "", Ok("return 1")));
+            wait_for(&ports_a, || ports_a.requests.borrow().len() == 1).await;
+            for ordinal in 2..=7_u64 {
+                assert!(scripts_a.enqueue(&chat_a, ordinal, "", Ok("return 1")));
+            }
+            assert!(scripts_a.enqueue_limit_answer(
+                &chat_a,
+                "00000000-0000-4000-8000-000000000108",
+                8,
+                "",
+                chain_a.generation(),
+                None,
+            ));
+            assert_eq!(scripts_a.count.get(), 8);
+            chain_a.restart_budget();
+            assert!(
+                scripts_a.enqueue(&chat_a, 9, "", Ok("return 9")),
+                "seven normal blocks plus a waiting limit answer must accept the next block after new input"
+            );
+            assert_eq!(scripts_a.count.get(), 9);
+            assert_eq!(
+                scripts_a.activities.len(),
+                9,
+                "all nine entries, including the limit answer, must be tracked"
+            );
+
+            for _ in 0..8 {
+                ports_a
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports_a.pause.set(false);
+            ports_a.gate.notify_waiters();
+            scripts_a.tasks.close();
+            scripts_a.drain().await;
+            assert_eq!(ports_a.requests.borrow().len(), 8);
+            assert_eq!(ports_a.results.borrow().len(), 8);
+
+            let ports_b = Rc::new(Fake::default());
+            ports_b.pause.set(true);
+            let scripts_b = ScriptInvocations::new(ports_b.clone());
+            let chain_b = exhausted_chain();
+            for chat_index in 0..16_usize {
+                let mut origin = origin("synthetic-run");
+                origin.ledger_key = store
+                    .register_chat_key(&format!("17960000000006{chat_index:02}"))
+                    .unwrap();
+                let base = (chat_index as u64) * 100;
+                assert!(scripts_b.enqueue(&origin, base + 1, "", Ok("return 1")));
+                let entered = chat_index + 1;
+                wait_for(&ports_b, || ports_b.requests.borrow().len() == entered).await;
+                let last = if chat_index == 15 { 7_u64 } else { 8_u64 };
+                for offset in 2..=last {
+                    assert!(scripts_b.enqueue(&origin, base + offset, "", Ok("return 1")));
+                }
+                if chat_index == 15 {
+                    origin.reply_chain = chain_b.clone();
+                    assert!(scripts_b.enqueue_limit_answer(
+                        &origin,
+                        "00000000-0000-4000-8000-000000000650",
+                        base + 50,
+                        "",
+                        chain_b.generation(),
+                        None,
+                    ));
+                }
+            }
+            assert_eq!(scripts_b.count.get(), MAX_REQUESTS);
+
+            let mut seventeenth = origin("synthetic-run");
+            seventeenth.ledger_key = store.register_chat_key("1796000000000799").unwrap();
+            assert!(
+                scripts_b.enqueue(&seventeenth, 1, "", Ok("return 1")),
+                "127 normal blocks plus one waiting limit answer must accept one more normal block"
+            );
+            let mut eighteenth = origin("synthetic-run");
+            eighteenth.ledger_key = store.register_chat_key("1796000000000899").unwrap();
+            assert!(
+                !scripts_b.enqueue(&eighteenth, 1, "", Ok("return 1")),
+                "128 normal blocks must still fill the overall request cap"
+            );
+
+            for _ in 0..128 {
+                ports_b
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Value(ScriptValue::Bool(true))));
+            }
+            ports_b.pause.set(false);
+            ports_b.gate.notify_waiters();
+            scripts_b.tasks.close();
+            scripts_b.drain().await;
+            assert_eq!(ports_b.requests.borrow().len(), 128);
+            assert_eq!(ports_b.results.borrow().len(), 129);
+        })
+        .await;
+}
+
+#[test]
+fn unknown_call_refusal_points_to_instructions_without_name_suggestions() {
+    for name in [
+        "list_children",
+        "get_workflow",
+        "list_workflows",
+        "create_workflow",
+        "update_workflow",
+        "delete_workflow",
+    ] {
+        for (construct, expected_prefix) in [
+            (
+                ScriptSyntaxConstruct::Call,
+                format!("Scripts cannot call `{name}`. "),
+            ),
+            (
+                ScriptSyntaxConstruct::Name,
+                format!("Scripts cannot use the name `{name}`. "),
+            ),
+        ] {
+            let source = format!("return {name}()");
+            let error = step_failure(
+                ScriptErrorCode::Syntax,
+                None,
+                Some(1),
+                Some(ScriptFailureDetail::Syntax {
+                    construct,
+                    name: Some(name.to_owned()),
+                }),
+                0,
+                &source,
+            );
+            assert_eq!(error.code, "SYNTAX");
+            assert_eq!(error.phase, ScriptErrorPhase::Compile);
+            assert_eq!(
+                error.message,
+                format!(
+                    "{expected_prefix}Use the functions and methods in your instructions instead."
+                )
+            );
+        }
+    }
 }

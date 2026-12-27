@@ -333,17 +333,19 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
-        ScriptCall::GetWorkflow(r)=>workspace_answer(ScriptCallResult::GetWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1,"source":"text"})),
-        ScriptCall::CreateWorkflow(_)=>workspace_answer(ScriptCallResult::CreateWorkflow,json!({"workflow_id":"id","name":"Review","inputs":{},"revision":1})),
-        ScriptCall::UpdateWorkflow(r)=>workspace_answer(ScriptCallResult::UpdateWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
-        ScriptCall::DeleteWorkflow(r)=>workspace_answer(ScriptCallResult::DeleteWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
-        ScriptCall::ListWorkflows{..}=>workspace_answer(ScriptCallResult::ListWorkflows,json!({"items":[],"total":0})),
+        ScriptCall::GetSavedWorkflow(r)=>workspace_answer(ScriptCallResult::GetSavedWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1,"source":"text"})),
+        ScriptCall::CreateSavedWorkflow(_)=>workspace_answer(ScriptCallResult::CreateSavedWorkflow,json!({"workflow_id":"id","name":"Review","inputs":{},"revision":1})),
+        ScriptCall::UpdateSavedWorkflow(r)=>workspace_answer(ScriptCallResult::UpdateSavedWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
+        ScriptCall::DeleteSavedWorkflow(r)=>workspace_answer(ScriptCallResult::DeleteSavedWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
+        ScriptCall::ListSavedWorkflows{..}=>workspace_answer(ScriptCallResult::ListSavedWorkflows,json!({"items":[],"total":0})),
         ScriptCall::ListChildWorkflows{..}=>workspace_answer(ScriptCallResult::ListChildWorkflows,json!({"items":[],"total":0})),
         ScriptCall::StartChildWorkflow(_)=>workspace_answer(ScriptCallResult::StartChildWorkflow,json!({"run_id":CHAT})),
+        ScriptCall::AnswerChildWorkflow{run_id,..}=>workspace_answer(ScriptCallResult::AnswerChildWorkflow,json!({"run_id":run_id})),
+        ScriptCall::RetryChildWorkflow{run_id,..}=>workspace_answer(ScriptCallResult::RetryChildWorkflow,json!({"run_id":run_id})),
         ScriptCall::StopChildWorkflow{run_id}=>workspace_answer(ScriptCallResult::StopChildWorkflow,json!({"run_id":run_id})),
-        ScriptCall::GetChildWorkflow{run_id,..}=>workspace_answer(ScriptCallResult::GetChildWorkflow,json!({"run_id":run_id,"name":"Review","status":"running","archived":false,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","questions":[],"chat_ids":[],"total_chats":0,"launches":0,"max_launches":100})),
-        ScriptCall::ListChildren { .. } => workspace_answer(
-            ScriptCallResult::ListChildren,
+        ScriptCall::GetChildWorkflow{run_id,..}=>workspace_answer(ScriptCallResult::GetChildWorkflow,json!({"run_id":run_id,"name":"Review","status":"running","archived":false,"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","questions":[],"steps":[],"chat_ids":[],"total_chats":0,"launches":0,"max_launches":100})),
+        ScriptCall::ListChildChats { .. } => workspace_answer(
+            ScriptCallResult::ListChildChats,
             json!({"items":[],"total":0}),
         ),
         ScriptCall::ListChats(_) => workspace_answer(
@@ -563,7 +565,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 67);
+    assert_eq!(ScriptFunction::all().count(), 69);
     assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());

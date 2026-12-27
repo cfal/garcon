@@ -69,9 +69,11 @@ fn rejects_invalid_unused_code_and_declarations() {
     for name in [
         "start_child_workflow",
         "get_child_workflow",
+        "answer_child_workflow",
+        "retry_child_workflow",
         "stop_child_workflow",
         "list_child_workflows",
-        "list_workflows",
+        "list_saved_workflows",
     ] {
         let error = parse_library(&format!("def {name}(): pass\n{FILE}")).unwrap_err();
         assert!(error.contains(name), "{error}");
@@ -213,7 +215,7 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, comment_limit=0)",
         "tickets.close('G-1', 1)",
         "start_child_chat(**{})",
-        "list_children(**{'bad': 1})",
+        "list_child_chats(**{'bad': 1})",
         "start_child_chat('one', **{'prompt': 'two'})",
         "start_child_chat(**{'prompt': 'one'}, **{'prompt': 'two'})",
         "start_child_chat('Check', 'Review')",
@@ -221,7 +223,7 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "start_child_chat(prompt='Check', prompt='Repeat')",
         "start_child_chat('Check', options={})",
         "get_child_turn('1700000000000001', 't', {'offset': 1})",
-        "list_children({'limit': 1})",
+        "list_child_chats({'limit': 1})",
         "tickets.update('G-1', patch={})",
         "tickets.list(includeClosed=True)",
     ] {

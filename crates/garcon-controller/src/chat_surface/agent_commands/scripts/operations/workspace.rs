@@ -42,15 +42,7 @@ pub(super) mod schedules;
 #[cfg(test)]
 mod tests;
 
-pub(super) fn approval_preview(mut text: String) -> String {
-    const LIMIT: usize = 3_000;
-    if text.len() > LIMIT {
-        let marker = format!("… [preview truncated, {} bytes total]", text.len());
-        text.truncate(text.floor_char_boundary(LIMIT - marker.len()));
-        text.push_str(&marker);
-    }
-    text
-}
+pub(super) use crate::script_permissions::broker::approval_preview;
 
 fn ticket_change_preview(payload: &MarkupTicketMutationPayload) -> serde_json::Result<String> {
     let mut preview = payload.clone();
@@ -279,7 +271,7 @@ fn bind_list(
         ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)).ok()
     });
     let answer = if parent.is_some() {
-        ScriptCallResult::ListChildren(page)
+        ScriptCallResult::ListChildChats(page)
     } else {
         ScriptCallResult::ListChats(page)
     };

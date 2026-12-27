@@ -98,7 +98,7 @@ fn changing_pinned_source_blocks_live_evaluation() {
             &Interrupt::new(),
         );
         let LiveReply::Blocked(diagnostic) = reply else {
-            panic!("expected a blocked evaluation, got {reply:?}");
+            panic!("expected a failed evaluation, got {reply:?}");
         };
         assert_eq!(diagnostic.severity, WorkflowSeverity::Error);
         assert_eq!(diagnostic.code, "workflow-run-blocked");
@@ -138,7 +138,7 @@ fn an_unknown_snapshot_tag_blocks_before_replay() {
         &Interrupt::new(),
     );
     let LiveReply::Blocked(diagnostic) = reply else {
-        panic!("expected a blocked evaluation, got {reply:?}");
+        panic!("expected a failed evaluation, got {reply:?}");
     };
     assert_eq!(diagnostic.code, "workflow-run-blocked");
     assert!(diagnostic.message.contains("evaluator"));
@@ -151,10 +151,10 @@ fn a_frontier_beyond_the_branch_limit_blocks_without_partial_admission() {
         harness.start(&parallel_writers(1_001), 300).await;
         harness.driver.wake(RUN);
         let run = harness
-            .until_run("the block", |run| run.summary.status == RunStatus::Blocked)
+            .until_run("the block", |run| run.summary.status == RunStatus::Failed)
             .await;
-        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
-            panic!("expected a blocked terminal");
+        let Some(RunTerminal::Failed { diagnostic }) = run.terminal else {
+            panic!("expected a failed terminal");
         };
         assert_eq!(diagnostic.code, "branch-limit");
         assert!(harness.operations().await.is_empty());
@@ -175,11 +175,11 @@ fn a_frontier_refused_by_the_store_blocks_without_partial_admission() {
         harness.driver.wake(RUN);
         let run = harness
             .until_run("the refused frontier", |run| {
-                run.summary.status == RunStatus::Blocked
+                run.summary.status == RunStatus::Failed
             })
             .await;
-        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
-            panic!("expected a blocked terminal");
+        let Some(RunTerminal::Failed { diagnostic }) = run.terminal else {
+            panic!("expected a failed terminal");
         };
         assert_eq!(diagnostic.code, "workflow-commit-refused");
         assert_eq!(

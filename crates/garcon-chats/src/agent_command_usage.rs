@@ -138,13 +138,15 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
-            ScriptCall::StartChildWorkflow(_) => Self::Start,
+            ScriptCall::StartChildWorkflow(_) | ScriptCall::RetryChildWorkflow { .. } => {
+                Self::Start
+            }
             ScriptCall::StopChildWorkflow { .. } => Self::Stop,
             ScriptCall::GetChildWorkflow { .. }
             | ScriptCall::ListChildWorkflows { .. }
-            | ScriptCall::GetWorkflow(_)
-            | ScriptCall::ListWorkflows { .. }
-            | ScriptCall::ListChildren { .. } => Self::ListChildren,
+            | ScriptCall::GetSavedWorkflow(_)
+            | ScriptCall::ListSavedWorkflows { .. }
+            | ScriptCall::ListChildChats { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
@@ -162,9 +164,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ListSchedules(_)
             | ScriptCall::GetSchedule(_)
             | ScriptCall::ScheduleHistory(_) => Self::ReadSchedules,
-            ScriptCall::CreateWorkflow(_)
-            | ScriptCall::UpdateWorkflow(_)
-            | ScriptCall::DeleteWorkflow(_) => Self::ManageWorkflows,
+            ScriptCall::CreateSavedWorkflow(_)
+            | ScriptCall::UpdateSavedWorkflow(_)
+            | ScriptCall::DeleteSavedWorkflow(_) => Self::ManageWorkflows,
             ScriptCall::CreateSchedule(_)
             | ScriptCall::UpdateSchedule(_)
             | ScriptCall::EnableSchedule(_)
@@ -172,7 +174,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::DeleteSchedule(_) => Self::ManageSchedules,
             ScriptCall::ExportChat(_) | ScriptCall::ExportHandoff(_) => Self::ExportChat,
             ScriptCall::ForkChat(_) => Self::ForkChat,
-            ScriptCall::AnswerPermission(_) | ScriptCall::AnswerQuestion(_) => Self::AnswerRequests,
+            ScriptCall::AnswerPermission(_)
+            | ScriptCall::AnswerQuestion(_)
+            | ScriptCall::AnswerChildWorkflow { .. } => Self::AnswerRequests,
             ScriptCall::TicketRead { .. } => Self::ReadTickets,
             ScriptCall::TicketWrite { .. } => Self::WriteTickets,
         }

@@ -69,13 +69,16 @@ a letter or digit.
 `send_message(recipients, body, *, hide_sender?)` takes another chat ID or
 a list of 1–16 distinct IDs. The body limit is 60 KiB of UTF-8 text.
 Sender information is shown by default.
+If any recipient has a more permissive saved mode than the sender,
+the call needs approval even when the rule allows it. An unattended
+turn cannot get this approval.
 Returns a list of `{chat_id, status}` in recipient order. Check each
 `delivered` or `queued` receipt separately from any eventual reply.
 
 ## Find and manage chats
 
 - `chat_id()` returns the emitting chat ID.
-- `list_children(*, limit?, offset?)` lists direct children of this chat and
+- `list_child_chats(*, limit?, offset?)` lists direct children of this chat and
   needs no rule. It includes archived children.
   `list_chats(*, filter?, limit?, offset?)` lists chats in executor scope and
   needs `read_chats`, for example with `list_chats(filter="title:review")`.
@@ -356,7 +359,14 @@ counts as another project. Switching agents or raising the permission mode of
 a chat with an incomparable agent also needs one approval. Direct API agents
 in Default mode can switch among themselves under the normal rule. Only a
 caller running tools in bypass mode on the same executor can skip the extra
-approval. A mode broader than the caller's is refused.
+approval. An explicit `permission_mode` broader than the caller's is refused.
+
+`resume_chat` and `resume_child_chat` need approval when the selected agent
+and mode give the target more permissions than the caller. This also
+applies to forks and steering. An unattended turn must leave the request for
+an attended turn. For resumes and `send_message`, direct API agents count
+as `default` on both sides because they have no tools. The comparison
+excludes `reply_parent`.
 
 Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
 `get_turn(turn, *, offset?, limit_bytes?)` to read exact turns
@@ -434,22 +444,24 @@ return start_child_chat(
 
 ## Saved workflows
 
-With scripts enabled, use `list_workflows()` to find an ID and `get_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
+With scripts enabled, use `list_saved_workflows()` to find an ID and `get_saved_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
 
 ```python
-saved = get_workflow(workflow_id)
-return update_workflow(workflow_id, new_source, expected_revision=saved["revision"])
+saved = get_saved_workflow(workflow_id)
+return update_saved_workflow(workflow_id, new_source, expected_revision=saved["revision"])
 ```
 
-`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_workflow` returns the source and an `error` so you can repair it. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+`create_saved_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_saved_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_saved_workflow` returns the source and an `error` so you can repair it. `delete_saved_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
 
 The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
 
 ## Child workflows
 
+Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs.
+
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
 
-Use `list_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
+Use `list_saved_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
 
 ```python
 return start_child_workflow(workflow="Release notes", inputs={"version": "1.2"}, ref="release")
@@ -468,7 +480,11 @@ return start_child_workflow(source=source, inputs={"branch": "main"}, max_launch
 
 The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
 
-When a run ends, its report arrives automatically in the starting chat. Do not poll for completion.
+When a run ends, its report arrives automatically in the starting chat. Do not poll for completion. A failed step, unknown outcome or launch limit sends one notice when nothing else is running. A question waits silently.
+
+`get_child_workflow(run_id)` lists up to 16 open `questions` with `question_id`, `text` and `choices`. Each choice has an `id` and a `fields` map of names to types. For a question with fields only, omit the choice. Call `answer_child_workflow(run_id, question_id, choice="yes", fields={"branch": "main"})` with the chosen ID and required fields. The first answer wins. A person must approve bypass or choose a new model or project.
+
+The same call lists up to 16 `steps` needing attention with `step_id`, `status`, `attempt`, source `line`, `error` and `can_retry`. Only retry when `can_retry` is true. If a command failed before its destination was recorded, ask a person to review it in the run view. Call `retry_child_workflow(run_id, step_id, attempt)` with the current attempt. A chat can retry a step twice. Each command retry needs its own approval unless the starting chat has Bypass Permissions on the same executor. The card shows the command input, including any results from earlier steps. If the details are too large to show in full, ask a person to act in the run view. Each retry may repeat side effects. A person must review an unknown outcome or raise a launch limit in the run view. Answer and retry return `run_id`.
 
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 
@@ -585,6 +601,19 @@ exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `persist` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 
+Between new input a chat can run 25 script blocks, including reading calls.
+One script block counts as one command regardless of how many host calls it
+makes. The next script block is not run: Garcon adds one chat notice and, with
+Script on, answers the agent once with a `limit`-phase `COMMAND_LIMIT_REACHED`
+error: "Not run: 25 commands used since the last message. Sum up what is done,
+name open helper chats, and wait for a new message. Further blocks get no
+answer. Watch notices and workflow reports still arrive, but allow no further
+blocks." Later blocks add no notice and get no result. Watch notices, workflow
+reports and script results bring no new commands and neither count toward nor
+reset this budget; only new input restores it. If the refused command is an
+old XML command, only the notice appears. Turning Script off, stopping the
+chat or revoking its rights suppresses the answer.
+
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
@@ -604,6 +633,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
+| `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 

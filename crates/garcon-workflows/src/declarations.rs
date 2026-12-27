@@ -143,6 +143,9 @@ impl Declarations {
         if name != "site" {
             return Err("Invalid declaration".into());
         }
+        if let Some(key) = text("unknown_setting")? {
+            return Err(format!("Unknown step setting {key}."));
+        }
         let method = required("method")?;
         let id = text("name")?.unwrap_or_else(|| format!("site_{}_{}", call.line, call.column));
         if !is_action_id(&id)

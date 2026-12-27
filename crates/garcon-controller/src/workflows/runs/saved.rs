@@ -9,7 +9,8 @@ use garcon_stores::workflows::service::DefinitionRetirement;
 const UNAVAILABLE: &str = "The saved workflow is unavailable.";
 const BROWSER: &str =
     "This workflow has helper files or is too large for a script. Change it in the browser.";
-const STALE: &str = "The saved workflow changed. Call get_workflow() for the current revision.";
+const STALE: &str =
+    "The saved workflow changed. Call get_saved_workflow() for the current revision.";
 
 pub(crate) enum SavedChange {
     Save {
@@ -60,7 +61,7 @@ impl WorkflowRunService {
         let index = items
             .iter()
             .position(|d| d.id == id)
-            .ok_or("No saved workflow with this ID. Call list_workflows() for the IDs.")?;
+            .ok_or("No saved workflow with this ID. Call list_saved_workflows() for the IDs.")?;
         let item = items.swap_remove(index);
         let suffix = if items.iter().any(|d| d.name == item.name) {
             format!(" ({id})")
@@ -116,7 +117,7 @@ impl WorkflowRunService {
     ) -> Result<(SavedChange, ScriptApprovalPresentation), String> {
         let mut suffix = String::new();
         let (source, mut bundle, previous, id) = match call {
-            ScriptCall::DeleteWorkflow(r) => {
+            ScriptCall::DeleteSavedWorkflow(r) => {
                 let (def, suffix) = self.saved_item(&r.workflow_id, signal).await?;
                 if r.expected_revision.is_some_and(|v| v != def.head_revision) {
                     return Err(STALE.into());
@@ -163,7 +164,7 @@ impl WorkflowRunService {
                     presentation,
                 ));
             }
-            ScriptCall::UpdateWorkflow(r) => {
+            ScriptCall::UpdateSavedWorkflow(r) => {
                 let (old, bundle, label) = self.read_saved(&r.workflow_id, signal).await?;
                 suffix = label;
                 if r.expected_revision
@@ -173,7 +174,7 @@ impl WorkflowRunService {
                 }
                 (&r.source, bundle, Some(old), r.workflow_id.clone())
             }
-            ScriptCall::CreateWorkflow(r) => (
+            ScriptCall::CreateSavedWorkflow(r) => (
                 &r.source,
                 WorkflowBundle {
                     run_defaults: None,

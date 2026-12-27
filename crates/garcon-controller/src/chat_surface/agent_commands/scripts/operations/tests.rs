@@ -1195,3 +1195,108 @@ fn executor_catalog_calls_check_named_executor_scope() {
         ));
     }
 }
+
+#[test]
+fn saved_modes_control_script_delivery_across_agents() {
+    use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
+    let modes = [Plan, Default, AcceptEdits, ManualBypass, BypassPermissions];
+    let mut caller = target(id("1796000000000001"));
+    let mut recipient = target(id("1796000000000002"));
+    recipient.agent_id = "other-agent".into();
+    let resume = ScriptResumeChat {
+        settings: std::default::Default::default(),
+        style: std::default::Default::default(),
+        allow_steer: true,
+        chat_id: recipient.chat_id.clone(),
+        prompt: "Review".into(),
+    };
+    let calls = [
+        ScriptCall::ResumeChat(resume.clone()),
+        ScriptCall::ResumeChildChat(resume),
+        ScriptCall::SendMessage(ScriptSendMessage {
+            recipients: vec![recipient.chat_id.clone()],
+            body: "Review".into(),
+            hide_sender: false,
+        }),
+    ];
+    for (i, source) in modes.iter().enumerate() {
+        caller.permission_mode = *source;
+        for (j, destination) in modes.iter().enumerate() {
+            recipient.permission_mode = *destination;
+            for call in &calls {
+                assert_eq!(
+                    messaging::broader_chat(
+                        call,
+                        &caller.sender(),
+                        std::slice::from_ref(&recipient)
+                    ),
+                    j > i,
+                    "{call:?} from {source:?} to {destination:?}"
+                );
+            }
+        }
+    }
+    let direct = garcon_contract::agents::DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID;
+    caller.agent_id = direct.into();
+    for call in &calls {
+        assert!(messaging::broader_chat(
+            call,
+            &caller.sender(),
+            std::slice::from_ref(&recipient)
+        ));
+    }
+    recipient.agent_id = direct.into();
+    caller.permission_mode = Plan;
+    for call in &calls {
+        assert!(!messaging::broader_chat(
+            call,
+            &caller.sender(),
+            std::slice::from_ref(&recipient)
+        ));
+    }
+}
+
+#[test]
+fn ordinary_send_rechecks_relative_permissions_after_a_sender_mode_change() {
+    let mut caller = target(id("1796000000000001"));
+    let recipient = target(id("1796000000000002"));
+    let targets = std::slice::from_ref(&recipient);
+    let original = caller.sender();
+    caller.permission_mode = PermissionMode::AcceptEdits;
+    assert!(
+        caller
+            .sender()
+            .permits_send(&original, ScriptApprovalMode::Policy, targets)
+    );
+    caller.permission_mode = PermissionMode::Plan;
+    assert!(
+        !caller
+            .sender()
+            .permits_send(&original, ScriptApprovalMode::Policy, targets)
+    );
+}
+
+#[test]
+fn long_paths_leave_the_recipient_identity_visible_on_a_full_card() {
+    let title = "界".repeat(80);
+    let mut recipient = target(id("1796000000000001"));
+    recipient.project = "x".repeat(500);
+    for i in 0..MAX_GARCON_MESSAGE_RECIPIENTS {
+        recipient.chat_id = id(&format!("17960000000001{i:02}"));
+        let line = recipient
+            .approval_destination(&format!("{title}omitted"), MAX_GARCON_MESSAGE_RECIPIENTS);
+        assert!(line.starts_with(recipient.chat_id.as_str()));
+        assert!(line.contains(&title));
+        assert!(!line.contains("omitted"));
+        for part in [
+            "synthetic-agent",
+            "default",
+            "synthetic-executor",
+            "synthetic-model",
+            "preview truncated",
+        ] {
+            assert!(line.contains(part));
+        }
+        assert!(line.len() <= 512);
+    }
+}

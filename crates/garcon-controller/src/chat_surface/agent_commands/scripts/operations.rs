@@ -11,6 +11,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
+    chat_modes::PermissionMode,
     executors::effective_executor_id,
     garcon_agent_result::{AgentChildAdmissionOutcome, AgentChildRejectionReason},
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
@@ -103,7 +104,44 @@ struct MessageTarget {
     thinking_mode: garcon_contract::chat_modes::ThinkingMode,
 }
 
+#[derive(PartialEq, Eq, serde::Serialize)]
+struct MessageSender {
+    chat_id: ChatId,
+    ownership_epoch: String,
+    permission_mode: PermissionMode,
+    comparison_mode: PermissionMode,
+}
+
+fn comparison_mode(agent: &str, mode: PermissionMode) -> PermissionMode {
+    if garcon_contract::agents::direct_api_agent_protocol(agent).is_some() {
+        PermissionMode::Default
+    } else {
+        mode
+    }
+}
+
+impl MessageSender {
+    fn capture(scope: &Scope, id: &ChatId) -> Option<Self> {
+        let entry = scope.chats.get_chat(id)?;
+        Some(Self {
+            chat_id: id.clone(),
+            ownership_epoch: entry.agent_ownership_epoch,
+            permission_mode: entry.permission_mode,
+            comparison_mode: comparison_mode(&entry.agent_id, entry.permission_mode),
+        })
+    }
+}
+
 impl MessageTarget {
+    fn sender(&self) -> MessageSender {
+        MessageSender {
+            chat_id: self.chat_id.clone(),
+            ownership_epoch: self.ownership_epoch.clone(),
+            permission_mode: self.permission_mode,
+            comparison_mode: comparison_mode(&self.agent_id, self.permission_mode),
+        }
+    }
+
     fn summary(&self) -> String {
         format!(
             "{} on {} ({}, {}, {})",
@@ -115,9 +153,24 @@ impl MessageTarget {
         )
     }
 
-    fn recipient_preview(&self, limit: usize) -> String {
+    fn approval_destination(&self, title: &str, count: usize) -> String {
+        let title: String = title.escape_debug().take(80).collect();
+        let line = format!(
+            "{} \"{}\" — {} (counts as {}) — {} on {} ({}) — {}",
+            self.chat_id,
+            title,
+            self.agent_id,
+            comparison_mode(&self.agent_id, self.permission_mode).as_str(),
+            self.route.model,
+            self.executor_id,
+            self.permission_mode.as_str(),
+            self.project,
+        );
+        Self::recipient_preview(line, RECIPIENT_PREVIEW_BYTES / count)
+    }
+
+    fn recipient_preview(mut line: String, limit: usize) -> String {
         const MARKER: &str = "… [preview truncated]";
-        let mut line = self.summary();
         if line.len() > limit {
             line.truncate(line.floor_char_boundary(limit - MARKER.len()));
             line.push_str(MARKER);
@@ -317,15 +370,17 @@ impl Operations {
             ScriptCall::ChatId
             | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
-            | ScriptCall::GetWorkflow(_)
-            | ScriptCall::CreateWorkflow(_)
-            | ScriptCall::UpdateWorkflow(_)
-            | ScriptCall::DeleteWorkflow(_)
-            | ScriptCall::ListWorkflows { .. }
+            | ScriptCall::GetSavedWorkflow(_)
+            | ScriptCall::CreateSavedWorkflow(_)
+            | ScriptCall::UpdateSavedWorkflow(_)
+            | ScriptCall::DeleteSavedWorkflow(_)
+            | ScriptCall::ListSavedWorkflows { .. }
             | ScriptCall::ListChildWorkflows { .. }
             | ScriptCall::GetChildWorkflow { .. }
+            | ScriptCall::AnswerChildWorkflow { .. }
+            | ScriptCall::RetryChildWorkflow { .. }
             | ScriptCall::StopChildWorkflow { .. }
-            | ScriptCall::ListChildren { .. }
+            | ScriptCall::ListChildChats { .. }
             | ScriptCall::SearchTranscripts(_)
             | ScriptCall::ListPreambles(_)
             | ScriptCall::TicketRead { .. }
@@ -379,16 +434,18 @@ impl Operations {
                     self.start_chat(&request, start, admission).await
                 }
                 ScriptCall::StartChildWorkflow(_)
-                | ScriptCall::GetWorkflow(_)
-                | ScriptCall::CreateWorkflow(_)
-                | ScriptCall::UpdateWorkflow(_)
-                | ScriptCall::DeleteWorkflow(_)
-                | ScriptCall::ListWorkflows { .. }
+                | ScriptCall::GetSavedWorkflow(_)
+                | ScriptCall::CreateSavedWorkflow(_)
+                | ScriptCall::UpdateSavedWorkflow(_)
+                | ScriptCall::DeleteSavedWorkflow(_)
+                | ScriptCall::ListSavedWorkflows { .. }
                 | ScriptCall::ListChildWorkflows { .. }
                 | ScriptCall::GetChildWorkflow { .. }
+                | ScriptCall::AnswerChildWorkflow { .. }
+                | ScriptCall::RetryChildWorkflow { .. }
                 | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
                 ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-                ScriptCall::ListChildren { limit, offset } => {
+                ScriptCall::ListChildChats { limit, offset } => {
                     self.list_chats(
                         &request,
                         &garcon_contract::workspace_reads::ListChatsRequest {
@@ -589,7 +646,13 @@ impl Operations {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
-        let operation = message_operation(
+        let from = (!origin.legacy)
+            .then(|| {
+                MessageSender::capture(&self.scope, &source.chat_id)
+                    .ok_or_else(|| refused(request.index))
+            })
+            .transpose()?;
+        let mut operation = message_operation(
             request.invocation.ordinal,
             request.index,
             &source.chat_id,
@@ -597,8 +660,22 @@ impl Operations {
             &targets,
         )
         .map_err(|_| refused(request.index))?;
-        let permit = self.ask(request, &source, &operation).await?;
+        let mode = if let Some(sender) = &from {
+            self.delivery_approval(request, sender, &targets, &mut operation, &message.body)?
+        } else {
+            ScriptApprovalMode::Policy
+        };
+        let sender_current = move |scope: &Scope, targets: &[MessageTarget]| {
+            from.as_ref().is_none_or(|sender| {
+                MessageSender::capture(scope, &sender.chat_id)
+                    .is_some_and(|current| current.permits_send(sender, mode, targets))
+            })
+        };
+        let permit = self
+            .ask_with_mode(request, &source, &operation, mode)
+            .await?;
         if !(request.prior_disclosure)()
+            || !sender_current(&self.scope, &targets)
             || !self.scope.is_current(origin)
             || !targets
                 .iter()
@@ -619,6 +696,7 @@ impl Operations {
                     && prior()
                     && disclosed()
                     && scope.is_current(&origin)
+                    && sender_current(&scope, &targets)
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
                             && supports_delivery(&scope, &directory, target, &origin)
@@ -812,6 +890,8 @@ fn digest(value: &impl serde::Serialize) -> ExecutorResult<[u8; 32]> {
     Ok(Sha256::digest(garcon_js::json::to_vec(value)?).into())
 }
 
+const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
+
 fn message_operation(
     ordinal: u64,
     index: u32,
@@ -819,7 +899,6 @@ fn message_operation(
     message: &ScriptSendMessage,
     targets: &[MessageTarget],
 ) -> ExecutorResult<ScriptOperation> {
-    const RECIPIENT_PREVIEW_BYTES: usize = 8 * 1024;
     let exact_digest = digest(&(sender, message, targets))?;
     Ok(ScriptOperation {
         request_ordinal: ordinal,
@@ -832,7 +911,12 @@ fn message_operation(
             summary: "Send a message to the listed chats".into(),
             details: targets
                 .iter()
-                .map(|target| target.recipient_preview(RECIPIENT_PREVIEW_BYTES / targets.len()))
+                .map(|target| {
+                    MessageTarget::recipient_preview(
+                        target.summary(),
+                        RECIPIENT_PREVIEW_BYTES / targets.len(),
+                    )
+                })
                 .chain(std::iter::once(if message.hide_sender {
                     "Hide the sending chat".into()
                 } else {

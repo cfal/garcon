@@ -28,12 +28,12 @@ test('saved workflow approvals pin the source and revision across competing writ
       if (!next) expect(approval.operation.details).toEqual([paused === 1 ? '1 paused schedule uses it.' : '2 paused schedules use it.', "Its runs stay. This can't be undone."]);
       await race?.();
     });
-    const create = `return create_workflow(r"""${source}""")`;
+    const create = `return create_saved_workflow(r"""${source}""")`;
     const saved = await run(create, approve("Create workflow 'Review'?", undefined, source));
     expect(saved).toMatchObject({ status: 'ok', value: { name: 'Review', revision: 1 } });
     const id = (saved.value as { workflow_id: string }).workflow_id;
-    expect(await run(create)).toMatchObject({ error: { message: `A workflow with this name already exists. Use update_workflow with ID ${id}.` } });
-    expect(await run(`return get_workflow("${id}")`)).toMatchObject({ value: { source, revision: 1 } });
+    expect(await run(create)).toMatchObject({ error: { message: `A workflow with this name already exists. Use update_saved_workflow with ID ${id}.` } });
+    expect(await run(`return get_saved_workflow("${id}")`)).toMatchObject({ value: { source, revision: 1 } });
     const path = '/api/v1/scheduled-prompts/workflows';
     const config = {
       name: 'Review later', maxFirings: 1, definitionId: id, revision: 1, inputs: {}, budget: { maxLaunches: 1 },
@@ -47,11 +47,11 @@ test('saved workflow approvals pin the source and revision across competing writ
     const scheduled = await client.post<{ scheduledPrompt: { id: string }, snapshot: { revision: number } }>(path, {
       config, configDigest, expectedRevision: (await client.getScheduledPrompts()).revision,
     });
-    const update = `return update_workflow("${id}", r"""${changed}""", expected_revision=1)`;
+    const update = `return update_saved_workflow("${id}", r"""${changed}""", expected_revision=1)`;
     expect(await run(update, approve("Update workflow 'Review'?", source, changed))).toMatchObject({ value: { revision: 2 } });
-    expect(await run(update)).toMatchObject({ error: { message: 'The saved workflow changed. Call get_workflow() for the current revision.' } });
+    expect(await run(update)).toMatchObject({ error: { message: 'The saved workflow changed. Call get_saved_workflow() for the current revision.' } });
     expect((await client.getScheduledPrompts()).prompts[0].target).toMatchObject({ revision: 1 });
-    expect(await run(`return delete_workflow("${id}")`)).toMatchObject({
+    expect(await run(`return delete_saved_workflow("${id}")`)).toMatchObject({
       error: { message: expect.stringContaining('Pause all schedules') },
     });
     await client.put('/api/v1/scheduled-prompts/enabled', {
@@ -67,16 +67,16 @@ test('saved workflow approvals pin the source and revision across competing writ
     const race = async () => {
       await publishWorkflow(client, id, 'Review', { 'main.py': changed }, 2);
     };
-    expect(await run(`return update_workflow("${id}", r"""${source}""")`, approve("Update workflow 'Review'?", changed, source, race))).toMatchObject({
+    expect(await run(`return update_saved_workflow("${id}", r"""${source}""")`, approve("Update workflow 'Review'?", changed, source, race))).toMatchObject({
       effects: [{ status: 'rejected' }],
     });
-    expect(await run(`return get_workflow("${id}")`)).toMatchObject({ value: { source: changed, revision: 3 } });
+    expect(await run(`return get_saved_workflow("${id}")`)).toMatchObject({ value: { source: changed, revision: 3 } });
     const enable = async (enabled: boolean) => {
       await client.put('/api/v1/scheduled-prompts/enabled', {
         id: scheduled.scheduledPrompt.id, expectedRevision: (await client.getScheduledPrompts()).revision, enabled,
       });
     };
-    expect(await run(`return delete_workflow("${id}")`, approve("Delete workflow 'Review'?", undefined, undefined,
+    expect(await run(`return delete_saved_workflow("${id}")`, approve("Delete workflow 'Review'?", undefined, undefined,
       () => enable(true)))).toMatchObject({ error: { message: expect.stringContaining('Pause all schedules') } });
     await enable(false);
     const pauseAnother = async () => {
@@ -89,20 +89,20 @@ test('saved workflow approvals pin the source and revision across competing writ
         id: added.scheduledPrompt.id, expectedRevision: added.snapshot.revision, enabled: false,
       });
     };
-    const remove = `return delete_workflow("${id}", expected_revision=3)`;
+    const remove = `return delete_saved_workflow("${id}", expected_revision=3)`;
     expect(await run(remove, approve("Delete workflow 'Review'?", undefined, undefined, pauseAnother))).toMatchObject({
       error: { message: "The workflow's schedules changed. Check them before deleting it." },
     });
     expect(await run(remove, approve("Delete workflow 'Review'?", undefined, undefined, undefined, 2))).toMatchObject({ value: { revision: 3 } });
-    expect(await run('return list_workflows()')).toMatchObject({ value: { total: 0 } });
+    expect(await run('return list_saved_workflows()')).toMatchObject({ value: { total: 0 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask', run_child_chats: 'deny' }) });
 }, 60000);
 
 test('workflow writes validate before saving and missing custom rules deny writes', async () => {
   await withIntegrationFixture('script-write-policy', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'denied');
-    expect(await run(`return create_workflow(r"""${source}""")`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
-    expect(await run('return list_workflows()')).toMatchObject({ value: { total: 0 } });
+    expect(await run(`return create_saved_workflow(r"""${source}""")`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
+    expect(await run('return list_saved_workflows()')).toMatchObject({ value: { total: 0 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
   await withIntegrationFixture('script-write-source', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'allow');
@@ -113,15 +113,15 @@ test('workflow writes validate before saving and missing custom rules deny write
     for (const files of bundles) {
       const id = crypto.randomUUID();
       await publishWorkflow(fixture.client, id, id, files);
-      for (const call of [`get_workflow("${id}")`, `update_workflow("${id}", r"""${source}""")`]) {
+      for (const call of [`get_saved_workflow("${id}")`, `update_saved_workflow("${id}", r"""${source}""")`]) {
         expect(await run(`return ${call}`)).toMatchObject({ error: { message: expect.stringContaining('Change it in the browser.') } });
       }
-      expect(await run(`return delete_workflow("${id}")`)).toMatchObject({ status: 'ok' });
+      expect(await run(`return delete_saved_workflow("${id}")`)).toMatchObject({ status: 'ok' });
     }
-    const invalid = await run('return create_workflow("""async def run(wf, inputs):\n    syntax !""")');
+    const invalid = await run('return create_saved_workflow("""async def run(wf, inputs):\n    syntax !""")');
     expect(invalid.error).toMatchObject({ message: expect.stringContaining('source:2:') });
-    expect(await run('return list_workflows()')).toMatchObject({ value: { total: 0 } });
-    expect(await run(`return create_workflow(r"""${source}""")`)).toMatchObject({ status: 'ok', value: { revision: 1 } });
+    expect(await run('return list_saved_workflows()')).toMatchObject({ value: { total: 0 } });
+    expect(await run(`return create_saved_workflow(r"""${source}""")`)).toMatchObject({ status: 'ok', value: { revision: 1 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'allow' }) });
 }, 60000);
 
@@ -131,7 +131,7 @@ test('saved updates preserve browser names and discard only incompatible default
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'defaults');
     const original = source.replace('run=run', 'inputs={"keep":"text","remove":"text","change":"text"}, run=run');
-    const create = `return create_workflow(r"""${source.replace('Review', 'Copy')}""")`;
+    const create = `return create_saved_workflow(r"""${source.replace('Review', 'Copy')}""")`;
     const raced = await run(create, workflowDecision(client, chatId, async () => {
       for (const id of ['first', 'second']) {
         await publishWorkflow(client, id, 'Copy', { 'main.py': original }, undefined, { inputDefaults: { keep: 'a', remove: 'b', change: 'c' } });
@@ -141,14 +141,14 @@ test('saved updates preserve browser names and discard only incompatible default
     const duplicate = await run(create);
     expect(duplicate.error).toMatchObject({ message: expect.stringMatching(/first, second|second, first/) });
     const next = source.replace('run=run', 'inputs={"keep":"text","change":"project"}, run=run');
-    const update = `return update_workflow("first", r"""${next}""")`;
+    const update = `return update_saved_workflow("first", r"""${next}""")`;
     const result = await run(update, workflowDecision(client, chatId, approval => {
       expect(approval.operation.summary).toBe("Update workflow 'Copy' (first)?");
       expect(approval.operation.workflow?.version?.revision).toBe(1);
       expect(approval.operation.details).toContain('Removes saved defaults for change, remove.');
     }));
     expect(result).toMatchObject({ value: { name: 'Copy', revision: 2, dropped_defaults: ['change', 'remove'] } });
-    expect(await run('return get_workflow("first")')).toMatchObject({ value: { name: 'Copy', source: next } });
+    expect(await run('return get_saved_workflow("first")')).toMatchObject({ value: { name: 'Copy', source: next } });
     const detail = await client.get<{ definition: { bundleDigest: string } }>('/api/v1/workflows/definitions/detail?id=first');
     const saved = await client.get<{ bundle: { runDefaults: { inputDefaults: unknown } } }>(
       '/api/v1/workflows/bundles?digest=' + encodeURIComponent(detail.definition.bundleDigest));
@@ -167,7 +167,7 @@ test('saved updates preserve browser names and discard only incompatible default
     const deadline = Date.now() + 3000;
     while ((await policy()).approval && Date.now() < deadline) await Bun.sleep(25);
     expect((await policy()).approval).toBeNull();
-    expect(await run('return get_workflow("first")')).toMatchObject({ value: { revision: 2 } });
+    expect(await run('return get_saved_workflow("first")')).toMatchObject({ value: { revision: 2 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 60000);
 
@@ -182,7 +182,7 @@ test('concurrent creates from separate chats never replace a saved workflow', as
         chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
       });
       await request.received;
-      expect(request.releaseText(`<garcon-script>\nreturn create_workflow(r"""${source}""")\n</garcon-script>`)).toBe(true);
+      expect(request.releaseText(`<garcon-script>\nreturn create_saved_workflow(r"""${source}""")\n</garcon-script>`)).toBe(true);
       await client.waitForTurnTerminal(chatId, turn.turnId);
       const { approvalId } = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       return { chatId, approvalId, decision: 'allow-once' };
@@ -194,6 +194,6 @@ test('concurrent creates from separate chats never replace a saved workflow', as
       .map(r => resultFromModelInput(r.lastUserText));
     expect(results.map(r => r.status).sort()).toEqual(['error', 'ok']);
     const run = directScriptRunner(fixture, fixture.newChatId(), 'list');
-    expect(await run('return list_workflows()')).toMatchObject({ value: { total: 1, items: [{ revision: 1 }] } });
+    expect(await run('return list_saved_workflows()')).toMatchObject({ value: { total: 1, items: [{ revision: 1 }] } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 60000);

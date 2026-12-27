@@ -1234,7 +1234,15 @@ impl Gate<'_> {
                         settings.push_str(&format!(",'{key}':{spec}"));
                         continue;
                     }
-                    if !matches!(value,Expr::Call(c) if self.text(&*c.func)==constructor && c.arguments.args.is_empty() && c.arguments.keywords.iter().all(|k|literal(&k.value,0)))
+                    if matches!(value, Expr::Dict(_)) && literal(value, 0) {
+                        settings.push_str(&format!(
+                            ",'{key}_dynamic':True,'{key}':{}",
+                            self.text(value)
+                        ));
+                        continue;
+                    }
+                    if !literal(value, 0)
+                        && !matches!(value,Expr::Call(c) if self.text(&*c.func)==constructor && c.arguments.args.is_empty() && c.arguments.keywords.iter().all(|k|literal(&k.value,0)))
                     {
                         settings.push_str(&format!(",'{key}_dynamic':True"));
                         continue;
@@ -1249,7 +1257,11 @@ impl Gate<'_> {
                 "allow_steer" if method.starts_with("resume_chat") => continue,
                 "wait" if method == "get_turn" => continue,
                 _ if required.contains(&key) => continue,
-                _ => return None,
+                "agent_id" | "check" | "wait" | "allow_steer" | "data" => return None,
+                _ => {
+                    settings.push_str(&format!(",'unknown_setting':'{key}'"));
+                    break;
+                }
             }
             if !literal(value, 0) {
                 return None;

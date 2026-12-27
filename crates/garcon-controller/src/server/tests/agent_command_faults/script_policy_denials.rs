@@ -113,7 +113,7 @@ const COMMAND_LIMIT_NOTICE: (&str, &str) = (
 );
 const LIMIT: usize = MAX_COMMANDS_PER_INPUT;
 
-fn command_limit_notices(rows: &[LedgerRow]) -> Vec<&LedgerRow> {
+pub(super) fn command_limit_notices(rows: &[LedgerRow]) -> Vec<&LedgerRow> {
     rows.iter()
         .filter(|row| {
             matches!(
@@ -153,12 +153,14 @@ fn assert_agent_is_not_told(f: &Fixture) {
             .borrow()
             .iter()
             .chain(steers.iter().map(|steer| &steer.input))
-            .all(|input| !input.contains("did not run")),
+            .all(|input| !input.contains("did not run")
+                && !input.contains("COMMAND_LIMIT_REACHED")
+                && !input.contains("commands used since the last message")),
         "the agent must not be told about the limit"
     );
 }
 
-fn steerable_provider() -> Rc<Provider> {
+pub(super) fn steerable_provider() -> Rc<Provider> {
     let provider = Rc::new(Provider::default());
     provider.steering_enabled.set(true);
     provider.steer_available.set(true);

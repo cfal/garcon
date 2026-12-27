@@ -110,7 +110,7 @@ fn failure_of(body: &str, limits: Limits) -> (EvaluationStatus, String, String) 
 
 #[test]
 fn interactive_chat_names_are_valid_workflow_locals() {
-    let body = "delete_chat = False\nlist_children = 3\nreturn [delete_chat, list_children]";
+    let body = "delete_chat = False\nlist_child_chats = 3\nreturn [delete_chat, list_child_chats]";
     assert_eq!(result_of(body), json!([false, 3]));
 }
 
@@ -482,9 +482,14 @@ fn diagnostics_carry_the_file_and_line() {
 fn declarations_and_inputs_are_validated() {
     for (main, code, fragment) in [
         (
+            "async def run(wf, inputs):\n    async def consume(branch,item): return 1\n    return await wf.each_signal('go',signal='s',schema={},callback=consume,extra=1)\nworkflow(name='w',run=run)",
+            "invalid-declaration",
+            "Unknown step setting extra",
+        ),
+        (
             "await wf.start_chat(name='a', prompt='x', extra=1)",
-            "syntax",
-            "Syntax",
+            "invalid-declaration",
+            "Unknown step setting extra",
         ),
         (
             "await wf.start_chat(name='a', prompt='x', permission_mode='root')",
@@ -1332,4 +1337,67 @@ fn model_input_defaults_share_the_workflow_field_count_limit() {
         .input_defaults
         .insert("extra".into(), serde_json::from_value(choice).unwrap());
     assert!(Bundle::capture(&bundle, &Limits::SERVER).is_err());
+}
+
+#[test]
+fn workflow_selection_errors_identify_the_argument_without_its_value() {
+    for (setting, expected) in [
+        ("model='private'", "model must be a record, not text"),
+        ("project=None", "project must be a record, not None"),
+        ("model=42", "model must be a record, not a number"),
+        ("project={'kind':'private'}", "Invalid project record"),
+        ("model={'private':1}", "Invalid model record"),
+        (
+            "project_path='private'",
+            "Unknown step setting project_path",
+        ),
+        (
+            "reasoning_effort='private'",
+            "Unknown step setting reasoning_effort",
+        ),
+    ] {
+        let source = run_body(&format!("await wf.start_chat('go', {setting})"));
+        let response = validate(
+            &WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: bundle_of(&[("main.py", &source)]),
+            },
+            &Interrupt::new(),
+        );
+        let error = &response.diagnostics[0];
+        assert_eq!(error.source.as_ref().unwrap().line, 3);
+        assert!(error.message.contains(expected), "{error:?}");
+        assert!(!error.message.contains("private"));
+    }
+}
+
+#[test]
+fn computed_model_is_checked_at_the_step() {
+    let source = run_body("value = 'private'\nawait wf.start_chat('go', model=value)");
+    let result = evaluate_with(&source, Limits::SERVER, &Interrupt::new());
+    assert!(result.operations.is_empty());
+    let error = &result.diagnostics[0];
+    assert_eq!(error.source.as_ref().unwrap().line, 4);
+    assert!(error.message.contains("model must be a record, not text"));
+    assert!(error.message.contains("create_model_spec"));
+    assert!(!error.message.contains("private"));
+}
+
+#[test]
+fn literal_selection_records_keep_the_pinned_dynamic_program() {
+    let source = run_body(
+        "await wf.start_chat('go', model={'kind':'model','executor_id':'remote','agent_id':'claude','model':'small','provider_id':None,'endpoint_id':None,'reasoning_effort':'none'}, project={'kind':'project','executor_id':'remote','project_path':'/work'})",
+    );
+    let response = validate(
+        &WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle: bundle_of(&[("main.py", &source)]),
+        },
+        &Interrupt::new(),
+    );
+    assert!(response.diagnostics.is_empty(), "{response:?}");
+    let program = response.program.unwrap();
+    let settings = &program.actions[0].settings;
+    assert!(settings.dynamic_project && settings.dynamic_model);
+    assert!(settings.project_path.is_none() && settings.model.is_none());
 }

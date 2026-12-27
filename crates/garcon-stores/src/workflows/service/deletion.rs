@@ -89,7 +89,7 @@ impl WorkflowJournal {
                         }
                         preflight(db, &run_id, children.as_deref())?;
                         let state = runs::run_state(db, &run_id)?;
-                        if matches!(state.status, RunStatus::Active | RunStatus::Blocked)
+                        if state.status == RunStatus::Active
                             || runs::pending_stop(db, &run_id, state.status)?
                             || db.prepare_cached(&format!(
                                 "SELECT 1 FROM workflow_attempts WHERE run_id=? AND (status='claimed' OR {}) LIMIT 1",

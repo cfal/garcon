@@ -181,7 +181,7 @@ pub(crate) fn apply_admitted(
 }
 
 fn is_live(status: RunStatus) -> bool {
-    matches!(status, RunStatus::Active | RunStatus::Blocked)
+    status == RunStatus::Active
 }
 
 fn link_bytes(link: &SidebarLink) -> usize {

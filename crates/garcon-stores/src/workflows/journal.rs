@@ -92,14 +92,24 @@ fn operation_state(
     .ok_or_else(|| not_found("The workflow operation does not exist."))
 }
 
-fn set_operation_status(
+pub(super) fn set_operation_status(
     db: &Connection,
     run_id: &str,
     operation_id: &str,
     status: WorkflowOperationStatus,
 ) -> FaultResult<()> {
-    db.prepare_cached("UPDATE workflow_operations SET status = ? WHERE run_id = ? AND id = ?")?
+    let changed = db.prepare_cached("UPDATE workflow_operations SET status = ?1 WHERE run_id = ?2 AND id = ?3 AND status<>?1")?
         .execute(params![status.as_str(), run_id, operation_id])?;
+    if changed != 0
+        && matches!(
+            status,
+            WorkflowOperationStatus::Failed
+                | WorkflowOperationStatus::Unknown
+                | WorkflowOperationStatus::BudgetLimited
+        )
+    {
+        db.execute("UPDATE execution_state SET report_claimed=0 WHERE id=? AND status='active' AND report_claimed=1",[run_id])?;
+    }
     Ok(())
 }
 
@@ -243,7 +253,7 @@ pub(crate) fn commit(
         }
         match recorded_operation(db, run_id, operation, &encoded)? {
             Recorded::Same => {}
-            Recorded::Differs => return block_on_mismatch(db, run_id, &operation.id, now),
+            Recorded::Differs => return fail_on_mismatch(db, run_id, &operation.id, now),
             Recorded::Absent => fresh.push((operation, encoded)),
         }
     }
@@ -267,7 +277,7 @@ pub(crate) fn commit(
             Some(assigned) if assigned == delivery.operation_id => {
                 deliveries.push((delivery, true))
             }
-            Some(_) => return block_on_mismatch(db, run_id, &delivery.operation_id, now),
+            Some(_) => return fail_on_mismatch(db, run_id, &delivery.operation_id, now),
             None => deliveries.push((delivery, false)),
         }
     }
@@ -403,7 +413,7 @@ pub(crate) fn commit(
     }
     let mut status = RunStatus::Active;
     if let Some(terminal) = &commit.terminal {
-        if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
+        if matches!(terminal, RunTerminal::Completed { .. }) && run_only_unsettled(db, run_id)? {
             return Err(conflict(
                 "The run cannot finish while run-only operations are unsettled.",
             ));
@@ -413,14 +423,13 @@ pub(crate) fn commit(
         status = match terminal {
             RunTerminal::Completed { .. } => RunStatus::Completed,
             RunTerminal::Failed { .. } => RunStatus::Failed,
-            RunTerminal::Blocked { .. } => RunStatus::Blocked,
         };
-        db.prepare_cached("UPDATE execution_state SET terminal_json = ? WHERE id = ?")?
-            .execute(params![text, run_id])?;
+        db.prepare_cached(
+            "UPDATE execution_state SET report_claimed=0, terminal_json = ? WHERE id = ?",
+        )?
+        .execute(params![text, run_id])?;
         fence_pending(db, run_id)?;
-        if matches!(status, RunStatus::Completed | RunStatus::Failed) {
-            turns::detach(db, run_id, status, now)?;
-        }
+        turns::detach(db, run_id, status, now)?;
         changed = true;
     }
     if !changed {
@@ -606,13 +615,13 @@ pub(crate) fn add_operation(
     })
 }
 
-fn block_on_mismatch(
+fn fail_on_mismatch(
     db: &Connection,
     run_id: &str,
     operation_id: &str,
     now: &str,
 ) -> FaultResult<CommitOutcome> {
-    let terminal = RunTerminal::Blocked {
+    let terminal = RunTerminal::Failed {
         diagnostic: WorkflowDiagnostic {
             severity: WorkflowSeverity::Error,
             code: "journal-mismatch".into(),
@@ -622,10 +631,11 @@ fn block_on_mismatch(
     };
     fence_pending(db, run_id)?;
     db.prepare_cached(
-        "UPDATE execution_state SET status = 'blocked', terminal_json = ?,
+        "UPDATE execution_state SET report_claimed=0, status = 'failed', terminal_json = ?,
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
     )?
     .execute(params![serde_json::to_string(&terminal)?, now, run_id])?;
+    turns::detach(db, run_id, RunStatus::Failed, now)?;
     Ok(CommitOutcome::Mismatch {
         version: run_state(db, run_id)?.journal_version,
         operation_id: operation_id.to_owned(),
@@ -1408,12 +1418,19 @@ fn reconcile_settlement(
 pub(crate) fn retry(
     db: &Connection,
     request: &RetryRequest,
+    approved_command: bool,
     now: &str,
 ) -> FaultResult<RetryAdmitted> {
     with_receipt(db, &request.receipt, || {
         run_state(db, &request.run_id)?.require_admitting()?;
         let operation = operation_state(db, &request.run_id, &request.operation_id)?;
         let next_attempt = operation.next_attempt()?;
+        if request.receipt.actor.starts_with("chat:")
+            && let Some(reason) =
+                chat_retry_refusal(db, &request.run_id, &request.operation_id, &operation)?
+        {
+            return Err(conflict(reason));
+        }
         if !db.prepare_cached(&format!(
             "SELECT 1 FROM workflow_attempts WHERE run_id=? AND operation_id=? AND number=? AND ({})",
             can_retry_sql()
@@ -1437,6 +1454,9 @@ pub(crate) fn retry(
             now,
             Some(&request.operation_id),
             &JournalEventKind::RetryAdmitted {
+                approved_command_attempt: (approved_command
+                    && is_command(db, &request.run_id, &operation)?)
+                .then_some(next_attempt),
                 operation_id: request.operation_id.clone(),
                 actor: request.receipt.actor.clone(),
             },
@@ -1473,8 +1493,8 @@ pub(crate) fn decide(
     now: &str,
 ) -> FaultResult<Decided> {
     with_receipt(db, &request.receipt, || {
-        run_state(db, &request.run_id)?.require_admitting()?;
         if request.approve_bypass {
+            run_state(db, &request.run_id)?.require_admitting()?;
             if !request.selections.is_empty() {
                 return Err(invalid("Bypass approval cannot select new destinations."));
             }
@@ -1494,6 +1514,7 @@ pub(crate) fn decide(
         if operation.status != WorkflowOperationStatus::Pending {
             return Err(conflict("This decision was already recorded."));
         }
+        run_state(db, &request.run_id)?.require_admitting()?;
         let action = pinned_action(db, &request.run_id, &operation.action_id)?
             .filter(|action| action.kind == WorkflowActionKind::UserDecision)
             .ok_or_else(|| invalid("The pinned program does not declare this decision."))?;
@@ -2011,6 +2032,89 @@ fn operation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<(u64, Operation
             created_version: uint(row, 14)?,
         },
     ))
+}
+
+pub(crate) fn check_chat_retry(db: &Connection, run: &str, id: &str) -> FaultResult<()> {
+    if let Some(reason) = chat_retry_refusal(db, run, id, &operation_state(db, run, id)?)? {
+        return Err(conflict(reason));
+    }
+    Ok(())
+}
+
+fn is_command(db: &Connection, run: &str, op: &OperationState) -> FaultResult<bool> {
+    match op.kind {
+        WorkflowOperationKind::Shell => Ok(true),
+        WorkflowOperationKind::StartAgent => Ok(pinned_action(db, run, &op.action_id)?
+            .is_some_and(|a| a.kind == WorkflowActionKind::Shell)),
+        _ => Ok(false),
+    }
+}
+
+fn chat_retry_refusal(
+    db: &Connection,
+    run: &str,
+    id: &str,
+    op: &OperationState,
+) -> FaultResult<Option<&'static str>> {
+    if !op.kind.launches() {
+        return Ok(Some("Only a person can retry this step in the run view."));
+    }
+    if is_command(db, run, op)?
+        && !db
+            .prepare_cached(
+                "SELECT 1 FROM workflow_attempts WHERE operation_id=? AND number=?
+         AND json_extract(settings_json,'$.executorId') IS NOT NULL
+         AND json_extract(settings_json,'$.projectPath') IS NOT NULL",
+            )?
+            .exists(params![id, op.attempts])?
+    {
+        return Ok(Some(
+            "A person must check the command and destination in the run view.",
+        ));
+    }
+    if chat_retry_limit(db, id)? {
+        return Ok(Some(
+            "A chat can retry a step only twice. A person can retry it in the run view.",
+        ));
+    }
+    Ok(None)
+}
+
+fn chat_retry_limit(db: &Connection, id: &str) -> rusqlite::Result<bool> {
+    db.prepare_cached(
+        "SELECT 1 FROM workflow_events WHERE kind='retry-admitted' AND operation_id=?
+         AND json_extract(payload_json,'$.actor') LIKE 'chat:%' LIMIT 1 OFFSET 1",
+    )?
+    .exists([id])
+}
+
+pub(crate) fn attention_steps(
+    db: &Connection,
+    run: &str,
+) -> FaultResult<Vec<garcon_contract::script::WorkflowStep>> {
+    let mut query = db.prepare_cached(&format!(
+        "SELECT o.id,o.status,o.attempts,json_extract(o.source_json,'$.line'),
+         (SELECT substr(reason,1,512) FROM workflow_attempts WHERE operation_id=o.id AND number=o.attempts),
+         EXISTS(SELECT 1 FROM workflow_attempts WHERE operation_id=o.id AND number=o.attempts AND ({}))
+         FROM workflow_operations o WHERE o.run_id=? AND o.status IN ('failed','unknown','budget-limited')
+         ORDER BY o.ordinal LIMIT 16", can_retry_sql()
+    ))?;
+    let mut rows = query.query([run])?;
+    let mut steps = Vec::new();
+    while let Some(row) = rows.next()? {
+        let step_id: String = row.get(0)?;
+        steps.push(garcon_contract::script::WorkflowStep {
+            can_retry: row.get::<_, bool>(5)?
+                && chat_retry_refusal(db, run, &step_id, &operation_state(db, run, &step_id)?)?
+                    .is_none(),
+            step_id,
+            status: read_operation_status(row, 1)?,
+            attempt: row.get(2)?,
+            line: row.get(3)?,
+            error: row.get(4)?,
+        });
+    }
+    Ok(steps)
 }
 
 fn can_retry_sql() -> String {

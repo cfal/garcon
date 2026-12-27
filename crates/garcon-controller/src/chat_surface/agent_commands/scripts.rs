@@ -382,6 +382,20 @@ impl Ports {
         )
     }
 
+    fn observe_limit_script(
+        &self,
+        origin: &mut ScriptInvocationOrigin,
+        ordinal: u64,
+    ) -> Option<Subscription> {
+        let observation = self.observe_script(origin, ordinal);
+        if let Some(script) = self.coordinator.managed_observer().and_then(|observer| {
+            observer.script(origin.ledger_key.chat_id(), &origin.run_id, ordinal)
+        }) {
+            script.complete_when_dropped();
+        }
+        observation
+    }
+
     fn denyable_producer(
         &self,
         registry: &AgentRegistry,
@@ -494,25 +508,27 @@ impl Ports {
         Ok(origin)
     }
 
-    fn admit_command(&self, chain: &ScriptReplyChain, chat: &str, view: &TranscriptViewId) -> bool {
-        match chain.admit() {
-            ScriptAdmission::Run => true,
-            ScriptAdmission::LimitReached => {
-                let content = command_limit_notice();
-                let _ = self.ledger.append_notice(
-                    chat,
-                    view,
-                    TranscriptNoticeInput {
-                        title: Some(COMMAND_LIMIT_NOTICE_TITLE),
-                        content: &content,
-                        detail: None,
-                        at: None,
-                    },
-                );
-                false
-            }
-            ScriptAdmission::Refused => false,
+    fn admit_command(
+        &self,
+        chain: &ScriptReplyChain,
+        chat: &str,
+        view: &TranscriptViewId,
+    ) -> ScriptAdmission {
+        let admission = chain.admit();
+        if let ScriptAdmission::LimitReached = admission {
+            let content = command_limit_notice();
+            let _ = self.ledger.append_notice(
+                chat,
+                view,
+                TranscriptNoticeInput {
+                    title: Some(COMMAND_LIMIT_NOTICE_TITLE),
+                    content: &content,
+                    detail: None,
+                    at: None,
+                },
+            );
         }
+        admission
     }
 
     fn commit_policy_denials(
@@ -754,6 +770,64 @@ impl ScriptInvocationPorts for Ports {
         })
         .await
     }
+
+    async fn limit(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        mut checks: Vec<ScriptDisclosureGuard>,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        let origin = &invocation.origin;
+        let chat = origin.ledger_key.chat_id();
+        let kind = ScriptUsageKind::from_legacy(origin.legacy);
+        let suppress = |reason| self.operations.usage.suppressed(kind, reason);
+        let settings = self.scope.settings.clone();
+        let archived_chat = chat.to_owned();
+        checks.push(Rc::new(move || !settings.is_archived(&archived_chat)));
+        let publish_checks = checks.clone();
+        let published = self
+            .scope
+            .publish(
+                origin,
+                signal,
+                move || publish_checks.iter().all(|guard| guard()),
+                || {
+                    let Some(outcome) = result.stored_outcome(
+                        &invocation.invocation_id,
+                        None,
+                        Some(origin.scope.executor_id.as_str()),
+                        false,
+                    ) else {
+                        return Ok(false);
+                    };
+                    self.ledger
+                        .append_script_outcome(chat, &origin.view_id, &outcome)?;
+                    Ok(true)
+                },
+            )
+            .await
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        match published {
+            Some(true) => {}
+            Some(false) => {
+                suppress(ScriptFollowUpSuppression::Unavailable);
+                return Ok(());
+            }
+            None => {
+                suppress(ScriptFollowUpSuppression::Stale);
+                return Ok(());
+            }
+        }
+        let Some(content) = result.to_control_input() else {
+            suppress(ScriptFollowUpSuppression::Unavailable);
+            return Ok(());
+        };
+        self.deliver_follow_up(invocation, signal, kind, content, move || {
+            checks.iter().all(|guard| guard())
+        })
+        .await
+    }
 }
 
 impl ChatScripts {
@@ -882,41 +956,63 @@ impl ChatScripts {
                         is_legacy,
                     ) {
                         Ok(mut origin) => {
-                            if !ports.admit_command(
+                            match ports.admit_command(
                                 &origin.reply_chain,
                                 event.chat_id,
                                 event.view_id,
                             ) {
-                                break;
-                            }
-                            let queued = match operation {
-                                CommittedOperation::Script(script) => {
-                                    let observation =
-                                        ports.observe_script(&mut origin, script.request_ordinal);
-                                    driver.enqueue_script(
-                                        &origin,
-                                        script.invocation_id,
-                                        script.request_ordinal,
-                                        script.at,
-                                        script.source,
-                                        observation,
-                                    )
+                                ScriptAdmission::Run => {
+                                    let _ = match operation {
+                                        CommittedOperation::Script(script) => {
+                                            let observation = ports.observe_script(
+                                                &mut origin,
+                                                script.request_ordinal,
+                                            );
+                                            driver.enqueue_script(
+                                                &origin,
+                                                script.invocation_id,
+                                                script.request_ordinal,
+                                                script.at,
+                                                script.source,
+                                                observation,
+                                            )
+                                        }
+                                        CommittedOperation::Legacy(command) => driver
+                                            .enqueue_legacy(
+                                                &origin,
+                                                command.request_ordinal,
+                                                command.at,
+                                                command.command.clone(),
+                                            ),
+                                    };
                                 }
-                                CommittedOperation::Legacy(command) => driver.enqueue_legacy(
-                                    &origin,
-                                    command.request_ordinal,
-                                    command.at,
-                                    command.command.clone(),
-                                ),
-                            };
-                            if !queued {
-                                break;
+                                ScriptAdmission::LimitReached => {
+                                    if let CommittedOperation::Script(script) = operation {
+                                        let generation = origin.reply_chain.generation();
+                                        let observation = ports.observe_limit_script(
+                                            &mut origin,
+                                            script.request_ordinal,
+                                        );
+                                        let _ = driver.enqueue_limit_answer(
+                                            &origin,
+                                            script.invocation_id,
+                                            script.request_ordinal,
+                                            script.at,
+                                            generation,
+                                            observation,
+                                        );
+                                    }
+                                    break;
+                                }
+                                ScriptAdmission::Refused => break,
                             }
                         }
                         Err(OriginRefusal::PolicyDenied { cause, reply_chain }) => {
                             if let CommittedOperation::Script(script) = operation {
-                                if !ports.admit_command(&reply_chain, event.chat_id, event.view_id)
-                                {
+                                if !matches!(
+                                    ports.admit_command(&reply_chain, event.chat_id, event.view_id),
+                                    ScriptAdmission::Run
+                                ) {
                                     break;
                                 }
                                 if script.source.is_ok() {
