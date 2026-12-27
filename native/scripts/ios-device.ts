@@ -1,0 +1,97 @@
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { version } from '../../package.json';
+
+export class VerificationError extends Error {}
+
+export const bundle = 'com.garconcode.garcon';
+export const root = resolve(import.meta.dir, '../..');
+export const apple = resolve(root, 'native/src-tauri/gen/apple');
+
+export function sole(directory: string, suffix: string) {
+  const entries = readdirSync(directory).filter(name => name.endsWith(suffix));
+  if (entries.length !== 1) throw new VerificationError('Expected exactly one matching release artifact');
+  return resolve(directory, entries[0]);
+}
+
+export function run(...cmd: string[]) {
+  const result = Bun.spawnSync(cmd, { stderr: 'pipe', stdout: 'pipe' });
+  if (result.exitCode !== 0) throw new VerificationError(`${cmd[0]} failed`);
+  return result.stdout.toString().trim();
+}
+
+export function plist(path: string) {
+  return JSON.parse(run('plutil', '-convert', 'json', '-o', '-', path));
+}
+
+export function validateDevice(info: Record<string, unknown>, architectures: string, build: string) {
+  const family = info.UIDeviceFamily;
+  if (info.CFBundleIdentifier !== bundle || info.CFBundleShortVersionString !== version
+    || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
+    || info.ITSAppUsesNonExemptEncryption !== false
+    || !Array.isArray(family) || !family.includes(1) || !family.includes(2)
+    || JSON.stringify(info.CFBundleSupportedPlatforms) !== '["iPhoneOS"]'
+    || !(Number(/^iphoneos(\d+)(?:\.\d+)*$/.exec(String(info.DTSDKName))?.[1]) >= 27)
+    || architectures !== 'arm64' || !/platform\s+IOS\b/.test(build) || /platform\s+(?!IOS\b)\S/.test(build)) {
+    throw new VerificationError('Invalid Garcon device bundle');
+  }
+}
+
+export function validatePrivacyManifest(manifest: Record<string, unknown>) {
+  const accessed = manifest.NSPrivacyAccessedAPITypes;
+  const entry = Array.isArray(accessed) && accessed.length === 1 ? accessed[0] as Record<string, unknown> : undefined;
+  if (manifest.NSPrivacyTracking !== false
+    || JSON.stringify(manifest.NSPrivacyTrackingDomains) !== '[]'
+    || JSON.stringify(manifest.NSPrivacyCollectedDataTypes) !== '[]'
+    || entry?.NSPrivacyAccessedAPIType !== 'NSPrivacyAccessedAPICategoryFileTimestamp'
+    || JSON.stringify(entry.NSPrivacyAccessedAPITypeReasons) !== '["C617.1"]') {
+    throw new VerificationError('Invalid privacy manifest');
+  }
+}
+
+export function checkCheckout() {
+  const { CM_BUILD_DIR, CM_COMMIT: sha } = process.env;
+  let checkout = '';
+  try {
+    if (CM_BUILD_DIR) checkout = realpathSync(CM_BUILD_DIR);
+  } catch {}
+  if (!checkout || checkout !== realpathSync(root) || !sha || !/^[\da-f]{40}$/.test(sha)
+    || run('git', '-C', checkout, 'rev-parse', 'HEAD') !== sha) {
+    throw new VerificationError('Invalid checkout');
+  }
+  return checkout;
+}
+
+export function validateCompiledIcons(manifest: unknown) {
+  if (!Array.isArray(manifest)) throw new VerificationError('Invalid compiled AppIcon appearances');
+  const entries = manifest.filter(entry => entry !== null && typeof entry === 'object'
+    && (entry as Record<string, unknown>).Name === 'AppIcon') as Record<string, unknown>[];
+  const has = (filename: string, appearance?: string) => entries.some(entry =>
+    entry.RenditionName === filename && (appearance ? entry.Appearance === appearance : !entry.Appearance));
+  if (!has('AppIcon-512@2x.png')
+    || !has('AppIcon-Dark-512@2x.png', 'UIAppearanceDark')
+    || !has('AppIcon-Tinted-512@2x.png', 'ISAppearanceTintable')) {
+    throw new VerificationError('Invalid compiled AppIcon appearances');
+  }
+}
+
+export function deviceApp(directory: string) {
+  const app = sole(directory, '.app');
+  if (app !== resolve(directory, 'Garcon.app')) throw new VerificationError('Unexpected app');
+  const executable = resolve(app, 'Garcon');
+  const info = plist(resolve(app, 'Info.plist'));
+  validateDevice(info, run('lipo', '-archs', executable), run('xcrun', 'vtool', '-show-build', executable));
+  const privacy = resolve(app, 'PrivacyInfo.xcprivacy');
+  if (!lstatSync(privacy, { throwIfNoEntry: false })?.isFile()) {
+    throw new VerificationError('Missing bundled privacy manifest');
+  }
+  validatePrivacyManifest(plist(privacy));
+  const assets = resolve(app, 'Assets.car');
+  if (!lstatSync(assets, { throwIfNoEntry: false })?.isFile()) {
+    throw new VerificationError('Missing compiled icon catalog');
+  }
+  validateCompiledIcons(JSON.parse(run('xcrun', 'assetutil', '--info', assets)));
+  return { app, executable, info };
+}
+
+if (import.meta.main) deviceApp(resolve(sole(resolve(apple, 'build'), '.xcarchive'), 'Products/Applications'));
