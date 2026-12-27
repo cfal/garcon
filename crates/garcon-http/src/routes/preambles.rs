@@ -162,11 +162,15 @@ async fn data_request(
     let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
     Ok(match action {
         DataAction::Read => {
-            let input: ReadPreambleDataRequest = read_json_request(request, code).await?;
+            let input: ReadPreambleDataRequest = read_json_request(request, code)
+                .await
+                .map_err(RouteError::from)?;
             (input.id.into_string(), DataChange::Read)
         }
         DataAction::Set => {
-            let input: SetPreambleDataRequest = read_json_request(request, code).await?;
+            let input: SetPreambleDataRequest = read_json_request(request, code)
+                .await
+                .map_err(RouteError::from)?;
             (
                 input.id.into_string(),
                 DataChange::Write {
@@ -184,7 +188,9 @@ async fn data_request(
             )
         }
         DataAction::Delete => {
-            let input: DeletePreambleDataRequest = read_json_request(request, code).await?;
+            let input: DeletePreambleDataRequest = read_json_request(request, code)
+                .await
+                .map_err(RouteError::from)?;
             (
                 input.id.into_string(),
                 DataChange::Write {
@@ -198,7 +204,9 @@ async fn data_request(
             )
         }
         DataAction::Clear => {
-            let input: ClearPreambleDataRequest = read_json_request(request, code).await?;
+            let input: ClearPreambleDataRequest = read_json_request(request, code)
+                .await
+                .map_err(RouteError::from)?;
             (
                 input.id.into_string(),
                 DataChange::Clear(input.expected_revision),
