@@ -1,6 +1,80 @@
 import { expect, test } from 'bun:test';
+import type { Page } from 'playwright';
 import type { ExecutionGhResults } from '../../../contract/git-execution.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+
+type VisualViewportProperty = 'width' | 'height' | 'offsetTop' | 'offsetLeft' | 'scale';
+
+async function setVisualViewport(
+  page: Page,
+  patch: Partial<Record<VisualViewportProperty, number>>,
+  events: Array<'resize' | 'scroll'> = ['resize'],
+): Promise<void> {
+  await page.evaluate(
+    ({ patch, events }) => {
+      const descriptors: Record<string, PropertyDescriptor> = {};
+      for (const [key, value] of Object.entries(patch)) {
+        if (value !== undefined) descriptors[key] = { configurable: true, value };
+      }
+      Object.defineProperties(window.visualViewport!, descriptors);
+      for (const type of events) window.visualViewport!.dispatchEvent(new Event(type));
+    },
+    { patch, events },
+  );
+}
+
+async function resetVisualViewport(
+  page: Page,
+  keys: VisualViewportProperty[],
+  dispatchResize = false,
+): Promise<void> {
+  await page.evaluate(
+    ({ keys, dispatchResize }) => {
+      const vv = window.visualViewport as unknown as Record<string, unknown>;
+      for (const key of keys) delete vv[key];
+      if (dispatchResize) window.visualViewport!.dispatchEvent(new Event('resize'));
+    },
+    { keys, dispatchResize },
+  );
+}
+
+async function withKeyboardOcclusion(
+  page: Page,
+  occlusion: { height: number; offsetTop: number; restoreHeight: number },
+  run: () => Promise<void>,
+): Promise<void> {
+  await setVisualViewport(page, { height: occlusion.height, offsetTop: occlusion.offsetTop });
+  await page.waitForFunction(
+    ({ height, offsetTop }) => {
+      const style = document.documentElement.style;
+      return (
+        style.getPropertyValue('--app-height') === `${height}px` &&
+        style.getPropertyValue('--app-viewport-offset-top') === `${offsetTop}px`
+      );
+    },
+    { height: occlusion.height, offsetTop: occlusion.offsetTop },
+  );
+  await run();
+  await setVisualViewport(page, { height: occlusion.restoreHeight, offsetTop: 0 });
+  await page.waitForFunction(
+    () => document.documentElement.style.getPropertyValue('--app-height') === '',
+  );
+}
+
+async function setUiZoomAndDisplayDensity(
+  page: Page,
+  zoom: string,
+  density: 'compact' | 'default',
+): Promise<void> {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'UI zoom', exact: true }).selectOption(zoom);
+  await dialog.getByRole('combobox', { name: 'Display density', exact: true }).selectOption(density);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+}
 
 test('keeps the mobile shell full height across non-keyboard viewport discrepancies and resume', async () => {
   await withChromiumFixture('mobile-viewport-resume', async (fixture) => {
@@ -50,13 +124,7 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
     await page.keyboard.press('Escape');
     await newChatDialog.waitFor({ state: 'detached' });
     await assertFullHeight();
-    await page.evaluate(() => {
-      Object.defineProperties(window.visualViewport!, {
-        height: { configurable: true, value: 500 },
-        offsetTop: { configurable: true, value: 120 },
-      });
-      window.visualViewport!.dispatchEvent(new Event('resize'));
-    });
+    await setVisualViewport(page, { height: 500, offsetTop: 120 });
     await navigation.waitFor({ state: 'detached' });
     const keyboardBounds = await shell.boundingBox();
     expect(keyboardBounds!.y).toBe(120);
@@ -128,40 +196,27 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     await page.setViewportSize({ width: 382, height: 618 });
     await assertMobileShellFits(382, 618);
 
-    await page.evaluate(() => {
-      Object.defineProperties(window.visualViewport!, {
-        height: { configurable: true, value: 618 },
-        offsetTop: { configurable: true, value: 120 },
-      });
-      window.visualViewport!.dispatchEvent(new Event('resize'));
-      window.visualViewport!.dispatchEvent(new Event('scroll'));
-    });
+    await setVisualViewport(page, { height: 618, offsetTop: 120 }, ['resize', 'scroll']);
     await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-shell-transform') === '');
     await assertMobileShellFits(382, 618);
 
     await page.setViewportSize({ width: 382, height: 800 });
-    await page.evaluate(() => {
-      Object.defineProperties(window.visualViewport!, {
-        width: { configurable: true, value: 382 },
-        height: { configurable: true, value: 800 },
-        offsetTop: { configurable: true, value: 0 },
-        offsetLeft: { configurable: true, value: 0 },
-        scale: { configurable: true, value: 1 },
-      });
-      window.visualViewport!.dispatchEvent(new Event('resize'));
+    await setVisualViewport(page, {
+      width: 382,
+      height: 800,
+      offsetTop: 0,
+      offsetLeft: 0,
+      scale: 1,
     });
     await assertMobileShellFits(382, 800);
 
     await page.setViewportSize({ width: 466, height: 678 });
-    await page.evaluate(() => {
-      Object.defineProperties(window.visualViewport!, {
-        width: { configurable: true, value: 382 },
-        height: { configurable: true, value: 678 },
-        offsetTop: { configurable: true, value: 0 },
-        offsetLeft: { configurable: true, value: 0 },
-        scale: { configurable: true, value: 1 },
-      });
-      window.visualViewport!.dispatchEvent(new Event('resize'));
+    await setVisualViewport(page, {
+      width: 382,
+      height: 678,
+      offsetTop: 0,
+      offsetLeft: 0,
+      scale: 1,
     });
     await page.waitForFunction(() =>
       document.documentElement.style.getPropertyValue('--app-width') === '382px' &&
@@ -169,14 +224,7 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     );
     await assertMobileShellFits(382, 678);
 
-    await page.evaluate(() => {
-      const vv = window.visualViewport as unknown as Record<string, unknown>;
-      delete vv.width;
-      delete vv.height;
-      delete vv.offsetTop;
-      delete vv.offsetLeft;
-      delete vv.scale;
-    });
+    await resetVisualViewport(page, ['width', 'height', 'offsetTop', 'offsetLeft', 'scale']);
     await page.setViewportSize({ width: 951, height: 620 });
     await navigation.waitFor({ state: 'detached' });
     expect(await shell.count()).toBe(0);
@@ -317,16 +365,13 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
 
       for (const { offsetLeft, visibleStart, visibleEnd } of scenarios) {
         await page.setViewportSize({ width: 466, height: 678 });
-        await page.evaluate((nextOffsetLeft) => {
-          Object.defineProperties(window.visualViewport!, {
-            width: { configurable: true, value: 382 },
-            height: { configurable: true, value: 678 },
-            offsetTop: { configurable: true, value: 0 },
-            offsetLeft: { configurable: true, value: nextOffsetLeft },
-            scale: { configurable: true, value: 1 },
-          });
-          window.visualViewport!.dispatchEvent(new Event('resize'));
-        }, offsetLeft);
+        await setVisualViewport(page, {
+          width: 382,
+          height: 678,
+          offsetTop: 0,
+          offsetLeft,
+          scale: 1,
+        });
         await page.waitForFunction((expectedLeft) => {
           const style = document.documentElement.style;
           return (
@@ -398,53 +443,37 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         expect(Math.abs(queueBox.width - 382)).toBeLessThanOrEqual(1);
         expect(Math.abs(queueBox.height - 678)).toBeLessThanOrEqual(1);
         if (offsetLeft === 0) {
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 360 },
-              offsetTop: { configurable: true, value: 40 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => {
-            const style = document.documentElement.style;
-            const rect = document
-              .querySelector('[role="dialog"][aria-label], [role="dialog"]')
-              ?.getBoundingClientRect();
-            return (
-              style.getPropertyValue('--app-height') === '360px' &&
-              style.getPropertyValue('--app-viewport-offset-top') === '40px' &&
-              rect !== undefined &&
-              Math.abs(rect.top - 40) <= 1 &&
-              Math.abs(rect.height - 360) <= 1
-            );
-          });
-          const queueKeyboardBox = await settledBoundingBox(queueDialog);
-          expect(Math.abs(queueKeyboardBox.y - 40)).toBeLessThanOrEqual(1);
-          expect(Math.abs(queueKeyboardBox.height - 360)).toBeLessThanOrEqual(1);
-          expect(Math.abs(queueKeyboardBox.x - visibleStart)).toBeLessThanOrEqual(1);
-          expect(Math.abs(queueKeyboardBox.width - 382)).toBeLessThanOrEqual(1);
-          const cancelButton = queueDialog.getByRole('button', { name: 'Cancel', exact: true });
-          const cancelBox = await settledBoundingBox(cancelButton);
-          expect(cancelBox.y).toBeGreaterThanOrEqual(39);
-          expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(401);
-          const queueField = queueDialog.locator('[data-slot="prompt-text-field"]');
-          expect(
-            await queueField.evaluate((element) => element.clientHeight === element.scrollHeight),
-          ).toBe(true);
-          const expandButton = queueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
-          await expandButton.scrollIntoViewIfNeeded();
-          const expandBox = await settledBoundingBox(expandButton);
-          expect(expandBox.height).toBeGreaterThanOrEqual(30);
-          expect(expandBox.y).toBeGreaterThanOrEqual(39);
-          expect(expandBox.y + expandBox.height).toBeLessThanOrEqual(401);
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 678 },
-              offsetTop: { configurable: true, value: 0 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+          await withKeyboardOcclusion(
+            page,
+            { height: 360, offsetTop: 40, restoreHeight: 678 },
+            async () => {
+              await page.waitForFunction(() => {
+                const rect = document
+                  .querySelector('[role="dialog"][aria-label], [role="dialog"]')
+                  ?.getBoundingClientRect();
+                return rect !== undefined && Math.abs(rect.top - 40) <= 1 && Math.abs(rect.height - 360) <= 1;
+              });
+              const queueKeyboardBox = await settledBoundingBox(queueDialog);
+              expect(Math.abs(queueKeyboardBox.y - 40)).toBeLessThanOrEqual(1);
+              expect(Math.abs(queueKeyboardBox.height - 360)).toBeLessThanOrEqual(1);
+              expect(Math.abs(queueKeyboardBox.x - visibleStart)).toBeLessThanOrEqual(1);
+              expect(Math.abs(queueKeyboardBox.width - 382)).toBeLessThanOrEqual(1);
+              const cancelButton = queueDialog.getByRole('button', { name: 'Cancel', exact: true });
+              const cancelBox = await settledBoundingBox(cancelButton);
+              expect(cancelBox.y).toBeGreaterThanOrEqual(39);
+              expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(401);
+              const queueField = queueDialog.locator('[data-slot="prompt-text-field"]');
+              expect(
+                await queueField.evaluate((element) => element.clientHeight === element.scrollHeight),
+              ).toBe(true);
+              const expandButton = queueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
+              await expandButton.scrollIntoViewIfNeeded();
+              const expandBox = await settledBoundingBox(expandButton);
+              expect(expandBox.height).toBeGreaterThanOrEqual(30);
+              expect(expandBox.y).toBeGreaterThanOrEqual(39);
+              expect(expandBox.y + expandBox.height).toBeLessThanOrEqual(401);
+            },
+          );
         }
         await queueDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await queueDialog.waitFor({ state: 'detached' });
@@ -459,35 +488,19 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         expect(settingsBox.x + settingsBox.width).toBeLessThanOrEqual(visibleEnd - 15);
         expect(settingsBox.width).toBeLessThanOrEqual(382 - 30);
         if (offsetLeft === 0) {
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 360 },
-              offsetTop: { configurable: true, value: 40 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => {
-            const style = document.documentElement.style;
-            const rect = document.querySelector('.safe-viewport-dialog')?.getBoundingClientRect();
-            return (
-              style.getPropertyValue('--app-height') === '360px' &&
-              style.getPropertyValue('--app-viewport-offset-top') === '40px' &&
-              rect !== undefined &&
-              rect.top >= 39 &&
-              rect.bottom <= 401
-            );
-          });
-          const settingsKeyboardBox = await settledBoundingBox(settingsDialog);
-          expect(settingsKeyboardBox.y).toBeGreaterThanOrEqual(39);
-          expect(settingsKeyboardBox.y + settingsKeyboardBox.height).toBeLessThanOrEqual(401);
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 678 },
-              offsetTop: { configurable: true, value: 0 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+          await withKeyboardOcclusion(
+            page,
+            { height: 360, offsetTop: 40, restoreHeight: 678 },
+            async () => {
+              await page.waitForFunction(() => {
+                const rect = document.querySelector('.safe-viewport-dialog')?.getBoundingClientRect();
+                return rect !== undefined && rect.top >= 39 && rect.bottom <= 401;
+              });
+              const settingsKeyboardBox = await settledBoundingBox(settingsDialog);
+              expect(settingsKeyboardBox.y).toBeGreaterThanOrEqual(39);
+              expect(settingsKeyboardBox.y + settingsKeyboardBox.height).toBeLessThanOrEqual(401);
+            },
+          );
         }
         await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
         await settingsDialog.waitFor({ state: 'detached' });
@@ -503,44 +516,21 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         expect(paletteBox.x + paletteBox.width).toBeLessThanOrEqual(visibleEnd - 15);
         expect(Math.abs(paletteBox.width - (382 - 32))).toBeLessThanOrEqual(2);
         if (offsetLeft === 0) {
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 360 },
-              offsetTop: { configurable: true, value: 40 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => {
-            const style = document.documentElement.style;
-            return (
-              style.getPropertyValue('--app-height') === '360px' &&
-              style.getPropertyValue('--app-viewport-offset-top') === '40px'
-            );
-          });
-          const paletteKeyboardBox = await settledBoundingBox(palette);
-          expect(paletteKeyboardBox.y).toBeGreaterThanOrEqual(39);
-          expect(paletteKeyboardBox.y + paletteKeyboardBox.height).toBeLessThanOrEqual(401);
-          await page.evaluate(() => {
-            Object.defineProperties(window.visualViewport!, {
-              height: { configurable: true, value: 678 },
-              offsetTop: { configurable: true, value: 0 },
-            });
-            window.visualViewport!.dispatchEvent(new Event('resize'));
-          });
-          await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '');
+          await withKeyboardOcclusion(
+            page,
+            { height: 360, offsetTop: 40, restoreHeight: 678 },
+            async () => {
+              const paletteKeyboardBox = await settledBoundingBox(palette);
+              expect(paletteKeyboardBox.y).toBeGreaterThanOrEqual(39);
+              expect(paletteKeyboardBox.y + paletteKeyboardBox.height).toBeLessThanOrEqual(401);
+            },
+          );
         }
         await page.keyboard.press('Escape');
         await palette.waitFor({ state: 'detached' });
       }
 
-      await page.evaluate(() => {
-        const vv = window.visualViewport as unknown as Record<string, unknown>;
-        delete vv.width;
-        delete vv.height;
-        delete vv.offsetTop;
-        delete vv.offsetLeft;
-        delete vv.scale;
-      });
+      await resetVisualViewport(page, ['width', 'height', 'offsetTop', 'offsetLeft', 'scale']);
       await page.setViewportSize({ width: 844, height: 390 });
       await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).click();
       const landscapeQueueDialog = page.getByRole('dialog', { name: 'Edit queued message' });
@@ -569,14 +559,7 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       const promptTextarea = promptDialog.locator('textarea#generation-prompt-draft');
       await promptTextarea.waitFor({ state: 'visible' });
       await page.waitForFunction(() => document.activeElement?.id === 'generation-prompt-draft');
-      await page.evaluate(() => {
-        Object.defineProperties(window.visualViewport!, {
-          height: { configurable: true, value: 200 },
-          offsetTop: { configurable: true, value: 0 },
-          scale: { configurable: true, value: 1 },
-        });
-        window.visualViewport!.dispatchEvent(new Event('resize'));
-      });
+      await setVisualViewport(page, { height: 200, offsetTop: 0, scale: 1 });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '200px');
       const landscapeTextareaVisibleHeight = await promptTextarea.evaluate((element) => {
         const scroller = element.closest('.overflow-y-auto');
@@ -593,14 +576,7 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       expect(landscapeSavePromptBox.y + landscapeSavePromptBox.height).toBeLessThanOrEqual(201);
 
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.evaluate(() => {
-        Object.defineProperties(window.visualViewport!, {
-          height: { configurable: true, value: 400 },
-          offsetTop: { configurable: true, value: 0 },
-          scale: { configurable: true, value: 1 },
-        });
-        window.visualViewport!.dispatchEvent(new Event('resize'));
-      });
+      await setVisualViewport(page, { height: 400, offsetTop: 0, scale: 1 });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '400px');
       const promptTextareaBox = await settledBoundingBox(promptTextarea);
       expect(promptTextareaBox.height).toBeGreaterThanOrEqual(150);
@@ -615,13 +591,7 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
 
       await promptDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await promptTextarea.waitFor({ state: 'detached' });
-      await page.evaluate(() => {
-        const vv = window.visualViewport as unknown as Record<string, unknown>;
-        delete vv.height;
-        delete vv.offsetTop;
-        delete vv.scale;
-        window.visualViewport!.dispatchEvent(new Event('resize'));
-      });
+      await resetVisualViewport(page, ['height', 'offsetTop', 'scale'], true);
       await landscapeSettings.getByRole('button', { name: 'Close', exact: true }).click();
       await landscapeSettings.waitFor({ state: 'detached' });
 
@@ -965,16 +935,7 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     expect(defaultRootFontSize).toBeCloseTo(16, 1);
     const defaultTitlebarHeight = titlebarBox!.height;
 
-    await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-    const appearanceDialog = page.getByRole('dialog', { name: 'Settings' });
-    await appearanceDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await appearanceDialog.getByRole('combobox', { name: 'UI zoom', exact: true }).selectOption('85');
-    await appearanceDialog
-      .getByRole('combobox', { name: 'Display density', exact: true })
-      .selectOption('compact');
-    await appearanceDialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await appearanceDialog.waitFor({ state: 'detached' });
+    await setUiZoomAndDisplayDensity(page, '85', 'compact');
 
     const zoomedRootFontSize = await page.evaluate(() =>
       Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
@@ -1002,17 +963,7 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
       ),
     ).toBeCloseTo(13.6, 1);
 
-    await page.getByRole('button', { name: 'More actions', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-    await appearanceDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
-    await appearanceDialog
-      .getByRole('combobox', { name: 'UI zoom', exact: true })
-      .selectOption('100');
-    await appearanceDialog
-      .getByRole('combobox', { name: 'Display density', exact: true })
-      .selectOption('default');
-    await appearanceDialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await appearanceDialog.waitFor({ state: 'detached' });
+    await setUiZoomAndDisplayDensity(page, '100', 'default');
 
     await page.setViewportSize({ width: 744, height: 1133 });
     const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
@@ -1051,25 +1002,12 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     expect(searchCloseBox!.y).toBeGreaterThanOrEqual(4);
 
     await searchInput.focus();
-    await page.evaluate(() => {
-      Object.defineProperties(window.visualViewport!, {
-        height: { configurable: true, value: 1078 },
-        offsetTop: { configurable: true, value: 55 },
-        scale: { configurable: true, value: 1 },
-      });
-      window.visualViewport!.dispatchEvent(new Event('resize'));
-    });
+    await setVisualViewport(page, { height: 1078, offsetTop: 55, scale: 1 });
     await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '1078px');
     const searchShortcutsBox = await searchDialog.boundingBox();
     expect(searchShortcutsBox!.y).toBeGreaterThanOrEqual(58.5);
     expect(searchShortcutsBox!.y + searchShortcutsBox!.height).toBeLessThanOrEqual(1134);
-    await page.evaluate(() => {
-      const vv = window.visualViewport as unknown as Record<string, unknown>;
-      delete vv.height;
-      delete vv.offsetTop;
-      delete vv.scale;
-      window.visualViewport!.dispatchEvent(new Event('resize'));
-    });
+    await resetVisualViewport(page, ['height', 'offsetTop', 'scale'], true);
     await searchCloseButton.click();
     await searchDialog.waitFor({ state: 'detached' });
     if (await drawer.isVisible()) {

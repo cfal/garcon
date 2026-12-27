@@ -196,6 +196,33 @@ describe('computeEffectiveViewportWidth', () => {
 			}),
 		).toBeUndefined();
 	});
+
+	it('shares tiny-width, tolerance, and no-VisualViewport rules with width confinement', () => {
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+				visualViewportWidth: 120,
+				visualViewportScale: 1,
+			}),
+		).toBe(466);
+
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 382,
+				documentClientWidth: 382,
+				visualViewportWidth: 376,
+				visualViewportScale: 1,
+			}),
+		).toBe(382);
+
+		expect(
+			computeEffectiveViewportWidth({
+				windowInnerWidth: 466,
+				documentClientWidth: 466,
+			}),
+		).toBe(466);
+	});
 });
 
 describe('computeMobileViewportWidthMetrics', () => {
@@ -209,7 +236,6 @@ describe('computeMobileViewportWidthMetrics', () => {
 				visualViewportScale: 1,
 			}),
 		).toEqual({
-			layoutWidth: 382,
 			constrainedWidth: null,
 			viewportOffsetLeft: 0,
 			viewportInsetRight: 0,
@@ -227,7 +253,6 @@ describe('computeMobileViewportWidthMetrics', () => {
 				visualViewportScale: 1,
 			}),
 		).toEqual({
-			layoutWidth: 466,
 			constrainedWidth: 382,
 			viewportOffsetLeft: 0,
 			viewportInsetRight: 84,
@@ -243,7 +268,6 @@ describe('computeMobileViewportWidthMetrics', () => {
 				visualViewportScale: 1,
 			}),
 		).toEqual({
-			layoutWidth: 466,
 			constrainedWidth: 382,
 			viewportOffsetLeft: 84,
 			viewportInsetRight: 0,

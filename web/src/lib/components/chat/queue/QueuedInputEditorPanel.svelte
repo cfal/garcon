@@ -132,62 +132,62 @@
 <section class="flex min-h-0 flex-1 flex-col">
 	<div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
 		{#if editor.phase === 'conflict'}
-		<div
-			id="queued-input-status"
-			data-slot="queue-status"
-			class="rounded-lg border border-status-warning-border bg-status-warning/10 px-3 py-2 text-sm text-status-warning-muted-foreground"
-			role="status"
-		>
-			<p class="font-medium">{m.chat_queue_changed_elsewhere()}</p>
-			<p class="mt-0.5 text-xs">{m.chat_queue_changed_elsewhere_detail()}</p>
-		</div>
-	{:else if statusNotice}
-		<div
-			id="queued-input-status"
-			data-slot="queue-status"
-			class="rounded-lg border border-border bg-card px-3 py-2 text-sm"
-			role="status"
-		>
-			<p class="font-medium">{statusNotice}</p>
-		</div>
-	{/if}
+			<div
+				id="queued-input-status"
+				data-slot="queue-status"
+				class="rounded-lg border border-status-warning-border bg-status-warning/10 px-3 py-2 text-sm text-status-warning-muted-foreground"
+				role="status"
+			>
+				<p class="font-medium">{m.chat_queue_changed_elsewhere()}</p>
+				<p class="mt-0.5 text-xs">{m.chat_queue_changed_elsewhere_detail()}</p>
+			</div>
+		{:else if statusNotice}
+			<div
+				id="queued-input-status"
+				data-slot="queue-status"
+				class="rounded-lg border border-border bg-card px-3 py-2 text-sm"
+				role="status"
+			>
+				<p class="font-medium">{statusNotice}</p>
+			</div>
+		{/if}
 
-	<label class="sr-only" for="queued-input-draft">{m.chat_queue_edit_message()}</label>
-	<PromptTextField
-		id="queued-input-draft"
-		class="shrink-0"
-		bind:ref={textarea}
-		bind:value={editor.draft}
-		onkeydown={handleEditorKeydown}
-		invalid={false}
-		readOnly={editor.mutationBlocked || isPromptRefinementPending}
-		disabled={editor.mutation !== 'idle'}
-		{describedBy}
-		rows={8}
-		textareaClass="max-h-[calc(var(--app-height,100dvh)*0.5)] placeholder:text-muted-foreground"
-		canExpand={editor.mutation === 'idle'}
-		expandLabel={m.chat_queue_open_expanded_editor()}
-		{canRefinePrompt}
-		{isPromptRefinementPending}
-		{onExpand}
-		{onRefinePrompt}
-	/>
+		<label class="sr-only" for="queued-input-draft">{m.chat_queue_edit_message()}</label>
+		<PromptTextField
+			id="queued-input-draft"
+			class="shrink-0"
+			bind:ref={textarea}
+			bind:value={editor.draft}
+			onkeydown={handleEditorKeydown}
+			invalid={false}
+			readOnly={editor.mutationBlocked || isPromptRefinementPending}
+			disabled={editor.mutation !== 'idle'}
+			{describedBy}
+			rows={8}
+			textareaClass="max-h-[calc(var(--app-height,100dvh)*0.5)] placeholder:text-muted-foreground"
+			canExpand={editor.mutation === 'idle'}
+			expandLabel={m.chat_queue_open_expanded_editor()}
+			{canRefinePrompt}
+			{isPromptRefinementPending}
+			{onExpand}
+			{onRefinePrompt}
+		/>
 
-	{#if editor.liveEntry}
-		<QueuedInputAttachments attachments={editor.liveEntry.attachments} />
-	{:else if canQueueDraftAsNew && editor.attachments.length > 0}
-		<p class="text-xs text-muted-foreground" data-queue-draft-attachments-omitted>
-			{m.chat_queue_draft_attachments_omitted()}
-		</p>
-	{/if}
+		{#if editor.liveEntry}
+			<QueuedInputAttachments attachments={editor.liveEntry.attachments} />
+		{:else if canQueueDraftAsNew && editor.attachments.length > 0}
+			<p class="text-xs text-muted-foreground" data-queue-draft-attachments-omitted>
+				{m.chat_queue_draft_attachments_omitted()}
+			</p>
+		{/if}
 
-	{#if editor.error && editor.queueDraftOutcomeUnknown}
-		<p id="queued-input-error" class="text-sm text-status-warning-muted-foreground" role="status">
-			{editor.error}
-		</p>
-	{:else if editor.error}
-		<p id="queued-input-error" class="text-sm text-destructive" role="alert">{editor.error}</p>
-	{/if}
+		{#if editor.error && editor.queueDraftOutcomeUnknown}
+			<p id="queued-input-error" class="text-sm text-status-warning-muted-foreground" role="status">
+				{editor.error}
+			</p>
+		{:else if editor.error}
+			<p id="queued-input-error" class="text-sm text-destructive" role="alert">{editor.error}</p>
+		{/if}
 	</div>
 
 	<div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">

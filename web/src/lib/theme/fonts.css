@@ -153,11 +153,8 @@ body {
 }
 
 .typography-inline-diff {
-	font-size: calc(var(--code-diff-font-size, 11px) * var(--ui-scale, 1));
-	line-height: max(
-		calc(18px * var(--ui-scale, 1)),
-		calc(var(--code-diff-font-size, 11px) * 1.5 * var(--ui-scale, 1))
-	);
+	font-size: var(--code-diff-font-size, 11px);
+	line-height: max(18px, calc(var(--code-diff-font-size, 11px) * 1.5));
 }
 
 [data-chat-feed-content] .markdown-code-block > div {
@@ -170,12 +167,12 @@ body {
 }
 
 [data-typography-conflict] .cm-scroller {
-	font-size: calc(var(--code-diff-font-size, 13px) * var(--ui-scale, 1));
+	font-size: var(--code-diff-font-size, 13px);
 }
 
 @media (pointer: coarse) {
 	[data-typography-conflict] .cm-scroller {
-		font-size: max(16px, calc(var(--code-diff-font-size, 13px) * var(--ui-scale, 1)));
+		font-size: max(16px, var(--code-diff-font-size, 13px));
 	}
 
 	:where(input, textarea, select):not([type='checkbox'], [type='radio'], [type='range']) {

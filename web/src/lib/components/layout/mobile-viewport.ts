@@ -4,8 +4,6 @@ export interface MobileViewportSnapshot {
 	visualViewportScale?: number;
 	windowInnerHeight: number;
 	previousAppHeight?: number | null;
-	minAppHeight?: number;
-	keyboardVisibleThreshold?: number;
 	editableFocused?: boolean;
 }
 
@@ -24,44 +22,68 @@ export interface MobileViewportWidthSnapshot {
 	visualViewportWidth?: number | null;
 	visualViewportOffsetLeft?: number | null;
 	visualViewportScale?: number | null;
-	minAppWidth?: number;
-	horizontalConfinementThreshold?: number;
 }
 
 export interface MobileViewportWidthMetrics {
-	layoutWidth: number | null;
 	constrainedWidth: number | null;
 	viewportOffsetLeft: number;
 	viewportInsetRight: number;
 	viewportCenterX: number | null;
 }
 
-const DEFAULT_MIN_APP_HEIGHT = 160;
-const DEFAULT_KEYBOARD_VISIBLE_THRESHOLD = 80;
-const DEFAULT_MIN_APP_WIDTH = 200;
-const DEFAULT_HORIZONTAL_CONFINEMENT_THRESHOLD = 8;
+const MIN_APP_HEIGHT = 160;
+const KEYBOARD_VISIBLE_THRESHOLD_PX = 80;
+const MIN_APP_WIDTH = 200;
+const HORIZONTAL_CONFINEMENT_TOLERANCE_PX = 8;
 
 function finitePositive(value: number | null | undefined): number | null {
 	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
 }
 
+export function normalizeScale(value: number | null | undefined): number {
+	const positive = finitePositive(value);
+	return positive === null ? 1 : Math.max(1, positive);
+}
+
+function baseLayoutWidth(snapshot: MobileViewportWidthSnapshot): number | null {
+	const windowInnerWidth = finitePositive(snapshot.windowInnerWidth);
+	const documentClientWidth = finitePositive(snapshot.documentClientWidth);
+	if (windowInnerWidth === null) return documentClientWidth;
+	if (documentClientWidth === null) return windowInnerWidth;
+	return Math.min(windowInnerWidth, documentClientWidth);
+}
+
+function resolveConstrainedWidth(
+	baseWidth: number | null,
+	visualWidth: number | null,
+	scale: number,
+): number | null {
+	if (
+		scale !== 1 ||
+		baseWidth === null ||
+		visualWidth === null ||
+		visualWidth < MIN_APP_WIDTH ||
+		baseWidth - visualWidth < HORIZONTAL_CONFINEMENT_TOLERANCE_PX
+	) {
+		return null;
+	}
+	return Math.round(visualWidth);
+}
+
 export function computeMobileViewportMetrics(
 	snapshot: MobileViewportSnapshot,
 ): MobileViewportMetrics {
-	const minAppHeight = snapshot.minAppHeight ?? DEFAULT_MIN_APP_HEIGHT;
-	const keyboardVisibleThreshold =
-		snapshot.keyboardVisibleThreshold ?? DEFAULT_KEYBOARD_VISIBLE_THRESHOLD;
 	const previousAppHeight = finitePositive(snapshot.previousAppHeight);
 	const windowInnerHeight = finitePositive(snapshot.windowInnerHeight);
 	const visualViewportHeight = finitePositive(snapshot.visualViewportHeight);
 	const rawOffsetTop = finitePositive(snapshot.visualViewportOffsetTop) ?? 0;
-	const scale = Math.max(1, finitePositive(snapshot.visualViewportScale) ?? 1);
-	const fallbackHeight = previousAppHeight ?? windowInnerHeight ?? minAppHeight;
+	const scale = normalizeScale(snapshot.visualViewportScale);
+	const fallbackHeight = previousAppHeight ?? windowInnerHeight ?? MIN_APP_HEIGHT;
 	const stableVisualHeight =
-		visualViewportHeight && visualViewportHeight >= minAppHeight
+		visualViewportHeight && visualViewportHeight >= MIN_APP_HEIGHT
 			? visualViewportHeight
 			: fallbackHeight;
-	const appHeight = Math.round(Math.max(minAppHeight, stableVisualHeight));
+	const appHeight = Math.round(Math.max(MIN_APP_HEIGHT, stableVisualHeight));
 	const maxOffsetTop =
 		windowInnerHeight === null
 			? Math.round(rawOffsetTop)
@@ -74,10 +96,9 @@ export function computeMobileViewportMetrics(
 		Math.round(expectedVisualHeight - keyboardReferenceHeight),
 		scale === 1 ? viewportOffsetTop : 0,
 	);
-	const keyboardVisible = rawOcclusionHeight >= keyboardVisibleThreshold;
+	const keyboardVisible = rawOcclusionHeight >= KEYBOARD_VISIBLE_THRESHOLD_PX;
 	const viewportOccluded =
-		keyboardVisible ||
-		(Boolean(snapshot.editableFocused) && scale === 1 && viewportOffsetTop > 0);
+		keyboardVisible || (Boolean(snapshot.editableFocused) && scale === 1 && viewportOffsetTop > 0);
 
 	return {
 		appHeight,
@@ -92,46 +113,26 @@ export function computeMobileViewportMetrics(
 export function computeEffectiveViewportWidth(
 	snapshot: MobileViewportWidthSnapshot,
 ): number | undefined {
-	const scale = Math.max(1, finitePositive(snapshot.visualViewportScale) ?? 1);
-	const candidates: number[] = [];
-	const windowInnerWidth = finitePositive(snapshot.windowInnerWidth);
-	if (windowInnerWidth !== null) candidates.push(windowInnerWidth);
-	const documentClientWidth = finitePositive(snapshot.documentClientWidth);
-	if (documentClientWidth !== null) candidates.push(documentClientWidth);
-	if (scale === 1) {
-		const visualViewportWidth = finitePositive(snapshot.visualViewportWidth);
-		if (visualViewportWidth !== null) candidates.push(visualViewportWidth);
-	}
-	if (candidates.length === 0) return undefined;
-	return Math.round(Math.min(...candidates));
+	const scale = normalizeScale(snapshot.visualViewportScale);
+	const visualWidth = finitePositive(snapshot.visualViewportWidth);
+	const baseWidth = baseLayoutWidth(snapshot);
+	const constrainedWidth = resolveConstrainedWidth(baseWidth, visualWidth, scale);
+	if (constrainedWidth !== null) return constrainedWidth;
+	if (baseWidth !== null) return Math.round(baseWidth);
+	if (scale !== 1 || visualWidth === null || visualWidth < MIN_APP_WIDTH) return undefined;
+	return Math.round(visualWidth);
 }
 
 export function computeMobileViewportWidthMetrics(
 	snapshot: MobileViewportWidthSnapshot,
 ): MobileViewportWidthMetrics {
-	const minAppWidth = snapshot.minAppWidth ?? DEFAULT_MIN_APP_WIDTH;
-	const threshold =
-		snapshot.horizontalConfinementThreshold ?? DEFAULT_HORIZONTAL_CONFINEMENT_THRESHOLD;
-	const windowInnerWidth = finitePositive(snapshot.windowInnerWidth);
-	const documentClientWidth = finitePositive(snapshot.documentClientWidth);
-	const baseCandidates = [windowInnerWidth, documentClientWidth].filter(
-		(value): value is number => value !== null,
-	);
-	const baseWidth = baseCandidates.length > 0 ? Math.min(...baseCandidates) : null;
-	const layoutWidth = baseWidth === null ? null : Math.round(baseWidth);
+	const baseWidth = baseLayoutWidth(snapshot);
 	const visualWidth = finitePositive(snapshot.visualViewportWidth);
-	const rawOffsetLeft = finitePositive(snapshot.visualViewportOffsetLeft) ?? 0;
-	const scale = Math.max(1, finitePositive(snapshot.visualViewportScale) ?? 1);
+	const scale = normalizeScale(snapshot.visualViewportScale);
+	const constrainedWidth = resolveConstrainedWidth(baseWidth, visualWidth, scale);
 
-	if (
-		scale !== 1 ||
-		baseWidth === null ||
-		visualWidth === null ||
-		visualWidth < minAppWidth ||
-		baseWidth - visualWidth < threshold
-	) {
+	if (baseWidth === null || constrainedWidth === null) {
 		return {
-			layoutWidth,
 			constrainedWidth: null,
 			viewportOffsetLeft: 0,
 			viewportInsetRight: 0,
@@ -139,13 +140,15 @@ export function computeMobileViewportWidthMetrics(
 		};
 	}
 
-	const constrainedWidth = Math.round(visualWidth);
+	const rawOffsetLeft = finitePositive(snapshot.visualViewportOffsetLeft) ?? 0;
 	const maxOffsetLeft = Math.max(0, Math.round(baseWidth - constrainedWidth));
 	const viewportOffsetLeft = Math.min(Math.round(rawOffsetLeft), maxOffsetLeft);
-	const viewportInsetRight = Math.max(0, Math.round(baseWidth - viewportOffsetLeft - constrainedWidth));
+	const viewportInsetRight = Math.max(
+		0,
+		Math.round(baseWidth - viewportOffsetLeft - constrainedWidth),
+	);
 
 	return {
-		layoutWidth,
 		constrainedWidth,
 		viewportOffsetLeft,
 		viewportInsetRight,

@@ -102,15 +102,15 @@
 	const surfaceIsSettings = $derived(mode.surface === 'settings');
 	const contentWidthClass = $derived.by(() => {
 		if (showExecutor) {
-			if (!showAgent && !sourceSelectionEnabled) return 'w-[min(34rem,calc(var(--app-width,100vw)-1rem))]';
-			return showEffort ? 'w-[min(74rem,calc(var(--app-width,100vw)-1rem))]' : 'w-[min(62rem,calc(var(--app-width,100vw)-1rem))]';
+			if (!showAgent && !sourceSelectionEnabled) return 'w-[34rem]';
+			return showEffort ? 'w-[74rem]' : 'w-[62rem]';
 		}
-		if (!showAgent && !sourceSelectionEnabled) return 'w-[min(22rem,calc(var(--app-width,100vw)-1rem))]';
+		if (!showAgent && !sourceSelectionEnabled) return 'w-[22rem]';
 		if (showAgent && sourceSelectionEnabled && showEffort) {
-			return 'w-[min(62rem,calc(var(--app-width,100vw)-1rem))]';
+			return 'w-[62rem]';
 		}
-		if (showAgent && sourceSelectionEnabled) return 'w-[min(50rem,calc(var(--app-width,100vw)-1rem))]';
-		return 'w-[min(38rem,calc(var(--app-width,100vw)-1rem))]';
+		if (showAgent && sourceSelectionEnabled) return 'w-[50rem]';
+		return 'w-[38rem]';
 	});
 	const contentHeightClass = $derived.by(() => {
 		return !showAgent && !sourceSelectionEnabled ? 'h-[18rem]' : 'h-[26rem]';
@@ -266,7 +266,7 @@
 					onCloseAutoFocus={restoreTriggerFocus}
 					bind:ref={contentNode}
 					class={cn(
-						'safe-viewport-dialog top-[var(--app-viewport-center-y)] flex h-[min(36rem,calc(var(--app-height)-1rem))] flex-col gap-0 overflow-hidden p-0',
+						'safe-viewport-dialog flex h-[min(36rem,calc(var(--app-height)-1rem))] flex-col gap-0 overflow-hidden p-0',
 						contentClass,
 					)}
 					showCloseButton={false}

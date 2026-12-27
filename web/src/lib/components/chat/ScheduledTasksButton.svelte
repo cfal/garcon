@@ -233,7 +233,7 @@
 	</Trigger>
 	{#if isMobile}
 		<Dialog.Content
-			class="safe-viewport-dialog top-[var(--app-viewport-center-y)] flex max-h-[calc(var(--app-height)-1rem)] flex-col gap-2 p-4"
+			class="safe-viewport-dialog flex max-h-[calc(var(--app-height)-1rem)] flex-col gap-2 p-4"
 			onOpenAutoFocus={focusSearch}
 			{onCloseAutoFocus}
 		>
@@ -246,7 +246,7 @@
 			align="end"
 			aria-label={m.chat_scheduled_tasks()}
 			getFocusReturnTarget={() => trigger}
-			class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(var(--app-width,100vw)-1rem)] flex-col gap-2 p-2"
+			class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 flex-col gap-2 p-2"
 			onOpenAutoFocus={focusSearch}
 			{onCloseAutoFocus}
 		>

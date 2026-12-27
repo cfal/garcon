@@ -76,7 +76,7 @@ export function fileTreeViewGeometry(
 	const base = FILE_TREE_VIEW_GEOMETRY[mode];
 	if (uiScale === 1) return base;
 	return {
-		headerHeight: base.headerHeight === 0 ? 0 : Math.ceil(base.headerHeight * uiScale),
+		headerHeight: Math.ceil(base.headerHeight * uiScale),
 		fineRowHeight: Math.ceil(base.fineRowHeight * uiScale),
 		coarseRowHeight: Math.ceil(base.coarseRowHeight * uiScale),
 		fineDisclosureSize: Math.ceil(base.fineDisclosureSize * uiScale),

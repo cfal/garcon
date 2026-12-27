@@ -16,6 +16,22 @@ const enterEvent = (
 	...overrides,
 });
 
+type KeydownEvent = Parameters<typeof resolveComposerKeydownAction>[0];
+
+function prototypeKeydownEvent(overrides: Partial<KeydownEvent> = {}): KeydownEvent {
+	const values = enterEvent(overrides);
+	const proto = {};
+	for (const key of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey', 'isComposing'] as const) {
+		Object.defineProperty(proto, key, {
+			get: () => values[key],
+			enumerable: true,
+		});
+	}
+	const event = Object.create(proto) as KeydownEvent;
+	expect(Object.keys(event)).toEqual([]);
+	return event;
+}
+
 describe('shouldSubmitOnEnter', () => {
 	const submitOnEnter = (overrides: Partial<Parameters<typeof shouldSubmitOnEnter>[0]> = {}) =>
 		shouldSubmitOnEnter({
@@ -212,7 +228,7 @@ describe('resolveComposerEnterAction', () => {
 	});
 
 	it('submits Cmd+Enter and respects mobileSendKey in New Chat', () => {
-		const newChat = { allowModEnterSubmit: true, steerWithCtrlEnter: false };
+		const newChat = { steerWithCtrlEnter: false };
 		expect(resolve({ ...newChat, metaKey: true })).toBe('submit');
 		expect(resolve({ ...newChat, metaKey: true, isMobile: true })).toBe('submit');
 		expect(resolve({ ...newChat, metaKey: true, isMobile: true, mobileSendKey: 'none' })).toBe(
@@ -264,6 +280,56 @@ describe('resolveComposerKeydownAction', () => {
 		);
 		expect(
 			resolveComposerKeydownAction(enterEvent({ metaKey: true, isComposing: true }), preferences),
+		).toBe('newline');
+	});
+
+	it('reads modifiers from KeyboardEvent-style prototype getters', () => {
+		const shiftEnter = prototypeKeydownEvent({ shiftKey: true });
+		expect(Object.keys(shiftEnter)).toEqual([]);
+		expect(
+			resolveComposerKeydownAction(shiftEnter, {
+				sendByShiftEnter: false,
+				steerWithCtrlEnter: true,
+			}),
+		).toBe('newline');
+		expect(
+			resolveComposerKeydownAction(shiftEnter, {
+				sendByShiftEnter: true,
+				steerWithCtrlEnter: true,
+			}),
+		).toBe('submit');
+		expect(
+			resolveComposerKeydownAction(prototypeKeydownEvent({ ctrlKey: true }), {
+				sendByShiftEnter: false,
+				steerWithCtrlEnter: true,
+			}),
+		).toBe('steer-preferred');
+		expect(
+			resolveComposerKeydownAction(prototypeKeydownEvent({ metaKey: true }), {
+				sendByShiftEnter: false,
+				steerWithCtrlEnter: true,
+			}),
+		).toBe('steer-preferred');
+		expect(
+			resolveComposerKeydownAction(prototypeKeydownEvent({ metaKey: true }), {
+				sendByShiftEnter: false,
+				steerWithCtrlEnter: false,
+			}),
+		).toBe('submit');
+		expect(
+			resolveComposerKeydownAction(shiftEnter, {
+				sendByShiftEnter: false,
+				steerWithCtrlEnter: true,
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				softKeyboardVisible: false,
+			}),
+		).toBe('submit');
+		expect(
+			resolveComposerKeydownAction(prototypeKeydownEvent({ shiftKey: true, isComposing: true }), {
+				sendByShiftEnter: true,
+				steerWithCtrlEnter: true,
+			}),
 		).toBe('newline');
 	});
 });

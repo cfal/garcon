@@ -9,7 +9,6 @@ import {
 	observeUiZoomScale,
 	parseDisplayDensityPreference,
 	parseUiZoomPreference,
-	readDisplayDensityScale,
 	readUiZoomScale,
 	uiZoomScale,
 } from '../display-scale.js';
@@ -46,7 +45,6 @@ describe('display scale preferences', () => {
 
 	it('reads and observes zoom and density scale from root attributes', async () => {
 		expect(readUiZoomScale(document)).toBe(1);
-		expect(readDisplayDensityScale(document)).toBe(1);
 		const observedZoom: number[] = [];
 		const observedMetrics: Array<{ uiScale: number; densityScale: number }> = [];
 		const stopZoom = observeUiZoomScale(document, (scale) => observedZoom.push(scale));
@@ -58,9 +56,10 @@ describe('display scale preferences', () => {
 			await Promise.resolve();
 			expect(observedZoom.at(-1)).toBeCloseTo(0.8);
 			expect(observedMetrics.at(-1)).toEqual({ uiScale: 0.8, densityScale: 1 });
+			const zoomEmissionsBeforeDensity = observedZoom.length;
 			document.documentElement.setAttribute('data-display-density', 'compact');
 			await Promise.resolve();
-			expect(observedZoom.at(-1)).toBeCloseTo(0.8);
+			expect(observedZoom).toHaveLength(zoomEmissionsBeforeDensity);
 			expect(observedMetrics.at(-1)).toEqual({ uiScale: 0.8, densityScale: 0.85 });
 		} finally {
 			stopZoom();

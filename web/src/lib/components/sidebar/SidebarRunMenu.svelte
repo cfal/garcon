@@ -97,12 +97,8 @@
 
 	export function handleRightClick(event: MouseEvent): void {
 		if (event.defaultPrevented) return;
-		if (busy) {
-			event.preventDefault();
-			return;
-		}
 		event.preventDefault();
-		if (!itemEl) return;
+		if (busy || !itemEl) return;
 		const rect = itemEl.getBoundingClientRect();
 		menuFocusReturnTarget = null;
 		rightClickPos = { x: event.clientX - rect.left, y: event.clientY - rect.top };

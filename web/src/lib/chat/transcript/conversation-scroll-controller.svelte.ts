@@ -224,7 +224,6 @@ export class ConversationScrollController {
 		}
 	}
 
-	noteNativeWheelScroll(): void { this.#nativeScrollSettlement.noteWheel(); }
 	noteNativeTouchLifecycle(phase: ConversationNativeTouchPhase): void { this.#nativeScrollSettlement.noteTouch(phase); }
 
 	finishDirectionlessUserScrollIntent(): void {
@@ -242,7 +241,8 @@ export class ConversationScrollController {
 		direction: TranscriptPageDirection | null = null,
 		source: UserScrollIntentSource = 'other',
 	): void {
-		if (source === 'other') this.cancelNativeScroll();
+		if (source === 'native-wheel') this.#nativeScrollSettlement.noteWheel();
+		else if (source === 'other') this.cancelNativeScroll();
 		this.#deferredLiveEdgeIntent = null;
 		this.#nativeScrollHandoff = null;
 		const cancellation = this.deps.getViewport()?.cancelForUserIntent(direction);

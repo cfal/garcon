@@ -2,6 +2,7 @@ import {
 	computeEffectiveViewportWidth,
 	computeMobileViewportMetrics,
 	computeMobileViewportWidthMetrics,
+	normalizeScale,
 	type MobileViewportMetrics,
 	type MobileViewportWidthMetrics,
 } from './mobile-viewport';
@@ -20,6 +21,12 @@ const HORIZONTAL_OVERRIDE_PROPS = [
 	'--app-viewport-offset-left',
 	'--app-viewport-inset-right',
 	'--app-viewport-center-x',
+] as const;
+
+const ALL_OVERRIDE_PROPS = [
+	...VERTICAL_OVERRIDE_PROPS,
+	...HORIZONTAL_OVERRIDE_PROPS,
+	'--app-shell-transform',
 ] as const;
 
 const NON_TEXT_INPUT_TYPES = new Set([
@@ -47,6 +54,19 @@ interface RawGeometrySnapshot {
 	scrollX: number;
 	scrollY: number;
 	editableFocused: boolean;
+}
+
+interface MobileViewportFrame {
+	metrics: MobileViewportMetrics;
+	widthMetrics: MobileViewportWidthMetrics;
+	scale: number;
+}
+
+interface ViewportTransitionOptions {
+	viewport: VisualViewport | null;
+	onTransition: () => void;
+	onScroll?: () => void;
+	onVisibilityChange?: () => void;
 }
 
 function finiteOrZero(value: unknown): number {
@@ -94,6 +114,73 @@ function sameRawGeometry(a: RawGeometrySnapshot, b: RawGeometrySnapshot): boolea
 	);
 }
 
+function createSettleProbes(onProbe: () => void, isBlocked?: () => boolean) {
+	let timers: ReturnType<typeof setTimeout>[] = [];
+
+	function clear() {
+		for (const timer of timers) clearTimeout(timer);
+		timers = [];
+	}
+
+	function schedule() {
+		clear();
+		if (isBlocked?.()) return;
+		timers = SETTLE_DELAYS_MS.map((delayMs) =>
+			setTimeout(() => {
+				if (isBlocked?.()) return;
+				onProbe();
+			}, delayMs),
+		);
+	}
+
+	return { schedule, clear };
+}
+
+function listenForViewportTransitions({
+	viewport,
+	onTransition,
+	onScroll,
+	onVisibilityChange,
+}: ViewportTransitionOptions): { signal: AbortSignal; dispose: () => void } {
+	const controller = new AbortController();
+	const { signal } = controller;
+	const orientation =
+		typeof window.screen?.orientation?.addEventListener === 'function'
+			? window.screen.orientation
+			: null;
+	const rootElement = typeof document !== 'undefined' ? document.documentElement : null;
+	let resizeObserver: ResizeObserver | null = null;
+	if (typeof ResizeObserver !== 'undefined' && rootElement) {
+		resizeObserver = new ResizeObserver(onTransition);
+		resizeObserver.observe(rootElement);
+	}
+
+	function handleVisibilityChange() {
+		onVisibilityChange?.();
+		if (document.visibilityState === 'visible') onTransition();
+	}
+
+	window.addEventListener('resize', onTransition, { signal });
+	window.addEventListener('orientationchange', onTransition, { signal });
+	window.addEventListener('pageshow', onTransition, { signal });
+	orientation?.addEventListener('change', onTransition, { signal });
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', handleVisibilityChange, { signal });
+	}
+	viewport?.addEventListener('resize', onTransition, { signal });
+	if (onScroll) viewport?.addEventListener('scroll', onScroll, { signal });
+
+	return {
+		signal,
+		dispose: () => {
+			viewport?.removeEventListener('resize', onTransition);
+			if (onScroll) viewport?.removeEventListener('scroll', onScroll);
+			controller.abort();
+			resizeObserver?.disconnect();
+		},
+	};
+}
+
 export function measureEffectiveViewportWidth(): number | undefined {
 	if (typeof window === 'undefined') return undefined;
 	return computeEffectiveViewportWidth({
@@ -106,19 +193,7 @@ export function measureEffectiveViewportWidth(): number | undefined {
 
 export function bindViewportWidth(onWidth: (width: number) => void): (() => void) | undefined {
 	if (typeof window === 'undefined') return undefined;
-	const viewport = window.visualViewport ?? null;
-	const orientation =
-		typeof window.screen?.orientation?.addEventListener === 'function'
-			? window.screen.orientation
-			: null;
-	const rootElement = typeof document !== 'undefined' ? document.documentElement : null;
 	let lastWidth = measureEffectiveViewportWidth();
-	let settleTimers: ReturnType<typeof setTimeout>[] = [];
-
-	function clearSettleTimers() {
-		for (const timer of settleTimers) clearTimeout(timer);
-		settleTimers = [];
-	}
 
 	function syncWidth() {
 		const next = measureEffectiveViewportWidth();
@@ -128,68 +203,22 @@ export function bindViewportWidth(onWidth: (width: number) => void): (() => void
 		}
 	}
 
-	function scheduleSettleProbes() {
-		clearSettleTimers();
-		settleTimers = SETTLE_DELAYS_MS.map((delayMs) =>
-			setTimeout(() => {
-				syncWidth();
-			}, delayMs),
-		);
-	}
+	const probes = createSettleProbes(syncWidth);
 
 	function handleTransition() {
 		syncWidth();
-		scheduleSettleProbes();
+		probes.schedule();
 	}
 
-	function handleVisibilityChange() {
-		if (document.visibilityState === 'visible') handleTransition();
-	}
-
-	let resizeObserver: ResizeObserver | null = null;
-	if (typeof ResizeObserver !== 'undefined' && rootElement) {
-		resizeObserver = new ResizeObserver(handleTransition);
-		resizeObserver.observe(rootElement);
-	}
-
-	window.addEventListener('resize', handleTransition);
-	window.addEventListener('orientationchange', handleTransition);
-	window.addEventListener('pageshow', handleTransition);
-	orientation?.addEventListener('change', handleTransition);
-	if (typeof document !== 'undefined') {
-		document.addEventListener('visibilitychange', handleVisibilityChange);
-	}
-	viewport?.addEventListener('resize', handleTransition);
+	const transitions = listenForViewportTransitions({
+		viewport: window.visualViewport ?? null,
+		onTransition: handleTransition,
+	});
 
 	return () => {
-		clearSettleTimers();
-		resizeObserver?.disconnect();
-		window.removeEventListener('resize', handleTransition);
-		window.removeEventListener('orientationchange', handleTransition);
-		window.removeEventListener('pageshow', handleTransition);
-		orientation?.removeEventListener('change', handleTransition);
-		if (typeof document !== 'undefined') {
-			document.removeEventListener('visibilitychange', handleVisibilityChange);
-		}
-		viewport?.removeEventListener('resize', handleTransition);
+		probes.clear();
+		transitions.dispose();
 	};
-}
-
-interface MobileViewportFrame {
-	metrics: MobileViewportMetrics;
-	widthMetrics: MobileViewportWidthMetrics;
-	scale: number;
-}
-
-interface MobileViewportEventHandlers {
-	onTransition: () => void;
-	onScroll: () => void;
-	onVisibilityChange: () => void;
-	onFocusIn: () => void;
-	onFocusOut: () => void;
-	onPointerDown: (event: PointerEvent) => void;
-	onPointerRelease: (event: PointerEvent) => void;
-	onWindowBlur: () => void;
 }
 
 function readRawViewportSnapshot(viewport: VisualViewport): RawGeometrySnapshot {
@@ -208,88 +237,62 @@ function readRawViewportSnapshot(viewport: VisualViewport): RawGeometrySnapshot 
 	};
 }
 
-function removeRootStyleProperties(props: readonly string[]): void {
+function clearViewportOverrides(): void {
 	if (typeof document === 'undefined') return;
 	const style = document.documentElement.style;
-	for (const prop of props) style.removeProperty(prop);
-}
-
-function clearMobileViewportOverrides(): void {
-	removeRootStyleProperties(VERTICAL_OVERRIDE_PROPS);
-	removeRootStyleProperties(HORIZONTAL_OVERRIDE_PROPS);
-	if (typeof document !== 'undefined') {
-		document.documentElement.style.removeProperty('--app-shell-transform');
-	}
+	for (const prop of ALL_OVERRIDE_PROPS) style.removeProperty(prop);
 }
 
 function computeMobileViewportFrame(
-	viewport: VisualViewport,
+	raw: RawGeometrySnapshot,
 	previousAppHeight: number | null,
 ): MobileViewportFrame {
-	const innerHeight = window.innerHeight;
-	const visualHeight = viewport.height;
-	const visualOffsetTop = viewport.offsetTop;
-	const visualScale = viewport.scale;
-	const scale =
-		typeof visualScale === 'number' && Number.isFinite(visualScale) && visualScale > 0
-			? Math.max(1, visualScale)
-			: 1;
-
 	const widthMetrics = computeMobileViewportWidthMetrics({
-		windowInnerWidth: window.innerWidth,
-		documentClientWidth: readDocumentClientWidth(),
-		visualViewportWidth: viewport.width,
-		visualViewportOffsetLeft: viewport.offsetLeft,
-		visualViewportScale: visualScale,
+		windowInnerWidth: raw.innerWidth,
+		documentClientWidth: raw.clientWidth,
+		visualViewportWidth: raw.visualWidth,
+		visualViewportOffsetLeft: raw.visualOffsetLeft,
+		visualViewportScale: raw.visualScale,
 	});
-
-	const editableFocused = isEditableElementFocused();
 	const metrics = computeMobileViewportMetrics({
-		visualViewportHeight: visualHeight,
-		visualViewportOffsetTop: visualOffsetTop,
-		visualViewportScale: visualScale,
-		windowInnerHeight: innerHeight,
+		visualViewportHeight: raw.visualHeight,
+		visualViewportOffsetTop: raw.visualOffsetTop,
+		visualViewportScale: raw.visualScale,
+		windowInnerHeight: raw.innerHeight,
 		previousAppHeight,
-		editableFocused,
+		editableFocused: raw.editableFocused,
 	});
-
-	return { metrics, widthMetrics, scale };
+	return { metrics, widthMetrics, scale: normalizeScale(raw.visualScale) };
 }
 
-function applyVerticalViewportOverrides(
-	style: CSSStyleDeclaration | null,
-	metrics: MobileViewportMetrics,
-): void {
-	if (!metrics.viewportOccluded) {
-		removeRootStyleProperties(VERTICAL_OVERRIDE_PROPS);
-	} else if (style) {
-		style.setProperty('--app-height', `${metrics.appHeight}px`);
-		style.setProperty('--app-shell-height', `${metrics.appHeight}px`);
-		style.setProperty('--app-viewport-offset-top', `${metrics.viewportOffsetTop}px`);
-		style.setProperty('--app-viewport-center-y', `${metrics.viewportCenterY}px`);
-	}
+function removeStyleProperties(style: CSSStyleDeclaration, props: readonly string[]): void {
+	for (const prop of props) style.removeProperty(prop);
 }
 
-function applyHorizontalViewportOverrides(
-	style: CSSStyleDeclaration | null,
-	widthMetrics: MobileViewportWidthMetrics,
-): void {
-	if (widthMetrics.constrainedWidth === null) {
-		removeRootStyleProperties(HORIZONTAL_OVERRIDE_PROPS);
-	} else if (style) {
-		style.setProperty('--app-width', `${widthMetrics.constrainedWidth}px`);
-		style.setProperty('--app-viewport-offset-left', `${widthMetrics.viewportOffsetLeft}px`);
-		style.setProperty('--app-viewport-inset-right', `${widthMetrics.viewportInsetRight}px`);
-		style.setProperty('--app-viewport-center-x', `${widthMetrics.viewportCenterX}px`);
-	}
-}
-
-function applyShellTransformOverride(
+function applyViewportOverrides(
 	style: CSSStyleDeclaration | null,
 	metrics: MobileViewportMetrics,
 	widthMetrics: MobileViewportWidthMetrics,
 ): void {
 	if (!style) return;
+	if (metrics.viewportOccluded) {
+		style.setProperty('--app-height', `${metrics.appHeight}px`);
+		style.setProperty('--app-shell-height', `${metrics.appHeight}px`);
+		style.setProperty('--app-viewport-offset-top', `${metrics.viewportOffsetTop}px`);
+		style.setProperty('--app-viewport-center-y', `${metrics.viewportCenterY}px`);
+	} else {
+		removeStyleProperties(style, VERTICAL_OVERRIDE_PROPS);
+	}
+
+	if (widthMetrics.constrainedWidth !== null) {
+		style.setProperty('--app-width', `${widthMetrics.constrainedWidth}px`);
+		style.setProperty('--app-viewport-offset-left', `${widthMetrics.viewportOffsetLeft}px`);
+		style.setProperty('--app-viewport-inset-right', `${widthMetrics.viewportInsetRight}px`);
+		style.setProperty('--app-viewport-center-x', `${widthMetrics.viewportCenterX}px`);
+	} else {
+		removeStyleProperties(style, HORIZONTAL_OVERRIDE_PROPS);
+	}
+
 	const tx = widthMetrics.constrainedWidth !== null ? widthMetrics.viewportOffsetLeft : 0;
 	const ty = metrics.viewportOccluded ? metrics.viewportOffsetTop : 0;
 	if (tx > 0 || ty > 0) {
@@ -303,53 +306,16 @@ function resetUnoccludedWindowScroll(
 	metrics: MobileViewportMetrics,
 	widthMetrics: MobileViewportWidthMetrics,
 	scale: number,
+	raw: RawGeometrySnapshot,
 ): void {
-	const scrollX = finiteOrZero(window.scrollX);
-	const scrollY = finiteOrZero(window.scrollY);
-	const targetScrollX = widthMetrics.constrainedWidth === null ? 0 : scrollX;
-	if (!metrics.viewportOccluded && scale === 1 && (scrollX !== targetScrollX || scrollY !== 0)) {
+	const targetScrollX = widthMetrics.constrainedWidth === null ? 0 : raw.scrollX;
+	if (
+		!metrics.viewportOccluded &&
+		scale === 1 &&
+		(raw.scrollX !== targetScrollX || raw.scrollY !== 0)
+	) {
 		window.scrollTo?.(targetScrollX, 0);
 	}
-}
-
-function subscribeMobileViewportEvents(
-	viewport: VisualViewport,
-	orientation: ScreenOrientation | null,
-	handlers: MobileViewportEventHandlers,
-): () => void {
-	viewport.addEventListener('resize', handlers.onTransition);
-	viewport.addEventListener('scroll', handlers.onScroll);
-	window.addEventListener('resize', handlers.onTransition);
-	window.addEventListener('orientationchange', handlers.onTransition);
-	window.addEventListener('pageshow', handlers.onTransition);
-	window.addEventListener('pointerdown', handlers.onPointerDown, true);
-	window.addEventListener('pointerup', handlers.onPointerRelease, true);
-	window.addEventListener('pointercancel', handlers.onPointerRelease, true);
-	window.addEventListener('blur', handlers.onWindowBlur);
-	orientation?.addEventListener('change', handlers.onTransition);
-	if (typeof document !== 'undefined') {
-		document.addEventListener('visibilitychange', handlers.onVisibilityChange);
-		document.addEventListener('focusin', handlers.onFocusIn);
-		document.addEventListener('focusout', handlers.onFocusOut);
-	}
-
-	return () => {
-		viewport.removeEventListener('resize', handlers.onTransition);
-		viewport.removeEventListener('scroll', handlers.onScroll);
-		window.removeEventListener('resize', handlers.onTransition);
-		window.removeEventListener('orientationchange', handlers.onTransition);
-		window.removeEventListener('pageshow', handlers.onTransition);
-		window.removeEventListener('pointerdown', handlers.onPointerDown, true);
-		window.removeEventListener('pointerup', handlers.onPointerRelease, true);
-		window.removeEventListener('pointercancel', handlers.onPointerRelease, true);
-		window.removeEventListener('blur', handlers.onWindowBlur);
-		orientation?.removeEventListener('change', handlers.onTransition);
-		if (typeof document !== 'undefined') {
-			document.removeEventListener('visibilitychange', handlers.onVisibilityChange);
-			document.removeEventListener('focusin', handlers.onFocusIn);
-			document.removeEventListener('focusout', handlers.onFocusOut);
-		}
-	};
 }
 
 export function bindMobileViewport(
@@ -357,107 +323,121 @@ export function bindMobileViewport(
 ): (() => void) | undefined {
 	if (typeof window === 'undefined' || !window.visualViewport) return;
 	const viewport = window.visualViewport;
-	const orientation =
-		typeof window.screen?.orientation?.addEventListener === 'function'
-			? window.screen.orientation
-			: null;
 	let frameId: number | null = null;
-	let previousAppHeight: number | null = null;
+	let lastAppliedMetrics: MobileViewportMetrics | null = null;
 	let lastRawSnapshot: RawGeometrySnapshot | null = null;
-	let settleTimers: ReturnType<typeof setTimeout>[] = [];
+	let releaseSuppressed = false;
 	const activePointers = new Set<number>();
-
-	function clearSettleTimers() {
-		for (const timer of settleTimers) clearTimeout(timer);
-		settleTimers = [];
-	}
-
-	function applyViewportMetrics() {
-		frameId = null;
-		const { metrics, widthMetrics, scale } = computeMobileViewportFrame(
-			viewport,
-			previousAppHeight,
-		);
-		previousAppHeight = metrics.appHeight;
-		onMetrics(metrics);
-
-		const style = typeof document !== 'undefined' ? document.documentElement.style : null;
-		applyVerticalViewportOverrides(style, metrics);
-		applyHorizontalViewportOverrides(style, widthMetrics);
-		applyShellTransformOverride(style, metrics, widthMetrics);
-		resetUnoccludedWindowScroll(metrics, widthMetrics, scale);
-
-		lastRawSnapshot = readRawViewportSnapshot(viewport);
-	}
 
 	function scheduleViewportMetrics() {
 		if (frameId !== null) return;
 		frameId = requestAnimationFrame(applyViewportMetrics);
 	}
 
-	function scheduleSettleProbes() {
-		clearSettleTimers();
-		if (activePointers.size > 0) return;
-		settleTimers = SETTLE_DELAYS_MS.map((delayMs) =>
-			setTimeout(() => {
-				if (activePointers.size > 0) return;
-				const current = readRawViewportSnapshot(viewport);
-				if (!lastRawSnapshot || !sameRawGeometry(current, lastRawSnapshot)) {
-					scheduleViewportMetrics();
-				}
-			}, delayMs),
+	function applyViewportMetrics() {
+		frameId = null;
+		const raw = readRawViewportSnapshot(viewport);
+		const { metrics, widthMetrics, scale } = computeMobileViewportFrame(
+			raw,
+			lastAppliedMetrics?.appHeight ?? null,
 		);
+		const windowResized =
+			!lastRawSnapshot ||
+			raw.innerHeight !== lastRawSnapshot.innerHeight ||
+			raw.innerWidth !== lastRawSnapshot.innerWidth;
+		if (
+			activePointers.size > 0 &&
+			lastAppliedMetrics?.viewportOccluded === true &&
+			!metrics.viewportOccluded &&
+			!metrics.keyboardVisible &&
+			!windowResized
+		) {
+			releaseSuppressed = true;
+			applyViewportOverrides(
+				typeof document !== 'undefined' ? document.documentElement.style : null,
+				lastAppliedMetrics,
+				widthMetrics,
+			);
+			return;
+		}
+
+		releaseSuppressed = false;
+		lastAppliedMetrics = metrics;
+		onMetrics(metrics);
+		const style = typeof document !== 'undefined' ? document.documentElement.style : null;
+		applyViewportOverrides(style, metrics, widthMetrics);
+		resetUnoccludedWindowScroll(metrics, widthMetrics, scale, raw);
+		lastRawSnapshot = raw;
 	}
 
-	function handleViewportTransition() {
+	const probes = createSettleProbes(
+		() => {
+			const current = readRawViewportSnapshot(viewport);
+			if (!lastRawSnapshot || !sameRawGeometry(current, lastRawSnapshot)) {
+				scheduleViewportMetrics();
+			}
+		},
+		() => activePointers.size > 0,
+	);
+
+	function handleTransition() {
 		scheduleViewportMetrics();
-		scheduleSettleProbes();
+		probes.schedule();
 	}
 
-	function handleVisibilityChange() {
-		activePointers.clear();
-		if (document.visibilityState === 'visible') handleViewportTransition();
+	function handleReleaseRecheck() {
+		probes.schedule();
+		if (releaseSuppressed) scheduleViewportMetrics();
 	}
 
 	function handleFocusIn() {
 		if (isEditableElementFocused() && (!lastRawSnapshot || !lastRawSnapshot.editableFocused)) {
 			scheduleViewportMetrics();
 		}
-		scheduleSettleProbes();
+		probes.schedule();
 	}
 
 	function handlePointerDown(event: PointerEvent) {
 		activePointers.add(event.pointerId);
-		clearSettleTimers();
+		probes.clear();
 	}
 
 	function handlePointerRelease(event: PointerEvent) {
 		if (!activePointers.delete(event.pointerId)) return;
-		if (activePointers.size === 0) scheduleSettleProbes();
+		if (activePointers.size === 0) handleReleaseRecheck();
 	}
 
 	function handleWindowBlur() {
 		if (activePointers.size === 0) return;
 		activePointers.clear();
-		scheduleSettleProbes();
+		handleReleaseRecheck();
 	}
 
 	scheduleViewportMetrics();
-	const unsubscribeEvents = subscribeMobileViewportEvents(viewport, orientation, {
-		onTransition: handleViewportTransition,
+	const transitions = listenForViewportTransitions({
+		viewport,
+		onTransition: handleTransition,
 		onScroll: scheduleViewportMetrics,
-		onVisibilityChange: handleVisibilityChange,
-		onFocusIn: handleFocusIn,
-		onFocusOut: scheduleSettleProbes,
-		onPointerDown: handlePointerDown,
-		onPointerRelease: handlePointerRelease,
-		onWindowBlur: handleWindowBlur,
+		onVisibilityChange: () => {
+			activePointers.clear();
+		},
 	});
+	const { signal } = transitions;
+	const captureOptions = { signal, capture: true };
+	window.addEventListener('pointerdown', handlePointerDown, captureOptions);
+	window.addEventListener('pointerup', handlePointerRelease, captureOptions);
+	window.addEventListener('pointercancel', handlePointerRelease, captureOptions);
+	window.addEventListener('blur', handleWindowBlur, { signal });
+	if (typeof document !== 'undefined') {
+		document.addEventListener('focusin', handleFocusIn, { signal });
+		document.addEventListener('focusout', probes.schedule, { signal });
+	}
+
 	return () => {
 		if (frameId !== null) cancelAnimationFrame(frameId);
-		clearSettleTimers();
+		probes.clear();
 		activePointers.clear();
-		unsubscribeEvents();
-		clearMobileViewportOverrides();
+		transitions.dispose();
+		clearViewportOverrides();
 	};
 }

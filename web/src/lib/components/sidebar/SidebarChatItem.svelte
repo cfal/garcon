@@ -147,6 +147,10 @@
 		restorePendingComposerFocusOnClick();
 	}
 
+	function handleItemMouseDown(event: MouseEvent): void {
+		if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
+	}
+
 	function requestDelete() {
 		onDeleteChat(session);
 	}
@@ -338,9 +342,7 @@
 					isSingleLineLayout && 'py-0.5',
 				)}
 				style={`padding-left:${contentInset}px;`}
-				onmousedown={(event) => {
-					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
-				}}
+				onmousedown={handleItemMouseDown}
 				onclick={handleItemClick}
 				oncontextmenu={handleRightClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
@@ -384,9 +386,7 @@
 					isMultiSelectMode && isMultiSelected && 'bg-primary/8',
 				)}
 				style={`padding-left:${contentInset}px;`}
-				onmousedown={(event) => {
-					if (!isMultiSelectMode) preserveComposerFocusOnMouseDown(event);
-				}}
+				onmousedown={handleItemMouseDown}
 				onclick={handleItemClick}
 				role={isMultiSelectMode ? 'checkbox' : undefined}
 				aria-checked={isMultiSelectMode ? isMultiSelected : undefined}

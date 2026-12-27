@@ -26,6 +26,18 @@ async function openSidebarDisplay(page: Page): Promise<Locator> {
   return page.getByRole('dialog', { name: 'Configure sidebar', exact: true });
 }
 
+async function setDisplayDensity(page: Page, density: 'compact' | 'default'): Promise<void> {
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+  const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
+  await settingsDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
+  await settingsDialog
+    .getByRole('combobox', { name: 'Display density', exact: true })
+    .selectOption(density);
+  await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await browserExpect(settingsDialog).toHaveCount(0);
+}
+
 async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
   await dialog.getByRole('tab', { name: 'Grouping', exact: true }).click();
@@ -613,24 +625,9 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
       await expectRowGeometry(row, true);
 
       phase('checking detailed row geometry in compact density');
-      await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-      const settingsDialog = page.getByRole('dialog', { name: 'Settings' });
-      await settingsDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
-      await settingsDialog
-        .getByRole('combobox', { name: 'Display density', exact: true })
-        .selectOption('compact');
-      await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await browserExpect(settingsDialog).toHaveCount(0);
+      await setDisplayDensity(page, 'compact');
       await expectRowGeometry(row, true);
-      await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
-      await settingsDialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
-      await settingsDialog
-        .getByRole('combobox', { name: 'Display density', exact: true })
-        .selectOption('default');
-      await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
-      await browserExpect(settingsDialog).toHaveCount(0);
+      await setDisplayDensity(page, 'default');
 
       phase('switching chats without remounting the composer');
       await page.setViewportSize({ width: 1440, height: 900 });

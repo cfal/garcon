@@ -376,7 +376,6 @@
 		const viewport = conversationViewport;
 		if (!element || !isVisible) return;
 		const stop = observeConversationViewportScrollGestures(element, (intent) => {
-			if (intent.nativeWheel) panel.scroll.noteNativeWheelScroll();
 			if (intent.touch !== null) panel.scroll.noteNativeTouchLifecycle(intent.touch);
 			if (intent.contact === 'end') {
 				panel.scroll.finishDirectionlessUserScrollIntent();

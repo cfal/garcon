@@ -189,7 +189,7 @@
 						align="start"
 						collisionPadding={8}
 						aria-label={m.chat_new_chat_pinned_paths_other_executors()}
-						class="w-[min(26rem,calc(var(--app-width,100vw)-1rem))] max-h-(--bits-popover-content-available-height) overflow-y-auto p-3"
+						class="w-[26rem] max-h-(--bits-popover-content-available-height) overflow-y-auto p-3"
 					>
 						{@render pickerContent()}
 					</Popover.Content>

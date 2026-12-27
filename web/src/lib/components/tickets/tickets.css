@@ -736,7 +736,6 @@ select.ticket-input {
 	gap: calc(var(--spacing) * 1.25);
 }
 .ticket-dialog {
-	max-height: calc(var(--app-height, 100dvh) - 2rem);
 	overflow-y: auto;
 	scrollbar-gutter: stable;
 	font-size: calc(0.8125rem * var(--interface-font-scale, 1));

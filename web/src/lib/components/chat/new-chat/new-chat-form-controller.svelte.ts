@@ -202,7 +202,6 @@ export class NewChatFormController {
 				steerWithCtrlEnter: false,
 				isMobile: this.isMobile,
 				softKeyboardVisible: this.#options.appShell.keyboardHeight > 0,
-				allowModEnterSubmit: true,
 			}) === 'submit';
 		if (this.composer.transformPending) {
 			if (submitOnEnter) event.preventDefault();

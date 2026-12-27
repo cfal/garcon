@@ -626,7 +626,6 @@ describe('ConversationScrollController', () => {
 	it('cancels navigation immediately while native wheel momentum continues', () => {
 		vi.useFakeTimers();
 		const { controller, viewport } = controllerFixture();
-		controller.noteNativeWheelScroll();
 		controller.noteUserScrollIntent('earlier', 'native-wheel');
 		expect(viewport.cancelForUserIntent).toHaveBeenCalledWith('earlier');
 		expect(viewport.setNativeScrollActivity.mock.calls).toEqual([['coasting']]);
@@ -658,17 +657,13 @@ describe('ConversationScrollController', () => {
 		});
 
 		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('move');
-		else fixture.controller.noteNativeWheelScroll();
 		fixture.controller.noteUserScrollIntent('earlier', source);
 		const request = fixture.controller.requestPage('earlier', 'scroll');
 
 		expect(loadEarlierPage).toHaveBeenCalledOnce();
 		expect(applied).toBe(false);
 		if (source === 'native-touch') fixture.controller.noteNativeTouchLifecycle('end');
-		else {
-			fixture.controller.noteNativeWheelScroll();
-			fixture.controller.noteUserScrollIntent('earlier', source);
-		}
+		else fixture.controller.noteUserScrollIntent('earlier', source);
 		await vi.advanceTimersByTimeAsync(NATIVE_SCROLL_SETTLE_DELAY_MS - 1);
 		expect(applied).toBe(false);
 

@@ -91,7 +91,7 @@
 
 <Dialog.Root open requestClose={handleCloseRequest}>
 	<Dialog.Content
-		class="flex h-[calc(var(--app-height,100dvh)-1rem)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[calc(var(--app-width,100%)-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),48rem)] sm:max-h-[calc(var(--app-height,100dvh)-1rem)] sm:max-w-4xl"
+		class="flex h-[calc(var(--app-height,100dvh)-1rem)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[calc(var(--app-width,100%)-1rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[min(calc(var(--app-height,100dvh)*0.8),48rem)] sm:max-w-4xl"
 		showCloseButton={false}
 		onOpenAutoFocus={(event) => {
 			event.preventDefault();
@@ -132,43 +132,43 @@
 				</div>
 
 				<div class="shrink-0 border-t border-border bg-muted/40 px-5 py-3 sm:px-6">
-				<div class="text-xs font-medium text-foreground">
-					{m.settings_generation_prompt_legend_title()}
-				</div>
-				<div class="mt-1 flex flex-col gap-1 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-5">
-					{#if kind === 'commit-message'}
-						<div>
-							<code class="font-mono text-foreground">{COMMIT_MESSAGE_FILES_TOKEN}</code>
-							{m.settings_commit_prompt_legend_files()}
-						</div>
-						<div>
-							<code class="font-mono text-foreground">{COMMIT_MESSAGE_DIFF_TOKEN}</code>
-							{m.settings_commit_prompt_legend_diff()}
-						</div>
-					{:else if kind === 'ticket-chat'}
-						<div>
-							<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.id}</code>
-							{m.settings_ticket_chat_prompt_legend_id()}
-						</div>
-						<div>
-							<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.title}</code>
-							{m.settings_ticket_chat_prompt_legend_title()}
-						</div>
-						<div>
-							<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.project}</code>
-							{m.settings_ticket_chat_prompt_legend_project()}
-						</div>
-						<div>
-							<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.description}</code>
-							{m.settings_ticket_chat_prompt_legend_description()}
-						</div>
-					{:else}
-						<div>
-							<code class="font-mono text-foreground">{PROMPT_REFINEMENT_USER_PROMPT_TOKEN}</code>
-							{m.settings_prompt_refinement_prompt_legend_user_prompt()}
-						</div>
-					{/if}
-				</div>
+					<div class="text-xs font-medium text-foreground">
+						{m.settings_generation_prompt_legend_title()}
+					</div>
+					<div class="mt-1 flex flex-col gap-1 text-xs text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-5">
+						{#if kind === 'commit-message'}
+							<div>
+								<code class="font-mono text-foreground">{COMMIT_MESSAGE_FILES_TOKEN}</code>
+								{m.settings_commit_prompt_legend_files()}
+							</div>
+							<div>
+								<code class="font-mono text-foreground">{COMMIT_MESSAGE_DIFF_TOKEN}</code>
+								{m.settings_commit_prompt_legend_diff()}
+							</div>
+						{:else if kind === 'ticket-chat'}
+							<div>
+								<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.id}</code>
+								{m.settings_ticket_chat_prompt_legend_id()}
+							</div>
+							<div>
+								<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.title}</code>
+								{m.settings_ticket_chat_prompt_legend_title()}
+							</div>
+							<div>
+								<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.project}</code>
+								{m.settings_ticket_chat_prompt_legend_project()}
+							</div>
+							<div>
+								<code class="font-mono text-foreground">{TICKET_CHAT_TOKENS.description}</code>
+								{m.settings_ticket_chat_prompt_legend_description()}
+							</div>
+						{:else}
+							<div>
+								<code class="font-mono text-foreground">{PROMPT_REFINEMENT_USER_PROMPT_TOKEN}</code>
+								{m.settings_prompt_refinement_prompt_legend_user_prompt()}
+							</div>
+						{/if}
+					</div>
 				</div>
 			</div>
 

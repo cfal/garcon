@@ -235,6 +235,25 @@ function setViewportWidth(width: number, dispatch = true): void {
 	if (dispatch) window.dispatchEvent(new Event('resize'));
 }
 
+function stubVisualViewport(
+	overrides: Partial<{
+		width: number;
+		height: number;
+		offsetTop: number;
+		offsetLeft: number;
+		scale: number;
+	}>,
+): VisualViewport {
+	const viewport = Object.assign(new EventTarget(), {
+		offsetTop: 0,
+		offsetLeft: 0,
+		scale: 1,
+		...overrides,
+	}) as VisualViewport;
+	vi.stubGlobal('visualViewport', viewport);
+	return viewport;
+}
+
 function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWorkspace {
 	shortcuts.userInteractionGeneration = 0;
 	const workspace = new AppShellBreakpointWorkspace();
@@ -1751,14 +1770,7 @@ describe('AppShell responsive workspace binding', () => {
 		async (trigger) => {
 			setViewportWidth(951, false);
 			vi.stubGlobal('innerHeight', 620);
-			const viewport = Object.assign(new EventTarget(), {
-				width: 951,
-				height: 620,
-				offsetTop: 0,
-				offsetLeft: 0,
-				scale: 1,
-			}) as VisualViewport;
-			vi.stubGlobal('visualViewport', viewport);
+			const viewport = stubVisualViewport({ width: 951, height: 620 });
 			const workspace = installContext();
 			render(AppShell);
 			await waitFor(() => expect(workspace.exitCalls).toBe(1));
@@ -1785,28 +1797,30 @@ describe('AppShell responsive workspace binding', () => {
 		setViewportWidth(669, false);
 		vi.stubGlobal('innerHeight', 902);
 		hoverMediaQuery.setMatches(false);
-		const viewport = Object.assign(new EventTarget(), {
-			width: 669,
-			height: 902,
-			offsetTop: 0,
-			offsetLeft: 0,
-			scale: 1,
-		}) as VisualViewport;
-		vi.stubGlobal('visualViewport', viewport);
+		const viewport = stubVisualViewport({ width: 585, height: 902, offsetLeft: 84 });
 		const workspace = installContext();
 		render(AppShell);
 		await waitFor(() => expect(workspace.enterCalls).toBe(1));
 		await waitFor(() => expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy());
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+		await waitFor(() =>
+			expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(
+				'translate3d(84px, 0px, 0)',
+			),
+		);
 
 		setViewportWidth(382, false);
 		vi.stubGlobal('innerHeight', 618);
-		Object.assign(viewport, { width: 382, height: 618, offsetTop: 0 });
+		Object.assign(viewport, { width: 382, height: 618, offsetLeft: 0, offsetTop: 0 });
 		viewport.dispatchEvent(new Event('resize'));
-
-		await waitFor(() =>
-			expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(''),
+		await new Promise<void>((resolve) =>
+			requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
 		);
+		await tick();
+
+		expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe('');
 		expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
+		expect(document.documentElement.style.getPropertyValue('--app-width')).toBe('');
 		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
 	});
 
@@ -1821,7 +1835,7 @@ describe('AppShell responsive workspace binding', () => {
 
 		expect(strip).not.toBeNull();
 		expect(shell.contains(strip)).toBe(false);
-		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+		expect(shell.classList.contains('pb-safe')).toBe(false);
 		expect(chatList.classList.contains('overflow-visible')).toBe(true);
 		expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(false);
 
@@ -1845,14 +1859,7 @@ describe('AppShell responsive workspace binding', () => {
 	it('fits the shell on focused accessory bar occlusion without adding desktop bottom safe-area padding', async () => {
 		setViewportWidth(1_024, false);
 		vi.stubGlobal('innerHeight', 1024);
-		const viewport = Object.assign(new EventTarget(), {
-			width: 1024,
-			height: 1024,
-			offsetTop: 0,
-			offsetLeft: 0,
-			scale: 1,
-		}) as VisualViewport;
-		vi.stubGlobal('visualViewport', viewport);
+		const viewport = stubVisualViewport({ width: 1024, height: 1024 });
 		const textarea = document.createElement('textarea');
 		document.body.appendChild(textarea);
 		onTestFinished(() => {
@@ -1863,7 +1870,7 @@ describe('AppShell responsive workspace binding', () => {
 		installContext();
 		const { container } = render(AppShell);
 		const shell = container.querySelector('.app-shell')!;
-		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+		expect(shell.classList.contains('pb-safe')).toBe(false);
 
 		textarea.focus();
 		Object.assign(viewport, { height: 969, offsetTop: 55 });
@@ -1876,6 +1883,6 @@ describe('AppShell responsive workspace binding', () => {
 		expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(
 			'translate3d(0px, 55px, 0)',
 		);
-		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
+		expect(shell.classList.contains('pb-safe')).toBe(false);
 	});
 });

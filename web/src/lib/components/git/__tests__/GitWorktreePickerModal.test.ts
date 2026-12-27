@@ -82,7 +82,7 @@ describe('GitWorktreePickerModal', () => {
 		const dialog = screen.getByRole('dialog', { name: 'Select worktree' });
 		const initialClassName = dialog.className;
 
-		expect(initialClassName).toContain('top-[var(--app-viewport-center-y)]');
+		expect(initialClassName).toContain('top-[var(--app-viewport-center-y,50%)]');
 		expect(initialClassName).toContain('h-[min(36rem,calc(var(--app-height)-1rem))]');
 		expect(initialClassName).toContain('w-[calc(var(--app-width,100%)-1rem)]');
 		expect(dialog.firstElementChild?.className).toContain('h-full');

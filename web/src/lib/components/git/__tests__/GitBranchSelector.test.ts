@@ -300,7 +300,8 @@ describe('GitBranchSelector switch-confirmation dialog', () => {
 		const branchText = within(
 			screen.getByRole('option', { name: new RegExp(longBranch) }),
 		).getByText(longBranch);
-		expect(menuClass).toContain('w-[min(36rem,calc(var(--app-width,100vw)-1rem))]');
+		expect(menuClass).toContain('w-[36rem]');
+		expect(menuClass).toContain('max-w-[calc(var(--app-width,100vw)-1rem)]');
 		expect(branchText.className).toContain('truncate');
 	});
 

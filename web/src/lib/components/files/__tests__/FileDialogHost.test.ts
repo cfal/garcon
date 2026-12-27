@@ -70,7 +70,7 @@ describe('FileDialogHost', () => {
 		);
 
 		expect(dialog.classList.contains('w-[var(--app-width,100%)]')).toBe(true);
-		expect(dialog.classList.contains('sm:max-w-none')).toBe(true);
+		expect(dialog.classList.contains('max-w-none')).toBe(true);
 		expect(dialog.classList.contains('sm:max-w-lg')).toBe(false);
 		rendered.unmount();
 	});

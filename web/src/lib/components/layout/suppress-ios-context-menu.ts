@@ -1,18 +1,14 @@
 import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 
+const ACTIVE_EDITABLE_SELECTOR =
+	'input, textarea, [contenteditable]:not([contenteditable="false"]), .cm-content';
 const NATIVE_CONTEXT_MENU_SELECTOR = [
-	'input',
-	'textarea',
+	ACTIVE_EDITABLE_SELECTOR,
 	'select',
-	'[contenteditable]:not([contenteditable="false"])',
-	'.cm-content',
 	'a[href]',
 	'img',
 	'.xterm',
 ].join(', ');
-
-const ACTIVE_EDITABLE_SELECTOR =
-	'input, textarea, [contenteditable]:not([contenteditable="false"]), .cm-content';
 const FOCUS_PRESERVING_OPTION_SELECTOR = '[role="listbox"], [role="option"]';
 const POINTER_FOCUS_OWNER_SELECTOR = '[data-owns-pointer-focus]';
 
@@ -72,13 +68,24 @@ function isComboboxOptionForFocusedInput(target: Element | null): boolean {
 	);
 }
 
-function clearSelectionAndBlurEditable(): void {
+function activeEditableElement(): HTMLElement | null {
 	const active = document.activeElement;
-	if (active instanceof HTMLElement && active.closest(ACTIVE_EDITABLE_SELECTOR)) {
-		active.blur();
-	}
+	return active instanceof HTMLElement && active.closest(ACTIVE_EDITABLE_SELECTOR) ? active : null;
+}
+
+function clearSelectionAndBlurEditable(): void {
+	activeEditableElement()?.blur();
 	const selection = window.getSelection();
 	if (selection && selection.rangeCount > 0) selection.removeAllRanges();
+}
+
+function hasSelectionToClearOnPointerDown(
+	selection: Selection | null,
+	activeEditable: boolean,
+): boolean {
+	if (!selection) return activeEditable;
+	if (selection.isCollapsed) return activeEditable || selection.rangeCount > 0;
+	return selection.rangeCount > 0 && isSelectionInsideEditable(selection);
 }
 
 export function bindIosContextMenuSuppression(override?: boolean): (() => void) | undefined {
@@ -93,15 +100,7 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 		if (isComboboxOptionForFocusedInput(target)) return;
 
 		const selection = window.getSelection();
-		const activeEditable =
-			document.activeElement instanceof HTMLElement &&
-			Boolean(document.activeElement.closest(ACTIVE_EDITABLE_SELECTOR));
-		if (
-			(selection &&
-				selection.rangeCount > 0 &&
-				(selection.isCollapsed || isSelectionInsideEditable(selection))) ||
-			(activeEditable && (!selection || selection.isCollapsed))
-		) {
+		if (hasSelectionToClearOnPointerDown(selection, activeEditableElement() !== null)) {
 			clearSelectionAndBlurEditable();
 		}
 	}
@@ -109,16 +108,12 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	function handleContextMenu(event: MouseEvent): void {
 		const target = targetElement(event.target);
 		if (target?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
-		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) {
-			if (!event.defaultPrevented) event.preventDefault();
+		const ownsPointerFocus = Boolean(target?.closest(POINTER_FOCUS_OWNER_SELECTOR));
+		if (!ownsPointerFocus && !event.defaultPrevented && hasSelectionAtTarget(event.target)) {
 			return;
 		}
-		if (!event.defaultPrevented && hasSelectionAtTarget(event.target)) return;
-		if (isComboboxOptionForFocusedInput(target)) {
-			if (!event.defaultPrevented) event.preventDefault();
-			return;
-		}
-		clearSelectionAndBlurEditable();
+		const preservesComboboxFocus = isComboboxOptionForFocusedInput(target);
+		if (!ownsPointerFocus && !preservesComboboxFocus) clearSelectionAndBlurEditable();
 		if (!event.defaultPrevented) event.preventDefault();
 	}
 

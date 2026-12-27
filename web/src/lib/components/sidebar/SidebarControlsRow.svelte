@@ -153,7 +153,6 @@
 			</DropdownMenuTrigger>
 			<DropdownMenuContent
 				align="end"
-				class="max-w-[calc(var(--app-width,100vw)-1rem)]"
 				inert={actionsHidden}
 				onCloseAutoFocus={handleMenuCloseFocus}
 			>
@@ -189,7 +188,7 @@
 							{m.sidebar_chats_reorder()}
 						</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent
-							class="w-56 max-w-[calc(var(--app-width,100vw)-1rem)]"
+							class="w-56"
 							side={narrowViewport.current ? 'bottom' : undefined}
 							collisionPadding={8}
 						>

@@ -58,6 +58,7 @@ describe('Dialog content focus restoration', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Open focus dialog' }));
 		const dialog = await screen.findByRole('dialog', { name: 'Focus restore dialog' });
 		expect(dialog.classList.contains('w-[calc(var(--app-width,100%)-2rem)]')).toBe(true);
+		expect(dialog.classList.contains('max-w-[calc(var(--app-width,100%)-2rem)]')).toBe(true);
 		expect(dialog.classList.contains('left-[var(--app-viewport-center-x,50%)]')).toBe(true);
 		expect(dialog.classList.contains('top-[var(--app-viewport-center-y,50%)]')).toBe(true);
 		expect(dialog.classList.contains('max-h-[calc(var(--app-height,100dvh)-2rem)]')).toBe(true);

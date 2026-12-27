@@ -80,9 +80,7 @@
 	const filePath = $derived(
 		surface?.type === 'file' ? files.get(surface.fileSessionId)?.fullPath : null,
 	);
-	const contentClass = $derived(
-		chatMetadata || filePath ? 'w-80 max-w-[calc(var(--app-width,100vw)-1rem)]' : 'w-64',
-	);
+	const wide = $derived(Boolean(chatMetadata || filePath));
 
 	function kindForSurface(targetSurfaceId: string): ActiveSurfaceKind {
 		const targetSurface = workspace.layout.surface(targetSurfaceId);
@@ -288,7 +286,7 @@
 	<DropdownMenuContent
 		usePointerBackdrop
 		align="end"
-		class={contentClass}
+		class={wide ? 'w-80' : 'w-64'}
 		data-workspace-window-menu={windowId}
 		data-workspace-window-tab-menu="dropdown"
 		getFocusReturnTarget={dropdownEscapeFocusTarget}
@@ -298,7 +296,7 @@
 	</DropdownMenuContent>
 {:else}
 	<ContextMenuContent
-		class={contentClass}
+		class={wide ? 'w-80 max-w-[calc(var(--app-width,100vw)-1rem)]' : 'w-64'}
 		data-workspace-window-tab-context-menu={surfaceId}
 		data-workspace-window-tab-menu="context"
 		onCloseAutoFocus={onContextMenuCloseAutoFocus}

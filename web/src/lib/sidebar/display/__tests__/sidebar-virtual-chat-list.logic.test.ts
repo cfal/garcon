@@ -66,34 +66,102 @@ describe('workflow sidebar row estimates', () => {
 		['detailed', DESKTOP_CHAT_ROW_HEIGHT],
 	] as const)('estimates workflow run rows like chat rows in %s layout', (layout, height) => {
 		const row = workflowRunRow();
-		expect(estimateSidebarVirtualRowSize(row, layout, false, 1)).toBe(height);
-		expect(estimateSidebarVirtualRowSize(row, layout, true, 1)).toBe(height + 18);
-		expect(estimateSidebarVirtualRowSize(row, layout, false, 1.25)).toBe(Math.ceil(height * 1.25));
-		expect(estimateSidebarVirtualRowSize(row, layout, false, 0.5)).toBe(height);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: layout,
+				showProjectPath: false,
+				chatFontScale: 1,
+			}),
+		).toBe(height);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: layout,
+				showProjectPath: true,
+				chatFontScale: 1,
+			}),
+		).toBe(height + 18);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: layout,
+				showProjectPath: false,
+				chatFontScale: 1.25,
+			}),
+		).toBe(Math.ceil(height * 1.25));
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: layout,
+				showProjectPath: false,
+				chatFontScale: 0.5,
+			}),
+		).toBe(height);
 	});
 
 	it('keeps the undefined row fallback and chat path line unchanged', () => {
-		expect(estimateSidebarVirtualRowSize(undefined, 'single-line', false, 1)).toBe(
-			SINGLE_LINE_CHAT_ROW_HEIGHT,
-		);
-		expect(estimateSidebarVirtualRowSize(undefined, 'compact', false, 1)).toBe(
-			COMPACT_CHAT_ROW_HEIGHT,
-		);
-		expect(estimateSidebarVirtualRowSize(undefined, 'detailed', false, 1)).toBe(
-			DESKTOP_CHAT_ROW_HEIGHT,
-		);
+		expect(
+			estimateSidebarVirtualRowSize(undefined, {
+				chatItemLayout: 'single-line',
+				showProjectPath: false,
+				chatFontScale: 1,
+			}),
+		).toBe(SINGLE_LINE_CHAT_ROW_HEIGHT);
+		expect(
+			estimateSidebarVirtualRowSize(undefined, {
+				chatItemLayout: 'compact',
+				showProjectPath: false,
+				chatFontScale: 1,
+			}),
+		).toBe(COMPACT_CHAT_ROW_HEIGHT);
+		expect(
+			estimateSidebarVirtualRowSize(undefined, {
+				chatItemLayout: 'detailed',
+				showProjectPath: false,
+				chatFontScale: 1,
+			}),
+		).toBe(DESKTOP_CHAT_ROW_HEIGHT);
 		const [row] = buildSidebarRowModel(projectionInput([chat('root')])).rows;
-		expect(estimateSidebarVirtualRowSize(row, 'detailed', true, 1)).toBe(
-			DESKTOP_CHAT_ROW_HEIGHT + 18,
-		);
-		expect(estimateSidebarVirtualRowSize(row, 'single-line', false, 1, 0.85, 1)).toBe(
-			Math.ceil(SINGLE_LINE_CHAT_ROW_HEIGHT * 0.85),
-		);
-		expect(estimateSidebarVirtualRowSize(row, 'detailed', false, 1, 1.25, 1)).toBe(
-			Math.ceil(DESKTOP_CHAT_ROW_HEIGHT * 1.25),
-		);
-		expect(estimateSidebarVirtualRowSize(row, 'detailed', true, 1, 1, 0.85)).toBe(93);
-		expect(estimateSidebarVirtualRowSize(row, 'detailed', true, 1, 0.85, 0.85)).toBe(79);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: 'detailed',
+				showProjectPath: true,
+				chatFontScale: 1,
+			}),
+		).toBe(DESKTOP_CHAT_ROW_HEIGHT + 18);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: 'single-line',
+				showProjectPath: false,
+				chatFontScale: 1,
+				uiScale: 0.85,
+				densityScale: 1,
+			}),
+		).toBe(Math.ceil(SINGLE_LINE_CHAT_ROW_HEIGHT * 0.85));
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: 'detailed',
+				showProjectPath: false,
+				chatFontScale: 1,
+				uiScale: 1.25,
+				densityScale: 1,
+			}),
+		).toBe(Math.ceil(DESKTOP_CHAT_ROW_HEIGHT * 1.25));
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: 'detailed',
+				showProjectPath: true,
+				chatFontScale: 1,
+				uiScale: 1,
+				densityScale: 0.85,
+			}),
+		).toBe(93);
+		expect(
+			estimateSidebarVirtualRowSize(row, {
+				chatItemLayout: 'detailed',
+				showProjectPath: true,
+				chatFontScale: 1,
+				uiScale: 0.85,
+				densityScale: 0.85,
+			}),
+		).toBe(79);
 	});
 });
 

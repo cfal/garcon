@@ -58,43 +58,40 @@ export function readUiZoomScale(root: Document): number {
 	return uiZoomScale(zoom);
 }
 
-export function readDisplayDensityScale(root: Document): number {
+function readDisplayDensityScale(root: Document): number {
 	const density = parseDisplayDensityPreference(
 		root.documentElement.getAttribute('data-display-density'),
 	);
 	return displayDensityScale(density);
 }
 
-export function observeUiZoomScale(
+function observeRootAttributes(
 	root: Document,
-	onScale: (scale: number) => void,
+	attributeFilter: string[],
+	onChange: () => void,
 ): () => void {
-	const update = () => onScale(readUiZoomScale(root));
-	update();
+	onChange();
 	if (typeof MutationObserver === 'undefined') return () => {};
-	const observer = new MutationObserver(update);
+	const observer = new MutationObserver(onChange);
 	observer.observe(root.documentElement, {
 		attributes: true,
-		attributeFilter: ['data-ui-zoom'],
+		attributeFilter,
 	});
 	return () => observer.disconnect();
+}
+
+export function observeUiZoomScale(root: Document, onScale: (scale: number) => void): () => void {
+	return observeRootAttributes(root, ['data-ui-zoom'], () => onScale(readUiZoomScale(root)));
 }
 
 export function observeDisplayMetrics(
 	root: Document,
 	onChange: (metrics: { uiScale: number; densityScale: number }) => void,
 ): () => void {
-	const update = () =>
+	return observeRootAttributes(root, ['data-ui-zoom', 'data-display-density'], () =>
 		onChange({
 			uiScale: readUiZoomScale(root),
 			densityScale: readDisplayDensityScale(root),
-		});
-	update();
-	if (typeof MutationObserver === 'undefined') return () => {};
-	const observer = new MutationObserver(update);
-	observer.observe(root.documentElement, {
-		attributes: true,
-		attributeFilter: ['data-ui-zoom', 'data-display-density'],
-	});
-	return () => observer.disconnect();
+		}),
+	);
 }

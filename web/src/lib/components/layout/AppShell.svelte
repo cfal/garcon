@@ -776,7 +776,7 @@
 <div
 	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
-	class:app-shell-pad-bottom={isMobile && !showMobileBottomBar && !viewportOccluded}
+	class:pb-safe={isMobile && !showMobileBottomBar && !viewportOccluded}
 	class:flex-col={isMobile}
 >
 	<div class="app-shell-content flex min-h-0 min-w-0 flex-1 overflow-hidden">

@@ -46,6 +46,8 @@
 		document.body.style.setProperty('-webkit-user-select', 'none');
 		document.body.style.cursor = 'col-resize';
 		let preview = startWidth;
+		const controller = new AbortController();
+		const { signal } = controller;
 
 		function handlePointerMove(ev: PointerEvent) {
 			if (ev.pointerId !== e.pointerId) return;
@@ -59,16 +61,10 @@
 		function finish(commit: boolean) {
 			cancelDrag = undefined;
 			isDragging = false;
+			controller.abort();
 			document.body.style.userSelect = previousUserSelect;
-			if (previousWebkitUserSelect) {
-				document.body.style.setProperty('-webkit-user-select', previousWebkitUserSelect);
-			} else {
-				document.body.style.removeProperty('-webkit-user-select');
-			}
+			document.body.style.setProperty('-webkit-user-select', previousWebkitUserSelect);
 			document.body.style.cursor = previousCursor;
-			document.removeEventListener('pointermove', handlePointerMove);
-			document.removeEventListener('pointerup', handlePointerUp);
-			document.removeEventListener('pointercancel', handlePointerCancel);
 			try {
 				if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
 			} catch {}
@@ -84,14 +80,25 @@
 			if (ev.pointerId === e.pointerId) finish(false);
 		}
 
+		function handleWindowBlur() {
+			finish(false);
+		}
+
+		function handleVisibilityChange() {
+			if (document.hidden) finish(false);
+		}
+
 		cancelDrag = () => finish(false);
-		document.addEventListener('pointermove', handlePointerMove);
-		document.addEventListener('pointerup', handlePointerUp);
-		document.addEventListener('pointercancel', handlePointerCancel);
+		document.addEventListener('pointermove', handlePointerMove, { signal });
+		document.addEventListener('pointerup', handlePointerUp, { capture: true, signal });
+		document.addEventListener('pointercancel', handlePointerCancel, { capture: true, signal });
+		window.addEventListener('blur', handleWindowBlur, { signal });
+		document.addEventListener('visibilitychange', handleVisibilityChange, { signal });
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
-		if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+		if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)
+			return;
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
 		e.preventDefault();
 		if (cancelDrag) return;
@@ -122,9 +129,7 @@
 	<div
 		class={cn(
 			'absolute inset-y-0 w-2 any-pointer-coarse:top-10 any-pointer-coarse:w-6 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring',
-			edge === 'start'
-				? 'start-0 any-pointer-coarse:-start-3'
-				: 'end-0 any-pointer-coarse:-end-3',
+			edge === 'start' ? 'start-0 any-pointer-coarse:-start-3' : 'end-0 any-pointer-coarse:-end-3',
 		)}
 		onpointerdown={handlePointerDown}
 		onkeydown={handleKeyDown}

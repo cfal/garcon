@@ -24,10 +24,14 @@
 	let reveal = $state(false);
 	const canSubmit = $derived(!!username && !!password && !pending);
 
-	function handleUsernameKeydown(event: KeyboardEvent): void {
+	function moveOnTab(
+		event: KeyboardEvent,
+		expectShift: boolean,
+		target: HTMLInputElement | null,
+	): void {
 		if (
 			event.key !== 'Tab' ||
-			event.shiftKey ||
+			event.shiftKey !== expectShift ||
 			event.altKey ||
 			event.ctrlKey ||
 			event.metaKey ||
@@ -35,27 +39,10 @@
 		) {
 			return;
 		}
-		if (!passwordInput || passwordInput.disabled) return;
+		if (!target || target.disabled) return;
 		event.preventDefault();
-		passwordInput.focus();
-		passwordInput.select();
-	}
-
-	function handlePasswordKeydown(event: KeyboardEvent): void {
-		if (
-			event.key !== 'Tab' ||
-			!event.shiftKey ||
-			event.altKey ||
-			event.ctrlKey ||
-			event.metaKey ||
-			event.isComposing
-		) {
-			return;
-		}
-		if (!usernameInput || usernameInput.disabled) return;
-		event.preventDefault();
-		usernameInput.focus();
-		usernameInput.select();
+		target.focus();
+		target.select();
 	}
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -84,7 +71,7 @@
 			id={`${id}-username`}
 			name="username"
 			bind:value={username}
-			onkeydown={handleUsernameKeydown}
+			onkeydown={(event) => moveOnTab(event, false, passwordInput)}
 			autocomplete="username"
 			autocapitalize="none"
 			spellcheck="false"
@@ -101,7 +88,7 @@
 				name="password"
 				type={reveal ? 'text' : 'password'}
 				bind:value={password}
-				onkeydown={handlePasswordKeydown}
+				onkeydown={(event) => moveOnTab(event, true, usernameInput)}
 				autocomplete="current-password"
 				required
 				disabled={pending}

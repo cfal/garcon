@@ -21,6 +21,13 @@ function createViewport(
 	> & { width?: number; offsetLeft?: number };
 }
 
+function useFakeSettleTimers(): void {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	onTestFinished(() => {
+		vi.useRealTimers();
+	});
+}
+
 describe('bindMobileViewport', () => {
 	let viewport = createViewport();
 	let unbind: (() => void) | undefined;
@@ -172,10 +179,7 @@ describe('bindMobileViewport', () => {
 	it('never misclassifies fold, staged delay, orientation, confinement, or dismissed-keyboard resume as a keyboard', ({
 		onTestFinished,
 	}) => {
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		onTestFinished(() => {
-			vi.useRealTimers();
-		});
+		useFakeSettleTimers();
 		const textarea = document.createElement('textarea');
 		document.body.appendChild(textarea);
 		onTestFinished(() => {
@@ -185,7 +189,7 @@ describe('bindMobileViewport', () => {
 
 		vi.stubGlobal('innerWidth', 669);
 		vi.stubGlobal('innerHeight', 902);
-		viewport = Object.assign(createViewport(), { height: 902, width: 669, scale: 1 });
+		viewport = createViewport({ height: 902, width: 669, scale: 1 });
 		vi.stubGlobal('visualViewport', viewport);
 		unbind = bindMobileViewport(onMetrics);
 		flushFrame();
@@ -282,16 +286,11 @@ describe('bindMobileViewport', () => {
 		expect(onMetrics).toHaveBeenCalledTimes(3);
 	});
 
-	it('uses settle probes to recover from asynchronous resume frames without redundant unchanged emits', ({
-		onTestFinished,
-	}) => {
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		onTestFinished(() => {
-			vi.useRealTimers();
-		});
+	it('uses settle probes to recover from asynchronous resume frames without redundant unchanged emits', () => {
+		useFakeSettleTimers();
 		vi.stubGlobal('innerWidth', 382);
 		vi.stubGlobal('innerHeight', 800);
-		viewport = Object.assign(createViewport(), { height: 800, width: 382, scale: 1 });
+		viewport = createViewport({ height: 800, width: 382, scale: 1 });
 		vi.stubGlobal('visualViewport', viewport);
 		unbind = bindMobileViewport(onMetrics);
 		flushFrame();
@@ -346,7 +345,7 @@ describe('bindMobileViewport', () => {
 	it('publishes horizontal confinement variables and shell transform for right and left rails', () => {
 		vi.stubGlobal('innerWidth', 466);
 		vi.stubGlobal('innerHeight', 678);
-		viewport = Object.assign(createViewport(), { height: 678, width: 382, offsetLeft: 0, scale: 1 });
+		viewport = createViewport({ height: 678, width: 382, offsetLeft: 0, scale: 1 });
 		vi.stubGlobal('visualViewport', viewport);
 		unbind = bindMobileViewport(onMetrics);
 		flushFrame();
@@ -387,7 +386,7 @@ describe('bindMobileViewport', () => {
 		vi.stubGlobal('scrollY', 48);
 		vi.stubGlobal('innerWidth', 382);
 		vi.stubGlobal('innerHeight', 618);
-		viewport = Object.assign(createViewport(), { height: 618, width: 382, scale: 1 });
+		viewport = createViewport({ height: 618, width: 382, scale: 1 });
 		vi.stubGlobal('visualViewport', viewport);
 
 		unbind = bindMobileViewport(onMetrics);
@@ -444,7 +443,7 @@ describe('bindMobileViewport', () => {
 			vi.stubGlobal('scrollY', 55);
 			vi.stubGlobal('innerWidth', 1024);
 			vi.stubGlobal('innerHeight', 1024);
-			viewport = Object.assign(createViewport(), {
+			viewport = createViewport({
 				width: 1024,
 				height: 1024,
 				offsetTop: 0,
@@ -519,17 +518,14 @@ describe('bindMobileViewport', () => {
 	);
 
 	it('holds viewport overrides during a pressed focus transfer to a button until pointer release settles', () => {
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		onTestFinished(() => {
-			vi.useRealTimers();
-		});
+		useFakeSettleTimers();
 		const scrollTo = vi.fn();
 		vi.stubGlobal('scrollTo', scrollTo);
 		vi.stubGlobal('scrollX', 0);
 		vi.stubGlobal('scrollY', 55);
 		vi.stubGlobal('innerWidth', 1024);
 		vi.stubGlobal('innerHeight', 1024);
-		viewport = Object.assign(createViewport(), {
+		viewport = createViewport({
 			width: 1024,
 			height: 969,
 			offsetTop: 55,
@@ -579,6 +575,167 @@ describe('bindMobileViewport', () => {
 		expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
 	});
 
+	it.each(['pointerup', 'pointercancel', 'blur'] as const)(
+		'holds accessory-bar fit across visualViewport frames during a held press until %s',
+		(releaseKind) => {
+			useFakeSettleTimers();
+			const scrollTo = vi.fn();
+			vi.stubGlobal('scrollTo', scrollTo);
+			vi.stubGlobal('scrollX', 0);
+			vi.stubGlobal('scrollY', 55);
+			vi.stubGlobal('innerWidth', 1024);
+			vi.stubGlobal('innerHeight', 1024);
+			viewport = createViewport({ width: 1024, height: 969, offsetTop: 55, scale: 1 });
+			vi.stubGlobal('visualViewport', viewport);
+
+			const textarea = document.createElement('textarea');
+			const button = document.createElement('button');
+			document.body.append(textarea, button);
+			onTestFinished(() => {
+				textarea.remove();
+				button.remove();
+			});
+
+			textarea.focus();
+			unbind = bindMobileViewport(onMetrics);
+			flushFrame();
+			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+			onMetrics.mockClear();
+			scrollTo.mockClear();
+
+			viewport.dispatchEvent(new Event('scroll'));
+			expect(frames.size).toBe(1);
+			window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 21 }));
+			button.focus();
+			document.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+			document.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+			flushFrame();
+
+			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+			expect(onMetrics.mock.calls.every(([metrics]) => metrics.viewportOccluded)).toBe(true);
+
+			Object.assign(viewport, { offsetTop: 48 });
+			viewport.dispatchEvent(new Event('scroll'));
+			viewport.dispatchEvent(new Event('resize'));
+			flushFrame();
+			vi.advanceTimersByTime(400);
+			flushFrame();
+
+			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+			expect(onMetrics.mock.calls.every(([metrics]) => metrics.viewportOccluded)).toBe(true);
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			if (releaseKind === 'blur') {
+				window.dispatchEvent(new Event('blur'));
+			} else {
+				window.dispatchEvent(new PointerEvent(releaseKind, { pointerId: 21 }));
+			}
+			flushFrame();
+
+			expect(onMetrics).toHaveBeenLastCalledWith(
+				expect.objectContaining({ viewportOccluded: false }),
+			);
+			expect(style.getPropertyValue('--app-height')).toBe('');
+			expect(style.getPropertyValue('--app-shell-height')).toBe('');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('');
+			expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+		},
+	);
+
+	it('still applies window resizes and keyboard opening during a held pointer press', () => {
+		useFakeSettleTimers();
+		vi.stubGlobal('innerWidth', 1024);
+		vi.stubGlobal('innerHeight', 1024);
+		viewport = createViewport({ width: 1024, height: 969, offsetTop: 55, scale: 1 });
+		vi.stubGlobal('visualViewport', viewport);
+
+		const textarea = document.createElement('textarea');
+		const button = document.createElement('button');
+		document.body.append(textarea, button);
+		onTestFinished(() => {
+			textarea.blur();
+			textarea.remove();
+			button.remove();
+		});
+
+		textarea.focus();
+		unbind = bindMobileViewport(onMetrics);
+		flushFrame();
+		expect(style.getPropertyValue('--app-height')).toBe('969px');
+
+		window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 22 }));
+		button.focus();
+		vi.stubGlobal('innerHeight', 900);
+		Object.assign(viewport, { height: 900, offsetTop: 0 });
+		viewport.dispatchEvent(new Event('resize'));
+		flushFrame();
+
+		expect(onMetrics).toHaveBeenLastCalledWith(
+			expect.objectContaining({ appHeight: 900, viewportOccluded: false }),
+		);
+		expect(style.getPropertyValue('--app-height')).toBe('');
+
+		textarea.focus();
+		Object.assign(viewport, { height: 500, offsetTop: 100 });
+		viewport.dispatchEvent(new Event('resize'));
+		flushFrame();
+
+		expect(onMetrics).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				appHeight: 500,
+				keyboardVisible: true,
+				viewportOccluded: true,
+			}),
+		);
+		expect(style.getPropertyValue('--app-height')).toBe('500px');
+	});
+
+	it('publishes horizontal confinement while holding vertical fit during a press', () => {
+		useFakeSettleTimers();
+		vi.stubGlobal('scrollTo', vi.fn());
+		vi.stubGlobal('innerWidth', 466);
+		vi.stubGlobal('innerHeight', 678);
+		viewport = createViewport({ width: 466, height: 623, offsetLeft: 0, offsetTop: 55, scale: 1 });
+		vi.stubGlobal('visualViewport', viewport);
+
+		const textarea = document.createElement('textarea');
+		const button = document.createElement('button');
+		document.body.append(textarea, button);
+		onTestFinished(() => {
+			textarea.remove();
+			button.remove();
+		});
+
+		textarea.focus();
+		unbind = bindMobileViewport(onMetrics);
+		flushFrame();
+		expect(style.getPropertyValue('--app-height')).toBe('623px');
+
+		window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 31 }));
+		button.focus();
+		Object.assign(viewport, { width: 382, height: 678, offsetLeft: 84, offsetTop: 0, scale: 1 });
+		viewport.dispatchEvent(new Event('scroll'));
+		viewport.dispatchEvent(new Event('resize'));
+		flushFrame();
+
+		expect(style.getPropertyValue('--app-width')).toBe('382px');
+		expect(style.getPropertyValue('--app-viewport-offset-left')).toBe('84px');
+		expect(style.getPropertyValue('--app-height')).toBe('623px');
+		expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(84px, 55px, 0)');
+
+		window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 31 }));
+		flushFrame();
+
+		expect(style.getPropertyValue('--app-height')).toBe('');
+		expect(style.getPropertyValue('--app-shell-height')).toBe('');
+		expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('');
+		expect(style.getPropertyValue('--app-width')).toBe('382px');
+		expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(84px, 0px, 0)');
+	});
+
 	it('cancels pending work, removes listeners, and clears overrides on teardown', () => {
 		viewport.height = 500;
 		unbind = bindMobileViewport(onMetrics);
@@ -621,12 +778,9 @@ describe('bindMobileViewport', () => {
 	it('tracks effective viewport width across resize, orientationchange, pageshow, visibilitychange, visualViewport, and settle probes', ({
 		onTestFinished,
 	}) => {
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		onTestFinished(() => {
-			vi.useRealTimers();
-		});
+		useFakeSettleTimers();
 		vi.stubGlobal('innerWidth', 951);
-		viewport = Object.assign(createViewport(), { width: 951, height: 620, scale: 1 });
+		viewport = createViewport({ width: 951, height: 620, scale: 1 });
 		vi.stubGlobal('visualViewport', viewport);
 		const onWidth = vi.fn<(width: number) => void>();
 		const unbindWidth = bindViewportWidth(onWidth);
@@ -662,5 +816,27 @@ describe('bindMobileViewport', () => {
 		window.dispatchEvent(new Event('resize'));
 		vi.advanceTimersByTime(400);
 		expect(onWidth).toHaveBeenCalledTimes(callCount);
+	});
+
+	it('does not report transient tiny visual viewport widths through bindViewportWidth', () => {
+		useFakeSettleTimers();
+		vi.stubGlobal('innerWidth', 466);
+		viewport = createViewport({ width: 382, height: 678, offsetLeft: 0, scale: 1 });
+		vi.stubGlobal('visualViewport', viewport);
+		const onWidth = vi.fn<(width: number) => void>();
+		const unbindWidth = bindViewportWidth(onWidth);
+		onTestFinished(() => unbindWidth?.());
+
+		viewport.dispatchEvent(new Event('resize'));
+		expect(onWidth).not.toHaveBeenCalled();
+
+		Object.assign(viewport, { width: 120 });
+		viewport.dispatchEvent(new Event('resize'));
+		expect(onWidth).toHaveBeenLastCalledWith(466);
+		expect(onWidth.mock.calls.flat()).not.toContain(120);
+
+		Object.assign(viewport, { width: 466 });
+		viewport.dispatchEvent(new Event('resize'));
+		expect(onWidth).toHaveBeenCalledTimes(1);
 	});
 });
