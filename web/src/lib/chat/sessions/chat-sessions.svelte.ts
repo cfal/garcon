@@ -289,6 +289,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		const initial = this.chatListStatus !== 'ready';
 		try {
 			for (let attempt = 0; attempt <= CHAT_LIST_RETRY_DELAYS_MS.length; attempt += 1) {
+				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
 				if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || !this.#fetchCoordinator.available) return 'abandoned';
 				const controller = new AbortController();
 				this.#fetchController = controller;
@@ -325,7 +326,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					this.chatListError = formatRequestErrorMessage(err);
 					if (initial) this.chatListStatus = 'error';
 					this.isLoadingChats = false;
-					const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
 					if (retryDelay === undefined || !retryableChatListError(err)) {
 						const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
 						console.error(`[ChatSessionsStore] ${prefix}:`, err);
@@ -342,8 +342,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 						this.isLoadingChats = false;
 					}
 				}
-				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
-				if (retryDelay === undefined) return this.#failFetch();
 				if (!(await this.#fetchCoordinator.waitForRetry(retryDelay))) return 'abandoned';
 			}
 			return this.#failFetch();

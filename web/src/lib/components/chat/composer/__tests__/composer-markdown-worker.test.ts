@@ -66,6 +66,22 @@ describe('composer Markdown worker', () => {
 		worker.reply({ type: 'parsed', document });
 		expect(await result).toEqual(document);
 	});
+	it.each([true, false])('bounds paste parsing from enqueue with queued=%s', async queued => {
+		const controller = new AbortController();
+		const draft = queued && parseComposerMarkdownInWorker({ source: 'draft' }, controller.signal);
+		const result = parseComposerMarkdownInWorker({ source: 'paste' }, controller.signal, { paste: true });
+		const done = vi.fn();
+		void result.then(done);
+		await vi.advanceTimersByTimeAsync(9_999);
+		expect(done).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(done).toHaveBeenCalledWith(null);
+		expect(controller.signal.aborted).toBe(false);
+		expect(FakeWorker.instances[0].terminate).toHaveBeenCalledTimes(queued ? 0 : 1);
+		controller.abort();
+		await draft;
+	});
+
 	it('expires queued paste without interrupting a parse waiting for startup', async () => {
 		const controller = new AbortController();
 		const parse = parseComposerMarkdownInWorker({ source: 'draft' }, controller.signal);

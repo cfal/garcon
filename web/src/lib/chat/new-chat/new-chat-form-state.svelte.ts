@@ -287,8 +287,7 @@ export class NewChatFormState {
 	get modelSelectionError(): string | null {
 		if (!this.executorReady) return m.chat_new_chat_errors_executor_unavailable();
 		if (this.modelSelectionPending) return null;
-		if (!this.modelCatalogValidated)
-			return this.#modelCatalog.error ?? m.model_selector_unavailable();
+		if (!this.modelCatalogValidated) return this.#modelCatalog.error;
 		if (this.resolvedModelSelection) return null;
 		return m.model_selector_unavailable();
 	}
@@ -579,12 +578,8 @@ export class NewChatFormState {
 		this.#pathValidation.validateSelectedPath();
 	}
 
-	get retryingPathValidation(): boolean {
-		return this.validationStatus === 'checking' && this.validationError !== null;
-	}
-
 	retryPathValidation(): void {
-		this.#pathValidation.retryValidation();
+		this.#pathValidation.validateSelectedPath();
 	}
 
 	validateChangedPath(): void {

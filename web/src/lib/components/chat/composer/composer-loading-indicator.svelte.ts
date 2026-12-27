@@ -1,32 +1,25 @@
-const SPINNER_DELAY_MS = 350;
-const NOTICE_DELAY_MS = 4_000;
-
 export class ComposerLoadingIndicator {
 	showSpinner = $state(false);
 	showNotice = $state(false);
-	#spinner: ReturnType<typeof setTimeout> | undefined;
-	#notice: ReturnType<typeof setTimeout> | undefined;
+	readonly #destroy: () => void;
 
-	sync(active: boolean): void {
-		if (!active) {
-			this.destroy();
-			return;
-		}
-		if (this.#spinner !== undefined) return;
-		this.#spinner = setTimeout(() => {
-			this.showSpinner = true;
-		}, SPINNER_DELAY_MS);
-		this.#notice = setTimeout(() => {
-			this.showNotice = true;
-		}, NOTICE_DELAY_MS);
+	constructor(source: () => unknown) {
+		this.#destroy = $effect.root(() => {
+			$effect(() => {
+				if (!source()) return;
+				const spinner = setTimeout(() => { this.showSpinner = true; }, 350);
+				const notice = setTimeout(() => { this.showNotice = true; }, 4_000);
+				return () => {
+					clearTimeout(spinner);
+					clearTimeout(notice);
+					this.showSpinner = false;
+					this.showNotice = false;
+				};
+			});
+		});
 	}
 
 	destroy(): void {
-		clearTimeout(this.#spinner);
-		clearTimeout(this.#notice);
-		this.#spinner = undefined;
-		this.#notice = undefined;
-		this.showSpinner = false;
-		this.showNotice = false;
+		this.#destroy();
 	}
 }

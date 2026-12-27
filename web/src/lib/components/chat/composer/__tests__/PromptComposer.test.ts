@@ -558,9 +558,21 @@ describe('PromptComposer focus', () => {
 		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '/' } });
 		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());
 		await screen.findByText(failure === 'missing' ? 'Project folder unavailable' : 'Catalog failed');
-		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-		expect(retry).toHaveBeenCalledOnce();
-		expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
+		fetchProjectResolution.mockReturnValue(new Promise(() => {}));
+		retry.mockReturnValue(new Promise(() => {}));
+		vi.useFakeTimers();
+		try {
+			const button = screen.getByRole('button', { name: 'Retry' });
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledOnce();
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(2_000);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('loads a cold remote catalog and blocks click and Enter until it is validated, including reconnect', async () => {
@@ -733,7 +745,7 @@ describe('PromptComposer focus', () => {
 		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-				onRetryCatalog: expect.any(Function),
+				onRetry: expect.any(Function),
 			}),
 		);
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(
@@ -3243,7 +3255,7 @@ describe('PromptComposer focus', () => {
 
 		await rendered.rerender({ ...props, selectedChatId: 'notice-chat-two' });
 		const requestsBeforeRetry = fetchProjectResolution.mock.calls.length;
-		firstNotice.onRetryProject();
+		firstNotice.onRetry();
 		expect(fetchProjectResolution).toHaveBeenCalledTimes(requestsBeforeRetry);
 		firstNotice.onChooseProjectFolder?.();
 		expect(onChooseProjectFolder).toHaveBeenCalledWith('notice-chat-one');

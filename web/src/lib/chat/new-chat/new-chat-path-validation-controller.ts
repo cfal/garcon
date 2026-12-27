@@ -32,10 +32,6 @@ export class NewChatPathValidationController {
 		if (validate) void validate();
 	}
 
-	retryValidation(): void {
-		if (this.#form.nonblankPath) this.validateSelectedPath();
-	}
-
 	validateChangedPath(): void {
 		if (this.#form.validationStatus !== 'error' && this.#validationTargetKey === this.#currentValidationTargetKey) return;
 		this.validatePath();
@@ -53,7 +49,6 @@ export class NewChatPathValidationController {
 	#preparePathValidation(): (() => Promise<void>) | null {
 		const path = this.#form.nonblankPath;
 		const executorId = this.#form.executorId;
-		const contextKey = this.#form.pathContextKey;
 		if (!path) {
 			this.clear();
 			return null;
@@ -71,10 +66,7 @@ export class NewChatPathValidationController {
 		const controller = new AbortController();
 		this.#validationController = controller;
 		const current = () =>
-			!controller.signal.aborted &&
-			contextKey === this.#form.pathContextKey &&
-			executorId === this.#form.executorId &&
-			path === this.#form.nonblankPath;
+			!controller.signal.aborted && this.#validationTargetKey === this.#currentValidationTargetKey;
 
 		return async () => {
 			this.#validationTimer = null;
@@ -99,8 +91,6 @@ export class NewChatPathValidationController {
 				this.#form.gitRepoStatus = 'unknown';
 				this.#form.preambles.invalidatePreview();
 				console.warn('[NewChatPathValidationController] Path validation request failed', err);
-			} finally {
-				if (this.#validationController === controller) this.#validationController = null;
 			}
 		};
 	}

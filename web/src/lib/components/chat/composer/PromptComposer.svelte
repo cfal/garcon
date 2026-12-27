@@ -114,10 +114,8 @@
 	const executors = getExecutors();
 	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
-	const chatExecutorId = $derived(
-		sessions.selectedChat?.status === 'running' ? sessions.selectedChat.executorId ?? 'local' : null,
-	);
-	const chatCatalog = $derived(chatExecutorId ? rootModelCatalog.forExecutor(chatExecutorId) : modelCatalog);
+	const chatCatalog = $derived(sessions.selectedChat?.status === 'running'
+		? rootModelCatalog.forExecutor(sessions.selectedChat.executorId) : modelCatalog);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -127,7 +125,6 @@
 			? m.chat_composer_remove_attachments({ agent: executionAgent.label })
 			: null,
 	);
-	const loading = new ComposerLoadingIndicator();
 	const { submissionSelection, submissionExecutorId, submissionCatalog } = $derived.by(() => {
 		const chat = sessions.selectedChat;
 		const submissionSelection = chat
@@ -138,24 +135,17 @@
 	});
 	const providerAvailable = $derived(isCustomProviderSelectionAvailable(submissionCatalog, submissionSelection));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
-
-	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
-		if (!executors.isReady(executorId)) return;
-		void catalog.version;
-		untrack(() => void catalog.refreshIfStale());
-	}
-
+	let refreshed = new Map<typeof modelCatalog, string>();
 	$effect(() => {
-		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
-	});
-	$effect(() => {
-		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
-			refreshCatalog(modelCatalog, agentState.executorId);
-		}
-	});
-	$effect(() => {
-		if (sessions.selectedChatId && submissionExecutorId !== chatExecutorId && submissionCatalog !== modelCatalog) {
-			refreshCatalog(submissionCatalog, submissionExecutorId);
+		const chatId = sessions.selectedChatId;
+		const previous = refreshed;
+		refreshed = new Map();
+		if (!chatId) return;
+		for (const catalog of new Set([chatCatalog, modelCatalog, submissionCatalog])) {
+			if (!executors.isReady(catalog.executorId)) continue;
+			const key = chatId + ':' + catalog.version;
+			refreshed.set(catalog, key);
+			if (previous.get(catalog) !== key) untrack(() => void catalog.refreshIfStale());
 		}
 	});
 	const notifications = getNotifications();
@@ -294,15 +284,8 @@
 	const selectedProjectResolution = $derived(projectState.snapshot);
 	const submissionProject = $derived((selectedProjectTarget?.executorId ?? 'local') === submissionExecutorId ? selectedProjectTarget : null);
 	const noticeSnapshot = $derived(projectState.noticeSnapshot);
-	const availabilityNotice = $derived(resolveComposerAvailabilityNotice({
-		executorId: submissionExecutorId,
-		executors,
-		projectTarget: submissionProject,
-		projectResolution: noticeSnapshot,
-		catalog: submissionCatalog,
-		providerAvailable,
-		showCatalogLoading: loading.showNotice,
-	}));
+	const projectPending = $derived(Boolean(selectedProjectTarget &&
+		(selectedProjectResolution.kind === 'unchecked' || selectedProjectResolution.kind === 'resolving')));
 	const projectBlocked = $derived(noticeSnapshot.kind === 'unavailable' || noticeSnapshot.kind === 'request-failed');
 	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !projectBlocked);
 	const slashMenuVisible = $derived(
@@ -320,10 +303,14 @@
 	);
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
 		const chatId = sessions.selectedChatId;
-		const notice = availabilityNotice;
-		if (!isVisible || !chatId || !notice) return null;
+		if (!isVisible || !chatId) return null;
 		const catalog = submissionCatalog;
 		const project = submissionProject;
+		const notice = resolveComposerAvailabilityNotice({
+			executorId: submissionExecutorId, executors, catalog, providerAvailable,
+			projectTarget: project, projectResolution: noticeSnapshot, showCatalogLoading: loading.showNotice,
+		});
+		if (!notice) return null;
 		const current = () => sessions.selectedChatId === chatId && submissionCatalog === catalog && submissionProject === project;
 		return {
 			chatId,
@@ -331,16 +318,11 @@
 			retrying: notice.kind === 'project-unavailable'
 				? selectedProjectResolution.kind === 'resolving'
 				: notice.kind === 'catalog-failed' && catalog.isRefreshing,
-			onRetryProject: () => {
-				if (!current() || !project) return;
-				projectState.retry();
-				if (!catalog.isValidated && catalog.error) void catalog.forceRefresh();
-			},
 			onChooseProjectFolder: canChooseProjectFolder ? () => onChooseProjectFolder?.(chatId) : undefined,
-			onRetryCatalog: () => {
+			onRetry: () => {
 				if (!current()) return;
-				void catalog.forceRefresh();
-				if (project && selectedProjectResolution.kind === 'request-failed') projectState.retry();
+				if (notice.kind !== 'project-unavailable' || (!catalog.isValidated && catalog.error)) void catalog.forceRefresh();
+				if (project && projectBlocked) projectState.retry();
 			},
 		};
 	});
@@ -705,7 +687,7 @@
 	const canSubmit = $derived(!ui.formattedSwitchPending && submissionReadiness.kind === 'ready');
 	const modelsLoading = $derived(submissionReadiness.kind === 'blocked' &&
 		submissionReadiness.reason === 'catalog-loading' && !submissionCatalog.error);
-	$effect(() => loading.sync(modelsLoading));
+	const loading = new ComposerLoadingIndicator(() => modelsLoading ? submissionCatalog : null);
 	const sendTitle = $derived.by(() => {
 		if (modelsLoading) return m.chat_composer_loading_models();
 		if (!commandTarget && requiresQueuedSubmission) return m.chat_composer_queue_message();
@@ -775,13 +757,8 @@
 				bind:this={fileMentionMenu}
 				projectPath={completionProjectPath}
 				isVisible={fileMenuVisible}
-				projectPending={Boolean(
-					selectedProjectTarget &&
-					(selectedProjectResolution.kind === 'unchecked' ||
-						selectedProjectResolution.kind === 'resolving'),
-				)}
-				projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
-					selectedProjectResolution.kind === 'request-failed'}
+				{projectPending}
+				projectUnavailable={projectBlocked}
 				query={ui.fileQuery}
 				onSelect={insertFileMention}
 				onClose={() => ui.closeFileMenu()}
@@ -942,13 +919,8 @@
 			isVisible={slashMenuVisible}
 			{conversationInput}
 			literalChat={chatAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
-			projectPending={Boolean(
-				selectedProjectTarget &&
-				(selectedProjectResolution.kind === 'unchecked' ||
-					selectedProjectResolution.kind === 'resolving'),
-			)}
-			projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
-				selectedProjectResolution.kind === 'request-failed'}
+			{projectPending}
+			projectUnavailable={projectBlocked}
 			query={ui.slashQuery}
 			supportsFork={chatCatalog.supportsFork(capabilityAgentId)}
 			supportsSteering={chatCatalog.supportsSteering(capabilityAgentId)}

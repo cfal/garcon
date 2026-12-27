@@ -7,7 +7,8 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
-	import { Button } from '$lib/components/ui/button';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
+	import { buttonVariants } from '$lib/components/ui/button';
 	import SidebarChatList from './SidebarChatList.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
 	import SidebarWorkflowRunsNotice from './SidebarWorkflowRunsNotice.svelte';
@@ -76,9 +77,8 @@
 	let viewportHeight = $state(0);
 	let showBackToTop = $state(false);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
-	const retryState = new RetryButtonState();
-	$effect(() => retryState.sync(isLoading));
-	onDestroy(() => retryState.destroy());
+	const listRetryState = new RetryButtonState();
+	onDestroy(() => listRetryState.destroy());
 
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
 	let runsUnavailable = $derived(workflowControls?.runsAvailable === false);
@@ -156,17 +156,13 @@
 		data-sidebar-list-status="failed"
 	>
 		<span class="min-w-0 flex-1 text-destructive">{listErrorMessage}</span>
-		<Button
-			variant="outline"
-			size="sm"
-			class="shrink-0"
-			disabled={retryState.coolingDown}
-			aria-busy={isLoading ? 'true' : undefined}
+		<RetryButton
+			state={listRetryState}
+			retrying={isLoading}
+			{onRetry}
+			class={buttonVariants({ variant: 'outline', size: 'sm', className: 'shrink-0' })}
 			data-sidebar-list-retry
-			onclick={() => retryState.trigger(onRetry)}
-		>
-			{isLoading ? m.common_retrying() : m.common_retry()}
-		</Button>
+		/>
 	</div>
 {/if}
 
@@ -194,6 +190,7 @@
 		{isLoading}
 		{chatListStatus}
 		{chatListError}
+		retryState={listRetryState}
 		{onRetry}
 		{isMobile}
 		{currentTime}

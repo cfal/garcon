@@ -9,12 +9,14 @@
 		requestError,
 		onRetry,
 		retrying = false,
+		retryResetKey,
 		onChooseFolder,
 	}: {
 		projectPath: string;
 		reason?: ProjectUnavailableReason;
 		requestError?: string;
 		retrying?: boolean;
+		retryResetKey?: unknown;
 		onRetry: () => void;
 		onChooseFolder?: () => void;
 	} = $props();
@@ -41,6 +43,7 @@
 	subject={projectPath}
 	{onRetry}
 	{retrying}
+	{retryResetKey}
 	action={onChooseFolder
 		? { label: m.workspace_choose_project_folder(), onClick: onChooseFolder }
 		: undefined}

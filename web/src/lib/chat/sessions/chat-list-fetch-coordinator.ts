@@ -28,7 +28,6 @@ interface ChatListFetchCoordinatorOptions {
 }
 
 export class ChatListFetchCoordinator {
-	#reconnectRefresh: Promise<boolean> | null = null;
 	#inFlight = false;
 	#generation = 0;
 	#needsFollowUp = false;
@@ -129,8 +128,8 @@ export class ChatListFetchCoordinator {
 			return;
 		}
 		this.#connected = connected;
-		if (connected) this.#pump();
-		else this.#retire();
+		if (connected) return;
+		this.#retire();
 	}
 
 	confirmController(serverInstanceId: string): void {
@@ -143,12 +142,6 @@ export class ChatListFetchCoordinator {
 	}
 
 	async refreshAfterReconnect(initialConnection: boolean, status: ChatListLoadStatus): Promise<void> {
-		if (this.#reconnectRefresh) {
-			const pending = this.#reconnectRefresh;
-			this.#reconnectRefresh = null;
-			await pending;
-			return;
-		}
 		if (
 			initialConnection &&
 			this.generation > 0 &&
@@ -163,7 +156,6 @@ export class ChatListFetchCoordinator {
 		const generation = this.#generation + 1;
 		const waiter = this.#waiters.get(generation) ?? Promise.withResolvers<boolean>();
 		this.#waiters.set(generation, waiter);
-		if (!this.available) this.#reconnectRefresh = waiter.promise;
 		if (showLoading) {
 			this.#pendingShowLoading = true;
 			this.options.onLoadingIntent();
@@ -176,7 +168,6 @@ export class ChatListFetchCoordinator {
 	abandon(): void {
 		this.#needsFollowUp = false;
 		this.#pendingShowLoading = false;
-		this.#reconnectRefresh = null;
 		this.#clearColdStartTimer();
 		this.cancelRetry();
 		const waiters = [...this.#waiters.values()];

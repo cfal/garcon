@@ -1973,15 +1973,12 @@ describe('NewChatFormState', () => {
 		expect(formState.buildConfig()).toBeNull();
 		expect(formState.error).toBe(formState.validationError);
 		formState.retryPathValidation();
-		expect(formState.retryingPathValidation).toBe(true);
 		expect(formState.validationError).toBe('The connection was interrupted. Please try again.');
 		const signal = validate.mock.calls.at(-1)?.[1]?.signal;
 		expect(signal?.aborted).toBe(false);
 		formState.retryPathValidation();
 		expect(signal?.aborted).toBe(true);
-		expect(formState.retryingPathValidation).toBe(true);
 		await vi.advanceTimersByTimeAsync(0);
-		expect(formState.retryingPathValidation).toBe(false);
 		expect(formState.validationError).toBeNull();
 		pending.resolve({ valid: false });
 		await vi.advanceTimersByTimeAsync(0);
@@ -2000,7 +1997,6 @@ describe('NewChatFormState', () => {
 		formState.projectPath = '/workspace/b';
 		formState.validateChangedPath();
 		expect(formState.validationError).toBeNull();
-		expect(formState.retryingPathValidation).toBe(false);
 	});
 
 	it('rechecks an unchanged failed target and aborts on clear and disposal', async () => {

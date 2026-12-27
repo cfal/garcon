@@ -78,7 +78,8 @@ function makeStartup(modelSelectionError: string | null = null, executorId = 'lo
 }
 
 function renderComposer(
-		overrides: {
+	overrides: {
+		modelCatalog?: ModelCatalogStore;
 		startup?: NewChatFormState;
 		conversationInput?: boolean;
 		executorId?: string;
@@ -93,7 +94,7 @@ function renderComposer(
 	const onPromptChange = vi.fn();
 	const onPromptKeydown = vi.fn();
 	const startup = overrides.startup ?? makeStartup(overrides.modelSelectionError, overrides.executorId);
-	const modelCatalog = new ModelCatalogStore();
+	const modelCatalog = overrides.modelCatalog ?? new ModelCatalogStore();
 	const remoteSettings = {
 		snapshot: { recentAgentSettings: [] },
 	} as unknown as RemoteSettingsStore;
@@ -117,6 +118,34 @@ function renderComposer(
 }
 
 describe('ScheduledNewChatComposer', () => {
+	it.each([true, false])('gates scheduled catalog retries with validated=%s', async validated => {
+		const startup = Object.assign(makeStartup('Model unavailable'), {
+			executorReady: true, modelCatalogValidated: validated,
+		});
+		const modelCatalog = new ModelCatalogStore();
+		modelCatalog.error = 'Interrupted';
+		modelCatalog.isRefreshing = true;
+		const retry = vi.spyOn(modelCatalog, 'forceRefresh').mockResolvedValue();
+		renderComposer({ startup, modelCatalog });
+		if (validated) {
+			expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+			return;
+		}
+		vi.useFakeTimers();
+		try {
+			const button = screen.getByRole('button', { name: 'Retrying...' });
+			await fireEvent.click(button);
+			await vi.advanceTimersByTimeAsync(1_999);
+			expect(button).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(button).toHaveProperty('disabled', false);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it.each(['click', 'online', 'visibilitychange', 'socket'])('recovers failed project validation via %s', async trigger => {
 		const times = new SvelteMap([['ws', 1]]);
 		const ws = vi.spyOn(context, 'getWs').mockReturnValue({

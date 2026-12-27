@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { PathValidationStatus } from '$lib/chat/new-chat/new-chat-submit.js';
-	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
 	import { onDestroy } from 'svelte';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
@@ -39,7 +39,7 @@
 			id?: string;
 			class?: string;
 			error?: string | null;
-			retry?: { label?: string; retrying?: boolean; onclick: () => void };
+			onRetry?: () => void;
 			worktree?: { disabled: boolean; onOpen: () => void };
 		};
 		leading?: Snippet;
@@ -84,10 +84,7 @@
 		}, 0);
 	};
 
-	const retryState = new RetryButtonState();
-	$effect(() => retryState.sync(Boolean(feedback?.retry?.retrying)));
 	onDestroy(() => {
-		retryState.destroy();
 		if (clearSuppressedFocusTimer) clearTimeout(clearSuppressedFocusTimer);
 	});
 
@@ -180,18 +177,13 @@
 				{#if feedback.error}
 					<div class="flex items-center gap-2 text-xs">
 						<p class="min-w-0 break-words text-destructive">{feedback.error}</p>
-						{#if feedback.retry}
-							{@const retry = feedback.retry}
-							{@const busy = retry.retrying || retryState.coolingDown}
-							<button
-								type="button"
-								class="shrink-0 rounded-xs font-medium underline focus-visible:ring-2 focus-visible:ring-ring"
-								disabled={retryState.coolingDown}
-								aria-busy={busy ? 'true' : undefined}
-								onclick={() => retryState.trigger(retry.onclick)}
-							>
-								{busy ? m.common_retrying() : retry.label ?? m.common_retry()}
-							</button>
+						{#if feedback.onRetry && validationStatus !== 'invalid'}
+							<RetryButton
+								class="shrink-0 rounded-xs font-medium underline"
+								onRetry={feedback.onRetry}
+								retrying={validationStatus === 'checking'}
+								resetKey={value}
+							/>
 						{/if}
 					</div>
 				{:else if feedback.worktree}

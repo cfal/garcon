@@ -325,7 +325,11 @@ describe('sidebar workflow list states', () => {
 			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 			await view.rerender({ isLoading: true, chatListStatus: populated ? 'ready' : 'loading' });
 			expect(screen.getByRole('alert').textContent).toContain('Refresh failed');
-			if (populated) expect(screen.getByText('Chat 1')).toBeTruthy();
+			if (populated) {
+				expect(screen.getByText('Chat 1')).toBeTruthy();
+				await view.rerender({ chats: [] });
+				expect(screen.queryByText('Chat 1')).toBeNull();
+			}
 			const button = screen.getByRole('button', { name: 'Retrying...' });
 			expect(button.getAttribute('aria-busy')).toBe('true');
 			await vi.advanceTimersByTimeAsync(RETRY_DEBOUNCE_MS - 1);

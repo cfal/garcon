@@ -1,7 +1,7 @@
 <script lang="ts">
 
-	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
-	import { getOptionalWsLastConnectedAt } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
+	import { newChatPathFeedback, getOptionalWsLastConnectedAt } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
@@ -80,12 +80,7 @@
 		},
 	});
 	onMount(() => controller.mount());
-	const catalogRetry = new RetryButtonState();
-	const retryingCatalog = $derived(controller.catalog.isRefreshing && controller.catalog.error !== null);
-	const catalogBusy = $derived(retryingCatalog || catalogRetry.coolingDown);
-	$effect(() => catalogRetry.sync(retryingCatalog));
 	onDestroy(() => {
-		catalogRetry.destroy();
 		controller.dispose();
 	});
 	const { composer, form } = controller;
@@ -152,19 +147,7 @@
 						onSelect: (path) => controller.selectBrowsedPath(path),
 						onClose: (reason) => controller.closeFileBrowser(reason),
 					}}
-					feedback={{
-						class: '-mt-1',
-						error: form.validationStatus === 'invalid' || form.validationStatus === 'error' || form.retryingPathValidation
-							? form.validationError
-							: null,
-						retry: form.validationStatus === 'error' || form.retryingPathValidation
-							? { retrying: form.retryingPathValidation, onclick: () => form.retryPathValidation() }
-							: undefined,
-						worktree:
-							form.gitAvailable && form.gitRepoStatus === 'git'
-								? { disabled: form.isUpdatingPinnedPath, onOpen: () => void form.worktreePicker.open() }
-								: undefined,
-					}}
+					feedback={newChatPathFeedback(form)}
 				>
 					{#snippet leading()}
 						<ExecutorSelector
@@ -217,15 +200,12 @@
 					<div role="status" class="flex items-center gap-2 text-sm text-destructive">
 						<span>{form.displayedError}</span>
 						{#if form.executorReady && !form.modelCatalogValidated && controller.catalog.error}
-							<button
-								type="button"
-								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-								disabled={catalogRetry.coolingDown}
-								aria-busy={catalogBusy ? 'true' : undefined}
-								onclick={() => catalogRetry.trigger(() => controller.retryCatalog())}
-							>
-								{catalogBusy ? m.common_retrying() : m.common_retry()}
-							</button>
+							<RetryButton
+								class="text-foreground underline"
+								retrying={controller.catalog.isRefreshing && controller.catalog.error !== null}
+								resetKey={form.executorId}
+								onRetry={() => controller.retryCatalog()}
+							/>
 						{:else if form.scriptPermissions.limitsStatus === 'error'}
 							<button
 								type="button"

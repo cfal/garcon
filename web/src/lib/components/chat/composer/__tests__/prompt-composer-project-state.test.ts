@@ -70,6 +70,29 @@ describe('PromptComposerProjectState', () => {
 		projectResolution.destroy();
 	});
 
+	it('forgets a retained failure after leaving and returning to a resolving target', async () => {
+		const paths = new SvelteMap([['current', '/a']]);
+		const projectResolution = new ProjectResolutionStore(vi.fn()
+			.mockRejectedValueOnce(new Error('Interrupted'))
+			.mockReturnValue(new Promise(() => {})));
+		const project = new PromptComposerProjectState({
+			get selectedChat() { return chat({ projectPath: paths.get('current') }); },
+			completionDemand: false,
+			projectResolution,
+		});
+		flushSync();
+		const lease = projectResolution.retain(project.target!);
+		await lease.resolve();
+		project.retry();
+		expect(project.noticeSnapshot.kind).toBe('request-failed');
+		flushSync(() => paths.set('current', '/b'));
+		flushSync(() => paths.set('current', '/a'));
+		expect(project.noticeSnapshot.kind).toBe('resolving');
+		lease.release();
+		project.destroy();
+		projectResolution.destroy();
+	});
+
 	it('preserves snippet path identity without triggering project resolution', () => {
 		const selectedChat = chat({ projectPath: '/project ' });
 		const fetchResolution = vi.fn(async (target: ProjectTarget) => ({

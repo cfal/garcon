@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { getOptionalWsLastConnectedAt, mountPathValidationRecovery } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
+	import { newChatPathFeedback, getOptionalWsLastConnectedAt, mountPathValidationRecovery } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 	import ComposerBottomBar from '$lib/components/chat/composer/ComposerBottomBar.svelte';
 	import ChatTagEditor from '$lib/components/chat/ChatTagEditor.svelte';
 	import ChatTagToggleButton from '$lib/components/chat/ChatTagToggleButton.svelte';
@@ -134,19 +135,7 @@
 				},
 				onClose: () => (startup.showBrowser = false),
 			}}
-			feedback={{
-				class: '-mt-1',
-				error: startup.validationStatus === 'invalid' || startup.validationStatus === 'error' || startup.retryingPathValidation
-					? startup.validationError
-					: null,
-				retry: startup.validationStatus === 'error' || startup.retryingPathValidation
-					? { retrying: startup.retryingPathValidation, onclick: () => startup.retryPathValidation() }
-					: undefined,
-				worktree:
-					startup.gitAvailable && startup.gitRepoStatus === 'git'
-						? { disabled: startup.isUpdatingPinnedPath, onOpen: () => startup.worktreePicker.open() }
-						: undefined,
-			}}
+			feedback={newChatPathFeedback(startup)}
 		>
 			{#snippet leading()}
 				<ExecutorSelector
@@ -186,12 +175,13 @@
 		{#if startup.modelSelectionError}
 			<div role="status" class="flex items-center gap-2 text-sm text-destructive">
 				<span>{startup.modelSelectionError}</span>
-				{#if startup.executorReady && modelCatalog.error}
-					<button
-						type="button"
-						class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-						onclick={() => void modelCatalog.forceRefresh()}>{m.common_retry()}</button
-					>
+				{#if startup.executorReady && !startup.modelCatalogValidated && modelCatalog.error}
+					<RetryButton
+						class="text-foreground underline"
+						retrying={modelCatalog.isRefreshing && modelCatalog.error !== null}
+						resetKey={startup.executorId}
+						onRetry={() => void modelCatalog.forceRefresh()}
+					/>
 				{/if}
 			</div>
 		{:else if startup.modelSelectionPending}

@@ -35,15 +35,16 @@ export class PromptComposerProjectState {
 				return target ? this.deps.projectResolution.lifecycleKey(target) : null;
 			});
 			$effect(() => {
-				if (!targetKey || !this.deps.completionDemand) {
-					if (this.#retryLease?.key !== targetKey) untrack(() => this.#releaseRetry());
-					return;
-				}
+				untrack(() => {
+					const key = this.#retryLease?.key ?? this.#retryFailure?.key;
+					if (key && key !== targetKey) this.#releaseRetry();
+				});
+				if (!targetKey || !this.deps.completionDemand) return;
 				const lease = untrack(() => {
 					const target = this.target;
 					if (!target) return null;
 					const retained = this.deps.projectResolution.retain(target);
-					this.#releaseRetry();
+					this.#releaseRetry(false);
 					void retained.resolve();
 					return retained;
 				});
@@ -100,18 +101,19 @@ export class PromptComposerProjectState {
 		const failure = snapshot.kind === 'unavailable' || snapshot.kind === 'request-failed'
 			? { key, snapshot }
 			: null;
-		this.#retryFailure = failure;
 		if (this.#retryLease?.key !== key) {
 			const lease = this.deps.projectResolution.retain(target);
 			this.#releaseRetry();
 			this.#retryLease = { key, lease };
 		}
+		this.#retryFailure = failure;
 		void this.#retryLease.lease.retry().finally(() => {
 			if (this.#retryFailure === failure) this.#retryFailure = null;
 		});
 	}
 
-	#releaseRetry(): void {
+	#releaseRetry(clearFailure = true): void {
+		if (clearFailure) this.#retryFailure = null;
 		this.#retryLease?.lease.release();
 		this.#retryLease = null;
 	}

@@ -23,9 +23,8 @@ export interface ComposerAvailabilityNoticePresentation {
 	readonly retrying?: boolean;
 	readonly chatId: string;
 	readonly notice: ComposerAvailabilityNotice;
-	readonly onRetryProject: () => void;
 	readonly onChooseProjectFolder?: () => void;
-	readonly onRetryCatalog: () => void;
+	readonly onRetry: () => void;
 }
 
 export interface ComposerAvailabilityInput {

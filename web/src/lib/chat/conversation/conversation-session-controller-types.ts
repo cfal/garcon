@@ -156,7 +156,6 @@ export interface SessionControllerDeps {
 		executorId?: string,
 	): Pick<ConversationExecutionSelection, 'permissionMode' | 'thinkingMode' | 'agentSettings'>;
 	modelCatalogForExecutor(executorId: string): SessionControllerDeps['modelCatalog'];
-	isExecutorReady?(executorId: string): boolean;
 	canSubmitToExecutor(executorId: string): boolean;
 	appShell: {
 		openNewChatDialog: (opts: { prefill: string }) => void;

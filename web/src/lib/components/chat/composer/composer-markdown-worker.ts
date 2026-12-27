@@ -16,8 +16,9 @@ export type ComposerMarkdownResult =
 export async function parseComposerMarkdownInWorker(
 	request: ComposerMarkdownRequest,
 	signal: AbortSignal,
+	options?: { paste?: boolean },
 ): Promise<ComposerMarkdownDocument | null> {
-	const result = await runComposerMarkdownWorker({ type: 'parse', request }, signal, 3_000);
+	const result = await runComposerMarkdownWorker({ type: 'parse', request }, signal, options?.paste);
 	return result?.type === 'parsed' ? result.document : null;
 }
 
@@ -32,13 +33,13 @@ export async function serializeComposerMarkdownPasteInWorker(
 function runComposerMarkdownWorker(
 	request: ComposerMarkdownTask,
 	signal: AbortSignal,
-	deadlineMs?: number,
+	paste = false,
 ): Promise<ComposerMarkdownResult | null> {
 	if (signal.aborted) return Promise.resolve(null);
 	return new Promise(resolve => {
 		const work: PendingWork = {
 			request,
-			deadlineMs,
+			paste: request.type === 'paste' || paste,
 			complete(result) {
 				clearTimeout(pasteDeadline);
 				signal.removeEventListener('abort', cancel);
@@ -54,7 +55,7 @@ function runComposerMarkdownWorker(
 				work.complete(null);
 			}
 		};
-		const pasteDeadline = request.type === 'paste' ? setTimeout(cancel, PASTE_TIMEOUT_MS) : undefined;
+		const pasteDeadline = work.paste ? setTimeout(cancel, PASTE_TIMEOUT_MS) : undefined;
 		signal.addEventListener('abort', cancel, { once: true });
 		pendingWork.push(work);
 		startNextWork();
@@ -63,7 +64,7 @@ function runComposerMarkdownWorker(
 
 interface PendingWork {
 	request: ComposerMarkdownTask;
-	deadlineMs?: number;
+	paste: boolean;
 	complete(result: ComposerMarkdownResult | null): void;
 }
 
@@ -119,14 +120,8 @@ function createWorker(): Worker {
 
 function armDeadline(): void {
 	clearDeadline();
-	if (activeWork?.request.type === 'paste') return;
-	const timeoutMs = ready ? activeWork?.deadlineMs : STARTUP_TIMEOUT_MS;
-	if (timeoutMs !== undefined) {
-		deadline = setTimeout(() => {
-			deadline = undefined;
-			finishActiveWork(null, true);
-		}, timeoutMs);
-	}
+	if (!activeWork || activeWork.request.type === 'paste' || (!ready && activeWork.paste)) return;
+	deadline = setTimeout(() => finishActiveWork(null, true), ready ? 3_000 : STARTUP_TIMEOUT_MS);
 }
 
 function clearDeadline(): void {
