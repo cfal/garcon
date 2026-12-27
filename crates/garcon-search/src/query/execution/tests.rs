@@ -312,7 +312,7 @@ fn staging_write_finishes_with_the_snapshot_open() {
         through_ordinal: 250_000,
     }];
     stage_allowed(&reader, &allowed).unwrap();
-    let budget = SearchScanBudget::new(Instant::now(), Duration::MAX, || false);
+    let budget = SearchScanBudget::new(Instant::now(), Duration::from_secs(30), || false);
     let progress = budget.clone();
     reader
         .progress_handler(1000, Some(move || progress.should_interrupt()))
