@@ -85,6 +85,7 @@ describe('stored data of a preamble', () => {
 
 	beforeEach(() => {
 		vi.mocked(navigation.gotoChat).mockClear();
+		HTMLElement.prototype.scrollIntoView = vi.fn();
 		server = new PreambleDataFake();
 		server.entries = [
 			dataEntry('greeting', { type: 'text', text: 'Hello\nworld' }, 'chat-1'),

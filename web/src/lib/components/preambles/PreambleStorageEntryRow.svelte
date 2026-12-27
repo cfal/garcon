@@ -35,7 +35,7 @@
 				{@const chatId = entry.chatId}
 				<button
 					type="button"
-					class="min-w-0 max-w-full truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					class="min-w-0 max-w-full truncate rounded-sm pr-0.5 text-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					onclick={() => onOpenChat(chatId)}
 				>
 					{m.preamble_storage_open_chat({ title: chatTitle })}

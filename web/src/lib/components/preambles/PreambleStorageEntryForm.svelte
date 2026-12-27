@@ -19,6 +19,10 @@
 
 	onMount(() => (draft.original ? valueInput : keyInput)?.focus());
 
+	function reveal(element: HTMLElement): void {
+		element.scrollIntoView({ block: 'nearest' });
+	}
+
 	function submitWithKeyboard(event: KeyboardEvent): void {
 		if (event.key !== 'Enter' || (!event.ctrlKey && !event.metaKey)) return;
 		event.preventDefault();
@@ -61,6 +65,30 @@
 		</fieldset>
 	{/if}
 
+	{#if draft.conflict}
+		{@const current = draft.conflict.current}
+		<div
+			{@attach reveal}
+			data-slot="preamble-storage-conflict"
+			class="space-y-1.5 rounded-md border border-destructive/50 p-3"
+		>
+			<p role="alert" class="text-sm text-destructive">
+				{current ? m.preamble_storage_conflict_changed() : m.preamble_storage_conflict_deleted()}
+			</p>
+			{#if current}
+				<label for="{uid}-current" class="text-sm font-medium text-foreground">
+					{m.preamble_storage_current_value()}
+				</label>
+				<Textarea id="{uid}-current" value={current.text} readonly class="max-h-32 font-mono" />
+			{/if}
+		</div>
+	{/if}
+	{#if draft.error}
+		<p {@attach reveal} role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+			{draft.error}
+		</p>
+	{/if}
+
 	<div class="space-y-1.5">
 		<label for="{uid}-value" class="text-sm font-medium text-foreground">
 			{draft.conflict ? m.preamble_storage_your_value() : m.preamble_storage_value_label()}
@@ -73,7 +101,7 @@
 			rows={6}
 			spellcheck={draft.type === 'text'}
 			class="font-mono"
-			{disabled}
+			readonly={disabled}
 			aria-invalid={Boolean(draft.error)}
 			aria-describedby={draft.type === 'json' ? `${uid}-value-help` : undefined}
 		/>
@@ -83,27 +111,4 @@
 			</p>
 		{/if}
 	</div>
-
-	{#if draft.conflict}
-		{@const current = draft.conflict.current}
-		<div
-			data-slot="preamble-storage-conflict"
-			class="space-y-1.5 rounded-md border border-destructive/50 p-3"
-		>
-			<p role="alert" class="text-sm text-destructive">
-				{current ? m.preamble_storage_conflict_changed() : m.preamble_storage_conflict_deleted()}
-			</p>
-			{#if current}
-				<label for="{uid}-current" class="text-sm font-medium text-foreground">
-					{m.preamble_storage_current_value()}
-				</label>
-				<Textarea id="{uid}-current" value={current.text} readonly class="font-mono" />
-			{/if}
-		</div>
-	{/if}
-	{#if draft.error}
-		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-			{draft.error}
-		</p>
-	{/if}
 </div>
