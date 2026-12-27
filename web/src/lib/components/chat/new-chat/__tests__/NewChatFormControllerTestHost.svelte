@@ -11,13 +11,14 @@
 	import { NewChatFormController } from '../new-chat-form-controller.svelte.js';
 
 	interface Props {
+		getWsLastConnectedAt?: () => number | null;
 		catalog: ModelCatalogStore;
 		executors: ExecutorsStore;
 		remoteSettings: RemoteSettingsStore;
 		onController: (controller: NewChatFormController) => void;
 	}
 
-	let { catalog, executors, remoteSettings, onController }: Props = $props();
+	let { catalog, executors, remoteSettings, onController, getWsLastConnectedAt }: Props = $props();
 
 	const controller = untrack(() => new NewChatFormController({
 		localSettings: {
@@ -29,6 +30,7 @@
 		},
 		appShell: { isMobile: false, keyboardHeight: 0, openSnippets: () => {} },
 		modelCatalog: catalog,
+		getWsLastConnectedAt,
 		executors,
 		remoteSettings,
 		sessions: { byId: {} },

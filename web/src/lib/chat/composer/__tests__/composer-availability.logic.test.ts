@@ -75,9 +75,17 @@ describe('resolveComposerAvailabilityNotice', () => {
 			projectPath: '/worker/project',
 			reason: 'not-found',
 		});
+		const transient = input({
+			...everythingFailing,
+			projectResolution: { kind: 'request-failed', message: 'Synthetic project check failure' },
+		});
+		expect(resolveComposerAvailabilityNotice(transient)).toEqual({
+			kind: 'catalog-failed', message: 'Synthetic catalog failure',
+		});
 		expect(
 			resolveComposerAvailabilityNotice({
 				...everythingFailing,
+				catalog: { isValidated: true, error: 'Background failure' },
 				projectResolution: { kind: 'request-failed', message: 'Synthetic project check failure' },
 			}),
 		).toEqual({
@@ -91,6 +99,17 @@ describe('resolveComposerAvailabilityNotice', () => {
 		expect(
 			resolveComposerAvailabilityNotice(input({ providerAvailable: false })),
 		).toEqual({ kind: 'provider-unavailable' });
+	});
+
+	it('escalates only cold loading and ignores failed refreshes of validated catalogs', () => {
+		const catalog = { isValidated: true, error: 'Background failure' };
+		expect(resolveComposerAvailabilityNotice(input({ catalog, showCatalogLoading: true }))).toBeNull();
+		expect(resolveComposerAvailabilityNotice(input({ catalog, providerAvailable: false }))).toEqual({
+			kind: 'provider-unavailable',
+		});
+		expect(resolveComposerAvailabilityNotice(input({
+			catalog: { isValidated: false, error: null }, providerAvailable: false, showCatalogLoading: true,
+		}))).toEqual({ kind: 'catalog-loading' });
 	});
 
 	it('ignores project resolution without a composer project target', () => {

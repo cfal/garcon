@@ -12,6 +12,7 @@ describe('canSubmitNewChat', () => {
 		expect(canSubmitNewChat('   ', 'valid', 'start')).toBe(false);
 		expect(canSubmitNewChat('/tmp/project', 'idle', 'start')).toBe(false);
 		expect(canSubmitNewChat('/tmp/project', 'checking', 'start')).toBe(false);
+		expect(canSubmitNewChat('/tmp/project', 'error', 'start')).toBe(false);
 		expect(canSubmitNewChat('/tmp/project', 'invalid', 'start')).toBe(false);
 	});
 });

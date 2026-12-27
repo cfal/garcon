@@ -87,7 +87,7 @@ export class NewChatPreambleSelectionState {
 		const context = this.#previewContext();
 		this.#previewVersion += 1;
 		if (
-			this.options.validationStatus === 'invalid' ||
+			this.options.validationStatus === 'invalid' || this.options.validationStatus === 'error' ||
 			(this.#previewSourceContext !== '' && context.key !== this.#previewSourceContext)
 		) {
 			this.#clearPreview();
@@ -111,7 +111,7 @@ export class NewChatPreambleSelectionState {
 	async refreshPreview(): Promise<void> {
 		const context = this.#previewContext();
 		const projectPath = context.projectPath;
-		if (!projectPath || this.options.validationStatus === 'invalid') {
+		if (!projectPath || this.options.validationStatus === 'invalid' || this.options.validationStatus === 'error') {
 			this.invalidatePreview();
 			return;
 		}

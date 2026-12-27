@@ -6,14 +6,16 @@
 
 	let {
 		notice,
-		onRetryProject,
+		retrying = false,
+		chatId = '',
 		onChooseProjectFolder,
-		onRetryCatalog,
+		onRetry,
 	}: {
+		retrying?: boolean;
 		notice: ComposerAvailabilityNotice;
-		onRetryProject: () => void;
+		chatId?: string;
 		onChooseProjectFolder?: () => void;
-		onRetryCatalog: () => void;
+		onRetry: () => void;
 	} = $props();
 </script>
 
@@ -28,14 +30,18 @@
 			projectPath={notice.projectPath}
 			reason={notice.reason}
 			requestError={notice.requestError}
-			onRetry={onRetryProject}
+			{retrying}
+			{onRetry}
+			retryResetKey={chatId + ':' + notice.kind}
 			onChooseFolder={onChooseProjectFolder}
 		/>
-	{:else if notice.kind === 'catalog-failed'}
+	{:else if notice.kind === 'catalog-failed' || notice.kind === 'catalog-loading'}
 		<AvailabilityNotice
-			title={m.chat_composer_catalog_failed()}
-			detail={notice.message}
-			onRetry={onRetryCatalog}
+			{retrying}
+			title={notice.kind === 'catalog-failed' ? m.chat_composer_catalog_failed() : m.chat_composer_loading_models()}
+			detail={notice.kind === 'catalog-failed' ? notice.message : m.chat_composer_catalog_loading_detail()}
+			{onRetry}
+			retryResetKey={chatId + ':' + notice.kind}
 		/>
 	{:else if notice.kind === 'provider-unavailable'}
 		<AvailabilityNotice

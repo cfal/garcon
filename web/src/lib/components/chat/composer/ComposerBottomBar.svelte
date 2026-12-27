@@ -14,7 +14,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 
 	interface Props extends PromptActionOptions, ComposerToolbarSettings {
-		send?: { enabled: boolean; title: string; onSend: () => void };
+		send?: { enabled: boolean; loading?: boolean; title: string; onSend: () => void };
 		modelControlsLeft?: boolean;
 		side?: 'top' | 'bottom';
 		settingsDisabled?: boolean;
@@ -161,8 +161,9 @@
 				class="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-primary/30 bg-primary text-primary-foreground ring-offset-background transition-colors outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
 				title={label}
 				aria-label={label}
+				aria-busy={send.loading && !prompt.isPromptTransformPending ? 'true' : undefined}
 			>
-				{#if prompt.isPromptTransformPending}
+				{#if prompt.isPromptTransformPending || send.loading}
 					<Loader2 class="size-4 animate-spin" aria-hidden="true" />
 				{:else}
 					<Send class="size-4" aria-hidden="true" />

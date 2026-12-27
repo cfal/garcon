@@ -15,6 +15,8 @@ on:
       - 'bun.lock'
       - '.github/workflows/native-app.yml'
       - 'scripts/check-cargo-test-names.ts'
+      - 'codemagic.yaml'
+      - 'docs/brand/garcon-jade.svg'
   pull_request:
     paths:
       - 'native/**'
@@ -28,6 +30,8 @@ on:
       - 'bun.lock'
       - '.github/workflows/native-app.yml'
       - 'scripts/check-cargo-test-names.ts'
+      - 'codemagic.yaml'
+      - 'docs/brand/garcon-jade.svg'
   workflow_dispatch:
   workflow_call:
 
@@ -290,4 +294,36 @@ jobs:
           path: |
             native/artifacts/ios-*.png
             native/artifacts/ios-launch.log
+            native/artifacts/*.xcresult
           if-no-files-found: ignore
+
+  ios-device:
+    name: iOS unsigned device archive
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/src-tauri -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Select newest installed Xcode 27
+        run: |
+          set -euo pipefail
+          xcode_app=$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' | awk '/\/Xcode_27(\.[0-9]+)*\.app$/ { sub(/\.app$/, ""); print }' | sort -V | tail -n 1)
+          if [[ -z "$xcode_app" ]]; then printf 'No Xcode 27 installation found\n' >&2; exit 1; fi
+          xcode_dev="$xcode_app.app/Contents/Developer"
+          sudo xcode-select -s "$xcode_dev"
+          printf 'DEVELOPER_DIR=%s\n' "$xcode_dev" >> "$GITHUB_ENV"
+      - name: Install pinned tools and generate the device project
+        run: bash native/scripts/ios-prepare.sh
+      - name: Build unsigned device archive
+        run: bun run --cwd native tauri ios build --ci --target aarch64 --no-sign --archive-only
+      - name: Verify icon catalog
+        run: bun native/scripts/ios-app.js
+      - name: Verify unsigned device archive
+        run: bun native/scripts/ios-device.ts

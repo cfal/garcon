@@ -17,7 +17,7 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             host::server_choices,
             host::connect_server,
@@ -53,10 +53,10 @@ pub fn run() {
             let page_load_dev_url = dev_url.clone();
             let chooser =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("Garcon")
-                    .inner_size(520.0, 720.0)
-                    .visible(cfg!(mobile))
-                    .disable_drag_drop_handler();
+                    .title("Garcon");
+            #[cfg(desktop)]
+            let chooser = chooser.inner_size(520.0, 720.0);
+            let chooser = chooser.visible(cfg!(mobile)).disable_drag_drop_handler();
             #[cfg(target_os = "ios")]
             let chooser = if ios_webview::is_ipad() {
                 chooser.with_input_accessory_view_builder(|_| None)
@@ -130,7 +130,11 @@ pub fn run() {
             #[cfg(desktop)]
             chrome::show_initial(&chooser)?;
             Ok(())
-        })
+        });
+    #[cfg(target_os = "ios")]
+    let builder =
+        builder.on_web_content_process_terminate(ios_webview::handle_content_process_terminate);
+    builder
         .run(tauri::generate_context!())
         .expect("failed to run Garcon native client");
 }

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { apkSignerFingerprint, checkContainer, inspectArtifact, releaseBlockers, targets } from '../scripts/distribution.js';
-import { chooseSimulator, validateSimulatorMetadata } from '../scripts/ios-app.js';
+import { checkScreen, chooseSimulator, validateSimulatorMetadata } from '../scripts/ios-app.js';
 import { instrumentGradle, prepareAndroidTests } from '../scripts/prepare-android-tests.js';
 
 const root = resolve(import.meta.dir, '..');
@@ -18,7 +18,7 @@ async function temporary(run) {
 }
 
 test('Android instrumentation survives regeneration without changing the production host', async () => {
-  const source = 'plugins { id("com.android.application") }\nandroid { namespace = "com.garconcloud.garcon" }\n';
+  const source = 'plugins { id("com.android.application") }\nandroid { namespace = "com.garconcode.garcon" }\n';
   expect(instrumentGradle(instrumentGradle(source))).toBe(instrumentGradle(source));
   expect(() => instrumentGradle('android { namespace = "another.app" }')).toThrow('Unexpected generated Android project');
   await temporary(async app => {
@@ -28,7 +28,7 @@ test('Android instrumentation survives regeneration without changing the product
     expect(await readFile(resolve(app, 'build.gradle.kts'), 'utf8')).toBe(instrumentGradle(source));
     for (const [from, to] of [
       ['guard-tests.gradle.kts', 'guard-tests.gradle.kts'],
-      ['NavigationBoundaryTest.kt', 'src/androidTest/java/com/garconcloud/garcon/NavigationBoundaryTest.kt'],
+      ['NavigationBoundaryTest.kt', 'src/androidTest/java/com/garconcode/garcon/NavigationBoundaryTest.kt'],
     ]) {
       expect(await readFile(resolve(app, to), 'utf8')).toBe(await readFile(resolve(root, 'android-tests', from), 'utf8'));
     }
@@ -119,7 +119,7 @@ test('APK manifests reject incomplete, rotated, or ambiguous signer identities',
 });
 
 test('iOS archive admission rejects device apps and stale versions', () => {
-  const valid = { CFBundleIdentifier: 'com.garconcloud.garcon', CFBundleShortVersionString: '0.3.4', CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneSimulator'] };
+  const valid = { CFBundleIdentifier: 'com.garconcode.garcon', CFBundleShortVersionString: '0.3.4', CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneSimulator'] };
   validateSimulatorMetadata(valid, '0.3.4');
   for (const patch of [
     { CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: '0.0.0' },
@@ -162,8 +162,34 @@ test.skipIf(process.platform !== 'linux')('Android CI installs the Gradle mirror
   });
 });
 
+test('launcher screenshot checks distinguish uncovered safe areas from clipped controls', () => {
+  const width = 100;
+  const height = 200;
+  const data = Buffer.alloc(width * height * 4, Buffer.from([20, 23, 25, 255]));
+  const rectangle = (top, bottom, left, right, color) => {
+    const pixel = Buffer.from(color);
+    for (let y = top; y < bottom; y++) data.fill(pixel, (y * width + left) * 4, (y * width + right) * 4);
+  };
+  rectangle(20, 40, 10, 90, [32, 38, 42, 255]);
+  rectangle(60, 80, 10, 90, [32, 38, 42, 255]);
+  rectangle(100, 120, 10, 90, [9, 107, 75, 255]);
+  const screen = () => ({ width, height, data: Buffer.from(data) });
+  expect(() => checkScreen(screen())).not.toThrow();
+  rectangle(180, 190, 0, width, [255, 255, 255, 255]);
+  expect(() => checkScreen(screen())).toThrow('Uncovered safe area');
+  rectangle(180, 190, 0, width, [20, 23, 25, 255]);
+  for (const [left, rightInset] of [[0, 10], [10, 0], [1, 3], [3, 1], [2, 7], [7, 2]]) {
+    rectangle(100, 120, 0, width, [20, 23, 25, 255]);
+    rectangle(100, 120, left, width - rightInset, [9, 107, 75, 255]);
+    expect(() => checkScreen(screen())).toThrow('Clipped control');
+  }
+  rectangle(100, 120, 0, width, [20, 23, 25, 255]);
+  rectangle(100, 120, 2, width - 6, [9, 107, 75, 255]);
+  expect(() => checkScreen(screen())).not.toThrow();
+});
+
 test('mobile safety and artifact gates precede uploads without signing secrets', () => {
-  for (const job of Object.values(workflow.jobs)) {
+  for (const job of Object.values(workflow.jobs).filter(job => job !== workflow.jobs['ios-device'])) {
     const steps = job.steps;
     const upload = steps.findIndex(step => step.uses === 'actions/upload-artifact@v4');
     const validate = steps.findIndex(step => step.run?.includes('distribution preview'));

@@ -117,3 +117,9 @@ it('uses fetch time when validation time is absent and clears both inventories',
 	expect(readPersisted('local', 'alice')).toEqual(emptySnapshot());
 	expect(readExecutorSnapshots('alice')).toEqual({});
 });
+
+it.each(['local', 'worker'])('retains reconnect freshness independently on %s', id => {
+	const snapshot = { ...remote, reconnectStale: true };
+	persist(id, snapshot, 'alice');
+	expect(readPersisted(id, 'alice')).toEqual(snapshot);
+});

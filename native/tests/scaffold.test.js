@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { Window } from 'happy-dom';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -17,36 +19,58 @@ test('Linux desktop CI lints the native host after building launcher assets', ()
   });
 });
 
-test('Apple HTTP allowance is limited to WebView content', async () => {
-  const window = new Window();
-  try {
-    const plist = new window.DOMParser().parseFromString(read('../src-tauri/Info.plist'), 'application/xml');
-    const entries = [...plist.querySelector('plist > dict').children];
-    expect(entries.slice(0, 2).map(entry => entry.tagName)).toEqual(['key', 'dict']);
-    expect(entries[0].textContent).toBe('NSAppTransportSecurity');
-    const transport = [...entries[1].children];
-    expect(transport.map(entry => entry.tagName)).toEqual(['key', 'true']);
-    expect(transport[0].textContent).toBe('NSAllowsArbitraryLoadsInWebContent');
-  } finally { await window.happyDOM.close(); }
-});
+function withPlist(name, check) {
+  return async () => {
+    const window = new Window();
+    try {
+      const plist = new window.DOMParser().parseFromString(read('../src-tauri/' + name), 'application/xml');
+      check(plist.querySelector('plist > dict'));
+    } finally { await window.happyDOM.close(); }
+  };
+}
 
-test('iPad metadata permits multitasking and all interface orientations', async () => {
-  const window = new Window();
-  try {
-    const plist = new window.DOMParser().parseFromString(read('../src-tauri/Info.plist'), 'application/xml');
-    const entries = [...plist.querySelector('plist > dict').children];
-    const following = key => entries[entries.findIndex(entry => entry.tagName === 'key' && entry.textContent === key) + 1];
-    expect(following('UIRequiresFullScreen')?.tagName).toBe('false');
-    expect([...following('UISupportedInterfaceOrientations~ipad').querySelectorAll('string')].map(entry => entry.textContent)).toEqual([
-      'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
-      'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
-    ]);
-  } finally { await window.happyDOM.close(); }
-});
+function following(dict, key, type) {
+  const entries = [...dict.children];
+  const index = entries.findIndex(entry => entry.tagName === 'key' && entry.textContent === key);
+  expect(index, key).toBeGreaterThanOrEqual(0);
+  const value = entries[index + 1];
+  expect(value?.tagName, key).toBe(type);
+  return value;
+}
+
+test('Apple HTTP allowance is limited to WebView content', withPlist('Info.plist', dict => {
+  const transport = following(dict, 'NSAppTransportSecurity', 'dict');
+  expect(transport.children.length).toBe(2);
+  following(transport, 'NSAllowsArbitraryLoadsInWebContent', 'true');
+  following(dict, 'ITSAppUsesNonExemptEncryption', 'false');
+}));
+
+test('privacy manifest declares no tracking or collection and only file timestamp access', withPlist('PrivacyInfo.xcprivacy', dict => {
+  following(dict, 'NSPrivacyTracking', 'false');
+  for (const key of ['NSPrivacyTrackingDomains', 'NSPrivacyCollectedDataTypes']) {
+    expect(following(dict, key, 'array').children.length).toBe(0);
+  }
+  const accessed = following(dict, 'NSPrivacyAccessedAPITypes', 'array');
+  expect(accessed.children.length).toBe(1);
+  const entry = accessed.firstElementChild;
+  expect(entry.tagName).toBe('dict');
+  expect(following(entry, 'NSPrivacyAccessedAPIType', 'string').textContent).toBe('NSPrivacyAccessedAPICategoryFileTimestamp');
+  const reasons = following(entry, 'NSPrivacyAccessedAPITypeReasons', 'array');
+  expect([...reasons.children].map(value => [value.tagName, value.textContent])).toEqual([['string', 'C617.1']]);
+}));
+
+test('iPad metadata permits multitasking and all interface orientations', withPlist('Info.plist', dict => {
+  following(dict, 'UIRequiresFullScreen', 'false');
+  const orientations = following(dict, 'UISupportedInterfaceOrientations~ipad', 'array');
+  expect([...orientations.children].map(entry => entry.textContent)).toEqual([
+    'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
+    'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
+  ]);
+}));
 
 test('only the bundled launcher receives narrowly enumerated native permissions', () => {
   const capability = JSON.parse(read('../src-tauri/capabilities/launcher.json'));
-  expect(config.identifier).toBe('com.garconcloud.garcon');
+  expect(config.identifier).toBe('com.garconcode.garcon');
   expect(config.version).toBe('../../package.json');
   expect(config.build.frontendDist).toBe('../dist');
   expect(config.app.withGlobalTauri).toBe(false);
@@ -75,6 +99,22 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toContain('.initialization_script(ios_webview::bridge_script(');
   expect(lib).toContain('ios_webview::install(&chooser)?');
   expect(lib).toContain('.on_page_load(move |window, payload|');
+  expect(lib).toContain('.on_web_content_process_terminate(');
+  expect(lib).toMatch(/#\[cfg\(desktop\)\]\s+let chooser = chooser\.inner_size\(520\.0, 720\.0\)/);
+  expect(ios).toContain('handle_content_process_terminate');
+  expect(ios).toContain('reset_single_webview_to_launcher');
+  expect(ios).toContain('colorWithDynamicProvider');
+  expect(ios).toContain('244.0 / 255.0');
+  expect(ios).toContain('20.0 / 255.0');
+  expect(ios).toContain('parent.setBackgroundColor');
+  expect(ios).not.toContain('contentInsetAdjustmentBehavior');
+  const navigation = ios.split('fn handle_navigation')[1].split('fn launcher_url')[0];
+  expect(navigation).toMatch(/is_local_launcher_url\(url, dev_url\)[\s\S]*None[\s\S]*window\.url\(\)/);
+  const termination = ios.split('fn handle_content_process_terminate')[1].split('fn navigate_to_launcher')[0];
+  expect(termination).toMatch(/reset_single_webview_to_launcher\(\)[\s\S]*set_steer_shortcut_active\(&window, false\)[\s\S]*defer_main/);
+  expect(termination).toContain('termination_recovery_is_current');
+  expect(termination).not.toContain('emit_chooser_update');
+  expect(termination).not.toContain('.url()');
   expect(ios).toContain('clear_input_assistant');
   expect(ios).toContain('webview.inputAssistantItem()');
   expect(ios).toContain('leadingBarButtonGroups().is_empty()');
@@ -122,6 +162,40 @@ test('iOS webview enhancements use public extension points without private API s
   }
 });
 
+test('launcher viewport and short landscape layout preserve native safe-area backgrounds', () => {
+  expect(read('../src/index.html')).not.toContain('viewport-fit=cover');
+  const css = read('../src/launcher.css');
+  expect(css).toContain('body { margin: 0; min-height: 100dvh; overflow-y: auto; }');
+  expect(css).toContain('@media (pointer: coarse) and (max-height: 500px)');
+});
+
+test('iOS simulator fixture exercises bridge denial and timeout recovery without immediate ready responses', () => {
+  const smoke = read('../scripts/smoke-ios.js');
+  const tests = read('ios/LauncherTests.swift');
+  expect(smoke).toContain('host.version !== 1');
+  expect(smoke).toContain('host.titlebar');
+  expect(smoke).toContain('host.keyboard.setSteerShortcutActive');
+  expect(smoke).toContain("internals.invoke('server_choices')");
+  expect(smoke).toContain('lifecycle.requestReload');
+  expect(smoke).toContain('requestServerChooser');
+  expect(smoke).toContain('return new Promise(() => {})');
+  expect(smoke).toContain('stalledRequests >= 2');
+  expect(smoke).toContain("'-resultBundlePath', bundle");
+  const diagnostics = workflow.jobs.ios.steps.find(step => step.with?.name === 'native-ios-launch');
+  expect(diagnostics.with.path).toContain('native/artifacts/*.xcresult');
+  expect(smoke).not.toContain('reportReady');
+  expect(smoke).not.toContain('Waiting for fixture');
+  expect(tests).toContain('Connection not ready');
+  expect(tests).toContain('waitForEnabled(retry, timeout: 25)');
+  expect(tests).toContain('cancel.tap()');
+  expect(tests).toContain('XCTWaiter.wait(for: [ready], timeout: timeout)');
+  expect(tests).toContain('app.buttons["Open server"]');
+  expect(tests).toContain('rotate(to: .landscapeLeft, settling: submit)');
+  expect(tests).toContain('rotate(to: .portrait, settling: submit)');
+  expect(tests).toContain('XCTAssertEqual(input.value as? String, fixtureURL)');
+  expect(tests).not.toContain('app.swipeUp()');
+});
+
 test('server pages retain browser file drag and drop instead of native path events', () => {
   for (const owner of ['host.rs', 'lib.rs']) {
     expect(read(`../src-tauri/src/${owner}`)).toContain('.disable_drag_drop_handler()');
@@ -155,6 +229,8 @@ test('CI builds all five platform families without distribution secrets', () => 
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
     expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
+    expect(trigger.paths).toContain('codemagic.yaml');
+    expect(trigger.paths).toContain('docs/brand/garcon-jade.svg');
   }
   const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');
   const androidSetup = workflow.jobs.android.steps.find(step => step.uses === 'android-actions/setup-android@v3');
@@ -167,7 +243,43 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(ios.run).toContain('aarch64-sim');
   expect(ios.run).toContain('--no-sign');
   expect(read('../../.github/workflows/native-app.yml')).not.toContain('secrets.');
-  for (const job of Object.values(workflow.jobs)) {
+  const device = workflow.jobs['ios-device'];
+  expect(device['runs-on']).toBe('xcode-27');
+  expect(device.env).toBeUndefined();
+  const selectXcode = device.steps.find(step => step.name === 'Select newest installed Xcode 27');
+  if (process.platform !== 'win32') {
+    const apps = mkdtempSync(resolve(tmpdir(), 'garcon-xcode-select-'));
+    try {
+      const envFile = resolve(apps, 'github.env');
+      const select = () => Bun.spawnSync(['bash', '-c', `
+find() { shift; command find "$APPS" "$@"; }
+sudo() { [[ "$1" == xcode-select && "$2" == -s && -d "$3" ]] && printf '%s' "$3"; }
+${selectXcode.run}`], { env: { ...process.env, APPS: apps, GITHUB_ENV: envFile } });
+      for (const name of ['27.3_beta', '27.3_RC', '27.3_Release_Candidate', '28']) {
+        mkdirSync(resolve(apps, `Xcode_${name}.app/Contents/Developer`), { recursive: true });
+      }
+      const absent = select();
+      expect(absent.exitCode).toBe(1);
+      expect(absent.stderr.toString()).toContain('No Xcode 27 installation found');
+      for (const name of ['27', '27.0', '27.1', '27.2']) {
+        mkdirSync(resolve(apps, `Xcode_${name}.app/Contents/Developer`), { recursive: true });
+      }
+      const check = select();
+      const expected = resolve(apps, 'Xcode_27.2.app/Contents/Developer');
+      expect(check.exitCode, check.stderr.toString()).toBe(0);
+      expect(check.stdout.toString()).toBe(expected);
+      expect(readFileSync(envFile, 'utf8').trim()).toBe('DEVELOPER_DIR=' + expected);
+    } finally {
+      rmSync(apps, { recursive: true, force: true });
+    }
+  }
+  expect(device.steps.at(-1).run).toBe('bun native/scripts/ios-device.ts');
+  expect(device.steps.some(step => step.uses === 'Swatinem/rust-cache@v2')).toBe(true);
+  expect(device.steps.some(step => step.run === 'bash native/scripts/ios-prepare.sh')).toBe(true);
+  expect(JSON.stringify(device)).not.toContain('CM_ENV="$GITHUB_ENV"');
+  expect(JSON.stringify(device)).not.toMatch(/upload-artifact|signing|secrets\./);
+  expect(device.steps.some(step => step.run?.includes('--target aarch64 --no-sign --archive-only'))).toBe(true);
+  for (const job of Object.values(workflow.jobs).filter(job => job !== device)) {
     expect(job['continue-on-error']).toBeUndefined();
     const upload = job.steps.find(step => step.uses === 'actions/upload-artifact@v4');
     expect(upload.with['if-no-files-found']).toBe('error');

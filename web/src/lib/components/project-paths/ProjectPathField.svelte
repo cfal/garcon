@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { PathValidationStatus } from '$lib/chat/new-chat/new-chat-submit.js';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
 	import { onDestroy } from 'svelte';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
@@ -14,7 +16,7 @@
 	interface Props extends Omit<HTMLInputAttributes, 'type' | 'value'> {
 		value?: string;
 		ref?: HTMLInputElement | null;
-		validationStatus?: 'idle' | 'checking' | 'valid' | 'invalid';
+		validationStatus?: PathValidationStatus;
 		validationError?: string | null;
 		pin?: {
 			isPinned: boolean;
@@ -37,6 +39,7 @@
 			id?: string;
 			class?: string;
 			error?: string | null;
+			onRetry?: () => void;
 			worktree?: { disabled: boolean; onOpen: () => void };
 		};
 		leading?: Snippet;
@@ -92,7 +95,7 @@
 	};
 
 	const validationTitle = $derived(
-		hasPath && validationStatus === 'invalid'
+		hasPath && (validationStatus === 'invalid' || validationStatus === 'error')
 			? validationError || m.chat_new_chat_errors_invalid_directory()
 			: undefined,
 	);
@@ -129,7 +132,7 @@
 								<Loader2 class="size-4 animate-spin text-muted-foreground" />
 							{:else if validationStatus === 'valid'}
 								<Check class="size-4 text-status-success-foreground" />
-							{:else if validationStatus === 'invalid'}
+							{:else if (validationStatus === 'invalid' || validationStatus === 'error')}
 								<X class="size-4 text-destructive" />
 							{/if}
 						</div>
@@ -172,7 +175,17 @@
 		{#if feedback}
 			<div id={feedback.id} class={cn('min-h-5', feedback.class)}>
 				{#if feedback.error}
-					<p class="text-xs text-destructive">{feedback.error}</p>
+					<div class="flex items-center gap-2 text-xs">
+						<p class="min-w-0 break-words text-destructive">{feedback.error}</p>
+						{#if feedback.onRetry && validationStatus !== 'invalid'}
+							<RetryButton
+								class="shrink-0 rounded-xs font-medium underline"
+								onRetry={feedback.onRetry}
+								retrying={validationStatus === 'checking'}
+								resetKey={value}
+							/>
+						{/if}
+					</div>
 				{:else if feedback.worktree}
 					{@const worktree = feedback.worktree}
 					<button

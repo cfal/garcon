@@ -1,3 +1,4 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { effectiveExecutorId } from '$shared/executors';
 import {
@@ -79,7 +80,7 @@ class ProjectResolutionRecord {
 				if (!isCurrent()) return;
 				this.snapshot = {
 					kind: 'request-failed',
-					message: error instanceof Error ? error.message : 'Project check failed',
+					message: formatRequestErrorMessage(error, 'Project check failed'),
 				};
 				if (
 					error instanceof ApiError &&
