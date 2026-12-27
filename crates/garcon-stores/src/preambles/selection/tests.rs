@@ -36,6 +36,7 @@ fn for_chat<'a>(agent_id: &'a str, tags: &'a [String]) -> NewChatPreambleContext
 fn snapshot(entries: impl Into<Vec<Preamble>>) -> PreamblesSnapshot {
     PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 2,
         preambles: entries.into(),
     }
@@ -145,6 +146,7 @@ fn keeps_project_scope_authoritative_for_manual_only_entries() {
 fn projects_eligible_titles_and_unavailable_reasons_for_the_ui() {
     let catalog = PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 2,
         preambles: vec![preamble(A, "Eligible", "eligible body", Value::Null)],
     };
@@ -193,6 +195,7 @@ fn includes_a_disabled_preamble_in_an_explicit_new_chat_selection() {
 fn defaults_new_chats_to_enabled_matching_entries_in_catalog_order() {
     let catalog = PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: vec![
             preamble(C, "First", "first", Value::Null),
@@ -221,6 +224,7 @@ fn defaults_new_chats_to_enabled_matching_entries_in_catalog_order() {
 fn uses_agent_and_any_all_tag_filters_only_for_automatic_new_chat_defaults() {
     let catalog = PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: vec![
             preamble(A, "All agents", "first", Value::Null),
@@ -280,6 +284,7 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
     let long_body = "x".repeat(24_000);
     let catalog = PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 4,
         preambles: ids
             .iter()
@@ -301,6 +306,7 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
 fn rejects_an_unsafe_explicit_creation_composition_before_persistence() {
     let catalog = PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision: 3,
         preambles: vec![
             preamble(

@@ -145,6 +145,10 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
             .into(),
         ),
         (
+            "/api/v1/preambles/restore".into(),
+            [(Method::POST, route(Mutation::Restore))].into(),
+        ),
+        (
             "/api/v1/preambles/reorder".into(),
             [(Method::PUT, route(Mutation::Reorder))].into(),
         ),
@@ -156,6 +160,7 @@ enum Mutation {
     Create,
     Update,
     Remove,
+    Restore,
     Reorder,
 }
 
@@ -163,6 +168,7 @@ enum PreambleRequest {
     Create(CreatePreambleBody),
     Update(UpdatePreambleBody),
     Remove(RemovePreambleBody),
+    Restore(RestorePreamblesBody),
     Reorder(ReorderPreamblesBody),
 }
 
@@ -173,6 +179,7 @@ impl PreambleRequest {
             Mutation::Create => Self::Create(read_json_request(request, code).await?),
             Mutation::Update => Self::Update(read_json_request(request, code).await?),
             Mutation::Remove => Self::Remove(read_json_request(request, code).await?),
+            Mutation::Restore => Self::Restore(read_json_request(request, code).await?),
             Mutation::Reorder => Self::Reorder(read_json_request(request, code).await?),
         })
     }
@@ -198,6 +205,13 @@ struct UpdatePreambleBody {
 struct RemovePreambleBody {
     expected_revision: JsSafeU64,
     id: PreambleUuid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RestorePreamblesBody {
+    expected_revision: JsSafeU64,
+    ids: Vec<PreambleUuid>,
 }
 
 #[derive(Deserialize)]
@@ -234,6 +248,19 @@ async fn mutate(preambles: &Rc<PreambleService>, request: PreambleRequest) -> Ro
                 )
                 .await?,
         ),
+        PreambleRequest::Restore(body) => {
+            let ids = body
+                .ids
+                .into_iter()
+                .map(|id| Value::String(id.into_string()))
+                .collect();
+            (
+                StatusCode::OK,
+                preambles
+                    .restore(body.expected_revision.get(), &Value::Array(ids))
+                    .await?,
+            )
+        }
         PreambleRequest::Reorder(body) => {
             let ids = body
                 .ordered_preamble_ids

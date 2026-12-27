@@ -504,6 +504,64 @@ describe('Chromium preambles', () => {
     }
   });
 
+  test('restores built-in preambles at desktop and phone widths', async () => {
+    await withChromiumFixture('restore-built-in-preambles', async (fixture, markPhase) => {
+      const cdp = await fixture.context.newCDPSession(fixture.page);
+      for (const scenario of [viewportScenarios[0], viewportScenarios[2]]) {
+        if (!scenario) throw new Error('Missing restore viewport scenario.');
+        markPhase(`restoring built-ins at ${scenario.name}`);
+        let catalog = await fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+        const deleted = catalog.preambles.find(({ title }) => title === 'Script: garcon-captain');
+        const edited = catalog.preambles.find(({ title }) => title === 'Script: garcon-agent');
+        if (!deleted || !edited?.script) throw new Error('Missing shipped restore fixtures.');
+        const removed = await fixture.integration.client.delete<PreamblesMutationResponse>(
+          '/api/v1/preambles',
+          { expectedRevision: catalog.revision, id: deleted.id },
+        );
+        await fixture.integration.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: removed.snapshot.revision,
+          id: edited.id,
+          preamble: {
+            enabled: edited.enabled,
+            title: 'Custom browser edit',
+            content: '',
+            script: edited.script,
+            scope: edited.scope,
+            agentIds: edited.agentIds,
+            tagFilter: edited.tagFilter,
+          },
+        });
+        await setViewport(fixture.page, cdp, scenario);
+        const { dialog: manager } = await openPreambles(fixture.page, fixture.integration.garcon.baseUrl);
+        await manager.getByRole('button', { name: 'Restore built-in preambles' }).click();
+        const restore = fixture.page.getByRole('dialog', {
+          name: 'Restore built-in preambles', exact: true,
+        });
+        await restore.waitFor();
+        await waitForDialogAnimations(restore);
+        const boxes = await restore.getByRole('checkbox').evaluateAll(
+          (inputs) => inputs.map((input) => (input as HTMLInputElement).checked),
+        );
+        expect(boxes).toEqual([true, false]);
+        await restore.getByRole('checkbox').nth(1).click();
+        const bounds = await restore.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        await restore.getByRole('button', { name: 'Restore selected' }).click();
+        await restore.waitFor({ state: 'detached' });
+        await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
+        expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(13);
+        expect(bounds.left).toBeGreaterThanOrEqual(-1);
+        expect(bounds.top).toBeGreaterThanOrEqual(-1);
+        expect(bounds.right).toBeLessThanOrEqual(scenario.width + 1);
+        expect(bounds.bottom).toBeLessThanOrEqual(scenario.height + 1);
+        expect(await fixture.page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+          .toBeLessThanOrEqual(1);
+      }
+    });
+  });
+
   test('preserves the active composer during a background application and wraps the notice narrowly', async () => {
     await withChromiumFixture('preambles-background-application', async (fixture, markPhase) => {
       await fixture.context.addInitScript(seedLocalSettings, { combineToolUseMessages: false });

@@ -39,6 +39,10 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
                 row["script"] = "unavailable".into();
                 row["content"] = "".into();
             }
+            "built-in" => {
+                row["content"] = "".into();
+                row["kind"] = "built-in".into();
+            }
             _ => return Err("Unknown preamble kind".into()),
         }
         records.push(Record { kind, digest });
@@ -111,6 +115,10 @@ pub(in crate::preambles::store) async fn restore(
     let mut edited = Vec::new();
     for (index, record) in records.iter().enumerate() {
         let id = &file.preambles[index].id;
+        if record.kind == "built-in" {
+            remove_bodies(path, id).await.unwrap_or_else(warn);
+            continue;
+        }
         let result = resolve(path, id, record).await.and_then(|text| {
             let changed = hash(&text) != record.digest;
             let entry = load_entry(&mut value["preambles"][index], record, text)?;
@@ -130,7 +138,7 @@ pub(in crate::preambles::store) async fn restore(
     let mut changed = false;
     for (index, enabled) in edited {
         file.preambles[index].definition.enabled = enabled;
-        if matches!(composition_violation(&file.preambles), Ok(None)) {
+        if matches!(composition_violation(&crate::preambles::bundled::resolve_entries(&file.preambles)), Ok(None)) {
             changed = true;
         } else {
             disable(

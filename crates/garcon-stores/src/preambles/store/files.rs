@@ -8,9 +8,13 @@ use sha2::{Digest, Sha256};
 use std::{io, path::PathBuf};
 
 fn source(entry: &Preamble) -> (&'static str, &str) {
-    match &entry.definition.script {
-        Some(script) => ("script", script),
-        None => ("text", &entry.definition.content),
+    match entry.kind {
+        PreambleKind::Text => ("text", &entry.definition.content),
+        PreambleKind::Script => match &entry.definition.script {
+            Some(script) => ("script", script),
+            None => ("script", ""),
+        },
+        PreambleKind::BuiltIn => ("built-in", ""),
     }
 }
 
@@ -72,6 +76,7 @@ fn directory_type(meta: &std::fs::Metadata) -> bool {
 }
 
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
+    let mut created = false;
     match metadata(path).await? {
         Some(m) if directory_type(&m) => {}
         Some(_) => {
@@ -81,9 +86,12 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
             )));
         }
         None if !create => return Ok(false),
-        None => private_file::async_directory_builder().create(path).await?,
+        None => {
+            private_file::async_directory_builder().create(path).await?;
+            created = true;
+        }
     }
-    if create {
+    if created {
         OwnerOnly::Directory.restrict_async(path).await?;
         sync_directory(containing_dir(path)).await?;
     }
@@ -107,7 +115,7 @@ fn warn(error: io::Error) {
     create_logger("preambles").warn(&error.to_string());
 }
 
-async fn retire(path: &Path, id: &str) -> io::Result<()> {
+async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         for name in [
             "content.txt",
@@ -117,6 +125,13 @@ async fn retire(path: &Path, id: &str) -> io::Result<()> {
         ] {
             remove(&dir.join(name)).await?;
         }
+    }
+    Ok(())
+}
+
+async fn retire(path: &Path, id: &str) -> io::Result<()> {
+    remove_bodies(path, id).await?;
+    if let Some(dir) = folder(path, id, false).await? {
         fs::remove_dir(dir).await?;
     }
     Ok(())
@@ -159,6 +174,9 @@ async fn stage(
     staged: &mut Vec<Body>,
 ) -> Result<()> {
     for entry in &after.preambles {
+        if entry.kind == PreambleKind::BuiltIn {
+            continue;
+        }
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
         if old.map(source) == Some((kind, text))
@@ -212,7 +230,16 @@ pub(super) async fn commit(
             .map_err(|e| AtomicWriteFailure::new(true, e.into()))?;
         remove(&body.other).await.unwrap_or_else(warn);
     }
-    for id in &after.retired_preamble_ids[before.retired_preamble_ids.len()..] {
+    for entry in &after.preambles {
+        if entry.kind == PreambleKind::BuiltIn {
+            remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
+        }
+    }
+    for id in after
+        .retired_preamble_ids
+        .iter()
+        .filter(|id| !before.retired_preamble_ids.contains(id))
+    {
         retire(path, id).await.unwrap_or_else(warn);
     }
     Ok(())

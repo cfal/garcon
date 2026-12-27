@@ -53,6 +53,11 @@ impl PreambleService {
                             move || generate(),
                             move |id| Preamble {
                                 id: id.to_owned(),
+                                kind: if definition.script.is_some() {
+                                    garcon_contract::preambles::PreambleKind::Script
+                                } else {
+                                    garcon_contract::preambles::PreambleKind::Text
+                                },
                                 definition,
                                 created_at: now.clone(),
                                 updated_at: now,
@@ -100,6 +105,34 @@ impl PreambleService {
                             now,
                             expected_revision,
                             validate_name,
+                            service.retain.clone(),
+                        ),
+                    )
+                    .await
+            })
+            .await
+    }
+
+    pub async fn restore(
+        self: &Rc<Self>,
+        expected_revision: u64,
+        ids: &Value,
+    ) -> Result<PreamblesSnapshot> {
+        let ids = validate_order(ids)?;
+        let now = self.clock.now_ms();
+        let created_at = to_iso_string(now)?;
+        let updated_at = CatalogTimestamp::new(now)?;
+        let service = self.clone();
+        self.short_names
+            .run_mutation(async move {
+                service
+                    .mutate(
+                        PreamblesInvalidationReason::Updated,
+                        service.store.restore_bundled(
+                            ids,
+                            created_at,
+                            updated_at,
+                            expected_revision,
                             service.retain.clone(),
                         ),
                     )

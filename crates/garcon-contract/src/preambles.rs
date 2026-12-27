@@ -375,20 +375,46 @@ impl PreambleDefinition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PreambleKind {
+    Text,
+    Script,
+    BuiltIn,
+}
+
+impl PreambleKind {
+    fn is_authored(&self) -> bool {
+        *self != Self::BuiltIn
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preamble {
     pub id: PreambleId,
+    #[serde(skip_serializing_if = "PreambleKind::is_authored")]
+    pub kind: PreambleKind,
     #[serde(flatten)]
     pub definition: PreambleDefinition,
     pub created_at: String,
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorablePreamble {
+    pub id: PreambleId,
+    pub title: String,
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PreamblesSnapshot {
     #[serde(default, rename = "textErrors")]
     pub text_errors: BTreeMap<String, String>,
+    #[serde(default, rename = "restorablePreambles")]
+    pub restorable_preambles: Vec<RestorablePreamble>,
     pub revision: u64,
     pub preambles: Vec<Preamble>,
 }
@@ -402,7 +428,9 @@ impl Serialize for PreamblesSnapshot {
             .collect();
         let mut snapshot = serializer.serialize_struct(
             "PreamblesSnapshot",
-            2 + usize::from(!errors.is_empty()) + usize::from(!self.text_errors.is_empty()),
+            2 + usize::from(!errors.is_empty())
+                + usize::from(!self.text_errors.is_empty())
+                + usize::from(!self.restorable_preambles.is_empty()),
         )?;
         snapshot.serialize_field("revision", &self.revision)?;
         snapshot.serialize_field("preambles", &self.preambles)?;
@@ -411,6 +439,9 @@ impl Serialize for PreamblesSnapshot {
         }
         if !self.text_errors.is_empty() {
             snapshot.serialize_field("textErrors", &self.text_errors)?;
+        }
+        if !self.restorable_preambles.is_empty() {
+            snapshot.serialize_field("restorablePreambles", &self.restorable_preambles)?;
         }
         snapshot.end()
     }
@@ -680,7 +711,7 @@ pub fn normalize_preamble_definition_input(value: &Value) -> Option<PreambleDefi
     if !has_only_keys(raw, PREAMBLE_DEFINITION_KEYS) {
         return None;
     }
-    normalize_preamble_definition(raw, authored_script)
+    normalize_preamble_definition(raw, authored_script, false)
 }
 
 type ParseScript = fn(&str) -> Option<ScriptSource>;
@@ -696,6 +727,7 @@ fn stored_script(source: &str) -> Option<ScriptSource> {
 fn normalize_preamble_definition(
     raw: &Map<String, Value>,
     parse_script: ParseScript,
+    built_in: bool,
 ) -> Option<PreambleDefinition> {
     let title = normalize_preamble_title(raw.get("title")?)?;
     let snippet_short_name = match raw.get("snippetShortName") {
@@ -714,6 +746,12 @@ fn normalize_preamble_definition(
                 return None;
             }
             Some(parse_script(value.as_str()?)?)
+        }
+        None if built_in && content.is_empty() => {
+            if !content.is_empty() || snippet_short_name.is_some() {
+                return None;
+            }
+            None
         }
         None => {
             if trim(content).is_empty()
@@ -748,7 +786,7 @@ pub fn normalize_stored_preamble(value: &Value) -> Option<Preamble> {
 fn preamble(value: &Value, parse_script: ParseScript) -> Option<Preamble> {
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
-        !(matches!(key.as_str(), "id" | "createdAt" | "updatedAt")
+        !(matches!(key.as_str(), "id" | "kind" | "createdAt" | "updatedAt")
             || PREAMBLE_DEFINITION_KEYS.contains(&key.as_str()))
     }) {
         return None;
@@ -756,15 +794,45 @@ fn preamble(value: &Value, parse_script: ParseScript) -> Option<Preamble> {
     let id = strict_json::decode::<PreambleUuid>(raw.get("id")?)
         .ok()?
         .into_string();
-    let definition = normalize_preamble_definition(raw, parse_script)?;
+    let kind = match raw.get("kind").and_then(Value::as_str) {
+        None if raw.get("script").is_some() => PreambleKind::Script,
+        None => PreambleKind::Text,
+        Some("text") if raw.get("script").is_none() => PreambleKind::Text,
+        Some("script") if raw.get("script").is_some() => PreambleKind::Script,
+        Some("built-in") => PreambleKind::BuiltIn,
+        _ => return None,
+    };
+    let definition = normalize_preamble_definition(raw, parse_script, kind == PreambleKind::BuiltIn)?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
         id,
+        kind,
         definition,
         created_at,
         updated_at,
     })
+}
+
+impl<'de> Deserialize<'de> for Preamble {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut value = Value::deserialize(deserializer)?;
+        let empty_text = value.get("kind").is_none()
+            && value.get("script").is_none()
+            && value.get("content").and_then(Value::as_str) == Some("");
+        if empty_text {
+            value["content"] = "unavailable".into();
+        }
+        let mut preamble = normalize_preamble(&value)
+            .ok_or_else(|| serde::de::Error::custom("invalid preamble"))?;
+        if empty_text {
+            preamble.definition.content.clear();
+        }
+        Ok(preamble)
+    }
 }
 
 #[derive(Deserialize)]
@@ -777,6 +845,8 @@ struct PreambleCatalog {
     script_errors: BTreeMap<String, String>,
     #[serde(default, rename = "textErrors")]
     text_errors: BTreeMap<String, String>,
+    #[serde(default, rename = "restorablePreambles")]
+    restorable_preambles: Vec<RestorablePreamble>,
 }
 
 pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> {
@@ -829,8 +899,17 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     if !catalog.text_errors.keys().all(|id| ids.contains(id)) {
         return None;
     }
+    let mut restorable = HashSet::new();
+    if !catalog.restorable_preambles.iter().all(|entry| {
+        is_preamble_id(&Value::String(entry.id.clone()))
+            && !trim(&entry.title).is_empty()
+            && restorable.insert(&entry.id)
+    }) {
+        return None;
+    }
     Some(PreamblesSnapshot {
         text_errors: catalog.text_errors,
+        restorable_preambles: catalog.restorable_preambles,
         revision: catalog.revision.get(),
         preambles,
     })
@@ -925,6 +1004,7 @@ mod tests {
 
         let snapshot = PreamblesSnapshot {
             text_errors: Default::default(),
+            restorable_preambles: Default::default(),
             revision: 3,
             preambles: vec![preamble],
         };

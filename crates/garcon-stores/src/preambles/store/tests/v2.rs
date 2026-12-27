@@ -90,6 +90,7 @@ fn legacy_row(id: &str) -> Value {
 fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
     PreamblesSnapshot {
         text_errors: Default::default(),
+        restorable_preambles: Default::default(),
         revision,
         preambles,
     }
@@ -136,12 +137,13 @@ async fn defers_bundled_installation_when_the_revision_is_exhausted() {
     LocalSet::new()
         .run_until(async {
             let catalog = Catalog::new();
-            let original = catalog
+            catalog
                 .seed(
                     json!({"version":2,"revision":JsSafeU64::MAX.get(),"preambles":[],"retiredPreambleIds":[]}),
                 )
                 .await;
             let store = catalog.open().await;
+            let original = catalog.bytes().await;
             let result = store
                 .install_bundled(&[bundle(A)], date_parse(EPOCH).unwrap(), None)
                 .await
@@ -155,6 +157,41 @@ async fn defers_bundled_installation_when_the_revision_is_exhausted() {
             );
             assert_eq!(store.snapshot(), snapshot(JsSafeU64::MAX.get(), vec![]));
             assert_eq!(catalog.bytes().await, original);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes() {
+    LocalSet::new()
+        .run_until(async {
+            let catalog = Catalog::new();
+            let deleted = bundled::definitions().unwrap().remove(6);
+            let rows: Vec<_> = (0..PREAMBLE_MAX_COUNT)
+                .map(|index| preamble(&numbered_id(index)))
+                .collect();
+            catalog
+                .seed(json!({
+                    "version":2,"revision":7,"preambles":rows,"retiredPreambleIds":[deleted.id]
+                }))
+                .await;
+            let store = catalog.open().await;
+            let before = store.snapshot();
+            let error = store
+                .restore_bundled(
+                    vec![deleted.id.clone()],
+                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    7,
+                    no_references(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
+            assert_eq!(store.snapshot(), before);
+            assert!(store.snapshot().restorable_preambles.iter().any(|entry| {
+                entry.id == deleted.id && entry.deleted
+            }));
         })
         .await;
 }

@@ -33,6 +33,8 @@ Garcon installs focused Python preambles with the server. They are switched off 
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
 
+Shipped entries have a **Built in** mark and follow the installed Garcon version. Editing the title, text or Python source makes the entry your own copy under the same ID; saving the shipped title and source again makes it built in again. Use **Restore built-in preambles** at the bottom of the list to restore deleted entries or replace edited title and source. Deleted entries return switched off with their shipped scope. Edited entries keep their other settings. Restoring never changes a chat's saved selection, so a deleted ID becomes usable again when restored.
+
 Prefer these for new assistant requests. The older `Garcon:` text preambles for identity, messages, delegated agents, schedules, tickets and Captain remain available for existing XML integrations. XML commands and Python calls use the same [Script rules](/permissions/#script-rules).
 
 To share your own functions, choose **Import .py** in Preambles. Inspect the source and save; saving checks the script. **Preview groups** optionally shows each role’s instructions and callable functions first. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).

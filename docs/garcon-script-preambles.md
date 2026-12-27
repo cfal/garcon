@@ -30,6 +30,21 @@ agent and tag filters there.
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
 
+Shipped entries have a **Built in** mark and follow the installed Garcon
+version. Editing the title, text or Python source turns the entry into your
+own copy under the same ID; the mark disappears and later Garcon updates no
+longer change it. Saving the shipped title and source again makes it built in
+again. On/off, project and executor scope, agent and tag filters, order, and
+script data stay with the entry.
+
+**Restore built-in preambles** at the bottom of **Preambles** opens every
+deleted or edited shipped entry. Deleted entries start selected; edited entries
+do not. Restoring a deleted entry brings back its ID, switched off and with its
+shipped scope, so a chat that still has the ID selected can use it again.
+Restoring an edited entry replaces its edited title and source with the
+shipped version and makes it built in again; its other settings stay. The whole
+selection is restored in one revision-checked request, or nothing changes.
+
 Prefer these entries for new assistant requests. The older `Garcon:` text
 preambles for identity, messages, delegated agents, schedules, tickets and
 Captain remain available for existing XML integrations. XML commands and

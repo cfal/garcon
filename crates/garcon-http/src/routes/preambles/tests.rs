@@ -17,7 +17,7 @@ use garcon_stores::{
 };
 use http::Request;
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use tokio::{fs, task::LocalSet};
 use url::Url;
 
 use crate::{
@@ -205,6 +205,9 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         let root = tempfile::tempdir().unwrap();
         let invalidations = Rc::new(RefCell::new(Vec::new()));
         let service = service(root.path(), invalidations.clone()).await;
+        fs::create_dir_all(root.path().join("preambles").join(ID))
+            .await
+            .unwrap();
         let preamble = json!({
             "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
         });

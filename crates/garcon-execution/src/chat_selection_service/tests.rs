@@ -207,6 +207,7 @@ impl Fixture {
                 .create(
                     Preamble {
                         id: id.into(),
+                        kind: garcon_contract::preambles::PreambleKind::Text,
                         definition,
                         created_at: AT.into(),
                         updated_at: AT.into(),
@@ -959,6 +960,7 @@ async fn saves_qualified_groups_with_canonical_notice_ids_and_rejects_invalid_ch
                 .create(
                     Preamble {
                         id: id.into(),
+                        kind: garcon_contract::preambles::PreambleKind::Script,
                         definition,
                         created_at: AT.into(),
                         updated_at: AT.into(),

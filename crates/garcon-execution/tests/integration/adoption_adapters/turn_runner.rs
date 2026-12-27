@@ -1049,6 +1049,7 @@ async fn trace(scenario: &str) -> Value {
                     }),
                     preambles: &[Preamble {
                         id: "3502b645-222b-49d2-ac39-1c91f9fb1174".into(),
+                        kind: garcon_contract::preambles::PreambleKind::Text,
                         definition: PreambleDefinition {
                             script: None,
                             title: "Fixture preamble".into(),

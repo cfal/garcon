@@ -22,6 +22,7 @@ const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 fn preamble(id: &str) -> Preamble {
     Preamble {
         id: id.into(),
+        kind: garcon_contract::preambles::PreambleKind::Text,
         definition: PreambleDefinition {
             enabled: true,
             title: "Fixture".into(),
@@ -100,6 +101,213 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
                 .unwrap();
             assert_eq!(reopened.snapshot(), first);
             assert_eq!(fs::read(&path).await.unwrap(), bytes);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shipped_entries_store_only_markers_and_resolve_the_installed_source() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(workspace, &clock, None)
+                .await
+                .unwrap();
+            let snapshot = serde_json::to_value(store.snapshot()).unwrap();
+            let bundles = bundled::definitions().unwrap();
+            assert_eq!(snapshot["preambles"].as_array().unwrap().len(), bundles.len());
+            for (entry, bundle) in snapshot["preambles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(&bundles)
+            {
+                assert_eq!(entry["kind"], "built-in");
+                assert_eq!(entry["title"], bundle.definition.title.as_str());
+                assert_eq!(entry["content"], bundle.definition.content.as_str());
+                assert_eq!(entry["script"].as_str(), bundle.definition.script.as_deref());
+            }
+            let disk = json::from_slice::<Value>(&fs::read(root.path().join("preambles.json")).await.unwrap()).unwrap();
+            for entry in disk["preambles"].as_array().unwrap() {
+                assert_eq!(entry["kind"], "built-in");
+                assert!(entry.get("content").is_none());
+                assert!(entry.get("script").is_none());
+            }
+            assert!(!root.path().join("preambles").exists());
+
+            let bundle = bundles
+                .iter()
+                .find(|entry| entry.definition.script.is_some())
+                .unwrap();
+            let mut edited = bundle.definition.clone();
+            edited.title = "Custom script".into();
+            store
+                .update(
+                    bundle.id.clone(),
+                    edited,
+                    CatalogTimestamp::fixture(EPOCH),
+                    1,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let edited = serde_json::to_value(store.snapshot()).unwrap();
+            let edited = edited["preambles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == bundle.id)
+                .unwrap();
+            assert!(edited.get("kind").is_none());
+            assert_eq!(edited["title"], "Custom script");
+            assert!(root.path().join("preambles").join(&bundle.id).join("script.py").exists());
+
+            store
+                .update(
+                    bundle.id.clone(),
+                    bundle.definition.clone(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let restored = serde_json::to_value(store.snapshot()).unwrap();
+            let restored = restored["preambles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["id"] == bundle.id)
+                .unwrap();
+            assert_eq!(restored["kind"], "built-in");
+            assert_eq!(restored["title"], bundle.definition.title.as_str());
+            assert!(!root.path().join("preambles").join(&bundle.id).join("script.py").exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn deleted_and_edited_shipped_entries_are_restore_candidates() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(root.path(), &clock, None)
+                .await
+                .unwrap();
+            let bundles = bundled::definitions().unwrap();
+            let deleted = &bundles[6];
+            let edited = &bundles[7];
+            store
+                .remove(deleted.id.clone(), 1, no_references())
+                .await
+                .unwrap();
+            let mut custom = edited.definition.clone();
+            custom.title = "Custom agent".into();
+            store
+                .update(
+                    edited.id.clone(),
+                    custom,
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let snapshot = serde_json::to_value(store.snapshot()).unwrap();
+            assert_eq!(
+                snapshot["restorablePreambles"],
+                json!([
+                    {"id":deleted.id,"title":deleted.definition.title,"deleted":true},
+                    {"id":edited.id,"title":edited.definition.title,"deleted":false},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn restores_deleted_and_edited_shipped_entries_atomically() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(root.path(), &clock, None)
+                .await
+                .unwrap();
+            let bundles = bundled::definitions().unwrap();
+            let deleted = &bundles[6];
+            let edited = &bundles[7];
+            store
+                .remove(deleted.id.clone(), 1, no_references())
+                .await
+                .unwrap();
+            let mut custom = edited.definition.clone();
+            custom.title = "Custom agent".into();
+            custom.enabled = true;
+            store
+                .update(
+                    edited.id.clone(),
+                    custom,
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    || Ok(()),
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let before = store.snapshot();
+            let error = store
+                .restore_bundled(
+                    vec![deleted.id.clone(), edited.id.clone()],
+                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    2,
+                    no_references(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(code(error), PreambleErrorCode::REVISION_CONFLICT);
+            assert_eq!(store.snapshot(), before);
+
+            store
+                .restore_bundled(
+                    vec![deleted.id.clone(), edited.id.clone()],
+                    EPOCH.into(),
+                    CatalogTimestamp::fixture(EPOCH),
+                    3,
+                    no_references(),
+                )
+                .await
+                .unwrap();
+            let restored = store.snapshot();
+            assert_eq!(restored.revision, 4);
+            assert!(restored.restorable_preambles.is_empty());
+            let deleted_entry = restored
+                .preambles
+                .iter()
+                .find(|entry| entry.id == deleted.id)
+                .unwrap();
+            assert_eq!(deleted_entry.kind, garcon_contract::preambles::PreambleKind::BuiltIn);
+            assert!(!deleted_entry.definition.enabled);
+            assert_eq!(deleted_entry.definition.scope, PreambleScope::Global);
+            assert_eq!(deleted_entry.definition.title, deleted.definition.title);
+            let edited_entry = restored
+                .preambles
+                .iter()
+                .find(|entry| entry.id == edited.id)
+                .unwrap();
+            assert_eq!(edited_entry.kind, garcon_contract::preambles::PreambleKind::BuiltIn);
+            assert!(edited_entry.definition.enabled);
+            assert_eq!(edited_entry.definition.title, edited.definition.title);
+            assert_eq!(edited_entry.definition.script, edited.definition.script);
+            assert!(!root.path().join("preambles").join(&deleted.id).exists());
+            assert!(!root.path().join("preambles").join(&edited.id).join("script.py").exists());
         })
         .await;
 }
@@ -328,7 +536,7 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
             let before = store.snapshot();
             assert_eq!(
                 format!("{:x}", Sha256::digest(serde_json::to_vec(&before).unwrap())),
-                "4e11e2b6dc31082220dcb1f8067947087d298601fc7d0a467ca4b12e17823958"
+                "81bb5417a09c570c3b1f27f0433ec318938f19250c24248e1bda49e06f09d96d"
             );
             assert_eq!(store.lifetime_id_count(), 7);
             assert_eq!(
@@ -356,7 +564,7 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                     "{:x}",
                     Sha256::digest(serde_json::to_vec(&reopened.snapshot()).unwrap())
                 ),
-                "435e20a434cda9900d4919fdab4ab95fcf956166b76b835c0f060fec808f1b30"
+                "93bbcb650386fc8be65aac962232a670bd808d199ff41dd39e0e852a970989b7"
             );
             assert_eq!(reopened.lifetime_id_count(), 8);
             let disk = fs::read_to_string(&path).await.unwrap();
@@ -670,6 +878,7 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
 fn script_source_round_trips_without_storing_guidance_or_accepting_mixed_content() {
     let mut entry = preamble(LOCAL);
     entry.definition.content.clear();
+    entry.kind = garcon_contract::preambles::PreambleKind::Script;
     entry.definition.script = Some(
         r#"preamble(name="Role", groups={"default": {"guidance": "Hello {{chat_id}}"}})"#
             .parse()
