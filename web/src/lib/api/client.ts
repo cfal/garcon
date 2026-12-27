@@ -48,12 +48,24 @@ async function fetchWithTimeout(url: string, options: ApiFetchOptions): Promise<
 	}
 }
 
-export async function readResponseJson<T>(response: Response): Promise<T> {
+async function readResponseBody<T>(response: Response, read: () => Promise<T>): Promise<T> {
 	try {
-		return await response.json() as T;
+		return await read();
 	} catch (error) {
 		classifyRequestAbort(error, responseSignals.get(response));
 	}
+}
+
+export function readResponseJson<T>(response: Response): Promise<T> {
+	return readResponseBody(response, () => response.json() as Promise<T>);
+}
+
+export function readResponseText(response: Response): Promise<string> {
+	return readResponseBody(response, () => response.text());
+}
+
+export function readResponseBlob(response: Response): Promise<Blob> {
+	return readResponseBody(response, () => response.blob());
 }
 
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {

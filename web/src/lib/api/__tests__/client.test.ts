@@ -11,6 +11,8 @@ import {
 	publicApiFetch,
 	parseApiResponse,
 	readResponseJson,
+	readResponseText,
+	readResponseBlob,
 	getAuthToken,
 	setAuthToken,
 	clearAuthToken,
@@ -378,4 +380,18 @@ describe.each([apiFetch, publicApiFetch])('request abort classification', fetchR
 		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('Fetch aborted', 'AbortError')));
 		await expect(fetchRequest('/')).rejects.toMatchObject({ name: 'TimeoutError' });
 	});
+});
+
+it.each(['text', 'blob'] as const)('classifies interrupted and timed out %s reads', async kind => {
+	const read = kind === 'text' ? readResponseText : readResponseBlob;
+	const timeout = new AbortController();
+	vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+	const response = new Response();
+	vi.spyOn(response, kind).mockRejectedValue(new DOMException('Fetch aborted', 'AbortError'));
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+	const result = await apiFetch('/');
+	await expect(read(result)).rejects.toMatchObject({ name: 'NetworkError' });
+	const pending = read(result);
+	timeout.abort();
+	await expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
 });

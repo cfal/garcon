@@ -506,6 +506,54 @@ describe('NewChatForm', () => {
 		expect(loadComposerMarkdownEditor).not.toHaveBeenCalled();
 	});
 
+	it.each(['path', 'catalog'])('keeps a hung %s retry visible and replaceable', async kind => {
+		stubMatchMedia(false);
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+		);
+		const catalog = new ModelCatalogStore();
+		setAntigravityModels(catalog, [{ value: 'default', label: 'Default' }]);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const force = vi.spyOn(catalog, 'forceRefresh').mockImplementation(() => {
+			catalog.isRefreshing = true;
+			return new Promise<void>(() => {});
+		});
+		const failure = 'Synthetic ' + kind + ' failure';
+		validate.mockClear().mockResolvedValue({ valid: true });
+		if (kind === 'path') {
+			validate.mockRejectedValueOnce(new Error(failure))
+				.mockReturnValueOnce(new Promise(() => {}))
+				.mockReturnValueOnce(new Promise(() => {}));
+		} else {
+			catalog.lastValidatedAt = null;
+			catalog.error = failure;
+		}
+		render(NewChatFormTestHost, { catalog });
+		const initial = await screen.findByRole('button', { name: 'Retry' });
+		expect(screen.getByText(failure)).toBeTruthy();
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(initial);
+			const retry = screen.getByRole('button', { name: 'Retrying...' });
+			expect(retry.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(1_999);
+			expect(retry).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(screen.getByText(failure)).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Retrying...' })).toBe(retry);
+			expect(retry).toHaveProperty('disabled', false);
+			await fireEvent.click(retry);
+			if (kind === 'path') {
+				expect(validate).toHaveBeenCalledTimes(3);
+				expect(validate.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+			} else {
+				expect(force).toHaveBeenCalledTimes(2);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('retains cached selection and text while catalog failure blocks click and Enter until retry', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });

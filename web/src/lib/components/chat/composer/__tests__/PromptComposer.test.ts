@@ -519,10 +519,15 @@ describe('PromptComposer focus', () => {
 			await vi.advanceTimersByTimeAsync(3_649);
 			expect(screen.queryByText('Loading models...')).toBeNull();
 			await vi.advanceTimersByTimeAsync(1);
-			const button = screen.getByRole('button', { name: 'Retrying...' });
+			const button = screen.getByRole('button', { name: 'Retry' });
+			expect(button.hasAttribute('aria-busy')).toBe(false);
 			await fireEvent.click(button);
+			expect(button.textContent?.trim()).toBe('Retrying...');
+			expect(button.getAttribute('aria-busy')).toBe('true');
 			expect(button).toHaveProperty('disabled', true);
 			await vi.advanceTimersByTimeAsync(2_000);
+			expect(button.textContent?.trim()).toBe('Retry');
+			expect(button).toHaveProperty('disabled', false);
 			await fireEvent.click(button);
 			expect(retry).toHaveBeenCalledTimes(2);
 			remote.lastValidatedAt = Date.now();
@@ -3169,19 +3174,22 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
-	it('keeps project retry visible and re-pressable during a hung check', async () => {
+	it.each(['@', '/'])('keeps the %s menu hidden during a hung project retry', async trigger => {
 		const fetchProjectResolution = vi.fn()
 			.mockRejectedValueOnce(new Error('Project check interrupted'))
 			.mockImplementation(() => new Promise(() => {}));
 		render(PromptComposerTestHost, { fetchProjectResolution });
-		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '@' } });
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger } });
 		await screen.findByText('Project check interrupted');
 		vi.useFakeTimers();
 		try {
 			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 			const retry = screen.getByRole('button', { name: 'Retrying...' });
 			expect(retry).toHaveProperty('disabled', true);
+			await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger + 'a' } });
 			await vi.advanceTimersByTimeAsync(2_000);
+			expect(screen.queryByRole('listbox')).toBeNull();
+			expect(screen.getByText('Project check interrupted')).toBeTruthy();
 			await fireEvent.click(retry);
 			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
 		} finally {

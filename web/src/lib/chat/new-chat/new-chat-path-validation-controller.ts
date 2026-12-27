@@ -61,8 +61,10 @@ export class NewChatPathValidationController {
 
 		this.#form.preambles.pathValidationStarted();
 
+		const retrying = this.#validationTargetKey === this.#currentValidationTargetKey &&
+			(this.#form.validationStatus === 'error' || this.#form.validationStatus === 'checking');
 		this.#form.validationStatus = 'checking';
-		this.#form.validationError = null;
+		if (!retrying) this.#form.validationError = null;
 
 		this.#cancelValidation();
 		this.#validationTargetKey = this.#currentValidationTargetKey;

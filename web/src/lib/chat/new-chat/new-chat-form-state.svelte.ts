@@ -276,7 +276,7 @@ export class NewChatFormState {
 	get modelSelectionPending(): boolean {
 		if (!this.executorReady) return false;
 		if (!this.modelCatalogValidated)
-			return this.#modelCatalog.isRefreshing || !this.#modelCatalog.error;
+			return !this.#modelCatalog.error;
 		return (
 			!this.resolvedModelSelection &&
 			!this.#catalogRefreshCompleted &&
@@ -577,6 +577,10 @@ export class NewChatFormState {
 		this.projectPath = path;
 		this.clearError();
 		this.#pathValidation.validateSelectedPath();
+	}
+
+	get retryingPathValidation(): boolean {
+		return this.validationStatus === 'checking' && this.validationError !== null;
 	}
 
 	retryPathValidation(): void {

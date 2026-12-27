@@ -1973,16 +1973,34 @@ describe('NewChatFormState', () => {
 		expect(formState.buildConfig()).toBeNull();
 		expect(formState.error).toBe(formState.validationError);
 		formState.retryPathValidation();
+		expect(formState.retryingPathValidation).toBe(true);
+		expect(formState.validationError).toBe('The connection was interrupted. Please try again.');
 		const signal = validate.mock.calls.at(-1)?.[1]?.signal;
 		expect(signal?.aborted).toBe(false);
 		formState.retryPathValidation();
 		expect(signal?.aborted).toBe(true);
+		expect(formState.retryingPathValidation).toBe(true);
 		await vi.advanceTimersByTimeAsync(0);
+		expect(formState.retryingPathValidation).toBe(false);
+		expect(formState.validationError).toBeNull();
 		pending.resolve({ valid: false });
 		await vi.advanceTimersByTimeAsync(0);
 		expect(formState.validationStatus).toBe('valid');
 		expect(formState.gitRepoStatus).toBe('git');
 		expect(formState.buildConfig()).not.toBeNull();
+	});
+
+	it('drops a retained validation error when the path changes during retry', async () => {
+		vi.mocked(chatsApi.validateStart).mockRejectedValueOnce(new Error('Interrupted'))
+			.mockReturnValueOnce(new Promise(() => {}));
+		formState.selectProjectPath('/workspace/a');
+		await vi.advanceTimersByTimeAsync(0);
+		formState.retryPathValidation();
+		expect(formState.validationError).toBe('Interrupted');
+		formState.projectPath = '/workspace/b';
+		formState.validateChangedPath();
+		expect(formState.validationError).toBeNull();
+		expect(formState.retryingPathValidation).toBe(false);
 	});
 
 	it('rechecks an unchanged failed target and aborts on clear and disposal', async () => {

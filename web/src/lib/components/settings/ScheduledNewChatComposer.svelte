@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
+	import { getOptionalWsLastConnectedAt, mountPathValidationRecovery } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 	import ComposerBottomBar from '$lib/components/chat/composer/ComposerBottomBar.svelte';
 	import ChatTagEditor from '$lib/components/chat/ChatTagEditor.svelte';
 	import ChatTagToggleButton from '$lib/components/chat/ChatTagToggleButton.svelte';
@@ -60,6 +62,8 @@
 	const appShell = getAppShell();
 	const executors = getExecutors();
 	const localSettings = getLocalSettings();
+	const getWsLastConnectedAt = getOptionalWsLastConnectedAt();
+	onMount(() => mountPathValidationRecovery(() => startup, getWsLastConnectedAt));
 
 	const toolbarSettings = $derived(newChatToolbarSettings({
 		form: startup,
@@ -132,7 +136,12 @@
 			}}
 			feedback={{
 				class: '-mt-1',
-				error: startup.validationStatus === 'invalid' ? startup.validationError : null,
+				error: startup.validationStatus === 'invalid' || startup.validationStatus === 'error' || startup.retryingPathValidation
+					? startup.validationError
+					: null,
+				retry: startup.validationStatus === 'error' || startup.retryingPathValidation
+					? { retrying: startup.retryingPathValidation, onclick: () => startup.retryPathValidation() }
+					: undefined,
 				worktree:
 					startup.gitAvailable && startup.gitRepoStatus === 'git'
 						? { disabled: startup.isUpdatingPinnedPath, onOpen: () => startup.worktreePicker.open() }

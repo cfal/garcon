@@ -1,3 +1,4 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import {
 	deleteApiProvider,
 	getApiProviderManagement,
@@ -84,7 +85,7 @@ export class ApiProvidersStore {
 			})
 			.catch((error: unknown) => {
 				if (!signal.aborted)
-					this.error = error instanceof Error ? error.message : String(error);
+					this.error = formatRequestErrorMessage(error);
 			})
 			.finally(() => {
 				if (this.#request === request) {
@@ -108,7 +109,7 @@ export class ApiProvidersStore {
 		try {
 			await operation();
 		} catch (error) {
-			this.error = error instanceof Error ? error.message : String(error);
+			this.error = formatRequestErrorMessage(error);
 		} finally {
 			const error = this.error;
 			this.invalidate();

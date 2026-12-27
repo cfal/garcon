@@ -174,3 +174,17 @@ it('loads inventory through the abortable HTTP adapter', async () => {
 		store.destroy();
 	} finally { vi.unstubAllGlobals(); }
 });
+
+it('resets an exhausted retry budget for a new external refresh', async () => {
+	vi.useFakeTimers();
+	try {
+		const read = vi.fn().mockRejectedValue(new TypeError('offline'));
+		const store = new ExecutorsStore(read);
+		for (const count of [5, 10]) {
+			await store.refresh();
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(read).toHaveBeenCalledTimes(count);
+		}
+		store.destroy();
+	} finally { vi.useRealTimers(); }
+});

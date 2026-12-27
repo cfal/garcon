@@ -15,13 +15,17 @@ describe('ComposerAvailabilityNotice', () => {
 		vi.useFakeTimers();
 		try {
 			const actions = callbacks();
-			render(ComposerAvailabilityNotice, { notice: { kind: 'catalog-loading' }, retrying: true, ...actions });
+			render(ComposerAvailabilityNotice, { notice: { kind: 'catalog-loading' }, ...actions });
 			expect(screen.getByText('Loading models...')).toBeTruthy();
-			const retry = screen.getByRole('button', { name: 'Retrying...' });
-			expect(retry.getAttribute('aria-busy')).toBe('true');
+			const retry = screen.getByRole('button', { name: 'Retry' });
+			expect(retry.hasAttribute('aria-busy')).toBe(false);
 			await fireEvent.click(retry);
+			expect(screen.getByRole('button', { name: 'Retrying...' })).toBe(retry);
+			expect(retry.getAttribute('aria-busy')).toBe('true');
 			expect(retry).toHaveProperty('disabled', true);
 			await vi.advanceTimersByTimeAsync(2_000);
+			expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
+			expect(retry.hasAttribute('aria-busy')).toBe(false);
 			expect(retry).toHaveProperty('disabled', false);
 			await fireEvent.click(retry);
 			expect(actions.onRetryCatalog).toHaveBeenCalledTimes(2);

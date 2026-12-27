@@ -293,16 +293,17 @@
 	const snippetInteractionKey = $derived(projectState.snippetInteractionKey);
 	const selectedProjectResolution = $derived(projectState.snapshot);
 	const submissionProject = $derived((selectedProjectTarget?.executorId ?? 'local') === submissionExecutorId ? selectedProjectTarget : null);
+	const noticeSnapshot = $derived(projectState.noticeSnapshot);
 	const availabilityNotice = $derived(resolveComposerAvailabilityNotice({
 		executorId: submissionExecutorId,
 		executors,
 		projectTarget: submissionProject,
-		projectResolution: projectState.noticeSnapshot,
+		projectResolution: noticeSnapshot,
 		catalog: submissionCatalog,
 		providerAvailable,
 		showCatalogLoading: loading.showNotice,
 	}));
-	const projectBlocked = $derived(selectedProjectResolution.kind === 'unavailable' || selectedProjectResolution.kind === 'request-failed');
+	const projectBlocked = $derived(noticeSnapshot.kind === 'unavailable' || noticeSnapshot.kind === 'request-failed');
 	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !projectBlocked);
 	const slashMenuVisible = $derived(
 		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !projectBlocked,
@@ -327,7 +328,9 @@
 		return {
 			chatId,
 			notice,
-			retrying: notice.kind === 'project-unavailable' ? selectedProjectResolution.kind === 'resolving' : catalog.isRefreshing,
+			retrying: notice.kind === 'project-unavailable'
+				? selectedProjectResolution.kind === 'resolving'
+				: notice.kind === 'catalog-failed' && catalog.isRefreshing,
 			onRetryProject: () => {
 				if (!current() || !project) return;
 				projectState.retry();

@@ -1,5 +1,7 @@
 <script lang="ts">
 
+	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
+	import { getOptionalWsLastConnectedAt } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
@@ -54,6 +56,7 @@
 	const sessions = getChatSessions();
 	const workspaceLayout = getWorkspaceLayout();
 	const controller = new NewChatFormController({
+		getWsLastConnectedAt: getOptionalWsLastConnectedAt(),
 		localSettings,
 		appShell: getAppShell(),
 		modelCatalog: rootModelCatalog,
@@ -77,7 +80,14 @@
 		},
 	});
 	onMount(() => controller.mount());
-	onDestroy(() => controller.dispose());
+	const catalogRetry = new RetryButtonState();
+	const retryingCatalog = $derived(controller.catalog.isRefreshing && controller.catalog.error !== null);
+	const catalogBusy = $derived(retryingCatalog || catalogRetry.coolingDown);
+	$effect(() => catalogRetry.sync(retryingCatalog));
+	onDestroy(() => {
+		catalogRetry.destroy();
+		controller.dispose();
+	});
 	const { composer, form } = controller;
 	const toolbarSettings = $derived(
 		newChatToolbarSettings({
@@ -144,9 +154,11 @@
 					}}
 					feedback={{
 						class: '-mt-1',
-						error: form.validationStatus === 'invalid' || form.validationStatus === 'error' ? form.validationError : null,
-						retry: form.validationStatus === 'error'
-							? { onclick: () => form.retryPathValidation() }
+						error: form.validationStatus === 'invalid' || form.validationStatus === 'error' || form.retryingPathValidation
+							? form.validationError
+							: null,
+						retry: form.validationStatus === 'error' || form.retryingPathValidation
+							? { retrying: form.retryingPathValidation, onclick: () => form.retryPathValidation() }
 							: undefined,
 						worktree:
 							form.gitAvailable && form.gitRepoStatus === 'git'
@@ -204,12 +216,16 @@
 				{#if form.displayedError}
 					<div role="status" class="flex items-center gap-2 text-sm text-destructive">
 						<span>{form.displayedError}</span>
-						{#if form.executorReady && controller.catalog.error}
+						{#if form.executorReady && !form.modelCatalogValidated && controller.catalog.error}
 							<button
 								type="button"
 								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-								onclick={() => controller.retryCatalog()}>{m.common_retry()}</button
+								disabled={catalogRetry.coolingDown}
+								aria-busy={catalogBusy ? 'true' : undefined}
+								onclick={() => catalogRetry.trigger(() => controller.retryCatalog())}
 							>
+								{catalogBusy ? m.common_retrying() : m.common_retry()}
+							</button>
 						{:else if form.scriptPermissions.limitsStatus === 'error'}
 							<button
 								type="button"

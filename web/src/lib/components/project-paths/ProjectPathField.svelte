@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { PathValidationStatus } from '$lib/chat/new-chat/new-chat-submit.js';
+	import { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import { onDestroy } from 'svelte';
 	import type { ComponentProps, Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
@@ -83,7 +84,10 @@
 		}, 0);
 	};
 
+	const retryState = new RetryButtonState();
+	$effect(() => retryState.sync(Boolean(feedback?.retry?.retrying)));
 	onDestroy(() => {
+		retryState.destroy();
 		if (clearSuppressedFocusTimer) clearTimeout(clearSuppressedFocusTimer);
 	});
 
@@ -178,13 +182,15 @@
 						<p class="min-w-0 break-words text-destructive">{feedback.error}</p>
 						{#if feedback.retry}
 							{@const retry = feedback.retry}
+							{@const busy = retry.retrying || retryState.coolingDown}
 							<button
 								type="button"
-								class="shrink-0 font-medium underline"
-								aria-busy={retry.retrying ? 'true' : undefined}
-								onclick={retry.onclick}
+								class="shrink-0 rounded-xs font-medium underline focus-visible:ring-2 focus-visible:ring-ring"
+								disabled={retryState.coolingDown}
+								aria-busy={busy ? 'true' : undefined}
+								onclick={() => retryState.trigger(retry.onclick)}
 							>
-								{retry.retrying ? m.common_retrying() : retry.label ?? m.common_retry()}
+								{busy ? m.common_retrying() : retry.label ?? m.common_retry()}
 							</button>
 						{/if}
 					</div>

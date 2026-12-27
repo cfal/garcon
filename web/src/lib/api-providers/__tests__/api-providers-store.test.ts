@@ -80,3 +80,10 @@ it('keeps a fresh provider read publishable across invalidation counter changes'
 	expect(store.snapshot).toEqual(snapshot());
 	expect(api.read).toHaveBeenCalledOnce();
 });
+
+it('formats interrupted provider reads', async () => {
+	const { api, store } = fixture();
+	api.read.mockRejectedValue(new DOMException('raw', 'NetworkError'));
+	await store.refresh();
+	expect(store.error).toBe('The connection was interrupted. Please try again.');
+});

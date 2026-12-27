@@ -26,6 +26,11 @@ const localFallback: readonly ExecutorSnapshot[] = [
 	},
 ];
 
+interface RefreshOptions {
+	force?: boolean;
+	supersedeStartedBefore?: number;
+}
+
 export class ExecutorsStore {
 	readonly #listeners = new Set<() => void>();
 	#snapshot = $state.raw<readonly ExecutorSnapshot[] | null>(null);
@@ -135,7 +140,12 @@ export class ExecutorsStore {
 		this.loading = false;
 	}
 
-	async refresh(options: { force?: boolean; supersedeStartedBefore?: number } = {}): Promise<void> {
+	refresh(options: RefreshOptions = {}): Promise<void> {
+		return this.#refresh(options, 'external');
+	}
+
+	async #refresh(options: RefreshOptions, source: 'external' | 'retry'): Promise<void> {
+		if (source === 'external') this.#retryAttempt = 0;
 		if (this.#destroyed) return;
 		if (this.#request && !options.force && (options.supersedeStartedBefore === undefined ||
 			this.#requestStartedAt >= options.supersedeStartedBefore)) return this.#request;
@@ -156,7 +166,7 @@ export class ExecutorsStore {
 				const delay = RETRY_DELAYS_MS[this.#retryAttempt];
 				if (delay !== undefined && isTransientRequestFailure(error)) {
 					this.#retryAttempt++;
-					this.#retryTimer = setTimeout(() => void this.refresh(), delay);
+					this.#retryTimer = setTimeout(() => void this.#refresh({}, 'retry'), delay);
 				}
 			})
 			.finally(() => {

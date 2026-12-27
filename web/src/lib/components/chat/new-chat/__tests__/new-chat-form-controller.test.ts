@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { cleanup, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -44,6 +45,7 @@ async function renderController(
 	catalog: ModelCatalogStore,
 	executorSnapshots: readonly ExecutorSnapshot[] = [localExecutor],
 	snapshot = makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+	getWsLastConnectedAt?: () => number | null,
 ): Promise<{
 	controller: NewChatFormController;
 	executors: ExecutorsStore;
@@ -56,6 +58,7 @@ async function renderController(
 	vi.spyOn(remoteSettings, 'refreshLatest').mockResolvedValue(remoteSettings.snapshot!);
 	let controller!: NewChatFormController;
 	const view = render(NewChatFormControllerTestHost, {
+		getWsLastConnectedAt,
 		catalog,
 		executors,
 		remoteSettings,
@@ -79,6 +82,34 @@ describe('NewChatFormController', () => {
 		cleanup();
 		vi.restoreAllMocks();
 		localStorage.clear();
+	});
+
+	it('retries a failed path on a socket-only reconnect and coalesces recovery events', async () => {
+		const catalog = new ModelCatalogStore();
+		configureModels(catalog, [{ value: 'opus', label: 'Opus' }], true);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const times = new SvelteMap([['ws', 1]]);
+		const { controller, unmount } = await renderController(catalog, undefined, undefined, () => times.get('ws') ?? null);
+		const retry = vi.spyOn(controller.form, 'retryPathValidation').mockImplementation(() => {
+			controller.form.validationStatus = 'checking';
+		});
+		controller.form.validationStatus = 'error';
+		await tick();
+		expect(retry).not.toHaveBeenCalled();
+		times.set('ws', 2);
+		await tick();
+		expect(retry).toHaveBeenCalledOnce();
+		controller.form.validationStatus = 'error';
+		window.dispatchEvent(new Event('online'));
+		document.dispatchEvent(new Event('visibilitychange'));
+		times.set('ws', 3);
+		await tick();
+		expect(retry).toHaveBeenCalledTimes(2);
+		unmount();
+		controller.form.validationStatus = 'error';
+		times.set('ws', 4);
+		await tick();
+		expect(retry).toHaveBeenCalledTimes(2);
 	});
 
 	it('only retries failed checks on foreground recovery while mounted', async () => {

@@ -1,3 +1,6 @@
+import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import * as context from '$lib/context';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorktreePickerSession } from '$lib/git/targets/worktree-picker-session.svelte.js';
@@ -76,6 +79,7 @@ function makeStartup(modelSelectionError: string | null = null, executorId = 'lo
 
 function renderComposer(
 		overrides: {
+		startup?: NewChatFormState;
 		conversationInput?: boolean;
 		executorId?: string;
 		prompt?: string;
@@ -88,7 +92,7 @@ function renderComposer(
 ) {
 	const onPromptChange = vi.fn();
 	const onPromptKeydown = vi.fn();
-	const startup = makeStartup(overrides.modelSelectionError, overrides.executorId);
+	const startup = overrides.startup ?? makeStartup(overrides.modelSelectionError, overrides.executorId);
 	const modelCatalog = new ModelCatalogStore();
 	const remoteSettings = {
 		snapshot: { recentAgentSettings: [] },
@@ -113,6 +117,37 @@ function renderComposer(
 }
 
 describe('ScheduledNewChatComposer', () => {
+	it.each(['click', 'online', 'visibilitychange', 'socket'])('recovers failed project validation via %s', async trigger => {
+		const times = new SvelteMap([['ws', 1]]);
+		const ws = vi.spyOn(context, 'getWs').mockReturnValue({
+			get connectionStatus() { return { lastConnectedAt: times.get('ws') ?? null }; },
+		} as ReturnType<typeof context.getWs>);
+		const retry = vi.fn();
+		const startup = Object.assign(makeStartup(), {
+			executorReady: true, validationStatus: 'error' as const,
+			validationError: 'Scheduled check interrupted', retryPathValidation: retry,
+		});
+		try {
+			const view = renderComposer({ startup });
+			expect(screen.getByText('Scheduled check interrupted')).toBeTruthy();
+			expect(retry).not.toHaveBeenCalled();
+			if (trigger === 'click') await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+			else if (trigger === 'online') window.dispatchEvent(new Event('online'));
+			else if (trigger === 'visibilitychange') document.dispatchEvent(new Event('visibilitychange'));
+			else times.set('ws', 2);
+			await tick();
+			expect(retry).toHaveBeenCalledOnce();
+			view.unmount();
+			times.set('ws', 3);
+			window.dispatchEvent(new Event('online'));
+			document.dispatchEvent(new Event('visibilitychange'));
+			await tick();
+			expect(retry).toHaveBeenCalledOnce();
+		} finally {
+			ws.mockRestore();
+		}
+	});
+
 	it('omits preambles but retains template variables for literal input', () => {
 		const { container } = renderComposer({ conversationInput: false });
 		expect(container.querySelector('[data-slot="scheduled-new-chat-preambles"]')).toBeNull();

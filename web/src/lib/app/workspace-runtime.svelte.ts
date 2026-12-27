@@ -1,3 +1,4 @@
+import { visibleChatPresentations } from '$lib/workspace/visible-presentations.js';
 import { ForegroundRecoveryCoordinator } from './foreground-recovery-coordinator.js';
 import { canDispatchAuthenticated } from '$lib/auth/session';
 import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
@@ -117,6 +118,9 @@ export function createWorkspaceRuntime(
 		onExecutorInstanceMismatch: () => executors.refresh({ force: true }),
 	});
 	lifetime.defer(() => modelCatalog.dispose());
+	lifetime.defer(executors.onChanged(() => {
+		if (executors.hasSnapshot) modelCatalog.reconcileExecutors(executors.executors);
+	}));
 	const ghCapability = createGhCapabilityStore(executors);
 	lifetime.defer(() => ghCapability.destroy());
 	const workspaceServices = createWorkspaceServices({
@@ -250,7 +254,6 @@ export function createWorkspaceRuntime(
 		const snapshots = executors.executors;
 		if (!executors.hasSnapshot) return;
 		untrack(() => {
-			modelCatalog.reconcileExecutors(snapshots);
 			if (executorInventory.observe(snapshots)) void chatSessions.quietRefreshChats();
 		});
 	});
@@ -351,7 +354,17 @@ export function createWorkspaceRuntime(
 	const recovery = new ForegroundRecoveryCoordinator({
 		executors, modelCatalog, apiProviders,
 		canRecover: () => document.visibilityState !== 'hidden' && presentation().visible && canDispatchAuthenticated(),
-		activeExecutorIds: () => ['local', chatSessions.selectedChat?.executorId ?? 'local'],
+		activeExecutorIds: () => {
+			const visible = visibleChatPresentations(
+				workspaceServices.layout.snapshot,
+				workspaceServices.coordinator.isMobile ? 'mobile' : 'desktop',
+			);
+			return [
+				'local',
+				chatSessions.selectedChat?.executorId ?? 'local',
+				...visible.map(({ chatId }) => chatSessions.chatForPresentation(chatId)?.executorId ?? 'local'),
+			];
+		},
 	});
 	lifetime.defer(() => recovery.dispose());
 	createWsReconnectEffect(
@@ -361,7 +374,7 @@ export function createWorkspaceRuntime(
 			void scheduledPrompts.refreshIfLoaded();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
-			recovery.reconnect();
+			void recovery.reconnect();
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
@@ -421,7 +434,7 @@ export function createWorkspaceRuntime(
 		window.addEventListener('pagehide', releaseTerminals, { signal });
 		window.addEventListener('pageshow', resumeWorkflows, { signal });
 		window.addEventListener('pageshow', renewTerminals, { signal });
-		window.addEventListener('online', () => void recovery.recover(), { signal });
+		window.addEventListener('online', () => void recovery.online(), { signal });
 		const showDocument = () => {
 			recovery.visibilityChanged(document.visibilityState === 'hidden');
 			if (document.visibilityState !== 'visible') return;

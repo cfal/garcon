@@ -20,6 +20,7 @@
 	} = $props();
 
 	const retryState = new RetryButtonState();
+	const busy = $derived(retrying || retryState.coolingDown);
 	$effect(() => retryState.sync(retrying));
 	onDestroy(() => retryState.destroy());
 </script>
@@ -36,11 +37,11 @@
 				<button
 					type="button"
 					class="rounded-md border border-border px-3 py-1.5 text-sm text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-					aria-busy={retrying ? 'true' : undefined}
+					aria-busy={busy ? 'true' : undefined}
 					disabled={retryState.coolingDown}
 					onclick={() => onRetry && retryState.trigger(onRetry)}
 				>
-					{retrying ? m.common_retrying() : m.common_retry()}
+					{busy ? m.common_retrying() : m.common_retry()}
 				</button>
 			{/if}
 			{#if action}

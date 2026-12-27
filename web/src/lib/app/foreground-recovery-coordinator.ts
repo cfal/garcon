@@ -13,6 +13,10 @@ interface RecoveryDependencies {
 export class ForegroundRecoveryCoordinator {
 	#hiddenAt = 0;
 	#reconnectAt = 0;
+	#onlineAt = 0;
+	#reconnectGeneration = 0;
+	#pendingStartedAt = 0;
+	#pendingReconnectGeneration = 0;
 	#pending: Promise<void> | null = null;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
@@ -24,23 +28,31 @@ export class ForegroundRecoveryCoordinator {
 		} else void this.recover();
 	}
 
-	reconnect(): void {
+	online(): Promise<void> {
+		this.#onlineAt = Date.now();
+		return this.recover();
+	}
+
+	reconnect(): Promise<void> {
+		this.#reconnectGeneration++;
 		this.#reconnectAt = Date.now();
 		this.dependencies.apiProviders.reconcileOnReconnect();
 		this.dependencies.modelCatalog.markAllReconnectStale();
-		void this.recover();
+		return this.recover();
 	}
 
 	recover(): Promise<void> {
 		const { canRecover, executors, modelCatalog, activeExecutorIds } = this.dependencies;
 		if (!canRecover()) return Promise.resolve();
-		if (this.#pending) return this.#pending;
-		const supersedeStartedBefore = Math.max(this.#hiddenAt, this.#reconnectAt) || Date.now();
-		this.#hiddenAt = this.#reconnectAt = 0;
+		const supersedeStartedBefore = Math.max(this.#hiddenAt, this.#onlineAt, this.#reconnectAt);
+		if (this.#pending && supersedeStartedBefore <= this.#pendingStartedAt &&
+			this.#pendingReconnectGeneration === this.#reconnectGeneration) return this.#pending;
+		this.#pendingStartedAt = Date.now();
+		this.#pendingReconnectGeneration = this.#reconnectGeneration;
 		const pending = executors.refresh({ supersedeStartedBefore }).then(async () => {
 			if (this.#pending !== pending || !canRecover()) return;
 			await modelCatalog.recoverActive({
-				supersedeStartedBefore: Math.max(supersedeStartedBefore, this.#reconnectAt),
+				supersedeStartedBefore,
 				activeExecutorIds: activeExecutorIds(),
 			});
 		}).finally(() => {
