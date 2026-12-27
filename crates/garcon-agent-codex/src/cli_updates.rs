@@ -10,12 +10,21 @@ use garcon_agents_common::cli_update::{
     latest_version::channel_latest_version,
 };
 use garcon_base::log::AgentLogger;
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, from_str};
 use regex::Regex;
 
 use crate::{app_server::cli::resolve_codex_cli, config::CodexConfig};
 
 const CODEX_NATIVE_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
+
+fn codex_update_environment(config: &CodexConfig) -> ExecutorResult<Environment> {
+    let overrides = config
+        .explicit_home()?
+        .map(|home| Environment::from([("CODEX_HOME".into(), home)]))
+        .unwrap_or_default();
+    Ok(installer_environment(overrides))
+}
 
 pub fn codex_standalone_home(command_path: &str) -> Option<&str> {
     static PATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -76,12 +85,7 @@ pub(crate) fn create_codex_cli_updates(
             }
             .boxed_local()
         }),
-        environment: Rc::new(move || {
-            Ok(installer_environment(Environment::from([(
-                "CODEX_HOME".into(),
-                config.home()?,
-            )])))
-        }),
+        environment: Rc::new(move || codex_update_environment(&config)),
         native_release: Rc::new(|| {
             async {
                 Ok(NativeReleaseSource {
@@ -130,5 +134,47 @@ mod tests {
             parse_codex_channel_release(r#"{"tag_name":"rust-v0.171.\u0663"}"#),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn passes_codex_home_on_only_if_it_is_set() {
+        const CHILD_FLAG: &str = "GARCON_CODEX_UPDATE_ENV_TEST_CHILD";
+        if std::env::var_os(CHILD_FLAG).is_some() {
+            assert_installer_environment_cases();
+            return;
+        }
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "cli_updates::tests::passes_codex_home_on_only_if_it_is_set",
+                "--nocapture",
+            ])
+            .env(CHILD_FLAG, "1")
+            .env_remove("CODEX_HOME");
+        garcon_cases::child_test::run_passing_child_test(child).await;
+    }
+
+    fn assert_installer_environment_cases() {
+        use garcon_test_doubles::TestEnvironment;
+
+        let unset = CodexConfig::new(Rc::new(TestEnvironment::default()));
+        let unset_env = codex_update_environment(&unset).unwrap();
+        assert_eq!(unset_env.get("CODEX_HOME"), None);
+
+        let spaced_value = "/synthetic/codex updates home ";
+        let spaced = CodexConfig::new(Rc::new(TestEnvironment::new([(
+            "CODEX_HOME",
+            spaced_value,
+        )])));
+        let spaced_env = codex_update_environment(&spaced).unwrap();
+        assert_eq!(
+            spaced_env.get("CODEX_HOME").map(String::as_str),
+            Some(spaced_value)
+        );
+
+        let empty = CodexConfig::new(Rc::new(TestEnvironment::new([("CODEX_HOME", "")])));
+        let empty_env = codex_update_environment(&empty).unwrap();
+        assert_eq!(empty_env.get("CODEX_HOME").map(String::as_str), Some(""));
     }
 }

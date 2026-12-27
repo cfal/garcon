@@ -186,7 +186,6 @@ COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
 
-ENV CODEX_HOME="${HOME}/.codex"
 ENV GARCON_CONFIG_DIR="${HOME}/.garcon"
 ENV GARCON_BIND_ADDRESS=0.0.0.0
 ENV GARCON_PORT=8080
