@@ -45,6 +45,7 @@ const MAX_REQUESTS: usize = 128;
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_COMMANDS_PER_INPUT: usize = 25;
+pub const COMMAND_LIMIT_ERROR_CODE: &str = "COMMAND_LIMIT_REACHED";
 
 pub enum ScriptAdmission {
     Run,
@@ -55,6 +56,7 @@ pub enum ScriptAdmission {
 #[derive(Debug, Default)]
 pub struct ScriptReplyChain {
     commands: Cell<usize>,
+    generation: Cell<u64>,
     lifetime: CancellationToken,
 }
 
@@ -73,13 +75,30 @@ impl ScriptReplyChain {
         ScriptAdmission::Refused
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    pub fn still_exhausted(&self, generation: u64) -> bool {
+        !self.lifetime.is_cancelled()
+            && self.generation.get() == generation
+            && self.commands.get() > MAX_COMMANDS_PER_INPUT
+    }
+
     pub fn restart_budget(&self) {
         self.commands.set(0);
+        self.generation.set(self.generation.get().saturating_add(1));
     }
 
     pub fn lifetime(&self) -> &CancellationToken {
         &self.lifetime
     }
+}
+
+fn command_limit_message() -> String {
+    format!(
+        "Not run: {MAX_COMMANDS_PER_INPUT} commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks."
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +281,16 @@ pub trait ScriptInvocationPorts {
         signal: &CancellationToken,
     ) -> ExecutorResult<()>;
 
+    async fn limit(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        checks: Vec<ScriptDisclosureGuard>,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        self.finish(invocation, result, None, checks, signal).await
+    }
+
     async fn step(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -289,6 +318,7 @@ struct Pending {
 enum InvocationInput {
     Script(Result<String, ScriptFrameError>),
     Legacy(Box<garcon_contract::garcon_commands::GarconEdgeCommand>),
+    Limit { generation: u64 },
 }
 
 #[derive(Default)]
@@ -297,10 +327,27 @@ struct ChatFifo {
     active: Option<ActiveInvocation>,
 }
 
+impl ChatFifo {
+    fn non_limit_len(&self) -> usize {
+        let pending = self
+            .pending
+            .iter()
+            .filter(|item| !matches!(item.input, InvocationInput::Limit { .. }))
+            .count();
+        pending
+            + usize::from(
+                self.active
+                    .as_ref()
+                    .is_some_and(|active| active.limit_generation.is_none()),
+            )
+    }
+}
+
 struct ActiveInvocation {
     run_id: String,
     tool_id: Option<String>,
     signal: CancellationToken,
+    limit_generation: Option<u64>,
 }
 
 pub struct ScriptInvocations {
@@ -411,6 +458,25 @@ impl ScriptInvocations {
         )
     }
 
+    pub fn enqueue_limit_answer(
+        self: &Rc<Self>,
+        origin: &ScriptInvocationOrigin,
+        invocation_id: &str,
+        ordinal: u64,
+        at: &str,
+        generation: u64,
+        observation: Option<garcon_base::subscription::Subscription>,
+    ) -> bool {
+        self.enqueue_input(
+            origin,
+            invocation_id,
+            ordinal,
+            at,
+            InvocationInput::Limit { generation },
+            observation,
+        )
+    }
+
     fn enqueue_input(
         self: &Rc<Self>,
         origin: &ScriptInvocationOrigin,
@@ -421,7 +487,14 @@ impl ScriptInvocations {
         observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
         let kind = ScriptUsageKind::from_legacy(origin.legacy);
-        if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
+        let limit_generation = match &input {
+            InvocationInput::Limit { generation } => Some(*generation),
+            _ => None,
+        };
+        if self.closed.get()
+            || (limit_generation.is_none() && self.non_limit_count() >= MAX_REQUESTS)
+            || !self.ports.is_current(origin)
+        {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -430,7 +503,21 @@ impl ScriptInvocations {
         let mut chats = self.chats.borrow_mut();
         let spawn = !chats.contains_key(chat);
         let fifo = chats.entry(chat.to_owned()).or_default();
-        if fifo.pending.len() + usize::from(fifo.active.is_some()) >= MAX_CHAT_REQUESTS {
+        if let Some(generation) = limit_generation {
+            let queued_same = fifo.pending.iter().any(|item| {
+                matches!(item.input, InvocationInput::Limit { generation: g } if g == generation)
+            });
+            let active_same = fifo
+                .active
+                .as_ref()
+                .and_then(|active| active.limit_generation)
+                .is_some_and(|active_generation| active_generation == generation);
+            if queued_same || active_same {
+                self.usage
+                    .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
+                return false;
+            }
+        } else if fifo.non_limit_len() >= MAX_CHAT_REQUESTS {
             self.usage
                 .queue(kind, ScriptQueueOutcome::Refused, Duration::ZERO);
             return false;
@@ -467,6 +554,14 @@ impl ScriptInvocations {
                 .spawn_local(async move { owner.run_chat(&chat).await });
         }
         true
+    }
+
+    fn non_limit_count(&self) -> usize {
+        self.chats
+            .borrow()
+            .values()
+            .map(ChatFifo::non_limit_len)
+            .sum()
     }
 
     pub fn has_scripts(&self, chat: &str) -> bool {
@@ -577,10 +672,15 @@ impl ScriptInvocations {
                     self.activities
                         .set_phase(chat, tool_id, ScriptActivityPhase::Running);
                 }
+                let limit_generation = match &pending.input {
+                    InvocationInput::Limit { generation } => Some(*generation),
+                    _ => None,
+                };
                 fifo.active = Some(ActiveInvocation {
                     run_id: pending.invocation.origin.run_id.clone(),
                     tool_id: tool_id.clone(),
                     signal: signal.clone(),
+                    limit_generation,
                 });
                 (pending, signal, tool_id)
             };
@@ -634,6 +734,28 @@ impl ScriptInvocations {
                     .ports
                     .legacy(&invocation, *command, &ScriptBudget::new(deadline), signal)
                     .await;
+            }
+            InvocationInput::Limit { generation } => {
+                if current() && origin.reply_chain.still_exhausted(generation) {
+                    let chain = origin.reply_chain.clone();
+                    let guard: ScriptDisclosureGuard =
+                        Rc::new(move || chain.still_exhausted(generation));
+                    let result = ScriptResultEnvelope::failure(
+                        origin.view_id.to_string(),
+                        invocation.ordinal,
+                        diagnostic(
+                            ScriptErrorPhase::Limit,
+                            COMMAND_LIMIT_ERROR_CODE,
+                            &command_limit_message(),
+                        ),
+                        ScriptPersistStatus::Unchanged,
+                    );
+                    return self
+                        .ports
+                        .limit(&invocation, result, vec![guard], signal)
+                        .await;
+                }
+                return Ok(());
             }
         };
         let mut evidence = HostEvidence::default();

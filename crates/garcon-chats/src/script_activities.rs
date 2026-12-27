@@ -9,8 +9,8 @@ use garcon_contract::{
     script_permissions::{ScriptActivity, ScriptActivityPhase},
 };
 
-const MAX_ACTIVITIES_PER_CHAT: usize = 8;
-const MAX_ACTIVITIES: usize = 128;
+const MAX_ACTIVITIES_PER_CHAT: usize = 16;
+const MAX_ACTIVITIES: usize = 256;
 
 pub struct ScriptActivityUpdate<'a> {
     pub chat_id: &'a str,
