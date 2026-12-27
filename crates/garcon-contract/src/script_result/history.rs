@@ -47,6 +47,9 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
                 let operation = match fields.get("operation")?.as_str()? {
                     "retire_child" => "archive_child_chat",
                     "watch_turns" => "watch_child_turns",
+                    "create_workflow" => "create_saved_workflow",
+                    "update_workflow" => "update_saved_workflow",
+                    "delete_workflow" => "delete_saved_workflow",
                     _ => continue,
                 };
                 historical = true;

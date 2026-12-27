@@ -110,7 +110,7 @@ fn failure_of(body: &str, limits: Limits) -> (EvaluationStatus, String, String) 
 
 #[test]
 fn interactive_chat_names_are_valid_workflow_locals() {
-    let body = "delete_chat = False\nlist_children = 3\nreturn [delete_chat, list_child_chats]";
+    let body = "delete_chat = False\nlist_child_chats = 3\nreturn [delete_chat, list_child_chats]";
     assert_eq!(result_of(body), json!([false, 3]));
 }
 

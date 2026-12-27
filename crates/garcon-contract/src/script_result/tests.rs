@@ -402,3 +402,49 @@ fn stored_watch_reads_legacy_names_while_current_watch_uses_incomplete() {
         Some((ScriptResultStatus::Ok, 1))
     );
 }
+
+#[test]
+fn history_import_maps_retired_workflow_operations_but_live_parser_refuses_them() {
+    for (old, new) in [
+        ("retire_child", "archive_child_chat"),
+        ("watch_turns", "watch_child_turns"),
+        ("create_workflow", "create_saved_workflow"),
+        ("update_workflow", "update_saved_workflow"),
+        ("delete_workflow", "delete_saved_workflow"),
+    ] {
+        let payload = serde_json::json!({
+            "requestViewId": VIEW,
+            "requestOrdinal": 72,
+            "status": "ok",
+            "persistStatus": "unchanged",
+            "value": {"kept": "synthetic-value"},
+            "effects": [
+                {"kind": "workspace", "callIndex": 0, "status": "accepted", "operation": old},
+            ],
+        });
+        let frame = format!("{OPEN}\n{payload}\n{CLOSE}");
+        let control = history::imported_result(&frame)
+            .unwrap_or_else(|| panic!("history decoder must map {old} -> {new}"));
+        assert_eq!(control.status, ScriptResultStatus::Ok);
+        assert_eq!(control.return_kind, ScriptReturnKind::Value);
+        assert_eq!(control.effect_count, 1);
+        assert_eq!(
+            parse_script_result_control(&frame.replace(old, new)),
+            Some(control),
+            "mapped operation {new} matches the strict live envelope control"
+        );
+        if matches!(
+            old,
+            "create_workflow" | "update_workflow" | "delete_workflow"
+        ) {
+            assert!(
+                parse_script_result_control(&frame).is_none(),
+                "strict parser must still refuse retired operation {old}"
+            );
+            assert!(
+                crate::script::ScriptFunction::from_qualified_name(old).is_none(),
+                "live script calls must still refuse {old}"
+            );
+        }
+    }
+}
