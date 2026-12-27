@@ -1026,7 +1026,12 @@ async fn speaks_to_the_original_integration_fake_app_server() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new(INTEGRATION_FIXTURE);
-            let client = CodexAppServerClient::new(fixture.options(""));
+            let mut options = fixture.options("");
+            options.env.insert(
+                "CODEX_HOME".into(),
+                fixture._directory.path().to_str().unwrap().to_owned(),
+            );
+            let client = CodexAppServerClient::new(options);
             let initialized = client.connect().await.unwrap();
             assert_eq!(initialized["userAgent"], "garcon/0.179.0 (synthetic)");
             let threads = client
