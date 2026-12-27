@@ -83,6 +83,7 @@ struct Script {
     succeeded: RefCell<Vec<bool>>,
     provisional: Cell<usize>,
     superseded: Cell<usize>,
+    refused_after_predecessor: Cell<usize>,
     events: RefCell<Vec<Value>>,
     senders: RefCell<Vec<Sender>>,
     boundary_error: RefCell<Option<String>>,
@@ -122,6 +123,12 @@ impl Script {
                         }
                         AcpPromptBoundary::Superseded => {
                             script.superseded.set(script.superseded.get() + 1);
+                            return Ok(());
+                        }
+                        AcpPromptBoundary::RefusedAfterPredecessor => {
+                            script
+                                .refused_after_predecessor
+                                .set(script.refused_after_predecessor.get() + 1);
                             return Ok(());
                         }
                     };
@@ -307,6 +314,7 @@ async fn a_refusal_before_write_confirmation_still_rejects_a_steer_after_its_pre
             ));
             drained.await.unwrap();
             assert_eq!(script.succeeded.take(), [false]);
+            assert_eq!(script.refused_after_predecessor.get(), 1);
         })
         .await;
 }
@@ -328,6 +336,7 @@ async fn fork_positions_require_all_steers_to_have_reached_the_provider() {
                 decision.await.unwrap(),
                 AgentSteerResult::Rejected { .. }
             ));
+            assert_eq!(script.refused_after_predecessor.get(), 0);
             script.reply(0, Ok(json!({"stopReason":"end_turn"})));
             drained.await.unwrap();
             assert_eq!(script.succeeded.take(), [false]);

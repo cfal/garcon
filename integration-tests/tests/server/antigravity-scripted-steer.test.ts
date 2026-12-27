@@ -310,6 +310,15 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         expect(userContents(transcript)).toEqual([prompt, steer]);
         expect(assistantContents(transcript)).toEqual(expectedRows);
         expect(wsAssistantContents(client.eventsSince(wsCursor), chatId)).toEqual(expectedRows);
+        const thoughtAndAnswerRows = transcript
+          .map(({ message }) => message)
+          .filter((message) => message.type === 'assistant-message' || message.type === 'thinking')
+          .map((message) => [message.type, message.content]);
+        expect(thoughtAndAnswerRows).toEqual([
+          ['thinking', 'Checking the wording.'],
+          ['assistant-message', fullSentence],
+          ['assistant-message', `\n\n${steerReply}`],
+        ]);
 
         const requests = model.requestsSince(requestCursor);
         expect(requests).toHaveLength(3);

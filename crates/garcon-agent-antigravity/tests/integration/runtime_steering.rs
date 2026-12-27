@@ -10,6 +10,8 @@ use garcon_interface::{resources::ExecutorResult, services::AgentSteerResult};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
 
+mod message_boundary;
+
 fn chunk(text: &str) -> Value {
     json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } })
 }

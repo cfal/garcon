@@ -41,6 +41,7 @@ pub enum AcpPromptBoundary<'a> {
     },
     Provisional,
     Superseded,
+    RefusedAfterPredecessor,
 }
 
 pub struct AcpTurnPromptEvents {
@@ -645,6 +646,9 @@ impl AcpTurnPrompts {
             && let Some(rpc) = as_rpc_error(error)
             && let Some(reason) = steering.and_then(|steering| steering.rejection_reason(rpc))
         {
+            if at_send.is_some_and(|overlap| overlap.predecessor_ended.get()) {
+                (self.0.events.on_boundary)(AcpPromptBoundary::RefusedAfterPredecessor)?;
+            }
             return Ok(AgentSteerResult::Rejected {
                 reason,
                 message: rpc.to_string(),

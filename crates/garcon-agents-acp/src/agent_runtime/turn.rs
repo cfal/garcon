@@ -96,9 +96,6 @@ impl AcpAgentRuntime {
 
             release_pending(&session, &turn);
             if execution_started.get() {
-                if success && !admission_closed {
-                    runtime.resolve_provisional_final_response(&session, &turn);
-                }
                 if !success && can_route_source(&session, &turn) {
                     runtime.0.converter.take_turn_failure(&session.borrow().id);
                 }
@@ -410,33 +407,58 @@ impl AcpAgentRuntime {
             return;
         }
         let context = self.session_update_context(session);
-        let (failure, succeeded, provisional) = match boundary {
-            AcpPromptBoundary::Terminal { failure, succeeded } => (failure, succeeded, false),
-            AcpPromptBoundary::Provisional => (None, false, true),
-            AcpPromptBoundary::Superseded => {
-                self.0.converter.compare_prompt_boundary(&context);
-                return;
+        match boundary {
+            AcpPromptBoundary::Superseded => self.0.converter.compare_prompt_boundary(&context),
+            AcpPromptBoundary::RefusedAfterPredecessor => {
+                let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
+                if !turn.borrow().aborted && !cancelled {
+                    let rows = self.0.converter.take_provisional_answer(&context);
+                    if !rows.is_empty() {
+                        let response = final_response_text(rows.iter());
+                        self.publish_messages(turn, rows);
+                        turn.borrow_mut().final_response_text = response;
+                    }
+                }
             }
-        };
+            AcpPromptBoundary::Provisional if self.0.converter.defer_prompt_boundary(&context) => {
+                turn.borrow_mut().final_response_text = None;
+            }
+            AcpPromptBoundary::Provisional => {
+                self.record_terminal_boundary(turn, &context, None, false, admission);
+            }
+            AcpPromptBoundary::Terminal { failure, succeeded } => {
+                self.record_terminal_boundary(turn, &context, failure, succeeded, admission);
+            }
+        }
+    }
+
+    fn record_terminal_boundary(
+        &self,
+        turn: &TurnRef,
+        context: &AcpSessionUpdateContext,
+        failure: Option<&str>,
+        succeeded: bool,
+        admission: Option<&CancellationToken>,
+    ) {
         let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
         let can_finish = !turn.borrow().aborted && !cancelled;
-        if provisional && can_finish && self.0.converter.defer_prompt_boundary(&context) {
-            turn.borrow_mut().final_response_text = None;
-            return;
-        }
-        let held = self.0.converter.take_provisional_answer(&context);
+        let held = self.0.converter.take_provisional_answer(context);
         self.publish_messages(turn, held);
         let rows = if succeeded && can_finish {
-            self.0.converter.finish_prompt(&context)
+            self.0.converter.finish_prompt(context)
         } else {
             self.0
                 .converter
-                .end_turn(&context.session_id, &context)
+                .end_turn(&context.session_id, context)
                 .into_iter()
                 .map(NativeSourced::new)
                 .collect()
         };
-        let final_response_text = final_response_text(rows.iter().map(|row| &row.value));
+        let final_response_text = if can_finish {
+            final_response_text(rows.iter().map(|row| &row.value))
+        } else {
+            None
+        };
         self.publish_sourced_messages(turn, rows);
         let aborted = {
             let mut turn = turn.borrow_mut();
