@@ -346,6 +346,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
             i += 1;
         }
         ScriptLibrary {
+            data_unavailable: false,
             data: None,
             id: id.into(),
             group: "default".into(),
@@ -459,4 +460,17 @@ preamble(name="Example", groups={"default":{"exports":[read]}})"#;
             chat_data: None,
         }
     );
+}
+
+#[test]
+fn unavailable_data_only_fails_when_a_data_function_runs() {
+    let source = r#"def setting():
+    return get_preamble_data("counter", default=0)
+preamble(name="Example", groups={"default":{"exports":[setting]}})"#;
+    let mut library = selected(source, TEAM, "default");
+    library.data_unavailable = true;
+    let mut script = request("return 1", vec![library]);
+    assert!(matches!(evaluate(&script), ScriptStepReply::Done { .. }));
+    script.source = "return setting()".into();
+    location(&script, ScriptErrorCode::InvalidArgument, TEAM, 2);
 }

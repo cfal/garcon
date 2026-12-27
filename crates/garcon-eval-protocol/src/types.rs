@@ -73,6 +73,7 @@ pub enum Event {
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum PassInput {
     Interactive {
+        answered: usize,
         source: String,
         libraries: Vec<ScriptLibrary>,
         args: Value,

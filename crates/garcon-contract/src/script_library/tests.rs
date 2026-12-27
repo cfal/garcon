@@ -564,6 +564,7 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
         },
         libraries: vec![
             ScriptLibrary {
+                data_unavailable: false,
                 data: None,
                 id: "a".into(),
                 group: "default".into(),
@@ -571,6 +572,7 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
                 exports: vec!["a".into()],
             },
             ScriptLibrary {
+                data_unavailable: false,
                 data: None,
                 id: "b".into(),
                 group: "default".into(),

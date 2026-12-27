@@ -404,6 +404,13 @@ impl<'src> Gate<'src> {
                 }
             }
             let positional = function.positional_parameters();
+            let changes = if function.changes_state(false) {
+                "True"
+            } else if function.changes_state(true) {
+                "None"
+            } else {
+                "False"
+            };
             let owner = if function.preamble_only() {
                 ",_g_data"
             } else {
@@ -412,7 +419,7 @@ impl<'src> Gate<'src> {
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!("_g_script_site({line},{column},'{name}',{positional:?}{owner})"),
+                format!("_g_script_site({line},{column},'{name}',{positional:?},{changes}{owner})"),
             ));
             return true;
         }

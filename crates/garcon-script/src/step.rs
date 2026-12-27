@@ -201,6 +201,7 @@ fn run_pass(
     }
     let input = match &request.profile {
         ScriptProfile::Interactive { args, chat_data } => PassInput::Interactive {
+            answered: request.answers.len(),
             libraries: request.libraries.clone(),
             source: request.source.clone(),
             args: args.as_ref().map_or_else(|| json!({}), |v| json!(v)),

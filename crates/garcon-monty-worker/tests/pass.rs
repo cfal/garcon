@@ -89,6 +89,7 @@ impl Worker {
     fn start(&mut self, source: &str) -> Event {
         self.send(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                answered: 0,
                 libraries: vec![],
                 source: source.into(),
                 args: json!({}),
@@ -564,6 +565,25 @@ fn conversion_failures_carry_their_type_and_location() {
             "{source}: {event:?}"
         );
     }
+}
+
+#[test]
+fn replayed_changes_do_not_validate_or_send_the_dictionary() {
+    let mut w = Worker::new(Profile::Interactive);
+    let e = w.send(Command::Begin {
+        input: Box::new(PassInput::Interactive {
+            answered: 1,
+            libraries: vec![],
+            source: "chat_data['temporary']=None\nadd_row(body='example')".into(),
+            args: json!({}),
+            chat_data: Some(json!({})),
+        }),
+    });
+    assert!(
+        matches!(&e, Event::Call{request} if matches!(request.method, Method::Script{chat_data:None,..})),
+        "{e:?}"
+    );
+    w.end();
 }
 
 #[test]
@@ -1286,6 +1306,7 @@ fn invalid_initial_persistence_precedes_host_calls() {
         let mut w = Worker::new(Profile::Interactive);
         let event = w.send(Command::Begin {
             input: Box::new(PassInput::Interactive {
+                answered: 0,
                 libraries: vec![],
                 source: "chat_id()".into(),
                 args: json!({}),
@@ -1555,6 +1576,7 @@ fn check_failure_column(event: Event, number: u32, line: &str) {
 
 fn library(id: &str, source: &str, export: &str) -> ScriptLibrary {
     ScriptLibrary {
+        data_unavailable: false,
         data: None,
         id: id.into(),
         group: "member".into(),
@@ -1571,6 +1593,7 @@ fn with_libraries(
     let mut worker = Worker::new(Profile::Interactive);
     let event = worker.send(Command::Begin {
         input: Box::new(PassInput::Interactive {
+            answered: 0,
             source: source.into(),
             args: json!({}),
             chat_data,
@@ -1848,6 +1871,7 @@ fn snippet_locations_resume_after_a_library_host_call() {
     let mut worker = Worker::new(Profile::Interactive);
     let event = worker.send(Command::Begin {
         input: Box::new(PassInput::Interactive {
+            answered: 0,
             source: "identify()\nreturn 1 / 0".into(),
             args: json!({}),
             chat_data: None,

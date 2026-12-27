@@ -452,7 +452,7 @@ async fn large_read_replay(over_budget: bool) {
                     outcome,
                 });
                 ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
-                    chat_data: Some(ScriptObject::new()),
+                    chat_data: None,
                     index,
                     call,
                 });
@@ -572,7 +572,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { chat_data: None, index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
                 ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
@@ -1053,6 +1053,7 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
             let mut chat = origin("run");
             chat.libraries = Some(
                 vec![garcon_contract::script_library::ScriptLibrary {
+                    data_unavailable: false,
                     data: None,
                     id: "team".into(),
                     group: "default".into(),
@@ -2068,4 +2069,123 @@ fn executor_cannot_write_for_another_preamble_or_a_group_without_that_operation(
         key: "key".into(),
     };
     assert!(preamble_write(&mut snapshots, &delete).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn middle_save_rechecks_stop_owner_rights_and_disclosure() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = ChatDataFixture::new().await;
+            let origin = &fixture.origin;
+            let ports = Rc::new(Fake::default());
+            let scripts =
+                ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
+            let budget = ScriptBudget::new(Instant::now() + INVOCATION_TIMEOUT);
+            let load = || fixture.state.load(&origin.ledger_key, &origin.view_id);
+            for reason in ["stop", "handoff", "withdrawn", "disclosure", "approved"] {
+                let signal = CancellationToken::new();
+                let state = ChatData {
+                    scripts: &scripts,
+                    store: &fixture.state,
+                    origin,
+                    signal: &signal,
+                    budget: &budget,
+                    saved: RefCell::new(load().await.unwrap()),
+                    status: Cell::new(ScriptChatDataStatus::Unchanged),
+                };
+                let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
+                let pending = PendingChatData {
+                    state: &state,
+                    data: data.clone(),
+                };
+                if reason == "stop" {
+                    signal.cancel();
+                }
+                ports.stale.set(reason == "handoff");
+                ports.chat_data.set(reason != "withdrawn");
+                let result = pending
+                    .state
+                    .save(pending.data, Rc::new(move || reason != "disclosure"))
+                    .await;
+                assert_eq!(result.is_ok(), reason == "approved", "{reason}");
+                assert_eq!(
+                    load().await.unwrap().data.is_empty(),
+                    reason != "approved",
+                    "{reason}"
+                );
+            }
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disclosure_withdrawn_after_the_last_guard_keeps_the_known_save() {
+    use garcon_contract::script::ScriptChatListPage;
+    LocalSet::new()
+        .run_until(async {
+            let fixture = ChatDataFixture::new().await;
+            let ports = Rc::new(Fake::default());
+            ports.chat_data.set(true);
+            let current = Rc::new(Cell::new(true));
+            ports
+                .host_outcomes
+                .borrow_mut()
+                .push_back(ScriptHostOutcome {
+                    answer: Ok(ScriptCallResult::ListChildChats(ScriptChatListPage {
+                        items: vec![],
+                        total: 0,
+                        next_offset: None,
+                    })),
+                    effect: None,
+                    disclosure: Some(Rc::new({
+                        let current = current.clone();
+                        move || current.get()
+                    })),
+                    after_result: None,
+                });
+            let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    chat_data: None,
+                    index: 0,
+                    call: ScriptCall::ListChildChats {
+                        limit: 10,
+                        offset: 0,
+                    },
+                },
+                ScriptStepReply::Done {
+                    result: ScriptReturn::Null,
+                    chat_data: Some(data.clone()),
+                },
+            ]);
+            let scripts =
+                ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
+            let gate = garcon_base::json_file_store::testing::hold_rename(&fixture.path, 0);
+            assert!(scripts.enqueue(
+                &fixture.origin,
+                1,
+                "",
+                Ok("list_child_chats(); chat_data['saved']=True; return None")
+            ));
+            gate.entered.await.unwrap();
+            current.set(false);
+            gate.release.send(Ok(())).unwrap();
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_eq!(
+                ports.results.borrow()[0].1.chat_data_status,
+                ScriptChatDataStatus::PartlySaved
+            );
+            assert_eq!(
+                fixture
+                    .state
+                    .load(&fixture.origin.ledger_key, &fixture.origin.view_id)
+                    .await
+                    .unwrap()
+                    .data,
+                data
+            );
+            fixture.close(&scripts).await;
+        })
+        .await;
 }

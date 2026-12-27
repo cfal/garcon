@@ -1,11 +1,64 @@
 use super::*;
 use garcon_contract::script::ScriptValue;
+use garcon_stores::error::StoreError;
 use garcon_stores::preambles::{errors::preamble_refusal, store::data::DataChange};
 
 fn display(value: Option<&ScriptValue>) -> Result<String, serde_json::Error> {
-    value
-        .map(serde_json::to_string)
-        .unwrap_or_else(|| Ok("Absent".into()))
+    let Some(value) = value else {
+        return Ok("Absent".into());
+    };
+    let mut visible = String::new();
+    for c in serde_json::to_string(value)?.chars() {
+        if c == '\u{7f}'
+            || !c.is_ascii()
+                && (c.escape_debug().count() > 1
+                    || c.is_whitespace()
+                    || matches!(c, '\u{115f}'|'\u{1160}'|'\u{2800}'|'\u{3164}'|'\u{ffa0}'|'\u{fe00}'..='\u{fe0f}'|'\u{e0000}'..='\u{e01ef}'))
+        {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                visible.push_str(&format!("\\u{unit:04X}"));
+            }
+        } else {
+            visible.push(c);
+        }
+    }
+    Ok(visible)
+}
+
+fn write_failure(
+    cause: StoreError,
+    index: u32,
+    function: &str,
+) -> (ScriptEffectStatus, ScriptResultError) {
+    let unknown = match &cause {
+        StoreError::Join(_) => true,
+        StoreError::Write(error) => {
+            matches!(error.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(write) if write.renamed)
+        }
+        _ => false,
+    };
+    let cause: Box<dyn std::error::Error> = cause.into();
+    if unknown {
+        return (
+            ScriptEffectStatus::Unknown,
+            error(
+                index,
+                function,
+                "PREAMBLE_DATA_UNKNOWN",
+                "Check the preamble data before retrying the write.",
+            ),
+        );
+    }
+    let failure = match preamble_refusal(cause.as_ref()) {
+        Some(reason) => error(index, function, reason.code, reason.message),
+        None => error(
+            index,
+            function,
+            "PREAMBLE_DATA_WRITE_FAILED",
+            "Could not write the preamble data.",
+        ),
+    };
+    (ScriptEffectStatus::Rejected, failure)
 }
 
 fn approval_mode(sender: &MessageSender) -> ScriptApprovalMode {
@@ -37,6 +90,20 @@ impl Operations {
         let expected = snapshot.values.get(key);
         let rules = vec![ScriptPermissionKey::PreambleData];
         let source = self.preflight(request, &rules)?;
+        let current = self
+            .scope
+            .preambles
+            .preamble_values(id)
+            .await
+            .map_err(|cause| write_failure(cause, request.index, function).1)?;
+        if current.get(key) != expected {
+            return Err(error(
+                request.index,
+                function,
+                "PREAMBLE_DATA_CHANGED",
+                &format!("Preamble key {key:?} changed."),
+            ));
+        }
         let sender = MessageSender::capture(&self.scope, &source.chat_id).ok_or_else(refuse)?;
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
@@ -48,7 +115,10 @@ impl Operations {
                 workflow: None,
                 summary: format!("Change data for {} across all chats", snapshot.title),
                 details: vec![
-                    format!("Key: {key}"),
+                    format!(
+                        "Key: {}",
+                        display(Some(&ScriptValue::String(key.into()))).map_err(|_| refuse())?
+                    ),
                     format!("Old value: {}", display(expected).map_err(|_| refuse())?),
                     format!("New value: {}", display(value).map_err(|_| refuse())?),
                 ],
@@ -59,6 +129,21 @@ impl Operations {
             .await?;
         self.check_request(request)?;
         let disclosure = self.recheck_approval(request, permit, &operation)?;
+        if let Some(library) = request
+            .invocation
+            .origin
+            .libraries
+            .as_ref()
+            .and_then(|libraries| libraries.iter().find(|library| library.id == id))
+            && let Err(message) = self.scope.preambles.data_access(library)
+        {
+            return Err(error(
+                request.index,
+                function,
+                "PREAMBLE_DATA_CHANGED",
+                &message,
+            ));
+        }
         let change = DataChange::Write {
             key: key.into(),
             value: value.cloned(),
@@ -66,29 +151,28 @@ impl Operations {
             chat_id: Some(source.chat_id),
         };
         let guard = self.preamble_guard(request, sender, disclosure.clone(), id.to_owned());
-        self.scope
+        let (status, answer) = match self
+            .scope
             .preambles
             .guarded_data(id.into(), change, guard)
             .await
-            .map_err(|cause| {
-                let cause: Box<dyn std::error::Error> = cause.into();
-                match preamble_refusal(cause.as_ref()) {
-                    Some(reason) => error(request.index, function, reason.code, reason.message),
-                    None => error(
-                        request.index,
-                        function,
-                        "PREAMBLE_DATA_UNKNOWN",
-                        "Check the preamble data before retrying the write.",
-                    ),
-                }
-            })?;
+        {
+            Ok(_) => (
+                ScriptEffectStatus::Accepted,
+                Ok(ScriptCallResult::PreambleData {}),
+            ),
+            Err(cause) => {
+                let (status, failure) = write_failure(cause, request.index, function);
+                (status, Err(failure))
+            }
+        };
         Ok(ScriptHostOutcome {
-            answer: Ok(ScriptCallResult::PreambleData {}),
+            answer,
             effect: Some(ScriptEffect::Workspace {
                 run_id: None,
                 call_index: request.index,
                 operation: request.call.function(),
-                status: ScriptEffectStatus::Accepted,
+                status,
             }),
             disclosure: Some(disclosure),
             after_result: None,
@@ -119,7 +203,7 @@ impl Operations {
                     libraries
                         .iter()
                         .find(|library| library.id == id)
-                        .and_then(|library| scope.preambles.data_access(library))
+                        .and_then(|library| scope.preambles.data_access(library).ok().flatten())
                         .is_some_and(|access| if setting { access.sets } else { access.deletes })
                 })
         })
@@ -129,6 +213,32 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_lost_write_join_is_unknown_and_io_before_rename_is_rejected() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let (status, failure) =
+            write_failure(task.await.unwrap_err().into(), 0, "set_preamble_data");
+        assert_eq!(status, ScriptEffectStatus::Unknown);
+        assert_eq!(failure.code, "PREAMBLE_DATA_UNKNOWN");
+        let (status, failure) = write_failure(
+            std::io::Error::other("synthetic").into(),
+            0,
+            "set_preamble_data",
+        );
+        assert_eq!(status, ScriptEffectStatus::Rejected);
+        assert_eq!(failure.code, "PREAMBLE_DATA_WRITE_FAILED");
+    }
+
+    #[test]
+    fn approval_escapes_invisible_text() {
+        let value = ScriptValue::String("a\u{200b}\u{202e}\u{e0061}".into());
+        assert_eq!(
+            display(Some(&value)).unwrap(),
+            r#""a\u200B\u202E\uDB40\uDC61""#
+        );
+    }
 
     #[test]
     fn only_agents_running_their_own_tools_in_bypass_can_use_allow() {

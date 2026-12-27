@@ -219,7 +219,9 @@ Deleting a missing key succeeds. A changed key fails with
 
 Use keys of 1 to 128 UTF-8 bytes without control characters. Encoded JSON
 values may use 32 KiB each and 64 KiB together including keys. A block may
-load 128 KiB across selected groups that read data. The same value types as
+load 128 KiB across selected groups that read data. If a preamble changed,
+its data is unreadable or its snapshot exceeds that limit, the block can still
+run code that does not access that preamble’s data. The same value types as
 `chat_data` apply. The controller stores plain text in
 `preambles/<id>/data.json`. Editing or renaming a preamble preserves it.
 Deleting the preamble removes it. Export and import carry only code.

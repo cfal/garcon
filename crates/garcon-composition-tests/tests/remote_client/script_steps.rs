@@ -149,7 +149,8 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
             );
             let filler = format!("{}\n", "\"a\" ".repeat(400)).repeat(155);
             ScriptLibrary {
-                data: None,
+                data_unavailable: false,
+            data: None,
                 id: id.into(),
                 group: "default".into(),
                 source: format!("{header}{filler}\"\"\"\n"),

@@ -91,6 +91,11 @@ impl ScriptOperation {
     }
 
     pub(crate) fn bounded(&self) -> bool {
+        let max_bytes = if self.rules == [ScriptPermissionKey::PreambleData] {
+            6 * 64 * 1024 + 8 * 1024
+        } else {
+            MAX_DETAIL_BYTES
+        };
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.workflow.as_ref().is_none_or(|plan| {
@@ -109,7 +114,7 @@ impl ScriptOperation {
                 .fold(self.presentation.summary.len(), |size, item| {
                     size.saturating_add(item.len())
                 })
-                <= MAX_DETAIL_BYTES
+                <= max_bytes
             && !self.presentation.summary.trim().is_empty()
             && self
                 .presentation

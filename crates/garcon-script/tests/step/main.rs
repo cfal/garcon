@@ -457,7 +457,7 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
     let need = step(&script, &Interrupt::new());
     assert_eq!(
         serde_json::to_value(need).unwrap()["chat_data"],
-        json!({"n":1,"empty":{}})
+        json!(null)
     );
     script
         .answers
@@ -748,5 +748,37 @@ fn retired_call_names_fail_as_unknown_script_calls() {
             ),
             "expected unknown-call syntax failure for {source}, got {reply:?}"
         );
+    }
+}
+
+#[test]
+fn reads_and_inline_exports_ignore_temporary_chat_data() {
+    for call in ["chat_id()", "export_chat()", "export_handoff()"] {
+        let mut script = request(&format!(
+            "chat_data['temp'] = None; {call}; chat_data['temp'] = 1"
+        ));
+        script.profile = ScriptProfile::Interactive {
+            args: None,
+            chat_data: Some(Default::default()),
+        };
+        let reply = step(&script, &Interrupt::new());
+        assert!(
+            matches!(
+                reply,
+                ScriptStepReply::Need {
+                    chat_data: None,
+                    ..
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+    for call in ["export_chat(to_file=True)", "export_handoff(to_file=True)"] {
+        let mut script = request(&format!("chat_data['temp'] = None; {call}"));
+        script.profile = ScriptProfile::Interactive {
+            args: None,
+            chat_data: Some(Default::default()),
+        };
+        assert_failed(&script, ScriptErrorCode::InvalidChatData);
     }
 }

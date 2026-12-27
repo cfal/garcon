@@ -264,3 +264,11 @@ test('approval cards accept the full message and recipient budget', () => {
 	const approval = { ...snapshot.approval, operation: { ...operation, details } };
 	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval })?.approval).toEqual(approval);
 });
+
+test('one-shot approval cards fit two fully escaped preamble values', () => {
+	const escaped = '\\u007F'.repeat(32766);
+	const details = ['Key: "field"', 'Old value: "' + escaped + '"', 'New value: "' + escaped + '"'];
+	const approval = { ...snapshot.approval, operation: { summary: 'Change data', details } };
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval })?.approval).toEqual(approval);
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, allowsSession: true } })).toBeNull();
+});

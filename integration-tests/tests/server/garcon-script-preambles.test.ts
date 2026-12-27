@@ -1,10 +1,15 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { completeScript, workflowDecision, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
+import { claudeText } from '../../support/fake-claude-model.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { completeScript, resultFromModelInput, workflowDecision, waitForApproval, prepareScriptWorkspace, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -410,7 +415,7 @@ for (const rule of ['allow', 'ask'] as const) {
       const approve = workflowDecision(client, writer, card => {
         expect(card.allowsSession).toBe(false);
         expect(card.operation.summary).toContain('Shared settings');
-        expect(card.operation.details).toEqual(['Key: model', 'Old value: Absent', 'New value: "first"']);
+        expect(card.operation.details).toEqual(['Key: "model"', 'Old value: Absent', 'New value: "first"']);
       });
       expect((await run('return change_setting("model", "first")', [id], approve)).result)
         .toMatchObject({ status: 'ok', value: 'first' });
@@ -429,3 +434,94 @@ for (const rule of ['allow', 'ask'] as const) {
     }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: rule }) });
   }, 90_000);
 }
+
+test('a tool-running chat in Bypass writes without a card when preamble data is allowed', async () => {
+  const claude = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('script-data-bypass', async fixture => {
+      const id = await save(fixture, 'Shared settings', settingsLibrary);
+      const chatId = fixture.newChatId();
+      claude.model.scriptTurn([claudeText('<garcon-script>\nreturn change_setting("model", "small")\n</garcon-script>')]);
+      const receipt = claude.model.scriptHeldTurn([claudeText('Saved')]);
+      const turn = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: 'Save setting', permissionMode: 'bypassPermissions',
+        }),
+        orderedPreambleIds: [id],
+      });
+      await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+      const result = await withTimeout(receipt.requested, 30_000, () => 'Missing preamble write result');
+      receipt.release();
+      expect(resultFromModelInput(result.lastUserText)).toMatchObject({ status: 'ok', value: 'small' });
+      await fixture.client.waitForProcessing(chatId, false);
+      claude.model.assertSettled();
+    }, {
+      serverEnvironment: claude.serverEnvironment,
+      prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'allow' }),
+    });
+  } finally {
+    claude.dispose();
+  }
+}, 90_000);
+
+test('a stale second key is refused before presenting another approval', async () => {
+  await withIntegrationFixture('script-data-stale', async fixture => {
+    const id = await save(fixture, 'Shared settings', settingsLibrary);
+    const chatId = fixture.newChatId();
+    const approve = workflowDecision(fixture.client, chatId, async () => {
+      await fixture.client.put(catalog + '/data', {
+        id, key: 'next', expected: null, value: { type: 'text', text: 'other' },
+      });
+    });
+    const { result } = await scripts(fixture, chatId)(
+      'change_setting("first", "one")\nreturn change_setting("next", "two")', [id], approve,
+    );
+    expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask' }) });
+}, 60_000);
+
+test('a changed preamble cannot read defaults from an older pinned export', async () => {
+  await scenario('script-data-edited', async fixture => {
+    const { recipient } = await announcementTarget(fixture);
+    const id = await save(fixture, 'Shared settings', settingsLibrary);
+    const chatId = fixture.newChatId();
+    const run = scripts(fixture, chatId);
+    const approve = workflowDecision(fixture.client, chatId, async () => {
+      await save(fixture, 'Shared settings', settingsLibrary.replace('"missing"', '"edited"'), id);
+    });
+    const { result } = await run(
+      `add_chat_row(chat_id="${recipient}", body="Example")\nreturn read_setting("key")`,
+      [id + ':reader'], approve,
+    );
+    expect(result).toMatchObject({ status: 'error', error: { message: expect.stringContaining('has changed') } });
+    expect((await run('return read_setting("key")')).result).toMatchObject({ value: 'edited' });
+  });
+}, 60_000);
+
+test('an unreadable or over-budget snapshot only stops the affected preamble data call', async () => {
+  await scenario('script-data-unavailable', async fixture => {
+    const ids: string[] = [];
+    for (const name of ['alpha', 'beta', 'gamma']) {
+      const source = 'def read_' + name + '():\n    return get_preamble_data("x", default="none")\n'
+        + 'preamble(name="' + name + '", groups={"default":{"exports":[read_' + name + ']}})';
+      const id = await save(fixture, name, source);
+      ids.push(id);
+      if (name === 'gamma') continue;
+      for (const [key, size] of [['a', 32766], ['b', 32755]] as const) {
+        await fixture.client.put(catalog + '/data', {
+          id, key, expected: null, value: { type: 'text', text: 's'.repeat(size) },
+        });
+      }
+    }
+    const run = scripts(fixture, fixture.newChatId());
+    expect((await run('return 42', ids)).result).toMatchObject({ value: 42 });
+    expect((await run('return read_gamma()')).result).toMatchObject({
+      status: 'error', error: { code: 'PREAMBLE_DATA_LIMIT', message: expect.stringContaining('gamma') },
+    });
+    await writeFile(join(fixture.dirs.workspace, 'preambles', ids[0]!, 'data.json'), '{"version":99}');
+    expect((await run('return read_beta()')).result).toMatchObject({ value: 'none' });
+    expect((await run('return read_alpha()')).result).toMatchObject({
+      status: 'error', error: { message: expect.stringContaining('alpha') },
+    });
+  });
+}, 90_000);

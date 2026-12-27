@@ -76,6 +76,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 
 A preamble write changes settings across all chats and executors. Even with
 Allow, Garcon asks unless the agent runs its own tools in Bypass Permissions.
+A chat saved in Bypass keeps that access when a single turn runs in Default mode.
 Direct API chats always need approval. Ask requires a person for every key,
 including in Bypass. The card shows the title, key and complete old and new
 values. There is no session grant. If nobody can answer, the write fails.

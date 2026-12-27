@@ -132,15 +132,22 @@ impl Engine {
             PassInput::Interactive {
                 source,
                 libraries: selected,
+                answered,
                 args,
                 chat_data,
             } => {
                 libraries = selected;
-                let mut vars = vec![("args", value::input(args)?)];
+                let mut vars = vec![
+                    ("args", value::input(args)?),
+                    ("_g_replay", value::input(serde_json::json!([answered]))?),
+                ];
                 if !libraries.is_empty() {
                     let data = libraries
                         .iter_mut()
-                        .map(|library| library.data.take().unwrap_or_default())
+                        .map(|library| {
+                            (!library.data_unavailable)
+                                .then(|| library.data.take().unwrap_or_default())
+                        })
                         .collect::<Vec<_>>();
                     vars.push(("_g_preambles", value::input(serde_json::json!(data))?));
                 }
@@ -374,6 +381,10 @@ impl Engine {
         }
         .filter(ScriptFailureDetail::is_valid);
         match text(0) {
+            Some("unavailable-data") => Failure {
+                code: Code::InvalidArgument,
+                detail: Some(ScriptFailureDetail::UnavailablePreambleData),
+            },
             Some("missing-key") => Failure {
                 code: Code::InvalidArgument,
                 detail: name

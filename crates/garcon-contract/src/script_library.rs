@@ -31,6 +31,8 @@ impl GroupBudget {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScriptLibrary {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_unavailable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<crate::script::ScriptObject>,
     pub id: String,
@@ -82,6 +84,7 @@ impl Library {
         let mut source = String::new();
         self.expand(id, group, |part| source.push_str(part))?;
         Ok(ScriptLibrary {
+            data_unavailable: false,
             data: None,
             id: id.into(),
             group: group.into(),

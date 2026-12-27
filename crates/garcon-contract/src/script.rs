@@ -273,6 +273,7 @@ pub enum ScriptStepReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum ScriptFailureDetail {
+    UnavailablePreambleData,
     MissingPreambleKey {
         key: String,
     },
@@ -358,7 +359,10 @@ impl ScriptFailureDetail {
             Self::CallValueType { function, name, .. } => {
                 ScriptFunction::from_qualified_name(function).is_some() && word(name)
             }
-            Self::NonFiniteNumber | Self::IntegerRange | Self::CallLimit => true,
+            Self::UnavailablePreambleData
+            | Self::NonFiniteNumber
+            | Self::IntegerRange
+            | Self::CallLimit => true,
             Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
             Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
         }

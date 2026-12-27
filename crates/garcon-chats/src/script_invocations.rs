@@ -273,32 +273,6 @@ impl ScriptHostRequest<'_> {
     }
 }
 
-fn changes_state(call: &ScriptCall) -> bool {
-    use ScriptCall::*;
-    !matches!(
-        call,
-        ChatId
-            | GetChildTurn(_)
-            | GetTurn(_)
-            | ListSavedWorkflows { .. }
-            | GetSavedWorkflow(_)
-            | ListChildWorkflows { .. }
-            | GetChildWorkflow { .. }
-            | ListChildChats { .. }
-            | ListChats(_)
-            | SearchTranscripts(_)
-            | ReadChat(_)
-            | ChatStatus(_)
-            | ListAgents(_)
-            | ListModels(_)
-            | ListPreambles(_)
-            | ListSchedules(_)
-            | GetSchedule(_)
-            | ScheduleHistory(_)
-            | TicketRead { .. }
-    )
-}
-
 pub struct PreambleSnapshot {
     pub title: String,
     pub reads: bool,
@@ -422,10 +396,17 @@ pub trait ScriptInvocationPorts {
     fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
         None
     }
+    fn preamble_change(
+        &self,
+        _library: &garcon_contract::script_library::ScriptLibrary,
+    ) -> Option<String> {
+        None
+    }
+
     async fn preamble_snapshot(
         &self,
         _library: &garcon_contract::script_library::ScriptLibrary,
-    ) -> ExecutorResult<Option<PreambleSnapshot>> {
+    ) -> std::result::Result<Option<PreambleSnapshot>, String> {
         Ok(None)
     }
 
@@ -958,7 +939,7 @@ impl ScriptInvocations {
                 ordinal,
                 error,
                 if chat_data == ScriptChatDataStatus::Committed {
-                    ScriptChatDataStatus::Unknown
+                    ScriptChatDataStatus::PartlySaved
                 } else {
                     chat_data
                 },
@@ -1098,28 +1079,41 @@ impl ScriptInvocations {
             answers: Vec::new(),
         };
         let mut snapshots = HashMap::new();
+        let mut data_errors = HashMap::new();
         let mut remaining = garcon_contract::script::PREAMBLE_DATA_MAX_BYTES;
         for library in &mut request.libraries {
-            if let Some(snapshot) = self.ports.preamble_snapshot(library).await.map_err(|_| {
-                diagnostic(
-                    ScriptErrorPhase::Runtime,
-                    "PREAMBLE_DATA_UNREADABLE",
-                    "Cannot read preamble data. Check the preamble in Settings.",
-                )
-            })? {
-                if snapshot.reads {
-                    remaining -=
-                        script_encoded_len(&snapshot.values, remaining).ok_or_else(|| {
-                            diagnostic(
-                                ScriptErrorPhase::Limit,
-                                "PREAMBLE_DATA_LIMIT",
-                                "Selected preamble data exceeds 128 KiB.",
-                            )
-                        })?;
-                    library.data = Some(snapshot.values.clone());
+            let problem = match self.ports.preamble_snapshot(library).await {
+                Ok(Some(snapshot)) => {
+                    if let Some(size) = if snapshot.reads {
+                        script_encoded_len(&snapshot.values, remaining)
+                    } else {
+                        Some(0)
+                    } {
+                        remaining -= size;
+                        if snapshot.reads {
+                            library.data = Some(snapshot.values.clone());
+                        }
+                        snapshots.insert(library.id.clone(), snapshot);
+                        continue;
+                    }
+                    diagnostic(
+                        ScriptErrorPhase::Limit,
+                        "PREAMBLE_DATA_LIMIT",
+                        &format!(
+                            "Data for preamble {:?} exceeds the remaining share of 128 KiB.",
+                            snapshot.title
+                        ),
+                    )
                 }
-                snapshots.insert(library.id.clone(), snapshot);
-            }
+                Ok(None) => continue,
+                Err(message) => diagnostic(
+                    ScriptErrorPhase::Runtime,
+                    "PREAMBLE_DATA_UNAVAILABLE",
+                    &message,
+                ),
+            };
+            library.data_unavailable = true;
+            data_errors.insert(library.id.clone(), problem);
         }
         loop {
             let deadline = budget.deadline();
@@ -1148,6 +1142,19 @@ impl ScriptInvocations {
             };
             if !script_fits_encoded(&request.answers, SCRIPT_MAX_PREFIX_BYTES) {
                 return Err(too_large());
+            }
+            for library in &mut request.libraries {
+                if snapshots.contains_key(&library.id)
+                    && let Some(message) = self.ports.preamble_change(library)
+                {
+                    library.data = None;
+                    library.data_unavailable = true;
+                    snapshots.remove(&library.id);
+                    data_errors.insert(
+                        library.id.clone(),
+                        diagnostic(ScriptErrorPhase::Runtime, "PREAMBLE_DATA_CHANGED", &message),
+                    );
+                }
             }
             let request_bytes =
                 script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).ok_or_else(too_large)?;
@@ -1205,7 +1212,7 @@ impl ScriptInvocations {
                     call,
                     chat_data,
                 } => {
-                    if chat_data.is_some() != chat_data_enabled
+                    if chat_data.is_some() != (chat_data_enabled && call.changes_state())
                         || chat_data.as_ref().is_some_and(|data| {
                             !object_depth_is_valid(data)
                                 || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
@@ -1276,7 +1283,7 @@ impl ScriptInvocations {
                                     preamble: change.as_ref().map(|(snapshot, _, _)| &**snapshot),
                                     pending_chat_data: state
                                         .zip(chat_data)
-                                        .filter(|_| changes_state(&other))
+                                        .filter(|_| other.changes_state())
                                         .map(|(state, data)| PendingChatData { state, data }),
                                     invocation,
                                     call: other,
@@ -1367,6 +1374,11 @@ impl ScriptInvocations {
                         || detail.as_ref().is_some_and(|detail| !detail.is_valid())
                     {
                         return Err(invalid_reply());
+                    }
+                    if detail == Some(ScriptFailureDetail::UnavailablePreambleData) {
+                        return Err(library_id
+                            .and_then(|id| data_errors.remove(&id))
+                            .unwrap_or_else(invalid_reply));
                     }
                     return Err(step_failure(
                         code,

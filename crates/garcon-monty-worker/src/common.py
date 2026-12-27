@@ -110,13 +110,17 @@ def _g_answer(answer):
         value["checkpoint"] = _g_ref(extra)
     return value
 
-def _g_call(kind, name, receiver, args):
+def _g_call(kind, name, receiver, args, changes=False):
     key = None if receiver is None else receiver._g_key
     checked = _g_args(kind, name, args)
     if kind == "script":
-        if _g_saved is not None:
+        saved = None
+        if _g_replay[0] > 0:
+            _g_replay[0] -= 1
+        elif changes and _g_saved is not None:
             _g_check(_g_saved, [_g_limit], 0, saving=True)
-        return _g_answer(_g_export(kind, name, key, checked, _g_saved, _g_location[0], _g_location[1]))
+            saved = _g_saved
+        return _g_answer(_g_export(kind, name, key, checked, saved, _g_location[0], _g_location[1]))
     return _g_answer(_g_export(kind, name, key, checked, _g_location[0], _g_location[1]))
 
 def _g_project(x):
@@ -178,7 +182,7 @@ def _g_read_data(data, key=_g_silent, default=_g_silent):
         _g_fail("missing-key", key)
     return _g_copy(default)
 
-def _g_script_site(line, column, name, positional, data=None):
+def _g_script_site(line, column, name, positional, changes, data=None):
     def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
@@ -193,10 +197,12 @@ def _g_script_site(line, column, name, positional, data=None):
             kwargs["turn"] = _g_turn(kwargs["turn"])
         elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
             kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
+        if data is None and name in ("get_preamble_data", "set_preamble_data", "delete_preamble_data"):
+            _g_fail("unavailable-data")
         if name == "get_preamble_data":
             result = _g_read_data(data, **kwargs)
         else:
-            result = _g_call("script", name, None, [kwargs])
+            result = _g_call("script", name, None, [kwargs], kwargs.get("to_file", False) if changes is None else changes)
             if name == "set_preamble_data":
                 data[kwargs["key"]] = _g_copy(kwargs["value"])
             elif name == "delete_preamble_data":

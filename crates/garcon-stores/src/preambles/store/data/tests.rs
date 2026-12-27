@@ -81,8 +81,14 @@ async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
                         .unwrap();
                 }
             );
-            assert!(result.is_err());
+            assert!(matches!(result,Err(crate::error::StoreError::Write(ref cause)) if matches!(cause.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(error) if !error.renamed)));
             assert_eq!(fs::read(&path).await.unwrap(), before);
+            let fault = garcon_base::json_file_store::testing::fail_directory_sync(path.parent().unwrap());
+            let uncertain = store.preamble_data(ID.into(),write("b","two",chat)).await;
+            drop(fault);
+            assert!(matches!(uncertain,Err(crate::error::StoreError::Write(ref cause)) if matches!(cause.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(error) if error.renamed)));
+            assert_eq!(store.preamble_values(ID).await.unwrap().len(),2);
+
             let late = write("b", "two", chat);
             store.remove(ID.into(), 1, retain()).await.unwrap();
             assert!(store.preamble_data(ID.into(), late).await.is_err());
@@ -125,4 +131,66 @@ async fn orphaned_data_reserves_the_folder_for_its_original_preamble() {
     let store = PreambleStore::open(root.path()).await.unwrap();
     assert!(store.occupied_folders.contains(ID));
     assert_eq!(fs::read(data).await.unwrap(), b"unknown");
+}
+
+#[tokio::test]
+async fn corrupt_entries_require_an_explicit_reset_with_a_fresh_revision() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path()).await;
+            let path = store.data.path(ID).await.unwrap();
+            let entry = r#"{"value":1,"updatedAt":"2026-01-01T00:00:00.000Z","chatId":null}"#;
+            let raw =
+                format!(r#"{{"version":1,"revision":1,"entries":{{"x":{entry},"x":{entry}}}}}"#);
+            fs::write(&path, raw).await.unwrap();
+            assert!(store.preamble_values(ID).await.is_err());
+            store
+                .preamble_data(ID.into(), DataChange::Clear(None))
+                .await
+                .unwrap();
+            assert!(
+                store
+                    .preamble_data(ID.into(), DataChange::Clear(JsSafeU64::new(1)))
+                    .await
+                    .is_err()
+            );
+        })
+        .await;
+}
+
+#[test]
+fn oversized_whole_numbers_never_become_floats() {
+    for text in [
+        "18446744073709551616",
+        "[-9223372036854775809]",
+        r#"{"n":999999999999999999999999}"#,
+    ] {
+        assert!(
+            parse_value(PreambleDataValue::Json(text.into())).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn edited_source_is_distinct_from_a_group_with_no_data_calls() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path()).await;
+            let mut selected = store.snapshot().preambles[0]
+                .definition
+                .script
+                .as_ref()
+                .unwrap()
+                .library()
+                .unwrap()
+                .select(ID, "default")
+                .unwrap();
+            assert!(matches!(store.data_access(&selected), Ok(None)));
+            selected.source.push_str("\nreturn 1");
+            assert!(store.data_access(&selected).is_err());
+        })
+        .await;
 }

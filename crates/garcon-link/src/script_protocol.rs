@@ -122,7 +122,7 @@ impl<'a> ScriptReplyShape<'a> {
                     chat_data,
                 },
             ) => {
-                expected == chat_data.is_some()
+                (expected && call.changes_state()) == chat_data.is_some()
                     && chat_data.as_ref().is_none_or(|data| {
                         object_depth_is_valid(data)
                             && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
@@ -249,6 +249,7 @@ mod tests {
         let mut request = interactive();
         request.answers = full_answers();
         request.libraries = vec![ScriptLibrary {
+            data_unavailable: false,
             data: None,
             id: "pad".into(),
             group: "default".into(),
@@ -313,6 +314,7 @@ mod tests {
 
         let libraries = vec![
             ScriptLibrary {
+                data_unavailable: false,
                 data: None,
                 id: "lib_a".into(),
                 group: "default".into(),
@@ -320,6 +322,7 @@ mod tests {
                 exports: vec!["value_a".into()],
             },
             ScriptLibrary {
+                data_unavailable: false,
                 data: None,
                 id: "lib_b".into(),
                 group: "default".into(),
@@ -719,6 +722,7 @@ mod tests {
         let mut request = interactive();
         for (id, padding) in [("long", 5), ("short", 2)] {
             request.libraries.push(ScriptLibrary {
+                data_unavailable: false,
                 data: None,
                 id: id.into(),
                 group: "default".into(),

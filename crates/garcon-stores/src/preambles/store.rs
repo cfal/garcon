@@ -400,8 +400,8 @@ impl PreambleStore {
     }
 
     pub async fn drain(&self) {
-        self.catalog.drain().await;
         self.data.writes.drain().await;
+        self.catalog.drain().await;
     }
 
     pub fn on_changed(&self, listener: Rc<dyn Fn(u64)>) -> Subscription {

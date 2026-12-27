@@ -59,6 +59,7 @@ impl DataStore {
 struct File {
     version: u32,
     revision: JsSafeU64,
+    #[serde(deserialize_with = "unique_entries")]
     entries: BTreeMap<String, Entry>,
 }
 
@@ -68,6 +69,73 @@ struct Entry {
     value: ScriptValue,
     updated_at: String,
     chat_id: Option<ChatId>,
+}
+
+fn unique_entries<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> std::result::Result<BTreeMap<String, Entry>, D::Error> {
+    struct Entries;
+    impl<'de> serde::de::Visitor<'de> for Entries {
+        type Value = BTreeMap<String, Entry>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("unique preamble keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if entries.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("Duplicate preamble key"));
+                }
+            }
+            Ok(entries)
+        }
+    }
+    decoder.deserialize_map(Entries)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let value = json::from_strict_slice(bytes)
+        .map_err(|_| invalid("Enter valid JSON without null values or duplicate keys."))?;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                while matches!(
+                    bytes.get(i),
+                    Some(b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+                ) {
+                    i += 1;
+                }
+                let number = &bytes[start..i];
+                if number.len() >= 19
+                    && !number.iter().any(|c| matches!(c, b'.' | b'e' | b'E'))
+                    && std::str::from_utf8(number)
+                        .ok()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .is_none()
+                {
+                    return Err(
+                        invalid("Whole numbers must fit in a signed 64-bit integer.").into(),
+                    );
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(value)
 }
 
 pub enum DataChange {
@@ -92,8 +160,7 @@ fn changed(message: impl Into<String>) -> PreambleDomainError {
 pub fn parse_value(value: PreambleDataValue) -> Result<ScriptValue> {
     match value {
         PreambleDataValue::Text(text) => Ok(ScriptValue::String(text)),
-        PreambleDataValue::Json(text) => json::from_strict_slice(text.as_bytes())
-            .map_err(|_| invalid("Enter valid JSON without null values or duplicate keys.").into()),
+        PreambleDataValue::Json(text) => decode(text.as_bytes()),
     }
 }
 
@@ -154,6 +221,10 @@ impl File {
             DataChange::Clear(expected) => {
                 if expected.is_some_and(|revision| revision != self.revision) {
                     return Err(changed("The preamble data changed.").into());
+                }
+                if expected.is_none() {
+                    self.revision =
+                        JsSafeU64::saturating_from_u64(SystemClock.now_ms().unsigned_abs());
                 }
                 self.entries.clear();
             }
@@ -218,12 +289,12 @@ impl File {
 async fn load(path: &Path) -> Result<File> {
     match fs::symlink_metadata(path).await {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(File::empty()),
-        Ok(meta) if meta.is_file() && meta.len() <= FILE_LIMIT => (),
+        Ok(meta)
+            if garcon_base::private_file::is_regular_file(&meta) && meta.len() <= FILE_LIMIT => {}
         _ => return Err(invalid("Cannot read the preamble data file.").into()),
     }
     let bytes = fs::read(path).await?;
-    let file: File =
-        json::from_strict_slice(&bytes).map_err(|_| invalid("Invalid preamble data file."))?;
+    let file: File = decode(&bytes).map_err(|_| invalid("Invalid preamble data file."))?;
     file.validate()?;
     Ok(file)
 }
@@ -239,22 +310,43 @@ impl PreambleStore {
     pub fn data_access(
         &self,
         library: &garcon_contract::script_library::ScriptLibrary,
-    ) -> Option<DataAccess> {
+    ) -> Result<Option<DataAccess>, String> {
         self.catalog.with_state(|file| {
-            let entry = file.preambles.iter().find(|item| item.id == library.id)?;
-            let parsed = entry.definition.script.as_ref()?.library().ok()?;
-            let group = parsed.groups.get(&library.group)?;
-            if !(group.reads_data || group.sets_data || group.deletes_data)
-                || parsed.select(&library.id, &library.group).ok()?.source != library.source
+            let entry = file
+                .preambles
+                .iter()
+                .find(|item| item.id == library.id)
+                .ok_or_else(|| format!("Preamble {} was deleted.", library.id))?;
+            let changed = || {
+                format!(
+                    "Preamble {:?} has changed. Run the block again.",
+                    entry.definition.title
+                )
+            };
+            let parsed = entry
+                .definition
+                .script
+                .as_ref()
+                .ok_or_else(changed)?
+                .library()
+                .map_err(|_| changed())?;
+            let group = parsed.groups.get(&library.group).ok_or_else(changed)?;
+            if parsed
+                .select(&library.id, &library.group)
+                .map_err(|_| changed())?
+                .source
+                != library.source
             {
-                return None;
+                return Err(changed());
             }
-            Some(DataAccess {
-                title: entry.definition.title.clone(),
-                reads: group.reads_data,
-                sets: group.sets_data,
-                deletes: group.deletes_data,
-            })
+            Ok(
+                (group.reads_data || group.sets_data || group.deletes_data).then(|| DataAccess {
+                    title: entry.definition.title.clone(),
+                    reads: group.reads_data,
+                    sets: group.sets_data,
+                    deletes: group.deletes_data,
+                }),
+            )
         })
     }
 

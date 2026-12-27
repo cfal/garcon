@@ -157,6 +157,34 @@ impl ScriptFunction {
         Self::AnswerQuestion,
     ];
 
+    pub fn changes_state(self, to_file: bool) -> bool {
+        use ScriptFunction::*;
+        match self {
+            ExportChat | ExportHandoff => to_file,
+            ChatId
+            | GetPreambleData
+            | GetChildTurn
+            | GetTurn
+            | ListSavedWorkflows
+            | GetSavedWorkflow
+            | ListChildWorkflows
+            | GetChildWorkflow
+            | ListChildChats
+            | ListChats
+            | SearchTranscripts
+            | ReadChat
+            | ChatStatus
+            | ListAgents
+            | ListModels
+            | ListPreambles
+            | ListSchedules
+            | GetSchedule
+            | ScheduleHistory
+            | Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => false,
+            _ => true,
+        }
+    }
+
     pub fn preamble_only(self) -> bool {
         matches!(
             self,
@@ -644,6 +672,14 @@ impl ScriptFunction {
 }
 
 impl ScriptCall {
+    pub fn changes_state(&self) -> bool {
+        self.function().changes_state(match self {
+            Self::ExportChat(options) => options.to_file,
+            Self::ExportHandoff(options) => options.to_file,
+            _ => false,
+        })
+    }
+
     pub const fn function(&self) -> ScriptFunction {
         use ScriptFunction as Function;
         use TicketAction as Ticket;

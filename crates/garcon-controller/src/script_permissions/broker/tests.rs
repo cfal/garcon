@@ -824,3 +824,16 @@ async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unatte
         }
     }
 }
+
+#[test]
+fn only_preamble_writes_reserve_space_for_escaped_key_and_values() {
+    let mut operation = Fixture::operation(Key::PreambleData);
+    operation.presentation.details = vec![
+        "Key".into(),
+        r"\u007F".repeat(32766),
+        r"\u007F".repeat(32766),
+    ];
+    assert!(operation.bounded());
+    operation.rules = vec![Key::SendMessage];
+    assert!(!operation.bounded());
+}

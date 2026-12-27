@@ -125,6 +125,10 @@ test('a final save can restore the value from before an approved write', async (
   await withIntegrationFixture('script-restore-value', async fixture => {
     const run = directScripts(fixture, fixture.newChatId());
     expect(await run('chat_data["value"] = "A"; return True')).toMatchObject({ status: 'ok' });
+    expect(await run('chat_data["value"] = "unsaved"; chat_id(); return 1 // 0')).toMatchObject({
+      status: 'error', chatDataStatus: 'discarded',
+    });
+    expect(await run('return chat_data["value"]')).toMatchObject({ value: 'A' });
     expect(await run([
       'chat_data["value"] = "B"',
       'add_row("Synthetic row")',
