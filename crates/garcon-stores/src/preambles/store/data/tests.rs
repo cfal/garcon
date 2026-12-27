@@ -106,7 +106,7 @@ fn key_value_and_total_limits_count_encoded_bytes() {
         .unwrap();
     file.apply(write(
         "b",
-        &"x".repeat(VALUE_LIMIT - 15),
+        &"x".repeat(VALUE_LIMIT - 13),
         "1700000000000002",
     ))
     .unwrap();

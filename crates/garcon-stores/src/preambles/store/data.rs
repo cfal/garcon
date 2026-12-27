@@ -19,6 +19,7 @@ use garcon_contract::{
 use garcon_js::{
     Clock, SystemClock,
     clock::{parse_iso_timestamp, to_iso_string},
+    json,
 };
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -110,7 +111,7 @@ fn changed(message: impl Into<String>) -> PreambleDomainError {
 pub fn parse_value(value: PreambleDataValue) -> Result<ScriptValue> {
     match value {
         PreambleDataValue::Text(text) => Ok(ScriptValue::String(text)),
-        PreambleDataValue::Json(text) => serde_json::from_str(&text)
+        PreambleDataValue::Json(text) => json::from_strict_slice(text.as_bytes())
             .map_err(|_| invalid("Enter valid JSON without null values or duplicate keys.").into()),
     }
 }
@@ -127,7 +128,7 @@ pub fn check_value(value: &ScriptValue) -> Result<usize> {
     if bytes.len() > VALUE_LIMIT {
         return Err(invalid("A preamble value exceeds 32 KiB.").into());
     }
-    serde_json::from_slice::<ScriptValue>(&bytes)
+    json::from_strict_slice::<ScriptValue>(&bytes)
         .map_err(|_| invalid("The value contains null or exceeds the script data limits."))?;
     Ok(bytes.len())
 }
@@ -241,7 +242,7 @@ async fn load(path: &Path) -> Result<File> {
     }
     let bytes = fs::read(path).await?;
     let file: File =
-        serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid preamble data file."))?;
+        json::from_strict_slice(&bytes).map_err(|_| invalid("Invalid preamble data file."))?;
     file.validate()?;
     Ok(file)
 }

@@ -307,10 +307,12 @@ pub struct PreambleSnapshot {
     pub values: ScriptObject,
 }
 
+type PreambleWrite<'a> = (&'a mut PreambleSnapshot, String, Option<ScriptValue>);
+
 fn preamble_write<'a>(
     snapshots: &'a mut HashMap<String, PreambleSnapshot>,
     call: &ScriptCall,
-) -> Result<Option<(&'a mut PreambleSnapshot, String, Option<ScriptValue>)>, ScriptResultError> {
+) -> Result<Option<PreambleWrite<'a>>, ScriptResultError> {
     let (id, key, value) = match call {
         ScriptCall::SetPreambleData { id, key, value } => (id, key, Some(value.clone())),
         ScriptCall::DeletePreambleData { id, key } => (id, key, None),

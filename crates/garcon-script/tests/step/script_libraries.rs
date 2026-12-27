@@ -161,7 +161,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     script.answers[0].outcome = ScriptOutcome::Refused {
         message: "sensitive".into(),
     };
-    location(&script, ScriptErrorCode::HostRefused, PANEL, 2);
+    location(&script, ScriptErrorCode::HostRefused, PANEL, 3);
 }
 
 #[test]
