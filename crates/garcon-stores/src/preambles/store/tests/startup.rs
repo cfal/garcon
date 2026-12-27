@@ -345,7 +345,7 @@ async fn failed_new_folder_flush_never_publishes_a_body() {
 }
 
 #[tokio::test]
-async fn failed_bundled_write_skips_only_that_entry() {
+async fn bundled_installation_needs_no_body_files() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -355,14 +355,11 @@ async fn failed_bundled_write_skips_only_that_entry() {
             let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
                 .await
                 .unwrap();
-            assert_eq!(store.snapshot().preambles.len(), bundles.len() - 1);
-            assert!(
-                !store
-                    .snapshot()
-                    .preambles
-                    .iter()
-                    .any(|entry| entry.id == bundles[1].id)
-            );
+            assert_eq!(store.snapshot().preambles.len(), bundles.len());
+            assert!(store.snapshot().preambles.iter().all(|entry| {
+                entry.kind == garcon_contract::preambles::PreambleKind::BuiltIn
+            }));
+            assert!(!root.path().join("preambles").exists());
         })
         .await;
 }

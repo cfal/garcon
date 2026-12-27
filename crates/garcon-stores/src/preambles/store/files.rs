@@ -135,11 +135,15 @@ fn owned_file(name: &str) -> bool {
     names.contains(&base) && pid.parse::<u32>().is_ok() && uuid::Uuid::parse_str(id).is_ok()
 }
 
+fn owned_body_file(name: &str) -> bool {
+    name != "data.json" && !name.ends_with(".data.json.tmp") && owned_file(name)
+}
+
 async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         let mut entries = fs::read_dir(&dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if owned_file(&entry.file_name().to_string_lossy()) {
+            if owned_body_file(&entry.file_name().to_string_lossy()) {
                 remove(&entry.path()).await.unwrap_or_else(warn);
             }
         }
@@ -148,8 +152,14 @@ async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
 }
 
 async fn retire(path: &Path, id: &str) -> io::Result<()> {
-    remove_bodies(path, id).await?;
     if let Some(dir) = folder(path, id, false).await? {
+        let mut entries = fs::read_dir(&dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            if owned_file(&entry.file_name().to_string_lossy()) {
+                remove(&entry.path()).await.unwrap_or_else(warn);
+            }
+        }
+        drop(entries);
         fs::remove_dir(dir).await?;
     }
     Ok(())

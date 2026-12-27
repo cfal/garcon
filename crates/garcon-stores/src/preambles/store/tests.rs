@@ -243,10 +243,16 @@ async fn restores_deleted_and_edited_shipped_entries_atomically() {
             let bundles = bundled::definitions().unwrap();
             let deleted = &bundles[6];
             let edited = &bundles[7];
+            let deleted_folder = root.path().join("preambles").join(&deleted.id);
+            fs::create_dir_all(&deleted_folder).await.unwrap();
+            fs::write(deleted_folder.join("data.json"), "synthetic-deleted-data")
+                .await
+                .unwrap();
             store
                 .remove(deleted.id.clone(), 1, no_references())
                 .await
                 .unwrap();
+            assert!(!deleted_folder.join("data.json").exists());
             let mut custom = edited.definition.clone();
             custom.title = "Custom agent".into();
             custom.enabled = true;
@@ -259,6 +265,10 @@ async fn restores_deleted_and_edited_shipped_entries_atomically() {
                     || Ok(()),
                     no_references(),
                 )
+                .await
+                .unwrap();
+            let edited_data = root.path().join("preambles").join(&edited.id).join("data.json");
+            fs::write(&edited_data, "synthetic-edited-data")
                 .await
                 .unwrap();
             let before = store.snapshot();
@@ -308,6 +318,7 @@ async fn restores_deleted_and_edited_shipped_entries_atomically() {
             assert_eq!(edited_entry.definition.script, edited.definition.script);
             assert!(!root.path().join("preambles").join(&deleted.id).exists());
             assert!(!root.path().join("preambles").join(&edited.id).join("script.py").exists());
+            assert_eq!(fs::read(&edited_data).await.unwrap(), b"synthetic-edited-data");
         })
         .await;
 }

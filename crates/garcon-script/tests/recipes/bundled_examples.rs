@@ -71,7 +71,7 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
         libraries: vec![library],
         source: source.to_owned(),
         profile: ScriptProfile::Interactive {
-            persist: Some(ScriptObject::new()),
+            chat_data: Some(ScriptObject::new()),
             args: None,
         },
         answers: Vec::new(),
@@ -81,7 +81,7 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
     loop {
         let reply = step(&request, &interrupt);
         match reply {
-            ScriptStepReply::Need { index, call } => {
+            ScriptStepReply::Need { index, call, .. } => {
                 assert_eq!(index as usize, request.answers.len(), "{source}");
                 assert!(call.is_valid(), "{source}: {call:?}");
                 let answer = match &call {
