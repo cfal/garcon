@@ -267,3 +267,38 @@ async fn retains_a_canonical_persisted_rule_after_its_directory_is_deleted() {
     let store = open(workspace.path()).await.unwrap();
     assert_eq!(store.snapshot().preambles, [row]);
 }
+
+#[tokio::test]
+async fn stores_exact_text_outside_the_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path()).await.unwrap();
+            let mut entry = preamble(LOCAL);
+            entry.definition.content = "  café\r\nExample\n".into();
+            store
+                .create(entry.clone(), 0, no_references())
+                .await
+                .unwrap();
+            let catalog: Value =
+                serde_json::from_slice(&fs::read(catalog_path(root.path())).await.unwrap())
+                    .unwrap();
+            assert_eq!(catalog["version"], 3);
+            assert_eq!(catalog["preambles"][0]["kind"], "text");
+            assert!(catalog["preambles"][0].get("content").is_none());
+            let path = root
+                .path()
+                .join("preambles")
+                .join(LOCAL)
+                .join("content.txt");
+            assert_eq!(
+                fs::read_to_string(path).await.unwrap(),
+                entry.definition.content
+            );
+            assert_eq!(
+                open(root.path()).await.unwrap().snapshot().preambles,
+                [entry]
+            );
+        })
+        .await;
+}

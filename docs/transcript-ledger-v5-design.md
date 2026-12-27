@@ -259,7 +259,7 @@ current list at revision zero, and in-place agent switches preserve the list
 and revision. Application order is the chat's saved order.
 
 Catalog IDs are server-generated canonical lowercase UUID v4 values.
-`preambles.json` version 2 permanently records deleted IDs in a bounded
+`preambles.json` version 3 permanently records deleted IDs in a bounded
 tombstone set, so an unavailable saved reference can never resolve to a new
 definition. Active and retired IDs are disjoint, never reused, and protected by
 phase-aware atomic persistence: a renamed catalog candidate remains installed

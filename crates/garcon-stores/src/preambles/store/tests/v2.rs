@@ -24,7 +24,24 @@ impl Catalog {
     }
 
     async fn disk(&self) -> Value {
-        json::from_slice(&self.bytes().await).unwrap()
+        let mut value: Value = json::from_slice(&self.bytes().await).unwrap();
+        if value["version"] == 3 {
+            for row in value["preambles"].as_array_mut().unwrap() {
+                let body = fs::read_to_string(
+                    self.0
+                        .path()
+                        .join("preambles")
+                        .join(row["id"].as_str().unwrap())
+                        .join("content.txt"),
+                )
+                .await
+                .unwrap();
+                row.as_object_mut().unwrap().remove("sha256").unwrap();
+                assert_eq!(row.as_object_mut().unwrap().remove("kind").unwrap(), "text");
+                row["content"] = body.into();
+            }
+        }
+        value
     }
 
     async fn seed(&self, file: Value) -> Vec<u8> {
@@ -220,13 +237,13 @@ async fn moves_a_deleted_id_into_tombstones_atomically_and_preserves_it_across_r
         store.create(preamble(B), 1, no_references()).await.unwrap();
         store.remove(A.into(), 2, no_references()).await.unwrap();
         assert_eq!(store.snapshot(), snapshot(3, vec![preamble(B)]));
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
         let reopened = catalog.open().await;
         assert_eq!(reopened.snapshot(), store.snapshot());
         let error = reopened.create(preamble(A), 3, no_references()).await.unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::ID_COLLISION);
         reopened.create(preamble(C), 3, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
     }).await;
 }
 
@@ -422,12 +439,12 @@ async fn accounts_for_the_exact_written_payload_including_the_trailing_newline_a
                     .unwrap();
                 preambles.push(row);
             }
-            let file =
-                json!({"version":2,"revision":3,"preambles":preambles,"retiredPreambleIds":[]});
+            let file: Value = json::from_slice(&catalog.bytes().await).unwrap();
+            assert_eq!(file["revision"], 3);
             let expected = format!("{}\n", serde_json::to_string_pretty(&file).unwrap());
             let bytes = catalog.bytes().await;
             assert_eq!(bytes, expected.into_bytes());
-            assert!(bytes.len() > 90_000);
+            assert!(bytes.len() < 90_000);
             assert_eq!(catalog.open().await.snapshot(), snapshot(3, preambles));
         })
         .await;

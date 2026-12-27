@@ -39,7 +39,8 @@ use super::{
 };
 use crate::error::StoreError;
 
-const FILE_VERSION: u8 = 2;
+mod files;
+const FILE_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +64,10 @@ impl Default for PreamblesFile {
 
 impl PreamblesFile {
     fn byte_payload(&self) -> Result<Vec<u8>> {
-        Ok(serialize_pretty_json_bytes(self)?)
+        if self.version == 2 {
+            return Ok(serialize_pretty_json_bytes(self)?);
+        }
+        files::encode(self)
     }
 
     fn lifetime_id_count(&self) -> usize {
@@ -122,7 +126,7 @@ fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
         .ok_or("preambles.json must contain an object")?;
     let version = raw.get("version");
     let migrated = version.and_then(json::as_number) == Some(1.0);
-    if !migrated && version.and_then(json::as_number) != Some(f64::from(FILE_VERSION)) {
+    if !matches!(version.and_then(json::as_number), Some(1.0 | 2.0 | 3.0)) {
         let version = js_string(version.map_or(ErrorInput::Undefined, ErrorInput::Json));
         return Err(format!("Unsupported preambles.json version: {version}").into());
     }
@@ -146,7 +150,11 @@ fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
     let file = PreamblesFile {
-        version: FILE_VERSION,
+        version: if version.and_then(json::as_number) == Some(3.0) {
+            3
+        } else {
+            2
+        },
         revision,
         preambles,
         retired_preamble_ids,
@@ -247,6 +255,19 @@ impl CatalogPolicy for PreamblePolicy {
         state.byte_payload()
     }
 
+    async fn write(
+        writer: &dyn AtomicBytesWriter,
+        path: &Path,
+        payload: &[u8],
+        before: &PreamblesFile,
+        after: &PreamblesFile,
+    ) -> std::result::Result<(), garcon_base::json_file_store::AtomicWriteFailure> {
+        if after.version == 2 {
+            return writer.write_bytes(path, payload).await;
+        }
+        files::commit(writer, path, payload, before, after).await
+    }
+
     fn byte_limit() -> Option<(usize, fn() -> StoreError)> {
         Some((PREAMBLES_FILE_MAX_BYTES, || {
             PreambleDomainError::new(
@@ -322,7 +343,10 @@ impl PreambleStore {
                 if raw.len() > PREAMBLES_FILE_MAX_BYTES {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
-                let value = parse_stored_json(&raw, "preambles.json")?;
+                let mut value = parse_stored_json(&raw, "preambles.json")?.into_value();
+                if json::as_number(&value["version"]) == Some(3.0) {
+                    files::restore(&path, &mut value).await?;
+                }
                 let (file, migrated) = parse_file(&value)?;
                 if composition_violation(&file.preambles)?.is_some() {
                     return Err(
