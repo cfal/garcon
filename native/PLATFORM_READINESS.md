@@ -149,7 +149,10 @@ chooser and clears stale attempts/windows. Orphaned late remote commits return t
 the launcher rather than being accepted by a different attempt or stranding the
 user. Reload targets the committed document's validated live same-document route
 and falls back to the last validated route or committed URL during a provisional
-full navigation or when unavailable, never an uncommitted provisional target,
+full navigation or when unavailable, never an uncommitted provisional target.
+Public `WKWebView.isLoading` reconciliation clears failed provisional loads after
+they settle, and timed-out native Reloads call `stopLoading` while preserving the
+validated live route across uncommitted redirects,
 with equivalent revision-fenced no-commit recovery. All
 navigation-triggered UI work is spawned onto a later main-loop turn before
 calling the main-thread runtime, avoiding synchronous WebKit policy-callback

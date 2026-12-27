@@ -382,7 +382,10 @@ active deployment while the live same-document route changes. Native steering
 accepts any current URL inside that deployment's origin/mount. Reload targets the
 validated live same-document route, falling back to the last validated route or
 committed URL when a provisional full navigation is in flight or the live URL is
-unavailable. An uncommitted provisional target is never used. Out-of-mount or
+unavailable. An uncommitted provisional target is never used. Public
+`WKWebView.isLoading` reconciliation clears failed provisional loads after they
+settle, and a timed-out native Reload calls `stopLoading` while preserving the
+validated live route across uncommitted redirects. Out-of-mount or
 uncommitted provisional URLs remain rejected for steering. A real document commit
 replaces this state and fences older shortcut updates and external alerts.
 

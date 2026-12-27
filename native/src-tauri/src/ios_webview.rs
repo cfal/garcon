@@ -27,7 +27,10 @@ use std::{
     cell::{Cell, RefCell},
     ffi::CStr,
     ptr::NonNull,
-    sync::OnceLock,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -144,6 +147,30 @@ pub(crate) fn stop_loading(window: &WebviewWindow) {
     });
 }
 
+fn webview_is_loading(window: &WebviewWindow) -> Option<bool> {
+    let result = Arc::new(AtomicU8::new(0));
+    let observed = result.clone();
+    let _ = window.with_webview(move |platform| {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: On the main thread, Tauri returns a live WKWebView UIView subclass.
+        let Some(webview) =
+            (unsafe { Retained::<UIView>::retain(platform.inner().cast::<UIView>()) })
+        else {
+            return;
+        };
+        // SAFETY: The main-thread WKWebView returns its public Boolean isLoading property.
+        let loading: bool = unsafe { objc2::msg_send![&*webview, isLoading] };
+        observed.store(if loading { 2 } else { 1 }, Ordering::Release);
+    });
+    match result.load(Ordering::Acquire) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 pub(crate) struct GarconKeyboardHandlerIvars {
     app: AppHandle,
 }
@@ -212,10 +239,15 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     let Some(payload) = body.downcast_ref::<NSString>().map(NSString::to_string) else {
         return;
     };
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let loading = webview_is_loading(&window);
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
         return;
     };
+    host.reconcile_load_state(loading);
     let outcome = host.keyboard_message(
         main_frame,
         &payload,
@@ -326,14 +358,16 @@ fn dispatch_steer_or_submit() {
     let Some(app) = STEER_APP.get() else {
         return;
     };
-    let host = app.state::<Host>();
-    let Ok(host) = host.lock() else {
-        return;
-    };
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
     let current = window.url().ok();
+    let loading = webview_is_loading(&window);
+    let host = app.state::<Host>();
+    let Ok(mut host) = host.lock() else {
+        return;
+    };
+    host.reconcile_load_state(loading);
     if !host.can_dispatch_steer_shortcut(current.as_ref()) {
         return;
     }
@@ -381,10 +415,14 @@ fn defer_main(app: &AppHandle, task: impl FnOnce(AppHandle) + Send + 'static) {
 }
 
 pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url>) -> bool {
+    let window = app.get_webview_window("main");
+    let current = window.as_ref().and_then(|window| window.url().ok());
+    let loading = window.as_ref().and_then(webview_is_loading);
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
         return false;
     };
+    host.reconcile_load_state(loading);
     match crate::platform::single_webview_navigation(
         host.active_deployment(),
         host.chooser_return_pending,
@@ -393,9 +431,6 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
         dev_url,
     ) {
         SingleWebviewNavigation::Allow => {
-            let current = app
-                .get_webview_window("main")
-                .and_then(|window| window.url().ok());
             host.note_in_mount_navigation(current.as_ref(), url);
             true
         }
@@ -415,13 +450,10 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             false
         }
         SingleWebviewNavigation::Reload => {
-            let current = app
-                .get_webview_window("main")
-                .and_then(|window| window.url().ok());
             let Some(target) = host.reload_target(current.as_ref()) else {
                 return false;
             };
-            let Some(capture) = host.start_reload() else {
+            let Some(capture) = host.start_reload(target.clone()) else {
                 return false;
             };
             drop(host);
@@ -600,6 +632,7 @@ fn arm_reload_timeout(app: &AppHandle, generation: u64, document_generation: u64
             if let Some(desired) = desired
                 && let Some(window) = task_handle.get_webview_window("main")
             {
+                stop_loading(&window);
                 set_steer_shortcut_active(&window, desired);
             }
         });
