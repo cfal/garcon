@@ -78,7 +78,7 @@ async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
     let earlier = |value: &str, start: &str| {
         let mut rules: serde_json::Map<String, Value> = [
             "chat_id",
-            "chat_data",
+            "persist",
             "list_children",
             "resume_chat",
             "stop_chat",
