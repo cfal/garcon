@@ -2,7 +2,7 @@ GUIDE = r"""# Garcon Agent
 
 Use an independent chat for advice, review, implementation or testing that should not run as a direct child of this chat. Resume the existing chat for follow-up work on the same topic and agent. Keep coupled or same-file work together.
 
-End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 Call list_agents and list_models to discover exact selections before starting. A start with agent_id or provider_id also needs model. Never guess or silently substitute an agent, provider, endpoint, model, reasoning effort or permission mode. Set project_path to the exact working directory and tell the helper to stay inside it, not a parent checkout or sibling worktree. Pass preambles=[] for none, or omit it to apply the target's defaults.
 

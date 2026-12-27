@@ -2,7 +2,7 @@ GUIDE = r"""# Garcon Schedule
 
 Use create_schedule only when the user requested a future or recurring prompt for the current chat. Choose after or at; with every alone, the first run follows one interval. Durations use ordered whole d, h and m components, from one minute up to 365 days for the first delay and 3,650 days for recurrence. Absolute times are minute-aligned and include a timezone. end_at is inclusive and requires every. busy defaults to queue; use skip to avoid accumulating runs while the chat is busy. The body is optional and \{{chat_id}} expands to this chat's ID.
 
-End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 ~~~python
 return create_schedule(after="15m", body="Check whether the build finished.")

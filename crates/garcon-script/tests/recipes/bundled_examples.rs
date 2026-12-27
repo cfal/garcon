@@ -104,7 +104,7 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
     assert!(calls > 0, "{source}");
 }
 
-const BLOCK_GUIDANCE: &str = "End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.";
+const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.";
 
 #[test]
 fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {

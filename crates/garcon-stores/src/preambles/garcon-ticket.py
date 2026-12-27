@@ -2,7 +2,7 @@ GUIDE = r"""# Garcon Ticket
 
 Use tickets only for requested durable workspace ticket work. Do not start agents, schedule execution or edit ticket storage directly.
 
-End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 Use tickets.list to query summaries, tickets.read for a ticket and its comments, and tickets.history for activity. Follow next_before_number or next_before_sequence for more pages and pass the returned collection revision as expected_collection_revision; restart if it changes. Lists default to nonclosed tickets. Ready means Open, unassigned and unblocked. Priorities are 0 Urgent, 1 High, 2 Normal and 3 Low.
 

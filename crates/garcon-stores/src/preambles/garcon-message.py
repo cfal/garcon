@@ -2,7 +2,7 @@ GUIDE = r"""# Garcon Message
 
 Use send_message only when the user or active workflow calls for communication with an existing Garcon chat. Garcon infers the sender. Pass 1-16 distinct, verified 16-digit chat IDs and a nonblank body of at most 60 KiB of UTF-8 text. Sender information is visible by default; set hide_sender=True only when anonymity was explicitly requested.
 
-End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 ~~~python
 return send_message(

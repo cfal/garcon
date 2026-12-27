@@ -748,7 +748,7 @@ fn normalize_preamble_definition(
             Some(parse_script(value.as_str()?)?)
         }
         None if built_in && content.is_empty() => {
-            if !content.is_empty() || snippet_short_name.is_some() {
+            if snippet_short_name.is_some() {
                 return None;
             }
             None
@@ -1018,6 +1018,30 @@ mod tests {
             empty["script"] = json!(blank);
             assert!(normalize_stored_preamble(&empty).is_none());
         }
+    }
+
+    #[test]
+    fn built_in_snapshots_accept_shipped_text_and_script_with_restore_candidates() {
+        let at = "2026-01-01T00:00:00.000Z";
+        let first = "11111111-1111-4111-8111-111111111111";
+        let second = "22222222-2222-4222-8222-222222222222";
+        let source = "preamble(name='Example', groups={'default': {'guidance': 'Hello'}})";
+        let catalog = json!({"revision":2,"preambles":[
+            {"id":first,"kind":"built-in","enabled":false,"title":"Text","content":"Shipped text","scope":{"type":"global"},"createdAt":at,"updatedAt":at},
+            {"id":second,"kind":"built-in","enabled":false,"title":"Script","content":"","script":source,"scope":{"type":"global"},"createdAt":at,"updatedAt":at}
+        ],"restorablePreambles":[{"id":first,"title":"Text","deleted":true}]});
+        let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
+        assert_eq!(snapshot.preambles[0].kind, PreambleKind::BuiltIn);
+        assert_eq!(snapshot.preambles[0].definition.content, "Shipped text");
+        assert_eq!(snapshot.preambles[1].kind, PreambleKind::BuiltIn);
+        assert_eq!(snapshot.preambles[1].definition.script.as_deref(), Some(source));
+        assert_eq!(snapshot.restorable_preambles[0].id, first);
+        let mut duplicate = catalog.clone();
+        duplicate["restorablePreambles"] = json!([
+            {"id":first,"title":"Text","deleted":true},
+            {"id":first,"title":"Text","deleted":false}
+        ]);
+        assert!(normalize_preambles_snapshot(&duplicate).is_none());
     }
 
     #[test]

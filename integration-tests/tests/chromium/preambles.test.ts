@@ -510,7 +510,7 @@ describe('Chromium preambles', () => {
       for (const scenario of [viewportScenarios[0], viewportScenarios[2]]) {
         if (!scenario) throw new Error('Missing restore viewport scenario.');
         markPhase(`restoring built-ins at ${scenario.name}`);
-        let catalog = await fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+        const catalog = await fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
         const deleted = catalog.preambles.find(({ title }) => title === 'Script: garcon-captain');
         const edited = catalog.preambles.find(({ title }) => title === 'Script: garcon-agent');
         if (!deleted || !edited?.script) throw new Error('Missing shipped restore fixtures.');

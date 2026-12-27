@@ -20,7 +20,7 @@ Handle discovery, reading and small administrative requests directly. Start or r
 
 ## Calls
 
-This chat is {{chat_id}} and today is {{current_date}} (UTC). End each message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls and a 64 KiB result. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects: check first, act after, and after an unknown outcome read the state instead of repeating the call. Keep IDs that a later turn needs in chat_data. Never infer a chat ID from host state. When a call is refused, tell the user which rule, scope or approval is missing.
+This chat is {{chat_id}} and today is {{current_date}} (UTC). To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls and a 64 KiB result. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects: check first, act after, and after an unknown outcome read the state instead of repeating the call. Keep IDs that a later turn needs in chat_data. Never infer a chat ID from host state. When a call is refused, tell the user which rule, scope or approval is missing.
 
 ## Find
 
