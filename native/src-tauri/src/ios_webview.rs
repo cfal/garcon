@@ -247,7 +247,7 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     let Ok(mut host) = host.lock() else {
         return;
     };
-    host.reconcile_load_state(loading);
+    let reconcile_update = host.reconcile_load_state(loading);
     let outcome = host.keyboard_message(
         main_frame,
         &payload,
@@ -255,13 +255,10 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
         app.config().build.dev_url.as_ref(),
     );
     drop(host);
-    if !outcome.accepted {
-        return;
-    }
-    if idiom_is_ipad(mtm) {
+    if outcome.accepted && idiom_is_ipad(mtm) {
         clear_main_input_assistant(app);
     }
-    if let Some(update) = outcome.update {
+    if let Some(update) = outcome.update.or(reconcile_update) {
         update_steer_shortcut(app, update);
     }
 }
@@ -367,11 +364,15 @@ fn dispatch_steer_or_submit() {
     let Ok(mut host) = host.lock() else {
         return;
     };
-    host.reconcile_load_state(loading);
-    if !host.can_dispatch_steer_shortcut(current.as_ref()) {
+    let reconcile_update = host.reconcile_load_state(loading);
+    let can_dispatch = host.can_dispatch_steer_shortcut(current.as_ref());
+    drop(host);
+    if let Some(update) = reconcile_update {
+        update_steer_shortcut(app, update);
+    }
+    if !can_dispatch {
         return;
     }
-    drop(host);
     let _ = window.eval(STEER_EVENT);
 }
 
@@ -422,7 +423,7 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
     let Ok(mut host) = host.lock() else {
         return false;
     };
-    host.reconcile_load_state(loading);
+    let reconcile_update = host.reconcile_load_state(loading);
     match crate::platform::single_webview_navigation(
         host.active_deployment(),
         host.chooser_return_pending,
@@ -432,9 +433,19 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
     ) {
         SingleWebviewNavigation::Allow => {
             host.note_in_mount_navigation(current.as_ref(), url);
+            drop(host);
+            if let Some(update) = reconcile_update {
+                update_steer_shortcut(app, update);
+            }
             true
         }
-        SingleWebviewNavigation::Deny | SingleWebviewNavigation::Ready => false,
+        SingleWebviewNavigation::Deny | SingleWebviewNavigation::Ready => {
+            drop(host);
+            if let Some(update) = reconcile_update {
+                update_steer_shortcut(app, update);
+            }
+            false
+        }
         SingleWebviewNavigation::ReturnToChooser => {
             let Some(generation) = host.stage_chooser_return() else {
                 return false;
@@ -465,6 +476,9 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
                 return false;
             };
             drop(host);
+            if let Some(update) = reconcile_update {
+                update_steer_shortcut(app, update);
+            }
             present_external_prompt(app, capture, url.clone());
             false
         }
@@ -609,7 +623,12 @@ fn navigate_to_active(app: &AppHandle, capture: ActiveCapture, target: Url) {
         };
         set_steer_shortcut_active(&window, false);
         if window.navigate(target).is_ok() {
-            arm_reload_timeout(&app, capture.generation, capture.document_generation);
+            let dispatched = app.state::<Host>().lock().is_ok_and(|mut host| {
+                host.mark_reload_dispatched(capture.generation, capture.document_generation)
+            });
+            if dispatched {
+                arm_reload_timeout(&app, capture.generation, capture.document_generation);
+            }
         } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
             host.cancel_reload(capture.generation, capture.document_generation)
         }) {

@@ -48,6 +48,7 @@ pub(crate) struct PendingReload {
     generation: u64,
     document_generation: u64,
     target: Url,
+    dispatched: bool,
 }
 
 #[derive(Serialize)]
@@ -108,6 +109,8 @@ pub(crate) struct Switcher {
     #[cfg(any(target_os = "ios", test))]
     pub provisional_url: Option<Url>,
     #[cfg(any(target_os = "ios", test))]
+    pub navigation_pending: bool,
+    #[cfg(any(target_os = "ios", test))]
     pub desired_steer_shortcut: bool,
     #[cfg(any(target_os = "ios", test))]
     pub reload_pending: Option<PendingReload>,
@@ -139,6 +142,8 @@ impl Switcher {
             document_url: None,
             #[cfg(any(target_os = "ios", test))]
             provisional_url: None,
+            #[cfg(any(target_os = "ios", test))]
+            navigation_pending: false,
             #[cfg(any(target_os = "ios", test))]
             desired_steer_shortcut: false,
             #[cfg(any(target_os = "ios", test))]
@@ -176,6 +181,7 @@ impl Switcher {
             self.generation += 1;
         }
         self.provisional_url = None;
+        self.navigation_pending = false;
         self.chooser_return_pending = true;
         self.steer_shortcut_generation += 1;
         self.generation += 1;
@@ -210,6 +216,7 @@ impl Switcher {
         self.committed_url = None;
         self.document_url = None;
         self.provisional_url = None;
+        self.navigation_pending = false;
         self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
@@ -248,10 +255,47 @@ impl Switcher {
     }
 
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn reconcile_load_state(&mut self, loading: Option<bool>) {
-        if loading == Some(false) {
-            self.provisional_url = None;
+    pub(crate) fn mark_reload_dispatched(
+        &mut self,
+        generation: u64,
+        document_generation: u64,
+    ) -> bool {
+        if let Some(pending) = &mut self.reload_pending
+            && pending.generation == generation
+            && pending.document_generation == document_generation
+        {
+            pending.dispatched = true;
+            return true;
         }
+        false
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn reconcile_load_state(&mut self, loading: Option<bool>) -> Option<ShortcutUpdate> {
+        if loading != Some(false) {
+            return None;
+        }
+        self.provisional_url = None;
+        self.navigation_pending = false;
+        if self
+            .reload_pending
+            .as_ref()
+            .is_some_and(|pending| pending.dispatched)
+        {
+            self.reload_pending = None;
+            self.generation += 1;
+            self.steer_shortcut_generation += 1;
+            let active = self.desired_steer_shortcut;
+            let shortcut_generation = self.steer_shortcut_generation;
+            return self.active_capture().and_then(|capture| {
+                (!self.chooser_return_pending).then_some(ShortcutUpdate {
+                    active,
+                    capture,
+                    shortcut_generation,
+                })
+            });
+        }
+        None
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -323,6 +367,16 @@ impl Switcher {
             self.provisional_url = (destination != &target).then(|| destination.clone());
             return;
         }
+        if self.navigation_pending {
+            let live = self
+                .document_url
+                .clone()
+                .filter(|url| deployment.allows(url))
+                .unwrap_or(committed);
+            self.document_url = Some(live.clone());
+            self.provisional_url = (destination != &live).then(|| destination.clone());
+            return;
+        }
         if current_url.is_some_and(|url| {
             url == destination
                 && deployment.allows(url)
@@ -330,6 +384,7 @@ impl Switcher {
         }) {
             self.document_url = Some(destination.clone());
             self.provisional_url = None;
+            self.navigation_pending = true;
             return;
         }
         let live = current_url
@@ -352,6 +407,7 @@ impl Switcher {
         }
         self.document_url = Some(live.clone());
         self.provisional_url = (destination != &live).then(|| destination.clone());
+        self.navigation_pending = true;
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -440,6 +496,7 @@ impl Switcher {
         if self.provisional_url.as_ref() == Some(&target) {
             self.provisional_url = None;
         }
+        self.navigation_pending = false;
         if self.chooser_return_pending {
             self.chooser_return_pending = false;
             self.generation += 1;
@@ -451,6 +508,7 @@ impl Switcher {
             generation: capture.generation,
             document_generation: capture.document_generation,
             target,
+            dispatched: false,
         });
         Some(capture)
     }
@@ -518,6 +576,7 @@ impl Switcher {
         self.committed_url = None;
         self.document_url = None;
         self.provisional_url = None;
+        self.navigation_pending = false;
         self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
@@ -536,11 +595,13 @@ impl Switcher {
         url: &Url,
         dev_url: Option<&Url>,
     ) -> CommittedPageLoadOutcome {
+        self.navigation_pending = false;
         self.commit_document();
         if crate::platform::is_local_launcher_url(url, dev_url) {
             self.committed_url = None;
             self.document_url = None;
             self.provisional_url = None;
+            self.navigation_pending = false;
             self.reload_pending = None;
             if self.chooser_return_pending {
                 let generation = self.generation;
@@ -684,6 +745,7 @@ impl Switcher {
             self.committed_url = None;
             self.document_url = None;
             self.provisional_url = None;
+            self.navigation_pending = false;
             self.reload_pending = None;
         }
         self.windows.insert(id, target.server.clone());
@@ -715,6 +777,7 @@ impl Switcher {
             self.committed_url = None;
             self.document_url = None;
             self.provisional_url = None;
+            self.navigation_pending = false;
             self.reload_pending = None;
         }
         #[cfg(any(target_os = "ios", test))]
@@ -1802,6 +1865,77 @@ mod tests {
         host.reconcile_load_state(Some(false));
         assert!(host.can_dispatch_steer_shortcut(Some(&a1)));
         assert_eq!(host.reload_target(Some(&a1)), Some(a1));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_settled_reload_retires_timeout_before_later_navigation() {
+        let (mut host, directory) = fixture("ios-settled-reload-retires-timeout");
+        let a = Url::parse("https://a.test/mount/").unwrap();
+        let a1 = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        let login = Url::parse("https://a.test/mount/login").unwrap();
+        open(&mut host, a.as_str(), None);
+        assert!(host.keyboard_message(true, "on", &a1, None).accepted);
+        let reload = host.start_reload(a1.clone()).unwrap();
+        assert!(host.reconcile_load_state(Some(false)).is_none());
+        assert!(host.reload_pending.is_some());
+        assert!(host.mark_reload_dispatched(reload.generation, reload.document_generation));
+        assert!(host.reconcile_load_state(None).is_none());
+        assert!(host.reload_pending.is_some());
+        assert!(host.reconcile_load_state(Some(true)).is_none());
+        assert!(host.reload_pending.is_some());
+        let update = host.reconcile_load_state(Some(false)).unwrap();
+        assert!(update.active);
+        assert!(host.reload_pending.is_none());
+        assert!(host.shortcut_update_is_current(update));
+        host.note_in_mount_navigation(Some(&a1), &login);
+        assert!(host.navigation_pending);
+        assert_eq!(host.provisional_url, Some(login.clone()));
+        assert!(host.reconcile_load_state(Some(true)).is_none());
+        assert_eq!(
+            host.cancel_reload(reload.generation, reload.document_generation),
+            None
+        );
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_in_flight_redirects_preserve_live_route_even_when_current_url_matches_redirect() {
+        let (mut host, directory) = fixture("ios-in-flight-redirects");
+        let a = Url::parse("https://a.test/mount/").unwrap();
+        let a1 = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        let b = Url::parse("https://a.test/mount/chat/B").unwrap();
+        let c = Url::parse("https://a.test/mount/chat/C").unwrap();
+        open(&mut host, a.as_str(), None);
+        host.note_in_mount_navigation(Some(&a1), &b);
+        for current in [&b, &c] {
+            host.note_in_mount_navigation(Some(current), &c);
+            assert_eq!(host.document_url, Some(a1.clone()));
+            assert_eq!(host.provisional_url, Some(c.clone()));
+            assert!(host.navigation_pending);
+            assert!(!host.can_dispatch_steer_shortcut(Some(&c)));
+            assert!(!host.keyboard_message(true, "on", &c, None).accepted);
+            assert_eq!(host.reload_target(Some(&c)), Some(a1.clone()));
+        }
+        host.reconcile_load_state(Some(false));
+        host.note_in_mount_navigation(Some(&a1), &a1);
+        assert!(host.navigation_pending);
+        assert!(host.provisional_url.is_none());
+        assert_eq!(host.document_url, Some(a1.clone()));
+        host.note_in_mount_navigation(Some(&c), &c);
+        assert_eq!(host.document_url, Some(a1.clone()));
+        assert_eq!(host.provisional_url, Some(c.clone()));
+        assert!(!host.can_dispatch_steer_shortcut(Some(&c)));
+        assert_eq!(host.reload_target(Some(&c)), Some(a1.clone()));
+        assert!(host.reconcile_load_state(None).is_none());
+        assert_eq!(host.provisional_url, Some(c.clone()));
+        assert!(host.navigation_pending);
+        assert!(
+            host.start_reload(Url::parse("https://outside.test/").unwrap())
+                .is_none()
+        );
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }
