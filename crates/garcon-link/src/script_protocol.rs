@@ -112,8 +112,22 @@ impl<'a> ScriptReplyShape<'a> {
                     && message.len() <= MAX_SCRIPT_ERROR_BYTES
                     && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
             }
-            (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, call }) => {
-                self.answered < SCRIPT_MAX_CALLS
+            (
+                ReplyProfile::Interactive {
+                    chat_data: expected,
+                },
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                },
+            ) => {
+                expected == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(|data| {
+                        object_depth_is_valid(data)
+                            && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
+                    })
+                    && self.answered < SCRIPT_MAX_CALLS
                     && *index as usize == self.answered
                     && call.is_valid()
             }
@@ -383,6 +397,7 @@ mod tests {
         let shape = ScriptReplyShape::for_request(&request);
         let need = |index| {
             encode_reply(&ScriptStepReply::Need {
+                chat_data: None,
                 index,
                 call: ScriptCall::ChatId,
             })

@@ -89,6 +89,7 @@ impl Ports {
                 };
                 let denial = RefCell::new(None);
                 let request = ScriptHostRequest {
+                    pending_chat_data: None,
                     invocation,
                     call: ScriptCall::SendMessage(message.clone()),
                     index: 0,
@@ -220,6 +221,7 @@ impl Ports {
         };
         let denial = RefCell::new(None);
         let request = ScriptHostRequest {
+            pending_chat_data: None,
             invocation,
             call,
             index: 0,
@@ -315,6 +317,7 @@ impl Ports {
         let result = self
             .operations
             .call(ScriptHostRequest {
+                pending_chat_data: None,
                 invocation,
                 call,
                 index: 0,

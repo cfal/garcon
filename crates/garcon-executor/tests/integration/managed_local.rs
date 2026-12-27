@@ -447,6 +447,7 @@ async fn managed_local_runs_the_same_bulk_script_step_without_a_provider() {
                     .decode(&received)
                     .unwrap(),
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::ChatId
                 },

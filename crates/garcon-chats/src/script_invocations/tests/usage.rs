@@ -21,7 +21,7 @@ async fn counts_two_step_exchanges_and_wait_for_the_second_invocation() {
             let logger = Rc::new(Capture::default());
             let usage = Rc::new(ScriptUsage::with_logger(logger.clone()));
             let scripts = ScriptInvocations::with_usage(ports.clone(), None, usage);
-            let need = ScriptStepReply::Need { index: 0, call: ScriptCall::ChatId };
+            let need = ScriptStepReply::Need { chat_data: None, index: 0, call: ScriptCall::ChatId };
             let returned = done(ScriptReturn::Value(ScriptValue::Bool(true)));
             ports.replies.borrow_mut().extend([
                 need.clone(),

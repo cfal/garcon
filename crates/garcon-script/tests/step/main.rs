@@ -42,6 +42,7 @@ fn chat_id_returns_need_and_then_done_from_the_recorded_answer() {
     assert_eq!(
         step(&request, &interrupt),
         ScriptStepReply::Need {
+            chat_data: None,
             index: 0,
             call: ScriptCall::ChatId
         }
@@ -453,10 +454,11 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
         chat_data: Some(serde_json::from_value::<ScriptObject>(json!({"empty":{}})).unwrap()),
         args: None,
     };
-    assert!(matches!(
-        step(&script, &Interrupt::new()),
-        ScriptStepReply::Need { index: 0, .. }
-    ));
+    let need = step(&script, &Interrupt::new());
+    assert_eq!(
+        serde_json::to_value(need).unwrap()["chat_data"],
+        json!({"n":1,"empty":{}})
+    );
     script
         .answers
         .push(answer(ScriptOutcome::Success(ScriptCallResult::ChatId {
@@ -624,6 +626,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     );
     let interrupt = Interrupt::new();
     let ScriptStepReply::Need {
+        chat_data: _,
         index: 0,
         call: start @ ScriptCall::StartChildChat(_),
     } = step(&script, &interrupt)
@@ -641,6 +644,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
         })),
     });
     let ScriptStepReply::Need {
+        chat_data: _,
         index: 1,
         call: send @ ScriptCall::SendMessage(_),
     } = step(&script, &interrupt)

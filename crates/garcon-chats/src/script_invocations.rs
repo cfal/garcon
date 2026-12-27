@@ -37,7 +37,7 @@ use crate::{
         ScriptUsageKind,
     },
     script_activities::{ScriptActivityStore, ScriptActivityUpdate},
-    script_state::{ScriptStateError, ScriptStateStore},
+    script_state::{ScriptStateError, ScriptStateSnapshot, ScriptStateStore},
 };
 
 const MAX_CHAT_REQUESTS: usize = 8;
@@ -178,7 +178,129 @@ impl ReplacedOwners {
     }
 }
 
+struct ChatData<'a> {
+    scripts: &'a ScriptInvocations,
+    store: &'a Rc<ScriptStateStore>,
+    origin: &'a ScriptInvocationOrigin,
+    signal: &'a CancellationToken,
+    budget: &'a ScriptBudget,
+    saved: RefCell<ScriptStateSnapshot>,
+    status: Cell<ScriptChatDataStatus>,
+}
+
+impl ChatData<'_> {
+    async fn save(
+        &self,
+        data: ScriptObject,
+        disclosed: ScriptDisclosureGuard,
+    ) -> Result<(), ScriptResultError> {
+        if !disclosed() {
+            return Err(disclosure_revoked());
+        }
+        if self.saved.borrow().data == data {
+            return Ok(());
+        }
+        let deadline = self.budget.deadline();
+        if Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        let guard = Rc::new({
+            let signal = self.signal.clone();
+            let ports = self.scripts.ports.clone();
+            let origin = self.origin.clone();
+            move || {
+                !signal.is_cancelled()
+                    && !origin.lifetime.is_cancelled()
+                    && Instant::now() < deadline
+                    && ports.is_current(&origin)
+                    && ports.allows_chat_data(&origin)
+                    && disclosed()
+            }
+        });
+        let snapshot = self.saved.borrow().clone();
+        match self
+            .store
+            .commit(
+                &self.origin.ledger_key,
+                &self.origin.view_id,
+                &snapshot,
+                data,
+                guard,
+            )
+            .await
+        {
+            Ok(saved) => {
+                self.saved.replace(saved);
+                self.status.set(ScriptChatDataStatus::Committed);
+                Ok(())
+            }
+            Err(error) => {
+                let kind = match error {
+                    ScriptStateError::Conflict => ScriptChatDataFailure::CommitConflict,
+                    ScriptStateError::Unknown => ScriptChatDataFailure::CommitUnknown,
+                    _ => ScriptChatDataFailure::CommitRefused,
+                };
+                self.scripts.usage.chat_data_failure(kind);
+                if error == ScriptStateError::Unknown
+                    || self.status.get() != ScriptChatDataStatus::Committed
+                {
+                    self.status.set(error.chat_data_status());
+                }
+                Err(diagnostic(
+                    ScriptErrorPhase::ChatData,
+                    error.code(),
+                    &error.to_string(),
+                ))
+            }
+        }
+    }
+}
+
+pub struct PendingChatData<'a> {
+    state: &'a ChatData<'a>,
+    data: ScriptObject,
+}
+
+impl ScriptHostRequest<'_> {
+    pub async fn save_chat_data(&self) -> Result<(), ScriptResultError> {
+        if let Some(pending) = &self.pending_chat_data {
+            pending
+                .state
+                .save(pending.data.clone(), self.prior_disclosure.clone())
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+fn changes_state(call: &ScriptCall) -> bool {
+    use ScriptCall::*;
+    !matches!(
+        call,
+        ChatId
+            | GetChildTurn(_)
+            | GetTurn(_)
+            | ListSavedWorkflows { .. }
+            | GetSavedWorkflow(_)
+            | ListChildWorkflows { .. }
+            | GetChildWorkflow { .. }
+            | ListChildChats { .. }
+            | ListChats(_)
+            | SearchTranscripts(_)
+            | ReadChat(_)
+            | ChatStatus(_)
+            | ListAgents(_)
+            | ListModels(_)
+            | ListPreambles(_)
+            | ListSchedules(_)
+            | GetSchedule(_)
+            | ScheduleHistory(_)
+            | TicketRead { .. }
+    )
+}
+
 pub struct ScriptHostRequest<'a> {
+    pub pending_chat_data: Option<PendingChatData<'a>>,
     pub invocation: &'a ScriptInvocation,
     pub call: ScriptCall,
     pub index: u32,
@@ -875,60 +997,38 @@ impl ScriptInvocations {
                 return state_error(error);
             }
         };
-        let (value, Some(data)) = (match self
-            .evaluate(
-                invocation,
-                source,
-                signal,
-                &budget,
-                Some(snapshot.data.clone()),
-                evidence,
-            )
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => return (Err(error), ScriptChatDataStatus::Discarded),
-        }) else {
-            return (Err(invalid_reply()), ScriptChatDataStatus::Discarded);
+        let state = ChatData {
+            scripts: self,
+            store,
+            origin,
+            signal,
+            budget: &budget,
+            saved: RefCell::new(snapshot),
+            status: Cell::new(ScriptChatDataStatus::Unchanged),
         };
-        if !evidence.disclosed() {
-            return (Err(disclosure_revoked()), ScriptChatDataStatus::Discarded);
-        }
-        if data == snapshot.data {
-            return (Ok(value), ScriptChatDataStatus::Unchanged);
-        }
-        let deadline = budget.deadline();
-        if Instant::now() >= deadline {
-            return (Err(deadline_error()), ScriptChatDataStatus::Discarded);
-        }
-        let guard = Rc::new({
-            let signal = signal.clone();
-            let ports = self.ports.clone();
-            let origin = origin.clone();
-            let disclosures = evidence.disclosures.clone();
-            move || {
-                !signal.is_cancelled()
-                    && !origin.lifetime.is_cancelled()
-                    && Instant::now() < deadline
-                    && ports.is_current(&origin)
-                    && disclosures.iter().all(|guard| guard())
-            }
-        });
-        match store
-            .commit(&origin.ledger_key, &origin.view_id, &snapshot, data, guard)
+        let result = match self
+            .evaluate(invocation, source, signal, &budget, Some(&state), evidence)
             .await
         {
-            Ok(status) => (Ok(value), status),
-            Err(error) => {
-                let kind = match error {
-                    ScriptStateError::Conflict => ScriptChatDataFailure::CommitConflict,
-                    ScriptStateError::Unknown => ScriptChatDataFailure::CommitUnknown,
-                    _ => ScriptChatDataFailure::CommitRefused,
-                };
-                self.usage.chat_data_failure(kind);
-                state_error(error)
+            Ok((value, Some(data))) => {
+                let disclosures = evidence.disclosures.clone();
+                state
+                    .save(
+                        data,
+                        Rc::new(move || disclosures.iter().all(|guard| guard())),
+                    )
+                    .await
+                    .map(|()| value)
             }
-        }
+            Ok(_) => Err(invalid_reply()),
+            Err(error) => Err(error),
+        };
+        let status = match (result.is_err(), state.status.get()) {
+            (true, ScriptChatDataStatus::Committed) => ScriptChatDataStatus::PartlySaved,
+            (true, ScriptChatDataStatus::Unchanged) => ScriptChatDataStatus::Discarded,
+            (_, status) => status,
+        };
+        (result, status)
     }
 
     async fn evaluate(
@@ -937,10 +1037,11 @@ impl ScriptInvocations {
         source: &str,
         signal: &CancellationToken,
         budget: &ScriptBudget,
-        chat_data: Option<ScriptObject>,
+        state: Option<&ChatData<'_>>,
         evidence: &mut HostEvidence,
     ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
         let origin = &invocation.origin;
+        let chat_data = state.map(|state| state.saved.borrow().data.clone());
         let chat_data_enabled = chat_data.is_some();
         let mut request = ScriptStepRequest {
             libraries: origin.libraries.as_deref().ok_or_else(|| diagnostic(
@@ -1035,7 +1136,19 @@ impl ScriptInvocations {
                 return Err(disclosure_revoked());
             }
             match reply {
-                ScriptStepReply::Need { index, call } => {
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                } => {
+                    if chat_data.is_some() != chat_data_enabled
+                        || chat_data.as_ref().is_some_and(|data| {
+                            !object_depth_is_valid(data)
+                                || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
+                        })
+                    {
+                        return Err(invalid_reply());
+                    }
                     if index as usize != request.answers.len()
                         || (index as usize) >= SCRIPT_MAX_CALLS
                         || !call.is_valid()
@@ -1095,6 +1208,10 @@ impl ScriptInvocations {
                             let outcome = self
                                 .ports
                                 .call(ScriptHostRequest {
+                                    pending_chat_data: state
+                                        .zip(chat_data)
+                                        .filter(|_| changes_state(&other))
+                                        .map(|(state, data)| PendingChatData { state, data }),
                                     invocation,
                                     call: other,
                                     index,

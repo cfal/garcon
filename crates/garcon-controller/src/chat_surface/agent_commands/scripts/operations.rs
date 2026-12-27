@@ -265,6 +265,7 @@ impl Operations {
             failure
         })?;
         request.budget.exclude_approval_wait(permit.approval_wait());
+        request.save_chat_data().await?;
         Ok(permit)
     }
 

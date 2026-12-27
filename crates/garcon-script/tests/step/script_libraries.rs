@@ -40,7 +40,12 @@ fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
 
 fn record(script: &mut ScriptStepRequest, expected: Value, receipt: Value) {
     let reply = evaluate(script);
-    let ScriptStepReply::Need { index, call } = reply else {
+    let ScriptStepReply::Need {
+        chat_data: _,
+        index,
+        call,
+    } = reply
+    else {
         panic!("{reply:?}")
     };
     assert_eq!(index as usize, script.answers.len());

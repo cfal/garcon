@@ -143,11 +143,20 @@ pub struct ProposedCall {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum Method {
-    Script { name: String },
+    Script {
+        name: String,
+        chat_data: Option<Value>,
+    },
     Emit {},
-    Declaration { name: String },
-    Operation { name: String },
-    Group { name: String },
+    Declaration {
+        name: String,
+    },
+    Operation {
+        name: String,
+    },
+    Group {
+        name: String,
+    },
     Delivery {},
     BranchDone {},
 }

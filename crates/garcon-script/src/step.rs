@@ -321,7 +321,7 @@ fn evaluate(
                 let invalid =
                     || locate(Failure::new(Code::InvalidArgument, "Invalid script call."));
                 let value = match (&request.profile, proposal.method) {
-                    (ScriptProfile::Interactive { .. }, Method::Script { name }) => {
+                    (ScriptProfile::Interactive { .. }, Method::Script { name, chat_data }) => {
                         let refused = || {
                             let mut failure =
                                 locate(Failure::new(Code::InvalidArgument, "Invalid script call."));
@@ -347,7 +347,17 @@ fn evaluate(
                         };
                         let call = parse_call(function, fields).ok_or_else(refused)?;
                         let Some(answer) = request.answers.get(index) else {
+                            let chat_data = chat_data
+                                .map(serde_json::from_value)
+                                .transpose()
+                                .map_err(|_| {
+                                    Failure::new(
+                                        Code::InvalidChatData,
+                                        "Invalid chat_data dictionary.",
+                                    )
+                                })?;
                             return Ok(ScriptStepReply::Need {
+                                chat_data,
                                 index: index as u32,
                                 call,
                             });
@@ -517,6 +527,7 @@ mod tests {
                 column: 1,
                 receiver: None,
                 method: Method::Script {
+                    chat_data: None,
                     name: "chat_id".into(),
                 },
                 args: vec![Argument::Data { value: json!({}) }],

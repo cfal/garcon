@@ -87,6 +87,7 @@ async fn sample(
                 assert_eq!(
                     reply,
                     ScriptStepReply::Need {
+                        chat_data: None,
                         index,
                         call: ScriptCall::ChatId
                     }

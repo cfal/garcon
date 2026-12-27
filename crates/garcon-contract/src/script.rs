@@ -210,6 +210,12 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ScriptStepReply {
     Need {
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        chat_data: Option<ScriptObject>,
         index: u32,
         call: ScriptCall,
     },

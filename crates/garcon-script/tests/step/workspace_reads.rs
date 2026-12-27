@@ -13,7 +13,12 @@ use serde_json::{Value, json};
 
 fn next(script: &ScriptStepRequest) -> ScriptCall {
     let reply = step(script, &Interrupt::new());
-    let ScriptStepReply::Need { index: 0, call } = reply else {
+    let ScriptStepReply::Need {
+        chat_data: _,
+        index: 0,
+        call,
+    } = reply
+    else {
         panic!("{reply:?}")
     };
     let wire = serde_json::to_vec(&call).unwrap();

@@ -896,7 +896,11 @@ mod permission_step_stop {
                     "body": format!("Synthetic row {}", index + 1),
                 }))
                 .unwrap();
-                Ok(ScriptStepReply::Need { index, call })
+                Ok(ScriptStepReply::Need {
+                    chat_data: None,
+                    index,
+                    call,
+                })
             } else {
                 Ok(ScriptStepReply::Done {
                     result: ScriptReturn::Value(ScriptValue::String(COMPLETE.to_owned())),

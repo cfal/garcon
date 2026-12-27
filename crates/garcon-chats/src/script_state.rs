@@ -147,7 +147,7 @@ impl ScriptStateStore {
         snapshot: &ScriptStateSnapshot,
         data: ScriptObject,
         guard: Rc<dyn Fn() -> bool>,
-    ) -> Result<ScriptChatDataStatus, ScriptStateError> {
+    ) -> Result<ScriptStateSnapshot, ScriptStateError> {
         if !object_depth_is_valid(&data) || !script_fits_encoded(&data, SCRIPT_MAX_VALUE_BYTES) {
             return Err(ScriptStateError::Invalid);
         }
@@ -156,12 +156,7 @@ impl ScriptStateStore {
             data,
             guard,
         };
-        let saved = self.access(key, view, Some(update)).await?;
-        Ok(if saved.revision == snapshot.revision {
-            ScriptChatDataStatus::Unchanged
-        } else {
-            ScriptChatDataStatus::Committed
-        })
+        self.access(key, view, Some(update)).await
     }
 
     async fn access(

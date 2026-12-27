@@ -121,6 +121,20 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 90_000);
 
+test('a final save can restore the value from before an approved write', async () => {
+  await withIntegrationFixture('script-restore-value', async fixture => {
+    const run = directScripts(fixture, fixture.newChatId());
+    expect(await run('chat_data["value"] = "A"; return True')).toMatchObject({ status: 'ok' });
+    expect(await run([
+      'chat_data["value"] = "B"',
+      'add_row("Synthetic row")',
+      'chat_data["value"] = "A"',
+      'return True',
+    ].join('\n'))).toMatchObject({ status: 'ok', chatDataStatus: 'committed' });
+    expect(await run('return chat_data["value"]')).toMatchObject({ value: 'A' });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60_000);
+
 test('a Python runtime failure preserves the accepted effect but discards proposed state', async () => {
   await withIntegrationFixture('garcon-script-effect-then-error', async fixture => {
     const chatId = fixture.newChatId();
@@ -358,9 +372,10 @@ test('a session approval for an update without expected_revision ends when the s
     expect((await run(update, decide('allow-session', 'remains disabled'))).status).toBe('ok');
     expect((await run(update)).status).toBe('ok');
     await change(true);
-    expect(await run(update, decide('deny', 'remains enabled'))).toMatchObject({
+    expect(await run(`chat_data['pending'] = True\n${update}`, decide('deny', 'remains enabled'))).toMatchObject({
       status: 'error', effects: [], error: { code: 'USER_DENIED' },
     });
+    expect(await run('return "pending" in chat_data')).toMatchObject({ status: 'ok', value: false });
   }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 

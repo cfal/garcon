@@ -26,6 +26,20 @@ function acceptedTurn(result: Record<string, unknown>) {
   return turn;
 }
 
+test('a failed second start keeps the counter saved before the first launch', async () => {
+  await withIntegrationFixture('script-start-counter', async fixture => {
+    const { run } = delegation(fixture);
+    const result = await run([
+      'chat_data["amp:count"] = 1',
+      'start_child_chat("Synthetic task", ref="helper-1")',
+      'start_child_chat("Synthetic task", ref="helper-2", agent_id="missing-agent")',
+      'return True',
+    ].join('\n'));
+    expect(result).toMatchObject({ status: 'error', chatDataStatus: 'partlySaved' });
+    expect(await run('return chat_data["amp:count"]')).toMatchObject({ status: 'ok', value: 1 });
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
 test('Python preserves an ordered live watch across a Markdown selection change and leaves siblings unarchived', async () => {
   await withIntegrationFixture('script-watch-completed', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;

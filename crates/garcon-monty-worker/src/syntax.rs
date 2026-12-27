@@ -1078,7 +1078,8 @@ pub(super) fn compile(
     }
 
     let mut code = format!(
-        "_g_workflow = {}\n_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
+        "_g_saved = {}\n_g_workflow = {}\n_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
+        if chat_data { "chat_data" } else { "None" },
         if wf { "True" } else { "False" },
         limit(p),
         include_str!("common.py")

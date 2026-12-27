@@ -462,6 +462,7 @@ fn run_recipe(recipe: Recipe) {
     assert_eq!(
         reply,
         ScriptStepReply::Need {
+            chat_data: None,
             index: 0,
             call: expected.clone()
         },
@@ -719,7 +720,12 @@ fn run_examples<'a>(examples: impl IntoIterator<Item = &'a str>) {
             continue;
         }
         let first = step(&request, &interrupt);
-        let ScriptStepReply::Need { index: 0, call } = first else {
+        let ScriptStepReply::Need {
+            chat_data: _,
+            index: 0,
+            call,
+        } = first
+        else {
             panic!("{source}: {first:?}")
         };
         assert!(call.is_valid(), "{source}: {call:?}");

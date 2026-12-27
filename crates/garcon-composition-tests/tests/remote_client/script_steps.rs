@@ -71,7 +71,7 @@ async fn step_round_trips_use_bulk_while_primary_keeps_serving() {
         };
         let call = async {
             let reply = fixture.client.step_script(&instance_id, first.clone(), None).await.unwrap();
-            assert_eq!(reply, ScriptStepReply::Need { index: 0, call: ScriptCall::ChatId });
+            assert_eq!(reply, ScriptStepReply::Need { chat_data: None, index: 0, call: ScriptCall::ChatId });
         };
         let interleave = async {
             let request = requests.recv().await.unwrap();
@@ -174,7 +174,7 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
                 .unwrap();
             assert_eq!(
                 reply,
-                ScriptStepReply::Need {
+                ScriptStepReply::Need { chat_data: None,
                     index: round,
                     call: ScriptCall::ChatId,
                 }

@@ -120,8 +120,11 @@ invalidates pending work and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
 The chat-private `chat_data` dictionary is available whenever Script is on. Mutate entries
-without rebinding or deleting the root. Evaluation failure discards pending
-changes. Check the result for persistence status and receipts for effects already admitted.
+without rebinding or deleting the root. Garcon saves changes before each approved call that changes something and at
+the end of a successful block. Reads save nothing. A refusal or error discards
+changes since the last save. If the block already saved changes, the result
+reports `chatDataStatus: "partlySaved"` and keeps those changes even if the
+approved operation failed.
 Do not automatically retry an operation with an unknown outcome.
 A watch posts a transcript update attached to the original command after
 the parent's outcome. The watch

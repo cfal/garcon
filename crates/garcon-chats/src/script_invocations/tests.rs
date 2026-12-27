@@ -69,6 +69,12 @@ impl ScriptInvocationPorts for Fake {
             tokio::time::advance(pending).await;
             request.budget.exclude_approval_wait(pending);
         }
+        if let Err(error) = request.save_chat_data().await {
+            return ScriptHostOutcome {
+                answer: Err(error),
+                ..ScriptHostOutcome::disabled()
+            };
+        }
         self.host_outcomes
             .borrow_mut()
             .pop_front()
@@ -284,7 +290,7 @@ async fn chat_data_commit_reports_conflict_or_unknown_without_replaying_the_scri
             assert!(matches!(&ports.requests.borrow()[0].1.profile, ScriptProfile::Interactive { chat_data: Some(data), .. } if data.is_empty()));
             let sync_fault = if conflict {
                 let initial = fixture.state.load(key, view).await.unwrap();
-                assert_eq!(fixture.state.commit(key, view, &initial, concurrent.clone(), Rc::new(|| true)).await, Ok(ScriptChatDataStatus::Committed));
+                assert_eq!(fixture.state.commit(key, view, &initial, concurrent.clone(), Rc::new(|| true)).await.unwrap().revision, 1);
                 None
             } else {
                 Some(fail_directory_sync(fixture.path.parent().unwrap()))
@@ -316,6 +322,7 @@ async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
             let ports = Rc::new(Fake::default());
             ports.deny_chat_id.set(true);
             ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                chat_data: None,
                 index: 0,
                 call: ScriptCall::ChatId,
             });
@@ -444,10 +451,11 @@ async fn large_read_replay(over_budget: bool) {
                     call_digest: call.digest().unwrap(),
                     outcome,
                 });
-                ports
-                    .replies
-                    .borrow_mut()
-                    .push_back(ScriptStepReply::Need { index, call });
+                ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                    chat_data: Some(ScriptObject::new()),
+                    index,
+                    call,
+                });
                 ports
                     .host_outcomes
                     .borrow_mut()
@@ -564,8 +572,8 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                 after_result: None,
             });
             ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
-                ScriptStepReply::Need { index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
+                ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 0, call: ScriptCall::ListChildChats { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { chat_data: Some(ScriptObject::new()), index: 1, call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child.clone() }) },
             ]);
             let scripts = ScriptInvocations::with_chat_data(ports.clone(), Some(fixture.state.clone()));
             assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_child_chats(limit=10); chat_data['child'] = roster['items'][0]['chat_id']; return stop_chat(chat_data['child'])")));
@@ -612,6 +620,10 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
             ports.unavailable_on_step.set(Some(2));
             let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
             ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                chat_data: Some(ScriptObject::from([(
+                    "saved".into(),
+                    ScriptValue::Bool(true),
+                )])),
                 index: 0,
                 call: ScriptCall::StopChildChat(ScriptChildTarget {
                     chat_id: child.clone(),
@@ -652,10 +664,15 @@ async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_cal
                     panic!("expected one result")
                 };
                 assert_eq!(result.error.as_ref().unwrap().code, "STEP_UNAVAILABLE");
-                assert_eq!(result.chat_data_status, ScriptChatDataStatus::Discarded);
+                assert_eq!(result.chat_data_status, ScriptChatDataStatus::PartlySaved);
                 assert_eq!(result.result_control().unwrap().effect_count, 1);
             }
-            assert!(!fixture.path.exists());
+            let saved = fixture
+                .state
+                .load(&fixture.origin.ledger_key, &fixture.origin.view_id)
+                .await
+                .unwrap();
+            assert_eq!(saved.data["saved"], ScriptValue::Bool(true));
             fixture.close(&scripts).await;
         })
         .await;
@@ -687,6 +704,7 @@ async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
             let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: Some(ScriptObject::new()),
                     index: 0,
                     call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: child }),
                 },
@@ -794,6 +812,7 @@ async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
                 });
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::StopChildChat(ScriptChildTarget { chat_id: target }),
                 },
@@ -865,6 +884,7 @@ async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
             let chat = origin("first-run");
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::ChatId,
                 },
@@ -918,10 +938,12 @@ async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_s
             let ports = Rc::new(Fake::default());
             ports.replies.borrow_mut().extend([
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 1,
                     call: ScriptCall::ChatId,
                 },
                 ScriptStepReply::Need {
+                    chat_data: None,
                     index: 0,
                     call: ScriptCall::ListChildChats {
                         limit: 0,

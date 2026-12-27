@@ -166,7 +166,7 @@ pub(crate) fn request(
     let a = &c.args;
     let string = |i| a.arg(i).and_then(|v| v.as_str()).ok_or(bad);
     if c.object_id.is_some()
-        || a.args().len() != 6
+        || a.args().len() != if p == Profile::Interactive { 7 } else { 6 }
         || a.kwargs().len() != 0
         || !matches!(c.function_name.as_str(), "_g_export" | "_g_wait")
     {
@@ -175,7 +175,14 @@ pub(crate) fn request(
     let name = string(1)?.to_owned();
     let receiver = string(2).ok().map(str::to_owned);
     let method = match (p, string(0)?) {
-        (Profile::Interactive, "script") => Method::Script { name },
+        (Profile::Interactive, "script") => {
+            let saved =
+                data(a.arg(4).ok_or(bad)?, limit(p), false).map_err(|_| Code::InvalidChatData)?;
+            Method::Script {
+                name,
+                chat_data: (!saved.is_null()).then_some(saved),
+            }
+        }
         (Profile::EmitOnly, "emit") => Method::Emit {},
         (Profile::Workflow | Profile::Inspect, "declaration") => Method::Declaration { name },
         (Profile::Workflow, "operation") => Method::Operation { name },
@@ -233,7 +240,7 @@ pub(crate) fn request(
 fn valid_call(method: &Method, has_receiver: bool, args: &[Argument]) -> bool {
     let arity = args.len();
     match method {
-        Method::Script { name } => {
+        Method::Script { name, .. } => {
             let fields = match args {
                 [
                     Argument::Data {

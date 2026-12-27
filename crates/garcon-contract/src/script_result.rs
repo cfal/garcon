@@ -42,6 +42,8 @@ pub enum ScriptResultStatus {
 pub enum ScriptChatDataStatus {
     Unchanged,
     Committed,
+    #[serde(rename = "partlySaved")]
+    PartlySaved,
     Discarded,
     Conflict,
     Unknown,
@@ -56,7 +58,7 @@ pub enum ScriptErrorPhase {
     Host,
     Limit,
     Result,
-    #[serde(rename = "chat_data", alias = "persist")]
+    #[serde(rename = "chat_data")]
     ChatData,
     Transport,
 }

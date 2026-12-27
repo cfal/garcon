@@ -111,7 +111,13 @@ def _g_answer(answer):
     return value
 
 def _g_call(kind, name, receiver, args):
-    return _g_answer(_g_export(kind, name, None if receiver is None else receiver._g_key, _g_args(kind, name, args), _g_location[0], _g_location[1]))
+    key = None if receiver is None else receiver._g_key
+    checked = _g_args(kind, name, args)
+    if kind == "script":
+        if _g_saved is not None:
+            _g_check(_g_saved, [_g_limit], 0, saving=True)
+        return _g_answer(_g_export(kind, name, key, checked, _g_saved, _g_location[0], _g_location[1]))
+    return _g_answer(_g_export(kind, name, key, checked, _g_location[0], _g_location[1]))
 
 def _g_project(x):
     if type(x) is _g_ref:
