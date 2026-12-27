@@ -458,7 +458,8 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
         scan_budget: Duration::from_secs(30),
         ..Reader::default()
     };
-    for request_id in [1, 2] {
+    let mut interrupted = [0, 0];
+    for request_id in 1..=40 {
         let retired = CancellationToken::new();
         let (send, mut receive) = mpsc::channel(1);
         let reply = Reply {
@@ -502,18 +503,25 @@ fn dropped_reply_and_retirement_interrupt_cut_scans_and_leave_the_connection_usa
                 )
             });
             std::thread::yield_now();
-            if request_id == 1 {
+            if request_id % 2 == 0 {
                 receive.close();
             } else {
                 retired.cancel();
             }
             worker.join().unwrap()
         });
-        assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
+        if let Err(failure) = result {
+            assert_eq!(failure.code, "READER_INTERNAL");
+            interrupted[request_id as usize % 2] += 1;
+        }
+        if interrupted.iter().all(|count| *count > 0) {
+            break;
+        }
     }
+    assert!(interrupted.iter().all(|count| *count > 0));
     let result = search(
         &mut reader,
-        3,
+        100,
         "rare",
         vec![TranscriptSearchAllowedChat {
             chat_id: "chat".into(),

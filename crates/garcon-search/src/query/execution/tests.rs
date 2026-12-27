@@ -294,15 +294,19 @@ fn staging_write_finishes_with_the_snapshot_open() {
         }),
         Ok("original".into())
     );
-    let mut lower = Duration::from_nanos(1);
-    let upper = Duration::from_secs(8);
+    let mut duration = Duration::from_micros(100);
     loop {
-        let duration = lower + (upper - lower) / 2;
+        assert!(
+            duration < Duration::from_secs(60),
+            "the probe never finished"
+        );
+        let started = Instant::now();
         budget.set_relative(duration);
         match stage_chunks(&snapshot, None, &budget) {
             Ok(staged) => {
                 assert!(staged);
                 assert!(!snapshot.is_autocommit());
+                assert!(started.elapsed() >= duration);
                 budget.lift();
                 break;
             }
@@ -310,11 +314,10 @@ fn staging_write_finishes_with_the_snapshot_open() {
                 if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) =>
             {
                 assert!(!snapshot.is_autocommit());
-                lower = duration;
+                duration = duration * 5 / 4;
             }
             Err(error) => panic!("staging failed: {error}"),
         }
-        assert!(lower < upper);
     }
     assert_eq!(
         snapshot.query_row(

@@ -429,7 +429,7 @@ the staging write runs with only cancellation able to interrupt it, so a budget
 interrupt cannot roll back the read snapshot. Each clause is scanned once. Its
 deadline is the time left minus a reserve for every later clause, capped at
 350 ms per clause, the total budget divided by twice the clause count, and the
-remaining time divided by the clauses still to scan. No clause is scanned twice,
+remaining time divided by the clauses still to scan. No clause is scanned twice.
 Literal verification runs in the same row loop and share. Snippet hydration has
 a separate 4.5-second ceiling and omits only unfinished snippets, never the
 rest of the selected chats. Caller cancellation and worker retirement still
