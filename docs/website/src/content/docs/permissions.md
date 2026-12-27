@@ -84,6 +84,20 @@ To revoke a session approval, open the chat that granted it. While that chat hol
 
 Provider decisions and CLI commands cannot answer Script approvals. A restriction set when a chat, child or workflow starts can only narrow the executor rules.
 
+### Giving work to a chat with more permissions
+
+Even with **Allow**, Garcon asks before a script gives work to a chat that
+would do it with a more permissive mode: the chat's saved mode, or the mode
+the script selects when it resumes the chat. For example, a Default chat
+needs approval to message, resume or steer a Bypass Permissions chat. Check
+the chat, agent, modes and message before approving. Direct API agents have
+no tools and count as Default. Session approval applies only while both
+chats have the same owner and those modes stay the same. With **Allow** it covers later
+messages to the same chats using the same operation. With **Ask** it covers
+only the same message. Unattended turns cannot get approval.
+**Deny** always blocks the call. Replies to the parent through `reply_parent`
+do not trigger this extra question.
+
 ## CLI rules
 
 A remote executor's CLI rules decide which `garcon-cli` operations processes under the worker account can run. They are independent of Script rules and choose their own scope. Open them with **CLI rules** in the executor's permissions.

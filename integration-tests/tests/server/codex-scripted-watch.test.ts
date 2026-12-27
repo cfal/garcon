@@ -6,7 +6,7 @@ import type { ChatScriptPermissionsInvalidatedMessage } from '../../../contract/
 import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import { reloadUntilNativeContains } from '../../support/live-agent.js';
@@ -255,7 +255,13 @@ test('resume_chat steers an unrelated running turn and preserves its bypass sett
         chatId, projectPath: fixture.executionDirs.project, command: 'Independent task', permissionMode: 'bypassPermissions',
       }));
       await withTimeout(initial.requested, 15_000, () => 'Missing initial request');
-      const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`);
+      const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`, async () => {
+        const route = '/api/v1/chats/script-permissions';
+        const approval = await waitForApproval(() => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+        expect(approval.operation.details).toContain(`Message from chat ${caller}:\nNew direction`);
+        expect(approval.operation.details.join(' ')).toContain('codex (counts as bypassPermissions)');
+        await fixture.client.post(`${route}/decision`, { chatId: caller, approvalId: approval.approvalId, decision: 'allow-once' });
+      });
       expect(receipt).toMatchObject({ status: 'ok', value: { chat_id: chatId, turn_id: turn.turnId, delivery: 'steered' } });
       const request = await withTimeout(steered.requested, 15_000, () => 'Missing steered request');
       expect(request.lastUserText).toContain(`Message from chat ${caller}:\nNew direction`);
