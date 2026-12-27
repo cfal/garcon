@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 58 interactive functions accept required arguments by position or name.
+Interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -23,6 +23,8 @@ the next page. Check for optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
 and installed exports are separate from the interactive functions.
+Only preamble code can use [shared settings](garcon-script-preambles.md#share-settings-across-chats)
+through `get_preamble_data`, `set_preamble_data` and `delete_preamble_data`.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `chat_data: dict[str, Value]`. Values can be strings,
@@ -617,6 +619,8 @@ chat or revoking its rights suppresses the answer.
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `chatDataStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
+A `chatDataStatus` of `partlySaved` means an earlier save succeeded before
+the failure. Inspect the saved values and effects before retrying.
 The message says what is wrong and what to do instead. When a value cannot be
 passed, returned or saved, it names the Python type. For calls and returns,
 `line` points at the call or `return`; chat_data and encoded-size failures omit

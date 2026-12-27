@@ -57,6 +57,7 @@ impl Fixture {
                                 (Key::SendMessage, Value::Ask),
                                 (Key::Schedules, Value::Ask),
                                 (Key::RunChildChats, start_chat),
+                                (Key::PreambleData, start_chat),
                                 (Key::DeleteChildChat, Value::Ask),
                                 (Key::ReadChats, Value::Deny),
                             ]
@@ -776,5 +777,50 @@ async fn authorization_reports_exact_policy_denial_causes() {
             .err()
             .unwrap();
         assert_eq!(error.denial_cause(), expected);
+    }
+}
+
+#[tokio::test]
+async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unattended() {
+    for rule in [Value::Allow, Value::Ask] {
+        for mode in [ScriptApprovalMode::Policy, ScriptApprovalMode::Once] {
+            for profile in [
+                ScriptTurnProfile::Interactive,
+                ScriptTurnProfile::Unattended,
+            ] {
+                let mut f = Fixture::with_start_chat(rule);
+                f.origin.profile = profile;
+                let policy = f.broker.snapshot(&f.origin).unwrap();
+                let mut operation = Fixture::operation(Key::PreambleData);
+                operation.session_scope_digest = None;
+                operation.presentation.details = vec!["a".repeat(32768), "b".repeat(32768)];
+                let signal = CancellationToken::new();
+                let mut pending = Box::pin(f.broker.authorize_with_mode(
+                    &policy,
+                    operation.clone(),
+                    mode,
+                    Instant::now() + APPROVAL_WAIT,
+                    &signal,
+                ));
+                if rule != Value::Allow || mode != ScriptApprovalMode::Policy {
+                    if profile == ScriptTurnProfile::Unattended {
+                        assert!(matches!(
+                            pending.await,
+                            Err(ScriptPolicyError::PermissionDenied(_))
+                        ));
+                        continue;
+                    }
+                    assert!(futures::poll!(&mut pending).is_pending());
+                    let approval = f.pending(&policy.stamp);
+                    assert!(!approval.allows_session);
+                    assert_eq!(approval.operation.details, operation.presentation.details);
+                    f.decide(&approval, ScriptApprovalDecision::AllowOnce)
+                        .unwrap();
+                }
+                let permit = pending.await.unwrap();
+                f.broker.recheck(permit, &operation).unwrap();
+                assert!(f.broker.views(&f.origin, &policy.stamp).1.is_empty());
+            }
+        }
     }
 }

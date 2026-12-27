@@ -227,7 +227,7 @@ mod tests {
             request.source.push('a');
         }
         let expected = serde_json::to_string(&request).unwrap();
-        assert_eq!(expected.len(), 2304 << 10);
+        assert_eq!(expected.len(), 2432 << 10);
         let encoded = encode(&request).unwrap();
         assert_eq!(encoded.as_str(), Some(expected.as_str()));
         assert_eq!(decode::<ScriptStepRequest>(&encoded).unwrap(), request);
@@ -249,6 +249,7 @@ mod tests {
         let mut request = interactive();
         request.answers = full_answers();
         request.libraries = vec![ScriptLibrary {
+            data: None,
             id: "pad".into(),
             group: "default".into(),
             source: "\0".repeat(MAX_LIBRARY_BYTES),
@@ -312,12 +313,14 @@ mod tests {
 
         let libraries = vec![
             ScriptLibrary {
+                data: None,
                 id: "lib_a".into(),
                 group: "default".into(),
                 source: "\n".repeat(MAX_LIBRARY_BYTES),
                 exports: vec!["value_a".into()],
             },
             ScriptLibrary {
+                data: None,
                 id: "lib_b".into(),
                 group: "default".into(),
                 source: "\n".repeat(MAX_LIBRARY_BYTES),
@@ -716,6 +719,7 @@ mod tests {
         let mut request = interactive();
         for (id, padding) in [("long", 5), ("short", 2)] {
             request.libraries.push(ScriptLibrary {
+                data: None,
                 id: id.into(),
                 group: "default".into(),
                 source: format!("{}def {id}():\n    return 1 / 0", "\n".repeat(padding)),

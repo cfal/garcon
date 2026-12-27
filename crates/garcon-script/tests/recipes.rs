@@ -199,6 +199,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         )
     };
     match call {
+        ScriptCall::SetPreambleData { .. } | ScriptCall::DeletePreambleData { .. } => unreachable!(),
         ScriptCall::ChatId => (
             ScriptCallResult::ChatId {
                 chat_id: CHAT.into(),
@@ -566,9 +567,10 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 69);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
-    for function in ScriptFunction::all() {
+    let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
+    assert_eq!(ordinary().count(), 69);
+    assert_eq!(examples.len(), ordinary().count() + 2);
+    for function in ordinary() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
             examples.iter().any(|source| source.starts_with(&prefix)),

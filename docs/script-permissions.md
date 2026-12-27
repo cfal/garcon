@@ -72,6 +72,13 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
 | `read_tickets` | Read tickets | Allow | Allow |
 | `write_tickets` | Change tickets | Deny | Ask |
+| `preamble_data` | Set or delete a shared preamble key | Deny | Ask |
+
+A preamble write changes settings across all chats and executors. Even with
+Allow, Garcon asks unless the agent runs its own tools in Bypass Permissions.
+Direct API chats always need approval. Ask requires a person for every key,
+including in Bypass. The card shows the title, key and complete old and new
+values. There is no session grant. If nobody can answer, the write fails.
 
 When Script is on, you can always get the current chat ID, use `chat_data`,
 add a row to this chat, list children, watch or read child turns, list agents

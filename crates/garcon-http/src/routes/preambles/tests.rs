@@ -376,8 +376,40 @@ async fn data_requires_an_explicit_old_value_before_setting_a_key() {
             let (status, _) = request(&service, Method::PUT, path, set.clone()).await;
             assert_eq!(status, StatusCode::BAD_REQUEST);
             set["expected"] = Value::Null;
-            let (status, _) = request(&service, Method::PUT, path, set).await;
-            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            let (status, _) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            let script = r#"preamble(name="Example", groups={"default": {"guidance": "Hello"}})"#;
+            let create = json!({"expectedRevision":0,"preamble":{
+                "enabled":false,"title":"Example","content":"","script":script,"scope":{"type":"global"}
+            }});
+            let (status, _) = request(&service, Method::POST, PATH, create).await;
+            assert_eq!(status, StatusCode::CREATED);
+            let (status, ready) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(ready["entries"][0]["value"], set["value"]);
+            assert_eq!(ready["entries"][0]["bytes"], 16);
+            assert!(ready["entries"][0]["chatId"].is_null());
+            let (status, conflict) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(conflict["errorCode"], "PREAMBLE_DATA_CHANGED");
+            assert_eq!(request(&service, Method::POST, path, json!({"id":ID})).await.1, ready);
+            let clear = "/api/v1/preambles/data/clear";
+            let stale = json!({"id":ID,"expectedRevision":0});
+            assert_eq!(request(&service, Method::POST, clear, stale).await.0, StatusCode::CONFLICT);
+            let delete = json!({"id":ID,"key":"count","expected":set["value"]});
+            let (status, empty) = request(&service, Method::DELETE, path, delete).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(empty["entries"], json!([]));
+            let file = root.path().join("preambles").join(ID).join("data.json");
+            tokio::fs::write(&file, b"invalid").await.unwrap();
+            let (_, broken) = request(&service, Method::POST, path, json!({"id":ID})).await;
+            assert_eq!(broken["state"], "unreadable");
+            assert_ne!(request(&service, Method::PUT, path, set).await.0, StatusCode::OK);
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), b"invalid");
+            let reset = json!({"id":ID,"expectedRevision":null});
+            let (status, cleared) = request(&service, Method::POST, clear, reset).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(cleared["entries"], json!([]));
         })
         .await;
 }

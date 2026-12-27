@@ -382,6 +382,10 @@ impl<'src> Gate<'src> {
         }
         let (line, column) = self.coordinates(start);
         if let Some(function) = interactive {
+            if function.preamble_only() && self.library_offset.is_none() {
+                self.fail(c);
+                return true;
+            }
             self.preserve_keyword_order(&c.arguments);
             let mut keys = BTreeSet::new();
             for keyword in &c.arguments.keywords {
@@ -400,10 +404,15 @@ impl<'src> Gate<'src> {
                 }
             }
             let positional = function.positional_parameters();
+            let owner = if function.preamble_only() {
+                ",_g_data"
+            } else {
+                ""
+            };
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!("_g_script_site({line},{column},'{name}',{positional:?})"),
+                format!("_g_script_site({line},{column},'{name}',{positional:?}{owner})"),
             ));
             return true;
         }
@@ -1123,7 +1132,8 @@ pub(super) fn compile(
             }
             let (body, columns) = gate.rewrite()?;
             let names = lib.exports.join(", ");
-            let factory = format!("def _g_library{index}():\n{body}\n    return ({names},)\n");
+            let factory =
+                format!("def _g_library{index}(_g_data):\n{body}\n    return ({names},)\n");
             maps.push(LibraryMap {
                 file: position.file.clone(),
                 offset: offset + 1,
@@ -1132,7 +1142,9 @@ pub(super) fn compile(
             });
             offset += factory.lines().count() as u32;
             code.push_str(&factory);
-            bindings.push_str(&format!("    ({names},) = _g_library{index}()\n"));
+            bindings.push_str(&format!(
+                "    ({names},) = _g_library{index}(_g_preambles[{index}])\n"
+            ));
         }
         position.file = "main.py".into();
         code.push_str("def _g_entry():\n");

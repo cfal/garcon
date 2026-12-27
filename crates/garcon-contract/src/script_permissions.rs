@@ -39,10 +39,11 @@ pub enum ScriptPermissionKey {
     Workflows,
     ReadTickets,
     WriteTickets,
+    PreambleData,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -58,6 +59,7 @@ impl ScriptPermissionKey {
         Self::Workflows,
         Self::ReadTickets,
         Self::WriteTickets,
+        Self::PreambleData,
     ];
 
     pub const fn read_only(self) -> ScriptPermissionValue {
@@ -78,6 +80,7 @@ impl ScriptPermissionKey {
             | Self::ForkChat
             | Self::Schedules
             | Self::Workflows
+            | Self::PreambleData
             | Self::WriteTickets => ScriptPermissionValue::Ask,
             Self::ArchiveChildChat
             | Self::ReadChats

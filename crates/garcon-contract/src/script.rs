@@ -30,13 +30,19 @@ pub(crate) use value::NullableValue;
 pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
 pub use workflow::*;
 
+pub fn valid_data_key(key: &str) -> bool {
+    (1..=128).contains(&key.len()) && !key.chars().any(char::is_control)
+}
+
 pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
 pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_PREFIX_BYTES: usize = 1 << 20;
 pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
-pub const SCRIPT_MAX_STEP_BYTES: usize = 2 * crate::script_library::MAX_SELECTED_BYTES
+pub const PREAMBLE_DATA_MAX_BYTES: usize = 128 << 10;
+pub const SCRIPT_MAX_STEP_BYTES: usize = PREAMBLE_DATA_MAX_BYTES
+    + 2 * crate::script_library::MAX_SELECTED_BYTES
     + 2 * SCRIPT_MAX_SOURCE_BYTES
     + SCRIPT_MAX_PREFIX_BYTES
     + 2 * SCRIPT_MAX_VALUE_BYTES;
@@ -105,6 +111,22 @@ impl ScriptStepRequest {
             return Err((
                 ScriptErrorCode::InvalidArgument,
                 "Script source or answer count exceeds the limit.",
+            ));
+        }
+        if self
+            .libraries
+            .iter()
+            .filter_map(|library| library.data.as_ref())
+            .map(|data| {
+                script_encoded_len(data, SCRIPT_MAX_VALUE_BYTES)
+                    .unwrap_or(PREAMBLE_DATA_MAX_BYTES + 1)
+            })
+            .sum::<usize>()
+            > PREAMBLE_DATA_MAX_BYTES
+        {
+            return Err((
+                ScriptErrorCode::InvalidArgument,
+                "Selected preamble data exceeds 128 KiB.",
             ));
         }
         if !self.libraries.is_empty()
@@ -251,6 +273,9 @@ pub enum ScriptStepReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum ScriptFailureDetail {
+    MissingPreambleKey {
+        key: String,
+    },
     ValueType {
         name: String,
         key: bool,
@@ -326,6 +351,7 @@ impl ScriptFailureDetail {
                 })
         };
         match self {
+            Self::MissingPreambleKey { key } => valid_data_key(key),
             Self::ValueType { name, .. }
             | Self::StringConversion { name }
             | Self::NumberOperand { name } => word(name),
@@ -403,6 +429,15 @@ pub enum ScriptErrorCode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCall {
+    SetPreambleData {
+        id: String,
+        key: String,
+        value: ScriptValue,
+    },
+    DeletePreambleData {
+        id: String,
+        key: String,
+    },
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
     StartChat(Box<ScriptStartChat>),
@@ -604,6 +639,7 @@ pub enum ScriptOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ScriptCallResult {
+    PreambleData {},
     ChatId {
         chat_id: String,
     },

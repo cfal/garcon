@@ -299,7 +299,38 @@ fn changes_state(call: &ScriptCall) -> bool {
     )
 }
 
+pub struct PreambleSnapshot {
+    pub title: String,
+    pub reads: bool,
+    pub sets: bool,
+    pub deletes: bool,
+    pub values: ScriptObject,
+}
+
+fn preamble_write<'a>(
+    snapshots: &'a mut HashMap<String, PreambleSnapshot>,
+    call: &ScriptCall,
+) -> Result<Option<(&'a mut PreambleSnapshot, String, Option<ScriptValue>)>, ScriptResultError> {
+    let (id, key, value) = match call {
+        ScriptCall::SetPreambleData { id, key, value } => (id, key, Some(value.clone())),
+        ScriptCall::DeletePreambleData { id, key } => (id, key, None),
+        _ => return Ok(None),
+    };
+    let snapshot = snapshots
+        .get_mut(id)
+        .filter(|snapshot| {
+            if value.is_some() {
+                snapshot.sets
+            } else {
+                snapshot.deletes
+            }
+        })
+        .ok_or_else(invalid_reply)?;
+    Ok(Some((snapshot, key.clone(), value)))
+}
+
 pub struct ScriptHostRequest<'a> {
+    pub preamble: Option<&'a PreambleSnapshot>,
     pub pending_chat_data: Option<PendingChatData<'a>>,
     pub invocation: &'a ScriptInvocation,
     pub call: ScriptCall,
@@ -389,6 +420,13 @@ pub trait ScriptInvocationPorts {
     fn chat_id_denial_cause(&self, _origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
         None
     }
+    async fn preamble_snapshot(
+        &self,
+        _library: &garcon_contract::script_library::ScriptLibrary,
+    ) -> ExecutorResult<Option<PreambleSnapshot>> {
+        Ok(None)
+    }
+
     fn allows_chat_data(&self, origin: &ScriptInvocationOrigin) -> bool;
 
     async fn call(&self, _request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
@@ -1057,6 +1095,30 @@ impl ScriptInvocations {
             },
             answers: Vec::new(),
         };
+        let mut snapshots = HashMap::new();
+        let mut remaining = garcon_contract::script::PREAMBLE_DATA_MAX_BYTES;
+        for library in &mut request.libraries {
+            if let Some(snapshot) = self.ports.preamble_snapshot(library).await.map_err(|_| {
+                diagnostic(
+                    ScriptErrorPhase::Runtime,
+                    "PREAMBLE_DATA_UNREADABLE",
+                    "Cannot read preamble data. Check the preamble in Settings.",
+                )
+            })? {
+                if snapshot.reads {
+                    remaining -=
+                        script_encoded_len(&snapshot.values, remaining).ok_or_else(|| {
+                            diagnostic(
+                                ScriptErrorPhase::Limit,
+                                "PREAMBLE_DATA_LIMIT",
+                                "Selected preamble data exceeds 128 KiB.",
+                            )
+                        })?;
+                    library.data = Some(snapshot.values.clone());
+                }
+                snapshots.insert(library.id.clone(), snapshot);
+            }
+        }
         loop {
             let deadline = budget.deadline();
             if signal.is_cancelled()
@@ -1204,10 +1266,12 @@ impl ScriptInvocations {
                                 let disclosures = evidence.disclosures.clone();
                                 move || disclosures.iter().all(|guard| guard())
                             });
+                            let change = preamble_write(&mut snapshots, &other)?;
                             let denial = RefCell::new(None);
                             let outcome = self
                                 .ports
                                 .call(ScriptHostRequest {
+                                    preamble: change.as_ref().map(|(snapshot, _, _)| &**snapshot),
                                     pending_chat_data: state
                                         .zip(chat_data)
                                         .filter(|_| changes_state(&other))
@@ -1244,7 +1308,15 @@ impl ScriptInvocations {
                             if let Some(notify) = outcome.after_result {
                                 evidence.after_result.push(notify);
                             }
-                            outcome.answer?
+                            let answer = outcome.answer?;
+                            if let Some((snapshot, key, value)) = change {
+                                if let Some(value) = value {
+                                    snapshot.values.insert(key, value);
+                                } else {
+                                    snapshot.values.remove(&key);
+                                }
+                            }
+                            answer
                         }
                     };
                     request.answers.push(ScriptAnswer {
@@ -1419,6 +1491,12 @@ fn syntax_name<'a>(
 
 fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
     use ScriptSyntaxConstruct as Construct;
+    if matches!(
+        name,
+        Some("get_preamble_data" | "set_preamble_data" | "delete_preamble_data")
+    ) {
+        return "Preamble data functions work only inside a script preamble.".into();
+    }
     const UNAVAILABLE: &str = "Use the functions and methods in your instructions instead.";
     const TYPES: &str =
         "Call results have the documented types. Compare their values directly instead.";
@@ -1673,6 +1751,9 @@ fn step_failure(
                 .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
             error
         }
+        (ScriptErrorCode::InvalidArgument, Some(ScriptFailureDetail::MissingPreambleKey { key })) => diagnostic(
+            Phase::Runtime, "PREAMBLE_DATA_MISSING", &format!("Preamble key {key:?} is missing. Supply a default."),
+        ),
         (ScriptErrorCode::InvalidArgument, _) => invalid(
             "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.".into(),
         ),

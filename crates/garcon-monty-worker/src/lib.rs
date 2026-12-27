@@ -137,6 +137,13 @@ impl Engine {
             } => {
                 libraries = selected;
                 let mut vars = vec![("args", value::input(args)?)];
+                if !libraries.is_empty() {
+                    let data = libraries
+                        .iter_mut()
+                        .map(|library| library.data.take().unwrap_or_default())
+                        .collect::<Vec<_>>();
+                    vars.push(("_g_preambles", value::input(serde_json::json!(data))?));
+                }
                 if let Some(saved) = chat_data {
                     vars.push(("chat_data", value::initial_chat_data(saved)?));
                 }
@@ -367,6 +374,12 @@ impl Engine {
         }
         .filter(ScriptFailureDetail::is_valid);
         match text(0) {
+            Some("missing-key") => Failure {
+                code: Code::InvalidArgument,
+                detail: name
+                    .map(|key| ScriptFailureDetail::MissingPreambleKey { key: key.into() })
+                    .filter(ScriptFailureDetail::is_valid),
+            },
             Some("limit") => Code::DataLimit.into(),
             Some("result") => Failure {
                 code: Code::InvalidResult,

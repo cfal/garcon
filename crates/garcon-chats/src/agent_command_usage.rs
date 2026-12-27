@@ -102,6 +102,7 @@ enum ScriptOperationFamily {
     ReplyParent,
     WatchTurns,
     ArchiveChildChat,
+    PreambleData,
     Stop,
     Delete,
     Send,
@@ -135,6 +136,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::GetTurn(_)
             | ScriptCall::WatchChildTurns(_)
             | ScriptCall::GetChildTurn(_) => Self::WatchTurns,
+            ScriptCall::SetPreambleData { .. } | ScriptCall::DeletePreambleData { .. } => {
+                Self::PreambleData
+            }
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,

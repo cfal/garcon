@@ -156,7 +156,29 @@ def _g_turn(value):
         _g_fail("invalid")
     return {"chat_id": value["chat_id"], "turn_id": value["turn_id"]}
 
-def _g_script_site(line, column, name, positional):
+def _g_copy(value):
+    if type(value) is list:
+        return [_g_copy(item) for item in value]
+    if type(value) is dict:
+        return {key: _g_copy(value[key]) for key in value}
+    return value
+
+def _g_read_data(data, key=_g_silent, default=_g_silent):
+    if key is _g_silent:
+        if default is not _g_silent:
+            _g_fail("arguments", "get_preamble_data")
+        return _g_copy(data)
+    if type(key) is not str or not key or len(key.encode()) > 128 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in key):
+        _g_fail("arguments", "get_preamble_data")
+    if default is not _g_silent:
+        _g_check(default, [_g_limit], 0)
+    if key in data:
+        return _g_copy(data[key])
+    if default is _g_silent:
+        _g_fail("missing-key", key)
+    return _g_copy(default)
+
+def _g_script_site(line, column, name, positional, data=None):
     def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
@@ -171,7 +193,14 @@ def _g_script_site(line, column, name, positional):
             kwargs["turn"] = _g_turn(kwargs["turn"])
         elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
             kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
-        result = _g_call("script", name, None, [kwargs])
+        if name == "get_preamble_data":
+            result = _g_read_data(data, **kwargs)
+        else:
+            result = _g_call("script", name, None, [kwargs])
+            if name == "set_preamble_data":
+                data[kwargs["key"]] = _g_copy(kwargs["value"])
+            elif name == "delete_preamble_data":
+                data.pop(kwargs["key"], None)
         _g_location[0] = 1
         _g_location[1] = 1
         return result

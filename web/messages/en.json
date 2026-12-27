@@ -3722,6 +3722,7 @@
 	"script_permissions_always_allowed_hint": "Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.",
 	"script_permissions_ceiling_off_notice": "Script is Off for this executor or launch limit, so these choices have no effect until it is turned on.",
 	"script_permissions_rule_run_child_chats": "Start, resume and stop child chats",
+	"script_permissions_rule_preamble_data": "Change preamble data across chats",
 	"script_permissions_rule_archive_child_chat": "Archive child chats",
 	"script_permissions_rule_delete_child_chat": "Delete child chats",
 	"script_permissions_rule_run_chats": "Start, resume and stop any chat",

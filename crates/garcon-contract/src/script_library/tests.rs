@@ -564,12 +564,14 @@ fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(),
         },
         libraries: vec![
             ScriptLibrary {
+                data: None,
                 id: "a".into(),
                 group: "default".into(),
                 source: "x".repeat(total / 2),
                 exports: vec!["a".into()],
             },
             ScriptLibrary {
+                data: None,
                 id: "b".into(),
                 group: "default".into(),
                 source: "x".repeat(total - total / 2),
@@ -741,4 +743,71 @@ fn layout_does_not_consume_or_reset_expression_limits() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn preamble_access_follows_only_reachable_helpers_and_rejects_owner_arguments() {
+    let source = r#"def change():
+    set_preamble_data("example", {"ok": True})
+def update():
+    change()
+def read():
+    return get_preamble_data()
+def remove():
+    delete_preamble_data("example")
+preamble(name="Example", groups={
+    "default":{"exports":[update]},
+    "reader":{"exports":[read]},
+    "delete":{"exports":[remove]}
+})"#;
+    let library = parse_library(source).unwrap();
+    let writer = &library.groups["default"];
+    assert!(writer.sets_data && !writer.reads_data && !writer.deletes_data);
+    let reader = &library.groups["reader"];
+    assert!(reader.reads_data && !reader.sets_data && !reader.deletes_data);
+    assert!(library.groups["delete"].deletes_data);
+    assert!(
+        parse_library(&source.replace("get_preamble_data()", "get_preamble_data(id='other')"))
+            .is_err()
+    );
+    assert!(
+        parse_library(&source.replace("delete_preamble_data(", "delete_preamble_data('other', "))
+            .is_err()
+    );
+}
+
+#[test]
+fn selected_data_is_limited_to_128_kib() {
+    use crate::script::{SCRIPT_VERSION, ScriptProfile, ScriptStepRequest, ScriptValue};
+    let library = parse_library(
+        r#"def read(): return get_preamble_data()
+preamble(name="Example", groups={"default":{"exports":[read]}})"#,
+    )
+    .unwrap();
+    let mut request = ScriptStepRequest {
+        version: SCRIPT_VERSION,
+        source: "return read()".into(),
+        profile: ScriptProfile::Interactive {
+            chat_data: None,
+            args: None,
+        },
+        libraries: vec![],
+        answers: vec![],
+    };
+    for id in ["one", "two"] {
+        let mut selected = library.select(id, "default").unwrap();
+        selected.data = Some(
+            [
+                ("a".into(), ScriptValue::String("a".repeat(32766))),
+                ("b".into(), ScriptValue::String("b".repeat(32753))),
+            ]
+            .into(),
+        );
+        request.libraries.push(selected);
+    }
+    assert!(request.validate().is_ok());
+    let mut extra = library.select("three", "default").unwrap();
+    extra.data = Some(Default::default());
+    request.libraries.push(extra);
+    assert!(request.validate().is_err());
 }

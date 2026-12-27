@@ -28,7 +28,7 @@ pub fn render_script_preamble(
         return None;
     }
     let mut examples = String::new();
-    for function in Call::all() {
+    for function in Call::all().filter(|function| !function.preamble_only()) {
         let available = match function {
             Call::SearchTranscripts => availability.transcript_search,
             Call::Ticket(_) => availability.tickets,
@@ -110,6 +110,7 @@ struct Example {
 
 fn example(function: Call) -> Example {
     let (arguments, meaning) = match function {
+        Call::GetPreambleData | Call::SetPreambleData | Call::DeletePreambleData => unreachable!(),
         Call::ChatId => ("()", "Get the current chat ID."),
         Call::SendMessage => (
             "('1700000000000001', 'Synthetic update')",
@@ -467,6 +468,7 @@ mod tests {
     #[test]
     fn each_call_follows_only_its_own_rule() {
         let groups: [(&[Key], &[&str]); Key::ALL.len()] = [
+            (&[Key::PreambleData], &[]),
             (
                 &[Key::RunChildChats],
                 &[

@@ -193,6 +193,37 @@ Use disposable chats and review the script results after each block.
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
 
+## Share settings across chats
+
+Only code defined in a script preamble can use these functions. Helpers and
+exported functions use their defining preamble, even when called from an
+ordinary block. Every group shares the same data.
+
+```python
+def oracle():
+    return get_preamble_data("profile:oracle", default=["review"])
+
+def choose(profile):
+    set_preamble_data("profile:oracle", [profile])
+
+def reset():
+    delete_preamble_data("profile:oracle")
+```
+
+Keep defaults in code. A read returns a copy of the value, or of the whole
+dictionary when called without arguments. A missing key without a default
+raises an error. Reads use the initial snapshot plus this block’s successful
+writes and do not count against the 16 calls. Each set or delete counts once.
+Deleting a missing key succeeds. A changed key fails with
+`PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
+
+Use keys of 1 to 128 UTF-8 bytes without control characters. Encoded JSON
+values may use 32 KiB each and 64 KiB together including keys. A block may
+load 128 KiB across selected groups that read data. The same value types as
+`chat_data` apply. The controller stores plain text in
+`preambles/<id>/data.json`. Editing or renaming a preamble preserves it.
+Deleting the preamble removes it. Export and import carry only code.
+
 ## Preamble data API
 
 Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a

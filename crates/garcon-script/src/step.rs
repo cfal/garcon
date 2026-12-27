@@ -100,7 +100,10 @@ fn replay(call: &ScriptCall, answer: &ScriptAnswer) -> Result<Json, Failure> {
             .and_then(|v| {
                 if (matches!(
                     call,
-                    ScriptCall::ReadChat(_) | ScriptCall::GetChildWorkflow { .. }
+                    ScriptCall::ReadChat(_)
+                        | ScriptCall::GetChildWorkflow { .. }
+                        | ScriptCall::SetPreambleData { .. }
+                        | ScriptCall::DeletePreambleData { .. }
                 ) || crate::results::plain_data(&v, 0))
                     && script_fits_encoded(&v, SCRIPT_MAX_VALUE_BYTES)
                 {
@@ -345,7 +348,8 @@ fn evaluate(
                         else {
                             return Err(refused().into());
                         };
-                        let call = parse_call(function, fields).ok_or_else(refused)?;
+                        let call = parse_call(function, fields, library_id.as_deref())
+                            .ok_or_else(refused)?;
                         let Some(answer) = request.answers.get(index) else {
                             let chat_data = chat_data
                                 .map(serde_json::from_value)

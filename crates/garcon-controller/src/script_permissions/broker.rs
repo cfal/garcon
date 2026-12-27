@@ -142,10 +142,11 @@ impl ScriptPolicyError {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptApprovalMode {
     Policy,
     BroaderChat,
+    Once,
     ExactTarget,
 }
 
@@ -300,7 +301,7 @@ impl ScriptApprovalBroker {
                     ScriptApprovalMode::Policy | ScriptApprovalMode::BroaderChat => {
                         self.matching_grant(policy, &operation)
                     }
-                    ScriptApprovalMode::ExactTarget => None,
+                    ScriptApprovalMode::ExactTarget | ScriptApprovalMode::Once => None,
                 };
                 if let Some(grant) = grant {
                     (Some(grant), false)
@@ -390,8 +391,10 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session = mode != ScriptApprovalMode::ExactTarget
-                && operation.session_scope().is_some()
+            let allows_session = !matches!(
+                mode,
+                ScriptApprovalMode::ExactTarget | ScriptApprovalMode::Once
+            ) && operation.session_scope().is_some()
                 && has_grant_capacity(&state, chat_id);
             state.pending.insert(
                 chat_id.clone(),

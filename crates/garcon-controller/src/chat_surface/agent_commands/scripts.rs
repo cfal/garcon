@@ -10,9 +10,9 @@ use garcon_chats::{
     agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget, ScriptDisclosureGuard,
-        ScriptHostOutcome, ScriptHostRequest, ScriptInvocation, ScriptInvocationOrigin,
-        ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
+        MAX_COMMANDS_PER_INPUT, PreambleSnapshot, ScriptAdmission, ScriptBudget,
+        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocation,
+        ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -654,6 +654,24 @@ impl ScriptInvocationPorts for Ports {
         self.scope.chat_id_denial(origin)
     }
 
+    async fn preamble_snapshot(
+        &self,
+        library: &ScriptLibrary,
+    ) -> ExecutorResult<Option<PreambleSnapshot>> {
+        let store = &self.scope.preambles;
+        let Some(access) = store.data_access(library) else {
+            return Ok(None);
+        };
+        let values = store.preamble_values(&library.id).await?;
+        Ok(Some(PreambleSnapshot {
+            title: access.title,
+            reads: access.reads,
+            sets: access.sets,
+            deletes: access.deletes,
+            values,
+        }))
+    }
+
     fn allows_chat_data(&self, origin: &ScriptInvocationOrigin) -> bool {
         self.scope.allows(origin)
     }
@@ -1197,6 +1215,7 @@ mod reply_chain_tests {
         let b = "22f8bee9-2e21-4ba1-83e2-c72cc3c19f94";
         let text = "4b391f3c-dbad-4f46-8b51-640778aff299";
         let libraries = [(a, "default"), (b, "member")].map(|(id, group)| ScriptLibrary {
+            data: None,
             id: id.into(),
             group: group.into(),
             source: String::new(),

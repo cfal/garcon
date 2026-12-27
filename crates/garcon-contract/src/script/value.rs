@@ -9,7 +9,7 @@ use super::{SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES};
 
 pub type ScriptObject = BTreeMap<String, ScriptValue>;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum ScriptValue {
     Bool(bool),

@@ -1555,6 +1555,7 @@ fn check_failure_column(event: Event, number: u32, line: &str) {
 
 fn library(id: &str, source: &str, export: &str) -> ScriptLibrary {
     ScriptLibrary {
+        data: None,
         id: id.into(),
         group: "member".into(),
         source: source.into(),

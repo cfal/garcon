@@ -34,6 +34,7 @@ class Rules(TypedDict):
     workflows: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
+    preamble_data: NotRequired[Rule]
 
 ScriptPermissions = Literal["off", "read-only", "standard", "privileged"] | Rules
 
@@ -627,6 +628,9 @@ class LinkActivity(Activity, TicketLink):
 class TicketHistory(SequencePage):
     items: list[Creation | Modification | CommentActivity | LinkActivity]
 
+def get_preamble_data(key: str = ..., *, default: Value = ...) -> Value: ...
+def set_preamble_data(key: str, value: Value) -> None: ...
+def delete_preamble_data(key: str) -> None: ...
 def chat_id() -> str: ...
 @overload
 def start_chat(

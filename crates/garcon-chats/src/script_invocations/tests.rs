@@ -1053,6 +1053,7 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
             let mut chat = origin("run");
             chat.libraries = Some(
                 vec![garcon_contract::script_library::ScriptLibrary {
+                    data: None,
                     id: "team".into(),
                     group: "default".into(),
                     exports: vec!["report".into()],
@@ -2040,4 +2041,31 @@ fn unknown_call_refusal_points_to_instructions_without_name_suggestions() {
             );
         }
     }
+}
+
+#[test]
+fn executor_cannot_write_for_another_preamble_or_a_group_without_that_operation() {
+    let mut snapshots = HashMap::from([(
+        "selected".into(),
+        PreambleSnapshot {
+            title: "Example".into(),
+            reads: true,
+            sets: false,
+            deletes: true,
+            values: ScriptObject::new(),
+        },
+    )]);
+    for id in ["other", "selected"] {
+        let call = ScriptCall::SetPreambleData {
+            id: id.into(),
+            key: "key".into(),
+            value: ScriptValue::Bool(true),
+        };
+        assert!(preamble_write(&mut snapshots, &call).is_err());
+    }
+    let delete = ScriptCall::DeletePreambleData {
+        id: "selected".into(),
+        key: "key".into(),
+    };
+    assert!(preamble_write(&mut snapshots, &delete).unwrap().is_some());
 }

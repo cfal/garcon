@@ -346,6 +346,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
             i += 1;
         }
         ScriptLibrary {
+            data: None,
             id: id.into(),
             group: "default".into(),
             source,
@@ -385,4 +386,77 @@ fn library_errors_beyond_65536_lines_are_reported_on_that_library_line() {
     location(&script, ScriptErrorCode::Runtime, TEAM, 66_000);
     script.source = "return host_error()".into();
     location(&script, ScriptErrorCode::InvalidArgument, TEAM, 66_002);
+}
+
+#[test]
+fn preamble_data_belongs_to_the_library_and_changes_at_the_write() {
+    let source = r#"def helper():
+    before = get_preamble_data("count", default=0)
+    set_preamble_data("count", before + 1)
+    return [before, get_preamble_data("count")]
+def increment():
+    return helper()
+preamble(name="Example", groups={"default":{"exports":[increment]}, "second":{"exports":[increment]}})"#;
+    let other = r#"def read_other():
+    return get_preamble_data("count", default=0)
+preamble(name="Other", groups={"default":{"exports":[read_other]}})"#;
+    for group in ["default", "second"] {
+        let mut script = request(
+            "return [increment(), read_other()]",
+            vec![
+                selected(source, TEAM, group),
+                selected(other, PANEL, "default"),
+            ],
+        );
+        record(
+            &mut script,
+            json!({"kind":"set_preamble_data","id":TEAM,"key":"count","value":1}),
+            json!({"kind":"preamble_data"}),
+        );
+        let reply = evaluate(&script);
+        let ScriptStepReply::Done { result, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["value"],
+            json!([[0, 1], 0])
+        );
+    }
+}
+
+#[test]
+fn ordinary_blocks_cannot_access_preamble_data() {
+    for source in [
+        "get_preamble_data()",
+        "set_preamble_data('x', 1)",
+        "delete_preamble_data('x')",
+    ] {
+        assert!(matches!(
+            evaluate(&request(source, vec![])),
+            ScriptStepReply::Failed {
+                code: ScriptErrorCode::Syntax,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn reads_copy_nested_values_without_using_the_call_budget() {
+    let source = r#"def read():
+    for i in range(18):
+        copy = get_preamble_data()
+        copy["items"].append(i)
+    return get_preamble_data("items")
+preamble(name="Example", groups={"default":{"exports":[read]}})"#;
+    let mut library = selected(source, TEAM, "default");
+    library.data = Some(serde_json::from_value(json!({"items":[1]})).unwrap());
+    let reply = evaluate(&request("return read()", vec![library]));
+    assert_eq!(
+        reply,
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(serde_json::from_value(json!([1])).unwrap()),
+            chat_data: None,
+        }
+    );
 }
