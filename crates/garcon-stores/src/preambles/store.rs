@@ -46,7 +46,7 @@ const FILE_VERSION: u8 = 3;
 #[serde(rename_all = "camelCase")]
 struct PreamblesFile {
     #[serde(skip)]
-    broken: std::collections::HashMap<String, files::Broken>,
+    broken: std::collections::HashMap<String, String>,
     version: u8,
     revision: u64,
     preambles: Vec<Preamble>,
@@ -156,7 +156,10 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
         .and_then(JsSafeU64::from_f64)
         .ok_or("preambles.json is invalid")?
         .get();
-    let preambles = parse_active(&value["preambles"])?;
+    let preambles = parse_active(
+        &value["preambles"],
+        version.and_then(json::as_number) == Some(3.0),
+    )?;
     let retired_preamble_ids = if migrated {
         Vec::new()
     } else {
@@ -190,7 +193,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     Ok(file)
 }
 
-fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
+fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
     const INVALID_PATH: &str = "preambles.json contains a non-canonical project path";
     let items = raw
         .as_array()
@@ -199,9 +202,13 @@ fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
     let mut ids = HashSet::new();
     let mut preambles = Vec::with_capacity(items.len());
     for item in items {
-        let preamble = normalize_stored_preamble(item)
-            .filter(|preamble| !ids.contains(&preamble.id))
-            .ok_or("preambles.json contains an invalid preamble")?;
+        let preamble = if metadata {
+            garcon_contract::preambles::normalize_preamble_metadata(item)
+        } else {
+            normalize_stored_preamble(item)
+        }
+        .filter(|preamble| !ids.contains(&preamble.id))
+        .ok_or("preambles.json contains an invalid preamble")?;
         super::scripts::validate_definition(&preamble.definition)?;
         if let PreambleScope::ProjectPaths { rules } = &preamble.definition.scope {
             for (index, rule) in rules.iter().enumerate() {
@@ -367,24 +374,31 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                let mut file = if json::as_number(&value["version"]) == Some(3.0) {
-                    files::restore(&path, &mut value, writer.as_ref()).await?
-                } else {
-                    parse_file(&value)?
-                };
-                if composition_violation(&file.preambles)?.is_some() {
-                    return Err(
-                        "preambles.json contains an invalid combined preamble composition".into(),
-                    );
+                match json::as_number(&value["version"]) {
+                    Some(3.0) => files::restore(&path, &mut value, writer.as_ref()).await?,
+                    Some(version @ (1.0 | 2.0)) => {
+                        let mut file = parse_file(&value)?;
+                        if composition_violation(&file.preambles)?.is_some() {
+                            return Err(
+                                "preambles.json contains an invalid combined preamble composition"
+                                    .into(),
+                            );
+                        }
+                        if let Err(error) = files::convert(
+                            writer.as_ref(),
+                            &path,
+                            version as u8,
+                            raw.as_bytes(),
+                            &file,
+                        )
+                        .await
+                        {
+                            file.freeze(format!("Cannot convert {}. {error}", path.display()));
+                        }
+                        file
+                    }
+                    _ => parse_file(&value)?,
                 }
-                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"])
-                    && let Err(error) =
-                        files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
-                            .await
-                {
-                    file.freeze(format!("Cannot convert {}. {error}", path.display()));
-                }
-                file
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
             Err(error) => return Err(error.into()),
@@ -455,28 +469,8 @@ impl PreambleStore {
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
-            text_errors: file
-                .broken
-                .iter()
-                .filter_map(|(id, issue)| {
-                    issue
-                        .text_error
-                        .as_ref()
-                        .map(|message| (id.clone(), message.clone()))
-                })
-                .collect(),
             revision: file.revision,
-            preambles: file
-                .preambles
-                .iter()
-                .cloned()
-                .map(|mut entry| {
-                    if let Some(issue) = file.broken.get(&entry.id) {
-                        entry.definition.content.clone_from(&issue.preserved);
-                    }
-                    entry
-                })
-                .collect(),
+            preambles: file.preambles.clone(),
         })
     }
 

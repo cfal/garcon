@@ -54,7 +54,7 @@
 		projectDraftSelection({
 			draftIds,
 			savedProjection: projection,
-			catalog: catalog.snapshot ?? { preambles: [] },
+			catalog: { preambles: catalog.preambles, revision: catalog.snapshot?.revision ?? 0 },
 			executorId,
 			canonicalProjectPath,
 		}),

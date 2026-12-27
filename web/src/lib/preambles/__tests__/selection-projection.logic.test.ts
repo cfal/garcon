@@ -25,14 +25,12 @@ function preamble(id: PreambleId, overrides: Partial<Preamble> = {}): Preamble {
 }
 
 describe('projectDraftSelection', () => {
-	it('reports broken text and scripts as unavailable even with source retained', () => {
+	it('reports masked text and scripts as unavailable', () => {
 		const result = projectDraftSelection({
 			draftIds: [ID_A, ID_B],
 			savedProjection: null,
 			catalog: {
-				preambles: [preamble(ID_A), preamble(ID_B, { content: '', script: 'source' })],
-				textErrors: { [ID_A]: 'Combined limit' },
-				scriptErrors: { [ID_B]: 'Combined limit' },
+				preambles: [preamble(ID_A, { content: '' }), preamble(ID_B, { content: '', script: '' })],
 			},
 			canonicalProjectPath: '/repo',
 		});

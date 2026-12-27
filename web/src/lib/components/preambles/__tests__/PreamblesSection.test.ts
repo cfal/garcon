@@ -144,7 +144,7 @@ describe('PreamblesSection', () => {
 			},
 		});
 
-		const errors = document.querySelectorAll('[data-slot="preamble-row-script-error"]');
+		const errors = document.querySelectorAll('[data-slot="preamble-row-error"]');
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
