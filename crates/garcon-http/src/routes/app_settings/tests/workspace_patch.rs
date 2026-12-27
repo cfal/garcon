@@ -117,6 +117,16 @@ impl RemoteSettingsSource for SelectionHost {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for SelectionHost {
+    fn admit_telegram_change(&self) -> WriteAdmission {
+        panic!("this request does not change Telegram notifications")
+    }
+
+    async fn telegram_changes_settled(&self) {}
+
+    async fn enable_telegram(&self, _: u64, _: &Map<String, Value>) -> ExecutorResult<()> {
+        panic!("this request does not enable Telegram notifications")
+    }
+
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
@@ -237,7 +247,10 @@ impl RemoteSettingsSource for SearchHost {
                 recipient_display_name: None,
                 recipient_linked: false,
                 pending_link: false,
-                link_url: None,
+                pending_link_id: None,
+                revision: 0,
+                storage_unavailable: false,
+                bot_token_unreadable: false,
             },
         })
     }
@@ -245,6 +258,16 @@ impl RemoteSettingsSource for SearchHost {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for SearchHost {
+    fn admit_telegram_change(&self) -> WriteAdmission {
+        panic!("this request does not change Telegram notifications")
+    }
+
+    async fn telegram_changes_settled(&self) {}
+
+    async fn enable_telegram(&self, _: u64, _: &Map<String, Value>) -> ExecutorResult<()> {
+        panic!("this request does not enable Telegram notifications")
+    }
+
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {

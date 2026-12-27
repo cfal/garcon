@@ -1,3 +1,4 @@
+use garcon_remote_client::executor_manager::ApiProviderCredentialAuthority;
 use garcon_stores::api_providers::access::ApiProviderAccess;
 
 use super::super::ChatReadSurface;
@@ -18,19 +19,7 @@ pub(super) async fn start_foundation(
         executor_config: config,
         provider_access: provider_access.clone(),
         local,
-        resolve_credential: Rc::new(move |executor, protocols, request| {
-            let access = provider_access.clone();
-            Box::pin(async move {
-                if request.signal.is_cancelled() {
-                    return Err(abort_error());
-                }
-                Ok(Some(access.resolve_integration_credential(
-                    &executor,
-                    &request.reference,
-                    &protocols,
-                )?))
-            })
-        }),
+        credentials: Rc::new(ApiProviderCredentialAuthority::new(provider_access)),
     })
     .await
 }

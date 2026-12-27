@@ -14,9 +14,8 @@ use tokio::{
 use super::{Controller, ControllerOptions, SHUTDOWN_TIMEOUT, StartupStores, config, for_test};
 use crate::telegram::testing::{TelegramScript, scripted};
 
-const TOKEN: &str = r#"{"botToken":"123:token"}"#;
-const LINK: &str = "/app/telegram/recipient/link";
-const RESOLVE: &str = "/app/telegram/recipient/resolve";
+const TOKEN: &str = r#"{"botToken":"123:token","expectedRevision":0}"#;
+const LINK: &str = "/app/telegram/recipient/link?expectedRevision=1";
 
 impl StartupStores for Rc<WriteGate> {
     async fn telegram(
@@ -91,6 +90,15 @@ async fn exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> 
     response
 }
 
+fn resolve_path(notifications: &Path) -> String {
+    let stored = parse(&std::fs::read_to_string(notifications).unwrap()).unwrap();
+    let link = stored["telegram"]["pendingLinkId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    format!("/app/telegram/recipient/resolve?linkId={link}")
+}
+
 async fn begin_link(address: SocketAddr) -> String {
     let stored = exchange(address, "PUT", "/app/telegram/token", TOKEN).await;
     assert!(stored.starts_with("HTTP/1.1 200 "), "{stored}");
@@ -134,7 +142,7 @@ async fn shutdown_ends_a_parked_link_poll_inside_the_bound_and_writes_nothing_af
             let code = begin_link(address).await;
             let before = tokio::fs::read(&notifications).await.unwrap();
 
-            let client = parked(address, "POST", RESOLVE).await;
+            let client = parked(address, "POST", &resolve_path(&notifications)).await;
             tokio::time::timeout(Duration::from_secs(3), &mut hold.reached)
                 .await
                 .unwrap()
@@ -184,7 +192,7 @@ async fn shutdown_drains_an_admitted_telegram_write_before_releasing_the_lease()
             script.answer("getUpdates", start_update(&code));
 
             let mut hold = gate.hold_next_write();
-            let client = parked(address, "POST", RESOLVE).await;
+            let client = parked(address, "POST", &resolve_path(&notifications)).await;
             tokio::time::timeout(Duration::from_secs(3), &mut hold.reached)
                 .await
                 .unwrap()

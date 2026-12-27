@@ -1,18 +1,21 @@
 use garcon_contract::js_safe_u64::JsSafeU64;
 use std::rc::Rc;
 
+use garcon_base::sensitive::SensitiveString;
 use garcon_contract::{
     agent_execution::AgentCredentialReference,
-    api_providers::{ApiProtocol, is_api_provider_id},
+    api_providers::{ApiProtocol, ApiProviderAssignments, is_api_provider_id},
     error_codes::ErrorCode,
     executors::is_executor_id,
 };
 use garcon_interface::{
     domain_error::DomainError,
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+    execution_runtime::ApiProviderDiscoveryTarget,
     host::AgentResolvedCredential,
 };
 use serde_json::Value;
+use url::Url;
 
 use super::Result;
 use super::assignments::{ApiProviderAssignmentStore, AssertAssignmentCurrent};
@@ -112,12 +115,90 @@ impl ApiProviderAccess {
         Ok((profile, selected))
     }
 
-    pub fn resolve_integration_credential(
-        &self,
+    pub async fn resolve_integration_credential(
+        self: &Rc<Self>,
         executor: &str,
         reference: &AgentCredentialReference,
         supported_protocols: &[ApiProtocol],
-    ) -> Result<AgentResolvedCredential> {
+    ) -> Result<CredentialRelease<AgentResolvedCredential>> {
+        let captured = self.capture_credentials(executor, reference)?;
+        if !supported_protocols.contains(&captured.endpoint.protocol) {
+            return Err(AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                "This integration does not support the provider endpoint protocol.",
+                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+            )
+            .into());
+        }
+        let secrets = self
+            .store
+            .read_endpoint_secrets(&captured.profile.id, &captured.endpoint)
+            .await
+            .map_err(credential_error)?;
+        let current = self.release_guard(executor, reference, captured)?;
+        Ok(CredentialRelease {
+            value: AgentResolvedCredential {
+                api_key: secrets
+                    .api_key
+                    .map(|key| key.expose().to_owned())
+                    .unwrap_or_default(),
+                headers: secrets
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.expose().to_owned()))
+                    .collect(),
+            },
+            current,
+        })
+    }
+
+    pub async fn resolve_saved_discovery_credential(
+        self: &Rc<Self>,
+        executor: &str,
+        reference: &AgentCredentialReference,
+        target: &ApiProviderDiscoveryTarget,
+    ) -> Result<CredentialRelease<SensitiveString>> {
+        let captured = self.capture_credentials(executor, reference)?;
+        let mismatch = |message: &str| -> StoreError {
+            AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                message,
+                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+            )
+            .into()
+        };
+        if captured.endpoint.protocol != target.protocol || !target.model_discovery.sends_api_key()
+        {
+            return Err(mismatch(
+                "Saved credential does not match this discovery request.",
+            ));
+        }
+        if captured.profile.proxy != target.proxy {
+            return Err(mismatch(
+                "Save the proxy change before testing with the saved key.",
+            ));
+        }
+        if !same_origin(&captured.endpoint.base_url, &target.base_url) {
+            return Err(mismatch("Enter the API key for this base URL."));
+        }
+        let api_key = self
+            .store
+            .read_endpoint_api_key(&captured.profile.id, &captured.endpoint)
+            .await
+            .map_err(credential_error)?
+            .ok_or_else(|| mismatch("This provider has no saved API key."))?;
+        let current = self.release_guard(executor, reference, captured)?;
+        Ok(CredentialRelease {
+            value: api_key,
+            current,
+        })
+    }
+
+    fn capture_credentials(
+        &self,
+        executor: &str,
+        reference: &AgentCredentialReference,
+    ) -> Result<CapturedCredentials> {
         if !is_valid_id(&reference.api_provider_id)
             || !is_valid_id(&reference.endpoint_id)
             || reference.revision < 1
@@ -130,7 +211,7 @@ impl ApiProviderAccess {
             )
             .into());
         }
-        let (_, endpoint) = self
+        let (profile, endpoint) = self
             .require(
                 executor,
                 &reference.api_provider_id,
@@ -138,18 +219,48 @@ impl ApiProviderAccess {
                 Some(reference.revision),
             )
             .map_err(credential_error)?;
-        if !supported_protocols.contains(&endpoint.protocol) {
+        Ok(CapturedCredentials {
+            profile,
+            endpoint,
+            grant: self
+                .assignments
+                .grant_revision(executor, &reference.api_provider_id),
+        })
+    }
+
+    fn release_guard(
+        self: &Rc<Self>,
+        executor: &str,
+        reference: &AgentCredentialReference,
+        captured: CapturedCredentials,
+    ) -> Result<Rc<dyn Fn() -> bool>> {
+        let current: Rc<dyn Fn() -> bool> = Rc::new({
+            let access = Rc::downgrade(self);
+            let (executor, reference) = (executor.to_owned(), reference.clone());
+            move || {
+                access.upgrade().is_some_and(|access| {
+                    access
+                        .capture_credentials(&executor, &reference)
+                        .is_ok_and(|now| {
+                            now.grant == captured.grant
+                                && now.endpoint.credential_references()
+                                    == captured.endpoint.credential_references()
+                                && now.endpoint.protocol == captured.endpoint.protocol
+                                && now.endpoint.base_url == captured.endpoint.base_url
+                                && now.profile.proxy == captured.profile.proxy
+                        })
+                })
+            }
+        });
+        if !current() {
             return Err(AgentCallError::with_code(
                 AgentDeliveryOutcome::Rejected,
-                "This integration does not support the provider endpoint protocol.",
-                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+                "Provider configuration changed. Refresh and try again.",
+                AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
             )
             .into());
         }
-        Ok(AgentResolvedCredential {
-            kind: "api-key".into(),
-            value: endpoint.api_key,
-        })
+        Ok(current)
     }
 
     pub async fn assign(
@@ -173,11 +284,69 @@ impl ApiProviderAccess {
             .await
     }
 
+    pub(super) fn configured_assignments(&self) -> Result<ApiProviderAssignments> {
+        let mut snapshot = self.assignments.snapshot()?;
+        snapshot
+            .assignments
+            .retain(|executor, _| (self.executor_exists)(executor));
+        Ok(snapshot)
+    }
+
+    pub fn provider_executors(&self, provider: &str) -> Result<Vec<String>> {
+        let mut executors: Vec<_> = self
+            .configured_assignments()?
+            .assignments
+            .into_iter()
+            .filter(|(_, providers)| providers.iter().any(|id| id == provider))
+            .map(|(executor, _)| executor)
+            .collect();
+        executors.sort();
+        Ok(executors)
+    }
+
+    pub(super) async fn revoke_unselected(
+        &self,
+        provider: String,
+        selected: &[String],
+        expected: &[String],
+    ) -> Result<()> {
+        for executor in selected {
+            self.assert_executor(executor)?;
+        }
+        let current = self.provider_executors(&provider)?;
+        if current != expected {
+            return Err(configuration_changed().into());
+        }
+        if current.iter().all(|executor| selected.contains(executor)) {
+            return Ok(());
+        }
+        let retained = still_selected(&current, selected);
+        self.assignments
+            .set_provider_executors(provider, retained)
+            .await
+            .map_err(|error| {
+                if let Err(unavailable) = self.assignments.snapshot() {
+                    return unavailable;
+                }
+                if error.domain_error().is_some() {
+                    return error;
+                }
+                DomainError::new(
+                    ErrorCode::API_PROVIDER_CREDENTIAL_NOT_SAVED,
+                    "Executor access could not be removed, so the provider was not saved.",
+                    503,
+                    false,
+                )
+                .into()
+            })
+    }
+
     pub async fn set_assignments(
         self: &Rc<Self>,
         provider: String,
         executors: Vec<String>,
         revision: i64,
+        expected: Vec<String>,
     ) -> Result<()> {
         let access = self.clone();
         self.store
@@ -188,7 +357,8 @@ impl ApiProviderAccess {
                 let profile = store
                     .get_api_provider(&provider)?
                     .ok_or_else(provider_not_found)?;
-                if profile.revision != revision {
+                if profile.revision != revision || access.provider_executors(&provider)? != expected
+                {
                     return Err(configuration_changed().into());
                 }
                 access
@@ -215,6 +385,32 @@ impl ApiProviderAccess {
                     .await
             })
             .await
+    }
+}
+
+pub(super) fn still_selected(executors: &[String], selected: &[String]) -> Vec<String> {
+    executors
+        .iter()
+        .filter(|executor| selected.contains(executor))
+        .cloned()
+        .collect()
+}
+
+pub struct CredentialRelease<T> {
+    pub value: T,
+    pub current: Rc<dyn Fn() -> bool>,
+}
+
+struct CapturedCredentials {
+    profile: StoredApiProvider,
+    endpoint: StoredApiProviderEndpoint,
+    grant: Option<i64>,
+}
+
+fn same_origin(left: &str, right: &str) -> bool {
+    match (Url::parse(left), Url::parse(right)) {
+        (Ok(left), Ok(right)) => left.origin() == right.origin(),
+        _ => false,
     }
 }
 

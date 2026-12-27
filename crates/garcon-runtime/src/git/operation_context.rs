@@ -3,7 +3,11 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::path_boundary::resolve_real_within_base;
+use garcon_base::json_file_store::QUARANTINE_INFIX;
+use garcon_base::path_boundary::{
+    CASE_INSENSITIVE_PATHS, CanonicalProtectedRoots, ProtectedRoots, SecretFileScan,
+    SecretFileSearch, is_within_real_path, realpath, resolve_real_path, resolve_real_within_base,
+};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
 use garcon_interface::{
@@ -11,6 +15,7 @@ use garcon_interface::{
     diagnostics::{is_abort_error, is_timeout_error},
     resources::ExecutorResult,
 };
+use garcon_js::path::native;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
@@ -24,6 +29,7 @@ use super::git_domain_error::GitDomainError;
 use super::types::{GitCommandOptions, GitProcessError};
 
 const MIN_OPERATION_TIMEOUT: Duration = Duration::from_millis(1);
+const SECRET_SCAN_STEP_ENTRIES: usize = 4096;
 const MAX_OPERATION_TIMEOUT: Duration = Duration::from_secs(1_000_000_000);
 
 struct GitOperation {
@@ -38,6 +44,7 @@ struct GitOperation {
     closed: Cell<bool>,
     output_truncated: Cell<bool>,
     mutation_dispatched: Cell<bool>,
+    protected: RefCell<CanonicalProtectedRoots>,
 }
 
 impl GitOperation {
@@ -135,6 +142,7 @@ where
         closed: Cell::new(false),
         output_truncated: Cell::new(false),
         mutation_dispatched: Cell::new(false),
+        protected: RefCell::default(),
     });
     let timer = StopTimer(tokio::task::spawn_local({
         let scope = operation_state.clone();
@@ -284,9 +292,304 @@ pub async fn assert_git_working_path(file_path: &str) -> ExecutorResult<()> {
     if let Some(current) = current() {
         current.check_cancelled()?;
         let root = current.root.borrow().clone();
-        resolve_real_within_base(&root, file_path).await?;
+        let real = resolve_real_within_base(&root, file_path).await?;
+        current.protected.borrow().admit(real)?;
     }
     Ok(())
+}
+
+pub async fn protect_git_operation(roots: &ProtectedRoots) -> ExecutorResult<()> {
+    if let Some(current) = current() {
+        let canonical = roots.canonical().await?;
+        *current.protected.borrow_mut() = canonical;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+pub struct GitProtectedPaths {
+    toplevel: String,
+    policy: CanonicalProtectedRoots,
+}
+
+impl GitProtectedPaths {
+    pub fn contains(&self, git_path: &str) -> bool {
+        !self.policy.is_empty()
+            && self.policy.contains(&native::join(&[
+                &self.toplevel,
+                &git_path.replace('/', native::SEP),
+            ]))
+    }
+
+    pub fn covers_everything(&self) -> bool {
+        !self.policy.is_empty() && self.policy.contains(&self.toplevel)
+    }
+
+    pub fn exclusions(&self) -> Vec<String> {
+        self.exclusions_with(CASE_INSENSITIVE_PATHS)
+    }
+
+    pub fn inclusions(&self) -> Vec<String> {
+        inclusions(self.patterns())
+    }
+
+    fn exclusions_with(&self, case_insensitive: bool) -> Vec<String> {
+        let icase = if case_insensitive { ",icase" } else { "" };
+        let mut exclusions: Vec<_> = self
+            .patterns()
+            .into_iter()
+            .map(|pattern| {
+                format!(
+                    ":(top,exclude,glob{icase}){}",
+                    without_literal_prefix(&pattern, case_insensitive)
+                )
+            })
+            .collect();
+        exclusions.sort();
+        exclusions.dedup();
+        exclusions
+    }
+
+    fn patterns(&self) -> Vec<String> {
+        let mut patterns = self.secret_file_patterns();
+        for root in self.policy.subtrees() {
+            if is_within_real_path(&self.toplevel, root) {
+                let subtree = escape_glob(&self.git_relative(root));
+                if !subtree.is_empty() {
+                    patterns.push(subtree.clone());
+                }
+                patterns.push(subtree_contents(&subtree));
+            }
+        }
+        patterns
+    }
+
+    fn secret_file_patterns(&self) -> Vec<String> {
+        let mut patterns = Vec::new();
+        for scope in self.policy.secret_file_scopes() {
+            let base = if is_within_real_path(&self.toplevel, scope) {
+                let relative = self.git_relative(scope);
+                if relative.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}/", escape_glob(&relative))
+                }
+            } else if is_within_real_path(scope, &self.toplevel) {
+                String::new()
+            } else {
+                continue;
+            };
+            for family in self.policy.secret_file_families() {
+                let name = escape_glob(family.name);
+                patterns.push(format!("{base}**/{name}"));
+                patterns.push(format!("{base}**/{name}{QUARANTINE_INFIX}*"));
+                patterns.push(format!("{base}**/.{name}.*.tmp"));
+            }
+        }
+        patterns
+    }
+
+    async fn tracks_secret_file_below(
+        &self,
+        project: &str,
+        reals: &[String],
+    ) -> ExecutorResult<bool> {
+        let mut args: Vec<String> = ["ls-files", "-z", "--cached", "--full-name", "--"]
+            .map(str::to_owned)
+            .into();
+        args.extend(inclusions(self.secret_file_patterns()));
+        let output = super::run::run_git(
+            project,
+            args,
+            super::run::read_only_git_options(GitCommandOptions::default()),
+        )
+        .await?;
+        Ok(output
+            .stdout
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .any(|path| {
+                let path = native::join(&[&self.toplevel, &path.replace('/', native::SEP)]);
+                self.policy.contains(&path)
+                    && reals.iter().any(|real| is_within_real_path(real, &path))
+            }))
+    }
+
+    fn git_relative(&self, path: &str) -> String {
+        native::relative(native::SEP, &self.toplevel, path).replace(native::SEP, "/")
+    }
+}
+
+fn inclusions(patterns: Vec<String>) -> Vec<String> {
+    let icase = if CASE_INSENSITIVE_PATHS { ",icase" } else { "" };
+    patterns
+        .into_iter()
+        .map(|pattern| format!(":(top,glob{icase}){pattern}"))
+        .collect()
+}
+
+fn subtree_contents(subtree: &str) -> String {
+    if subtree.is_empty() {
+        "**".into()
+    } else {
+        format!("{subtree}/**")
+    }
+}
+
+fn without_literal_prefix(pattern: &str, case_insensitive: bool) -> String {
+    let mut characters = pattern.chars();
+    match characters.next() {
+        None | Some('*' | '?' | '[' | '\\') => pattern.to_owned(),
+        Some(first) => {
+            let rest = characters.as_str();
+            if !first.is_ascii_alphanumeric() && !matches!(first, '.' | '_' | '-') {
+                format!("\\{first}{rest}")
+            } else if case_insensitive {
+                format!("[{}]{rest}", first.to_ascii_lowercase())
+            } else {
+                format!("[{first}]{rest}")
+            }
+        }
+    }
+}
+
+fn escape_glob(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '*' | '?' | '[' | ']' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+fn current_policy() -> CanonicalProtectedRoots {
+    current()
+        .map(|current| current.protected.borrow().clone())
+        .unwrap_or_default()
+}
+
+pub async fn git_protected_paths(project: &str) -> ExecutorResult<GitProtectedPaths> {
+    let policy = current_policy();
+    if policy.is_empty() {
+        return Ok(GitProtectedPaths::default());
+    }
+    let output = super::run::run_git(
+        project,
+        vec!["rev-parse".into(), "--show-toplevel".into()],
+        super::run::read_only_git_options(GitCommandOptions::default()),
+    )
+    .await?;
+    let toplevel = realpath(git_output_line(&output.stdout))
+        .await?
+        .to_string_lossy()
+        .into_owned();
+    Ok(GitProtectedPaths { toplevel, policy })
+}
+
+async fn holds_protected_content(
+    policy: &CanonicalProtectedRoots,
+    real: &str,
+) -> ExecutorResult<bool> {
+    Ok(policy.contains(real)
+        || policy.holds_protected_subtree(real)
+        || policy.may_hold_secret_files(real)
+            && is_directory(real).await?
+            && holds_secret_file(policy, real).await?)
+}
+
+async fn is_directory(real: &str) -> ExecutorResult<bool> {
+    match tokio::fs::symlink_metadata(real).await {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn holds_secret_file(policy: &CanonicalProtectedRoots, real: &str) -> ExecutorResult<bool> {
+    let mut scan = SecretFileScan::new(policy.clone(), real);
+    loop {
+        check_git_operation_cancelled(None)?;
+        let (rest, search) = tokio::task::spawn_blocking(move || {
+            let search = scan.advance(SECRET_SCAN_STEP_ENTRIES);
+            (scan, search)
+        })
+        .await?;
+        match search? {
+            SecretFileSearch::Pending => scan = rest,
+            SecretFileSearch::Found => return Ok(true),
+            SecretFileSearch::Absent => return Ok(false),
+        }
+    }
+}
+
+pub async fn assert_git_pathspecs_unprotected<Path: AsRef<str>>(
+    project: &str,
+    paths: &[Path],
+) -> ExecutorResult<()> {
+    let policy = current_policy();
+    if policy.is_empty() {
+        return Ok(());
+    }
+    let repository = project;
+    let project = realpath(project).await?.to_string_lossy().into_owned();
+    let mut indexed = Vec::new();
+    for path in paths {
+        let entry = native::resolve(&project, &[path.as_ref()]);
+        let parent = resolve_real_path(&native::dirname(&entry)).await?;
+        let real = native::resolve(&parent, &[&native::basename(&entry)]);
+        if holds_protected_content(&policy, &real).await? {
+            return Err(protected_path().into());
+        }
+        if policy.may_hold_secret_files(&real) {
+            indexed.push(real);
+        }
+    }
+    if !indexed.is_empty()
+        && git_protected_paths(repository)
+            .await?
+            .tracks_secret_file_below(repository, &indexed)
+            .await?
+    {
+        return Err(protected_path().into());
+    }
+    Ok(())
+}
+
+pub async fn assert_git_tree_unprotected(path: &str) -> ExecutorResult<()> {
+    let policy = current_policy();
+    if policy.is_empty() {
+        return Ok(());
+    }
+    let real = resolve_real_path(path).await?;
+    if holds_protected_content(&policy, &real).await? {
+        return Err(protected_path().into());
+    }
+    Ok(())
+}
+
+pub(crate) fn git_output_line(stdout: &str) -> &str {
+    let line = stdout.strip_suffix('\n').unwrap_or(stdout);
+    if cfg!(windows) {
+        line.strip_suffix('\r').unwrap_or(line)
+    } else {
+        line
+    }
+}
+
+pub fn protected_path() -> GitServiceError {
+    GitServiceError::new(
+        GitServiceErrorCode::GIT_OUTSIDE_BASE,
+        "The path contains protected Garcon files.",
+    )
 }
 
 pub fn restrict_git_working_root(root: String) {
@@ -318,6 +621,67 @@ mod tests {
 
     use super::*;
     use crate::git::tests::with_git_operation;
+
+    #[tokio::test]
+    async fn exclusions_cover_mixed_case_names_only_where_paths_ignore_case() {
+        let fixture = crate::git::git_fixture::GitFixture::with_commit().await;
+        let toplevel = std::fs::canonicalize(fixture.path()).unwrap();
+        let hidden = [
+            "Config/Credentials/v1/synthetic.json",
+            "Config/Executor-Secret.json",
+            "Config/Api-Providers.json.Corrupt-synthetic",
+            "Config/.Notifications.json.synthetic.TMP",
+        ];
+        for name in hidden.into_iter().chain(["Config/notes.json"]) {
+            let path = toplevel.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "synthetic").unwrap();
+        }
+        let policy = garcon_base::private_file::host_protected_paths(
+            toplevel.join("config").to_str().unwrap(),
+            None,
+        )
+        .canonical()
+        .await
+        .unwrap();
+        let protected = GitProtectedPaths {
+            toplevel: toplevel.to_str().unwrap().into(),
+            policy,
+        };
+        for case_insensitive in [true, false] {
+            let exclusions = protected.exclusions_with(case_insensitive);
+            let mut args = vec!["ls-files", "--others", "--", "."];
+            args.extend(exclusions.iter().map(String::as_str));
+            let listed = fixture.run(&args).await;
+            assert!(listed.contains("Config/notes.json"), "{listed}");
+            for name in hidden {
+                if CASE_INSENSITIVE_PATHS && !case_insensitive {
+                    continue;
+                }
+                assert_eq!(listed.contains(name), !case_insensitive, "{name}: {listed}");
+            }
+        }
+        assert_eq!(
+            protected.exclusions(),
+            protected.exclusions_with(CASE_INSENSITIVE_PATHS)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_repository_has_no_protected_patterns() {
+        let policy = garcon_base::private_file::host_protected_paths("/synthetic/config", None)
+            .canonical()
+            .await
+            .unwrap();
+        for (toplevel, unrelated) in [("/unrelated/project", true), ("/synthetic", false)] {
+            let protected = GitProtectedPaths {
+                toplevel: toplevel.into(),
+                policy: policy.clone(),
+            };
+            assert_eq!(protected.inclusions().is_empty(), unrelated, "{toplevel}");
+            assert_eq!(protected.exclusions().is_empty(), unrelated, "{toplevel}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn huge_finite_timeouts_have_a_bounded_deadline() {

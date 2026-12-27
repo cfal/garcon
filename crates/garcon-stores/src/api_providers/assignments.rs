@@ -1,5 +1,5 @@
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -35,6 +35,8 @@ const MAX_ASSIGNMENT_EXECUTORS: usize = 1024;
 const MAX_PROVIDERS_PER_EXECUTOR: usize = 1024;
 
 pub type AssertAssignmentCurrent = Box<dyn FnOnce() -> Result<()>>;
+
+type GrantRevisions = HashMap<String, HashMap<String, i64>>;
 
 #[derive(Clone, Serialize)]
 pub(super) struct AssignmentFile {
@@ -105,6 +107,7 @@ struct Publication {
 pub struct ApiProviderAssignmentStore {
     path: PathBuf,
     state: RefCell<Option<AssignmentFile>>,
+    grants: RefCell<GrantRevisions>,
     lock: KeyedLock,
     persistence: Persistence,
     tasks: DetachedWrites,
@@ -170,9 +173,11 @@ impl ApiProviderAssignmentStore {
             .read_json_state_file(&path, || None, |raw| Ok(parse_assignments(&raw).map(Some)?))
             .await?
             .ok_or("Provider assignments are missing. Restore api-provider-assignments.json.")?;
+        let grants = carry_grants(&GrantRevisions::default(), &state.state);
         Ok(Rc::new(Self {
             path,
             state: RefCell::new(Some(state)),
+            grants: RefCell::new(grants),
             lock: KeyedLock::new(),
             persistence: Persistence::default(),
             tasks: DetachedWrites::new(),
@@ -216,6 +221,10 @@ impl ApiProviderAssignmentStore {
             .assignments
             .get(executor)
             .is_some_and(|ids| ids.iter().any(|id| id == provider)))
+    }
+
+    pub(super) fn grant_revision(&self, executor: &str, provider: &str) -> Option<i64> {
+        self.grants.borrow().get(executor)?.get(provider).copied()
     }
 
     pub async fn assign(
@@ -367,9 +376,31 @@ impl ApiProviderAssignmentStore {
             }
             return Err(error.cause.into());
         }
+        let grants = carry_grants(&self.grants.borrow(), &candidate.state);
+        self.grants.replace(grants);
         self.state.replace(Some(candidate));
         publish(&self.listeners)
     }
+}
+
+fn carry_grants(held: &GrantRevisions, next: &ApiProviderAssignments) -> GrantRevisions {
+    next.assignments
+        .iter()
+        .map(|(executor, providers)| {
+            let held = held.get(executor);
+            let providers = providers
+                .iter()
+                .map(|provider| {
+                    let granted = held
+                        .and_then(|held| held.get(provider))
+                        .copied()
+                        .unwrap_or(next.revision);
+                    (provider.clone(), granted)
+                })
+                .collect();
+            (executor.clone(), providers)
+        })
+        .collect()
 }
 
 fn publication(

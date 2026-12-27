@@ -7,7 +7,8 @@ use futures::future::LocalBoxFuture;
 use garcon_base::event_loop::spawn_started;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
-    ProjectPathError, assert_real_within_base, resolve_real_within_base,
+    CanonicalProtectedRoots, ProjectPathError, ProtectedRoots, assert_real_within_base,
+    resolve_real_within_base,
 };
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executor_path::{to_executor_path, to_native_path};
@@ -61,6 +62,7 @@ pub struct FilesServiceOptions {
     pub coordination: Rc<FileCoordination>,
     pub executor_id: String,
     pub project_base_path: String,
+    pub protected_roots: ProtectedRoots,
     pub home_directory: Option<String>,
     pub assert_available: Option<Rc<AssertAvailable>>,
     pub resolve_save_target: Option<Rc<ResolveSaveTarget>>,
@@ -127,7 +129,10 @@ impl FilesService {
     async fn directory(&self, input: Option<&str>) -> ExecutorResult<(String, String)> {
         let root = self.root(&self.options.project_base_path).await?;
         let input = input.filter(|path| !path.is_empty()).unwrap_or(&root);
-        let directory = assert_real_within_base(&root, &to_native_path(input, None)).await?;
+        let directory = self
+            .protected()
+            .await?
+            .admit(assert_real_within_base(&root, &to_native_path(input, None)).await?)?;
         if !fs::metadata(&directory).await?.is_dir() {
             return Err(DomainError::new(
                 ErrorCode::FILE_DIRECTORY_REQUIRED,
@@ -144,24 +149,32 @@ impl FilesService {
         if !is_path_input(input) {
             return Err(DomainError::new_validation("Invalid project path").into());
         }
-        Ok(assert_real_within_base(
+        let root = assert_real_within_base(
             &to_native_path(&self.options.project_base_path, None),
             &to_native_path(input, None),
         )
-        .await?)
+        .await?;
+        Ok(self.protected().await?.admit(root)?)
+    }
+
+    async fn protected(&self) -> ExecutorResult<CanonicalProtectedRoots> {
+        Ok(self.options.protected_roots.canonical().await?)
     }
 
     async fn target(&self, request: &ExecutionFileTarget) -> ExecutorResult<String> {
         validate_target(request)?;
         let root = self.root(&request.project_path).await?;
-        Ok(resolve_real_within_base(&root, &to_native_path(&request.file_path, None)).await?)
+        let target =
+            resolve_real_within_base(&root, &to_native_path(&request.file_path, None)).await?;
+        Ok(self.protected().await?.admit(target)?)
     }
 
     async fn resolve_save_target(&self, root: &str, input: &str) -> ExecutorResult<String> {
-        Ok(match &self.options.resolve_save_target {
+        let target = match &self.options.resolve_save_target {
             Some(resolve) => resolve(root, input).await?,
             None => resolve_real_within_base(root, input).await?,
-        })
+        };
+        Ok(self.protected().await?.admit(target)?)
     }
 
     fn available(&self, options: Option<&ExecutorCallOptions>) -> ExecutorResult<()> {
@@ -249,7 +262,12 @@ impl FilesService {
                         if let Some(before_write) = &this.options.before_write {
                             before_write().await;
                         }
-                        let revision = write_versioned_text_file(&target, &request.content).await?;
+                        let revision = write_versioned_text_file(
+                            this.descriptor_paths.as_deref(),
+                            &target,
+                            &request.content,
+                        )
+                        .await?;
                         Ok(SaveTextResponse {
                             success: true,
                             path: to_executor_path(&target, None),
@@ -315,10 +333,12 @@ impl ExecutionFilesService for FilesService {
             let (root, directory) = self.directory(request.directory_path.as_deref()).await?;
             let home_directory = self.tree_home(&root).await;
             let signal = options.as_ref().and_then(|options| options.signal.as_ref());
-            let entries = match &self.options.read_directory {
+            let protected = self.protected().await?;
+            let mut entries = match &self.options.read_directory {
                 Some(read) => read(&root, &directory, signal).await?,
-                None => read_file_directory(&root, &directory, signal).await?,
+                None => read_file_directory(&root, &directory, &protected, signal).await?,
             };
+            entries.retain(|entry| !protected.contains(&to_native_path(&entry.path, None)));
             Ok(FileTreeResponse {
                 file_root_path: to_executor_path(&root, None),
                 home_directory,
@@ -345,6 +365,7 @@ impl ExecutionFilesService for FilesService {
             read_directory_candidates(
                 &root,
                 &directory,
+                &self.protected().await?,
                 options.as_ref().and_then(|options| options.signal.as_ref()),
             )
             .await
@@ -361,6 +382,7 @@ impl ExecutionFilesService for FilesService {
             let root = self.root(&request.project_path).await?;
             list_project_files(
                 &root,
+                &self.protected().await?,
                 options.as_ref().and_then(|options| options.signal.as_ref()),
             )
             .await
@@ -389,7 +411,10 @@ impl ExecutionFilesService for FilesService {
                 );
             }
             let root = self.root(&request.project_path).await?;
-            let target = resolve_real_within_base(&root, &input).await?;
+            let target = self
+                .protected()
+                .await?
+                .admit(resolve_real_within_base(&root, &input).await?)?;
             let metadata = fs::metadata(&target).await?;
             let normalized_relative_path = relative_file_path(&root, &target);
             let kind = if metadata.is_file() && !normalized_relative_path.is_empty() {
@@ -441,7 +466,8 @@ impl ExecutionFilesService for FilesService {
             if let Some(limit) = request.max_bytes {
                 bounds.max_bytes = limit.min(bounds.max_bytes);
             }
-            let result = read_versioned_file(&target, bounds).await?;
+            let result =
+                read_versioned_file(this.descriptor_paths.as_deref(), &target, bounds).await?;
             Ok(ExecutionFileRead {
                 bytes: result.bytes,
                 path: to_executor_path(&target, None),
@@ -484,6 +510,9 @@ impl ExecutionFilesService for FilesService {
                 return Err(DomainError::new_validation("Invalid directory path").into());
             }
             let (_, directory) = self.directory(Some(&request.parent_path)).await?;
+            self.protected()
+                .await?
+                .admit(native::join(&[&directory, &request.name]))?;
             self.available(options.as_ref())?;
             let target = create_child_directory(descriptor_paths, &directory, &request.name)
                 .await

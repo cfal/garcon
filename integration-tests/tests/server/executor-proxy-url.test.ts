@@ -5,13 +5,13 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import type { BrowserExecutorConnection, BrowserCreatedExecutor, ExecutorSnapshot } from '../../../contract/executors.js';
 import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
-import { ExecutorProcess } from '../../support/execution-backend.js';
+import { ExecutorProcess, exportControllerConnection } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 for (const configured of [false, true]) {
-  test(`executor onboarding uses ${configured ? 'configured public base' : 'request Host'} without persisting a placeholder`, async () => {
+  test(`executor onboarding exports ${configured ? 'the configured public base' : 'the browser onboarding Host'} without revealing secrets to the browser`, async () => {
     await withIntegrationFixture('executor-public-url', async fixture => {
       const response = await fixture.client.fetch('/api/v1/executors', {
         method: 'POST', headers: { 'content-type': 'application/json', host: 'visible.test:8080',
@@ -19,15 +19,26 @@ for (const configured of [false, true]) {
         body: JSON.stringify({ direction: 'executor-connects', label: 'Synthetic public worker', noTls: !configured }),
       });
       expect(response.status).toBe(200);
-      const created = await response.json() as ExecutorConnection & { id: string };
-      const endpoint = new URL(created.connectionUrl);
-      expect(`${endpoint.protocol}//${endpoint.host}${endpoint.pathname}`).toBe(configured
-        ? `wss://public.test/garcon/executor/${created.id}` : `ws://visible.test:8080/executor/${created.id}`);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const created = await response.json() as BrowserCreatedExecutor;
+      expect(created).toEqual({ id: created.id, revision: expect.any(String), direction: 'executor-connects', noTls: !configured, allowUnverifiedTls: false });
+      const exportOptions = { repoRoot: fileURLToPath(new URL('../../..', import.meta.url)), configDir: fixture.dirs.config, homeDir: fixture.dirs.home };
+      const exportEndpoint = async () => {
+        const endpoint = new URL(await exportControllerConnection(exportOptions, created.id));
+        expect(`${endpoint.protocol}//${endpoint.host}${endpoint.pathname}`).toBe(configured
+          ? `wss://public.test/garcon/executor/${created.id}`
+          : `ws://visible.test:8080/executor/${created.id}`);
+        return endpoint;
+      };
+      const endpoint = await exportEndpoint();
       expect(endpoint.hash).toMatch(/^#secret=[A-Za-z0-9_-]{43}$/u);
       expect(JSON.stringify(await fixture.client.get('/api/v1/executors'))).not.toContain(endpoint.hash.slice(8));
       await fixture.restartGarcon();
       const read = await fixture.client.fetch(`/api/v1/executors/${created.id}/connection`, { headers: { host: 'visible.test:8080' } });
-      expect((await read.json()).connectionUrl).toBe(created.connectionUrl);
+      const browser = await read.text();
+      expect(JSON.parse(browser)).toEqual({ revision: expect.any(String), direction: 'executor-connects', noTls: !configured, allowUnverifiedTls: false });
+      expect(browser).not.toContain(endpoint.hash.slice(8));
+      expect((await exportEndpoint()).hash).toBe(endpoint.hash);
     }, { executionBackend: 'local', serverEnvironment: { GARCON_PUBLIC_URL: configured ? 'https://public.test/garcon' : '', GARCON_BASE_PATH: configured ? '/garcon' : '' } });
   }, 45_000);
 }
@@ -91,16 +102,17 @@ for (const direction of ['executor-connects', 'controller-connects'] as const) {
       };
       for (const directory of Object.values(directories)) await mkdir(directory, { recursive: true });
       const workerOptions = { repoRoot: fileURLToPath(new URL('../../..', import.meta.url)), directories, environment: {} };
+      const exportOptions = { repoRoot: workerOptions.repoRoot, configDir: fixture.dirs.config, homeDir: fixture.dirs.home };
       let worker: ExecutorProcess | null = null;
       let proxy: Awaited<ReturnType<typeof startProxy>> | null = null;
       try {
         let executor: { id: string };
         if (direction === 'executor-connects') {
-          const created = await client.post<ExecutorConnection & { id: string }>('/api/v1/executors', {
+          const created = await client.post<BrowserCreatedExecutor>('/api/v1/executors', {
             label: 'Proxied worker', direction, noTls: true,
           });
           executor = created;
-          const internal = new URL(created.connectionUrl);
+          const internal = new URL(await exportControllerConnection(exportOptions, created.id));
           internal.host = new URL(fixture.garcon.baseUrl).host;
           proxy = await startProxy(internal);
           await client.patch(`/api/v1/executors/${executor.id}`, { connection: {
@@ -123,7 +135,10 @@ for (const direction of ['executor-connects', 'controller-connects'] as const) {
             'Both proxied executor lanes ready', { afterIndex, timeoutMs: 20_000 },
           );
         }
-        expect((await client.get<ExecutorConnection>(`/api/v1/executors/${executor.id}/connection`)).connectionUrl).toBe(proxy.url);
+        expect(await exportControllerConnection(exportOptions, executor.id)).toBe(proxy.url);
+        const browser = await client.get<BrowserExecutorConnection>(`/api/v1/executors/${executor.id}/connection`);
+        expect(JSON.stringify(browser)).not.toContain('secret');
+        if (direction === 'controller-connects') expect(browser.targetUrl).toBe(proxy.url.split('#')[0]);
         const agent = fixture.directAgents.openAi;
         await client.put(`/api/v1/api-provider-assignments?executorId=${executor.id}&apiProviderId=${agent.provider.providerId}`, {});
         const chatId = fixture.newChatId();

@@ -77,7 +77,7 @@ export async function gitApiMutation<T>(
 		}
 		return result;
 	} catch (error) {
-		if (isDefiniteMutationFailure(error, { unknownCode: 'GIT_INVALID_RESULT' })) throw error;
+		if (isDefiniteMutationFailure(error, { unknownCodes: ['GIT_INVALID_RESULT'] })) throw error;
 		throw new ApiError(
 			503,
 			'Git mutation could not be confirmed. Inspect the repository before trying again.',

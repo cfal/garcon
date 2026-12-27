@@ -1,5 +1,6 @@
-use std::{env, time::Duration};
+use std::{env, ffi::OsStr, time::Duration};
 
+use garcon_base::private_file::windows_security::token_sid;
 use tokio::{io::AsyncReadExt, time::timeout};
 use windows_sys::Win32::Security::{
     ImpersonateLoggedOnUser, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW,

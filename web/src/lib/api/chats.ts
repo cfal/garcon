@@ -596,7 +596,7 @@ export async function setChatParent(request: SetChatParentRequest, options?: Api
 		return response;
 	} catch (error) {
 		if (error instanceof ApiMutationOutcomeUnknownError) throw error;
-		if (isDefiniteMutationFailure(error, { unknownCode: 'CHAT_PARENT_SAVE_UNKNOWN' })) throw error;
+		if (isDefiniteMutationFailure(error, { unknownCodes: ['CHAT_PARENT_SAVE_UNKNOWN'] })) throw error;
 		throw new ApiMutationOutcomeUnknownError(
 			'The parent save may have completed. Inspect the chat before trying again.',
 			{ cause: error },

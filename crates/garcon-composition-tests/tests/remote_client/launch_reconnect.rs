@@ -308,7 +308,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
                         assert_eq!(call.integration_id, remote_faults::AGENT);
                         assert_eq!(call.request["reference"]["endpointId"], "endpoint");
                         reads.update(|count| count + 1);
-                        Ok(Some(json!({"kind":"api-key", "value":KEY}).into()))
+                        Ok(Some(json!({"apiKey":KEY, "headers":{}}).into()))
                     })
                 }));
             }
@@ -324,7 +324,7 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
             }"#).unwrap()));
             fixture.from_controller.refuse_admission_once(&fixture.controller.current().unwrap().channel, |body| {
                 let value = parse(body).unwrap();
-                value["type"] == "result" && value["value"]["value"] == KEY
+                value["type"] == "result" && value["value"]["apiKey"] == KEY
             });
             let error = turns.start(start_options()).await.unwrap_err();
             let error = as_agent_call_error(error.as_ref()).unwrap();

@@ -177,7 +177,11 @@ async fn remote_unsubscribe_can_list_after_runtime_disposal() {
             let remote = config
                 .create(
                     json!({"direction": "executor-connects", "label": "Synthetic worker"}),
-                    Some("https://synthetic.test".into()),
+                    Some(
+                        garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                            "https://synthetic.test".into(),
+                        ),
+                    ),
                 )
                 .await
                 .unwrap();
@@ -196,7 +200,9 @@ async fn remote_unsubscribe_can_list_after_runtime_disposal() {
             let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(factory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("executor-manager-test")),
             })
             .await
@@ -257,7 +263,9 @@ async fn remote_factory_can_resolve_the_link_before_installing_the_runtime() {
             let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(factory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("executor-manager-test")),
             })
             .await
@@ -267,7 +275,11 @@ async fn remote_factory_can_resolve_the_link_before_installing_the_runtime() {
             let remote = manager
                 .create(
                     json!({"direction": "executor-connects", "label": "Synthetic worker"}),
-                    Some("https://synthetic.test".into()),
+                    Some(
+                        garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                            "https://synthetic.test".into(),
+                        ),
+                    ),
                     None,
                 )
                 .await

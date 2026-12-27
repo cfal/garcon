@@ -132,9 +132,9 @@ impl Fixture {
             ExecutorManagerOptions {
                 config: ExecutorConfigStore::open(root).await.unwrap(),
                 remote_factory: factory,
-                resolve_credential: Rc::new(|_, _, _| {
-                    Box::pin(async { panic!("unexpected credentials") })
-                }),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger,
             },
             local,

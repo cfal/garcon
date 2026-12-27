@@ -83,6 +83,7 @@ fn recorded_direct_helpers_match() {
                     Ok(json!(direct_endpoint_fingerprint(&DirectEndpointRuntime {
                         selection: endpoint.selection,
                         credential: endpoint.credential,
+                        private_headers: Default::default(),
                     })))
                 }
                 "attachmentData" => wire(parse_attachment_data_url(Some(&typed::<String>(

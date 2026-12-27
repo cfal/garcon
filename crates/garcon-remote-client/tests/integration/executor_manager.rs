@@ -83,7 +83,11 @@ async fn failed_remote_install_disposes_the_already_installed_runtime_and_local(
                 config
                     .create(
                         json!({"direction": "executor-connects", "label": label}),
-                        Some("https://synthetic.test".into()),
+                        Some(
+                            garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                                "https://synthetic.test".into(),
+                            ),
+                        ),
                     )
                     .await
                     .unwrap();
@@ -94,7 +98,9 @@ async fn failed_remote_install_disposes_the_already_installed_runtime_and_local(
                 ExecutorManagerOptions {
                     config,
                     remote_factory: factory.clone(),
-                    resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                    credentials: Rc::new(
+                        garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                    ),
                     logger: Rc::new(create_logger("executor-manager-test")),
                 },
                 local.clone(),

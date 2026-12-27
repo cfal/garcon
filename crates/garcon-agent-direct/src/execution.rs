@@ -34,7 +34,7 @@ impl<R: DirectCompatibleRuntime> DirectExecution<R> {
         &self,
         request: &mut AgentRuntimeExecutionContext,
     ) -> ExecutorResult<DirectEndpointRuntime> {
-        resolve_agent_endpoint_with_admission(
+        let endpoint = resolve_agent_endpoint_with_admission(
             self.api_providers.as_ref(),
             request.endpoint.take(),
             request.admission.as_ref(),
@@ -47,8 +47,9 @@ impl<R: DirectCompatibleRuntime> DirectExecution<R> {
                 false,
                 None,
             )
-            .into()
-        })
+        })?;
+        endpoint.reject_private_headers("Direct API execution")?;
+        Ok(endpoint)
     }
 
     pub fn is_running(&self, id: &str) -> bool {

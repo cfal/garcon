@@ -3,6 +3,8 @@
 	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import type { ExecutorSnapshot } from '$shared/executors';
+	import type { AuthStore } from '$lib/stores/auth.svelte';
+	import { activeAuthStore, setAuthTestContext } from '$lib/components/auth/__tests__/auth-test-context';
 	import AutomationSettingsSection from '../AutomationSettingsSection.svelte';
 	import GeneralSettingsSection from '../GeneralSettingsSection.svelte';
 	import NotificationsSettingsSection from '../NotificationsSettingsSection.svelte';
@@ -27,9 +29,11 @@
 	interface Props {
 		section?: 'all' | 'general' | 'automation' | 'notifications';
 		executors?: ExecutorSnapshot[] | null;
+		auth?: AuthStore;
 	}
 
-	let { section = 'all', executors }: Props = $props();
+	let { section = 'all', executors, auth = activeAuthStore() }: Props = $props();
+	setAuthTestContext(untrack(() => auth));
 	setExecutorsTestContext(untrack(() => executors));
 
 	setRemoteSettings(getTestRemoteSettingsStore());

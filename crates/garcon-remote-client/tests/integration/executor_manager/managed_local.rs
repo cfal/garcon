@@ -49,11 +49,13 @@ use garcon_link::{
 };
 use garcon_remote_client::{
     directory::ExecutionIntegrationDirectory,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    executor_manager::{ExecutorCredentialAuthority, ExecutorManager, ExecutorManagerOptions},
     executor_manager_fixture::SECRET,
     remote_client::RemoteExecutorClientFactory,
 };
-use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_stores::{
+    api_providers::access::CredentialRelease, executors::config_store::ExecutorConfigStore,
+};
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 use tokio::{
@@ -283,6 +285,72 @@ struct HeldCredential {
     entered: Notify,
 }
 
+struct FixtureCredentials {
+    resolutions: Resolutions,
+    held: Rc<HeldCredential>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ExecutorCredentialAuthority for FixtureCredentials {
+    async fn resolve_integration(
+        &self,
+        executor_id: &str,
+        protocols: &[ApiProtocol],
+        reference: &garcon_contract::agent_execution::AgentCredentialReference,
+        signal: CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<CredentialRelease<AgentResolvedCredential>>
+    {
+        self.resolutions
+            .borrow_mut()
+            .push((executor_id.to_owned(), protocols.to_vec()));
+        match reference.api_provider_id.as_str() {
+            "held" => {
+                self.held.signal.replace(Some(signal.clone()));
+                self.held.entered.notify_one();
+                signal.cancelled().await;
+                Err(abort_error())
+            }
+            "aborted" => Err(abort_error()),
+            "unassigned" => Err(DomainError::new(
+                ErrorCode::API_PROVIDER_UNAVAILABLE,
+                "The endpoint does not belong to this provider.",
+                409,
+                false,
+            )
+            .into()),
+            "unsupported" => Err(AgentCallError::with_code(
+                AgentDeliveryOutcome::Rejected,
+                "This integration does not support the provider endpoint protocol.",
+                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+            )
+            .into()),
+            _ => Ok(CredentialRelease {
+                value: AgentResolvedCredential {
+                    api_key: "synthetic-key".into(),
+                    headers: [(
+                        "x-synthetic-gateway".to_owned(),
+                        "synthetic-header".to_owned(),
+                    )]
+                    .into(),
+                },
+                current: Rc::new(|| true),
+            }),
+        }
+    }
+
+    async fn resolve_saved_discovery(
+        &self,
+        _: &str,
+        _: &garcon_contract::agent_execution::AgentCredentialReference,
+        _: &garcon_interface::execution_runtime::ApiProviderDiscoveryTarget,
+        _: CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<
+        CredentialRelease<garcon_base::sensitive::SensitiveString>,
+    > {
+        Err("unexpected discovery credential".into())
+    }
+}
+
 #[derive(Default)]
 struct Peer {
     owned: RefCell<IndexSet<String>>,
@@ -331,40 +399,9 @@ impl Controller {
             ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
-                resolve_credential: Rc::new({
-                    let (resolutions, held) = (resolutions.clone(), held_credential.clone());
-                    move |executor, protocols, request| {
-                        resolutions.borrow_mut().push((executor, protocols));
-                        let held = held.clone();
-                        Box::pin(async move {
-                            match request.reference.api_provider_id.as_str() {
-                                "held" => {
-                                    held.signal.replace(Some(request.signal.clone()));
-                                    held.entered.notify_one();
-                                    request.signal.cancelled().await;
-                                    Err(abort_error())
-                                }
-                                "aborted" => Err(abort_error()),
-                                "unassigned" => Err(DomainError::new(
-                                    ErrorCode::API_PROVIDER_UNAVAILABLE,
-                                    "The endpoint does not belong to this provider.",
-                                    409,
-                                    false,
-                                )
-                                .into()),
-                                "unsupported" => Err(AgentCallError::with_code(
-                                    AgentDeliveryOutcome::Rejected,
-                                    "This integration does not support the provider endpoint protocol.",
-                                    AgentIntegrationErrorCode::INVALID_ENDPOINT,
-                                )
-                                .into()),
-                                _ => Ok(Some(AgentResolvedCredential {
-                                    kind: "api-key".into(),
-                                    value: "synthetic-key".into(),
-                                })),
-                            }
-                        })
-                    }
+                credentials: Rc::new(FixtureCredentials {
+                    resolutions: resolutions.clone(),
+                    held: held_credential.clone(),
                 }),
                 logger: Rc::new(create_logger("managed-local-test")),
             },
@@ -862,7 +899,7 @@ async fn managed_local_projects_the_local_wire_shape_and_serves_provider_reads()
             let credential = worker.resolve("fixture", "assigned").await.unwrap();
             assert_eq!(
                 credential.unwrap().as_value(),
-                &json!({"kind":"api-key","value":"synthetic-key"})
+                &json!({"apiKey":"synthetic-key","headers":{"x-synthetic-gateway":"synthetic-header"}})
             );
             assert_eq!(
                 *controller.resolutions.borrow(),

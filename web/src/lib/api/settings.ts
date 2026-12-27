@@ -23,8 +23,11 @@ export async function updateSessionName(
 	return apiPut<UpdateChatTitleResponse>('/api/v1/app/session-name', request);
 }
 
-export async function getRemoteSettings(): Promise<RemoteSettingsSnapshot> {
-	const payload = await apiGet<unknown>('/api/v1/app/settings');
+export async function getRemoteSettings(
+	options: { telegramSettled?: boolean } = {},
+): Promise<RemoteSettingsSnapshot> {
+	const query = options.telegramSettled ? '?telegramSettled=true' : '';
+	const payload = await apiGet<unknown>(`/api/v1/app/settings${query}`);
 	const snapshot = normalizeRemoteSettingsSnapshot(payload);
 	if (!snapshot) {
 		throw new Error('Invalid remote settings response');
@@ -72,6 +75,7 @@ export interface TelegramBotIdentity {
 
 export interface TelegramSettingsMutationResponse {
 	success: boolean;
+	telegramRevision: number;
 	settings: RemoteSettingsSnapshot;
 	error?: string;
 }
@@ -85,6 +89,8 @@ export interface TelegramTokenTestResponse {
 export interface TelegramRecipientLinkResponse {
 	success: boolean;
 	linkUrl: string;
+	linkId: string;
+	telegramRevision: number;
 	settings: RemoteSettingsSnapshot;
 	error?: string;
 }
@@ -93,59 +99,77 @@ function normalizeTelegramSettingsMutationResponse(
 	payload: TelegramSettingsMutationResponse,
 ): TelegramSettingsMutationResponse {
 	const snapshot = normalizeRemoteSettingsSnapshot(payload.settings);
-	if (!snapshot) {
+	if (!snapshot || !Number.isSafeInteger(payload.telegramRevision)) {
 		throw new Error('Invalid Telegram settings response');
 	}
 	return { ...payload, settings: snapshot };
 }
 
-export async function sendTelegramTest(): Promise<TelegramTestResponse> {
-	return apiPost<TelegramTestResponse>('/api/v1/app/telegram/test');
+export async function sendTelegramTest(expectedRevision: number): Promise<TelegramTestResponse> {
+	return apiPost<TelegramTestResponse>(`/api/v1/app/telegram/test?expectedRevision=${expectedRevision}`);
 }
 
 export async function saveTelegramBotToken(
 	botToken: string,
+	expectedRevision: number,
 ): Promise<TelegramSettingsMutationResponse> {
 	const payload = await apiPut<TelegramSettingsMutationResponse>('/api/v1/app/telegram/token', {
 		botToken,
+		expectedRevision,
 	});
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-export async function testTelegramBotToken(botToken?: string): Promise<TelegramTokenTestResponse> {
+export async function testTelegramBotToken(expectedRevision: number): Promise<TelegramTokenTestResponse> {
 	return apiPost<TelegramTokenTestResponse>('/api/v1/app/telegram/token/test', {
-		botToken: botToken ?? '',
+		expectedRevision,
 	});
 }
 
-export async function clearTelegramBotToken(): Promise<TelegramSettingsMutationResponse> {
-	const payload = await apiDelete<TelegramSettingsMutationResponse>('/api/v1/app/telegram/token');
+export async function clearTelegramBotToken(
+	expectedRevision: number,
+): Promise<TelegramSettingsMutationResponse> {
+	const payload = await apiDelete<TelegramSettingsMutationResponse>(
+		`/api/v1/app/telegram/token?expectedRevision=${expectedRevision}`,
+	);
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-export async function beginTelegramRecipientLink(): Promise<TelegramRecipientLinkResponse> {
+export async function beginTelegramRecipientLink(
+	expectedRevision: number,
+): Promise<TelegramRecipientLinkResponse> {
 	const payload = await apiPost<TelegramRecipientLinkResponse>(
-		'/api/v1/app/telegram/recipient/link',
+		`/api/v1/app/telegram/recipient/link?expectedRevision=${expectedRevision}`,
 	);
 	const snapshot = normalizeRemoteSettingsSnapshot(payload.settings);
-	if (!snapshot) {
+	if (
+		!snapshot ||
+		!Number.isSafeInteger(payload.telegramRevision) ||
+		typeof payload.linkUrl !== 'string' ||
+		typeof payload.linkId !== 'string'
+	) {
 		throw new Error('Invalid Telegram recipient link response');
 	}
 	return { ...payload, settings: snapshot };
 }
 
-export async function resolveTelegramRecipientLink(): Promise<TelegramSettingsMutationResponse> {
+export async function resolveTelegramRecipientLink(
+	linkId: string | undefined,
+): Promise<TelegramSettingsMutationResponse> {
+	const query = linkId === undefined ? '' : `?linkId=${encodeURIComponent(linkId)}`;
 	const payload = await apiPost<TelegramSettingsMutationResponse>(
-		'/api/v1/app/telegram/recipient/resolve',
+		`/api/v1/app/telegram/recipient/resolve${query}`,
 		undefined,
 		{ timeoutMs: 25_000 },
 	);
 	return normalizeTelegramSettingsMutationResponse(payload);
 }
 
-export async function clearTelegramRecipient(): Promise<TelegramSettingsMutationResponse> {
+export async function clearTelegramRecipient(
+	expectedRevision: number,
+): Promise<TelegramSettingsMutationResponse> {
 	const payload = await apiDelete<TelegramSettingsMutationResponse>(
-		'/api/v1/app/telegram/recipient',
+		`/api/v1/app/telegram/recipient?expectedRevision=${expectedRevision}`,
 	);
 	return normalizeTelegramSettingsMutationResponse(payload);
 }

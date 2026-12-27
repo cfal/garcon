@@ -320,6 +320,40 @@ describe('diskSnapshot', () => {
     }], golden.scenario).cases[0]?.difference;
     expect(replayed).toMatchObject({ path: '$.files["workspace/z-selected.txt"].value', expected: '"{{uuid2}}"', actual: '"{{uuid1}}"' });
   });
+
+  test('numbers credential generations in the order the settings reference them', async () => {
+    const low = '0'.repeat(63) + '1';
+    const high = 'f'.repeat(64);
+    const digest = 'a'.repeat(64);
+    const make = async (key: string, header: string, provider: string) => {
+      const dirs = await directories();
+      const credentials = join(dirs.configDir, 'credentials', 'v1', 'api-providers');
+      await mkdir(credentials, { recursive: true, mode: 0o700 });
+      await write(join(credentials, `${key}.json`), JSON.stringify({ slot: 'key', provider }), 0o600);
+      await write(join(credentials, `${header}.json`), JSON.stringify({ slot: 'header', provider }), 0o600);
+      await write(join(dirs.configDir, 'api-providers.json'), JSON.stringify({
+        apiKeyCredential: { generation: key }, headerCredentials: { 'x-synthetic': { generation: header } }, digest,
+      }));
+      return diskSnapshot(dirs, diskNormalizer({
+        dirs: { ...dirs, projectDir: join(dirs.root, 'project'), homeDir: join(dirs.root, 'home') },
+        origin: 'http://127.0.0.1:1', port: '1', token: '', credentials: { username: 'parity', password: '' }, fixture: [],
+      }));
+    };
+    const recorded = await make(low, high, 'random-a') as { files: Record<string, { value?: Json }> };
+    expect(await make(high, low, 'random-a')).toEqual(recorded);
+    const { files } = recorded;
+    expect(files['config/credentials/v1/api-providers/{{uuid1}}.json']?.value).toEqual({ slot: 'key', provider: 'random-a' });
+    expect(files['config/credentials/v1/api-providers/{{uuid2}}.json']?.value).toEqual({ slot: 'header', provider: 'random-a' });
+    expect(files['config/api-providers.json']?.value).toEqual({
+      apiKeyCredential: { generation: '{{uuid1}}' },
+      digest,
+      headerCredentials: { 'x-synthetic': { generation: '{{uuid2}}' } },
+    });
+    for (const provider of ['random-b', 'random-c']) {
+      const other = await make(high, low, provider) as { files: Record<string, { value?: Json }> };
+      expect((other.files['config/credentials/v1/api-providers/{{uuid1}}.json']?.value as { slot: string }).slot).toBe('key');
+    }
+  });
 });
 
 describe('scenario steps', () => {

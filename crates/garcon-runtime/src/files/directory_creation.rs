@@ -32,14 +32,10 @@ async fn create_child(
     name: &str,
     mkdir: impl AsyncFnOnce(String) -> std::io::Result<()>,
 ) -> ExecutorResult<String> {
-    use std::ffi::OsStr;
-    use std::os::fd::AsRawFd;
-
     use garcon_js::path::native;
-    use tokio::fs;
 
     use super::errors::file_revision_conflict;
-    use super::file_revision::close_file;
+    use super::pinned_directory::PinnedDirectory;
 
     let location = descriptor_paths.to_owned();
     if tokio::task::spawn_blocking(move || rustix::fs::access(location, rustix::fs::Access::EXISTS))
@@ -48,20 +44,16 @@ async fn create_child(
     {
         return Err(directory_creation_unsupported().into());
     }
-    let mut open = fs::OpenOptions::new();
-    open.read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
-    let handle = open.open(parent).await?;
-    let pinned = format!("{descriptor_paths}/{}", handle.as_raw_fd());
+    let pinned = PinnedDirectory::open(descriptor_paths, parent).await?;
     let result: ExecutorResult<_> = async {
-        if fs::read_link(&pinned).await?.as_os_str() != OsStr::new(parent) {
+        if !pinned.is_at(parent).await? {
             return Err(file_revision_conflict().into());
         }
-        mkdir(format!("{pinned}/{name}")).await?;
+        mkdir(pinned.child(name)).await?;
         Ok(native::join(&[parent, name]))
     }
     .await;
-    close_file(handle).await?;
+    pinned.close().await?;
     result
 }
 

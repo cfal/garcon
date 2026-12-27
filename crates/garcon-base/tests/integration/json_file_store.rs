@@ -292,7 +292,7 @@ async fn opens_the_same_candidate_name_as_the_original() {
     let WriteFileError::Io(error) = error else {
         panic!("{error}")
     };
-    assert_eq!(error.kind(), std::io::ErrorKind::IsADirectory);
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
     assert!(!file.exists());
     assert!(candidate.is_dir());
 }

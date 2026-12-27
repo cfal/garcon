@@ -225,6 +225,7 @@ impl<R: DirectCompatibleRuntime> AgentSingleQuery for SingleQuery<R> {
         )
         .await?
         .ok_or_else(|| invalid_endpoint(self.missing_endpoint_message))?;
+        endpoint.reject_private_headers("Direct API execution")?;
         let proxy = endpoint.selection.proxy.clone();
         self.runtime
             .run_single_query(

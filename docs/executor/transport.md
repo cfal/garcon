@@ -137,6 +137,10 @@ For a new native execution process the worker reads `agentProxy.resolve` with an
 
 Custom endpoints carry the profile's proxy policy with the revisioned endpoint selection, independent of the native setting. Test and Fetch Models carry the validated draft policy. Inherit is evaluated on the receiving worker. Neither the parent environment nor the controller's proxy map crosses the link. See [provider proxies](../providers.md#provider-proxies).
 
+### Provider credential release
+
+Execution metadata never carries a provider key or private header value. The worker resolves an endpoint credential reference with `credentials.resolve` on the current primary lane (session continuity, bound integration ID). The reply holds the API key and private header values. Model discovery requests (`apiProviders.discoverModels`, journaled) carry no literal: a saved key is a revisioned reference and an entered draft key is a controller-held single-use grant ID bound to the primary session that existed when the probe was sent. The worker redeems either through `credentials.resolveDiscovery` (session continuity, empty integration ID). Both reverse handlers check that the call arrived on the executor's current primary transport, reread controller policy after the asynchronous credential read, and register a reply guard that refuses to publish the reply if the session is replaced or the assignment, revision or credential generations change before enqueue. Neither reply is journaled, so it is never replayed to another session. A worker rejects both methods when the controller sends them.
+
 ## Ordering And Bounds
 
 Each authenticated socket owns one session. `MessageSession` is a bounded send

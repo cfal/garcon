@@ -99,15 +99,17 @@ impl Fixture {
             .unwrap()
     }
 
-    fn credential(&self, executor: &str) -> Result<String> {
+    async fn credential(&self, executor: &str) -> Result<String> {
         Ok(self
             .access
             .resolve_integration_credential(
                 executor,
                 &self.reference,
                 &[ApiProtocol::OpenAiCompatible],
-            )?
-            .value)
+            )
+            .await?
+            .value
+            .api_key)
     }
 }
 
@@ -120,6 +122,7 @@ async fn explicit_grants_include_local_inherit_all_endpoints_and_persist_indepen
             assert!(f.access.list("local").unwrap().is_empty());
             assert!(
                 f.credential(REMOTE)
+                    .await
                     .unwrap_err()
                     .to_string()
                     .contains("unavailable")
@@ -128,8 +131,8 @@ async fn explicit_grants_include_local_inherit_all_endpoints_and_persist_indepen
             let revision = f.assignments.snapshot().unwrap().revision;
             f.grant(REMOTE).await;
             assert_eq!(f.assignments.snapshot().unwrap().revision, revision);
-            assert_eq!(f.credential(REMOTE).unwrap(), "RustSyntheticKey");
-            let denied: Box<dyn std::error::Error> = f.credential(OTHER).unwrap_err().into();
+            assert_eq!(f.credential(REMOTE).await.unwrap(), "RustSyntheticKey");
+            let denied: Box<dyn std::error::Error> = f.credential(OTHER).await.unwrap_err().into();
             let denied = denied.downcast_ref::<AgentCallError>().unwrap();
             assert_eq!(
                 denied.code,
@@ -144,7 +147,7 @@ async fn explicit_grants_include_local_inherit_all_endpoints_and_persist_indepen
                 .unassign(REMOTE.into(), f.profile.id.clone(), None)
                 .await
                 .unwrap();
-            assert_eq!(f.credential("local").unwrap(), "RustSyntheticKey");
+            assert_eq!(f.credential("local").await.unwrap(), "RustSyntheticKey");
             let reopened = f.reopen_assignments().await;
             assert_eq!(
                 reopened.snapshot().unwrap(),
@@ -193,7 +196,7 @@ async fn assignment_write_failure_never_reports_or_authorizes_a_grant_renamed_s(
                 } else {
                     assert!(!f.assignments.allows(REMOTE, &f.profile.id).unwrap());
                 }
-                assert!(f.credential(REMOTE).is_err());
+                assert!(f.credential(REMOTE).await.is_err());
                 assert_eq!(
                     f.reopen_assignments()
                         .await
@@ -221,6 +224,7 @@ async fn batch_write_failure_does_not_publish_an_executor_set_renamed_s() {
                         f.profile.id.clone(),
                         vec![REMOTE.into(), OTHER.into()],
                         f.profile.revision,
+                        f.access.provider_executors(&f.profile.id).unwrap(),
                     )
                     .await
                     .unwrap_err();
@@ -236,13 +240,13 @@ async fn batch_write_failure_does_not_publish_an_executor_set_renamed_s() {
                         as_domain_error(error.as_ref()).unwrap().code,
                         ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE
                     );
-                    assert!(f.credential("local").is_err());
+                    assert!(f.credential("local").await.is_err());
                 } else {
                     assert_eq!(f.assignments.snapshot().unwrap(), before);
-                    assert_eq!(f.credential("local").unwrap(), "RustSyntheticKey");
+                    assert_eq!(f.credential("local").await.unwrap(), "RustSyntheticKey");
                 }
-                assert!(f.credential(REMOTE).is_err());
-                assert!(f.credential(OTHER).is_err());
+                assert!(f.credential(REMOTE).await.is_err());
+                assert!(f.credential(OTHER).await.is_err());
                 let disk = f.reopen_assignments().await;
                 for (executor, allowed) in
                     [("local", !renamed), (REMOTE, renamed), (OTHER, renamed)]
@@ -265,7 +269,7 @@ async fn profile_deletion_fails_closed_on_uncertain_persistence_renamed_s() {
                 f.profile_writer.fail.set(Some(renamed));
                 let failure = f
                     .store
-                    .delete_api_provider(f.profile.id.clone(), |_| Ok(false))
+                    .delete_api_provider(f.profile.id.clone(), f.profile.revision, |_| Ok(false))
                     .await
                     .unwrap_err();
                 assert!(
@@ -277,6 +281,7 @@ async fn profile_deletion_fails_closed_on_uncertain_persistence_renamed_s() {
                 if renamed {
                     assert!(
                         f.credential(REMOTE)
+                            .await
                             .unwrap_err()
                             .to_string()
                             .contains("durability")
@@ -286,7 +291,7 @@ async fn profile_deletion_fails_closed_on_uncertain_persistence_renamed_s() {
                         .retain_references(std::slice::from_ref(&f.profile.id), &[]);
                     assert!(result.err().unwrap().to_string().contains("durability"));
                 } else {
-                    assert_eq!(f.credential(REMOTE).unwrap(), "RustSyntheticKey");
+                    assert_eq!(f.credential(REMOTE).await.unwrap(), "RustSyntheticKey");
                 }
                 let reopened =
                     ApiProviderStore::open(f.root.path().to_str().unwrap(), Rc::new(SystemClock))
@@ -354,6 +359,7 @@ async fn replaces_one_profile_executor_set_in_one_write_without_disturbing_other
                     profile.id.clone(),
                     ids.into_iter().map(str::to_owned).collect(),
                     profile.revision,
+                    f.access.provider_executors(&profile.id).unwrap(),
                 )
             };
             change(&f.profile, vec!["local", REMOTE]).await.unwrap();
@@ -646,4 +652,399 @@ async fn a_crash_during_the_first_assignment_write_fails_closed_and_empty_policy
     assert!(recovered.snapshot().unwrap().assignments.is_empty());
     assert!(!recovered.allows("local", "legacy_profile").unwrap());
     assert!(tokio::fs::read(quarantine.path()).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_combined_save_never_reverts_an_unassignment_committed_during_its_credential_save() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            let path = f.root.path().join("api-providers.json");
+            let mut gate = garcon_base::json_file_store::testing::hold_rename(&path, 0);
+            let update = f.service.update(
+                f.profile.id.clone(),
+                json!({
+                    "revision": f.profile.revision,
+                    "endpoint": {
+                        "id": f.profile.endpoints[0].id,
+                        "apiKey": {"action": "replace", "value": "synthetic-rotated-key"},
+                    },
+                    "executorIds": ["local", REMOTE],
+                }),
+            );
+            let revoke = async {
+                (&mut gate.entered).await.unwrap();
+                let unassign = f
+                    .access
+                    .unassign("local".into(), f.profile.id.clone(), None);
+                tokio::pin!(unassign);
+                assert!(
+                    futures::poll!(unassign.as_mut()).is_pending(),
+                    "the unassignment must queue behind the held profile save"
+                );
+                gate.release.send(Ok(())).unwrap();
+                unassign.await.unwrap();
+            };
+            let (updated, ()) = tokio::join!(update, revoke);
+            let updated = updated.unwrap();
+            assert!(updated.entry.revision > f.profile.revision);
+            let assignment = updated.assignment.unwrap();
+            assert_eq!(assignment.status, ApiProviderAssignmentStatus::NotAssigned);
+            assert!(assignment.error.is_some());
+            assert!(
+                f.access
+                    .provider_executors(&f.profile.id)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                !f.reopen_assignments()
+                    .await
+                    .allows("local", &f.profile.id)
+                    .unwrap()
+            );
+            assert!(
+                !f.reopen_assignments()
+                    .await
+                    .allows(REMOTE, &f.profile.id)
+                    .unwrap()
+            );
+        })
+        .await;
+}
+
+fn rotation_with_access(
+    f: &Fixture,
+    executors: Value,
+    expected: Value,
+) -> impl Future<Output = Result<garcon_contract::api_providers::ApiProviderUpdateResult>> {
+    let (service, id) = (f.service.clone(), f.profile.id.clone());
+    let input = json!({
+        "revision": f.profile.revision,
+        "endpoint": {
+            "id": f.profile.endpoints[0].id,
+            "apiKey": {"action": "replace", "value": "synthetic-rotated-key"},
+        },
+        "executorIds": executors,
+        "expectedExecutorIds": expected,
+    });
+    async move { service.update(id, input).await }
+}
+
+#[tokio::test]
+async fn a_key_replacement_against_access_removed_beforehand_changes_nothing() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            f.grant(REMOTE).await;
+            f.access
+                .unassign(REMOTE.into(), f.profile.id.clone(), None)
+                .await
+                .unwrap();
+            let stored = || {
+                f.access
+                    .store
+                    .get_api_provider(&f.profile.id)
+                    .unwrap()
+                    .unwrap()
+            };
+            let (before, generations) = (stored(), stored_generations(&f));
+            let both = || json!(["local", REMOTE]);
+            let error = rotation_with_access(&f, both(), both()).await.unwrap_err();
+            assert_eq!(
+                error.domain_error().unwrap().code,
+                ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+            );
+            let kept = stored();
+            assert_eq!(kept.revision, before.revision);
+            assert_eq!(
+                kept.endpoints[0].credential_references(),
+                before.endpoints[0].credential_references()
+            );
+            assert_eq!(stored_generations(&f), generations);
+            assert_eq!(
+                f.access.provider_executors(&f.profile.id).unwrap(),
+                ["local"]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_leftover_grant_of_a_deleted_executor_never_blocks_a_key_replacement() {
+    const DELETED: &str = "44444444-4444-4444-8444-444444444444";
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            f.assignments
+                .assign(DELETED.into(), f.profile.id.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                f.access.provider_executors(&f.profile.id).unwrap(),
+                ["local"]
+            );
+            let shown = serde_json::to_value(f.service.editor_snapshot().await.unwrap()).unwrap();
+            assert_eq!(
+                shown["assignments"]["assignments"],
+                json!({"local": [f.profile.id]})
+            );
+            assert_eq!(
+                f.service
+                    .management()
+                    .unwrap()
+                    .assignments
+                    .assignments
+                    .len(),
+                1
+            );
+            let saved = rotation_with_access(&f, json!(["local"]), json!(["local"]))
+                .await
+                .unwrap();
+            assert_eq!(
+                saved.assignment.unwrap().status,
+                ApiProviderAssignmentStatus::Assigned
+            );
+            assert!(!f.assignments.allows(DELETED, &f.profile.id).unwrap());
+            assert!(f.assignments.allows("local", &f.profile.id).unwrap());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reassigning_an_executor_never_revives_a_credential_release_from_before_its_removal() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            f.grant(REMOTE).await;
+            let target = garcon_interface::execution_runtime::ApiProviderDiscoveryTarget {
+                proxy: Default::default(),
+                protocol: ApiProtocol::OpenAiCompatible,
+                base_url: f.profile.endpoints[0].base_url.clone(),
+                model_discovery: garcon_contract::api_providers::ModelDiscoveryKind::OpenAiModels,
+            };
+            let resolve = |executor: &'static str| {
+                f.access.resolve_integration_credential(
+                    executor,
+                    &f.reference,
+                    &[ApiProtocol::OpenAiCompatible],
+                )
+            };
+            let discover = || {
+                f.access
+                    .resolve_saved_discovery_credential(REMOTE, &f.reference, &target)
+            };
+            let released = resolve(REMOTE).await.unwrap();
+            let discovered = discover().await.unwrap();
+            let unrelated = resolve("local").await.unwrap();
+            let mut pending = std::pin::pin!(resolve(REMOTE));
+            let mut pending_discovery = std::pin::pin!(discover());
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            assert!(futures::poll!(pending_discovery.as_mut()).is_pending());
+
+            f.access
+                .unassign(REMOTE.into(), f.profile.id.clone(), None)
+                .await
+                .unwrap();
+            assert!(!(released.current)());
+            f.grant(REMOTE).await;
+
+            assert!(!(released.current)());
+            assert!(!(discovered.current)());
+            for refused in [pending.await.err(), pending_discovery.await.err()] {
+                let refused: Box<dyn std::error::Error> = refused.unwrap().into();
+                assert_eq!(
+                    refused.downcast_ref::<AgentCallError>().unwrap().code,
+                    AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+                );
+            }
+            assert!((unrelated.current)());
+
+            let renewed = resolve(REMOTE).await.unwrap();
+            f.grant(OTHER).await;
+            assert!((renewed.current)());
+            assert_eq!(renewed.value.api_key, "RustSyntheticKey");
+        })
+        .await;
+}
+
+fn stored_generations(f: &Fixture) -> usize {
+    std::fs::read_dir(f.root.path().join("credentials/v1/api-providers"))
+        .unwrap()
+        .count()
+}
+
+#[tokio::test]
+async fn a_combined_save_removes_access_before_the_replacement_key_is_published() {
+    LocalSet::new()
+        .run_until(async {
+            let mut f = Fixture::new().await;
+            f.grant("local").await;
+            f.grant(REMOTE).await;
+            let assignments = f.root.path().join("api-provider-assignments.json");
+            let mut gate = garcon_base::json_file_store::testing::hold_rename(&assignments, 0);
+            let next = AgentCredentialReference {
+                revision: f.profile.revision + 1,
+                ..f.reference.clone()
+            };
+            let resolve = |reference: AgentCredentialReference| {
+                let access = f.access.clone();
+                async move {
+                    access
+                        .resolve_integration_credential(
+                            REMOTE,
+                            &reference,
+                            &[ApiProtocol::OpenAiCompatible],
+                        )
+                        .await
+                }
+            };
+            let observe = async {
+                (&mut gate.entered).await.unwrap();
+                assert!(resolve(next.clone()).await.is_err());
+                assert_eq!(
+                    f.store
+                        .get_api_provider(&f.profile.id)
+                        .unwrap()
+                        .unwrap()
+                        .revision,
+                    f.profile.revision,
+                );
+                gate.release.send(Ok(())).unwrap();
+            };
+            let (updated, ()) = tokio::join!(
+                rotation_with_access(&f, json!(["local", OTHER]), json!(["local", REMOTE])),
+                observe
+            );
+            let updated = updated.unwrap();
+            assert_eq!(updated.entry.revision, next.revision);
+            assert_eq!(
+                updated.assignment.unwrap().status,
+                ApiProviderAssignmentStatus::Assigned
+            );
+            assert!(resolve(next.clone()).await.is_err());
+            f.reference = next;
+            assert_eq!(
+                f.credential("local").await.unwrap(),
+                "synthetic-rotated-key"
+            );
+            assert_eq!(f.credential(OTHER).await.unwrap(), "synthetic-rotated-key");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_rotation_is_not_saved_when_an_unseen_executor_still_has_access() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            f.grant(REMOTE).await;
+            let before = f.credential(REMOTE).await.unwrap();
+            let generations = stored_generations(&f);
+            let error = rotation_with_access(&f, json!(["local"]), json!(["local"]))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(
+                error.domain_error().unwrap().code,
+                ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+            );
+            assert_eq!(f.credential(REMOTE).await.unwrap(), before);
+            assert_eq!(stored_generations(&f), generations);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_rotation_is_not_saved_when_access_cannot_be_removed() {
+    for (renamed, code) in [
+        (false, ErrorCode::API_PROVIDER_CREDENTIAL_NOT_SAVED),
+        (true, ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE),
+    ] {
+        LocalSet::new()
+            .run_until(async {
+                let f = Fixture::new().await;
+                f.grant("local").await;
+                f.grant(REMOTE).await;
+                let generations = stored_generations(&f);
+                f.assignment_writer.fail.set(Some(renamed));
+                let error = rotation_with_access(&f, json!(["local"]), json!(["local", REMOTE]))
+                    .await
+                    .err()
+                    .unwrap();
+                assert_eq!(error.domain_error().unwrap().code, code);
+                assert_eq!(
+                    f.store
+                        .get_api_provider(&f.profile.id)
+                        .unwrap()
+                        .unwrap()
+                        .revision,
+                    f.profile.revision,
+                );
+                assert_eq!(stored_generations(&f), generations);
+                assert_eq!(f.credential(REMOTE).await.is_ok(), !renamed);
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_combined_save_never_overwrites_an_assignment_committed_after_the_editor_loaded() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.grant("local").await;
+            f.access
+                .assign(OTHER.into(), f.profile.id.clone(), None)
+                .await
+                .unwrap();
+            let save = |expected: Value| {
+                f.service.update(
+                    f.profile.id.clone(),
+                    json!({
+                        "revision": f.profile.revision,
+                        "executorIds": ["local", REMOTE],
+                        "expectedExecutorIds": expected,
+                    }),
+                )
+            };
+            let stale = save(json!(["local"])).await.unwrap().assignment.unwrap();
+            assert_eq!(stale.status, ApiProviderAssignmentStatus::NotAssigned);
+            assert!(stale.error.is_some());
+            let mut current = vec!["local".to_owned(), OTHER.to_owned()];
+            current.sort();
+            assert_eq!(f.access.provider_executors(&f.profile.id).unwrap(), current);
+
+            let fresh = save(json!([OTHER, "local"]))
+                .await
+                .unwrap()
+                .assignment
+                .unwrap();
+            assert_eq!(fresh.status, ApiProviderAssignmentStatus::Assigned);
+            let mut saved = vec!["local".to_owned(), REMOTE.to_owned()];
+            saved.sort();
+            assert_eq!(f.access.provider_executors(&f.profile.id).unwrap(), saved);
+
+            let error = f
+                .service
+                .update(
+                    f.profile.id.clone(),
+                    json!({"revision": f.profile.revision, "expectedExecutorIds": ["local"]}),
+                )
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                error
+                    .to_string()
+                    .contains("expectedExecutorIds requires executorIds")
+            );
+            assert_eq!(f.access.provider_executors(&f.profile.id).unwrap(), saved);
+        })
+        .await;
 }

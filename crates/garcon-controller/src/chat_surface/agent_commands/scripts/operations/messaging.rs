@@ -1273,7 +1273,7 @@ mod tests {
             let profile = service.create(json!({
                 "templateId":"custom","label":"Synthetic","endpoint":{
                     "protocol":"openai-compatible","baseUrl":"https://provider.example.invalid/v1",
-                    "apiKey":"synthetic-key","capabilities":{"chatCompletions":true,"responses":true},
+                    "apiKey":{"action":"replace","value":"synthetic-key"},"capabilities":{"chatCompletions":true,"responses":true},
                     "defaultModel":"fixture","models":[{"value":"fixture","label":"Fixture"}]
                 }
             }), "local").await.unwrap().entry;
@@ -1299,7 +1299,7 @@ mod tests {
             assert!(detail.contains(&endpoint.id));
             assert!(detail.contains(&format!("revision {}", profile.revision)));
             assert!(detail.contains("assigned to local"));
-            service.update(profile.id.clone(), json!({"revision":profile.revision,"endpoint":{"clearApiKey":true}})).await.unwrap();
+            service.update(profile.id.clone(), json!({"revision":profile.revision,"endpoint":{"apiKey":{"action":"clear"}}})).await.unwrap();
             assert!(!pending.is_current(&service));
             assert!(!selected.is_current(&service));
             let refreshed = capture().unwrap();

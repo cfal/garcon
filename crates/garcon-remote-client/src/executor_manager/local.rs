@@ -15,7 +15,8 @@ use crate::executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor}
 use super::{
     ExecutorManager, ExecutorManagerOptions, Integrations, describe_runtime,
     remote::{
-        cli_access_denied, credential_denied, record_error, resolve_provider_call, shared_domain,
+        ReverseSession, cli_access_denied, credential_denied, record_error, resolve_provider_call,
+        shared_domain,
     },
 };
 use crate::operation_result::ExecutionOperationResult;
@@ -293,7 +294,7 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
     let rpc_weak = Rc::downgrade(rpc);
     let owner = owner.clone();
     rpc.handle(Rc::new(
-        move |call, signal, _guard_reply, _observe_undelivered| {
+        move |call, signal, guard_reply, _observe_undelivered| {
             let rpc = rpc_weak.upgrade();
             let owner = owner.clone();
             Box::pin(async move {
@@ -307,15 +308,32 @@ fn bind_local_reverse_requests(rpc: &Rc<ExecutorRpc>, owner: &Weak<ExecutorManag
                     .upgrade()
                     .filter(|manager| !manager.disposed.get())
                     .ok_or_else(credential_denied)?;
-                let primary = manager.local.link().and_then(|link| link.current());
-                if !rpc.is_some_and(|rpc| {
-                    primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
-                }) {
+                let transport = rpc
+                    .map(|rpc| rpc.transport.clone())
+                    .ok_or_else(credential_denied)?;
+                let session = ReverseSession::new(transport, {
+                    let owner = owner.clone();
+                    move || {
+                        owner
+                            .upgrade()
+                            .filter(|manager| !manager.disposed.get())
+                            .and_then(|manager| manager.local.link())
+                    }
+                });
+                if !(session.current)() {
                     return Err(credential_denied());
                 }
                 let integrations = manager.local.state.borrow().integrations.clone();
-                resolve_provider_call(&manager, LOCAL_EXECUTOR_ID, integrations, &call, signal)
-                    .await
+                resolve_provider_call(
+                    &manager,
+                    LOCAL_EXECUTOR_ID,
+                    integrations,
+                    &call,
+                    signal,
+                    session,
+                    &guard_reply,
+                )
+                .await
             })
         },
     ));

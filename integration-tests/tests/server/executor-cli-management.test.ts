@@ -32,10 +32,9 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         const inherited = await fixture.client.post<{ id: string }>('/api/v1/executors', {
           label: 'Synthetic inherited address', direction: 'executor-connects',
         });
-        const reveal = await runCli(fixture, ['executor', 'connection', inherited.id, '--json']);
-        expect(reveal).toMatchObject({ exitCode: 3, stdout: '' });
-        expect(reveal.stderr).toContain('GARCON_PUBLIC_URL');
-        expect(reveal.stderr).not.toContain('controller.invalid');
+        const reveal = await invoke(['connection', inherited.id]) as { connectionUrl: string };
+        expect(reveal.connectionUrl).toMatch(new RegExp(`^ws://127\\.0\\.0\\.1:\\d+/executor/${inherited.id}#secret=`, 'u'));
+        expect(reveal.connectionUrl).not.toContain('controller.invalid');
         const missing = await runCli(fixture, ['executor', 'create', '--label', 'Synthetic missing address',
           '--direction', 'executor-connects', '--json']);
         expect(missing).toMatchObject({ exitCode: 3, stdout: '' });

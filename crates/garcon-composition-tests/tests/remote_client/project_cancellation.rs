@@ -67,7 +67,7 @@ async fn manager(project: &str, fixture: &Fixture) -> Rc<ExecutorManager> {
     let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
         config: ExecutorConfigStore::open(project).await.unwrap(),
         remote_factory: Rc::new(Factory(Some(fixture.client.clone()))),
-        resolve_credential: Rc::new(|_, _, _| Box::pin(async { panic!("unexpected credentials") })),
+        credentials: Rc::new(garcon_remote_client::executor_manager::DeniedExecutorCredentials),
         logger: Rc::new(create_logger("project-cancellation-test")),
     })
     .await

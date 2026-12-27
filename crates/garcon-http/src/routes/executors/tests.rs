@@ -34,13 +34,15 @@ const CONTROLLER: &str = "https://controller.invalid";
 const ROUTE: &str = "/api/v1/executors";
 
 fn context(forwarded: bool) -> HttpRouteContext {
-    HttpRouteContext::new(
-        forwarded.then(|| ServerPrincipal::Executor {
-            key: "synthetic-origin".into(),
-            executor_id: ORIGIN.into(),
-        }),
-        ([127, 0, 0, 1], 0).into(),
-    )
+    if forwarded {
+        HttpRouteContext::delegated(ORIGIN.into(), || Ok(()))
+    } else {
+        HttpRouteContext::private_cli(None)
+    }
+}
+
+fn browser() -> HttpRouteContext {
+    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())
 }
 
 struct Fixture {
@@ -58,7 +60,9 @@ impl Fixture {
             ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("executor-public-url-test")),
             },
             Rc::new(RuntimeFake::offline(
@@ -108,10 +112,21 @@ impl Fixture {
         origin: &str,
         ctx: HttpRouteContext,
     ) -> (StatusCode, Value) {
+        self.reveal_mounted(id, public, "", origin, ctx).await
+    }
+
+    async fn reveal_mounted(
+        &self,
+        id: &str,
+        public: Option<&str>,
+        base_path: &str,
+        origin: &str,
+        ctx: HttpRouteContext,
+    ) -> (StatusCode, Value) {
         let routes = create_executor_connection_routes(
             &self.manager.config,
             public.map(str::to_owned),
-            String::new(),
+            base_path.to_owned(),
         );
         let url = Url::parse(&format!("{origin}{ROUTE}/{id}/connection")).unwrap();
         let request = Request::builder()
@@ -134,6 +149,52 @@ impl Fixture {
             panic!("expected JSON");
         };
         (reply.status(), garcon_js::json::from_slice(bytes).unwrap())
+    }
+
+    fn connection_revision(&self, id: &str) -> String {
+        self.manager.config.browser_connection(id).unwrap().revision
+    }
+
+    async fn update(
+        &self,
+        id: &str,
+        origin: &str,
+        ctx: HttpRouteContext,
+        body: Value,
+    ) -> StatusCode {
+        self.update_with(None, id, origin, ctx, body).await.0
+    }
+
+    async fn update_with(
+        &self,
+        public: Option<&str>,
+        id: &str,
+        origin: &str,
+        ctx: HttpRouteContext,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let routes = ExecutorManagementRoutes::new(
+            self.manager.clone(),
+            public.map(str::to_owned),
+            String::new(),
+        );
+        let url = Url::parse(&format!("{origin}{ROUTE}/{id}")).unwrap();
+        let reply = routes
+            .handle(
+                ExecutorManagementOperation::Update,
+                body,
+                url.path(),
+                Some((&url, None)),
+                ctx,
+            )
+            .await
+            .unwrap();
+        let body = reply
+            .body()
+            .as_deref()
+            .map(|bytes| garcon_js::json::from_slice(bytes).unwrap())
+            .unwrap_or(Value::Null);
+        (reply.status(), body)
     }
 
     async fn persisted(&self, id: &str) -> RemoteExecutorConnection {
@@ -188,9 +249,301 @@ async fn direct_onboarding_suggests_the_request_host_without_saving_it() {
             assert!(matches!(
                 f.persisted(id).await,
                 RemoteExecutorConnection::ExecutorConnects {
-                    advertised_url: None
+                    advertised_url: None,
+                    ..
                 }
             ));
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn browser_onboarding_and_reveal_return_only_secret_free_projections() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(None, "https://browser.test", browser(), input("Browser"))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                created,
+                json!({"id": id, "revision": f.connection_revision(&id), "direction": "executor-connects", "noTls": false, "allowUnverifiedTls": false})
+            );
+            let (status, revealed) = f
+                .reveal(&id, None, "https://browser.test", browser())
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                revealed,
+                json!({"revision": f.connection_revision(&id), "direction": "executor-connects", "noTls": false, "allowUnverifiedTls": false})
+            );
+            let (_, exported) = f
+                .reveal(&id, None, "https://browser.test", context(false))
+                .await;
+            let secret = connection(&exported).split("#secret=").nth(1).unwrap().to_owned();
+            assert!(!created.to_string().contains(&secret));
+            assert!(!revealed.to_string().contains(&secret));
+            let listener_secret = format!("{}A", "B".repeat(42));
+            let listener = json!({
+                "label": "Browser listener", "direction": "controller-connects", "noTls": true,
+                "connectionUrl": format!("ws://worker.test/executor#secret={listener_secret}"),
+            });
+            let (status, created) = f
+                .create(None, "https://browser.test", browser(), listener)
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert_eq!(created["targetUrl"], "ws://worker.test/executor");
+            assert!(!created.to_string().contains(&listener_secret));
+            let (_, revealed) = f
+                .reveal(&id, None, "https://browser.test", browser())
+                .await;
+            assert_eq!(
+                revealed,
+                json!({"revision": f.connection_revision(&id), "direction": "controller-connects", "targetUrl": "ws://worker.test/executor", "noTls": true, "allowUnverifiedTls": false})
+            );
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn cli_exports_reuse_the_browser_onboarding_address_instead_of_the_listener_origin() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(None, "http://workstation.lan:8080", browser(), json!({"label":"Lan","direction":"executor-connects","noTls":true}))
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                created,
+                json!({"id": id, "revision": f.connection_revision(&id), "direction": "executor-connects", "noTls": true, "allowUnverifiedTls": false})
+            );
+            let (status, exported) = f
+                .reveal(&id, None, "http://127.0.0.1:4100", context(false))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{exported}");
+            assert!(
+                connection(&exported).starts_with(&format!("ws://workstation.lan:8080/executor/{id}#secret=")),
+                "{exported}"
+            );
+            let (_, remounted) = f
+                .reveal_mounted(&id, None, "/tools", "http://127.0.0.1:4100", context(false))
+                .await;
+            assert!(
+                connection(&remounted).starts_with(&format!("ws://workstation.lan:8080/tools/executor/{id}#secret=")),
+                "{remounted}"
+            );
+            let (_, configured) = f
+                .reveal(&id, Some("https://public.example.test/garcon"), "http://127.0.0.1:4100", context(false))
+                .await;
+            assert!(connection(&configured).starts_with(&format!("wss://public.example.test/garcon/executor/{id}#secret=")));
+            let (_, cli_created) = f
+                .create(None, "http://127.0.0.1:4100", context(false), json!({"label":"Cli","direction":"executor-connects","noTls":true}))
+                .await;
+            let cli_id = cli_created["id"].as_str().unwrap();
+            assert!(matches!(
+                f.persisted(cli_id).await,
+                RemoteExecutorConnection::ExecutorConnects { advertised_url: None, public_base: None }
+            ));
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn converting_a_listener_to_a_dialing_worker_exports_the_controller_address() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let listener_secret = format!("{}A", "C".repeat(42));
+            let (status, created) = f
+                .create(
+                    None,
+                    "http://workstation.lan:8080",
+                    browser(),
+                    json!({
+                        "label": "Converted", "direction": "controller-connects", "noTls": true,
+                        "connectionUrl": format!("ws://listener.lan:9000/executor#secret={listener_secret}"),
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            let status = f
+                .update(
+                    &id,
+                    "http://workstation.lan:8080",
+                    browser(),
+                    json!({"connection": {"direction": "executor-connects", "noTls": true, "expectedRevision": f.connection_revision(&id)}}),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let persisted = f.persisted(&id).await;
+            assert!(matches!(
+                &persisted,
+                RemoteExecutorConnection::ExecutorConnects { advertised_url: None, public_base: Some(base) }
+                    if base == "http://workstation.lan:8080/"
+            ), "{}", serde_json::to_string(&persisted).unwrap());
+            let (status, exported) = f
+                .reveal(&id, None, "http://127.0.0.1:4100", context(false))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{exported}");
+            assert_eq!(
+                connection(&exported),
+                format!("ws://workstation.lan:8080/executor/{id}#secret={listener_secret}")
+            );
+            assert!(!exported.to_string().contains("listener.lan"));
+            let status = f
+                .update(
+                    &id,
+                    "http://workstation.lan:8080",
+                    browser(),
+                    json!({"connection": {"direction": "controller-connects", "noTls": true}}),
+                )
+                .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_browser_update_records_the_address_an_existing_dialing_executor_lacks() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(None, CONTROLLER, context(false), json!({"label":"Existing","direction":"executor-connects","noTls":true}))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            let id = created["id"].as_str().unwrap().to_owned();
+            let rename = |label: &str| json!({"label": label});
+            let public = Some("https://public.example.test/garcon");
+            for (public, origin, ctx, label) in [
+                (None, "http://127.0.0.1:4100", context(false), "Renamed by CLI"),
+                (public, "http://workstation.lan:8080", browser(), "Renamed with public URL"),
+            ] {
+                let (status, reply) = f.update_with(public, &id, origin, ctx, rename(label)).await;
+                assert_eq!(status, StatusCode::OK, "{reply}");
+                assert!(matches!(
+                    f.persisted(&id).await,
+                    RemoteExecutorConnection::ExecutorConnects { advertised_url: None, public_base: None }
+                ), "{label}");
+            }
+            for (origin, label) in [
+                ("http://workstation.lan:8080", "Renamed in browser"),
+                ("http://other.lan:8080", "Renamed elsewhere"),
+            ] {
+                let status = f.update(&id, origin, browser(), rename(label)).await;
+                assert_eq!(status, StatusCode::OK);
+                assert!(matches!(
+                    f.persisted(&id).await,
+                    RemoteExecutorConnection::ExecutorConnects { advertised_url: None, public_base: Some(base) }
+                        if base == "http://workstation.lan:8080/"
+                ), "{label}");
+            }
+            let (status, exported) = f
+                .reveal(&id, None, "http://127.0.0.1:4100", context(false))
+                .await;
+            assert_eq!(status, StatusCode::OK, "{exported}");
+            assert!(
+                connection(&exported).starts_with(&format!("ws://workstation.lan:8080/executor/{id}#secret=")),
+                "{exported}"
+            );
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_conversion_without_a_usable_or_bounded_export_address_is_refused_before_saving() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let listener_secret = format!("{}A", "D".repeat(42));
+            let (status, created) = f
+                .create(
+                    None,
+                    CONTROLLER,
+                    context(false),
+                    json!({
+                        "label": "Unconverted", "direction": "controller-connects", "noTls": true,
+                        "connectionUrl": format!("ws://listener.lan:9000/executor#secret={listener_secret}"),
+                    }),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK, "{created}");
+            let id = created["id"].as_str().unwrap().to_owned();
+            let convert = json!({"connection": {"direction": "executor-connects", "noTls": false, "expectedRevision": f.connection_revision(&id)}});
+            let base = "https://controller.test/";
+            let example = executor_connection_url(
+                executor_public_url(base, &id).unwrap().as_str(),
+                &listener_secret,
+            )
+            .unwrap();
+            let maximum = format!("{base}{}/", "a".repeat(4096 - example.len() - 1));
+            let oversized = format!("{}a/", maximum.trim_end_matches('/'));
+            let refusals = [
+                (None, context(true), "GARCON_PUBLIC_URL"),
+                (Some(oversized.as_str()), context(false), "4096"),
+            ];
+            for (public, ctx, reason) in refusals {
+                let (status, refusal) = f
+                    .update_with(public, &id, "https://forged-host.test", ctx, convert.clone())
+                    .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{refusal}");
+                assert_eq!(refusal["errorCode"], "VALIDATION_FAILED");
+                assert!(refusal["error"].as_str().unwrap().contains(reason), "{refusal}");
+                assert!(matches!(
+                    f.persisted(&id).await,
+                    RemoteExecutorConnection::ControllerConnects { target_url } if target_url == "ws://listener.lan:9000/executor"
+                ));
+            }
+            let (status, converted) = f
+                .update_with(Some(&maximum), &id, CONTROLLER, context(false), convert)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{converted}");
+            let (_, exported) = f.reveal(&id, Some(&maximum), CONTROLLER, context(false)).await;
+            assert_eq!(connection(&exported).len(), 4096);
+            f.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn only_cli_exports_derive_and_validate_the_connection_url() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open().await;
+            let (status, created) = f
+                .create(
+                    None,
+                    "https://browser.test",
+                    context(false),
+                    input("Unreachable"),
+                )
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            let id = created["id"].as_str().unwrap().to_owned();
+            let unreachable = "http://0.0.0.0:7400";
+            let (status, revealed) = f.reveal(&id, None, unreachable, browser()).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(revealed.get("connectionUrl").is_none(), "{revealed}");
+            let (status, exported) = f.reveal(&id, None, unreachable, context(false)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{exported}");
+            assert!(
+                exported["error"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Public URL must have a reachable HTTP(S) host"),
+                "{exported}"
+            );
             f.dispose().await;
         })
         .await;
@@ -300,7 +653,8 @@ async fn inherited_connection_urls_enforce_the_complete_url_limit_before_saving_
             assert!(matches!(
                 f.persisted(id).await,
                 RemoteExecutorConnection::ExecutorConnects {
-                    advertised_url: None
+                    advertised_url: None,
+                    ..
                 }
             ));
             let (status, refusal) = f
@@ -361,7 +715,11 @@ async fn forwarded_executor_grant_changes_never_reach_configuration_storage() {
                 }
                 let existing = f
                     .manager
-                    .create(seed, Some(public_url.into()), None)
+                    .create(
+                        seed,
+                        Some(ExecutorPublicBase::Current(public_url.into())),
+                        None,
+                    )
                     .await
                     .unwrap();
                 assert_ne!(existing.id, ORIGIN);
@@ -482,7 +840,8 @@ async fn forwarded_creation_and_reveal_inherit_public_configuration_without_pers
             assert!(matches!(
                 f.persisted(id).await,
                 RemoteExecutorConnection::ExecutorConnects {
-                    advertised_url: None
+                    advertised_url: None,
+                    ..
                 }
             ));
             f.dispose().await;
@@ -507,7 +866,7 @@ async fn forwarded_explicit_overrides_expand_once_and_take_precedence_over_the_p
             assert_eq!(status, StatusCode::OK);
             assert_eq!(connection(&reveal), connection(&created));
             assert!(connection(&created).starts_with(&format!("{address}#secret=")));
-            let RemoteExecutorConnection::ExecutorConnects { advertised_url } =
+            let RemoteExecutorConnection::ExecutorConnects { advertised_url, .. } =
                 f.persisted(id).await
             else {
                 panic!("expected executor-connects");
@@ -896,7 +1255,7 @@ fn fully_populated_executor_requests_are_read_without_self_describing_shapes() {
     }
     executor_request::<UpdateExecutorRequest>(&json!({
         "label": "Worker", "enabled": true, "allowControllerCli": true, "allowExecutorManagement": false,
-        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": true },
+        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": true, "expectedRevision": "synthetic-revision" },
     }))
     .unwrap();
 }

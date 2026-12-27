@@ -24,7 +24,13 @@
 	} = $props();
 	const providers = getApiProviders();
 	const executors = getExecutors();
-	let confirmingDelete = $state(false);
+	let confirmedRevision = $state<number | null>(null);
+	const confirmingDelete = $derived(confirmedRevision === profile.revision);
+	function confirmDelete() {
+		confirmedRevision = profile.revision;
+		if (providers.changesPaused) void providers.refresh();
+	}
+
 	const assignedExecutors = $derived(
 		providers.executorIdsFor(profile.id).map((id) => ({
 			id,
@@ -67,7 +73,7 @@
 				size="icon-sm"
 				title={m.settings_provider_delete_shared()}
 				aria-label={m.settings_provider_delete_named({ label: profile.label })}
-				onclick={() => (confirmingDelete = true)}><TrashIcon class="size-4" /></Button
+				onclick={confirmDelete}><TrashIcon class="size-4" /></Button
 			>
 		</div>
 	</div>
@@ -87,10 +93,10 @@
 				<Button
 					variant="destructive"
 					size="sm"
-					disabled={providers.mutating}
-					onclick={() => providers.deleteProfile(profile.id)}>{m.settings_provider_delete_shared()}</Button
+					disabled={providers.changesPaused}
+					onclick={() => providers.deleteProfile(profile.id, profile.revision)}>{m.settings_provider_delete_shared()}</Button
 				>
-				<Button variant="outline" size="sm" onclick={() => (confirmingDelete = false)}
+				<Button variant="outline" size="sm" onclick={() => (confirmedRevision = null)}
 					>{m.common_cancel()}</Button
 				>
 			</div>

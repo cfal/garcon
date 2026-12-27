@@ -76,10 +76,7 @@ async fn rejects_partial_one_shot_text_followed_by_an_anthropic_error_event() {
     let error = query(Reply::sse([text("partial"), failure(), stop()]))
         .await
         .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Direct (Anthropic) stream error: generation failed"
-    );
+    assert_eq!(error.to_string(), "Direct (Anthropic) stream error");
 }
 
 #[tokio::test]
@@ -124,10 +121,7 @@ async fn does_not_retry_a_provider_rejected_effort() {
     )
     .await
     .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Direct (Anthropic) API error 400: unsupported effort"
-    );
+    assert_eq!(error.to_string(), "Direct (Anthropic) API error 400");
     assert_eq!(
         wire.next().await.body["output_config"],
         json!({"effort":"ultra"})
@@ -442,7 +436,7 @@ async fn rejects_partial_streamed_text_followed_by_an_anthropic_error_event() {
     LocalSet::new().run_until(async {
         let (_, rows, outcome) = interactive(Reply::sse([text("partial"), failure(), stop()])).await;
         assert!(rows.is_empty());
-        assert!(matches!(outcome, ProviderRunOutcome::Failed {error:Some(error)} if error.message.as_deref() == Some("Direct (Anthropic) stream error: generation failed")));
+        assert!(matches!(outcome, ProviderRunOutcome::Failed {error:Some(error)} if error.message.as_deref() == Some("Direct (Anthropic) stream error")));
     }).await;
 }
 

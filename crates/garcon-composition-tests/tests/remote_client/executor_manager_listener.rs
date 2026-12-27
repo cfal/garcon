@@ -38,7 +38,10 @@ use garcon_link::{
 };
 use garcon_remote_client::{
     directory::ExecutionIntegrationDirectory,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
+    executor_manager::{
+        DeniedExecutorCredentials, ExecutorCredentialAuthority, ExecutorManager,
+        ExecutorManagerOptions,
+    },
     executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
     remote_client::{
         RemoteExecutorClientFactory,
@@ -102,7 +105,7 @@ impl SharedListener {
             connections,
             pending,
             Rc::new(RemoteExecutorClientFactory),
-            Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+            Rc::new(DeniedExecutorCredentials),
         )
         .await
     }
@@ -111,7 +114,7 @@ impl SharedListener {
         connections: usize,
         pending: usize,
         remote_factory: Rc<dyn RemoteExecutorFactory>,
-        resolve_credential: ResolveExecutorCredential,
+        credentials: Rc<dyn ExecutorCredentialAuthority>,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
@@ -137,7 +140,7 @@ impl SharedListener {
         let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
             config: ExecutorConfigStore::open(dir).await.unwrap(),
             remote_factory,
-            resolve_credential,
+            credentials,
             logger: warnings.clone(),
         })
         .await
@@ -298,19 +301,59 @@ impl RemoteExecutorFactory for CaptureReverseHandler {
     }
 }
 
+struct CountingCredentials {
+    calls: Rc<Cell<usize>>,
+    authorized: Rc<Cell<bool>>,
+}
+
+#[async_trait(?Send)]
+impl ExecutorCredentialAuthority for CountingCredentials {
+    async fn resolve_integration(
+        &self,
+        executor_id: &str,
+        _: &[garcon_contract::api_providers::ApiProtocol],
+        reference: &garcon_contract::agent_execution::AgentCredentialReference,
+        _: CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<
+        garcon_stores::api_providers::access::CredentialRelease<AgentResolvedCredential>,
+    > {
+        assert_eq!(executor_id, FIRST);
+        assert_eq!(reference.api_provider_id, "synthetic_provider");
+        self.calls.update(|count| count + 1);
+        let authorized = self.authorized.clone();
+        Ok(garcon_stores::api_providers::access::CredentialRelease {
+            value: AgentResolvedCredential {
+                api_key: "synthetic".into(),
+                headers: Default::default(),
+            },
+            current: Rc::new(move || authorized.get()),
+        })
+    }
+
+    async fn resolve_saved_discovery(
+        &self,
+        _: &str,
+        _: &garcon_contract::agent_execution::AgentCredentialReference,
+        _: &garcon_interface::execution_runtime::ApiProviderDiscoveryTarget,
+        _: CancellationToken,
+    ) -> garcon_interface::resources::ExecutorResult<
+        garcon_stores::api_providers::access::CredentialRelease<
+            garcon_base::sensitive::SensitiveString,
+        >,
+    > {
+        Err("unexpected discovery credential".into())
+    }
+}
+
 remote_fault_test! {
 async fn reverse_provider_reads_require_the_current_primary_endpoint() {
     LocalSet::new().run_until(async {
         let (capture, mut endpoints) = mpsc::unbounded_channel();
         let calls = Rc::new(Cell::new(0));
-        let f = SharedListener::start_with(8, 4, Rc::new(CaptureReverseHandler(capture)), Rc::new({
-            let calls = calls.clone();
-            move |executor, _, request| {
-                assert_eq!(executor, FIRST);
-                assert_eq!(request.reference.api_provider_id, "synthetic_provider");
-                calls.update(|count| count + 1);
-                Box::pin(async { Ok(Some(AgentResolvedCredential { kind: "api-key".into(), value: "synthetic".into() })) })
-            }
+        let authorized = Rc::new(Cell::new(true));
+        let f = SharedListener::start_with(8, 4, Rc::new(CaptureReverseHandler(capture)), Rc::new(CountingCredentials {
+            calls: calls.clone(),
+            authorized: authorized.clone(),
         })).await;
         let (worker, _) = f.worker(FIRST, FIRST_KEY).await;
         let link = f.manager.inbound_link(FIRST).unwrap();
@@ -328,7 +371,16 @@ async fn reverse_provider_reads_require_the_current_primary_endpoint() {
                 "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
             }})),
         }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
-        let proxy = |handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
+        let guarded = |handler: &RpcHandler, guard: Rc<RefCell<Option<garcon_link::rpc::RpcReplyGuard>>>| handler(Rc::new(ExecutorRpcRequest {
+            id: "guarded".into(),
+            seq: 3,
+            integration_id: AGENT.into(),
+            method: RpcMethod::CredentialsResolve,
+            request: Opaque::from_value(json!({"reference":{
+                "kind":"api-provider-endpoint", "apiProviderId":"synthetic_provider", "endpointId":"synthetic_endpoint", "revision":1,
+            }})),
+        }), CancellationToken::new(), Rc::new(move |registered| { guard.replace(Some(registered)); }), Rc::new(|_| {}));
+        let proxy =|handler: &RpcHandler| handler(Rc::new(ExecutorRpcRequest {
             id: "proxy".into(), seq: 2, integration_id: AGENT.into(),
             method: RpcMethod::AgentProxyResolve, request: Opaque::from_value(json!({})),
         }), CancellationToken::new(), Rc::new(|_| {}), Rc::new(|_| {}));
@@ -337,11 +389,20 @@ async fn reverse_provider_reads_require_the_current_primary_endpoint() {
             assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
             assert_eq!(error.message, "Operation is not permitted on the controller");
         };
-        assert_eq!(resolve(&primary_handler).await.unwrap().unwrap()["value"], "synthetic");
+        assert_eq!(resolve(&primary_handler).await.unwrap().unwrap()["apiKey"], "synthetic");
         assert_denied(resolve(&bulk_handler).await.unwrap_err());
         assert_eq!(proxy(&primary_handler).await.unwrap().unwrap()["mode"], "inherit");
         assert_denied(proxy(&bulk_handler).await.unwrap_err());
         assert_eq!(calls.get(), 1);
+        let guard = Rc::new(RefCell::new(None));
+        assert_eq!(guarded(&primary_handler, guard.clone()).await.unwrap().unwrap()["apiKey"], "synthetic");
+        let registered = guard.borrow_mut().take().unwrap();
+        assert!(registered(0).is_ok());
+        authorized.set(false);
+        assert_denied(registered(0).unwrap_err());
+        authorized.set(true);
+        assert!(registered(0).is_ok());
+        assert_eq!(calls.get(), 2);
 
         let ready = Rc::new(Notify::new());
         let _availability = f.manager.on_availability_changed(Rc::new({
@@ -356,8 +417,9 @@ async fn reverse_provider_reads_require_the_current_primary_endpoint() {
         assert_denied(resolve(&primary_handler).await.unwrap_err());
         assert_denied(proxy(&primary_handler).await.unwrap_err());
         assert_eq!(proxy(&replacement_handler).await.unwrap().unwrap()["mode"], "inherit");
-        assert_eq!(resolve(&replacement_handler).await.unwrap().unwrap()["value"], "synthetic");
-        assert_eq!(calls.get(), 2);
+        assert_denied(registered(0).unwrap_err());
+        assert_eq!(resolve(&replacement_handler).await.unwrap().unwrap()["apiKey"], "synthetic");
+        assert_eq!(calls.get(), 3);
         worker.dispose().await;
         f.stop().await;
     }).await;
@@ -403,7 +465,7 @@ async fn granted_cli_listener() -> (
         8,
         4,
         Rc::new(CaptureReverseHandler(capture)),
-        Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+        Rc::new(DeniedExecutorCredentials),
     )
     .await;
     let (worker, _) = f.worker(FIRST, FIRST_KEY).await;
@@ -736,7 +798,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
             "executorIds": [], "templateId":"custom", "label":"Credential fixture",
             "endpoint":{
                 "protocol":"openai-compatible", "baseUrl":"https://api.synthetic.test/v1",
-                "apiKey":KEY, "capabilities":{"chatCompletions":true, "responses":false},
+                "apiKey":{"action":"replace","value":KEY}, "capabilities":{"chatCompletions":true, "responses":false},
                 "defaultModel":"echo", "models":[{"value":"echo", "label":"Echo"}],
                 "supportsImages":false, "modelDiscovery":"openai-models",
             },
@@ -771,7 +833,7 @@ async fn reverse_credential_policy(controller_dials: bool) {
         result
     };
     let denied = |result: ExecutorResult<Option<AgentResolvedCredential>>, code, message| {
-        let error = result.err().expect("credential request must be refused");
+        let error = result.expect_err("credential request must be refused");
         let error = as_agent_call_error(error.as_ref()).expect("expected a definite RPC refusal");
         assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
         assert_eq!(error.code, code);
@@ -784,8 +846,8 @@ async fn reverse_credential_policy(controller_dials: bool) {
     request("PUT", &assignment, json!({}), StatusCode::OK).await;
     let released = resolve(AGENT, reference.clone()).await.unwrap().unwrap();
     assert_eq!(
-        (released.kind.as_str(), released.value.as_str()),
-        ("api-key", KEY)
+        (released.api_key.as_str(), released.headers.len()),
+        (KEY, 0)
     );
     denied(
         resolve("synthetic-uninstalled", reference.clone()).await,

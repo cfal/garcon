@@ -474,7 +474,7 @@ async fn patch_model_repairs_a_fenced_session_with_requested_endpoint_and_permis
                         "defaultModel":MODEL_B,
                         "models":[],
                         "modelDiscovery":"none",
-                        "apiKey":"synthetic-key",
+                        "apiKey":{"action":"replace","value":"synthetic-key"},
                     }
                 }),
             )

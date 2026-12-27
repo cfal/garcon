@@ -1,15 +1,20 @@
 import { expect, test } from 'bun:test';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import { fileURLToPath } from 'node:url';
+import type { BrowserExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { backendsForTrace } from '../../support/execution-backend.js';
+import { backendsForTrace, exportControllerConnection } from '../../support/execution-backend.js';
+
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 
 test.each(backendsForTrace(['remote-controller-dials', 'remote-executor-dials']))(
   'unchanged connection updates preserve busy work while disabling is rejected (%s)', async executionBackend => {
   await withIntegrationFixture(`executor-busy-config-${executionBackend}`, async fixture => {
     const { client } = fixture;
     const route = `/api/v1/executors/${client.executorId}`;
-    const connection = await client.get<ExecutorConnection>(`${route}/connection`);
+    const browser = await client.get<BrowserExecutorConnection>(`${route}/connection`);
+    expect(JSON.stringify(browser)).not.toContain('secret');
+    const connection = { noTls: browser.noTls, allowUnverifiedTls: browser.allowUnverifiedTls };
     const snapshot = async () => (await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors'))
       .executors.find(executor => executor.id === client.executorId)!;
     const before = await snapshot();
@@ -40,8 +45,9 @@ test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('advertised URL
     const id = client.executorId;
     const route = `/api/v1/executors/${id}`;
     const before = await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
-    const connection = await client.get<ExecutorConnection>(`${route}/connection`);
-    const advertised = new URL(connection.connectionUrl);
+    const connection = await client.get<BrowserExecutorConnection>(`${route}/connection`);
+    const exportOptions = { repoRoot, configDir: fixture.dirs.config, homeDir: fixture.dirs.home };
+    const advertised = new URL(await exportControllerConnection(exportOptions, id));
     advertised.hostname = 'advertised.example';
     advertised.pathname = '/any-prefix';
     advertised.search = '?route=worker';
@@ -58,7 +64,7 @@ test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('advertised URL
     } });
     const after = await client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
     expect(after.executors.find((executor) => executor.id === id)).toEqual(before.executors.find((executor) => executor.id === id));
-    expect((await client.get<ExecutorConnection>(`${route}/connection`)).connectionUrl).toBe(advertised.href);
+    expect(await exportControllerConnection(exportOptions, id)).toBe(advertised.href);
     expect(held.releaseText('Synthetic uninterrupted turn')).toBe(true);
     expect(await client.waitForTurnTerminal(chatId, started.turnId)).toMatchObject({ type: 'agent-run-finished' });
     expect(client.eventRecords().slice(afterIndex).filter(({ parsed }) => parsed.type === 'executors-changed'

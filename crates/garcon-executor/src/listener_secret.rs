@@ -10,7 +10,11 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 
-const SECRET_FILE: &str = "executor-secret.json";
+use garcon_base::private_file::LISTENER_SECRET_FILE as SECRET_FILE;
+
+fn listener_secret_path(data_dir: &str) -> String {
+    native::join(&[data_dir, SECRET_FILE])
+}
 
 fn parse_secret(value: &Value) -> ExecutorResult<String> {
     let secret = &value["secret"];
@@ -24,7 +28,7 @@ fn parse_secret(value: &Value) -> ExecutorResult<String> {
 }
 
 pub(crate) async fn read_listener_secret(data_dir: &str) -> ExecutorResult<String> {
-    let file = native::join(&[data_dir, SECRET_FILE]);
+    let file = listener_secret_path(data_dir);
     assert_private_file(&file).await?;
     let secret = async {
         let bytes = tokio::fs::read(&file).await?;
@@ -37,7 +41,7 @@ pub(crate) async fn read_listener_secret(data_dir: &str) -> ExecutorResult<Strin
 }
 
 pub(crate) async fn load_listener_secret(data_dir: &str) -> ExecutorResult<String> {
-    let file = native::join(&[data_dir, SECRET_FILE]);
+    let file = listener_secret_path(data_dir);
     assert_private_file(&file).await?;
     let store = JsonFileStore::default();
     if let Some(secret) = store

@@ -43,8 +43,12 @@ async fn distinguishes_an_explicit_key_from_denied_credential_resolution() {
             calls: Cell::new(0),
             resolve: |_| {
                 Ok(value.map(|value| AgentResolvedCredential {
-                    kind: "token".into(),
-                    value: value.into(),
+                    api_key: value.into(),
+                    headers: [(
+                        "x-synthetic-gateway".to_owned(),
+                        "synthetic-header".to_owned(),
+                    )]
+                    .into(),
                 }))
             },
         };
@@ -56,6 +60,15 @@ async fn distinguishes_an_explicit_key_from_denied_credential_resolution() {
             let resolved = result.unwrap().unwrap();
             assert_eq!(resolved.selection, selection);
             assert_eq!(resolved.credential.as_deref(), Some(value));
+            assert!(resolved.selection.headers.is_empty());
+            assert_eq!(
+                resolved.headers().collect::<Vec<_>>(),
+                [(
+                    &"x-synthetic-gateway".to_owned(),
+                    &"synthetic-header".to_owned()
+                )]
+            );
+            assert!(resolved.reject_private_headers("Synthetic").is_err());
         } else {
             let error = result.err().unwrap();
             assert_eq!(

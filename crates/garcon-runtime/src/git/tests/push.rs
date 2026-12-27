@@ -61,6 +61,7 @@ impl Fixture {
         ]
         .into();
         let git = GitRuntime::new(GitRuntimeOptions {
+            protected_roots: Default::default(),
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: "push-fixture".into(),

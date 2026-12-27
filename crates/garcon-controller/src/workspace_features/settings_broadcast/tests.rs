@@ -19,6 +19,8 @@ use tokio::{
 };
 
 use super::*;
+use crate::telegram::TelegramNotifier;
+use garcon_base::sensitive::SensitiveString;
 
 struct Source(Rc<TelegramSettingsStore>);
 
@@ -64,7 +66,7 @@ async fn setup(
             .await
             .unwrap(),
     );
-    let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
+    let notifier = Rc::new(TelegramNotifier::new(telegram.clone()));
     (settings, telegram, notifier)
 }
 
@@ -78,18 +80,18 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
             let _broadcast = SettingsBroadcast::attach(
                 &settings,
                 &telegram,
-                &notifier,
                 Rc::new(Source(telegram.clone())),
                 Rc::new(move |payload| tx.send(payload).unwrap()),
             );
             telegram
                 .set_bot_token(
-                    "synthetic-token",
+                    &SensitiveString::new("synthetic-token".into()),
                     TelegramBotIdentity {
                         id: Number(42.0),
                         username: "@fixture_bot".into(),
                         first_name: "Fixture".into(),
                     },
+                    telegram.revision(),
                 )
                 .await
                 .unwrap();
@@ -115,7 +117,7 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
                     "recipientDisplayName": null,
                     "recipientLinked": false,
                     "pendingLink": false,
-                    "linkUrl": null,
+                    "revision": 1,
                 })
             );
             assert!(
@@ -132,8 +134,7 @@ async fn listeners_do_not_keep_the_store_or_notifier_alive() {
     let dir = tempfile::tempdir().unwrap();
     let (settings, telegram, notifier) = setup(dir.path()).await;
     let source = Rc::new(Source(telegram.clone()));
-    let broadcast =
-        SettingsBroadcast::attach(&settings, &telegram, &notifier, source, Rc::new(|_| {}));
+    let broadcast = SettingsBroadcast::attach(&settings, &telegram, source, Rc::new(|_| {}));
     let weak_telegram = Rc::downgrade(&telegram);
     let weak_notifier = Rc::downgrade(&notifier);
     drop(notifier);
@@ -150,7 +151,6 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
     let broadcast = SettingsBroadcast::attach(
         &settings,
         &telegram,
-        &notifier,
         Rc::new(Source(telegram.clone())),
         Rc::new(|_| panic!("detached observer must not broadcast")),
     );
@@ -159,16 +159,17 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
     settings.set_ui_settings(&Default::default()).await.unwrap();
     telegram
         .set_bot_token(
-            "synthetic-token",
+            &SensitiveString::new("synthetic-token".into()),
             TelegramBotIdentity {
                 id: Number(42.0),
                 username: "fixture_bot".into(),
                 first_name: "Fixture".into(),
             },
+            telegram.revision(),
         )
         .await
         .unwrap();
-    assert!(!notifier.is_configured());
+    assert!(notifier.is_configured());
     drop(callback);
 }
 
@@ -194,14 +195,13 @@ async fn publishes_held_startup_settings_before_the_reply_releases_the_turn() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let (settings, telegram, notifier) = setup(dir.path()).await;
+            let (settings, telegram, _notifier) = setup(dir.path()).await;
             let (started, mut entered) = oneshot::channel();
             let (release_snapshot, gate) = oneshot::channel();
             let (tx, mut rx) = mpsc::unbounded_channel();
             let _broadcast = SettingsBroadcast::attach(
                 &settings,
                 &telegram,
-                &notifier,
                 Rc::new(ParkedSnapshot {
                     source: Source(telegram.clone()),
                     started: RefCell::new(Some(started)),
@@ -243,14 +243,13 @@ async fn shutdown_drains_a_settings_snapshot_without_publishing_it() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let (settings, telegram, notifier) = setup(dir.path()).await;
+            let (settings, telegram, _notifier) = setup(dir.path()).await;
             let (started, mut entered) = oneshot::channel();
             let (release, gate) = oneshot::channel();
             let published = Rc::new(Cell::new(false));
             let mut broadcast = SettingsBroadcast::attach(
                 &settings,
                 &telegram,
-                &notifier,
                 Rc::new(ParkedSnapshot {
                     source: Source(telegram.clone()),
                     started: RefCell::new(Some(started)),

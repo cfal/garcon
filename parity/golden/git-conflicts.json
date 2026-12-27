@@ -709,9 +709,10 @@
         "body": {
           "kind": "json",
           "value": {
-            "executorId": "local",
-            "instanceId": "{{uuid1}}",
-            "success": true
+            "error": "Choose a single conflicted file.",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
           }
         },
         "headers": {
@@ -724,7 +725,7 @@
           "method": "POST",
           "path": "/api/v1/git/conflict/accept"
         },
-        "status": 200
+        "status": 400
       },
       "noise": []
     },
@@ -950,6 +951,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -964,7 +969,7 @@
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -999,7 +1004,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -1008,7 +1012,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {

@@ -210,6 +210,7 @@ async fn missing_status_is_a_typed_client_error_without_filesystem_diagnostics()
 
 fn runtime(base: &Path) -> GitRuntime {
     GitRuntime::new(GitRuntimeOptions {
+        protected_roots: Default::default(),
         scope: GitExecutorScope {
             executor_id: LOCAL_EXECUTOR_ID.into(),
             instance_id: "synthetic-runtime".into(),

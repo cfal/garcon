@@ -9,13 +9,28 @@ pub fn classify_direct_integration_error(error: Box<dyn Error>) -> Box<dyn Error
         return error;
     }
     let message = error.to_string();
-    let normalized = message.to_lowercase();
+    let normalized = message.to_lowercase().replace('_', " ");
     let matches = |needles: &[&str]| needles.iter().any(|needle| normalized.contains(needle));
-    let code = if matches(&["401", "unauthorized", "forbidden", "auth", "api key"]) {
+    let code = if matches(&[
+        "401",
+        "unauthorized",
+        "forbidden",
+        "auth",
+        "api key",
+        "permission error",
+        "api error 403",
+    ]) {
         AgentIntegrationErrorCode::AUTH_REQUIRED
     } else if matches(&["429", "rate limit", "quota", "too many requests"]) {
         AgentIntegrationErrorCode::RATE_LIMITED
-    } else if matches(&["timed out", "timeout", "deadline", "etimedout"]) {
+    } else if matches(&[
+        "timed out",
+        "timeout",
+        "deadline",
+        "etimedout",
+        "api error 408",
+        "api error 504",
+    ]) {
         AgentIntegrationErrorCode::TIMEOUT
     } else if matches(&[
         "service unavailable",
@@ -23,6 +38,7 @@ pub fn classify_direct_integration_error(error: Box<dyn Error>) -> Box<dyn Error
         "econnrefused",
         "enotfound",
         "network",
+        "api error 503",
     ]) {
         AgentIntegrationErrorCode::UNAVAILABLE
     } else {

@@ -20,12 +20,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "sk-s...7890",
                     "baseUrl": "https://seeded_openai.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": true,
                     "id": "seeded_openai_openai",
@@ -53,8 +53,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -82,6 +82,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -114,12 +115,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "sk-s...7890",
                     "baseUrl": "https://seeded_openai.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": true,
                     "id": "seeded_openai_openai",
@@ -144,8 +145,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -170,6 +171,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -189,10 +191,12 @@
         "body": {
           "kind": "json",
           "value": {
-            "success": true
+            "error": "This provider does not support testing. Save it and send a message to check the connection.",
+            "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -219,6 +223,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -245,6 +250,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -271,6 +277,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -297,6 +304,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -323,6 +331,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -347,6 +356,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -366,10 +376,12 @@
         "body": {
           "kind": "json",
           "value": {
-            "success": true
+            "error": "This provider does not support testing. Save it and send a message to check the connection.",
+            "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -396,6 +408,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -422,6 +435,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -448,6 +462,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -474,6 +489,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -498,6 +514,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -522,6 +539,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -546,6 +564,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -572,6 +591,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -598,6 +618,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -624,6 +645,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -650,6 +672,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -676,6 +699,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -702,6 +726,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -728,6 +753,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -754,6 +780,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -776,12 +803,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-s...7890",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "seeded-model",
                 "hasApiKey": true,
                 "id": "seeded_openai_openai",
@@ -804,6 +831,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -826,12 +854,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-s...7890",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "seeded-model",
                 "hasApiKey": true,
                 "id": "seeded_openai_openai",
@@ -854,6 +882,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -880,6 +909,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -902,12 +932,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-s...7890",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "seeded-model",
                 "hasApiKey": true,
                 "id": "seeded_openai_openai",
@@ -930,6 +960,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -956,6 +987,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -978,12 +1010,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-s...7890",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": false,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": true,
                 "id": "seeded_openai_openai",
@@ -1010,6 +1042,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1024,6 +1057,33 @@
       "noise": []
     },
     {
+      "name": "update-api-key-without-revision-is-refused",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Provider revision required for credential edits",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
       "name": "update-replaces-api-key",
       "expected": {
         "body": {
@@ -1032,12 +1092,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-r...d-99",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": false,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": true,
                 "id": "seeded_openai_openai",
@@ -1064,6 +1124,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1078,7 +1139,61 @@
       "noise": []
     },
     {
-      "name": "update-empty-api-key-keeps-key",
+      "name": "update-empty-api-key-replacement-is-refused",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "endpoint.apiKey.value must not be empty",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "update-api-key-legacy-string-is-refused",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "endpoint.apiKey must be {\"action\":\"keep\"}, {\"action\":\"clear\"}, or {\"action\":\"replace\",\"value\":\"...\"}",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "update-clears-api-key",
       "expected": {
         "body": {
           "kind": "json",
@@ -1086,14 +1201,14 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "sk-r...d-99",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": false,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
-                "hasApiKey": true,
+                "hasApiKey": false,
                 "id": "seeded_openai_openai",
                 "modelDiscovery": "none",
                 "models": [
@@ -1118,6 +1233,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1132,46 +1248,19 @@
       "noise": []
     },
     {
-      "name": "update-api-key-and-clear-together-clears",
+      "name": "update-keep-without-saved-key-is-refused",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
-            "createdAt": "{{timestamp}}",
-            "endpoints": [
-              {
-                "apiKeyLabel": "",
-                "baseUrl": "https://changed.example.invalid/v1",
-                "capabilities": {
-                  "chatCompletions": false,
-                  "responses": true
-                },
-                "defaultModel": "new-default",
-                "hasApiKey": false,
-                "id": "seeded_openai_openai",
-                "modelDiscovery": "none",
-                "models": [
-                  {
-                    "label": "new-default",
-                    "value": "new-default"
-                  },
-                  {
-                    "label": "M2",
-                    "value": "m2"
-                  }
-                ],
-                "protocol": "openai-compatible",
-                "supportsImages": false
-              }
-            ],
-            "id": "seeded_openai",
-            "label": "Renamed OpenAI",
-            "revision": 10,
-            "templateId": "custom",
-            "updatedAt": "{{timestamp}}"
+            "error": "endpoint.apiKey cannot keep a key that is not saved",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1181,61 +1270,7 @@
           "method": "PUT",
           "path": "/api/v1/api-providers?id=seeded_openai"
         },
-        "status": 200
-      },
-      "noise": []
-    },
-    {
-      "name": "update-clears-missing-key",
-      "expected": {
-        "body": {
-          "kind": "json",
-          "value": {
-            "createdAt": "{{timestamp}}",
-            "endpoints": [
-              {
-                "apiKeyLabel": "",
-                "baseUrl": "https://changed.example.invalid/v1",
-                "capabilities": {
-                  "chatCompletions": false,
-                  "responses": true
-                },
-                "defaultModel": "new-default",
-                "hasApiKey": false,
-                "id": "seeded_openai_openai",
-                "modelDiscovery": "none",
-                "models": [
-                  {
-                    "label": "new-default",
-                    "value": "new-default"
-                  },
-                  {
-                    "label": "M2",
-                    "value": "m2"
-                  }
-                ],
-                "protocol": "openai-compatible",
-                "supportsImages": false
-              }
-            ],
-            "id": "seeded_openai",
-            "label": "Renamed OpenAI",
-            "revision": 11,
-            "templateId": "custom",
-            "updatedAt": "{{timestamp}}"
-          }
-        },
-        "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
-        },
-        "request": {
-          "auth": "token",
-          "method": "PUT",
-          "path": "/api/v1/api-providers?id=seeded_openai"
-        },
-        "status": 200
+        "status": 400
       },
       "noise": []
     },
@@ -1248,12 +1283,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": false,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1274,12 +1309,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 12,
+            "revision": 10,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1302,12 +1338,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": false,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1324,12 +1360,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 13,
+            "revision": 11,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1352,12 +1389,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1374,12 +1411,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 14,
+            "revision": 12,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1402,12 +1440,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1424,12 +1462,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 15,
+            "revision": 13,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1452,12 +1491,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1474,12 +1513,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 16,
+            "revision": 14,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1512,12 +1552,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -1537,7 +1577,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 16,
+                "revision": 14,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -1545,8 +1585,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -1574,6 +1614,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1600,6 +1641,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1626,12 +1668,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -1648,12 +1690,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 16,
+            "revision": 14,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1673,6 +1716,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -1690,8 +1737,6 @@
                   "createdAt": "2020-01-01T00:00:00.000Z",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "https://changed.example.invalid/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -1712,7 +1757,7 @@
                   ],
                   "id": "seeded_openai",
                   "label": "Renamed OpenAI",
-                  "revision": 16,
+                  "revision": 14,
                   "templateId": "custom",
                   "updatedAt": "{{timestamp}}"
                 },
@@ -1720,8 +1765,6 @@
                   "createdAt": "2020-01-01T00:00:00.000Z",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "https://seeded_anthropic.example.invalid/v1",
                       "defaultModel": "seeded-model",
                       "id": "seeded_anthropic_anthropic",
@@ -1744,7 +1787,7 @@
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -1779,7 +1822,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -1788,7 +1830,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {
@@ -2303,12 +2345,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -2325,7 +2367,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 16,
+                "revision": 14,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -2333,8 +2375,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -2359,6 +2401,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2387,12 +2430,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -2409,12 +2452,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 16,
+            "revision": 14,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2447,12 +2491,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -2469,7 +2513,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 16,
+                "revision": 14,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -2477,8 +2521,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -2503,6 +2547,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2529,6 +2574,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2555,6 +2601,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2581,6 +2628,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2607,6 +2655,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2633,6 +2682,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2659,6 +2709,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2685,6 +2736,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2711,6 +2763,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2737,6 +2790,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2770,12 +2824,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -2792,7 +2846,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 16,
+                "revision": 14,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -2800,8 +2854,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -2826,6 +2880,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2848,12 +2903,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -2870,12 +2925,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2909,12 +2965,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -2931,7 +2987,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -2939,8 +2995,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -2965,6 +3021,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2998,12 +3055,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3020,7 +3077,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3028,8 +3085,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3054,6 +3111,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3080,6 +3138,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3113,12 +3172,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3135,7 +3194,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3143,8 +3202,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3169,6 +3228,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3195,6 +3255,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3221,6 +3282,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3253,12 +3315,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3275,7 +3337,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3283,8 +3345,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3309,6 +3371,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3341,12 +3404,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3363,7 +3426,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3371,8 +3434,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3397,6 +3460,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3427,12 +3491,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3449,7 +3513,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3457,8 +3521,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3483,6 +3547,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3513,12 +3578,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3535,7 +3600,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               },
@@ -3543,8 +3608,8 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+                    "configuredHeaderNames": [],
                     "defaultModel": "seeded-model",
                     "hasApiKey": false,
                     "id": "seeded_anthropic_anthropic",
@@ -3569,6 +3634,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3595,6 +3661,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3618,6 +3685,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3625,7 +3693,7 @@
         "request": {
           "auth": "token",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true&revision=1"
         },
         "status": 200
       },
@@ -3641,6 +3709,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3648,7 +3717,7 @@
         "request": {
           "auth": "token",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 200
       },
@@ -3671,12 +3740,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3696,7 +3765,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -3704,6 +3773,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3730,6 +3800,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3753,6 +3824,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3760,7 +3832,7 @@
         "request": {
           "auth": "token",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 200
       },
@@ -3779,6 +3851,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3805,6 +3878,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3825,7 +3899,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "616",
+          "cache-control": "no-store",
+          "content-length": "626",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3874,12 +3949,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -3899,7 +3974,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -3907,6 +3982,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -3977,12 +4053,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -4002,7 +4078,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -4010,6 +4086,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4036,6 +4113,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4062,6 +4140,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4082,7 +4161,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "cache-control": "no-store",
+          "content-length": "599",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -4131,12 +4211,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -4153,7 +4233,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -4161,6 +4241,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4231,12 +4312,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -4253,7 +4334,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -4261,6 +4342,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4287,6 +4369,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4313,6 +4396,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4339,6 +4423,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4365,6 +4450,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4391,6 +4477,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4417,6 +4504,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4443,6 +4531,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4469,6 +4558,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4495,6 +4585,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4521,6 +4612,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4547,6 +4639,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4573,6 +4666,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4599,6 +4693,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4625,6 +4720,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4651,6 +4747,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4677,6 +4774,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4703,6 +4801,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4729,6 +4828,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4755,6 +4855,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4781,6 +4882,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4807,6 +4909,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4833,6 +4936,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4859,6 +4963,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4885,6 +4990,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4911,6 +5017,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4937,6 +5044,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4963,6 +5071,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -4989,6 +5098,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5015,6 +5125,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5041,6 +5152,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5067,6 +5179,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5093,6 +5206,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5119,6 +5233,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5145,6 +5260,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5171,6 +5287,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5197,6 +5314,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5223,6 +5341,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5249,6 +5368,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5275,6 +5395,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5301,6 +5422,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5327,6 +5449,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5353,6 +5476,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5379,6 +5503,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5405,6 +5530,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5431,6 +5557,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5457,6 +5584,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5483,6 +5611,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5509,6 +5638,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5535,6 +5665,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5561,6 +5692,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5587,6 +5719,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5613,6 +5746,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5639,6 +5773,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5665,6 +5800,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5691,6 +5827,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5717,6 +5854,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5743,6 +5881,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5769,6 +5908,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5795,6 +5935,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5821,6 +5962,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5847,6 +5989,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5873,6 +6016,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5899,6 +6043,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5925,6 +6070,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5951,6 +6097,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -5977,6 +6124,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6003,6 +6151,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6029,6 +6178,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6055,6 +6205,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6081,6 +6232,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6107,6 +6259,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6133,6 +6286,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6159,6 +6313,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6185,6 +6340,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6211,6 +6367,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6237,6 +6394,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6263,6 +6421,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6289,6 +6448,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6315,6 +6475,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6337,12 +6498,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6359,12 +6520,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6391,6 +6553,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6417,6 +6580,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6443,6 +6607,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6465,12 +6630,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6487,12 +6652,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6519,6 +6685,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6545,6 +6712,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6571,6 +6739,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6593,12 +6762,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6615,12 +6784,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6647,6 +6817,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6673,6 +6844,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6699,6 +6871,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6721,12 +6894,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6743,12 +6916,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6775,6 +6949,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6801,6 +6976,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6827,6 +7003,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6849,12 +7026,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6871,12 +7048,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6903,6 +7081,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6929,6 +7108,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6955,6 +7135,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -6977,12 +7158,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -6999,12 +7180,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7031,6 +7213,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7057,6 +7240,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7083,6 +7267,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7105,12 +7290,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7127,12 +7312,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7159,6 +7345,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7185,6 +7372,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7211,6 +7399,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7233,12 +7422,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7255,12 +7444,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7287,6 +7477,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7313,6 +7504,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7339,6 +7531,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7361,12 +7554,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7383,12 +7576,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7415,6 +7609,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7441,6 +7636,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7467,6 +7663,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7489,12 +7686,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7511,12 +7708,145 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "update-api-key-without-revision-is-refused~unauthenticated",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "update-api-key-without-revision-is-refused~forged-token",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "forged",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "update-api-key-without-revision-is-refused~malformed-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "update-api-key-without-revision-is-refused~non-ascii-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "createdAt": "{{timestamp}}",
+            "endpoints": [
+              {
+                "baseUrl": "https://changed.example.invalid/v1",
+                "capabilities": {
+                  "chatCompletions": true,
+                  "responses": true
+                },
+                "configuredHeaderNames": [],
+                "defaultModel": "new-default",
+                "hasApiKey": false,
+                "id": "seeded_openai_openai",
+                "modelDiscovery": "openai-models",
+                "models": [
+                  {
+                    "label": "new-default",
+                    "value": "new-default"
+                  }
+                ],
+                "protocol": "openai-compatible",
+                "supportsImages": false
+              }
+            ],
+            "id": "seeded_openai",
+            "label": "Renamed OpenAI",
+            "revision": 15,
+            "templateId": "custom",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7543,6 +7873,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7569,6 +7900,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7595,6 +7927,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7617,12 +7950,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7639,12 +7972,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7659,7 +7993,7 @@
       "noise": []
     },
     {
-      "name": "update-empty-api-key-keeps-key~unauthenticated",
+      "name": "update-empty-api-key-replacement-is-refused~unauthenticated",
       "expected": {
         "body": {
           "kind": "json",
@@ -7671,6 +8005,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7685,7 +8020,7 @@
       "noise": []
     },
     {
-      "name": "update-empty-api-key-keeps-key~forged-token",
+      "name": "update-empty-api-key-replacement-is-refused~forged-token",
       "expected": {
         "body": {
           "kind": "json",
@@ -7697,6 +8032,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7711,7 +8047,7 @@
       "noise": []
     },
     {
-      "name": "update-empty-api-key-keeps-key~malformed-json",
+      "name": "update-empty-api-key-replacement-is-refused~malformed-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -7723,6 +8059,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7737,7 +8074,7 @@
       "noise": []
     },
     {
-      "name": "update-empty-api-key-keeps-key~non-ascii-json",
+      "name": "update-empty-api-key-replacement-is-refused~non-ascii-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -7745,12 +8082,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7767,12 +8104,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7787,7 +8125,7 @@
       "noise": []
     },
     {
-      "name": "update-api-key-and-clear-together-clears~unauthenticated",
+      "name": "update-api-key-legacy-string-is-refused~unauthenticated",
       "expected": {
         "body": {
           "kind": "json",
@@ -7799,6 +8137,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7813,7 +8152,7 @@
       "noise": []
     },
     {
-      "name": "update-api-key-and-clear-together-clears~forged-token",
+      "name": "update-api-key-legacy-string-is-refused~forged-token",
       "expected": {
         "body": {
           "kind": "json",
@@ -7825,6 +8164,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7839,7 +8179,7 @@
       "noise": []
     },
     {
-      "name": "update-api-key-and-clear-together-clears~malformed-json",
+      "name": "update-api-key-legacy-string-is-refused~malformed-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -7851,6 +8191,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7865,7 +8206,7 @@
       "noise": []
     },
     {
-      "name": "update-api-key-and-clear-together-clears~non-ascii-json",
+      "name": "update-api-key-legacy-string-is-refused~non-ascii-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -7873,12 +8214,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -7895,12 +8236,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7915,7 +8257,7 @@
       "noise": []
     },
     {
-      "name": "update-clears-missing-key~unauthenticated",
+      "name": "update-clears-api-key~unauthenticated",
       "expected": {
         "body": {
           "kind": "json",
@@ -7927,6 +8269,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7941,7 +8284,7 @@
       "noise": []
     },
     {
-      "name": "update-clears-missing-key~forged-token",
+      "name": "update-clears-api-key~forged-token",
       "expected": {
         "body": {
           "kind": "json",
@@ -7953,6 +8296,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7967,7 +8311,7 @@
       "noise": []
     },
     {
-      "name": "update-clears-missing-key~malformed-json",
+      "name": "update-clears-api-key~malformed-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -7979,6 +8323,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -7993,7 +8338,7 @@
       "noise": []
     },
     {
-      "name": "update-clears-missing-key~non-ascii-json",
+      "name": "update-clears-api-key~non-ascii-json",
       "expected": {
         "body": {
           "kind": "json",
@@ -8001,12 +8346,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8023,12 +8368,145 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "update-keep-without-saved-key-is-refused~unauthenticated",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "update-keep-without-saved-key-is-refused~forged-token",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "forged",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "update-keep-without-saved-key-is-refused~malformed-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/api-providers?id=seeded_openai"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "update-keep-without-saved-key-is-refused~non-ascii-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "createdAt": "{{timestamp}}",
+            "endpoints": [
+              {
+                "baseUrl": "https://changed.example.invalid/v1",
+                "capabilities": {
+                  "chatCompletions": true,
+                  "responses": true
+                },
+                "configuredHeaderNames": [],
+                "defaultModel": "new-default",
+                "hasApiKey": false,
+                "id": "seeded_openai_openai",
+                "modelDiscovery": "openai-models",
+                "models": [
+                  {
+                    "label": "new-default",
+                    "value": "new-default"
+                  }
+                ],
+                "protocol": "openai-compatible",
+                "supportsImages": false
+              }
+            ],
+            "id": "seeded_openai",
+            "label": "Renamed OpenAI",
+            "revision": 15,
+            "templateId": "custom",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8055,6 +8533,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8081,6 +8560,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8107,6 +8587,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8129,12 +8610,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8151,12 +8632,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8183,6 +8665,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8209,6 +8692,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8235,6 +8719,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8257,12 +8742,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8279,12 +8764,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8311,6 +8797,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8337,6 +8824,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8363,6 +8851,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8385,12 +8874,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8407,12 +8896,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8439,6 +8929,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8465,6 +8956,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8491,6 +8983,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8513,12 +9006,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8535,12 +9028,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8567,6 +9061,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8593,6 +9088,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8619,6 +9115,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8641,12 +9138,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -8663,12 +9160,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8695,6 +9193,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8721,6 +9220,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8741,7 +9241,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "616",
+          "cache-control": "no-store",
+          "content-length": "626",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -8790,12 +9291,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -8815,7 +9316,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -8823,6 +9324,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8893,12 +9395,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -8918,7 +9420,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -8926,6 +9428,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8952,6 +9455,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -8978,6 +9482,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9004,6 +9509,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9026,12 +9532,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -9048,12 +9554,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9080,6 +9587,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9106,6 +9614,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9132,6 +9641,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9154,12 +9664,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -9176,12 +9686,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9208,6 +9719,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9234,6 +9746,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9254,7 +9767,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "cache-control": "no-store",
+          "content-length": "599",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -9303,12 +9817,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -9325,7 +9839,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -9333,6 +9847,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9403,12 +9918,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -9425,7 +9940,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -9433,6 +9948,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9459,6 +9975,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9485,6 +10002,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9511,6 +10029,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9533,12 +10052,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -9555,12 +10074,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9587,6 +10107,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9613,6 +10134,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9633,7 +10155,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "cache-control": "no-store",
+          "content-length": "599",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -9682,12 +10205,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -9704,7 +10227,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -9712,6 +10235,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9782,12 +10306,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -9804,7 +10328,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -9812,6 +10336,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9838,6 +10363,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9864,6 +10390,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9890,6 +10417,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9916,6 +10444,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9942,6 +10471,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9968,6 +10498,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -9994,6 +10525,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10020,6 +10552,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10046,6 +10579,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10072,6 +10606,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10098,6 +10633,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10124,6 +10660,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10150,6 +10687,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10176,6 +10714,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10202,6 +10741,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10228,6 +10768,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10254,6 +10795,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10280,6 +10822,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10306,6 +10849,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10332,6 +10876,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10358,6 +10903,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10384,6 +10930,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10410,6 +10957,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10436,6 +10984,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10462,6 +11011,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10488,6 +11038,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10514,6 +11065,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10540,6 +11092,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10566,6 +11119,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10592,6 +11146,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10618,6 +11173,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10644,6 +11200,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10670,6 +11227,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10696,6 +11254,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10722,6 +11281,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10748,6 +11308,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10774,6 +11335,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10800,6 +11362,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10826,6 +11389,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10852,6 +11416,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10878,6 +11443,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10900,12 +11466,12 @@
             "createdAt": "{{timestamp}}",
             "endpoints": [
               {
-                "apiKeyLabel": "",
                 "baseUrl": "https://changed.example.invalid/v1",
                 "capabilities": {
                   "chatCompletions": true,
                   "responses": true
                 },
+                "configuredHeaderNames": [],
                 "defaultModel": "new-default",
                 "hasApiKey": false,
                 "id": "seeded_openai_openai",
@@ -10922,12 +11488,13 @@
             ],
             "id": "seeded_openai",
             "label": "Renamed OpenAI",
-            "revision": 17,
+            "revision": 15,
             "templateId": "custom",
             "updatedAt": "{{timestamp}}"
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10954,6 +11521,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -10980,6 +11548,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11000,7 +11569,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "cache-control": "no-store",
+          "content-length": "599",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -11049,12 +11619,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -11071,7 +11641,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -11079,6 +11649,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11149,12 +11720,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -11171,7 +11742,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -11179,6 +11750,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11205,6 +11777,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11231,6 +11804,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11257,6 +11831,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11283,6 +11858,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11309,6 +11885,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11335,6 +11912,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11361,6 +11939,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11387,6 +11966,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11413,6 +11993,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11439,6 +12020,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11465,6 +12047,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11491,6 +12074,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11517,6 +12101,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11543,6 +12128,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11569,6 +12155,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11595,6 +12182,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11621,6 +12209,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11647,6 +12236,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11667,7 +12257,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "589",
+          "cache-control": "no-store",
+          "content-length": "599",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -11716,12 +12307,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -11738,7 +12329,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -11746,6 +12337,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11816,12 +12408,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -11838,7 +12430,7 @@
                 ],
                 "id": "seeded_openai",
                 "label": "Renamed OpenAI",
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -11846,6 +12438,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11872,6 +12465,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11898,6 +12492,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11924,6 +12519,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11931,7 +12527,7 @@
         "request": {
           "auth": "none",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true&revision=1"
         },
         "status": 401
       },
@@ -11950,6 +12546,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11957,7 +12554,7 @@
         "request": {
           "auth": "forged",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true&revision=1"
         },
         "status": 401
       },
@@ -11976,6 +12573,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -11983,7 +12581,7 @@
         "request": {
           "auth": "none",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 401
       },
@@ -12002,6 +12600,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12009,7 +12608,7 @@
         "request": {
           "auth": "forged",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 401
       },
@@ -12028,6 +12627,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12054,6 +12654,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12074,7 +12675,8 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "616",
+          "cache-control": "no-store",
+          "content-length": "626",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -12123,12 +12725,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -12148,7 +12750,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -12156,6 +12758,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12226,12 +12829,12 @@
                 "createdAt": "{{timestamp}}",
                 "endpoints": [
                   {
-                    "apiKeyLabel": "",
                     "baseUrl": "https://changed.example.invalid/v1",
                     "capabilities": {
                       "chatCompletions": true,
                       "responses": true
                     },
+                    "configuredHeaderNames": [],
                     "defaultModel": "new-default",
                     "hasApiKey": false,
                     "id": "seeded_openai_openai",
@@ -12251,7 +12854,7 @@
                 "proxy": {
                   "mode": "inherit"
                 },
-                "revision": 17,
+                "revision": 15,
                 "templateId": "custom",
                 "updatedAt": "{{timestamp}}"
               }
@@ -12259,6 +12862,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12285,6 +12889,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12311,6 +12916,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12337,6 +12943,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12363,6 +12970,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12389,6 +12997,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12396,7 +13005,7 @@
         "request": {
           "auth": "none",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 401
       },
@@ -12415,6 +13024,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -12422,7 +13032,7 @@
         "request": {
           "auth": "forged",
           "method": "DELETE",
-          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
         },
         "status": 401
       },
@@ -12434,6 +13044,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -12451,8 +13065,6 @@
                   "createdAt": "2020-01-01T00:00:00.000Z",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "https://changed.example.invalid/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -12473,13 +13085,13 @@
                   ],
                   "id": "seeded_openai",
                   "label": "Renamed OpenAI",
-                  "revision": 17,
+                  "revision": 15,
                   "templateId": "custom",
                   "updatedAt": "{{timestamp}}"
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -12514,7 +13126,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -12523,7 +13134,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {

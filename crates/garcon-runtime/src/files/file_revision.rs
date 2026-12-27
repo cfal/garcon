@@ -119,27 +119,101 @@ pub struct VersionedFile {
 }
 
 pub async fn write_versioned_text_file(
+    descriptor_paths: Option<&str>,
     file_path: &str,
     content: &str,
 ) -> ExecutorResult<FileRevision> {
     write_versioned_text(
-        open_text_for_write(file_path),
+        open_text_for_write(descriptor_paths, file_path),
         content,
         std::future::ready(Ok(())),
     )
     .await
 }
 
-async fn open_text_for_write(file_path: &str) -> io::Result<File> {
+async fn open_text_for_write(descriptor_paths: Option<&str>, file_path: &str) -> io::Result<File> {
     let mut open = OpenOptions::new();
     open.write(true).create(true);
     #[cfg(unix)]
-    open.truncate(true)
-        .mode(0o666)
-        .custom_flags(libc::O_NOFOLLOW);
+    open.mode(0o666).custom_flags(libc::O_NOFOLLOW);
     #[cfg(windows)]
     open.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    open.open(file_path).await
+    open_admitted(descriptor_paths, &open, file_path).await
+}
+
+async fn open_admitted(
+    descriptor_paths: Option<&str>,
+    open: &OpenOptions,
+    file_path: &str,
+) -> io::Result<File> {
+    if let Some(descriptor_paths) = descriptor_paths
+        && let Some((parent, name)) = parent_and_name(file_path)
+    {
+        return open_in_parent(descriptor_paths, parent, name, async |path| {
+            open.open(path).await
+        })
+        .await;
+    }
+    let handle = open.open(file_path).await?;
+    if let Err(error) = verify_opened(file_path, &handle).await {
+        close_file(handle).await?;
+        return Err(error);
+    }
+    Ok(handle)
+}
+
+fn parent_and_name(file_path: &str) -> Option<(&str, &str)> {
+    let path = std::path::Path::new(file_path);
+    Some((path.parent()?.to_str()?, path.file_name()?.to_str()?))
+}
+
+#[cfg(target_os = "linux")]
+async fn open_in_parent(
+    descriptor_paths: &str,
+    parent: &str,
+    name: &str,
+    open: impl AsyncFnOnce(String) -> io::Result<File>,
+) -> io::Result<File> {
+    let pinned = super::pinned_directory::PinnedDirectory::open(descriptor_paths, parent).await?;
+    let opened = async {
+        if !pinned.is_at(parent).await? {
+            return Err(path_mismatch());
+        }
+        open(pinned.child(name)).await
+    }
+    .await;
+    pinned.close().await?;
+    opened
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn open_in_parent(
+    _: &str,
+    _: &str,
+    _: &str,
+    _: impl AsyncFnOnce(String) -> io::Result<File>,
+) -> io::Result<File> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+fn path_mismatch() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "The opened file does not match the requested path",
+    )
+}
+
+async fn verify_opened(file_path: &str, handle: &File) -> io::Result<()> {
+    let real = garcon_base::path_boundary::realpath(file_path).await?;
+    let opened = stat_handle(handle).await?;
+    let current = stat_path(file_path).await?;
+    if real.to_string_lossy() != file_path
+        || opened.revision.dev != current.revision.dev
+        || opened.revision.ino != current.revision.ino
+    {
+        return Err(path_mismatch());
+    }
+    Ok(())
 }
 
 async fn write_versioned_text(
@@ -153,7 +227,6 @@ async fn write_versioned_text(
         return Err(io::Error::from_raw_os_error(1921).into());
     }
     let result: ExecutorResult<_> = async {
-        #[cfg(windows)]
         handle.set_len(0).await?;
         handle.write_all(content.as_bytes()).await?;
         handle.flush().await?;
@@ -175,23 +248,38 @@ async fn write_versioned_text(
 }
 
 pub async fn read_versioned_file(
+    descriptor_paths: Option<&str>,
     file_path: &str,
     options: VersionedReadOptions,
 ) -> ExecutorResult<VersionedFile> {
-    read_versioned(file_path, options, || std::future::ready(Ok(()))).await
+    read_versioned(
+        descriptor_paths,
+        file_path,
+        options,
+        || std::future::ready(Ok(())),
+        || std::future::ready(Ok(())),
+    )
+    .await
 }
 
-async fn read_versioned<F: Future<Output = io::Result<()>>>(
+async fn read_versioned<B, F>(
+    descriptor_paths: Option<&str>,
     file_path: &str,
     options: VersionedReadOptions,
+    mut before_open: impl FnMut() -> B,
     mut after_read: impl FnMut() -> F,
-) -> ExecutorResult<VersionedFile> {
+) -> ExecutorResult<VersionedFile>
+where
+    B: Future<Output = io::Result<()>>,
+    F: Future<Output = io::Result<()>>,
+{
     for _ in 0..options.max_attempts {
         let mut open = OpenOptions::new();
         open.read(true);
         #[cfg(unix)]
-        open.custom_flags(libc::O_NONBLOCK);
-        let mut handle = open.open(file_path).await?;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        before_open().await?;
+        let mut handle = open_admitted(descriptor_paths, &open, file_path).await?;
         let result: ExecutorResult<_> = async {
             let before_stat = stat_handle(&handle).await?;
             let before = revision_for_file_stat(&before_stat)?;
@@ -286,18 +374,169 @@ pub(crate) async fn stat_path(path: &str) -> io::Result<FileStat> {
 mod tests {
     use garcon_interface::domain_error::as_domain_error;
 
+    use super::super::directory_creation::descriptor_paths_directory;
     use super::*;
+
+    struct Canonical {
+        _temp: tempfile::TempDir,
+        root: std::path::PathBuf,
+    }
+
+    impl Canonical {
+        fn path(&self) -> &std::path::Path {
+            &self.root
+        }
+    }
+
+    async fn tempdir() -> Canonical {
+        let temp = tempfile::tempdir().unwrap();
+        let root = garcon_base::path_boundary::realpath(temp.path())
+            .await
+            .unwrap();
+        Canonical { _temp: temp, root }
+    }
+
+    #[cfg(unix)]
+    const CANARY: &str = "synthetic-substitution-canary-b84e";
+
+    #[cfg(unix)]
+    async fn substitution_fixture() -> (Canonical, std::path::PathBuf, std::path::PathBuf) {
+        let fixture = tempdir().await;
+        let public = fixture.path().join("public");
+        let secret = fixture.path().join("secret");
+        tokio::fs::create_dir(&public).await.unwrap();
+        tokio::fs::create_dir(&secret).await.unwrap();
+        tokio::fs::write(public.join("file"), "public")
+            .await
+            .unwrap();
+        tokio::fs::write(secret.join("file"), CANARY).await.unwrap();
+        (fixture, public, secret)
+    }
+
+    #[cfg(unix)]
+    async fn substitute(
+        public: &std::path::Path,
+        secret: &std::path::Path,
+        parent: bool,
+    ) -> io::Result<()> {
+        if parent {
+            tokio::fs::rename(public, public.with_extension("moved")).await?;
+            tokio::fs::symlink(secret, public).await
+        } else {
+            tokio::fs::remove_file(public.join("file")).await?;
+            tokio::fs::symlink(secret.join("file"), public.join("file")).await
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_path_substituted_after_admission_is_never_read_or_written() {
+        for (descriptor_paths, parent) in [None, descriptor_paths_directory()]
+            .into_iter()
+            .flat_map(|paths| [(paths, true), (paths, false)])
+        {
+            let (_fixture, public, secret) = substitution_fixture().await;
+            let path = public.join("file");
+            let path = path.to_str().unwrap();
+            let substituted = std::cell::Cell::new(false);
+            let error = read_versioned(
+                descriptor_paths,
+                path,
+                VersionedReadOptions::default(),
+                || {
+                    let first = !substituted.replace(true);
+                    let (public, secret) = (public.clone(), secret.clone());
+                    async move {
+                        if first {
+                            substitute(&public, &secret, parent).await?;
+                        }
+                        Ok(())
+                    }
+                },
+                || std::future::ready(Ok(())),
+            )
+            .await
+            .unwrap_err();
+            assert!(!error.to_string().contains(CANARY), "{error}");
+            let (_fixture, public, secret) = substitution_fixture().await;
+            let path = public.join("file");
+            let path = path.to_str().unwrap();
+            let written = write_versioned_text(
+                async {
+                    substitute(&public, &secret, parent).await?;
+                    open_text_for_write(descriptor_paths, path).await
+                },
+                "overwritten",
+                std::future::ready(Ok(())),
+            )
+            .await;
+            assert!(written.is_err());
+            assert_eq!(
+                tokio::fs::read_to_string(secret.join("file"))
+                    .await
+                    .unwrap(),
+                CANARY
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_parent_substituted_while_a_file_opens_is_never_followed_or_created_in() {
+        let descriptor_paths = descriptor_paths_directory().unwrap();
+        let mut create = OpenOptions::new();
+        create.write(true).create(true);
+        for name in ["file", "absent"] {
+            let (_fixture, public, secret) = substitution_fixture().await;
+            let mut handle = open_in_parent(
+                descriptor_paths,
+                public.to_str().unwrap(),
+                name,
+                async |path| {
+                    substitute(&public, &secret, true).await?;
+                    create.open(path).await
+                },
+            )
+            .await
+            .unwrap();
+            handle.write_all(b"admitted").await.unwrap();
+            handle.flush().await.unwrap();
+            assert_eq!(
+                tokio::fs::read(public.with_extension("moved").join(name))
+                    .await
+                    .unwrap()[..8],
+                *b"admitted"
+            );
+            assert_eq!(
+                tokio::fs::read_to_string(secret.join("file"))
+                    .await
+                    .unwrap(),
+                CANARY
+            );
+            assert!(!secret.join("absent").exists());
+        }
+        let (fixture, public, secret) = substitution_fixture().await;
+        tokio::fs::create_dir(secret.join("nested")).await.unwrap();
+        substitute(&public, &secret, true).await.unwrap();
+        let absent = fixture.path().join("public/nested/absent");
+        open_text_for_write(descriptor_paths_directory(), absent.to_str().unwrap())
+            .await
+            .unwrap_err();
+        assert!(!secret.join("nested/absent").exists());
+    }
 
     #[tokio::test]
     async fn anchors_a_write_revision_to_the_opened_handle() {
-        let root = tempfile::tempdir().unwrap();
+        let root = tempdir().await;
         let target = root.path().join("target.txt");
         let replacement = root.path().join("replacement.txt");
         tokio::fs::write(&replacement, "external\n").await.unwrap();
         let path = target.to_str().unwrap();
-        let revision = write_versioned_text(open_text_for_write(path), "submitted\n", async {
-            tokio::fs::rename(&replacement, &target).await
-        })
+        let revision = write_versioned_text(
+            open_text_for_write(descriptor_paths_directory(), path),
+            "submitted\n",
+            async { tokio::fs::rename(&replacement, &target).await },
+        )
         .await
         .unwrap();
         assert_eq!(
@@ -311,7 +550,7 @@ mod tests {
     async fn distinguishes_a_denied_open_from_an_uncertain_post_open_write() {
         use super::super::errors::file_operation_error;
 
-        let fixture = tempfile::tempdir().unwrap();
+        let fixture = tempdir().await;
         let target = fixture.path().join("target.txt");
         tokio::fs::write(&target, "initial").await.unwrap();
         let error = write_versioned_text(
@@ -328,7 +567,7 @@ mod tests {
         );
         assert_eq!(tokio::fs::read_to_string(&target).await.unwrap(), "initial");
         let error = write_versioned_text(
-            open_text_for_write(target.to_str().unwrap()),
+            open_text_for_write(descriptor_paths_directory(), target.to_str().unwrap()),
             "replacement",
             std::future::ready(Err(io::Error::from(io::ErrorKind::StorageFull))),
         )
@@ -343,14 +582,18 @@ mod tests {
 
     #[tokio::test]
     async fn stable_files_share_the_read_and_metadata_revision() {
-        let fixture = tempfile::tempdir().unwrap();
+        let fixture = tempdir().await;
         let target = fixture.path().join("file");
         let path = target.to_str().unwrap();
         tokio::fs::write(path, b"original").await.unwrap();
         let before = get_file_revision(path).await.unwrap();
-        let snapshot = read_versioned_file(path, VersionedReadOptions::default())
-            .await
-            .unwrap();
+        let snapshot = read_versioned_file(
+            descriptor_paths_directory(),
+            path,
+            VersionedReadOptions::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(snapshot.bytes, b"original");
         assert_eq!(snapshot.revision, before);
         let replacement = fixture.path().join("replacement");
@@ -365,21 +608,27 @@ mod tests {
 
     #[tokio::test]
     async fn retries_a_changed_read_until_the_returned_bytes_match_the_revision() {
-        let fixture = tempfile::tempdir().unwrap();
+        let fixture = tempdir().await;
         let target = fixture.path().join("file");
         let path = target.to_str().unwrap();
         tokio::fs::write(path, b"one").await.unwrap();
         let mut attempts = 0;
-        let stable = read_versioned(path, VersionedReadOptions::default(), || {
-            attempts += 1;
-            let attempt = attempts;
-            async move {
-                if attempt == 1 {
-                    tokio::fs::write(path, b"changed").await?;
+        let stable = read_versioned(
+            descriptor_paths_directory(),
+            path,
+            VersionedReadOptions::default(),
+            || std::future::ready(Ok(())),
+            || {
+                attempts += 1;
+                let attempt = attempts;
+                async move {
+                    if attempt == 1 {
+                        tokio::fs::write(path, b"changed").await?;
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-        })
+            },
+        )
         .await
         .unwrap();
         assert_eq!(attempts, 2);
@@ -389,16 +638,22 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_instability_and_oversized_files_produce_distinct_errors() {
-        let fixture = tempfile::tempdir().unwrap();
+        let fixture = tempdir().await;
         let file = fixture.path().join("file");
         let path = file.to_str().unwrap();
         tokio::fs::write(path, b"one").await.unwrap();
         let mut attempts = 0;
-        let error = read_versioned(path, VersionedReadOptions::default(), || {
-            attempts += 1;
-            let length = attempts + 3;
-            async move { tokio::fs::write(path, vec![b'a'; length]).await }
-        })
+        let error = read_versioned(
+            descriptor_paths_directory(),
+            path,
+            VersionedReadOptions::default(),
+            || std::future::ready(Ok(())),
+            || {
+                attempts += 1;
+                let length = attempts + 3;
+                async move { tokio::fs::write(path, vec![b'a'; length]).await }
+            },
+        )
         .await
         .unwrap_err();
         let error = as_domain_error(error.as_ref()).unwrap();
@@ -406,6 +661,7 @@ mod tests {
         assert_eq!(error.code, FILE_CHANGED_DURING_READ);
         assert!(error.retryable);
         let error = read_versioned_file(
+            descriptor_paths_directory(),
             path,
             VersionedReadOptions {
                 max_bytes: 3,

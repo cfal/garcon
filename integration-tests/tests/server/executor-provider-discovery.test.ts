@@ -19,7 +19,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('endpoi
         templateId: 'custom', label: 'Synthetic discovery endpoint',
         endpoint: {
           protocol: 'openai-compatible', baseUrl: `http://localhost:${endpoint.port}/v1`,
-          apiKey: 'synthetic-discovery-key', defaultModel: 'synthetic-worker-model',
+          apiKey: { action: 'replace', value: 'synthetic-discovery-key' }, defaultModel: 'synthetic-worker-model',
           models: [{ value: 'synthetic-worker-model', label: 'Synthetic Model' }],
           modelDiscovery: 'openai-models', supportsImages: false,
         },
@@ -30,6 +30,13 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('endpoi
       for (const [path, body] of [['test', input], ['models', discovery]] as const) {
         const result = await client.post<ApiProviderModelDiscoveryResponse>(`/api/v1/api-providers/${path}?executorId=${client.executorId}`, body);
         expect(result).toEqual({ success: true, models: [{ value: 'synthetic-worker-model', label: 'synthetic-worker-model' }] });
+      }
+      const withoutDiscovery = { ...input, endpoint: { ...input.endpoint, modelDiscovery: 'none' } };
+      for (const body of [withoutDiscovery, { ...withoutDiscovery, apiProviderId: saved.id, endpointId: saved.endpoints[0]!.id,
+        revision: saved.revision, endpoint: { ...withoutDiscovery.endpoint, id: saved.endpoints[0]!.id, apiKey: { action: 'keep' } } }]) {
+        expect(await client.post<ApiProviderModelDiscoveryResponse>(`/api/v1/api-providers/test?executorId=${client.executorId}`, body)).toEqual({
+          success: false, error: 'This provider does not support testing. Save it and send a message to check the connection.',
+        });
       }
       expect(calls).toEqual(['/v1/models', '/v1/models']);
       await client.patch(`/api/v1/executors/${client.executorId}`, { enabled: false });

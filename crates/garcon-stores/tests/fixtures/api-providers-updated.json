@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "legacyProviderIds": [],
   "apiProviders": [
     {
@@ -12,8 +12,9 @@
           "id": "fixture_provider_000001_openai",
           "protocol": "openai-compatible",
           "baseUrl": "https://provider.example.invalid/v1",
-          "apiKey": "",
-          "apiKeyLabel": "",
+          "apiKeyCredential": {
+            "generation": "GENERATION"
+          },
           "capabilities": {
             "chatCompletions": true,
             "responses": true
@@ -30,11 +31,7 @@
             }
           ],
           "supportsImages": true,
-          "modelDiscovery": "openrouter-models",
-          "headers": {
-            "HTTP-Referer": "https://github.com/cfal/garcon",
-            "X-OpenRouter-Title": "Garcon"
-          }
+          "modelDiscovery": "openrouter-models"
         }
       ],
       "createdAt": "2026-01-01T00:00:00.000Z",

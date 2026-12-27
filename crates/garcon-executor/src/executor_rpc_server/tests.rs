@@ -21,6 +21,7 @@ async fn dispatches_every_declared_method() {
             let (_executor, api) = Executor::start_shell_for_test(ExecutorOptions {
                 executor_id: "local".into(),
                 project_base_path: path.into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: None,
                 user_shell: None,
                 child_environment: Some(Rc::from([])),
@@ -28,6 +29,9 @@ async fn dispatches_every_declared_method() {
                     workspace_dir: path.into(),
                     resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
                     resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
+                    resolve_discovery_credential: Rc::new(|_, _| {
+                        Box::pin(async { Err("Discovery credentials are unavailable".into()) })
+                    }),
                 }),
             })
             .await
@@ -99,6 +103,7 @@ async fn distinguishes_unknown_integration_from_cancellation_and_disposal() {
             let executor = Executor::start(ExecutorOptions {
                 executor_id: "local".into(),
                 project_base_path: project.path().to_str().unwrap().into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: None,
                 user_shell: None,
                 child_environment: None,

@@ -1,9 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '$lib/api/client';
 import * as api from '$lib/api/executors';
 import { copyToClipboard } from '$lib/utils/clipboard';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte';
+import * as m from '$lib/paraglide/messages.js';
+import type { BrowserExecutorConnection } from '$shared/executors';
+import { activeAuthStore } from '$lib/components/auth/__tests__/auth-test-context';
 import ExecutorsDialogTestHost from './ExecutorsDialogTestHost.svelte';
 
 import * as policy from '$lib/api/script-permissions';
@@ -43,19 +47,36 @@ vi.mock('$lib/api/executors', () => ({
 }));
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard: vi.fn(async () => true) }));
 
-const connection = {
-	connectionUrl: `wss://example.test/executor/${remoteExecutor.id}#secret=${'A'.repeat(43)}`,
+const canarySecret = 'A'.repeat(43);
+const exportCommand = `garcon-cli --runtime controller executor connection ${remoteExecutor.id} --output /path/outside/your/projects/garcon-executor-${remoteExecutor.id}.url`;
+const dialingConnection = {
+	revision: 'dialing-revision',
+	direction: 'executor-connects',
 	noTls: false,
 	allowUnverifiedTls: false,
-};
+} satisfies BrowserExecutorConnection;
+const listeningConnection = {
+	revision: 'listening-revision',
+	direction: 'controller-connects',
+	targetUrl: 'wss://worker.test/executor',
+	noTls: false,
+	allowUnverifiedTls: false,
+} satisfies BrowserExecutorConnection;
 
-async function openDialog(appShell = createAppShellStore()) {
-	render(ExecutorsDialogTestHost, { appShell });
+async function openDialog(appShell = createAppShellStore(), auth = activeAuthStore()) {
+	render(ExecutorsDialogTestHost, { appShell, auth });
 	const opener = screen.getByRole('button', { name: 'Open executors' });
 	opener.focus();
 	await fireEvent.click(opener);
 	await screen.findByText('Local');
 	return opener;
+}
+
+function expectNoSecretRendered(): void {
+	expect(document.body.innerHTML).not.toContain('#secret');
+	expect(document.body.innerHTML).not.toContain(canarySecret);
+	for (const input of document.querySelectorAll('input'))
+		expect(input.value).not.toContain('#secret');
 }
 
 describe('ExecutorsDialog', () => {
@@ -68,12 +89,12 @@ describe('ExecutorsDialog', () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor]);
 		vi.mocked(api.createExecutor).mockImplementation(async () => {
 			vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
-			return { id: remoteExecutor.id, ...connection };
+			return { id: remoteExecutor.id, ...dialingConnection };
 		});
-		vi.mocked(api.getExecutorConnection).mockResolvedValue(connection);
+		vi.mocked(api.getExecutorConnection).mockResolvedValue(dialingConnection);
 	});
 
-	it('creates an inbound executor, copies the explicit credential and clears it on close', async () => {
+	it('creates a dialing executor, shows the private export command, and clears it on close', async () => {
 		const opener = await openDialog();
 		expect(screen.queryByRole('button', { name: 'Edit Local' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Add Executor' }));
@@ -81,30 +102,38 @@ describe('ExecutorsDialog', () => {
 		expect(screen.getByRole('button', { name: 'Add Executor' }).hasAttribute('disabled')).toBe(
 			true,
 		);
+		expect(screen.queryByLabelText('Connection URL')).toBeNull();
 		await fireEvent.input(label, { target: { value: 'Build Executor' } });
 		await fireEvent.submit(label.closest('form')!);
-		const url = (await screen.findByLabelText('Connection URL')) as HTMLInputElement;
-		expect(url.value).toBe(connection.connectionUrl);
-		expect(url.type).toBe('text');
+		expect(await screen.findByText(exportCommand)).toBeTruthy();
 		expect(api.createExecutor).toHaveBeenCalledWith({
 			label: 'Build Executor',
 			direction: 'executor-connects',
 			noTls: false,
 			allowUnverifiedTls: false,
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Copy connection URL' }));
+		expect(api.getExecutorConnection).not.toHaveBeenCalled();
+		expect(screen.queryByLabelText('Connection URL')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Copy connection URL' })).toBeNull();
+		expect(
+			screen.getByText(/custom configuration directory, also pass it with --config-dir/),
+		).toBeTruthy();
+		expect(screen.getByText(/GARCON_CONTROLLER_URL read from that file/)).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Copy command' }));
 		expect(copyToClipboard).toHaveBeenCalledWith(
-			connection.connectionUrl,
+			exportCommand,
 			expect.any(HTMLElement),
 			expect.any(Function),
 		);
-		await fireEvent.keyDown(url, { key: 'Escape' });
+		expect(await screen.findByText('Copied')).toBeTruthy();
+		expectNoSecretRendered();
+		await fireEvent.keyDown(label, { key: 'Escape' });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(document.activeElement).toBe(opener);
 		await fireEvent.click(opener);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Add Executor' }));
 		expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe('');
-		expect(screen.queryByLabelText('Connection URL')).toBeNull();
+		expect(screen.queryByText(exportCommand)).toBeNull();
 	});
 
 	it('shows bulk failure separately while the executor remains ready', async () => {
@@ -125,8 +154,9 @@ describe('ExecutorsDialog', () => {
 		expect(screen.getAllByText(/Bulk connection:/)).toHaveLength(1);
 	});
 
-	it('accepts a pasted outbound descriptor and presents configuration errors inline', async () => {
-		await openDialog();
+	it('accepts a pasted outbound descriptor, presents configuration errors inline and discards it when the session is lost', async () => {
+		const auth = activeAuthStore();
+		await openDialog(undefined, auth);
 		await fireEvent.click(screen.getByRole('button', { name: 'Add Executor' }));
 		await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'Worker' } });
 		const direction = screen.getByLabelText('Connection direction') as HTMLSelectElement;
@@ -137,12 +167,17 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.change(direction);
 		selectedOption.mockRestore();
 		const url = screen.getByLabelText('Connection URL');
-		const descriptor = `ws://worker.test:19781/executor#secret=${'A'.repeat(43)}`;
+		expect(screen.getByRole('button', { name: 'Add Executor' }).hasAttribute('disabled')).toBe(
+			true,
+		);
+		const descriptor = `ws://worker.test:19781/executor#secret=${canarySecret}`;
 		await fireEvent.input(url, { target: { value: descriptor } });
 		await fireEvent.click(screen.getByLabelText('Allow connection without TLS (ws://)'));
 		expect(screen.getByText(/TLS is disabled/).classList.contains('text-destructive')).toBe(true);
-		expect(url.getAttribute('aria-describedby')).toBe('executor-tls-warning');
-		vi.mocked(api.createExecutor).mockRejectedValueOnce(new Error('Invalid connection address'));
+		expect(url.getAttribute('aria-describedby')).toBe('executor-url-hint executor-tls-warning');
+		vi.mocked(api.createExecutor).mockRejectedValueOnce(
+			new ApiError(400, 'Invalid connection address', 'VALIDATION_FAILED'),
+		);
 		await fireEvent.submit(url.closest('form')!);
 		expect((await screen.findByText('Invalid connection address')).getAttribute('role')).toBe(
 			'alert',
@@ -155,46 +190,98 @@ describe('ExecutorsDialog', () => {
 			allowUnverifiedTls: false,
 		});
 		expect((url as HTMLInputElement).value).toBe(descriptor);
+		auth.availability = 'reauth-required';
+		await waitFor(() => expect((url as HTMLInputElement).value).toBe(''));
+		expectNoSecretRendered();
 	});
 
-	it('gates copying unusable addresses and requires explicit opt-in for WS', async () => {
+	it('shows a dialing executor without requesting or rendering its connection secret', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
 		await openDialog();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
-		const url = screen.getByLabelText('Connection URL') as HTMLInputElement;
-		const copy = screen.getByRole('button', { name: 'Copy connection URL' }) as HTMLButtonElement;
-		await waitFor(() => expect(copy.disabled).toBe(false));
-		for (const value of [
-			'',
-			'not a URL',
-			connection.connectionUrl.replace(/A$/u, 'B'),
-			connection.connectionUrl.replace('example.test', 'example.com'),
-			connection.connectionUrl.replace('example.test', '0.0.0.0'),
-			connection.connectionUrl.replace('wss:', 'ws:'),
-		]) {
-			await fireEvent.input(url, { target: { value } });
-			expect(copy.disabled).toBe(true);
-			await fireEvent.click(copy);
-			expect(copyToClipboard).not.toHaveBeenCalled();
-		}
-		await fireEvent.click(screen.getByLabelText('Allow connection without TLS (ws://)'));
-		expect(copy.disabled).toBe(false);
-		await fireEvent.click(copy);
-		expect(copyToClipboard).toHaveBeenCalledTimes(1);
-	});
-
-	it('keeps saved credentials readable without a reveal control', async () => {
-		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
-		await openDialog();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
-		const url = screen.getByLabelText('Connection URL') as HTMLInputElement;
-		await waitFor(() => expect(url.value).toBe(connection.connectionUrl));
-		expect(url.type).toBe('text');
-		expect(screen.queryByRole('button', { name: 'Reveal URL' })).toBeNull();
-		expect(screen.queryByText(/TLS is disabled/)).toBeNull();
-		expect(screen.queryByLabelText('Allow unverified TLS certificates')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Back to executors' }));
+		expect(await screen.findByText(exportCommand)).toBeTruthy();
+		expect(screen.getByText(m.executors_export_save_first())).toBeTruthy();
+		expect(api.getExecutorConnection).toHaveBeenCalledWith(remoteExecutor.id);
 		expect(screen.queryByLabelText('Connection URL')).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Copy connection URL' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Reveal URL' })).toBeNull();
+		expectNoSecretRendered();
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to executors' }));
+		expect(screen.queryByText(exportCommand)).toBeNull();
+	});
+
+	it.each([
+		['noTls false, whose exported URL may still be ws:// from an HTTP controller base', false],
+		['noTls true', true],
+	])(
+		'gives identical scheme-neutral start instructions for a dialing executor saved with %s',
+		async (_case, noTls) => {
+			vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+			vi.mocked(api.getExecutorConnection).mockResolvedValue({ ...dialingConnection, noTls });
+			await openDialog();
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
+			const instructions = await screen.findByText(/GARCON_CONTROLLER_URL read from that file/);
+			expect(instructions.textContent?.trim()).toBe(m.executors_export_start());
+			expect(instructions.textContent).toContain(
+				'Pass --no-tls only when that URL starts with ws://; never pass it with a wss:// URL.',
+			);
+			expect(screen.queryByText(/The URL starts with wss:\/\//)).toBeNull();
+			await fireEvent.click(screen.getByLabelText('Allow connection without TLS (ws://)'));
+			expect(
+				screen.getByText(/GARCON_CONTROLLER_URL read from that file/).textContent?.trim(),
+			).toBe(m.executors_export_start());
+			expectNoSecretRendered();
+		},
+	);
+
+	it('shows the saved listener address and keeps its credential unless a full URL is pasted', async () => {
+		vi.mocked(api.getExecutors).mockResolvedValue([
+			localExecutor,
+			{ ...remoteExecutor, direction: 'controller-connects' },
+		]);
+		vi.mocked(api.getExecutorConnection).mockResolvedValue(listeningConnection);
+		vi.mocked(api.updateExecutor).mockResolvedValue([localExecutor, remoteExecutor]);
+		await openDialog();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
+		expect(await screen.findByText(listeningConnection.targetUrl)).toBeTruthy();
+		const url = screen.getByLabelText('Replacement connection URL') as HTMLInputElement;
+		expect(url.value).toBe('');
+		expect(url.required).toBe(false);
+		expect(
+			screen.getByText(/paste the full connection URL printed by garcon-executor connection-url/),
+		).toBeTruthy();
+		expect(screen.queryByText(exportCommand)).toBeNull();
+		expectNoSecretRendered();
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false),
+		);
+		await fireEvent.submit(url.closest('form')!);
+		await waitFor(() =>
+			expect(api.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, { label: 'Worker' }),
+		);
+		await fireEvent.input(url, {
+			target: { value: `wss://replacement.test/executor#secret=${canarySecret}` },
+		});
+		vi.mocked(api.getExecutorConnection).mockResolvedValue({
+			...listeningConnection,
+			targetUrl: 'wss://replacement.test/executor',
+		});
+		await fireEvent.submit(url.closest('form')!);
+		await waitFor(() =>
+			expect(api.updateExecutor).toHaveBeenLastCalledWith(remoteExecutor.id, {
+				label: 'Worker',
+				connection: {
+					direction: 'controller-connects',
+					connectionUrl: `wss://replacement.test/executor#secret=${canarySecret}`,
+					noTls: false,
+					allowUnverifiedTls: false,
+					expectedRevision: listeningConnection.revision,
+				},
+			}),
+		);
+		await waitFor(() => expect(url.value).toBe(''));
+		expect(await screen.findByText('wss://replacement.test/executor')).toBeTruthy();
+		expectNoSecretRendered();
 	});
 
 	it('edits offline rules and independent scopes in one write, preserving the draft on failure', async () => {
@@ -541,10 +628,66 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete Executor' }));
 		expect((await screen.findByRole('alert')).textContent).toContain('Stop or finish');
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete Executor' }));
-		await waitFor(() => expect(screen.queryByLabelText('Connection URL')).toBeNull());
+		await waitFor(() => expect(screen.queryByLabelText('Label')).toBeNull());
 		expect(api.removeExecutor).toHaveBeenLastCalledWith(remoteExecutor.id);
 		expect(screen.queryByRole('button', { name: 'Edit Worker' })).toBeNull();
 		expect(screen.getByText('Local')).toBeDefined();
+	});
+
+	it('blocks every save path until a failed connection load is retried successfully', async () => {
+		const secondExecutor = {
+			...remoteExecutor,
+			id: '33333333-3333-4333-8333-333333333333',
+			label: 'Second worker',
+		};
+		vi.mocked(api.getExecutors).mockResolvedValue([
+			localExecutor,
+			{ ...remoteExecutor, direction: 'controller-connects' },
+			secondExecutor,
+		]);
+		vi.mocked(api.getExecutorConnection).mockResolvedValueOnce({
+			...listeningConnection,
+			allowUnverifiedTls: true,
+		});
+		vi.mocked(api.getExecutorConnection).mockRejectedValueOnce(
+			new Error('Synthetic metadata failure'),
+		);
+		vi.mocked(api.updateExecutor).mockResolvedValue([
+			localExecutor,
+			remoteExecutor,
+			secondExecutor,
+		]);
+		await openDialog();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
+		expect(
+			((await screen.findByLabelText('Allow unverified TLS certificates')) as HTMLInputElement)
+				.checked,
+		).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to executors' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Second worker' }));
+		expect(
+			await screen.findByText(/Unable to load this executor's connection settings/),
+		).toBeTruthy();
+		expect(screen.getByText('Synthetic metadata failure')).toBeTruthy();
+		const label = screen.getByLabelText('Label');
+		await fireEvent.input(label, { target: { value: 'Renamed second worker' } });
+		expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+		await fireEvent.submit(label.closest('form')!);
+		expect(api.updateExecutor).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false),
+		);
+		expect(api.getExecutorConnection).toHaveBeenLastCalledWith(secondExecutor.id);
+		expect(screen.queryByText(/Unable to load this executor's connection settings/)).toBeNull();
+		expect((screen.getByLabelText('Label') as HTMLInputElement).value).toBe(
+			'Renamed second worker',
+		);
+		await fireEvent.submit(label.closest('form')!);
+		await waitFor(() => expect(api.updateExecutor).toHaveBeenCalledOnce());
+		expect(api.updateExecutor).toHaveBeenLastCalledWith(secondExecutor.id, {
+			label: 'Renamed second worker',
+		});
 	});
 
 	it('defaults to certificate verification and saves an explicit outbound opt-out', async () => {
@@ -552,22 +695,27 @@ describe('ExecutorsDialog', () => {
 			localExecutor,
 			{ ...remoteExecutor, direction: 'controller-connects' },
 		]);
+		vi.mocked(api.getExecutorConnection).mockResolvedValue(listeningConnection);
 		vi.mocked(api.updateExecutor).mockResolvedValue([localExecutor, remoteExecutor]);
 		await openDialog();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
-		const url = screen.getByLabelText('Connection URL') as HTMLInputElement;
-		await waitFor(() => expect(url.value).toBe(connection.connectionUrl));
+		await screen.findByText(listeningConnection.targetUrl);
 		const optOut = screen.getByLabelText('Allow unverified TLS certificates') as HTMLInputElement;
 		expect(optOut.checked).toBe(false);
 		await fireEvent.click(optOut);
 		expect(screen.getByText(/TLS certificate verification is disabled/).textContent).toContain(
 			'Noise still authenticates',
 		);
-		await fireEvent.submit(url.closest('form')!);
+		await fireEvent.submit(optOut.closest('form')!);
 		await waitFor(() =>
 			expect(api.updateExecutor).toHaveBeenCalledWith(remoteExecutor.id, {
 				label: 'Worker',
-				connection: { direction: 'controller-connects', noTls: false, allowUnverifiedTls: true },
+				connection: {
+					direction: 'controller-connects',
+					noTls: false,
+					allowUnverifiedTls: true,
+					expectedRevision: listeningConnection.revision,
+				},
 			}),
 		);
 	});

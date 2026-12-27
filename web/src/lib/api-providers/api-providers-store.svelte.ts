@@ -2,7 +2,9 @@ import {
 	deleteApiProvider,
 	getApiProviderManagement,
 } from '$lib/api/api-providers.js';
+import { isControllerRefusal } from '$lib/api/client.js';
 import type { ProviderEditorSnapshot } from '$shared/api-providers';
+import { SvelteSet } from 'svelte/reactivity';
 
 export class ApiProvidersStore {
 	snapshot = $state.raw<ProviderEditorSnapshot | null>(null);
@@ -10,6 +12,8 @@ export class ApiProvidersStore {
 	loading = $state(false);
 	mutating = $state(false);
 	invalidation = $state(0);
+	#outcomeUnknown = $state(false);
+	#pending = new SvelteSet<Promise<unknown>>();
 	#consumers = 0;
 	#request: Promise<void> | null = null;
 
@@ -20,6 +24,30 @@ export class ApiProvidersStore {
 			delete: deleteApiProvider,
 		},
 	) {}
+
+	get changesPaused(): boolean {
+		return this.mutating || this.#outcomeUnknown || this.#pending.size > 0;
+	}
+
+	trackSave<T>(save: () => Promise<T>): Promise<T> {
+		const pending = save().finally(() => this.#pending.delete(pending));
+		this.#pending.add(pending);
+		return pending;
+	}
+
+	async settle(): Promise<void> {
+		let version: number;
+		do {
+			while (this.#pending.size > 0) await Promise.allSettled(this.#pending);
+			version = this.invalidation;
+			await this.refresh();
+		} while (this.#pending.size > 0 || version !== this.invalidation);
+	}
+
+	reportUnknownOutcome(): void {
+		this.#outcomeUnknown = true;
+		this.invalidate();
+	}
 
 	get providers() {
 		return this.snapshot?.providers ?? [];
@@ -67,6 +95,7 @@ export class ApiProvidersStore {
 			.then((snapshot) => {
 				if (version !== this.invalidation) return;
 				this.snapshot = snapshot;
+				this.#outcomeUnknown = false;
 				this.error = null;
 			})
 			.catch((error: unknown) => {
@@ -82,18 +111,19 @@ export class ApiProvidersStore {
 		return this.#request;
 	}
 
-	async deleteProfile(providerId: string): Promise<void> {
-		await this.#mutate(() => this.api.delete(providerId));
+	async deleteProfile(providerId: string, revision: number): Promise<void> {
+		if (this.changesPaused) return;
+		await this.trackSave(() => this.#mutate(() => this.api.delete(providerId, revision)));
 	}
 
 	async #mutate(operation: () => Promise<unknown>): Promise<void> {
-		if (this.mutating) return;
 		this.mutating = true;
 		this.error = null;
 		try {
 			await operation();
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : String(error);
+			if (!isControllerRefusal(error, ['API_PROVIDER_STORAGE_UNAVAILABLE'])) this.#outcomeUnknown = true;
 		} finally {
 			const error = this.error;
 			this.invalidate();

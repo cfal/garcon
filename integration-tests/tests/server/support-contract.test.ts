@@ -2535,7 +2535,7 @@ describe('startup preferences observation', () => {
     executionDefaults: { global: { permissionMode: 'default', thinkingMode: 'none', agentSettingsById: {} }, byAgent: {} },
     telegram: {
       botTokenAvailable: false, botUsername: null, botFirstName: null, recipientUsername: null,
-      recipientDisplayName: null, recipientLinked: false, pendingLink: false, linkUrl: null,
+      recipientDisplayName: null, recipientLinked: false, pendingLink: false,
     },
   });
   const publication = (count = 1) => ({

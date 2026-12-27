@@ -198,7 +198,7 @@ describe('Claude against a scripted model', () => {
         endpoint: {
           protocol: 'anthropic-messages',
           baseUrl: testEnvironment.model.baseUrl,
-          apiKey: INTEGRATION_ANTHROPIC_API_KEY,
+          apiKey: { action: 'replace', value: INTEGRATION_ANTHROPIC_API_KEY },
           defaultModel: selectedModel,
           models: [{ value: selectedModel, label: 'Integration Custom Claude Model' }],
           supportsImages: true,

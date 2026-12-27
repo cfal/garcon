@@ -24,15 +24,38 @@ use crate::{
 
 pub const SCRIPT_STEP_TIMEOUT_MS: u64 = 10_000;
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiProviderDiscoveryRequest {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApiProviderDiscoveryTarget {
     pub proxy: garcon_contract::provider_proxy::ProviderProxyPolicy,
     pub protocol: ApiProtocol,
     pub base_url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
     pub model_discovery: ModelDiscoveryKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ApiProviderDiscoveryCredential {
+    None,
+    Saved {
+        reference: garcon_contract::agent_execution::AgentCredentialReference,
+    },
+    Draft {
+        grant: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApiProviderDiscoveryRequest {
+    pub target: ApiProviderDiscoveryTarget,
+    pub credential: ApiProviderDiscoveryCredential,
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApiProviderDiscoveryCredentialReply {
+    pub api_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

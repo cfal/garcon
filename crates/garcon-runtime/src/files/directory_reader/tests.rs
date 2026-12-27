@@ -30,7 +30,7 @@ async fn skips_unreadable_descendants_without_concealing_root_failures_or_cancel
             fs::read_dir(path).await
         }
     };
-    let list = list_project_files_with(&directory, None, denied)
+    let list = list_project_files_with(&directory, &Default::default(), None, denied)
         .await
         .unwrap();
     assert_eq!(
@@ -40,9 +40,10 @@ async fn skips_unreadable_descendants_without_concealing_root_failures_or_cancel
             .collect::<Vec<_>>(),
         ["visible.txt"]
     );
-    let error = list_project_files_with(folder.to_str().unwrap(), None, denied)
-        .await
-        .unwrap_err();
+    let error =
+        list_project_files_with(folder.to_str().unwrap(), &Default::default(), None, denied)
+            .await
+            .unwrap_err();
     let error = super::super::errors::file_operation_error(error);
     assert_eq!(
         garcon_interface::domain_error::as_domain_error(error.as_ref())
@@ -60,7 +61,7 @@ async fn skips_unreadable_descendants_without_concealing_root_failures_or_cancel
             fs::read_dir(path).await
         }
     };
-    let error = list_project_files_with(&directory, Some(&signal), cancelled)
+    let error = list_project_files_with(&directory, &Default::default(), Some(&signal), cancelled)
         .await
         .unwrap_err();
     assert_eq!(
@@ -115,7 +116,7 @@ async fn propagates_unexpected_per_entry_failures() {
                     if std::path::Path::new(candidate).ends_with("folder") {
                         Err(io::Error::from_raw_os_error(errno).into())
                     } else {
-                        stat_entry(root, candidate).await
+                        stat_entry(root, candidate, &Default::default()).await
                     }
                 },
             )
@@ -183,7 +184,7 @@ async fn tree_metadata_uses_at_most_sixteen_concurrent_reads_and_retains_every_o
                 entered.notify_one();
             }
             release.cancelled().await;
-            let result = stat_entry(root, candidate).await;
+            let result = stat_entry(root, candidate, &Default::default()).await;
             active.set(active.get() - 1);
             result
         },

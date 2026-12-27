@@ -831,7 +831,11 @@ async fn resolves_automatic_projects_on_the_captured_executor_and_fences_same_pa
             let remote = manager
                 .create(
                     json!({"direction":"executor-connects", "label":"Synthetic executor"}),
-                    Some("https://synthetic.invalid".into()),
+                    Some(
+                        garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                            "https://synthetic.invalid".into(),
+                        ),
+                    ),
                     None,
                 )
                 .await

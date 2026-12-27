@@ -5,16 +5,18 @@ use std::path::Path;
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use futures::future::join_all;
+use futures::future::{LocalBoxFuture, join_all};
 use garcon_base::errors::abort_error;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::listener_set::ListenerSet;
 use garcon_base::log::{Logger, create_logger};
-use garcon_base::private_file;
+use garcon_base::path_boundary::ProtectedRoots;
+use garcon_base::private_file::{self, host_protected_paths};
+use garcon_base::sensitive::SensitiveString;
 use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
-use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
+use garcon_contract::api_providers::{ApiProviderModelDiscoveryResponse, ModelDiscoveryKind};
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_contract::git_execution::GitExecutorScope;
@@ -22,6 +24,7 @@ use garcon_contract::script::{ScriptStepReply, ScriptStepRequest};
 use garcon_interface::browser::ExecutionBrowserService;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
+    ApiProviderDiscoveryCredential, ApiProviderDiscoveryCredentialReply,
     ApiProviderDiscoveryRequest, ExecutionProjectService, ExecutionRuntimeApi,
     ExecutorAvailability, ExecutorInfo, ExecutorServices,
 };
@@ -55,7 +58,9 @@ use garcon_runtime::files::service::{FilesService, FilesServiceOptions};
 use garcon_runtime::git::review_document_registry::GitReviewDocumentRegistry;
 use garcon_runtime::git::runtime::{GitRuntime, GitRuntimeOptions};
 use garcon_runtime::projects::project_service::ProjectService;
-use garcon_runtime::providers::discovery::discover_api_provider_models;
+use garcon_runtime::providers::discovery::{
+    ApiProviderDiscoveryProbe, discover_api_provider_models,
+};
 use garcon_runtime::scripts::ScriptWorker;
 use garcon_runtime::terminals::runtime::{TerminalRuntime, TerminalService};
 use garcon_runtime::terminals::terminal_manager::TerminalManagerOptions;
@@ -101,16 +106,24 @@ pub(crate) struct ExecutorWorkerOptions {
 pub(crate) struct ExecutorOptions {
     pub executor_id: String,
     pub project_base_path: String,
+    pub protected_roots: ProtectedRoots,
     pub terminal_runtime_id: Option<String>,
     pub user_shell: Option<String>,
     pub child_environment: Option<ChildEnvironment>,
     pub integrations: Option<ExecutorIntegrationOptions>,
 }
 
+pub(crate) type ResolveDiscoveryCredential =
+    dyn Fn(
+        ApiProviderDiscoveryRequest,
+        CancellationToken,
+    ) -> LocalBoxFuture<'static, ExecutorResult<SensitiveString>>;
+
 pub(crate) struct ExecutorIntegrationOptions {
     pub workspace_dir: String,
     pub resolve_proxy: Rc<ResolveIntegrationProxy>,
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
+    pub resolve_discovery_credential: Rc<ResolveDiscoveryCredential>,
 }
 
 type AvailabilityListener = dyn Fn(ExecutorAvailability);
@@ -153,6 +166,7 @@ pub(crate) struct ExecutorApi {
     browser: BrowserRuntime,
     script_probe: script_probe::ScriptProbe,
     lifetime: Rc<ExecutorLifetime>,
+    discovery_credentials: Option<Rc<ResolveDiscoveryCredential>>,
 }
 
 impl ExecutorApi {
@@ -293,7 +307,43 @@ impl ExecutionRuntimeApi for ExecutorApi {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
         self.lifetime.available(options.as_ref())?;
-        discover_api_provider_models(request, options).await
+        let api_key = match (&request.credential, request.target.model_discovery) {
+            (ApiProviderDiscoveryCredential::None, _) | (_, ModelDiscoveryKind::None) => None,
+            (
+                ApiProviderDiscoveryCredential::Saved { .. }
+                | ApiProviderDiscoveryCredential::Draft { .. },
+                _,
+            ) => {
+                let resolve = self.discovery_credentials.clone().ok_or_else(|| {
+                    AgentCallError::new(
+                        AgentDeliveryOutcome::Rejected,
+                        "Provider credentials are unavailable on this executor",
+                    )
+                })?;
+                let signal = options
+                    .as_ref()
+                    .and_then(|options| options.signal.clone())
+                    .unwrap_or_default();
+                match resolve(request.clone(), signal).await {
+                    Ok(key) => Some(key),
+                    Err(error) => {
+                        return Ok(ApiProviderModelDiscoveryResponse {
+                            success: false,
+                            models: None,
+                            error: Some(error.to_string()),
+                        });
+                    }
+                }
+            }
+        };
+        discover_api_provider_models(
+            ApiProviderDiscoveryProbe {
+                target: request.target,
+                api_key,
+            },
+            options,
+        )
+        .await
     }
 
     async fn get_files_service(
@@ -377,6 +427,10 @@ impl Executor {
         coordination: &WorkerCoordination,
     ) -> ExecutorResult<Self> {
         let instance_id = Uuid::new_v4().to_string();
+        let discovery_credentials = options
+            .integrations
+            .as_ref()
+            .map(|integrations| integrations.resolve_discovery_credential.clone());
         let integrations = match options.integrations {
             Some(integrations) => {
                 let host = IntegrationHostFactory::new(IntegrationHostFactoryOptions {
@@ -401,7 +455,8 @@ impl Executor {
             let lifetime = Rc::clone(&lifetime);
             move |options: Option<&ExecutorCallOptions>| lifetime.available(options)
         });
-        let mut projects = ProjectService::new(&options.project_base_path, available.clone())?;
+        let mut projects = ProjectService::new(&options.project_base_path, available.clone())?
+            .with_protected_roots(options.protected_roots.clone());
         if let Some(environment) = options.child_environment.clone() {
             projects = projects.with_child_environment(environment);
         }
@@ -421,6 +476,7 @@ impl Executor {
             coordination: coordination.files.clone(),
             executor_id: options.executor_id.clone(),
             project_base_path: options.project_base_path.clone(),
+            protected_roots: options.protected_roots.clone(),
             home_directory,
             assert_available: Some(available.clone()),
             ..Default::default()
@@ -444,6 +500,7 @@ impl Executor {
         let terminals = Rc::new(terminal_runtime.service(&options.executor_id)?);
         let git = Rc::new(GitRuntime::with_coordination(
             GitRuntimeOptions {
+                protected_roots: options.protected_roots.clone(),
                 scope: GitExecutorScope {
                     executor_id: options.executor_id.clone(),
                     instance_id: instance_id.clone(),
@@ -487,6 +544,7 @@ impl Executor {
             browser,
             script_probe: script_probe::ScriptProbe::default(),
             lifetime,
+            discovery_credentials,
         });
         Ok(Self { api })
     }
@@ -609,6 +667,7 @@ struct Worker {
     link: Rc<WebSocketLink>,
     role: WorkerRole,
     project_base_path: String,
+    protected_roots: ProtectedRoots,
     data_dir: String,
     exports: crate::script_exports::ScriptExports,
     executor: RefCell<Option<Executor>>,
@@ -628,6 +687,7 @@ impl Worker {
     fn new(
         link: Rc<WebSocketLink>,
         project_base_path: String,
+        protected_roots: ProtectedRoots,
         data_dir: String,
         child_environment: ChildEnvironment,
     ) -> Rc<Self> {
@@ -635,6 +695,7 @@ impl Worker {
             link,
             WorkerRole::Standalone { child_environment },
             project_base_path,
+            protected_roots,
             data_dir,
         )
     }
@@ -646,6 +707,7 @@ impl Worker {
                 user_shell: options.user_shell,
             },
             options.project_base_path,
+            host_protected_paths(&options.config_dir, Some(&options.workspace_dir)),
             options.workspace_dir,
         )
     }
@@ -654,6 +716,7 @@ impl Worker {
         link: Rc<WebSocketLink>,
         role: WorkerRole,
         project_base_path: String,
+        protected_roots: ProtectedRoots,
         data_dir: String,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -661,6 +724,7 @@ impl Worker {
             link,
             role,
             project_base_path,
+            protected_roots,
             exports: crate::script_exports::ScriptExports::start(Path::new(&data_dir)),
             data_dir,
             executor: RefCell::default(),
@@ -815,6 +879,7 @@ impl Worker {
             ExecutorOptions {
                 executor_id,
                 project_base_path: self.project_base_path.clone(),
+                protected_roots: self.protected_roots.clone(),
                 terminal_runtime_id: Some(self.link.runtime_id.clone()),
                 user_shell,
                 child_environment,
@@ -841,6 +906,12 @@ impl Worker {
             resolve_credential: Rc::new({
                 let current = current.clone();
                 move |request| Box::pin(resolve_credential(current(), request))
+            }),
+            resolve_discovery_credential: Rc::new({
+                let current = current.clone();
+                move |request, signal| {
+                    Box::pin(resolve_discovery_credential(current(), request, signal))
+                }
             }),
             resolve_proxy: Rc::new(move |agent, signal| {
                 Box::pin(resolve_proxy(current(), agent, signal))
@@ -926,6 +997,45 @@ async fn resolve_credential(
         .flatten())
 }
 
+async fn resolve_discovery_credential(
+    connection: Option<Rc<ExecutorRpcConnection>>,
+    request: ApiProviderDiscoveryRequest,
+    signal: CancellationToken,
+) -> ExecutorResult<SensitiveString> {
+    if signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    let connection = connection.ok_or_else(|| {
+        AgentCallError::new(
+            AgentDeliveryOutcome::NotDispatched,
+            "Executor controller is disconnected",
+        )
+    })?;
+    let value = connection
+        .primary
+        .call(
+            "",
+            RpcMethod::CredentialsResolveDiscovery,
+            Opaque::from_value(serde_json::to_value(&request)?),
+            RpcCallOptions {
+                signal: Some(signal.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
+    if signal.is_cancelled() {
+        return Err(abort_error());
+    }
+    let reply = value
+        .map_err(own_rpc_error)?
+        .as_ref()
+        .map(decode_opaque::<ApiProviderDiscoveryCredentialReply>)
+        .transpose()
+        .map_err(|_| "Invalid provider credential reply")?
+        .ok_or("Invalid provider credential reply")?;
+    Ok(SensitiveString::new(reply.api_key))
+}
+
 async fn start_gateway(endpoint: &Endpoint, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
     let worker = Rc::downgrade(worker);
     CliGateway::start(
@@ -969,6 +1079,7 @@ async fn serve_leased(
     let worker = Worker::new(
         link,
         options.project_base_path,
+        host_protected_paths(&options.config_dir, None),
         data_dir.to_string(),
         child_environment,
     );
@@ -1274,6 +1385,7 @@ mod tests {
         ExecutorOptions {
             executor_id: "local".into(),
             project_base_path: root.into(),
+            protected_roots: Default::default(),
             terminal_runtime_id: None,
             user_shell: None,
             child_environment: None,
@@ -1281,8 +1393,71 @@ mod tests {
                 workspace_dir: root.into(),
                 resolve_proxy: Rc::new(|_, _| Box::pin(async { Ok(Default::default()) })),
                 resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
+                resolve_discovery_credential: Rc::new(|_, _| {
+                    Box::pin(async { Err("Discovery credentials are unavailable".into()) })
+                }),
             }),
         }
+    }
+
+    #[tokio::test]
+    async fn discovery_without_a_protocol_releases_no_credential_and_never_succeeds() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let resolved = Rc::new(Cell::new(0));
+                let mut options = local_options(root.path().to_str().unwrap());
+                options
+                    .integrations
+                    .as_mut()
+                    .unwrap()
+                    .resolve_discovery_credential = Rc::new({
+                    let resolved = resolved.clone();
+                    move |_, _| {
+                        resolved.set(resolved.get() + 1);
+                        Box::pin(async { Ok(SensitiveString::new("synthetic-key".into())) })
+                    }
+                });
+                let executor = Executor::start_with_integrations(options, &[]).await.unwrap();
+                let api = executor.api();
+                for credential in [
+                    ApiProviderDiscoveryCredential::Saved {
+                        reference: garcon_contract::agent_execution::AgentCredentialReference {
+                            kind: garcon_contract::agent_execution::AgentCredentialReferenceKind::ApiProviderEndpoint,
+                            api_provider_id: "synthetic".into(),
+                            endpoint_id: "synthetic_openai".into(),
+                            revision: 1,
+                        },
+                    },
+                    ApiProviderDiscoveryCredential::Draft {
+                        grant: "synthetic-grant".into(),
+                    },
+                ] {
+                    let response = api
+                        .discover_api_provider_models(
+                            ApiProviderDiscoveryRequest {
+                                target: garcon_interface::execution_runtime::ApiProviderDiscoveryTarget {
+                                    proxy: Default::default(),
+                                    protocol: garcon_contract::api_providers::ApiProtocol::OpenAiCompatible,
+                                    base_url: "http://127.0.0.1:9/v1".into(),
+                                    model_discovery: ModelDiscoveryKind::None,
+                                },
+                                credential,
+                            },
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    assert!(!response.success);
+                    assert_eq!(
+                        response.error.as_deref(),
+                        Some("This endpoint does not support model discovery.")
+                    );
+                }
+                assert_eq!(resolved.get(), 0);
+                api.dispose().await.unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -1528,6 +1703,7 @@ mod tests {
                 let executor = Executor::start(ExecutorOptions {
                     executor_id: "local".to_owned(),
                     project_base_path: root.to_owned(),
+                    protected_roots: Default::default(),
                     terminal_runtime_id: None,
                     user_shell: None,
                     child_environment: None,
@@ -1630,7 +1806,13 @@ mod tests {
                     WebSocketLinkOptions::new(LinkRole::Worker, create_executor_secret().unwrap());
                 options.no_tls = true;
                 let link = WebSocketLink::new(options).unwrap();
-                let worker = Worker::new(link.clone(), path.into(), path.into(), Vec::new().into());
+                let worker = Worker::new(
+                    link.clone(),
+                    path.into(),
+                    Default::default(),
+                    path.into(),
+                    Vec::new().into(),
+                );
                 let id = "22222222-2222-4222-8222-222222222222";
                 let first = worker.build_executor(id).unwrap();
                 let replacement = worker.build_executor(id).unwrap();
@@ -1839,7 +2021,7 @@ mod tests {
                             }
                             assert_eq!(call.method, RpcMethod::CredentialsResolve);
                             Ok(Some(Opaque::from_value(
-                                json!({"kind": "api-key", "value": "synthetic-secret"}),
+                                json!({"apiKey": "synthetic-secret", "headers": {}}),
                             )))
                         })
                     }));
@@ -1877,7 +2059,7 @@ mod tests {
                         .await
                         .unwrap()
                         .unwrap();
-                        assert_eq!(credential.value, "synthetic-secret");
+                        assert_eq!(credential.api_key, "synthetic-secret");
                         let inspected = call(RpcMethod::ProjectsInspect).await.unwrap().unwrap();
                         assert_eq!(inspected["resolution"]["kind"], "available");
                     } else {
@@ -1912,7 +2094,7 @@ mod tests {
                 let mut listener = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
                 listener.no_tls = true;
                 let listener = WebSocketLink::new(listener).unwrap();
-                let worker = Worker::new(Rc::clone(&listener), root.to_owned(), root.to_owned(), Vec::new().into());
+                let worker = Worker::new(Rc::clone(&listener), root.to_owned(), Default::default(), root.to_owned(), Vec::new().into());
                 let _unsubscribe = worker.on_session().unwrap();
 
                 let executor_id = "22222222-2222-4222-8222-222222222222";
@@ -1965,7 +2147,7 @@ mod tests {
                             let count = credential_requests.get();
                             credential_requests.set(count + 1);
                             match count {
-                                0 => Ok(Some(Opaque::from_value(json!({"kind":"api-key","value":"synthetic-secret"})))),
+                                0 => Ok(Some(Opaque::from_value(json!({"apiKey":"synthetic-secret","headers":{}})))),
                                 1 => Err(Rc::new(AgentIntegrationError::new(
                                     AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
                                     "Fixture profile changed", false, None,
@@ -2027,7 +2209,7 @@ mod tests {
                     executor_id: executor_id.into(), agent_id: id.into(),
                     reference: serde_json::from_value(reference.clone()).unwrap(), signal: CancellationToken::new(),
                 }).await.unwrap().unwrap();
-                assert_eq!(credential.value, "synthetic-secret");
+                assert_eq!(credential.api_key, "synthetic-secret");
                 let denied = connection.primary.call(id, RpcMethod::SingleQueryRun, Opaque::from_value(json!({
                     "prompt":"synthetic", "model":"fixture", "thinkingMode":"none",
                     "settings":{"ownerId":id,"schemaVersion":1,"values":{}},
@@ -2112,13 +2294,16 @@ mod tests {
                     .call(
                         "",
                         RpcMethod::ApiProvidersDiscoverModels,
-                        Opaque::from_value(json!({"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"})),
+                        Opaque::from_value(json!({"target":{"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"","modelDiscovery":"none"},"credential":{"kind":"none"}})),
                         options(),
                     )
                     .await
                     .unwrap()
                     .unwrap();
-                assert_eq!(discovery.as_value(), &json!({"success":true}));
+                assert_eq!(
+                    discovery.as_value(),
+                    &json!({"success":false,"error":"This endpoint does not support model discovery."})
+                );
                 assert!(connection.primary.active());
                 let retired = worker.serving.borrow_mut().take().unwrap();
                 let retained_connection = retired.connection.clone();

@@ -3,7 +3,10 @@ use crate::{remote_fault_test, support::remote_faults};
 use garcon_contract::api_providers::{ApiProtocol, ModelDiscoveryKind};
 use garcon_interface::errors::executor_disconnect::as_agent_call_error;
 use garcon_interface::{
-    errors::AgentDeliveryOutcome, execution_runtime::ApiProviderDiscoveryRequest,
+    errors::AgentDeliveryOutcome,
+    execution_runtime::{
+        ApiProviderDiscoveryCredential, ApiProviderDiscoveryRequest, ApiProviderDiscoveryTarget,
+    },
 };
 use remote_faults::in_both_directions;
 use tokio::{
@@ -18,9 +21,13 @@ async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disp
         let port = listener.local_addr().unwrap().port();
         let mut requests = fixture.from_controller.observe("request", "apiProviders.discoverModels");
         let request = ApiProviderDiscoveryRequest {
-            proxy: Default::default(),
-            protocol: ApiProtocol::OpenAiCompatible, base_url: format!("http://127.0.0.1:{port}/v1"),
-            api_key: Some("synthetic-credential".into()), model_discovery: ModelDiscoveryKind::OpenAiModels,
+            target: ApiProviderDiscoveryTarget {
+                proxy: Default::default(),
+                protocol: ApiProtocol::OpenAiCompatible,
+                base_url: format!("http://127.0.0.1:{port}/v1"),
+                model_discovery: ModelDiscoveryKind::OpenAiModels,
+            },
+            credential: ApiProviderDiscoveryCredential::None,
         };
         let exchange = async {
             let (socket, _) = listener.accept().await.unwrap();
@@ -35,12 +42,11 @@ async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disp
                 if header == "\r\n" {
                     break;
                 }
-                if let Some(value) = header.to_ascii_lowercase().strip_prefix("authorization:") {
-                    assert!(value.trim() == "bearer synthetic-credential");
+                if header.to_ascii_lowercase().starts_with("authorization:") {
                     authorization = true;
                 }
             }
-            assert!(authorization, "discovery did not send the fixture credential");
+            assert!(!authorization, "keyless discovery sent a credential");
             let payload = r#"{"data":[{"id":"worker-model"}]}"#;
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
             connection.get_mut().write_all(response.as_bytes()).await.unwrap();
@@ -50,8 +56,9 @@ async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disp
         assert!(result.success);
         assert_eq!(result.models.unwrap()[0].value, "worker-model");
         let wire = requests.recv().await.unwrap();
-        assert_eq!(wire.body["request"]["baseUrl"], request.base_url);
-        assert!(wire.body["request"]["apiKey"] == "synthetic-credential");
+        assert_eq!(wire.body["request"]["target"]["baseUrl"], request.target.base_url);
+        assert_eq!(wire.body["request"]["credential"]["kind"], "none");
+        assert!(wire.body["request"].get("apiKey").is_none());
         fixture.client.dispose().await.unwrap();
         let error = fixture.client.discover_api_provider_models(request, None).await.unwrap_err();
         assert_eq!(as_agent_call_error(error.as_ref()).unwrap().outcome, AgentDeliveryOutcome::NotDispatched);

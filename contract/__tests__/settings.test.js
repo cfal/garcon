@@ -318,3 +318,62 @@ describe('remote hidden bash command settings', () => {
     expect(snapshot?.ui).toEqual({ pinnedInsertPosition: 'bottom' });
   });
 });
+
+describe('remote Telegram status', () => {
+  const base = {
+    botTokenAvailable: true,
+    recipientLinked: false,
+    pendingLink: true,
+  };
+
+  it('keeps a pending link identity only when the controller reports one', () => {
+    const withIdentity = normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, pendingLinkId: 'synthetic-link' }));
+    expect(withIdentity?.telegram.pendingLinkId).toBe('synthetic-link');
+    const without = normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, pendingLinkId: null }));
+    expect(without?.telegram).not.toHaveProperty('pendingLinkId');
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, pendingLinkId: 7 }))).toBeNull();
+  });
+});
+
+function snapshotWithTelegram(telegram) {
+  return {
+    version: 1,
+    features: { transcriptSearch: { enabled: false } },
+    ui: {},
+    uiEffective: {},
+    paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
+    pinnedChatIds: [],
+    recentAgentSettings: [],
+    executionDefaults: {
+      global: { permissionMode: 'default', thinkingMode: 'none', agentSettingsById: {} },
+      byAgent: {},
+    },
+    projectBasePath: '',
+    telegram,
+  };
+}
+
+describe('remote Telegram status revision', () => {
+  const base = { botTokenAvailable: true, recipientLinked: false, pendingLink: false };
+
+  it('reports a positive revision and rejects malformed revisions', () => {
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, revision: 4 }))?.telegram.revision).toBe(4);
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, revision: 0 }))?.telegram).not.toHaveProperty('revision');
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram(base))?.telegram).not.toHaveProperty('revision');
+    for (const key of ['storageUnavailable', 'botTokenUnreadable']) {
+      expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram(base))?.telegram).not.toHaveProperty(key);
+      expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, [key]: true }))?.telegram[key]).toBe(true);
+      expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, [key]: 'yes' }))).toBeNull();
+    }
+    for (const revision of [-1, 1.5, '3']) {
+      expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, revision }))).toBeNull();
+    }
+  });
+
+  it('reports storage unavailability only when the controller sets it', () => {
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, storageUnavailable: true }))?.telegram.storageUnavailable).toBe(true);
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, storageUnavailable: false }))?.telegram).not.toHaveProperty('storageUnavailable');
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram(base))?.telegram).not.toHaveProperty('storageUnavailable');
+    expect(normalizeRemoteSettingsSnapshot(snapshotWithTelegram({ ...base, storageUnavailable: 'yes' }))).toBeNull();
+  });
+});

@@ -27,6 +27,7 @@ async fn a_missing_project_cannot_become_an_unchecked_repository_during_s() {
                 let runtime = GitRuntime::with_observers(
                     Default::default(),
                     GitRuntimeOptions {
+                        protected_roots: Default::default(),
                         scope: GitExecutorScope {
                             executor_id: LOCAL_EXECUTOR_ID.into(),
                             instance_id: "synthetic-appearing-project".into(),

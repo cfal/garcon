@@ -14,17 +14,28 @@ pub(crate) struct ClaudeEndpointRuntime {
     pub env_overrides: IndexMap<String, String>,
 }
 
+const INHERITED_AUTHENTICATION: [&str; 4] = [
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_CUSTOM_HEADERS",
+];
+
 pub(crate) fn build_claude_endpoint_runtime(
     endpoint: &ResolvedAgentEndpoint,
 ) -> Result<Option<ClaudeEndpointRuntime>, AgentIntegrationError> {
     if endpoint.selection.protocol != ApiProtocol::AnthropicMessages {
         return Ok(None);
     }
+    endpoint.reject_private_headers("Claude")?;
     let mut env_overrides = IndexMap::new();
     env_overrides.insert(
         "ANTHROPIC_BASE_URL".into(),
         endpoint.selection.base_url.clone(),
     );
+    for inherited in INHERITED_AUTHENTICATION {
+        env_overrides.insert(inherited.into(), String::new());
+    }
     if let Some(credential) = endpoint
         .credential
         .as_ref()
@@ -32,7 +43,6 @@ pub(crate) fn build_claude_endpoint_runtime(
     {
         env_overrides.insert("ANTHROPIC_AUTH_TOKEN".into(), credential.clone());
     }
-    env_overrides.insert("ANTHROPIC_API_KEY".into(), String::new());
     env_overrides.insert(
         "CLAUDE_CODE_SUBAGENT_MODEL".into(),
         resolve_claude_model(&endpoint.selection.model)?.model,
@@ -139,6 +149,7 @@ mod tests {
                         credential: None,
                     },
                     credential: endpoint["credential"].as_str().map(str::to_owned),
+                    private_headers: IndexMap::new(),
                 };
                 Ok(match build_claude_endpoint_runtime(&endpoint) {
                     Ok(runtime) => serde_json::to_value(runtime).unwrap(),
@@ -148,6 +159,58 @@ mod tests {
                     }),
                 })
             },
+        );
+    }
+
+    #[test]
+    fn a_keyless_custom_endpoint_never_inherits_the_executors_authentication() {
+        let endpoint = ResolvedAgentEndpoint {
+            selection: AgentEndpointSelection {
+                proxy: Default::default(),
+                api_provider_id: "synthetic".into(),
+                endpoint_id: "synthetic_anthropic".into(),
+                provider_label: String::new(),
+                protocol: ApiProtocol::AnthropicMessages,
+                base_url: "https://custom.synthetic.invalid".into(),
+                model: "sonnet".into(),
+                is_local: false,
+                capabilities: None,
+                headers: IndexMap::new(),
+                credential: None,
+            },
+            credential: None,
+            private_headers: IndexMap::new(),
+        };
+        let runtime = build_claude_endpoint_runtime(&endpoint).unwrap().unwrap();
+        let inherited = [
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "ANTHROPIC_CUSTOM_HEADERS",
+        ]
+        .map(|key| {
+            (
+                OsString::from(key),
+                OsString::from("synthetic-inherited-canary"),
+            )
+        });
+        let environment = crate::cli_environment::build_claude_cli_environment(
+            "sonnet",
+            inherited,
+            runtime
+                .env_overrides
+                .into_iter()
+                .map(|(key, value)| (OsString::from(key), OsString::from(value))),
+        )
+        .unwrap();
+        assert!(
+            environment
+                .values()
+                .all(|value| value != "synthetic-inherited-canary")
+        );
+        assert_eq!(
+            environment[std::ffi::OsStr::new("ANTHROPIC_BASE_URL")],
+            "https://custom.synthetic.invalid"
         );
     }
 }

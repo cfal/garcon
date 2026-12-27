@@ -10,6 +10,7 @@ pub mod openai_compatible_chat_runtime;
 pub mod openai_compatible_responses_protocol;
 pub mod openai_compatible_responses_runtime;
 mod openai_responses;
+mod provider_errors;
 pub mod reasoning_effort;
 pub mod response_media_type;
 pub mod router;

@@ -90,6 +90,7 @@ export interface IntegrationFixtureOptions {
   observeStartupEvents?: boolean;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
+  projectBase?: 'project' | 'fixture-root';
   sharedConfigRoot?: boolean;
   chatTitleEnabled?: boolean;
   chatTitleAgent?: keyof DirectTestAgents;
@@ -447,7 +448,7 @@ export class IntegrationFixture {
         workspace: options.namedWorkspace
           ? join(configDir, `workspace-${options.namedWorkspace}`)
           : join(root, 'workspace'),
-        project: join(root, 'project'),
+        project: options.projectBase === 'fixture-root' ? root : join(root, 'project'),
         home: join(root, 'home'),
       };
       const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');

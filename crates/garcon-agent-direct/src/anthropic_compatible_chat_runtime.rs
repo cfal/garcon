@@ -22,6 +22,7 @@ use garcon_agents_common::shared::json_response::truthy_message;
 use super::direct_chat_runtime_base::{
     DirectChatProtocol, DirectStreamSession, DirectTurnCompletion,
 };
+use super::provider_errors::{http_failure_message, provider_error_code, reported_failure_message};
 use super::response_media_type::is_json_response;
 use super::runtime_types::DirectMessageRole;
 use super::single_query_options::{DirectSingleQueryOptions, until_single_query_done};
@@ -143,7 +144,7 @@ pub fn build_anthropic_compatible_user_content(
 #[derive(Default)]
 struct AnthropicStreamState {
     text: String,
-    error_message: Option<String>,
+    error_code: Option<Option<String>>,
     saw_message_stop: bool,
 }
 
@@ -154,8 +155,8 @@ fn consume_anthropic_event(state: &mut AnthropicStreamState, data: &str) {
     match parsed["type"].as_str() {
         Some("message_stop") => state.saw_message_stop = true,
         Some("error") => {
-            if let Some(error) = truthy_message(&parsed["error"]["message"]) {
-                state.error_message = Some(error.into_owned());
+            if truthy_message(&parsed["error"]["message"]).is_some() {
+                state.error_code = Some(provider_error_code(&parsed["error"]).map(str::to_owned));
             }
         }
         Some("content_block_delta") if parsed["delta"]["type"].as_str() == Some("text_delta") => {
@@ -190,8 +191,8 @@ async fn read_anthropic_compatible_response(
             Ok(())
         })
         .await?;
-        if let Some(error) = state.error_message {
-            return Err(format!("{label} stream error: {error}").into());
+        if let Some(code) = state.error_code {
+            return Err(reported_failure_message(label, "stream error", code.as_deref()).into());
         }
         if !state.saw_message_stop {
             return Err(format!("{label} stream ended before message_stop.").into());
@@ -227,12 +228,8 @@ impl AnthropicCompatibleChatProtocol {
         .await?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
-            return Err(format!(
-                "{} API error {status}: {}",
-                endpoint.runtime_label,
-                text_body(response).await?
-            )
-            .into());
+            let body = text_body(response).await?;
+            return Err(http_failure_message(&endpoint.runtime_label, status, &body).into());
         }
         read_anthropic_compatible_response(response, &endpoint.runtime_label).await
     }

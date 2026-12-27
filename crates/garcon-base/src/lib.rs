@@ -22,6 +22,7 @@ pub mod private_file;
 pub mod process_test_gate;
 pub mod reference_retention;
 pub mod runtime_thread;
+pub mod sensitive;
 pub mod shutdown_signal;
 pub mod stored_json;
 pub mod subscription;

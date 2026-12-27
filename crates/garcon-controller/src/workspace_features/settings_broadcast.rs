@@ -13,8 +13,6 @@ use garcon_stores::{
 };
 use serde::Serialize;
 
-use crate::telegram::TelegramNotifier;
-
 type Publish = dyn Fn(Vec<u8>);
 
 pub(super) struct SettingsBroadcast {
@@ -32,7 +30,6 @@ impl SettingsBroadcast {
     pub(super) fn attach(
         settings: &Rc<SettingsStore>,
         telegram: &Rc<TelegramSettingsStore>,
-        notifier: &Rc<TelegramNotifier>,
         source: Rc<dyn RemoteSettingsSource>,
         publish: Rc<Publish>,
     ) -> Self {
@@ -54,12 +51,7 @@ impl SettingsBroadcast {
         }));
         let off_telegram = telegram.subscribe_changes(Rc::new({
             let weak = Rc::downgrade(&callback);
-            let telegram = Rc::downgrade(telegram);
-            let notifier = Rc::downgrade(notifier);
             move || {
-                if let (Some(telegram), Some(notifier)) = (telegram.upgrade(), notifier.upgrade()) {
-                    notifier.set_bot_token(telegram.bot_token());
-                }
                 if let Some(broadcast) = weak.upgrade() {
                     broadcast.publish();
                 }

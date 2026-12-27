@@ -417,7 +417,7 @@ async fn controller(runtime: Rc<Runtime>) -> (tempfile::TempDir, Rc<TerminalCont
             config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             logger: Rc::new(create_logger("terminal-controller-test")),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+            credentials: Rc::new(garcon_remote_client::executor_manager::DeniedExecutorCredentials),
         },
         runtime,
     )

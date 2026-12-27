@@ -77,6 +77,7 @@ export interface UpdateExecutorRequest {
     readonly connectionUrl?: string;
     readonly noTls: boolean;
     readonly allowUnverifiedTls?: boolean;
+    readonly expectedRevision?: string;
   };
 }
 
@@ -84,6 +85,18 @@ export interface ExecutorConnection {
   readonly connectionUrl: string;
   readonly noTls: boolean;
   readonly allowUnverifiedTls: boolean;
+}
+
+export interface BrowserExecutorConnection {
+  readonly revision: string;
+  readonly direction: ExecutorDirection;
+  readonly targetUrl?: string;
+  readonly noTls: boolean;
+  readonly allowUnverifiedTls: boolean;
+}
+
+export interface BrowserCreatedExecutor extends BrowserExecutorConnection {
+  readonly id: string;
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -138,4 +151,32 @@ export function parseExecutors(value: unknown): readonly ExecutorSnapshot[] | nu
     executors.push(executor);
   }
   return executors;
+}
+
+export function parseBrowserExecutorConnection(value: unknown): BrowserExecutorConnection | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['id', 'revision', 'direction', 'targetUrl', 'noTls', 'allowUnverifiedTls'])
+    || typeof value.revision !== 'string' || !value.revision
+    || (value.direction !== 'executor-connects' && value.direction !== 'controller-connects')
+    || typeof value.noTls !== 'boolean' || typeof value.allowUnverifiedTls !== 'boolean') return null;
+  if (value.targetUrl !== undefined) {
+    if (value.direction !== 'controller-connects' || typeof value.targetUrl !== 'string') return null;
+    try {
+      if (new URL(value.targetUrl).hash) return null;
+    } catch {
+      return null;
+    }
+  }
+  return {
+    revision: value.revision,
+    direction: value.direction,
+    ...(typeof value.targetUrl === 'string' ? { targetUrl: value.targetUrl } : {}),
+    noTls: value.noTls,
+    allowUnverifiedTls: value.allowUnverifiedTls,
+  };
+}
+
+export function parseBrowserCreatedExecutor(value: unknown): BrowserCreatedExecutor | null {
+  const connection = parseBrowserExecutorConnection(value);
+  if (!connection || !isRecord(value) || !isRemoteExecutorId(value.id)) return null;
+  return { id: value.id, ...connection };
 }

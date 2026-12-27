@@ -3,15 +3,19 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import ApiProviderEndpointDialog from './ApiProviderEndpointDialog.svelte';
-	import { detectApiKeyProvider, type ApiKeyProviderDraft } from './api-key-provider';
+	import { ApiKeyProviderDraft, detectApiKeyProvider } from './api-key-provider';
+	import { discardCredentialsOnSessionChange } from '$lib/components/auth/discard-credentials.svelte.js';
 
 	let apiKey = $state('');
-	let draft = $state<ApiKeyProviderDraft | null>(null);
+	let draft = $state.raw<ApiKeyProviderDraft | null>(null);
 	const detected = $derived(detectApiKeyProvider(apiKey));
+	discardCredentialsOnSessionChange(() => {
+		apiKey = '';
+	});
 
 	function review(): void {
 		if (!detected) return;
-		draft = { template: detected, apiKey: apiKey.trim() };
+		draft = new ApiKeyProviderDraft(detected, apiKey.trim());
 		apiKey = '';
 	}
 </script>

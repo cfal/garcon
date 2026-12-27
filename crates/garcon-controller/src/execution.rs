@@ -68,7 +68,7 @@ use garcon_ledger::{
 use garcon_link::websocket_link::WebSocketLink;
 use garcon_remote_client::{
     directory::AgentDirectory,
-    executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
+    executor_manager::{ExecutorCredentialAuthority, ExecutorManager, ExecutorManagerOptions},
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_stores::{
@@ -87,7 +87,7 @@ pub struct ExecutionStartup {
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
     pub local: Option<LocalExecutor>,
-    pub resolve_credential: ResolveExecutorCredential,
+    pub credentials: Rc<dyn ExecutorCredentialAuthority>,
 }
 
 pub struct ExecutionFoundation {
@@ -190,7 +190,7 @@ impl ExecutionFoundation {
         let manager_options = ExecutorManagerOptions {
             config: options.executor_config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
-            resolve_credential: options.resolve_credential,
+            credentials: options.credentials,
             logger: Rc::new(create_logger("executors")),
         };
         let manager = match options.local {

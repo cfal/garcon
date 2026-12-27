@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult},
+    http_route_types::{Route, RouteMetadata, RouteResult},
     json_route::{json_response, read_json_body},
 };
 
@@ -51,7 +51,7 @@ fn discovery_routes(
     .into_iter()
     .map(|(path, action)| {
         let dispatch = dispatch.clone();
-        let route = Route::new(Default::default(), move |request, url, _| {
+        let route = Route::new(RouteMetadata::sensitive(), move |request, url, _| {
             let dispatch = dispatch.clone();
             async move {
                 let body = read_json_body(request).await?;

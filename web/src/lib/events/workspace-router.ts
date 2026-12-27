@@ -17,7 +17,7 @@ interface WorkspaceEventTargets {
 	executors: Pick<ExecutorsStore, 'applySnapshot'>;
 	preambles: Pick<PreamblesStore, 'refreshIfLoaded'>;
 	preambleSelections: Pick<ChatPreambleSelectionInvalidationHub, 'publish'>;
-	remoteSettings: Pick<RemoteSettingsStore, 'applySnapshot'>;
+	remoteSettings: Pick<RemoteSettingsStore, 'applyBroadcast'>;
 	scheduledPrompts: Pick<ScheduledPromptsStore, 'refreshIfLoaded'>;
 	snippets: Pick<SnippetsStore, 'refreshIfLoaded'>;
 	ticketsInvalidations: Pick<TicketsInvalidationHub, 'publish'>;
@@ -42,7 +42,7 @@ export function subscribeWorkspaceEvents(
 			targets.preambleSelections.publish({ kind: 'selection', chatId, revision }),
 		),
 		ws.onMessageType('settings-changed', ({ settings }) =>
-			targets.remoteSettings.applySnapshot(settings),
+			targets.remoteSettings.applyBroadcast(settings),
 		),
 		ws.onMessageType(
 			'scheduled-prompts-invalidated',

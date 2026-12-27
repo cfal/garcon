@@ -117,7 +117,13 @@ impl AttentionTelegram for TelegramNotifier {
     }
 
     fn send_html(&self, recipient: &str, html: &str) -> Pin<Box<dyn Future<Output = bool>>> {
-        Box::pin(self.send(recipient, html, true))
+        match self
+            .delivery_target()
+            .filter(|target| target.chat_id == recipient)
+        {
+            Some(target) => Box::pin(self.send(target, html, true)),
+            None => Box::pin(std::future::ready(false)),
+        }
     }
 }
 

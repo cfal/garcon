@@ -34,7 +34,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           },
@@ -54,7 +54,7 @@
             "protocol": "openai-compatible",
             "baseUrl": "https://seeded_openai.example.invalid/v1",
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "openai-models"
           },
           "apiProviderId": "seeded_openai"
         }
@@ -72,7 +72,7 @@
             "protocol": "openai-compatible",
             "baseUrl": "https://seeded_openai.example.invalid/v1",
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "openai-models"
           },
           "apiProviderId": "seeded_openai",
           "endpointId": "seeded_openai_openai"
@@ -90,8 +90,9 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "https://seeded_openai.example.invalid/v1",
+            "apiKey": { "action": "keep" },
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "openai-models"
           },
           "apiProviderId": "seeded_openai",
           "endpointId": "seeded_openai_openai",
@@ -110,8 +111,9 @@
           "endpoint": {
             "protocol": "anthropic-messages",
             "baseUrl": "https://seeded_openai.example.invalid/v1",
+            "apiKey": { "action": "keep" },
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "anthropic-models"
           },
           "apiProviderId": "seeded_openai",
           "endpointId": "seeded_openai_openai",
@@ -130,8 +132,9 @@
           "endpoint": {
             "protocol": "anthropic-messages",
             "baseUrl": "https://seeded_anthropic.example.invalid/v1",
+            "apiKey": { "action": "keep" },
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "anthropic-models"
           },
           "apiProviderId": "seeded_anthropic",
           "endpointId": "seeded_anthropic_anthropic",
@@ -150,8 +153,9 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
+            "apiKey": { "action": "keep" },
             "defaultModel": "m1",
-            "modelDiscovery": "none"
+            "modelDiscovery": "openai-models"
           },
           "apiProviderId": "seeded_openai",
           "endpointId": "seeded_openai_openai",
@@ -170,6 +174,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "https://seeded_openai.example.invalid/v1/",
+            "apiKey": { "action": "keep" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           },
@@ -374,9 +379,11 @@
         "method": "PUT",
         "path": "/api/v1/api-providers?id=seeded_openai",
         "json": {
+          "revision": 3,
           "endpoint": {
             "protocol": "anthropic-messages",
-            "baseUrl": "https://changed.example.invalid/v1"
+            "baseUrl": "https://changed.example.invalid/v1",
+            "apiKey": { "action": "replace", "value": "sk-moved-1234567890" }
           }
         }
       }
@@ -456,50 +463,78 @@
       }
     },
     {
+      "name": "update-api-key-without-revision-is-refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/api-providers?id=seeded_openai",
+        "json": {
+          "endpoint": {
+            "apiKey": { "action": "replace", "value": "sk-replaced-99" }
+          }
+        }
+      }
+    },
+    {
       "name": "update-replaces-api-key",
       "http": {
         "method": "PUT",
         "path": "/api/v1/api-providers?id=seeded_openai",
         "json": {
+          "revision": 7,
           "endpoint": {
-            "apiKey": "sk-replaced-99"
+            "apiKey": { "action": "replace", "value": "sk-replaced-99" }
           }
         }
       }
     },
     {
-      "name": "update-empty-api-key-keeps-key",
+      "name": "update-empty-api-key-replacement-is-refused",
       "http": {
         "method": "PUT",
         "path": "/api/v1/api-providers?id=seeded_openai",
         "json": {
+          "revision": 8,
           "endpoint": {
-            "apiKey": ""
+            "apiKey": { "action": "replace", "value": "" }
           }
         }
       }
     },
     {
-      "name": "update-api-key-and-clear-together-clears",
+      "name": "update-api-key-legacy-string-is-refused",
       "http": {
         "method": "PUT",
         "path": "/api/v1/api-providers?id=seeded_openai",
         "json": {
+          "revision": 8,
           "endpoint": {
-            "apiKey": "sk-ignored",
-            "clearApiKey": true
+            "apiKey": "sk-ignored"
           }
         }
       }
     },
     {
-      "name": "update-clears-missing-key",
+      "name": "update-clears-api-key",
       "http": {
         "method": "PUT",
         "path": "/api/v1/api-providers?id=seeded_openai",
         "json": {
+          "revision": 8,
           "endpoint": {
-            "clearApiKey": true
+            "apiKey": { "action": "clear" }
+          }
+        }
+      }
+    },
+    {
+      "name": "update-keep-without-saved-key-is-refused",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/api-providers?id=seeded_openai",
+        "json": {
+          "revision": 9,
+          "endpoint": {
+            "apiKey": { "action": "keep" }
           }
         }
       }
@@ -812,14 +847,14 @@
       "name": "delete-unknown-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true&revision=1"
       }
     },
     {
       "name": "delete-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
       }
     },
     {
@@ -843,7 +878,7 @@
       "name": "delete-removed-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
       }
     }
   ],

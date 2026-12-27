@@ -276,7 +276,7 @@
             "acceptedAt": "{{timestamp}}",
             "chatId": "1000000000000001",
             "clientRequestId": "refused-run",
-            "error": "Direct (Chat Completions) API error 400: {\"error\":{\"message\":\"Synthetic model refusal.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request_error\"}}",
+            "error": "Direct (Chat Completions) API error 400 (invalid_request_error)",
             "errorCode": "INTERNAL_ERROR",
             "output": {
               "availability": "unavailable",
@@ -394,6 +394,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/direct-openai-compatible": "0700",
@@ -414,8 +418,6 @@
                   "createdAt": "{{timestamp}}",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "{{modelOrigin}}/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -441,7 +443,7 @@
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -476,7 +478,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -485,7 +486,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1/{{uuid1}}.jsonl": {
@@ -1075,7 +1076,7 @@
                   "run-ended",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"PROVIDER_FAILURE\",\"message\":\"Direct (Chat Completions) API error 400: {\\\"error\\\":{\\\"message\\\":\\\"Synthetic model refusal.\\\",\\\"type\\\":\\\"invalid_request_error\\\",\\\"code\\\":\\\"invalid_request_error\\\"}}\"},\"origin\":\"provider\",\"outcome\":\"failed\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"PROVIDER_FAILURE\",\"message\":\"Direct (Chat Completions) API error 400 (invalid_request_error)\"},\"origin\":\"provider\",\"outcome\":\"failed\"}}"
                 ]
               ],
               "transcript_sessions": [
@@ -1409,6 +1410,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/direct-openai-compatible": "0700",
@@ -1429,8 +1434,6 @@
                   "createdAt": "{{timestamp}}",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "{{modelOrigin}}/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -1456,7 +1459,7 @@
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -1491,7 +1494,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -1500,7 +1502,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1/{{uuid1}}.jsonl": {
@@ -2090,7 +2092,7 @@
                   "run-ended",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"PROVIDER_FAILURE\",\"message\":\"Direct (Chat Completions) API error 400: {\\\"error\\\":{\\\"message\\\":\\\"Synthetic model refusal.\\\",\\\"type\\\":\\\"invalid_request_error\\\",\\\"code\\\":\\\"invalid_request_error\\\"}}\"},\"origin\":\"provider\",\"outcome\":\"failed\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"error\":{\"code\":\"PROVIDER_FAILURE\",\"message\":\"Direct (Chat Completions) API error 400 (invalid_request_error)\"},\"origin\":\"provider\",\"outcome\":\"failed\"}}"
                 ]
               ],
               "transcript_sessions": [

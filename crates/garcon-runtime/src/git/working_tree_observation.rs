@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::files::file_revision::stat_path;
 
-use super::operation_context::assert_git_working_path;
+use super::operation_context::{assert_git_working_path, git_protected_paths};
 use super::pathspecs::chunk_git_pathspecs;
 use super::porcelain_status::{PorcelainStatusEntry, has_work_tree_change, parse_porcelain_v1_z};
 use super::run::{
@@ -257,7 +257,15 @@ pub async fn capture_working_tree_observation(
         Err(cause) => return Err(GitWorkingTreeNotRepositoryError { cause }.into()),
     };
     let status_output = status?.stdout;
-    let status_entries = parse_porcelain_v1_z(&status_output);
+    let protected = git_protected_paths(project_path).await?;
+    let mut status_entries = parse_porcelain_v1_z(&status_output);
+    status_entries.retain(|entry| {
+        !protected.contains(&entry.path)
+            && !entry
+                .original_path
+                .as_deref()
+                .is_some_and(|original| protected.contains(original))
+    });
     let changed_paths = unique_git_paths(status_entries.iter().map(|entry| entry.path.as_str()));
     let (index_entries_by_path, worktree_stat_tokens) = tokio::try_join!(biased;
         load_fingerprint_index_entry_map(project_path, &changed_paths, signal),

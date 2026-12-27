@@ -387,7 +387,11 @@ async fn reference_resolution_rechecks_assignment_revision_and_historical_classi
                     UpdateApiProviderInput {
                         revision: Some(1),
                         endpoint: Some(UpdateApiProviderEndpointInput {
-                            api_key: Some("NewSyntheticKey".into()),
+                            api_key: Some(crate::credentials::CredentialEdit::Replace(
+                                garcon_base::sensitive::SensitiveString::new(
+                                    "NewSyntheticKey".into(),
+                                ),
+                            )),
                             ..Default::default()
                         }),
                         ..Default::default()

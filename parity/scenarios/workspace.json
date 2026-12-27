@@ -1654,6 +1654,23 @@
       }
     },
     {
+      "name": "settings-put-notifications-telegram-enable-unconfigured",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/app/settings",
+        "json": {
+          "expectedTelegramRevision": 0,
+          "ui": {
+            "notifications": {
+              "telegram": {
+                "enabled": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "settings-put-ui",
       "http": {
         "method": "PUT",
@@ -1680,7 +1697,7 @@
             ],
             "notifications": {
               "telegram": {
-                "enabled": true
+                "enabled": false
               }
             },
             "commitMessage": {

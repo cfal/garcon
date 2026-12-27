@@ -1,8 +1,9 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use bytes::Bytes;
 use garcon_chats::store::ChatRegistry;
 use garcon_js::ManualClock;
+use garcon_stores::persistence::AdmittedWrites;
 use http::Request;
 use serde_json::json;
 use url::Url;
@@ -26,17 +27,42 @@ mod workspace_patch;
 #[derive(Default)]
 struct Host {
     validation_calls: Cell<usize>,
+    settled_waits: Cell<usize>,
+    admissions: Cell<usize>,
+    telegram_changes: Rc<AdmittedWrites>,
+    fails_snapshot: Cell<bool>,
+    enabled_at: RefCell<Vec<u64>>,
 }
 
 #[async_trait(?Send)]
 impl RemoteSettingsSource for Host {
     async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
-        panic!("rejected requests must not resolve a snapshot")
+        assert!(
+            self.fails_snapshot.get(),
+            "rejected requests must not resolve a snapshot"
+        );
+        Err(format!("snapshot after {} waits", self.settled_waits.get()).into())
     }
 }
 
 #[async_trait(?Send)]
 impl AppSettingsHost for Host {
+    fn admit_telegram_change(&self) -> WriteAdmission {
+        self.admissions.set(self.admissions.get() + 1);
+        self.telegram_changes.admit()
+    }
+
+    async fn telegram_changes_settled(&self) {
+        self.settled_waits.set(self.settled_waits.get() + 1);
+    }
+
+    async fn enable_telegram(&self, revision: u64, _: &Map<String, Value>) -> ExecutorResult<()> {
+        let settled = self.telegram_changes.settled();
+        assert!(futures::poll!(std::pin::pin!(settled)).is_pending());
+        self.enabled_at.borrow_mut().push(revision);
+        Ok(())
+    }
+
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {
@@ -332,4 +358,69 @@ async fn settings_prioritize_path_then_prompt_then_identity_refusals() {
         assert_eq!(body["errorCode"], code);
     }
     assert_eq!(host.validation_calls.get(), 0);
+}
+
+#[tokio::test]
+async fn only_a_reconciling_settings_read_waits_for_telegram_changes() {
+    let Fixture {
+        root: _root, store, ..
+    } = Fixture::new().await;
+    let host = Rc::new(Host::default());
+    host.fails_snapshot.set(true);
+    let routes = create_app_settings_routes(store, host.clone());
+    for (query, waits) in [
+        ("", 0),
+        ("?telegramSettled=false", 0),
+        ("?telegramSettled=true", 1),
+    ] {
+        host.settled_waits.set(0);
+        let path = format!("/api/v1/app/settings{query}");
+        let (status, _) = call(&routes, Method::GET, &path, Bytes::new()).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(host.settled_waits.get(), waits, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn enabling_telegram_requires_and_forwards_the_shown_telegram_revision() {
+    let Fixture {
+        root: _root, store, ..
+    } = Fixture::new().await;
+    let host = Rc::new(Host::default());
+    host.fails_snapshot.set(true);
+    let routes = create_app_settings_routes(store.clone(), host.clone());
+    let path = "/api/v1/app/settings";
+    let put =
+        async |body: Value| call(&routes, Method::PUT, path, Bytes::from(body.to_string())).await;
+    let enabled = |enabled: bool| json!({"notifications": {"telegram": {"enabled": enabled}}});
+    for revision in [json!(null), json!(-1), json!("3")] {
+        let body = json!({"ui": enabled(true), "expectedTelegramRevision": revision});
+        let (status, refused) = put(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["errorCode"], "INVALID_REMOTE_SETTINGS");
+    }
+    let before = store.snapshot().remote_settings_version;
+    for features in [json!({"transcriptSearch": {"enabled": false}})] {
+        let (status, refused) = put(json!({
+            "ui": enabled(true), "expectedTelegramRevision": 3, "features": features,
+        }))
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused["errorCode"], "INVALID_REMOTE_SETTINGS");
+    }
+    assert_eq!(store.snapshot().remote_settings_version, before);
+    assert!(host.enabled_at.borrow().is_empty());
+    put(json!({"ui": enabled(true), "expectedTelegramRevision": 3})).await;
+    assert_eq!(*host.enabled_at.borrow(), [3]);
+    assert_eq!(host.admissions.get(), 1);
+    put(json!({"ui": enabled(false)})).await;
+    assert_eq!(*host.enabled_at.borrow(), [3]);
+    assert_eq!(host.admissions.get(), 2);
+    put(json!({"ui": {"pinnedInsertPosition": "bottom"}})).await;
+    assert_eq!(host.admissions.get(), 2);
+    host.telegram_changes.settled().await;
+    assert_eq!(
+        store.snapshot().ui.as_value()["notifications"]["telegram"]["enabled"],
+        false
+    );
 }

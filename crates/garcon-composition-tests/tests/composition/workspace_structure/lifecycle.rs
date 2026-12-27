@@ -14,7 +14,6 @@ fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
         "garcon-stores/src/settings/store.rs",
         "garcon-stores/src/shares/store.rs",
         "garcon-chats/src/metadata_store.rs",
-        "garcon-stores/src/api_providers/store.rs",
         "garcon-stores/src/api_providers/assignments.rs",
     ] {
         let source = Source::at(path);
@@ -32,6 +31,29 @@ fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
             assert!(
                 !production.method_calls(None, "write_json").is_empty(),
                 "{path}"
+            );
+        }
+        assert!(production.calls_to("fs::write").is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn credential_owning_stores_only_replace_the_settings_they_last_read_or_wrote() {
+    for path in [
+        "garcon-stores/src/api_providers/store.rs",
+        "garcon-stores/src/telegram_settings_store.rs",
+    ] {
+        let source = Source::at(path);
+        let production = source.production();
+        assert!(production.mentions("StoredJsonWriter"), "{path}");
+        assert!(
+            !production.method_calls(None, "replace_json").is_empty(),
+            "{path}"
+        );
+        for unconditional in ["write_json", "write_json_file_atomic"] {
+            assert!(
+                production.method_calls(None, unconditional).is_empty(),
+                "{path}: {unconditional}"
             );
         }
         assert!(production.calls_to("fs::write").is_empty(), "{path}");

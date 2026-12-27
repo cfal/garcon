@@ -68,6 +68,7 @@ setInterval(() => {{}}, 1000);
     .await;
     let project_path = repo.path().to_str().unwrap().to_owned();
     let git = GitRuntime::new(GitRuntimeOptions {
+        protected_roots: Default::default(),
         scope: GitExecutorScope {
             executor_id: "local".into(),
             instance_id: "filter-fixture".into(),

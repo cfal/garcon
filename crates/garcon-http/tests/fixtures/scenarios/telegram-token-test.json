@@ -8,7 +8,9 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/app/telegram/token/test",
-        "json": {}
+        "json": {
+          "expectedRevision": 0
+        }
       }
     },
     {
@@ -17,7 +19,8 @@
         "method": "POST",
         "path": "/api/v1/app/telegram/token/test",
         "json": {
-          "botToken": "  "
+          "botToken": "  ",
+          "expectedRevision": 0
         }
       }
     },
@@ -27,7 +30,8 @@
         "method": "POST",
         "path": "/api/v1/app/telegram/token/test",
         "json": {
-          "botToken": 17
+          "botToken": 17,
+          "expectedRevision": 0
         }
       }
     }

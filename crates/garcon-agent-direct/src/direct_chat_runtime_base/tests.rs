@@ -444,6 +444,7 @@ fn request(
         )
         .unwrap(),
         credential: None,
+        private_headers: Default::default(),
     };
     DirectExecutionRequest {
         chat_id: "chat".into(),

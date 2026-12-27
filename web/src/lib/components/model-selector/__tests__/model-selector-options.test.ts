@@ -66,6 +66,7 @@ function makeCatalog(options: { multiEndpointProvider?: boolean } = {}) {
 		models: [],
 		supportsImages: true,
 		hasApiKey: true,
+		configuredHeaderNames: [],
 	};
 	const acmeOpenAiEndpoint = {
 		id: 'acme-openai',
@@ -75,6 +76,7 @@ function makeCatalog(options: { multiEndpointProvider?: boolean } = {}) {
 		models: [],
 		supportsImages: true,
 		hasApiKey: true,
+		configuredHeaderNames: [],
 	};
 	const providerEndpoints = options.multiEndpointProvider
 		? [acmeAnthropicEndpoint, acmeOpenAiEndpoint]
@@ -186,6 +188,7 @@ function makeLargeEndpointCatalog(count: number) {
 						models: [],
 						supportsImages: true,
 						hasApiKey: true,
+						configuredHeaderNames: [],
 					},
 				],
 			},
@@ -197,6 +200,7 @@ function makeLargeEndpointCatalog(count: number) {
 				models: [],
 				supportsImages: true,
 				hasApiKey: true,
+				configuredHeaderNames: [],
 			},
 		}),
 	} satisfies Parameters<typeof buildModelSources>[0];

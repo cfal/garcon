@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
 import { stableJsonStringify } from '../../contract/json.js';
 import { isV4Ledger, readStoredRows } from '../../integration-tests/support/ledger-v4.js';
 import type { ParityDirectories } from './environment.js';
-import { anyUuid, uuidNumbering, type DiskNormalizer, type NameUuid } from './normalize.js';
+import { CREDENTIAL_GENERATION, anyUuid, uuidNumbering, type DiskNormalizer, type NameUuid } from './normalize.js';
 import { isObject, type Json } from './wildcard.js';
 
 type Normalize = (value: Json, nameUuid?: NameUuid) => Json;
@@ -164,6 +164,32 @@ async function boundSessionIds(workspaceDir: string, normalize: DiskNormalizer):
     });
 }
 
+const CREDENTIAL_SETTINGS = ['api-providers.json', 'notifications.json'];
+
+function referencedGenerations(value: Json, out: string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) referencedGenerations(item, out);
+    return;
+  }
+  if (!isObject(value)) return;
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'generation' && typeof item === 'string' && CREDENTIAL_GENERATION.test(item)) out.push(item);
+    else referencedGenerations(item, out);
+  }
+}
+
+async function boundCredentialGenerations(configDir: string): Promise<string[]> {
+  const generations: string[] = [];
+  for (const name of CREDENTIAL_SETTINGS) {
+    const text = await readFile(join(configDir, name), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (text === undefined) continue;
+    try { referencedGenerations(JSON.parse(text) as Json, generations); } catch { continue; }
+  }
+  return generations;
+}
+
 async function ambiguousPathUuids(dirs: SnapshotDirectories, paths: string[], normalize: DiskNormalizer,
   capture: (path: string, index: number) => Promise<CapturedEntry>,
 ): Promise<string[]> {
@@ -172,6 +198,9 @@ async function ambiguousPathUuids(dirs: SnapshotDirectories, paths: string[], no
   if (!ambiguous.size) return ordered;
   const number = (id: string) => ordered.push(id);
   for (const id of await boundSessionIds(dirs.workspaceDir, normalize)) {
+    if (ambiguous.delete(id)) number(id);
+  }
+  for (const id of await boundCredentialGenerations(dirs.configDir)) {
     if (ambiguous.delete(id)) number(id);
   }
   if (ambiguous.size > 1) {

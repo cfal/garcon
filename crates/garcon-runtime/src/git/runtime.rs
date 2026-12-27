@@ -45,8 +45,8 @@ use crate::gh::gh_service::GhOperations;
 use super::git_error_classifier::classify_git_error;
 use super::git_service::GitOperations;
 use super::operation_context::{
-    git_operation_timeout_from_ms, git_output_truncated, restrict_git_working_root,
-    with_git_operation_with_environment,
+    git_operation_timeout_from_ms, git_output_truncated, protect_git_operation,
+    restrict_git_working_root, with_git_operation_with_environment,
 };
 use super::repository_coordination::with_repository_mutation;
 use super::review_diff_batch::GitReviewDiffBatchContext;
@@ -65,6 +65,7 @@ pub struct GitRuntimeOptions {
     pub child_environment: Option<ChildEnvironment>,
     pub review_registry: Option<Rc<GitReviewDocumentRegistry>>,
     pub assert_available: Option<GitAvailabilityCheck>,
+    pub protected_roots: garcon_base::path_boundary::ProtectedRoots,
 }
 
 struct GitPathBoundary {
@@ -511,11 +512,13 @@ impl GitRuntimeState {
             options.timeout_ms.map(git_operation_timeout_from_ms),
             mutation,
             self.configuration.child_environment.clone(),
-            |operation_signal| {
+            |operation_signal| async move {
+                protect_git_operation(&self.configuration.protected_roots).await?;
                 execute(ExecutorCallOptions {
                     signal: Some(operation_signal),
                     ..options
                 })
+                .await
             },
         );
         tokio::pin!(pending);
@@ -584,12 +587,7 @@ impl GitRuntimeState {
         .await
         {
             Ok(result) => {
-                let stdout = result
-                    .stdout
-                    .strip_suffix('\n')
-                    .map_or(result.stdout.as_str(), |line| {
-                        line.strip_suffix('\r').unwrap_or(line)
-                    });
+                let stdout = super::operation_context::git_output_line(&result.stdout);
                 let root = self.boundary.assert_project_path_allowed(stdout).await?;
                 restrict_git_working_root(root);
             }

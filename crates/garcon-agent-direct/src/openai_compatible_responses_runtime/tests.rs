@@ -125,7 +125,7 @@ fn tracks_streaming_deltas_errors_and_terminal_state() {
             text: "hello".into(),
             output_accepted: true,
             terminal: Some(ResponsesTerminal::Failed),
-            error_message: Some("bad request".into()),
+            error_message: Some("Responses stream ended with response.failed.".into()),
             ..Default::default()
         }
     );
@@ -204,21 +204,39 @@ async fn rejects_failed_and_incomplete_buffered_responses_payloads() {
     for (body, detail) in [
         (
             json!({"status":"failed","output_text":"partial","error":{"message":"generation failed"}}),
-            "generation failed",
+            "Responses API returned status failed.",
         ),
         (
             json!({"status":"incomplete","output_text":"partial","incomplete_details":{"reason":"max_output_tokens"}}),
-            "max_output_tokens",
+            "Responses API returned status incomplete. (max_output_tokens)",
         ),
         (
             json!({"error":{"message":"buffered provider error"}}),
-            "buffered provider error",
+            "Responses API returned an error.",
         ),
     ] {
         assert_eq!(
             query(Reply::json(body)).await.unwrap_err().to_string(),
             format!("Direct (Responses) response error: {detail}")
         );
+    }
+}
+
+#[tokio::test]
+async fn failures_that_report_only_an_error_type_keep_their_classification() {
+    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+
+    let error = json!({"message":"synthetic upstream text","type":"authentication_error"});
+    for reply in [
+        Reply::json(json!({"status":"failed","error":error})),
+        Reply::sse([json!({"type":"response.failed","response":{"error":error}})]),
+        Reply::sse([json!({"type":"error","error":error})]),
+    ] {
+        let failure =
+            crate::errors::classify_direct_integration_error(query(reply).await.unwrap_err());
+        let failure = failure.downcast_ref::<AgentIntegrationError>().unwrap();
+        assert_eq!(failure.code, AgentIntegrationErrorCode::AUTH_REQUIRED);
+        assert!(!failure.message.contains("synthetic upstream text"));
     }
 }
 
@@ -231,15 +249,21 @@ async fn rejects_a_stream_error_after_partial_one_shot_output() {
     ]);
     assert_eq!(
         query(reply).await.unwrap_err().to_string(),
-        "Direct (Responses) stream error: generation failed"
+        "Direct (Responses) stream error: Responses stream returned an error."
     );
 }
 
 #[tokio::test]
 async fn rejects_failed_and_incomplete_one_shot_streams_after_partial_output() {
     for (event, detail) in [
-        (failed("provider failed"), "provider failed"),
-        (incomplete("max_output_tokens"), "max_output_tokens"),
+        (
+            failed("provider failed"),
+            "Responses stream ended with response.failed.",
+        ),
+        (
+            incomplete("max_output_tokens"),
+            "Responses stream ended with response.incomplete. (max_output_tokens)",
+        ),
     ] {
         assert_eq!(
             query(Reply::sse([delta("partial"), event]))
@@ -256,9 +280,12 @@ async fn rejects_failed_and_incomplete_one_shot_streams_before_visible_output() 
     for (event, detail) in [
         (
             failed("provider failed before output"),
-            "provider failed before output",
+            "Responses stream ended with response.failed.",
         ),
-        (incomplete("content_filter"), "content_filter"),
+        (
+            incomplete("content_filter"),
+            "Responses stream ended with response.incomplete. (content_filter)",
+        ),
     ] {
         assert_eq!(
             query(Reply::sse([event])).await.unwrap_err().to_string(),
@@ -628,7 +655,7 @@ async fn does_not_emit_partial_session_output_after_a_stream_failure() {
         let runtime = runtime(&fixture.store, protocol(&wire));
         let (started, messages, outcome) = start(&runtime, execution("first", MODEL, "hi", ThinkingMode::None), None, |_| {}).await;
         assert!(messages.is_empty());
-        assert!(matches!(outcome, ProviderRunOutcome::Failed {error:Some(error)} if error.message.as_deref() == Some("Direct (Responses) stream error: failed")));
+        assert!(matches!(outcome, ProviderRunOutcome::Failed {error:Some(error)} if error.message.as_deref() == Some("Direct (Responses) stream error: Responses stream ended with response.failed.")));
         assert_eq!(fixture.store.load(&started.agent_session_id).await.unwrap().records.len(), 1);
     }).await;
 }
@@ -809,11 +836,7 @@ async fn does_not_loop_when_full_context_checkpoint_recovery_also_fails() {
             let error = resume(&fixture.store, protocol(&wire), MODEL, "retry once")
                 .await
                 .unwrap_err();
-            assert!(
-                error
-                    .to_string()
-                    .contains("previous response cannot be resolved")
-            );
+            assert!(error.to_string().contains("(previous_response_not_found)"));
             assert_eq!(
                 wire.next().await.body["previous_response_id"],
                 "resp-seeded"
@@ -835,8 +858,8 @@ async fn does_not_loop_when_full_context_checkpoint_recovery_also_fails() {
 async fn does_not_retry_unrelated_failures_or_checkpoint_errors_after_output() {
     LocalSet::new().run_until(async {
         for (reply, message) in [
-            (Reply::raw("429 Too Many Requests", "application/json", r#"{"error":{"code":"rate_limit_exceeded","message":"rate limited"}}"#), "rate limited"),
-            (Reply::sse([delta("partial"),json!({"type":"error","error":{"code":"previous_response_not_found","message":"checkpoint disappeared after output"}})]), "checkpoint disappeared after output"),
+            (Reply::raw("429 Too Many Requests", "application/json", r#"{"error":{"code":"rate_limit_exceeded","message":"rate limited"}}"#), "(rate_limit_exceeded)"),
+            (Reply::sse([delta("partial"),json!({"type":"error","error":{"code":"previous_response_not_found","message":"checkpoint disappeared after output"}})]), "(previous_response_not_found)"),
         ] {
             let fixture = Fixture::new();
             seed(&fixture.store).await;

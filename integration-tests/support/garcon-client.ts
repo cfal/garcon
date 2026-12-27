@@ -529,7 +529,7 @@ export class GarconTestClient {
       endpoint: {
         protocol: 'openai-compatible',
         baseUrl: `${providerBaseUrl.replace(/\/$/, '')}/v1`,
-        apiKey: INTEGRATION_OPENAI_API_KEY,
+        apiKey: { action: 'replace', value: INTEGRATION_OPENAI_API_KEY },
         capabilities: { chatCompletions: true, responses: false },
         defaultModel: 'integration-echo',
         models: [{ value: 'integration-echo', label: 'Integration Echo' }],
@@ -555,7 +555,7 @@ export class GarconTestClient {
       endpoint: {
         protocol: 'openai-compatible',
         baseUrl: `${providerBaseUrl.replace(/\/$/, '')}/v1`,
-        apiKey: INTEGRATION_OPENAI_API_KEY,
+        apiKey: { action: 'replace', value: INTEGRATION_OPENAI_API_KEY },
         capabilities: { chatCompletions: false, responses: true },
         defaultModel: model,
         models: [{ value: model, label: 'Integration Responses Echo' }],
@@ -584,7 +584,7 @@ export class GarconTestClient {
       endpoint: {
         protocol: 'anthropic-messages',
         baseUrl: `${providerBaseUrl.replace(/\/$/, '')}/v1`,
-        apiKey: INTEGRATION_ANTHROPIC_API_KEY,
+        apiKey: { action: 'replace', value: INTEGRATION_ANTHROPIC_API_KEY },
         defaultModel: model,
         models: [{ value: model, label: 'Integration Anthropic Echo' }],
         supportsImages,

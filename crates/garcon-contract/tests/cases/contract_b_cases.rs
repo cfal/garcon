@@ -769,7 +769,7 @@ fn round_trips_through_remote_settings() {
         "projectBasePath": "/",
         "telegram": {"botTokenAvailable": false, "botUsername": null, "botFirstName": null,
             "recipientUsername": null, "recipientDisplayName": null, "recipientLinked": false,
-            "pendingLink": false, "linkUrl": null}
+            "pendingLink": false}
     })).unwrap().unwrap();
     assert_eq!(json!(snapshot.ui.ticket_chat), prompt);
 }

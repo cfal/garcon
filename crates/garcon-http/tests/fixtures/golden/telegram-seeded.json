@@ -126,7 +126,8 @@
               },
               "version": 0
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 1
           }
         }
       }
@@ -139,6 +140,7 @@
           "kind": "json",
           "value": {
             "linkUrl": "https://t.me/parity_bot?start=[..hex:32]",
+            "linkId": "{{uuid1}}",
             "settings": {
               "executionDefaults": {
                 "byAgent": {},
@@ -228,7 +230,8 @@
               },
               "version": 0
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 2
           }
         }
       }
@@ -335,7 +338,8 @@
               },
               "version": 1
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 3
           }
         }
       }
@@ -418,12 +422,12 @@
     {
       "name": "start-link~malformed-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
@@ -433,12 +437,12 @@
     {
       "name": "start-link~non-ascii-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }

@@ -27,7 +27,9 @@ use super::endpoint_resolver::{
 use super::service::{ApiProviderService, PreparedDiscovery};
 use super::store::{ApiProviderStore, UpdateApiProviderInput};
 use super::{Result, UncertainWrite};
-use garcon_base::json_file_store::{AtomicJsonWriter, AtomicWriteFailure};
+use garcon_base::json_file_store::{
+    AtomicJsonWriter, AtomicWriteFailure, ReplacementCheck, StoredJsonWriter,
+};
 
 mod assignment_store;
 mod profile_store;
@@ -39,7 +41,7 @@ const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 fn create_input() -> Value {
     json!({"label":" Fixture ","templateId":"custom","endpoint":{
         "protocol":"openai-compatible","baseUrl":"provider.example.invalid/v1/",
-        "apiKey":"RustSyntheticKey","defaultModel":"base","models":[{"value":"other","label":"Other"}]
+        "apiKey":{"action":"replace","value":"RustSyntheticKey"},"defaultModel":"base","models":[{"value":"other","label":"Other"}]
     }})
 }
 
@@ -190,12 +192,22 @@ async fn original_and_rust_round_trip_both_provider_files() {
                 .await
                 .unwrap();
             let profile = profiles.get_api_provider(id).unwrap().unwrap();
-            assert_eq!(profile.endpoints[0].api_key, "BunSyntheticKey");
+            let secrets = profiles
+                .read_endpoint_secrets(id, &profile.endpoints[0])
+                .await
+                .unwrap();
+            assert_eq!(secrets.api_key.unwrap().expose(), "BunSyntheticKey");
+            assert!(secrets.headers.is_empty());
+            assert!(profile.endpoints[0].private_headers.is_empty());
             assert_eq!(profile.endpoints[0].models[0].value, "default");
             assert_eq!(
-                profile.endpoints[0].headers.as_ref().unwrap()["X-OpenRouter-Title"],
+                profile.public_headers(&profile.endpoints[0])["X-OpenRouter-Title"],
                 "Garcon"
             );
+            let migrated = tokio::fs::read_to_string(config.join("api-providers.json")).await.unwrap();
+            assert!(!migrated.contains("BunSyntheticKey"));
+            assert!(!migrated.contains("BunS...cKey"));
+            assert!(migrated.contains("\"apiKeyCredential\""));
             assert_eq!(
                 serde_json::to_value(assignments.snapshot().unwrap()).unwrap(),
                 seeded["assignments"]
@@ -225,13 +237,17 @@ async fn original_and_rust_round_trip_both_provider_files() {
             clock.set(1_767_225_600_100);
             profiles.update_api_provider(id.into(), UpdateApiProviderInput {
                 label: Some("Bun renamed".into()),
-                endpoint: Some(super::store::UpdateApiProviderEndpointInput { clear_api_key: Some(true), ..Default::default() }),
+                revision: Some(2),
+                endpoint: Some(super::store::UpdateApiProviderEndpointInput { api_key: Some(crate::credentials::CredentialEdit::Replace(garcon_base::sensitive::SensitiveString::new("synthetic-replacement-key".into()))), ..Default::default() }),
                 ..Default::default()
             }).await.unwrap();
             assignments.assign("local".into(), id.into(), None).await.unwrap();
-            assert_eq!(tokio::fs::read_to_string(&profiles_file).await.unwrap(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-providers-updated.json")));
+            let updated = tokio::fs::read_to_string(&profiles_file).await.unwrap();
+            let generation = profiles.get_api_provider(id).unwrap().unwrap().endpoints[0].api_key.as_ref().unwrap().generation().to_string();
+            assert!(!updated.contains("synthetic-replacement-key"));
+            assert_eq!(updated.replace(&generation, "GENERATION"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-providers-updated.json")));
             assert_eq!(tokio::fs::read_to_string(&assignments_file).await.unwrap(), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/api-provider-assignments-updated.json")));
-            let reread: Value = garcon_js::json::from_str(r#"{"bytesMatch":true,"profiles":[{"id":"fixture_provider_000001","revision":3,"label":"Bun renamed","templateId":"openrouter","endpoints":[{"id":"fixture_provider_000001_openai","protocol":"openai-compatible","baseUrl":"https://provider.example.invalid/v1","apiKeyLabel":"","capabilities":{"chatCompletions":true,"responses":true},"defaultModel":"default","models":[{"value":"default","label":"default"},{"value":"other","label":"Other"}],"supportsImages":true,"modelDiscovery":"openrouter-models","hasApiKey":false}],"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.100Z"}],"assignments":{"revision":3,"assignments":{"local":["fixture_provider_000001"]}}}"#).unwrap();
+            let reread: Value = garcon_js::json::from_str(r#"{"bytesMatch":true,"profiles":[{"id":"fixture_provider_000001","revision":3,"label":"Bun renamed","templateId":"openrouter","endpoints":[{"id":"fixture_provider_000001_openai","protocol":"openai-compatible","baseUrl":"https://provider.example.invalid/v1","capabilities":{"chatCompletions":true,"responses":true},"defaultModel":"default","models":[{"value":"default","label":"default"},{"value":"other","label":"Other"}],"supportsImages":true,"hasApiKey":true,"configuredHeaderNames":[],"modelDiscovery":"openrouter-models"}],"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.100Z"}],"assignments":{"revision":3,"assignments":{"local":["fixture_provider_000001"]}}}"#).unwrap();
             let profiles = ApiProviderStore::open(config.to_str().unwrap(), Rc::new(SystemClock))
                 .await
                 .unwrap();
@@ -241,7 +257,9 @@ async fn original_and_rust_round_trip_both_provider_files() {
             let profile = profiles.get_api_provider(id).unwrap().unwrap();
             assert_eq!(profile.label, "Bun renamed");
             assert_eq!(profile.revision, 3);
-            assert!(profile.endpoints[0].api_key.is_empty());
+            assert!(profile.endpoints[0].api_key.is_some());
+            let credentials = std::fs::read_dir(config.join("credentials/v1/api-providers")).unwrap().count();
+            assert_eq!(credentials, 1);
             assert_eq!(
                 serde_json::to_value(profiles.redacted_list().unwrap()).unwrap(),
                 reread["profiles"]
@@ -303,6 +321,83 @@ async fn migration_grants_only_the_legacy_seed_once_and_missing_current_policy_f
 }
 
 #[tokio::test]
+async fn model_discovery_needs_only_the_saved_key_while_execution_needs_every_header() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().to_str().unwrap();
+            seed_assignments(root.path()).await;
+            let legacy = json!({"version":2,"legacyProviderIds":[],"apiProviders":[{
+                "id":"gateway","revision":4,"label":"Gateway","templateId":"custom",
+                "createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z",
+                "endpoints":[{"id":"gateway_openai","protocol":"openai-compatible",
+                    "baseUrl":"https://gateway.example.invalid/v1","apiKey":"synthetic-saved-key",
+                    "defaultModel":"model","models":[],
+                    "headers":{"x-gateway-key":"synthetic-saved-header"}}]}]});
+            std::fs::write(root.path().join("api-providers.json"), legacy.to_string()).unwrap();
+            let profiles = ApiProviderStore::open(dir, Rc::new(SystemClock))
+                .await
+                .unwrap();
+            let assignments = ApiProviderAssignmentStore::open(dir).await.unwrap();
+            assignments.bind_executor_retention(retain_local()).unwrap();
+            let access = ApiProviderAccess::new(profiles, assignments, Rc::new(|id| id == "local"));
+            access
+                .assign("local".into(), "gateway".into(), None)
+                .await
+                .unwrap();
+            let endpoint = access
+                .store
+                .get_api_provider("gateway")
+                .unwrap()
+                .unwrap()
+                .endpoints
+                .remove(0);
+            let saved = serde_json::to_value(&endpoint).unwrap();
+            let header = saved["headerCredentials"]["x-gateway-key"]["generation"]
+                .as_str()
+                .unwrap();
+            std::fs::remove_file(
+                root.path()
+                    .join("credentials/v1/api-providers")
+                    .join(format!("{header}.json")),
+            )
+            .unwrap();
+            let reference = AgentCredentialReference {
+                kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                api_provider_id: "gateway".into(),
+                endpoint_id: endpoint.id,
+                revision: 4,
+            };
+            let service = ApiProviderService::new(access.clone());
+            let discovery = json!({"protocol":"openai-compatible",
+                "baseUrl":"https://gateway.example.invalid/v1",
+                "apiProviderId":"gateway","endpointId":reference.endpoint_id,"revision":4});
+            let PreparedDiscovery::Request(request) =
+                service.prepare_discovery(&discovery, "local").unwrap()
+            else {
+                panic!("saved key discovery expected")
+            };
+            let released = access
+                .resolve_saved_discovery_credential("local", &reference, &request.target)
+                .await
+                .unwrap();
+            assert_eq!(released.value.expose(), "synthetic-saved-key");
+            assert!((released.current)());
+            assert!(
+                access
+                    .resolve_integration_credential(
+                        "local",
+                        &reference,
+                        &[ApiProtocol::OpenAiCompatible],
+                    )
+                    .await
+                    .is_err()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn metadata_revision_assignment_and_provider_identity_are_checked_at_credential_release() {
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
@@ -320,13 +415,15 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: id.clone(), endpoint_id: created.entry.endpoints[0].id.clone(), revision: 1,
         };
-        let resolve = |executor, reference: &AgentCredentialReference| access.resolve_integration_credential(executor, reference, &[ApiProtocol::OpenAiCompatible]);
-        assert_eq!(resolve("local", &reference).unwrap().value, "RustSyntheticKey");
-        let denied: Box<dyn std::error::Error> = resolve(REMOTE, &reference).err().unwrap().into();
+        let resolve = async |executor, reference: &AgentCredentialReference| access.resolve_integration_credential(executor, reference, &[ApiProtocol::OpenAiCompatible]).await;
+        let released = resolve("local", &reference).await.unwrap();
+        assert_eq!(released.value.api_key, "RustSyntheticKey");
+        assert!((released.current)());
+        let denied: Box<dyn std::error::Error> = resolve(REMOTE, &reference).await.err().unwrap().into();
         assert_eq!(denied.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_UNAVAILABLE);
         let mut wrong_endpoint = reference.clone();
         wrong_endpoint.endpoint_id = "other_openai".into();
-        assert!(resolve("local", &wrong_endpoint).is_err());
+        assert!(resolve("local", &wrong_endpoint).await.is_err());
 
         let discovery = json!({"protocol":"openai-compatible","baseUrl":"https://different.example.invalid/",
             "apiProviderId":id,"endpointId":reference.endpoint_id,"revision":1});
@@ -335,18 +432,41 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
         let mut discovery = discovery;
         discovery["baseUrl"] = json!("https://provider.example.invalid/alternate");
         let PreparedDiscovery::Request(request) = service.prepare_discovery(&discovery, "local").unwrap() else { panic!("same-origin key denied") };
-        assert_eq!(request.api_key.as_deref(), Some("RustSyntheticKey"));
+        let super::service::PreparedDiscoveryCredential::Saved(saved) = request.credential else { panic!("saved key reference expected") };
+        assert_eq!(saved, reference);
+        let target = request.target;
+        let saved_key = access.resolve_saved_discovery_credential("local", &reference, &target).await.unwrap();
+        assert_eq!(saved_key.value.expose(), "RustSyntheticKey");
+        let mut moved = target.clone();
+        moved.base_url = "https://different.example.invalid".into();
+        assert!(access.resolve_saved_discovery_credential("local", &reference, &moved).await.is_err());
+        for keyless in [
+            garcon_contract::api_providers::ModelDiscoveryKind::None,
+            garcon_contract::api_providers::ModelDiscoveryKind::OllamaTags,
+        ] {
+            let mut unauthenticated = target.clone();
+            unauthenticated.model_discovery = keyless;
+            assert!(access.resolve_saved_discovery_credential("local", &reference, &unauthenticated).await.is_err());
+        }
+        let mut proxied = target.clone();
+        proxied.proxy = garcon_contract::provider_proxy::ProviderProxyPolicy::Direct;
+        assert!(access.resolve_saved_discovery_credential("local", &reference, &proxied).await.is_err());
+        assert!(access.resolve_saved_discovery_credential(REMOTE, &reference, &target).await.is_err());
         assert!(service.prepare_discovery(&discovery, REMOTE).is_err());
 
-        let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"clearApiKey":true}})).await.unwrap();
+        let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"apiKey":{"action":"clear"}}})).await.unwrap();
         assert_eq!(updated.entry.revision, 2);
-        let stale: Box<dyn std::error::Error> = resolve("local", &reference).err().unwrap().into();
+        assert!(!(released.current)());
+        assert!(!(saved_key.current)());
+        let stale: Box<dyn std::error::Error> = resolve("local", &reference).await.err().unwrap().into();
         assert_eq!(stale.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED);
         let mut reference = reference;
         reference.revision = 2;
-        assert!(resolve("local", &reference).unwrap().value.is_empty());
+        let keyless = resolve("local", &reference).await.unwrap();
+        assert!(keyless.value.api_key.is_empty());
         service.unassign("local".into(), id, None).await.unwrap();
-        assert!(resolve("local", &reference).is_err());
+        assert!(!(keyless.current)());
+        assert!(resolve("local", &reference).await.is_err());
     }).await;
 }
 
@@ -357,6 +477,25 @@ struct FaultWriter {
     writes: Cell<usize>,
 }
 
+impl FaultWriter {
+    async fn run(
+        &self,
+        write: impl Future<Output = std::result::Result<(), AtomicWriteFailure>>,
+    ) -> std::result::Result<(), AtomicWriteFailure> {
+        self.writes.set(self.writes.get() + 1);
+        let fault = self.fail.take();
+        let source = "synthetic provider disk failure".into();
+        if fault == Some(false) {
+            return Err(AtomicWriteFailure::new(false, source));
+        }
+        write.await?;
+        match fault {
+            Some(_) => Err(AtomicWriteFailure::new(true, UncertainWrite(source).into())),
+            None => Ok(()),
+        }
+    }
+}
+
 #[async_trait::async_trait(?Send)]
 impl<T: Serialize> AtomicJsonWriter<T> for FaultWriter {
     async fn write_json(
@@ -364,17 +503,19 @@ impl<T: Serialize> AtomicJsonWriter<T> for FaultWriter {
         path: &Path,
         value: &T,
     ) -> std::result::Result<(), AtomicWriteFailure> {
-        self.writes.set(self.writes.get() + 1);
-        if let Some(renamed) = self.fail.take() {
-            let source = "synthetic provider disk failure".into();
-            return if renamed {
-                self.disk.write_json(path, value).await?;
-                Err(AtomicWriteFailure::new(true, UncertainWrite(source).into()))
-            } else {
-                Err(AtomicWriteFailure::new(false, source))
-            };
-        }
-        self.disk.write_json(path, value).await
+        self.run(self.disk.write_json(path, value)).await
+    }
+}
+
+#[async_trait::async_trait(?Send)]
+impl<T: Serialize> StoredJsonWriter<T> for FaultWriter {
+    async fn replace_json(
+        &self,
+        path: &Path,
+        value: &T,
+        check: &ReplacementCheck<'_>,
+    ) -> std::result::Result<(), AtomicWriteFailure> {
+        self.run(self.disk.replace_json(path, value, check)).await
     }
 }
 
@@ -602,12 +743,12 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
                 Rc::new(|id| id == "local"),
             ));
             let made = service.create(create_input(), "local").await.unwrap();
-            let id = made.entry.id;
+            let id = made.entry.id.clone();
             let release = store
                 .retain_references(std::slice::from_ref(&id), &[])
                 .unwrap();
             let error: Box<dyn std::error::Error> = service
-                .delete(id.clone(), |_| Ok(false))
+                .delete(id.clone(), made.entry.revision, |_| Ok(false))
                 .await
                 .unwrap_err()
                 .into();
@@ -654,4 +795,36 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn unsupported_endpoint_fields_are_refused_without_changing_the_profile() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_str().unwrap();
+        seed_assignments(root.path()).await;
+        let profiles = ApiProviderStore::open(dir, Rc::new(SystemClock)).await.unwrap();
+        let assignments = ApiProviderAssignmentStore::open(dir).await.unwrap();
+        assignments.bind_executor_retention(retain_local()).unwrap();
+        let access = ApiProviderAccess::new(profiles.clone(), assignments, Rc::new(|id| id == "local"));
+        let service = ApiProviderService::new(access);
+        let created = service.create(create_input(), "local").await.unwrap();
+        let id = created.entry.id.clone();
+        let endpoint = created.entry.endpoints[0].id.clone();
+        for edit in [
+            json!({"revision":1,"endpoint":{"clearApiKey":true}}),
+            json!({"revision":1,"endpoint":{"id":endpoint,"clearApiKey":true}}),
+            json!({"revision":1,"endpoint":{"id":endpoint,"defaultModel":"base","headers":{"x-key":"synthetic"}}}),
+        ] {
+            let refused = service.update(id.clone(), edit.clone()).await.err().unwrap();
+            assert!(refused.to_string().ends_with("is not supported"), "{edit}: {refused}");
+            let stored = profiles.get_api_provider(&id).unwrap().unwrap();
+            assert_eq!(stored.revision, 1);
+            assert!(stored.endpoints[0].api_key.is_some());
+        }
+        let mut input = create_input();
+        input["endpoint"]["apiKeyLabel"] = json!("synth...key");
+        assert!(service.create(input, "local").await.err().unwrap().to_string().ends_with("is not supported"));
+        assert_eq!(profiles.list().unwrap().len(), 1);
+    }).await;
 }

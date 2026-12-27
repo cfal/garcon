@@ -321,14 +321,16 @@ mod browser_run {
                     ..Default::default()
                 };
                 resolve(&options).unwrap();
-                let changed = "https://changed.invalid/v1";
+                let changed = format!("{}/changed", approved.base_url);
+                let revision = store.get_api_provider("acme").unwrap().unwrap().revision;
                 store
                     .update_api_provider(
                         "acme".into(),
                         UpdateApiProviderInput {
+                            revision: Some(revision),
                             endpoint: Some(UpdateApiProviderEndpointInput {
                                 id: Some("acme_openai".into()),
-                                base_url: Some(changed.into()),
+                                base_url: Some(changed.clone()),
                                 ..Default::default()
                             }),
                             ..Default::default()

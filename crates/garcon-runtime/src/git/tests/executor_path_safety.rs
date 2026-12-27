@@ -61,6 +61,7 @@ async fn trace_metadata<T>(action: impl Future<Output = T>) -> (T, Vec<String>) 
 struct Fixture {
     repo: GitFixture,
     outside: tempfile::TempDir,
+    _config: tempfile::TempDir,
     git: GitRuntime,
 }
 
@@ -69,7 +70,12 @@ impl Fixture {
         let repo = GitFixture::with_commit().await;
         let parent = repo.path().parent().unwrap();
         let outside = tempfile::tempdir_in(parent).unwrap();
+        let config = tempfile::tempdir().unwrap();
         let git = GitRuntime::new(GitRuntimeOptions {
+            protected_roots: garcon_base::private_file::host_protected_paths(
+                config.path().to_str().unwrap(),
+                None,
+            ),
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: "git-path-safety".into(),
@@ -79,7 +85,12 @@ impl Fixture {
             review_registry: None,
             assert_available: None,
         });
-        Self { repo, outside, git }
+        Self {
+            repo,
+            outside,
+            _config: config,
+            git,
+        }
     }
 
     fn project(&self) -> &str {

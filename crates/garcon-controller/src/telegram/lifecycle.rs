@@ -43,7 +43,6 @@ use super::{
 };
 
 const SCENARIOS: [&str; 5] = ["resolve", "token", "tokenTest", "test", "recipient"];
-const TOKEN: &str = r#"{"botToken":"123:token"}"#;
 const WAIT: Duration = Duration::from_secs(3);
 
 struct Snapshot;
@@ -77,7 +76,10 @@ impl RemoteSettingsSource for Snapshot {
                 recipient_display_name: None,
                 recipient_linked: false,
                 pending_link: false,
-                link_url: None,
+                pending_link_id: None,
+                revision: 0,
+                storage_unavailable: false,
+                bot_token_unreadable: false,
             },
         })
     }
@@ -135,7 +137,7 @@ impl Fixture {
         let writes = TaskTracker::new();
         let routes = create_telegram_routes(TelegramRouteServices {
             delivery: Rc::new(TelegramNotifier::with_transport(
-                telegram.bot_token(),
+                telegram.clone(),
                 super::TelegramTransport(script.clone()),
             )),
             telegram: Rc::clone(&telegram),
@@ -258,10 +260,31 @@ fn start_update(code: &str) -> Value {
     }])
 }
 
+fn revision(f: &Fixture) -> u64 {
+    f.secrets()["revision"].as_f64().unwrap_or_default() as u64
+}
+
+fn token_body(f: &Fixture) -> String {
+    json!({"botToken": "123:token", "expectedRevision": revision(f)}).to_string()
+}
+
+fn at_revision(f: &Fixture, path: &str) -> String {
+    format!("{path}?expectedRevision={}", revision(f))
+}
+
+fn resolve_path(f: &Fixture) -> String {
+    let pending = f.secrets()["pendingLinkId"].as_str().unwrap().to_owned();
+    format!("/recipient/resolve?linkId={pending}")
+}
+
+async fn clear_token(f: &Fixture) {
+    call(f.address, "DELETE", &at_revision(f, "/token"), None).await;
+}
+
 async fn begin_link(f: &Fixture) -> String {
-    call(f.address, "DELETE", "/token", None).await;
-    call(f.address, "PUT", "/token", Some(TOKEN)).await;
-    let link = call(f.address, "POST", "/recipient/link", None).await;
+    clear_token(f).await;
+    call(f.address, "PUT", "/token", Some(&token_body(f))).await;
+    let link = call(f.address, "POST", &at_revision(f, "/recipient/link"), None).await;
     let link = link["linkUrl"].as_str().unwrap();
     link[link.find("start=").unwrap() + "start=".len()..].to_owned()
 }
@@ -269,7 +292,7 @@ async fn begin_link(f: &Fixture) -> String {
 async fn link_recipient(f: &Fixture) {
     let code = begin_link(f).await;
     f.script.answer("getUpdates", start_update(&code));
-    call(f.address, "POST", "/recipient/resolve", None).await;
+    call(f.address, "POST", &resolve_path(f), None).await;
 }
 
 async fn arrive(promise: impl std::future::Future<Output = ()>) {
@@ -312,7 +335,7 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
             let code = begin_link(f).await;
             let mut hold = f.script.hold("getUpdates");
             let changes = f.changes.get();
-            disconnect_during(f, "POST", "/recipient/resolve", &mut hold, "").await;
+            disconnect_during(f, "POST", &resolve_path(f), &mut hold, "").await;
             f.requests.close();
             tokio::time::timeout(WAIT, f.requests.wait())
                 .await
@@ -332,9 +355,10 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
             })
         }
         "token" => {
-            call(f.address, "DELETE", "/token", None).await;
+            clear_token(f).await;
             let mut hold = f.script.hold("getMe");
-            let while_held = disconnect_during(f, "PUT", "/token", &mut hold, TOKEN).await;
+            let body = token_body(f);
+            let while_held = disconnect_during(f, "PUT", "/token", &mut hold, &body).await;
             let changes = f.changes.get();
             hold.release();
             let after_answer = settles(f).await;
@@ -343,7 +367,8 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
                 "whileHeld": while_held,
                 "afterAnswer": after_answer,
                 "changes": f.changes.get() - changes,
-                "botToken": stored["botToken"],
+                "botTokenSaved": stored.get("botTokenCredential").is_some(),
+                "plaintextToken": stored.get("botToken").is_some(),
                 "pendingLink": !stored["pendingLinkCode"].as_str().unwrap_or_default().is_empty(),
             })
         }
@@ -351,7 +376,8 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
             begin_link(f).await;
             let before = f.script.answered("getMe");
             let mut hold = f.script.hold("getMe");
-            let while_held = disconnect_during(f, "POST", "/token/test", &mut hold, "{}").await;
+            let shown = json!({"expectedRevision": revision(f)}).to_string();
+            let while_held = disconnect_during(f, "POST", "/token/test", &mut hold, &shown).await;
             hold.release();
             let after_answer = settles(f).await;
             json!({
@@ -364,7 +390,8 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
             link_recipient(f).await;
             let before = f.script.answered("sendMessage");
             let mut hold = f.script.hold("sendMessage");
-            let while_held = disconnect_during(f, "POST", "/test", &mut hold, "").await;
+            let while_held =
+                disconnect_during(f, "POST", &at_revision(f, "/test"), &mut hold, "").await;
             hold.release();
             let after_answer = settles(f).await;
             json!({
@@ -377,7 +404,7 @@ async fn scenario(f: &Fixture, name: &str) -> Value {
             link_recipient(f).await;
             let mut hold = f.gate.hold_next_write();
             let before = f.cancellations.borrow().len();
-            let socket = parked(f.address, "DELETE", "/recipient", "").await;
+            let socket = parked(f.address, "DELETE", &at_revision(f, "/recipient"), "").await;
             tokio::time::timeout(WAIT, &mut hold.reached)
                 .await
                 .expect("the store write arrives")

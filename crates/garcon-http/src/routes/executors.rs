@@ -3,13 +3,14 @@ use std::{error::Error, rc::Rc};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
-        CreateExecutorRequest, CreatedExecutor, ExecutorConnectionTarget, UpdateExecutorRequest,
+        BrowserCreatedExecutor, CreateExecutorRequest, CreatedExecutor, ExecutorConnectionTarget,
+        ExecutorDirection, UpdateExecutorRequest,
     },
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_remote_client::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
 use garcon_stores::executors::{
-    config_store::{ExecutorConfigStore, RemoteExecutorConnection},
+    config_store::{ExecutorConfigStore, ExecutorPublicBase, RemoteExecutorConnection},
     public_url::{parse_public_url, request_public_url},
 };
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
@@ -162,6 +163,7 @@ impl ExecutorManagementRoutes {
                 {
                     return Err(browser_grant_required().into());
                 }
+                let browser = !context.is_cli();
                 let public_base = if matches!(
                     &request.target,
                     ExecutorConnectionTarget::ExecutorConnects {
@@ -180,14 +182,30 @@ impl ExecutorManagementRoutes {
                 } else {
                     None
                 };
+                let recorded = public_base.clone().map(|base| {
+                    if browser && self.public_url.is_none() {
+                        ExecutorPublicBase::Onboarding(base)
+                    } else {
+                        ExecutorPublicBase::Current(base)
+                    }
+                });
                 let created = self
                     .manager
                     .create(
                         serde_json::to_value(request)?,
-                        public_base.clone(),
+                        recorded,
                         Some(Rc::new(move || context.assert_current())),
                     )
                     .await?;
+                if browser {
+                    return Ok(json_response(
+                        StatusCode::OK,
+                        &BrowserCreatedExecutor {
+                            connection: self.manager.config.browser_connection(&created.id)?,
+                            id: created.id,
+                        },
+                    )?);
+                }
                 let connection = self
                     .manager
                     .config
@@ -217,10 +235,31 @@ impl ExecutorManagementRoutes {
                     return Err(DomainError::new(ErrorCode::CLI_ACCESS_DENIED,
                         "Only a label change is allowed through the managed executor itself; use another executor or the controller", 403, false).into());
                 }
+                let converting_to_dialing = request.connection.as_ref().is_some_and(|change| {
+                    change.direction == ExecutorDirection::ExecutorConnects
+                        && change.connection_url.is_none()
+                });
+                let from_browser = !context.is_cli() && self.public_url.is_none();
+                let public_base = (converting_to_dialing || from_browser).then(|| {
+                    resolve_public_base(
+                        origin,
+                        principal,
+                        self.public_url.as_deref(),
+                        &self.base_path,
+                    )
+                    .map(|base| {
+                        if from_browser {
+                            ExecutorPublicBase::Onboarding(base.to_string())
+                        } else {
+                            ExecutorPublicBase::Current(base.to_string())
+                        }
+                    })
+                });
                 self.manager
-                    .update(
+                    .update_with_public_base(
                         id.into(),
                         serde_json::to_value(request)?,
+                        public_base,
                         Some(Rc::new(move || context.assert_current())),
                     )
                     .await?;
@@ -319,26 +358,50 @@ fn export_connection(
     base_path: &str,
 ) -> RouteResult {
     let id = executor_id(request.path());
+    if !context.is_cli() {
+        return Ok(json_response(
+            StatusCode::OK,
+            &config.browser_connection(id)?,
+        )?);
+    }
     let stored = config.require(id)?;
-    let public_base = if matches!(
+    let onboarding = stored
+        .connection
+        .onboarding_public_base()
+        .filter(|_| public_url.is_none())
+        .map(|recorded| at_current_mount(recorded, base_path))
+        .transpose()?;
+    let public_base = if let Some(onboarding) = onboarding {
+        Some(onboarding)
+    } else if matches!(
         stored.connection,
         RemoteExecutorConnection::ExecutorConnects {
-            advertised_url: None
+            advertised_url: None,
+            ..
         }
     ) {
-        Some(resolve_public_base(
-            request.public_origin(),
-            context.principal.as_ref(),
-            public_url,
-            base_path,
-        )?)
+        Some(
+            resolve_public_base(
+                request.public_origin(),
+                context.principal.as_ref(),
+                public_url,
+                base_path,
+            )?
+            .to_string(),
+        )
     } else {
         None
     };
     Ok(json_response(
         StatusCode::OK,
-        &config.connection(id, public_base.as_ref().map(Url::as_str))?,
+        &config.connection(id, public_base.as_deref())?,
     )?)
+}
+
+fn at_current_mount(recorded: &str, base_path: &str) -> Result<String, DomainError> {
+    let mut url = parse_public_url(recorded)?;
+    url.set_path(base_path);
+    Ok(url.into())
 }
 
 fn resolve_public_base(

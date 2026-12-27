@@ -29,8 +29,9 @@ This keeps the default loopback binding for a proxy on the controller host. For 
 ## Worker connects outward
 
 1. Open **Settings > Server > Executors** and add an executor that connects to the controller.
-2. Save the generated full connection URL in a private file or service secret on the worker. The URL has a `#secret=...` fragment.
-3. Start the worker with that credential in its environment, not a `--connect` argument:
+2. On the controller host, export the full connection URL with `garcon-cli --runtime controller executor connection <executor-id> --output ./worker-connection.txt`, using the executor ID the dialog shows. The browser never displays the URL, because its `#secret=...` fragment is a credential. The command refuses to overwrite an existing file.
+3. Transfer the file privately to the worker and store it as a private file or service secret.
+4. Start the worker with that credential in its environment, not a `--connect` argument:
 
 ```sh
 GARCON_CONTROLLER_URL="$(cat /private/controller-connection-url)" \
@@ -38,8 +39,6 @@ garcon-executor \
   --config-dir "$HOME/.garcon" \
   --project-base-dir /srv/repos
 ```
-
-To export the URL on the controller without printing it, run `garcon-cli executor connection <executor-id> --output ./worker-connection.txt` with the actual executor ID. Transfer the new file privately to the worker. The command refuses to overwrite an existing file.
 
 Use mode `0600` and a trusted operator account for the credential file. Garcon consumes the variable before starting provider and terminal children, but privileged processes and service diagnostics can still inspect the initial environment.
 

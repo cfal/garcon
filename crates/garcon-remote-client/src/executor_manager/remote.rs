@@ -14,8 +14,10 @@ use garcon_contract::{
 use garcon_interface::{
     domain_error::DomainError,
     errors::{AgentCallError, AgentDeliveryOutcome},
-    execution_runtime::ExecutorAvailability,
-    host::AgentResolveCredentialRequest,
+    execution_runtime::{
+        ApiProviderDiscoveryCredential, ApiProviderDiscoveryCredentialReply,
+        ApiProviderDiscoveryRequest, ExecutorAvailability,
+    },
 };
 use garcon_link::rpc_protocol::RpcMethod;
 use garcon_link::{
@@ -29,6 +31,7 @@ use garcon_link::{
         LinkClosureCause, WebSocketLink, WebSocketLinkOptions, should_log_link_failure,
     },
 };
+use garcon_stores::api_providers::access::CredentialRelease;
 use serde::Deserialize;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -414,17 +417,70 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
-                let primary = entry.link().and_then(|link| link.current());
-                if !rpc.is_some_and(|rpc| {
-                    primary.is_some_and(|primary| Rc::ptr_eq(&primary, &rpc.transport))
-                }) {
+                let transport = rpc
+                    .map(|rpc| rpc.transport.clone())
+                    .ok_or_else(credential_denied)?;
+                let session = ReverseSession::new(transport, {
+                    let captured = captured.clone();
+                    move || {
+                        captured
+                            .current()
+                            .filter(|(manager, _)| !manager.disposed.get())
+                            .and_then(|(_, entry)| entry.link())
+                    }
+                });
+                if !(session.current)() {
                     return Err(credential_denied());
                 }
                 let integrations = entry.state.borrow().integrations.clone();
-                resolve_provider_call(&manager, &entry.id, integrations, &call, signal).await
+                resolve_provider_call(
+                    &manager,
+                    &entry.id,
+                    integrations,
+                    &call,
+                    signal,
+                    session,
+                    &guard_reply,
+                )
+                .await
             })
         },
     ));
+}
+
+pub(super) struct ReverseSession {
+    primary_session_id: String,
+    pub(super) current: Rc<dyn Fn() -> bool>,
+}
+
+impl ReverseSession {
+    pub(super) fn new(
+        transport: Rc<SessionTransport>,
+        link: impl Fn() -> Option<Rc<WebSocketLink>> + 'static,
+    ) -> Self {
+        Self {
+            primary_session_id: transport.id.clone(),
+            current: Rc::new(move || {
+                link()
+                    .and_then(|link| link.current())
+                    .is_some_and(|primary| Rc::ptr_eq(&primary, &transport))
+            }),
+        }
+    }
+}
+
+fn guard_release(
+    guard_reply: &GuardRpcReply,
+    session: Rc<dyn Fn() -> bool>,
+    credential: Rc<dyn Fn() -> bool>,
+) {
+    guard_reply(Rc::new(move |_| {
+        if session() && credential() {
+            Ok(())
+        } else {
+            Err(credential_denied())
+        }
+    }));
 }
 
 pub(super) async fn resolve_provider_call(
@@ -433,7 +489,13 @@ pub(super) async fn resolve_provider_call(
     integrations: Option<Integrations>,
     call: &ExecutorRpcRequest,
     signal: CancellationToken,
+    session: ReverseSession,
+    guard_reply: &GuardRpcReply,
 ) -> RpcResult {
+    if call.method == RpcMethod::CredentialsResolveDiscovery {
+        return resolve_discovery_call(manager, executor_id, call, signal, session, guard_reply)
+            .await;
+    }
     let integration = integrations
         .and_then(|integrations| integrations.get(&call.integration_id).cloned())
         .ok_or_else(credential_denied)?;
@@ -451,23 +513,69 @@ pub(super) async fn resolve_provider_call(
         }
         RpcMethod::CredentialsResolve => {
             #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
             struct CredentialRequest {
                 reference: AgentCredentialReference,
             }
             let CredentialRequest { reference } =
                 decode(Some(&call.request)).map_err(SessionError::from)?;
-            let resolved = (manager.resolve_credential)(
-                executor_id.to_owned(),
-                integration.descriptor.supported_endpoint_protocols.clone(),
-                AgentResolveCredentialRequest { reference, signal },
-            )
-            .await
-            .map_err(SessionError::from)?;
-            encode(resolved)
+            let release = manager
+                .credentials
+                .resolve_integration(
+                    executor_id,
+                    &integration.descriptor.supported_endpoint_protocols,
+                    &reference,
+                    signal,
+                )
+                .await
+                .map_err(SessionError::from)?;
+            guard_release(guard_reply, session.current, release.current);
+            encode(Some(release.value))
         }
         _ => return Err(credential_denied()),
     };
     reply.map(Some).map_err(SessionError::from)
+}
+
+async fn resolve_discovery_call(
+    manager: &ExecutorManager,
+    executor_id: &str,
+    call: &ExecutorRpcRequest,
+    signal: CancellationToken,
+    session: ReverseSession,
+    guard_reply: &GuardRpcReply,
+) -> RpcResult {
+    if !call.integration_id.is_empty() {
+        return Err(credential_denied());
+    }
+    let request: ApiProviderDiscoveryRequest =
+        decode(Some(&call.request)).map_err(SessionError::from)?;
+    let release = match &request.credential {
+        ApiProviderDiscoveryCredential::Saved { reference } => manager
+            .credentials
+            .resolve_saved_discovery(executor_id, reference, &request.target, signal)
+            .await
+            .map_err(SessionError::from)?,
+        ApiProviderDiscoveryCredential::Draft { grant } => CredentialRelease {
+            value: manager
+                .discovery_grants
+                .take(
+                    grant,
+                    executor_id,
+                    &session.primary_session_id,
+                    &request.target,
+                )
+                .ok_or_else(credential_denied)?,
+            current: Rc::new(|| true),
+        },
+        ApiProviderDiscoveryCredential::None => return Err(credential_denied()),
+    };
+    guard_release(guard_reply, session.current, release.current);
+    encode(ApiProviderDiscoveryCredentialReply {
+        api_key: release.value.expose().to_owned(),
+    })
+    .map(Some)
+    .map_err(SessionError::from)
 }
 
 async fn dispatch_cli(

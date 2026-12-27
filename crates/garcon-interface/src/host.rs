@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use garcon_base::log::AgentLogger;
 use garcon_contract::agent_execution::AgentCredentialReference;
 use garcon_contract::provider_proxy::ProviderProxyPolicy;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
@@ -70,8 +71,19 @@ pub trait AgentApiProviderReader {
     ) -> ExecutorResult<Option<AgentResolvedCredential>>;
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentResolvedCredential {
-    pub kind: String,
-    pub value: String,
+    pub api_key: String,
+    pub headers: IndexMap<String, String>,
+}
+
+impl std::fmt::Debug for AgentResolvedCredential {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AgentResolvedCredential")
+            .field("api_key", &"[redacted]")
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }

@@ -139,7 +139,7 @@ describe('ModelCatalogStore', () => {
 			{ selectionLabel: undefined }, { selectionLabel: '', inputFormatByModel: {} },
 		])('rejects incomplete HTTP and persisted metadata: %j', async missing => {
 			const entry = agentEntry('sample', missing);
-			const cached = { schemaVersion: 3, owner: 'test-owner', agentMetadata: { sample: entry },
+			const cached = { schemaVersion: 4, owner: 'test-owner', agentMetadata: { sample: entry },
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] }, apiProviderCatalog: [],
 				etag: 'old-etag', lastFetchedAt: Date.now(), lastValidatedAt: Date.now() };
 			localStorage.setItem(executorId === 'local' ? STORAGE_KEY : LOCAL_STORAGE_KEYS.modelCatalogExecutors,
@@ -326,7 +326,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'sample-model', label: 'Sample Model' }] },
 				agentMetadata: {
 					sample: agentEntry('sample', {
@@ -430,11 +430,41 @@ describe('ModelCatalogStore', () => {
 		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').etag).toBe('W/"catalog:new"');
 	});
 
+	it('erases obsolete catalogs from storage before any owner, executor, or server is available', () => {
+		const obsolete = {
+			schemaVersion: 3, owner: 'test-owner', instanceId: 'synthetic-instance', agentModels: {}, agentMetadata: {},
+			apiProviderCatalog: [{ endpoints: [{ apiKeyLabel: 'synt...anary' }] }],
+		};
+		const current = { ...obsolete, schemaVersion: 4, apiProviderCatalog: [] };
+		const executorsKey = LOCAL_STORAGE_KEYS.modelCatalogExecutors;
+		const cases: [unknown, unknown][] = [
+			[{ [remoteExecutor.id]: obsolete, kept: current }, { kept: current }],
+			[{ [remoteExecutor.id]: obsolete }, null],
+			[{ kept: current }, { kept: current }],
+			[[], null],
+		];
+		for (const [stored, remaining] of cases) {
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(obsolete));
+			localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(obsolete));
+			localStorage.setItem(executorsKey, JSON.stringify(stored));
+			createCatalog();
+			expect(JSON.stringify({ ...localStorage })).not.toContain('anary');
+			expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+			expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+			expect(JSON.parse(localStorage.getItem(executorsKey) ?? 'null')).toEqual(remaining);
+		}
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+		localStorage.setItem(executorsKey, '{"synt...anary');
+		createCatalog();
+		expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')).toEqual(current);
+		expect(localStorage.getItem(executorsKey)).toBeNull();
+	});
+
 	it('revalidates an ETag without replacing the hydrated catalog', async () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -500,7 +530,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner', instanceId: localExecutor.instanceId,
+				schemaVersion: 4, owner: 'test-owner', instanceId: localExecutor.instanceId,
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -524,7 +554,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: { stale: [{ value: 'stale', label: 'Stale' }] },
 				agentMetadata: { stale: agentEntry('stale', { defaultModel: 'stale' }) },
 				apiProviderCatalog: [],
@@ -598,7 +628,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -677,6 +707,7 @@ describe('ModelCatalogStore', () => {
 									models: [{ value: 'acme-code', label: 'Acme Code' }],
 									supportsImages: true,
 									hasApiKey: true,
+									configuredHeaderNames: ['X-Synthetic-Tenant'],
 									modelDiscovery: 'openai-models',
 								},
 							],
@@ -703,13 +734,39 @@ describe('ModelCatalogStore', () => {
 			chatCompletions: false,
 			responses: true,
 		});
+		expect(store.findEndpoint('acme-openai')?.endpoint.configuredHeaderNames).toEqual(['X-Synthetic-Tenant']);
+	});
+
+	it('parses credential status as names only and rejects malformed header names', async () => {
+		const endpoint = {
+			protocol: 'openai-compatible', baseUrl: 'https://api.synthetic.test/v1', defaultModel: 'model',
+			models: [{ value: 'model', label: 'Model' }], supportsImages: false, hasApiKey: true,
+		};
+		const provider = (id: string, extra: Record<string, unknown>) => ({
+			id, revision: 1, label: id, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+			endpoints: [{ ...endpoint, id: `${id}-openai`, ...extra }],
+		});
+		vi.mocked(clientApi.apiFetch).mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample')], [
+			provider('valid', { configuredHeaderNames: ['X-Synthetic-A'], apiKeyLabel: 'sk-canary-label' }),
+			provider('missing', {}),
+			provider('mixed', { configuredHeaderNames: ['X-Synthetic-A', 7] }),
+			provider('scalar', { configuredHeaderNames: 'X-Synthetic-A' }),
+		])));
+		const store = createModelCatalogStore();
+		await store.forceRefresh();
+		expect(store.apiProviderCatalog.map((entry) => entry.id)).toEqual(['valid']);
+		expect(store.findEndpoint('valid-openai')?.endpoint).toEqual({
+			...endpoint, id: 'valid-openai', capabilities: undefined, modelDiscovery: undefined,
+			configuredHeaderNames: ['X-Synthetic-A'],
+		});
+		expect(localStorage.getItem(STORAGE_KEY)).not.toContain('sk-canary-label');
 	});
 
 	it('treats an explicit endpoint as a hard constraint when resolving selections', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: {
 					sample: [
 						{ value: 'sol', label: 'Sol' },
@@ -767,7 +824,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 3, owner: 'test-owner',
+				schemaVersion: 4, owner: 'test-owner',
 				agentModels: { 'Bad Id': [{ value: 'bad', label: 'Bad' }] },
 				agentMetadata: { 'Bad Id': agentEntry('Bad Id', { defaultModel: 'bad' }) },
 				apiProviderCatalog: [],

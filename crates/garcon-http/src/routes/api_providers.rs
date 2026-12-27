@@ -33,7 +33,7 @@ pub fn create_api_provider_routes(
 ) -> RouteMap<Route> {
     let profiles = |operation| {
         let service = service.clone();
-        Route::new(RouteMetadata::default(), move |request, url, _| {
+        Route::new(RouteMetadata::sensitive(), move |request, url, _| {
             let service = service.clone();
             async move {
                 let body = read_json_body(request).await?;
@@ -63,7 +63,7 @@ pub fn create_api_provider_routes(
     };
     let assignment = |assign| {
         let service = service.clone();
-        Route::shared(RouteMetadata::default(), move |request, context| {
+        Route::shared(RouteMetadata::sensitive(), move |request, context| {
             let service = service.clone();
             async move {
                 let result = async {
@@ -88,7 +88,7 @@ pub fn create_api_provider_routes(
         })
         .workspace_mutation()
     };
-    let editor = Route::shared(RouteMetadata::default(), {
+    let editor = Route::shared(RouteMetadata::sensitive(), {
         let service = service.clone();
         move |_, context| {
             let service = service.clone();
@@ -102,11 +102,13 @@ pub fn create_api_provider_routes(
                     )
                     .into_response();
                 }
-                respond(service.editor_snapshot(), StatusCode::OK)
+                let snapshot = service.editor_snapshot().await;
+                context.assert_current()?;
+                respond(snapshot, StatusCode::OK)
             }
         }
     });
-    let management = Route::shared(RouteMetadata::default(), {
+    let management = Route::shared(RouteMetadata::sensitive(), {
         let service = service.clone();
         move |_, _| {
             let service = service.clone();
@@ -154,7 +156,7 @@ fn delete_profile(
     struct Deleted {
         success: bool,
     }
-    Route::new(RouteMetadata::default(), move |_, url, _| {
+    Route::new(RouteMetadata::sensitive(), move |_, url, _| {
         let (service, is_referenced, clear_catalog) = (
             service.clone(),
             is_referenced.clone(),
@@ -175,8 +177,16 @@ fn delete_profile(
                     "Deleting a shared profile requires acknowledgement of its impact on other workspaces.",
                 )));
             }
+            let Some(revision) = query_value(&url, "revision")
+                .and_then(|value| value.parse::<i64>().ok())
+                .filter(|revision| *revision > 0)
+            else {
+                return provider_storage_error(Box::new(DomainError::new_validation(
+                    "Deleting a shared profile requires its revision",
+                )));
+            };
             match service
-                .delete(id.into_owned(), move |id| Ok(is_referenced(id)))
+                .delete(id.into_owned(), revision, move |id| Ok(is_referenced(id)))
                 .await
             {
                 Ok(()) => {

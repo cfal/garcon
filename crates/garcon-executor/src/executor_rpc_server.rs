@@ -327,9 +327,12 @@ impl ExecutorRpcServer {
             RpcMethod::ControllerCliDescribe | RpcMethod::ControllerCliRequest => {
                 Err(rejected("CLI dispatch is controller-owned"))
             }
+            RpcMethod::CredentialsResolveDiscovery => {
+                Err(rejected("Credential resolution is controller-owned"))
+            }
             RpcMethod::ApiProvidersDiscoverModels => {
-                let request =
-                    decode(request).map_err(|_| rejected("Invalid model discovery request"))?;
+                let request = decode_opaque(request)
+                    .map_err(|_| rejected("Invalid model discovery request"))?;
                 reply(
                     self.api
                         .discover_api_provider_models(request, options(signal))

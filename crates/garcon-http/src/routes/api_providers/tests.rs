@@ -182,7 +182,7 @@ fn provider(label: &str) -> Value {
         "endpoint": {
             "protocol": "openai-compatible", "baseUrl": "https://api.example.test/v1",
             "capabilities": {"chatCompletions": false, "responses": true},
-            "defaultModel": "synthetic-model", "models": [], "apiKey": "synthetic-key",
+            "defaultModel": "synthetic-model", "models": [], "apiKey":{"action":"replace","value":"synthetic-key"},
         }
     })
 }
@@ -370,6 +370,36 @@ async fn cli_cannot_read_editor_profiles() {
     .await
     .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_deletion_requires_the_revision_it_was_confirmed_against() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (_, created) = fixture.request(Method::POST, "", provider("Shared")).await;
+            let id = created["id"].as_str().unwrap();
+            let delete = async |revision: &str| {
+                let query = format!("?id={id}&acknowledgeSharedImpact=true{revision}");
+                fixture.request(Method::DELETE, &query, Value::Null).await
+            };
+            for revision in ["", "&revision=", "&revision=0", "&revision=latest"] {
+                let (status, refused) = delete(revision).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+                assert_eq!(refused["errorCode"], "VALIDATION_FAILED");
+            }
+            let update = json!({"label": "Changed", "revision": created["revision"]});
+            let (status, updated) = fixture
+                .request(Method::PUT, &format!("?id={id}"), update)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{updated}");
+            let (status, refused) = delete(&format!("&revision={}", created["revision"])).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+            assert_eq!(refused["errorCode"], "API_PROVIDER_CONFIGURATION_CHANGED");
+            let (status, deleted) = delete(&format!("&revision={}", updated["revision"])).await;
+            assert_eq!(status, StatusCode::OK, "{deleted}");
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -20,8 +20,8 @@ use garcon_contract::{
         validate_executor_socket_url,
     },
     executors::{
-        ExecutorConnection, ExecutorConnectionTarget, ExecutorDirection, LOCAL_EXECUTOR_ID,
-        LOCAL_EXECUTOR_LABEL, is_executor_secret, is_remote_executor_id,
+        BrowserExecutorConnection, ExecutorConnection, ExecutorConnectionTarget, ExecutorDirection,
+        LOCAL_EXECUTOR_ID, LOCAL_EXECUTOR_LABEL, is_executor_secret, is_remote_executor_id,
         parse_create_executor_request, parse_update_executor_request,
     },
     provider_proxy::ProviderProxyPolicy,
@@ -35,7 +35,7 @@ use garcon_js::{trim, utf16};
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use serde_json::Value;
 
-use super::public_url::executor_public_url;
+use super::public_url::{executor_public_url, parse_public_url};
 use crate::error::{StoreError, StoreResult};
 
 type BoxError = Box<dyn Error>;
@@ -50,6 +50,8 @@ pub enum RemoteExecutorConnection {
     ExecutorConnects {
         #[serde(rename = "advertisedUrl")]
         advertised_url: Option<String>,
+        #[serde(rename = "publicBase", skip_serializing_if = "Option::is_none")]
+        public_base: Option<String>,
     },
     ControllerConnects {
         #[serde(rename = "targetUrl")]
@@ -67,8 +69,40 @@ impl RemoteExecutorConnection {
 
     fn address(&self) -> Option<&str> {
         match self {
-            Self::ExecutorConnects { advertised_url } => advertised_url.as_deref(),
+            Self::ExecutorConnects { advertised_url, .. } => advertised_url.as_deref(),
             Self::ControllerConnects { target_url } => Some(target_url),
+        }
+    }
+
+    pub fn onboarding_public_base(&self) -> Option<&str> {
+        match self {
+            Self::ExecutorConnects {
+                advertised_url: None,
+                public_base,
+            } => public_base.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+pub type DerivedPublicBase = std::result::Result<ExecutorPublicBase, Box<dyn Error>>;
+
+pub enum ExecutorPublicBase {
+    Onboarding(String),
+    Current(String),
+}
+
+impl ExecutorPublicBase {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Onboarding(base) | Self::Current(base) => base,
+        }
+    }
+
+    fn onboarding(&self) -> Option<&str> {
+        match self {
+            Self::Onboarding(base) => Some(base),
+            Self::Current(_) => None,
         }
     }
 }
@@ -82,6 +116,7 @@ pub struct RemoteExecutorConfig {
     pub cli_permissions: CliPermissions,
     pub script: ExecutorScriptRules,
     pub script_policy_revision: String,
+    connection_revision: String,
     pub allow_executor_management: bool,
     pub secret: String,
     pub connection: RemoteExecutorConnection,
@@ -214,7 +249,9 @@ impl ExecutorConfigStore {
         executor_id: fn() -> String,
         executor_secret: fn() -> io::Result<String>,
     ) -> Result<Rc<Self>> {
-        let path = workspace.as_ref().join("executors.json");
+        let path = workspace
+            .as_ref()
+            .join(garcon_base::private_file::EXECUTOR_CONFIGURATION_FILE);
         assert_private_file(&path).await?;
         let (state, reset) = JsonFileStore::default()
             .read_json_state_file(
@@ -379,6 +416,10 @@ impl ExecutorConfigStore {
             })
     }
 
+    pub fn browser_connection(&self, id: &str) -> Result<BrowserExecutorConnection> {
+        Ok(without_secret(&self.require(id)?))
+    }
+
     pub fn connection(&self, id: &str, public_base: Option<&str>) -> Result<ExecutorConnection> {
         let executor = self.require(id)?;
         Ok(ExecutorConnection {
@@ -391,7 +432,7 @@ impl ExecutorConfigStore {
     pub async fn create(
         self: &Rc<Self>,
         raw: Value,
-        public_base: Option<String>,
+        public_base: Option<ExecutorPublicBase>,
     ) -> Result<RemoteExecutorConfig> {
         self.create_with_defaults(raw, public_base, None).await
     }
@@ -399,7 +440,7 @@ impl ExecutorConfigStore {
     pub async fn create_with_defaults(
         self: &Rc<Self>,
         raw: Value,
-        public_base: Option<String>,
+        public_base: Option<ExecutorPublicBase>,
         initial: Option<garcon_contract::script_permissions::WorkspaceScriptPolicySnapshot>,
     ) -> Result<RemoteExecutorConfig> {
         self.serialized(move |store| async move {
@@ -413,9 +454,15 @@ impl ExecutorConfigStore {
                     let address = advertised_url
                         .map(|url| validate_socket(&url.replace("{executorId}", &id), no_tls))
                         .transpose()?;
+                    let onboarding = public_base
+                        .as_ref()
+                        .and_then(ExecutorPublicBase::onboarding)
+                        .filter(|_| address.is_none())
+                        .map(str::to_owned);
                     (
                         RemoteExecutorConnection::ExecutorConnects {
                             advertised_url: address,
+                            public_base: onboarding,
                         },
                         (store.executor_secret)()?,
                         false,
@@ -448,6 +495,7 @@ impl ExecutorConfigStore {
                     .map(|policy| policy.initial_script.clone())
                     .unwrap_or_default(),
                 script_policy_revision: uuid::Uuid::new_v4().to_string(),
+                connection_revision: uuid::Uuid::new_v4().to_string(),
                 explicit_script_policy: initial.is_some(),
                 allow_executor_management: request.allow_executor_management.unwrap_or_default(),
                 connection,
@@ -455,7 +503,10 @@ impl ExecutorConfigStore {
                 allow_unverified_tls,
                 created_here: true,
             };
-            resolve_connection_url(&executor, public_base.as_deref())?;
+            resolve_connection_url(
+                &executor,
+                public_base.as_ref().map(ExecutorPublicBase::as_str),
+            )?;
             let mut candidate = store.state.borrow().clone();
             candidate.executors.push(executor.clone());
             store
@@ -470,6 +521,17 @@ impl ExecutorConfigStore {
         self: &Rc<Self>,
         id: String,
         raw: Value,
+        assert_allowed: Option<AssertExecutorUpdate>,
+    ) -> Result<RemoteExecutorConfig> {
+        self.update_with_public_base(id, raw, None, assert_allowed)
+            .await
+    }
+
+    pub async fn update_with_public_base(
+        self: &Rc<Self>,
+        id: String,
+        raw: Value,
+        mut public_base: Option<DerivedPublicBase>,
         assert_allowed: Option<AssertExecutorUpdate>,
     ) -> Result<RemoteExecutorConfig> {
         self.serialized(move |store| async move {
@@ -494,14 +556,36 @@ impl ExecutorConfigStore {
             }
             if let Some(allowed) = request.allow_executor_management { executor.allow_executor_management = allowed; }
             if let Some(change) = request.connection {
-                if change.connection_url.is_none() && change.direction != previous.connection.direction() {
-                    return Err(DomainError::new_validation("Changing connection direction requires a connection URL").into());
+                if change.expected_revision.as_ref().is_some_and(|expected| *expected != previous.connection_revision) {
+                    return Err(DomainError::new(
+                        ErrorCode::EXECUTOR_CONNECTION_CHANGED,
+                        "The executor connection changed since it was loaded, so nothing was saved. Reload it and try again.", 409, false,
+                    ).into());
                 }
+                let converting = change.direction != previous.connection.direction();
                 let parsed = change.connection_url.as_deref().map(parse_connection_url_or_400).transpose()?;
-                let address = parsed.as_ref().map(|value| value.socket_url.as_str()).or_else(|| previous.connection.address())
+                let kept = if converting { None } else { previous.connection.address() };
+                let address = parsed.as_ref().map(|value| value.socket_url.as_str()).or(kept)
                     .map(|value| validate_socket(value, change.no_tls)).transpose()?;
+                let derived = match (converting, change.direction, &address) {
+                    (true, ExecutorDirection::ExecutorConnects, None) => Some(
+                        change.expected_revision
+                            .and_then(|_| public_base.take())
+                            .ok_or_else(|| DomainError::new_validation("Changing connection direction requires a connection URL"))?
+                            .map_err(StoreError::from)?,
+                    ),
+                    _ => None,
+                };
                 executor.connection = match change.direction {
-                    ExecutorDirection::ExecutorConnects => RemoteExecutorConnection::ExecutorConnects { advertised_url: address },
+                    ExecutorDirection::ExecutorConnects => RemoteExecutorConnection::ExecutorConnects {
+                        public_base: match &previous.connection {
+                            RemoteExecutorConnection::ExecutorConnects { public_base, .. } => public_base.clone(),
+                            RemoteExecutorConnection::ControllerConnects { .. } => {
+                                derived.as_ref().and_then(ExecutorPublicBase::onboarding).map(str::to_owned)
+                            }
+                        },
+                        advertised_url: address,
+                    },
                     ExecutorDirection::ControllerConnects => RemoteExecutorConnection::ControllerConnects {
                         target_url: address.ok_or_else(|| DomainError::new_validation("Changing connection direction requires a connection URL"))?,
                     },
@@ -510,7 +594,16 @@ impl ExecutorConfigStore {
                 executor.no_tls = change.no_tls;
                 executor.allow_unverified_tls = change.allow_unverified_tls == Some(true)
                     && matches!(&executor.connection, RemoteExecutorConnection::ControllerConnects { target_url } if target_url.starts_with("wss:"));
-                resolve_connection_url(&executor, None)?;
+                resolve_connection_url(&executor, derived.as_ref().map(ExecutorPublicBase::as_str))?;
+                if changes_connection(previous, &executor) {
+                    executor.connection_revision = uuid::Uuid::new_v4().to_string();
+                }
+            }
+            let onboarding = public_base.and_then(std::result::Result::ok)
+                .and_then(|base| base.onboarding().map(str::to_owned))
+                .filter(|base| resolve_connection_url(&executor, Some(base)).is_ok());
+            if let RemoteExecutorConnection::ExecutorConnects { advertised_url: None, public_base: recorded @ None } = &mut executor.connection {
+                *recorded = onboarding;
             }
             if let Some(guard) = assert_allowed { guard(previous, &executor)?; }
             if executor.cli_permissions != previous.cli_permissions
@@ -654,6 +747,33 @@ fn validate_socket(url: &str, no_tls: bool) -> std::result::Result<String, Domai
     .map_err(|error| DomainError::new_validation(error.to_string()))
 }
 
+fn changes_connection(previous: &RemoteExecutorConfig, next: &RemoteExecutorConfig) -> bool {
+    next.secret != previous.secret
+        || next.connection.direction() != previous.connection.direction()
+        || next.connection.address() != previous.connection.address()
+        || next.no_tls != previous.no_tls
+        || next.allow_unverified_tls != previous.allow_unverified_tls
+}
+
+fn without_secret(executor: &RemoteExecutorConfig) -> BrowserExecutorConnection {
+    let (direction, target_url) = match &executor.connection {
+        RemoteExecutorConnection::ExecutorConnects { .. } => {
+            (ExecutorDirection::ExecutorConnects, None)
+        }
+        RemoteExecutorConnection::ControllerConnects { target_url } => (
+            ExecutorDirection::ControllerConnects,
+            Some(target_url.clone()),
+        ),
+    };
+    BrowserExecutorConnection {
+        revision: executor.connection_revision.clone(),
+        direction,
+        target_url,
+        no_tls: executor.no_tls,
+        allow_unverified_tls: executor.allow_unverified_tls,
+    }
+}
+
 fn resolve_connection_url(
     executor: &RemoteExecutorConfig,
     public_base: Option<&str>,
@@ -785,8 +905,18 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
             if allow_unverified_tls {
                 return Err(invalid_connection());
             }
+            let public_base = match stored.get("publicBase") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(base)) => Some(
+                    parse_public_url(base)
+                        .map_err(|_| invalid_connection())?
+                        .to_string(),
+                ),
+                _ => return Err(invalid_connection()),
+            };
             RemoteExecutorConnection::ExecutorConnects {
                 advertised_url: address,
+                public_base,
             }
         }
         Some("controller-connects") => RemoteExecutorConnection::ControllerConnects {
@@ -812,6 +942,7 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
         cli_permissions,
         script,
         script_policy_revision: uuid::Uuid::new_v4().to_string(),
+        connection_revision: uuid::Uuid::new_v4().to_string(),
         explicit_script_policy,
         allow_executor_management,
         no_tls,
@@ -885,7 +1016,7 @@ mod tests {
                             "label":"Synthetic remote", "direction":"executor-connects",
                             "allowControllerCli":true, "allowExecutorManagement":false
                         }),
-                        Some("https://synthetic.test".into()),
+                        Some(ExecutorPublicBase::Current("https://synthetic.test".into())),
                     )
                     .await
                     .unwrap();
@@ -961,7 +1092,7 @@ mod tests {
                 let initial = store
                     .create(
                         create("Synthetic executor"),
-                        Some("https://synthetic.test".into()),
+                        Some(ExecutorPublicBase::Current("https://synthetic.test".into())),
                     )
                     .await
                     .unwrap();
@@ -1053,7 +1184,10 @@ mod tests {
                 .await
                 .unwrap();
                 let error: Box<dyn std::error::Error> = store
-                    .create(create("Candidate"), Some("https://synthetic.test".into()))
+                    .create(
+                        create("Candidate"),
+                        Some(ExecutorPublicBase::Current("https://synthetic.test".into())),
+                    )
                     .await
                     .err()
                     .expect("credential generation should fail")

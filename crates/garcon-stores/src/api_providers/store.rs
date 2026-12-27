@@ -5,13 +5,20 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::credentials::{
+    CommittedOwner, CredentialCandidate, CredentialEdit, CredentialNamespace, CredentialReference,
+    CredentialSlot, CredentialStore, OwnerFile,
+};
 use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::{
     errors::NamedError,
-    json_file_store::{AtomicJsonWriter, JsonFileStore},
+    json_file_store::{JsonFileStore, ReplacementRefusal, StoredContents, StoredJsonWriter},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
+    log::{Logger, create_logger},
+    private_file::assert_single_link,
     reference_retention::ReferenceLease,
+    sensitive::SensitiveString,
     subscription::Subscription,
 };
 use garcon_contract::{
@@ -35,7 +42,10 @@ use url::Url;
 use super::reference_writes::ApiProviderReferenceWrites;
 use super::{Listener, Result, js_truthy, publish, revision};
 
+mod legacy;
+
 const WRITE_LOCK: &str = "profiles";
+const SNAPSHOT_VERSION: u8 = 3;
 use crate::error::StoreError;
 use crate::revisioned_catalog::MAX_REVISION;
 
@@ -80,22 +90,75 @@ impl Serialize for StoredApiProvider {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredHeaderValue {
+    Empty,
+    Credential(CredentialReference),
+}
+
+impl Serialize for StoredHeaderValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Empty => {
+                let mut fields = serializer.serialize_struct("EmptyHeader", 1)?;
+                fields.serialize_field("empty", &true)?;
+                fields.end()
+            }
+            Self::Credential(reference) => reference.serialize(serializer),
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredApiProviderEndpoint {
     pub id: String,
     pub protocol: ApiProtocol,
     pub base_url: String,
-    pub api_key: String,
-    pub api_key_label: String,
+    #[serde(rename = "apiKeyCredential", skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<CredentialReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<OpenAiEndpointCapabilities>,
     pub default_model: String,
     pub models: Vec<AgentModelOption>,
     pub supports_images: bool,
     pub model_discovery: ModelDiscoveryKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub headers: Option<IndexMap<String, String>>,
+    #[serde(
+        rename = "headerCredentials",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
+    pub private_headers: IndexMap<String, StoredHeaderValue>,
+}
+
+impl StoredApiProviderEndpoint {
+    pub fn credential_references(&self) -> Vec<&CredentialReference> {
+        self.api_key
+            .iter()
+            .chain(
+                self.private_headers
+                    .values()
+                    .filter_map(|value| match value {
+                        StoredHeaderValue::Credential(reference) => Some(reference),
+                        StoredHeaderValue::Empty => None,
+                    }),
+            )
+            .collect()
+    }
+
+    fn catalog_entry(&self) -> ApiProviderEndpointCatalogEntry {
+        ApiProviderEndpointCatalogEntry {
+            id: self.id.clone(),
+            protocol: self.protocol,
+            base_url: self.base_url.clone(),
+            capabilities: self.capabilities,
+            default_model: self.default_model.clone(),
+            models: self.models.clone(),
+            supports_images: self.supports_images,
+            has_api_key: self.api_key.is_some(),
+            configured_header_names: self.private_headers.keys().cloned().collect(),
+            model_discovery: Some(self.model_discovery),
+        }
+    }
 }
 
 impl StoredApiProvider {
@@ -110,21 +173,45 @@ impl StoredApiProvider {
             endpoints: self
                 .endpoints
                 .iter()
-                .map(|endpoint| ApiProviderEndpointCatalogEntry {
-                    id: endpoint.id.clone(),
-                    protocol: endpoint.protocol,
-                    base_url: endpoint.base_url.clone(),
-                    capabilities: endpoint.capabilities,
-                    default_model: endpoint.default_model.clone(),
-                    models: endpoint.models.clone(),
-                    supports_images: endpoint.supports_images,
-                    has_api_key: !endpoint.api_key.is_empty(),
-                    api_key_label: Some(endpoint.api_key_label.clone()),
-                    model_discovery: Some(endpoint.model_discovery),
-                })
+                .map(StoredApiProviderEndpoint::catalog_entry)
                 .collect(),
         }
     }
+
+    pub fn public_headers(&self, endpoint: &StoredApiProviderEndpoint) -> IndexMap<String, String> {
+        let mut headers = template_headers(endpoint.protocol, self.template_id);
+        headers.retain(|name, _| {
+            !endpoint
+                .private_headers
+                .keys()
+                .any(|private| private.eq_ignore_ascii_case(name))
+        });
+        headers
+    }
+}
+
+pub(super) fn template_headers(
+    protocol: ApiProtocol,
+    template: Option<ApiProviderTemplateId>,
+) -> IndexMap<String, String> {
+    let managed = template
+        .and_then(|template| api_provider_template(protocol, template))
+        .and_then(|template| template.managed_headers);
+    match managed {
+        Some(ManagedHeaders::Openrouter) => IndexMap::from([
+            (
+                "HTTP-Referer".into(),
+                "https://github.com/cfal/garcon".into(),
+            ),
+            ("X-OpenRouter-Title".into(), "Garcon".into()),
+        ]),
+        None => IndexMap::new(),
+    }
+}
+
+pub struct EndpointSecrets {
+    pub api_key: Option<SensitiveString>,
+    pub headers: IndexMap<String, SensitiveString>,
 }
 
 pub struct CreateApiProviderInput {
@@ -133,7 +220,7 @@ pub struct CreateApiProviderInput {
     pub label: String,
     pub protocol: ApiProtocol,
     pub base_url: String,
-    pub api_key: Option<String>,
+    pub api_key: Option<SensitiveString>,
     pub capabilities: Option<OpenAiEndpointCapabilities>,
     pub default_model: String,
     pub models: Vec<AgentModelOption>,
@@ -145,13 +232,31 @@ pub struct CreateApiProviderInput {
 pub struct UpdateApiProviderEndpointInput {
     pub id: Option<String>,
     pub base_url: Option<String>,
-    pub api_key: Option<String>,
-    pub clear_api_key: Option<bool>,
+    pub api_key: Option<CredentialEdit>,
     pub capabilities: Option<OpenAiEndpointCapabilities>,
     pub default_model: Option<String>,
     pub models: Option<Vec<AgentModelOption>>,
     pub supports_images: Option<bool>,
     pub model_discovery: Option<ModelDiscoveryKind>,
+    pub private_headers: Option<PrivateHeadersEdit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivateHeadersEdit {
+    Clear,
+}
+
+impl UpdateApiProviderEndpointInput {
+    pub fn edits_credentials(&self) -> bool {
+        matches!(
+            self.api_key,
+            Some(CredentialEdit::Replace(_) | CredentialEdit::Clear)
+        ) || self.private_headers.is_some()
+    }
+
+    pub fn replaces_api_key(&self) -> bool {
+        matches!(self.api_key, Some(CredentialEdit::Replace(_)))
+    }
 }
 
 #[derive(Default)]
@@ -173,11 +278,72 @@ pub(super) struct Snapshot {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: SNAPSHOT_VERSION,
             legacy_provider_ids: Vec::new(),
             api_providers: Vec::new(),
         }
     }
+}
+
+impl Snapshot {
+    fn reachable_credentials(&self) -> HashSet<crate::credentials::CredentialGeneration> {
+        self.api_providers
+            .iter()
+            .flat_map(|provider| &provider.endpoints)
+            .flat_map(StoredApiProviderEndpoint::credential_references)
+            .map(CredentialReference::generation)
+            .collect()
+    }
+}
+
+pub(super) enum LoadedSnapshot {
+    Current(Snapshot),
+    Legacy(legacy::LegacySnapshot),
+}
+
+#[derive(Default)]
+enum Replaced {
+    #[default]
+    Committed,
+    Loaded(StoredContents),
+    Migrated(StoredContents),
+}
+
+#[derive(Default)]
+struct Publication {
+    candidates: Vec<CredentialCandidate>,
+    superseded: Vec<CredentialReference>,
+    replaced: Replaced,
+}
+
+fn credential_not_saved() -> StoreError {
+    DomainError::new(
+        ErrorCode::API_PROVIDER_CREDENTIAL_NOT_SAVED,
+        "The provider credential could not be saved.",
+        503,
+        false,
+    )
+    .into()
+}
+
+fn credentials_displaced() -> StoreError {
+    DomainError::new(
+        ErrorCode::API_PROVIDER_CREDENTIAL_NOT_SAVED,
+        "The provider credential directory was moved, replaced or opened to other accounts, so nothing was saved. Restart after checking configuration.",
+        503,
+        false,
+    )
+    .into()
+}
+
+fn settings_replaced() -> StoreError {
+    DomainError::new(
+        ErrorCode::API_PROVIDER_CREDENTIAL_NOT_SAVED,
+        "Provider settings changed outside Garcon, so nothing was saved. Restart to reload them.",
+        503,
+        false,
+    )
+    .into()
 }
 
 pub struct ApiProviderStore {
@@ -190,7 +356,9 @@ pub struct ApiProviderStore {
     tasks: DetachedWrites,
     references: Rc<ApiProviderReferenceWrites>,
     listeners: ListenerSet<Listener>,
-    writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
+    writer: Rc<dyn StoredJsonWriter<Snapshot>>,
+    credentials: Rc<CredentialStore>,
+    logger: Rc<dyn Logger>,
 }
 
 impl ApiProviderStore {
@@ -205,14 +373,33 @@ impl ApiProviderStore {
     pub(super) async fn open_with_writer(
         config_dir: impl AsRef<Path>,
         clock: Rc<dyn Clock>,
-        writer: Rc<dyn AtomicJsonWriter<Snapshot>>,
+        writer: Rc<dyn StoredJsonWriter<Snapshot>>,
     ) -> Result<Rc<Self>> {
         let config_dir = config_dir.as_ref();
-        let path = config_dir.join("api-providers.json");
         tokio::fs::create_dir_all(config_dir).await?;
-        let snapshot = JsonFileStore::default()
-            .read_json_state_file(&path, Snapshot::default, |raw| {
-                Ok(normalize_snapshot(&raw, &*clock)?)
+        let credentials =
+            CredentialStore::open(config_dir, CredentialNamespace::ApiProviders).await?;
+        Self::open_with(config_dir, clock, writer, credentials).await
+    }
+
+    pub(super) async fn open_with(
+        config_dir: impl AsRef<Path>,
+        clock: Rc<dyn Clock>,
+        writer: Rc<dyn StoredJsonWriter<Snapshot>>,
+        credentials: Rc<CredentialStore>,
+    ) -> Result<Rc<Self>> {
+        let config_dir = config_dir.as_ref();
+        let path = config_dir.join(garcon_base::private_file::PROVIDER_SETTINGS_FILE);
+        tokio::fs::create_dir_all(config_dir).await?;
+        let loaded = credentials
+            .load_owner(&path, &Snapshot::default(), async || {
+                Ok(JsonFileStore::default()
+                    .read_regular_json_state_file(
+                        &path,
+                        || None,
+                        |raw, contents| Ok(Some((normalize_snapshot(&raw, &*clock)?, contents))),
+                    )
+                    .await?)
             })
             .await?;
         let store = Rc::new(Self {
@@ -226,8 +413,45 @@ impl ApiProviderStore {
             references: Rc::new(ApiProviderReferenceWrites::default()),
             listeners: ListenerSet::default(),
             writer,
+            credentials,
+            logger: Rc::new(create_logger("api-providers")),
         });
-        store.write(snapshot).await?;
+        let (loaded, contents) = match loaded {
+            OwnerFile::Initialized => return Ok(store),
+            OwnerFile::Loaded(loaded, contents) => (loaded, contents),
+        };
+        let ((snapshot, candidates), replaced) = match loaded {
+            LoadedSnapshot::Current(snapshot) => {
+                ((snapshot, Vec::new()), Replaced::Loaded(contents))
+            }
+            LoadedSnapshot::Legacy(legacy) => {
+                assert_single_link(&store.path).await?;
+                let owner = CommittedOwner::loaded(&store.path, contents);
+                (
+                    legacy.extract(&store.credentials, &owner).await?,
+                    Replaced::Migrated(owner.into_contents()),
+                )
+            }
+        };
+        store
+            .commit(
+                snapshot,
+                Publication {
+                    candidates,
+                    superseded: Vec::new(),
+                    replaced,
+                },
+            )
+            .await?;
+        let reachable = store.snapshot.borrow().reachable_credentials();
+        let owner = store.committed_owner()?;
+        if let Err(error) = store.credentials.sweep(&owner, &reachable).await {
+            store.logger.warn(&format!(
+                "Unreachable provider credentials remain until the next startup: {}",
+                error.kind()
+            ));
+        }
+        drop(owner);
         Ok(store)
     }
 
@@ -276,6 +500,54 @@ impl ApiProviderStore {
             .retain(next, current, |id| Ok(self.get_api_provider(id)?.is_some()))
     }
 
+    pub async fn read_endpoint_api_key(
+        &self,
+        provider_id: &str,
+        endpoint: &StoredApiProviderEndpoint,
+    ) -> Result<Option<SensitiveString>> {
+        self.assert_available()?;
+        let Some(reference) = &endpoint.api_key else {
+            return Ok(None);
+        };
+        let api_key = self
+            .credentials
+            .read(&api_key_slot(provider_id, &endpoint.id), reference)
+            .await
+            .map_err(|_| {
+                unreadable_credential(
+                    "The saved API key could not be read. Replace it in provider settings.",
+                )
+            })?;
+        self.assert_available()?;
+        Ok(Some(api_key))
+    }
+
+    pub async fn read_endpoint_secrets(
+        &self,
+        provider_id: &str,
+        endpoint: &StoredApiProviderEndpoint,
+    ) -> Result<EndpointSecrets> {
+        let api_key = self.read_endpoint_api_key(provider_id, endpoint).await?;
+        let mut headers = IndexMap::new();
+        for (name, value) in &endpoint.private_headers {
+            let value = match value {
+                StoredHeaderValue::Empty => SensitiveString::new(String::new()),
+                StoredHeaderValue::Credential(reference) => self
+                    .credentials
+                    .read(&header_slot(provider_id, &endpoint.id, name), reference)
+                    .await
+                    .map_err(|_| {
+                        unreadable_credential(
+                            "A saved private header could not be read. Remove the private headers in provider settings.",
+                        )
+                    })?,
+            };
+            headers.insert(name.clone(), value);
+        }
+        self.assert_available()?;
+        Ok(EndpointSecrets { api_key, headers })
+    }
+
     pub async fn create_api_provider(
         self: &Rc<Self>,
         input: CreateApiProviderInput,
@@ -287,7 +559,11 @@ impl ApiProviderStore {
         let models = ensure_default_model(input.models, &default_model);
         let template = api_provider_template(input.protocol, input.template_id)
             .ok_or_else(|| unsupported_template(input.protocol, input.template_id))?;
+        if template.api_key_required && input.api_key.is_none() {
+            return Err(api_key_required().into());
+        }
         self.with_lock(move |store| async move {
+            store.assert_owner_current().await?;
             let mut snapshot = store.snapshot.borrow().clone();
             let now = to_iso_string(store.clock.now_ms())?;
             let id = create_api_provider_id(&label)?;
@@ -295,7 +571,16 @@ impl ApiProviderStore {
                 ApiProtocol::AnthropicMessages => "anthropic",
                 ApiProtocol::OpenAiCompatible => "openai",
             };
-            let api_key = input.api_key.unwrap_or_default();
+            let endpoint_id = format!("{id}_{suffix}");
+            let mut publication = Publication::default();
+            let api_key = match &input.api_key {
+                Some(value) => Some(
+                    store
+                        .stage(&mut publication, api_key_slot(&id, &endpoint_id), value)
+                        .await?,
+                ),
+                None => None,
+            };
             let api_provider = StoredApiProvider {
                 revision: 1,
                 proxy: input.proxy,
@@ -304,33 +589,22 @@ impl ApiProviderStore {
                 created_at: now.clone(),
                 updated_at: now,
                 endpoints: vec![StoredApiProviderEndpoint {
-                    id: format!("{id}_{suffix}"),
+                    id: endpoint_id,
                     protocol: input.protocol,
                     base_url,
-                    api_key_label: label_api_key(&api_key),
                     api_key,
                     capabilities,
                     default_model,
                     models,
                     supports_images: input.supports_images,
                     model_discovery: input.model_discovery,
-                    headers: (template.managed_headers == Some(ManagedHeaders::Openrouter)).then(
-                        || {
-                            IndexMap::from([
-                                (
-                                    "HTTP-Referer".into(),
-                                    "https://github.com/cfal/garcon".into(),
-                                ),
-                                ("X-OpenRouter-Title".into(), "Garcon".into()),
-                            ])
-                        },
-                    ),
+                    private_headers: IndexMap::new(),
                 }],
                 id,
                 created_here: true,
             };
             snapshot.api_providers.push(api_provider.clone());
-            store.write(snapshot).await?;
+            store.commit(snapshot, publication).await?;
             Ok(api_provider)
         })
         .await
@@ -341,6 +615,20 @@ impl ApiProviderStore {
         id: String,
         patch: UpdateApiProviderInput,
     ) -> Result<StoredApiProvider> {
+        self.update_api_provider_after(id, patch, || async { Ok(()) })
+            .await
+    }
+
+    pub(super) async fn update_api_provider_after<F, Fut>(
+        self: &Rc<Self>,
+        id: String,
+        patch: UpdateApiProviderInput,
+        before_publication: F,
+    ) -> Result<StoredApiProvider>
+    where
+        F: FnOnce() -> Fut + 'static,
+        Fut: Future<Output = Result<()>> + 'static,
+    {
         self.with_lock(move |store| async move {
             let mut snapshot = store.snapshot.borrow().clone();
             let provider = snapshot
@@ -355,6 +643,17 @@ impl ApiProviderStore {
                 .into());
             }
             if patch
+                .endpoint
+                .as_ref()
+                .is_some_and(UpdateApiProviderEndpointInput::edits_credentials)
+                && patch.revision.is_none()
+            {
+                return Err(DomainError::new_validation(
+                    "Provider revision required for credential edits",
+                )
+                .into());
+            }
+            if patch
                 .revision
                 .is_some_and(|revision| revision != provider.revision)
             {
@@ -363,6 +662,8 @@ impl ApiProviderStore {
             if provider.revision >= MAX_REVISION as i64 {
                 return Err("API provider revision exhausted".into());
             }
+            let expected_revision = patch.revision;
+            let missing_before = missing_required_keys(provider);
             provider.revision += 1;
             if let Some(proxy) = patch.proxy {
                 provider.proxy = proxy;
@@ -371,23 +672,92 @@ impl ApiProviderStore {
                 provider.label = required_string(Some(&label), "label")?;
             }
             provider.updated_at = to_iso_string(store.clock.now_ms())?;
+            let mut publication = Publication::default();
             if let Some(patch) = patch.endpoint {
-                let id = patch.id.as_deref().or_else(|| {
+                let endpoint_id = patch.id.as_deref().or_else(|| {
                     provider
                         .endpoints
                         .first()
                         .map(|endpoint| endpoint.id.as_str())
                 });
-                let id = id.ok_or("Unknown endpoint: undefined")?.to_owned();
+                let endpoint_id = endpoint_id.ok_or("Unknown endpoint: undefined")?.to_owned();
+                let provider_id = provider.id.clone();
                 let endpoint = provider
                     .endpoints
                     .iter_mut()
-                    .find(|entry| entry.id == id)
-                    .ok_or_else(|| format!("Unknown endpoint: {id}"))?;
+                    .find(|entry| entry.id == endpoint_id)
+                    .ok_or_else(|| format!("Unknown endpoint: {endpoint_id}"))?;
+                let mut patch = patch;
+                let api_key = patch.api_key.take();
+                let private_headers = patch.private_headers.take();
+                let previous_url = endpoint.base_url.clone();
                 apply_endpoint_patch(endpoint, patch)?;
+                if endpoint.base_url != previous_url {
+                    if expected_revision.is_none() {
+                        return Err(DomainError::new_validation(
+                            "Provider revision required for base URL edits",
+                        )
+                        .into());
+                    }
+                    if !same_origin(&previous_url, &endpoint.base_url)? {
+                        assert_credentials_follow_origin(
+                            endpoint,
+                            api_key.as_ref(),
+                            private_headers,
+                        )?;
+                    }
+                }
+                if let Some(PrivateHeadersEdit::Clear) = private_headers {
+                    publication.superseded.extend(
+                        std::mem::take(&mut endpoint.private_headers)
+                            .into_values()
+                            .filter_map(|value| match value {
+                                StoredHeaderValue::Credential(reference) => Some(reference),
+                                StoredHeaderValue::Empty => None,
+                            }),
+                    );
+                }
+                match api_key {
+                    None => {}
+                    Some(CredentialEdit::Keep) => {
+                        if endpoint.api_key.is_none() {
+                            return Err(DomainError::new_validation(
+                                "endpoint.apiKey cannot keep a key that is not saved",
+                            )
+                            .into());
+                        }
+                    }
+                    Some(CredentialEdit::Clear) => {
+                        publication.superseded.extend(endpoint.api_key.take());
+                    }
+                    Some(CredentialEdit::Replace(value)) => {
+                        let reference = store
+                            .stage(
+                                &mut publication,
+                                api_key_slot(&provider_id, &endpoint.id),
+                                &value,
+                            )
+                            .await?;
+                        publication
+                            .superseded
+                            .extend(endpoint.api_key.replace(reference));
+                    }
+                }
+            }
+            if let Err(error) = assert_no_new_missing_keys(provider, &missing_before) {
+                store.abandon(publication.candidates).await;
+                return Err(error);
+            }
+            if let Err(error) = store.assert_owner_current().await {
+                store.abandon(publication.candidates).await;
+                return Err(error);
+            }
+            if let Err(error) = before_publication().await {
+                store.abandon(publication.candidates).await;
+                return Err(error);
             }
             let stored = provider.clone();
-            store.write(snapshot).await?;
+            store.commit(snapshot, publication).await?;
             Ok(stored)
         })
         .await
@@ -396,6 +766,7 @@ impl ApiProviderStore {
     pub async fn delete_api_provider(
         self: &Rc<Self>,
         id: String,
+        revision: i64,
         is_referenced: impl FnOnce(&str) -> Result<bool> + 'static,
     ) -> Result<()> {
         self.with_lock(move |store| async move {
@@ -407,9 +778,26 @@ impl ApiProviderStore {
             else {
                 return Ok(());
             };
+            if snapshot.api_providers[index].revision != revision {
+                return Err(configuration_changed().into());
+            }
             let _deleting = store.references.deleting(&id, || is_referenced(&id))?;
-            snapshot.api_providers.remove(index);
-            store.write(snapshot).await
+            let removed = snapshot.api_providers.remove(index);
+            let superseded = removed
+                .endpoints
+                .iter()
+                .flat_map(StoredApiProviderEndpoint::credential_references)
+                .cloned()
+                .collect();
+            store
+                .commit(
+                    snapshot,
+                    Publication {
+                        superseded,
+                        ..Default::default()
+                    },
+                )
+                .await
         })
         .await
     }
@@ -439,16 +827,119 @@ impl ApiProviderStore {
         self.tasks.run(operation).await
     }
 
-    async fn write(&self, snapshot: Snapshot) -> Result<()> {
-        if let Err(error) = self.writer.write_json(&self.path, &snapshot).await {
+    async fn stage(
+        &self,
+        publication: &mut Publication,
+        slot: CredentialSlot,
+        value: &SensitiveString,
+    ) -> Result<CredentialReference> {
+        let candidate = match self.credentials.create(&slot, value).await {
+            Ok(candidate) => candidate,
+            Err(_) => {
+                self.abandon(std::mem::take(&mut publication.candidates))
+                    .await;
+                return Err(credential_not_saved());
+            }
+        };
+        let reference = candidate.reference().clone();
+        publication.candidates.push(candidate);
+        Ok(reference)
+    }
+
+    async fn commit(&self, snapshot: Snapshot, publication: Publication) -> Result<()> {
+        let Publication {
+            candidates,
+            superseded,
+            replaced,
+        } = publication;
+        let replaces_committed = matches!(replaced, Replaced::Committed);
+        let removes_plaintext = matches!(replaced, Replaced::Migrated(_));
+        let owner = match replaced {
+            Replaced::Committed => self.committed_owner()?,
+            Replaced::Loaded(contents) | Replaced::Migrated(contents) => {
+                CommittedOwner::loaded(&self.path, contents)
+            }
+        };
+        let mut check = self.credentials.check_replacement(&owner, &candidates);
+        if removes_plaintext {
+            check = check.removing_plaintext();
+        }
+        if let Err(error) = self
+            .writer
+            .replace_json(&self.path, &snapshot, &check)
+            .await
+        {
+            let refused = match error.refusal() {
+                Some(ReplacementRefusal::CredentialsDisplaced) => Some(credentials_displaced()),
+                Some(ReplacementRefusal::CredentialsAltered) => Some(credential_not_saved()),
+                Some(ReplacementRefusal::Superseded(_)) if replaces_committed => {
+                    Some(settings_replaced())
+                }
+                _ => None,
+            };
             if error.renamed {
                 self.unavailable.set(true);
+            } else {
+                self.discard_staged(&owner, candidates).await;
+            }
+            if let Some(refused) = refused {
+                return Err(refused);
             }
             publish(&self.listeners)?;
             return Err(error.cause.into());
         }
+        let reachable = snapshot.reachable_credentials();
         self.snapshot.replace(snapshot);
-        publish(&self.listeners)
+        drop(candidates);
+        let published = publish(&self.listeners);
+        let superseded: Vec<_> = superseded
+            .into_iter()
+            .filter(|reference| !reachable.contains(&reference.generation()))
+            .collect();
+        if !superseded.is_empty() {
+            let owner = self.committed_owner()?;
+            self.warn_unremoved(
+                self.credentials
+                    .discard_if_current(&owner, superseded)
+                    .await,
+            );
+        }
+        published
+    }
+
+    fn committed_owner(&self) -> Result<CommittedOwner<'_>> {
+        Ok(CommittedOwner::new(&self.path, &*self.snapshot.borrow())?)
+    }
+
+    async fn assert_owner_current(&self) -> Result<()> {
+        self.committed_owner()?
+            .assert_current()
+            .await
+            .map_err(|_| settings_replaced())
+    }
+
+    async fn abandon(&self, candidates: Vec<CredentialCandidate>) {
+        if let Ok(owner) = self.committed_owner() {
+            self.discard_staged(&owner, candidates).await;
+        }
+    }
+
+    async fn discard_staged(
+        &self,
+        owner: &CommittedOwner<'_>,
+        candidates: Vec<CredentialCandidate>,
+    ) {
+        let staged = release(candidates);
+        self.warn_unremoved(self.credentials.discard_if_current(owner, staged).await);
+    }
+
+    fn warn_unremoved(&self, removal: io::Result<usize>) {
+        if let Err(error) = removal {
+            self.logger.warn(&format!(
+                "Superseded provider credentials remain until the next startup: {}",
+                error.kind()
+            ));
+        }
     }
 
     fn assert_available(&self) -> Result<()> {
@@ -462,6 +953,38 @@ impl ApiProviderStore {
             .into());
         }
         Ok(())
+    }
+}
+
+fn release(candidates: Vec<CredentialCandidate>) -> Vec<CredentialReference> {
+    candidates
+        .iter()
+        .map(|candidate| candidate.reference().clone())
+        .collect()
+}
+
+fn unreadable_credential(message: &'static str) -> StoreError {
+    DomainError::new(
+        ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
+        message,
+        503,
+        false,
+    )
+    .into()
+}
+
+fn api_key_slot(provider_id: &str, endpoint_id: &str) -> CredentialSlot {
+    CredentialSlot::ProviderApiKey {
+        provider_id: provider_id.into(),
+        endpoint_id: endpoint_id.into(),
+    }
+}
+
+fn header_slot(provider_id: &str, endpoint_id: &str, name: &str) -> CredentialSlot {
+    CredentialSlot::ProviderHeader {
+        provider_id: provider_id.into(),
+        endpoint_id: endpoint_id.into(),
+        name: name.into(),
     }
 }
 
@@ -487,68 +1010,133 @@ fn apply_endpoint_patch(
     if let Some(discovery) = patch.model_discovery {
         endpoint.model_discovery = discovery;
     }
-    if patch.clear_api_key == Some(true) {
-        endpoint.api_key.clear();
-        endpoint.api_key_label.clear();
-    } else if let Some(key) = patch.api_key.filter(|key| !key.is_empty()) {
-        endpoint.api_key_label = label_api_key(&key);
-        endpoint.api_key = key;
+    Ok(())
+}
+
+pub(super) fn same_origin(left: &str, right: &str) -> Result<bool> {
+    Ok(Url::parse(left)?.origin() == Url::parse(right)?.origin())
+}
+
+fn assert_credentials_follow_origin(
+    endpoint: &StoredApiProviderEndpoint,
+    api_key: Option<&CredentialEdit>,
+    private_headers: Option<PrivateHeadersEdit>,
+) -> Result<()> {
+    let keeps_key = endpoint.api_key.is_some()
+        && !matches!(
+            api_key,
+            Some(CredentialEdit::Replace(_) | CredentialEdit::Clear)
+        );
+    if keeps_key {
+        return Err(DomainError::new_validation(
+            "Changing the base URL to another origin requires replacing or removing the saved API key",
+        )
+        .into());
+    }
+    if !endpoint.private_headers.is_empty() && private_headers.is_none() {
+        return Err(DomainError::new_validation(
+            "Changing the base URL to another origin requires clearing the saved private headers",
+        )
+        .into());
     }
     Ok(())
 }
 
-fn normalize_snapshot(raw: &Value, clock: &dyn Clock) -> Result<Snapshot> {
+fn normalize_snapshot(raw: &Value, clock: &dyn Clock) -> Result<LoadedSnapshot> {
     if !raw.is_object() && !raw.is_array() {
         return Err(type_error("API provider state must be a JSON object"));
     }
     let version = json::as_number(&raw["version"]);
     let Some(providers) = raw["apiProviders"]
         .as_array()
-        .filter(|_| matches!(version, Some(1.0 | 2.0)))
+        .filter(|_| matches!(version, Some(1.0 | 2.0 | 3.0)))
     else {
         return Err(type_error("Invalid API provider state"));
     };
+    if version != Some(f64::from(SNAPSHOT_VERSION)) {
+        return legacy::normalize(raw, providers, version == Some(1.0), clock)
+            .map(LoadedSnapshot::Legacy);
+    }
     let normalized = providers
         .iter()
-        .map(|raw| normalize_stored_provider(raw, clock))
+        .map(|raw| {
+            normalize_stored_provider(raw, clock, normalize_stored_endpoint)
+                .map(StoredApiProvider::from)
+        })
         .collect::<Result<Vec<_>>>()?;
-    let mut ids = HashSet::new();
-    let mut endpoint_ids = HashSet::new();
-    if normalized.iter().any(|entry| {
-        !ids.insert(&entry.id)
-            || entry
+    assert_unique_ids(normalized.iter().map(|provider| {
+        (
+            provider.id.as_str(),
+            provider
                 .endpoints
                 .iter()
-                .any(|endpoint| !endpoint_ids.insert(&endpoint.id))
+                .map(|endpoint| endpoint.id.as_str())
+                .collect(),
+        )
+    }))?;
+    assert_unaliased_credentials(&normalized)?;
+    let legacy_provider_ids = legacy_seed(raw, providers)?;
+    Ok(LoadedSnapshot::Current(Snapshot {
+        version: SNAPSHOT_VERSION,
+        legacy_provider_ids,
+        api_providers: normalized,
+    }))
+}
+
+fn assert_unaliased_credentials(providers: &[StoredApiProvider]) -> Result<()> {
+    let mut generations = HashSet::new();
+    for reference in providers
+        .iter()
+        .flat_map(|provider| &provider.endpoints)
+        .flat_map(StoredApiProviderEndpoint::credential_references)
+    {
+        if !generations.insert(reference.generation()) {
+            return Err(type_error(
+                "Credential reference is shared by several slots",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn assert_unique_ids<'a>(
+    providers: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>,
+) -> Result<()> {
+    let mut ids = HashSet::new();
+    let mut endpoint_ids = HashSet::new();
+    if providers.into_iter().any(|(id, endpoints)| {
+        !ids.insert(id)
+            || endpoints
+                .into_iter()
+                .any(|endpoint| !endpoint_ids.insert(endpoint))
     }) {
         return Err(type_error("Duplicate API provider or endpoint IDs"));
     }
-    let legacy_provider_ids = if version == Some(1.0) {
-        normalized.iter().map(|entry| entry.id.clone()).collect()
-    } else {
-        let legacy = raw["legacyProviderIds"]
-            .as_array()
-            .filter(|entries| entries.iter().all(is_api_provider_id))
-            .filter(|_| {
-                providers
-                    .iter()
-                    .all(|entry| revision(&entry["revision"]).is_some_and(|revision| revision > 0))
-            })
-            .ok_or_else(|| type_error("Invalid API provider revision or migration seed"))?;
-        legacy
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect()
-    };
-    Ok(Snapshot {
-        version: 2,
-        legacy_provider_ids,
-        api_providers: normalized,
-    })
+    Ok(())
 }
 
-fn normalize_stored_provider(raw: &Value, clock: &dyn Clock) -> Result<StoredApiProvider> {
+fn legacy_seed(raw: &Value, providers: &[Value]) -> Result<Vec<String>> {
+    let legacy = raw["legacyProviderIds"]
+        .as_array()
+        .filter(|entries| entries.iter().all(is_api_provider_id))
+        .filter(|_| {
+            providers
+                .iter()
+                .all(|entry| revision(&entry["revision"]).is_some_and(|revision| revision > 0))
+        })
+        .ok_or_else(|| type_error("Invalid API provider revision or migration seed"))?;
+    Ok(legacy
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect())
+}
+
+fn normalize_stored_provider<E>(
+    raw: &Value,
+    clock: &dyn Clock,
+    endpoint: impl Fn(&Value) -> Result<E>,
+) -> Result<StoredProviderParts<E>> {
     let invalid = || type_error("Invalid API provider profile");
     let id = raw["id"]
         .as_str()
@@ -561,11 +1149,11 @@ fn normalize_stored_provider(raw: &Value, clock: &dyn Clock) -> Result<StoredApi
         .ok_or_else(invalid)?;
     let endpoints = endpoints
         .iter()
-        .map(normalize_stored_endpoint)
+        .map(endpoint)
         .collect::<Result<Vec<_>>>()
         .map_err(|_| invalid())?;
     let now = to_iso_string(clock.now_ms())?;
-    Ok(StoredApiProvider {
+    Ok(StoredProviderParts {
         id: id.into(),
         revision: revision(&raw["revision"])
             .filter(|value| *value > 0)
@@ -581,11 +1169,78 @@ fn normalize_stored_provider(raw: &Value, clock: &dyn Clock) -> Result<StoredApi
         endpoints,
         created_at: raw["createdAt"].as_str().unwrap_or(&now).into(),
         updated_at: raw["updatedAt"].as_str().unwrap_or(&now).into(),
-        created_here: false,
     })
 }
 
-fn normalize_stored_endpoint(raw: &Value) -> Result<StoredApiProviderEndpoint> {
+pub(super) struct StoredProviderParts<E> {
+    id: String,
+    revision: i64,
+    label: String,
+    proxy: ProviderProxyPolicy,
+    template_id: Option<ApiProviderTemplateId>,
+    endpoints: Vec<E>,
+    created_at: String,
+    updated_at: String,
+}
+
+impl<E> StoredProviderParts<E> {
+    fn into_provider(
+        self,
+        endpoint: impl FnMut(E) -> StoredApiProviderEndpoint,
+    ) -> StoredApiProvider {
+        StoredApiProvider {
+            id: self.id,
+            revision: self.revision,
+            label: self.label,
+            proxy: self.proxy,
+            template_id: self.template_id,
+            endpoints: self.endpoints.into_iter().map(endpoint).collect(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            created_here: false,
+        }
+    }
+}
+
+impl From<StoredProviderParts<StoredApiProviderEndpoint>> for StoredApiProvider {
+    fn from(parts: StoredProviderParts<StoredApiProviderEndpoint>) -> Self {
+        parts.into_provider(|endpoint| endpoint)
+    }
+}
+
+struct EndpointParts {
+    id: String,
+    protocol: ApiProtocol,
+    base_url: String,
+    capabilities: Option<OpenAiEndpointCapabilities>,
+    default_model: String,
+    models: Vec<AgentModelOption>,
+    supports_images: bool,
+    model_discovery: ModelDiscoveryKind,
+}
+
+impl EndpointParts {
+    fn into_endpoint(
+        self,
+        api_key: Option<CredentialReference>,
+        private_headers: IndexMap<String, StoredHeaderValue>,
+    ) -> StoredApiProviderEndpoint {
+        StoredApiProviderEndpoint {
+            id: self.id,
+            protocol: self.protocol,
+            base_url: self.base_url,
+            api_key,
+            capabilities: self.capabilities,
+            default_model: self.default_model,
+            models: self.models,
+            supports_images: self.supports_images,
+            model_discovery: self.model_discovery,
+            private_headers,
+        }
+    }
+}
+
+fn normalize_endpoint_parts(raw: &Value) -> Result<EndpointParts> {
     let id = raw["id"]
         .as_str()
         .filter(|_| is_api_provider_id(&raw["id"]))
@@ -593,41 +1248,75 @@ fn normalize_stored_endpoint(raw: &Value) -> Result<StoredApiProviderEndpoint> {
     let protocol = protocol(&raw["protocol"]).ok_or("Invalid endpoint protocol")?;
     let base_url = normalize_base_url(raw["baseUrl"].as_str(), "baseUrl")?;
     let default_model = required_string(raw["defaultModel"].as_str(), "defaultModel")?;
-    let api_key = raw["apiKey"].as_str().unwrap_or_default();
     let capabilities = &raw["capabilities"];
-    let caps = check_capabilities(
+    let capabilities = check_capabilities(
         protocol,
         Some(OpenAiEndpointCapabilities {
             chat_completions: capabilities["chatCompletions"].as_bool() != Some(false),
             responses: capabilities["responses"].as_bool() == Some(true),
         }),
     )?;
-    let headers: Option<IndexMap<_, _>> = raw["headers"]
-        .as_object()
-        .map(|headers| {
-            headers
-                .iter()
-                .filter_map(|(name, value)| {
-                    value.as_str().map(|value| (name.clone(), value.to_owned()))
-                })
-                .collect()
-        })
-        .filter(|headers: &IndexMap<String, String>| !headers.is_empty());
-    Ok(StoredApiProviderEndpoint {
+    Ok(EndpointParts {
         id: id.into(),
         protocol,
         base_url,
-        api_key: api_key.into(),
-        api_key_label: raw["apiKeyLabel"]
-            .as_str()
-            .map_or_else(|| label_api_key(api_key), str::to_owned),
-        capabilities: caps,
+        capabilities,
         models: ensure_default_model(models(&raw["models"], true), &default_model),
         default_model,
         supports_images: js_truthy(&raw["supportsImages"]),
         model_discovery: model_discovery(protocol, &raw["modelDiscovery"]),
-        headers,
     })
+}
+
+fn normalize_stored_endpoint(raw: &Value) -> Result<StoredApiProviderEndpoint> {
+    if ["apiKey", "apiKeyLabel", "headers"]
+        .iter()
+        .any(|field| raw.get(field).is_some())
+    {
+        return Err("Credential values must not appear in provider configuration".into());
+    }
+    let api_key = match raw.get("apiKeyCredential") {
+        None => None,
+        Some(value) => {
+            Some(CredentialReference::parse(value).ok_or("Invalid credential reference")?)
+        }
+    };
+    let mut private_headers = IndexMap::new();
+    if let Some(headers) = raw.get("headerCredentials") {
+        let headers = headers.as_object().ok_or("Invalid header credentials")?;
+        for (name, value) in headers {
+            let name = normalize_header_name(name)?;
+            let value = if value == &serde_json::json!({"empty": true}) {
+                StoredHeaderValue::Empty
+            } else {
+                StoredHeaderValue::Credential(
+                    CredentialReference::parse(value).ok_or("Invalid credential reference")?,
+                )
+            };
+            if private_headers.insert(name, value).is_some() {
+                return Err("Duplicate header credential".into());
+            }
+        }
+    }
+    Ok(normalize_endpoint_parts(raw)?.into_endpoint(api_key, private_headers))
+}
+
+pub(super) fn normalize_header_name(name: &str) -> Result<String> {
+    let valid = !name.is_empty()
+        && name.len() <= crate::credentials::MAX_SLOT_IDENTIFIER_BYTES
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte));
+    if !valid {
+        return Err("Invalid header name".into());
+    }
+    Ok(name.to_ascii_lowercase())
+}
+
+pub(super) fn is_valid_header_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte == b'\t' || (0x20..=0x7e).contains(&byte) || byte >= 0x80)
 }
 
 pub(super) fn models(value: &Value, with_metadata: bool) -> Vec<AgentModelOption> {
@@ -742,6 +1431,9 @@ pub(super) fn normalize_base_url(value: Option<&str>, field: &str) -> Result<Str
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!("{field} must use http or https").into());
     }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(format!("{field} must not include credentials").into());
+    }
     if url.query().is_some_and(|q| !q.is_empty()) || url.fragment().is_some_and(|f| !f.is_empty()) {
         return Err(format!("{field} must not include query or fragment components").into());
     }
@@ -760,29 +1452,45 @@ pub(super) fn unsupported_template(
     )
 }
 
+fn api_key_required() -> DomainError {
+    DomainError::new_validation("endpoint.apiKey is required for this provider")
+}
+
+fn missing_required_keys(provider: &StoredApiProvider) -> HashSet<String> {
+    let Some(template_id) = provider.template_id else {
+        return HashSet::new();
+    };
+    provider
+        .endpoints
+        .iter()
+        .filter(|endpoint| {
+            endpoint.api_key.is_none()
+                && api_provider_template(endpoint.protocol, template_id)
+                    .is_some_and(|template| template.api_key_required)
+        })
+        .map(|endpoint| endpoint.id.clone())
+        .collect()
+}
+
+fn assert_no_new_missing_keys(
+    provider: &StoredApiProvider,
+    missing_before: &HashSet<String>,
+) -> Result<()> {
+    if missing_required_keys(provider)
+        .iter()
+        .any(|endpoint| !missing_before.contains(endpoint))
+    {
+        return Err(api_key_required().into());
+    }
+    Ok(())
+}
+
 pub(super) fn configuration_changed() -> DomainError {
     DomainError::new(
         ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
         "Provider configuration changed. Reload before saving.",
         409,
         false,
-    )
-}
-
-fn label_api_key(key: &str) -> String {
-    let length = utf16::len(key);
-    if length == 0 {
-        return String::new();
-    }
-    if length <= 8 {
-        return "****".into();
-    }
-    let head: Vec<_> = key.encode_utf16().take(4).collect();
-    let tail: Vec<_> = key.encode_utf16().skip(length - 4).collect();
-    format!(
-        "{}...{}",
-        String::from_utf16_lossy(&head),
-        String::from_utf16_lossy(&tail)
     )
 }
 

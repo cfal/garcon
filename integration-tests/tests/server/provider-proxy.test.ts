@@ -46,7 +46,7 @@ test('provider proxy routes discovery, streaming, resume and generation on the s
       const draft = {
         ...reference, templateId: 'custom', label: 'Synthetic',
         endpoint: { protocol, baseUrl, defaultModel: model, models: [{ value: model, label: model }],
-          modelDiscovery: 'openai-models', supportsImages: false },
+          modelDiscovery: 'openai-models', supportsImages: false, apiKey: { action: 'keep' } },
       };
       const fetchModels = { ...discovery, ...reference };
       for (const [path, body] of [[probe, draft], [models, fetchModels]] as const) {

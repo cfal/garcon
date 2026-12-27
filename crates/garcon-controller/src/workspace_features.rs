@@ -66,8 +66,8 @@ pub(crate) fn compose_workspace_features(
         telegram_transport,
     } = options;
     let notifier = match telegram_transport {
-        Some(transport) => TelegramNotifier::with_transport(telegram.bot_token(), transport),
-        None => TelegramNotifier::new(telegram.bot_token()),
+        Some(transport) => TelegramNotifier::with_transport(telegram.clone(), transport),
+        None => TelegramNotifier::new(telegram.clone()),
     };
     let notifier = Rc::new(notifier);
     let tracker = AttentionTracker::attach(
@@ -97,7 +97,6 @@ pub(crate) fn compose_workspace_features(
     let settings_broadcast = SettingsBroadcast::attach(
         &settings,
         &telegram,
-        &notifier,
         remote_settings.clone(),
         Rc::new({
             let sockets = Rc::downgrade(&sockets);

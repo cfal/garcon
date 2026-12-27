@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { effectiveExecutorId, type ExecutorSnapshot } from '../../../contract/executors.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
-import { ExecutorProcess } from '../../support/execution-backend.js';
+import { ExecutorProcess, exportControllerConnection } from '../../support/execution-backend.js';
 import { withE2eFixture, type E2eFixture } from '../../support/e2e-fixture.js';
 import type { IntegrationDirectories } from '../../support/integration-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
@@ -100,19 +100,22 @@ test('normal app onboarding supports both directions and sends remote chat input
       await app.fill('#executor-label', 'Inbound Worker');
       await fixture.page.$eval('#executor-insecure', (element) => (element as HTMLInputElement).click());
       await app.clickDialogButton('Add Executor');
-      await fixture.page.waitForSelector('#executor-url');
-      expect(await fixture.page.$eval('#executor-url', (element) => (element as HTMLInputElement).type)).toBe('text');
-      const inboundDescriptor = await fixture.page.$eval('#executor-url', (element) => (element as HTMLInputElement).value);
+      await fixture.page.waitForSelector('#executor-export-command');
       const inbound = await executorByLabel(fixture, 'Inbound Worker');
+      expect(await fixture.page.$eval('#executor-export-command', (element) => element.textContent))
+        .toBe(`garcon-cli --runtime controller executor connection ${inbound.id} --output /path/outside/your/projects/garcon-executor-${inbound.id}.url`);
+      expect(await fixture.page.$('#executor-url')).toBeNull();
+      expect(await fixture.page.$eval('body', (element) => element.innerHTML)).not.toContain('#secret=');
       expect(inbound.availability).toBe('offline');
       await fixture.integration.client.put(`/api/v1/api-provider-assignments?executorId=${inbound.id}&apiProviderId=${fixture.integration.directAgents.openAi.provider.providerId}`, {});
-      const inboundUrl = new URL(inboundDescriptor);
+      const inboundUrl = new URL(await exportControllerConnection({
+        repoRoot, configDir: fixture.integration.dirs.config, homeDir: fixture.integration.dirs.home,
+      }, inbound.id));
       inboundUrl.protocol = 'ws:';
       inboundUrl.host = new URL(fixture.baseUrl).host;
-      await app.fill('#executor-url', inboundUrl.href);
-      await app.waitForText('TLS is disabled. Noise encrypts execution traffic');
-      await app.clickDialogButton('Save');
-      await app.waitForButtonEnabled('Save');
+      await fixture.integration.client.patch(`/api/v1/executors/${inbound.id}`, {
+        connection: { direction: 'executor-connects', connectionUrl: inboundUrl.href, noTls: true },
+      });
       const inboundDirs = await workerDirectories(join(fixture.integration.dirs.root, 'inbound'));
       await writeFile(join(inboundDirs.project, 'context.txt'), 'Synthetic worker-only content');
       await mkdir(join(inboundDirs.project, 'remote-folder'));

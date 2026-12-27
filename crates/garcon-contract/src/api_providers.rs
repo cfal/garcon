@@ -36,6 +36,12 @@ pub enum ModelDiscoveryKind {
     OpenRouterModels,
 }
 
+impl ModelDiscoveryKind {
+    pub fn sends_api_key(self) -> bool {
+        !matches!(self, Self::None | Self::OllamaTags)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApiProviderTemplateId {
@@ -155,8 +161,8 @@ pub struct ApiProviderEndpointCatalogEntry {
     pub models: Vec<AgentModelOption>,
     pub supports_images: bool,
     pub has_api_key: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key_label: Option<String>,
+    #[serde(default)]
+    pub configured_header_names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_discovery: Option<ModelDiscoveryKind>,
 }
@@ -363,8 +369,8 @@ mod tests {
                     "defaultModel": "m",
                     "models": [{ "value": "m", "label": "M", "supportsImages": true, "isLocal": false }],
                     "supportsImages": true,
-                    "hasApiKey": false,
-                    "apiKeyLabel": "",
+                    "hasApiKey": true,
+                    "configuredHeaderNames": ["x-synthetic-gateway"],
                     "modelDiscovery": "openai-models",
                 }],
             }],

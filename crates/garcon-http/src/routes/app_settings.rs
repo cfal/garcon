@@ -7,11 +7,12 @@ use garcon_contract::settings::{
     RemoteTelegramStatus,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::SettingsStore;
+use garcon_stores::{persistence::WriteAdmission, settings::SettingsStore};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::executor_target::query_value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata},
@@ -46,6 +47,13 @@ pub trait RemoteSettingsSource {
 
 #[async_trait(?Send)]
 pub trait AppSettingsHost: RemoteSettingsSource {
+    fn admit_telegram_change(&self) -> WriteAdmission;
+    async fn telegram_changes_settled(&self);
+    async fn enable_telegram(
+        &self,
+        expected_revision: u64,
+        ui: &Map<String, Value>,
+    ) -> ExecutorResult<()>;
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse>;
@@ -68,9 +76,11 @@ pub fn create_app_settings_routes(
     let get = Route::shared(RouteMetadata::default(), {
         let host = host.clone();
         let settings = settings.clone();
-        move |_, context| {
+        move |request, context| {
             let host = host.clone();
             let settings = settings.clone();
+            let settled =
+                query_value(&request, "telegramSettled").is_some_and(|value| value == "true");
             async move {
                 async {
                     if context.is_forwarded_cli() {
@@ -80,6 +90,9 @@ pub fn create_app_settings_routes(
                                 execution_defaults: settings.snapshot().execution_defaults.clone(),
                             },
                         )?);
+                    }
+                    if settled {
+                        host.telegram_changes_settled().await;
                     }
                     Ok(json_response(
                         StatusCode::OK,

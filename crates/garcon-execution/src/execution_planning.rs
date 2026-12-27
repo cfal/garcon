@@ -26,6 +26,7 @@ pub(crate) fn to_agent_endpoint_selection(
     if let Some(endpoint) = &selection.endpoint {
         return Ok(Some(endpoint.clone()));
     }
+    let headers = reference.api_provider.public_headers(&reference.endpoint);
     let provider_label = if reference.api_provider.label.is_empty() {
         api_provider_id.clone()
     } else {
@@ -41,7 +42,7 @@ pub(crate) fn to_agent_endpoint_selection(
         model: selection.model.clone(),
         is_local: selection.is_local,
         capabilities: reference.endpoint.capabilities,
-        headers: reference.endpoint.headers.unwrap_or_default(),
+        headers,
         credential: Some(AgentCredentialReference {
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: api_provider_id.clone(),

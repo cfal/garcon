@@ -15,6 +15,7 @@
 	import type { ApiProviderTemplateId } from '$shared/api-provider-templates';
 	import { ApiProviderEndpointDialogState } from './api-provider-endpoint-dialog-state.svelte';
 	import type { ApiKeyProviderDraft } from './api-key-provider';
+	import { discardCredentialsOnSessionChange } from '$lib/components/auth/discard-credentials.svelte.js';
 
 	let {
 		open = false,
@@ -64,6 +65,16 @@
 		return () => dialog.dispose();
 	});
 
+	discardCredentialsOnSessionChange(() => dialog.discardCredentials());
+
+	$effect(() => {
+		if (dialog.profileOutdated) untrack(() => dialog.discardCredentials());
+	});
+
+	const unlistedExecutorIds = $derived(
+		dialog.accessExecutorIds.filter((id) => !executors.executors.some((executor) => executor.id === id)),
+	);
+
 	function initialExecutorId(): string {
 		const found = endpointId ? providers.findEndpoint(endpointId) : null;
 		if (!found) return 'local';
@@ -108,7 +119,7 @@
 				void dialog.save();
 			}}
 		>
-			<fieldset class="contents" disabled={dialog.isSaving}>
+			<fieldset class="contents" disabled={dialog.isSaving || dialog.isInitializing}>
 				{#if dialog.apiProviderId}
 					<p class="text-sm text-muted-foreground">
 						{m.settings_provider_shared_warning()}
@@ -129,7 +140,15 @@
 						id="api-provider-base-url"
 						bind:value={dialog.baseUrl}
 						placeholder={dialog.baseUrlPlaceholder}
+						aria-describedby={dialog.originChangeNotices.length > 0 ? 'api-provider-origin-change' : undefined}
 					/>
+					{#if dialog.originChangeNotices.length > 0}
+						<div id="api-provider-origin-change" role="status" class="grid gap-1 text-xs text-status-warning-muted-foreground">
+							{#each dialog.originChangeNotices as notice (notice)}
+								<p>{notice}</p>
+							{/each}
+						</div>
+					{/if}
 				</div>
 
 				<div class="grid gap-2">
@@ -141,27 +160,83 @@
 						type="password"
 						bind:value={dialog.apiKey}
 						autocomplete="off"
-						required={dialog.apiKeyRequired && !dialog.apiProviderId}
+						spellcheck={false}
+						disabled={dialog.keyRemovalSelected}
+						required={dialog.apiKeyEntryRequired}
 						placeholder={dialog.apiKeyPlaceholder}
+						aria-describedby={dialog.apiKeyStatusText ? 'api-provider-api-key-status' : undefined}
 					/>
+					{#if dialog.apiKeyStatusText}
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<p id="api-provider-api-key-status" role="status" class="text-xs text-muted-foreground">
+								{dialog.apiKeyStatusText}
+							</p>
+							{#if dialog.keyRemovalSelected}
+								<Button type="button" variant="outline" size="sm" onclick={() => dialog.undoKeyRemoval()}
+									>{m.settings_api_provider_dialog_keep_saved_key()}</Button
+								>
+							{:else if dialog.canRemoveSavedKey}
+								<Button type="button" variant="outline" size="sm" onclick={() => dialog.selectKeyRemoval()}
+									>{m.settings_api_provider_dialog_remove_saved_key()}</Button
+								>
+							{/if}
+						</div>
+					{/if}
 				</div>
+
+				{#if dialog.configuredHeaderNames.length > 0}
+					<div class="grid gap-2">
+						<span id="api-provider-private-headers" class="text-sm font-medium"
+							>{m.settings_api_provider_dialog_private_headers()}</span
+						>
+						<ul aria-labelledby="api-provider-private-headers" class="flex min-w-0 flex-wrap gap-1.5">
+							{#each dialog.configuredHeaderNames as name, index (index)}
+								<li class="break-all rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+									{name}
+								</li>
+							{/each}
+						</ul>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<p role="status" class="min-w-0 flex-1 text-xs text-muted-foreground">
+								{dialog.headerRemovalSelected
+									? m.settings_api_provider_dialog_private_headers_removing()
+									: m.settings_api_provider_dialog_private_headers_description()}
+							</p>
+							{#if dialog.headerRemovalSelected}
+								<Button type="button" variant="outline" size="sm" onclick={() => dialog.undoHeaderRemoval()}
+									>{m.settings_api_provider_dialog_keep_private_headers()}</Button
+								>
+							{:else if dialog.canRemoveHeaders}
+								<Button type="button" variant="outline" size="sm" onclick={() => dialog.selectHeaderRemoval()}
+									>{m.settings_api_provider_dialog_remove_private_headers()}</Button
+								>
+							{/if}
+						</div>
+					</div>
+				{/if}
 
 				<fieldset class="min-w-0 space-y-2">
 					<legend class="mb-2 text-sm font-medium">{m.settings_provider_available_on()}</legend>
+					{#snippet executorAccess(id: string, label: string)}
+						<label
+							class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm"
+						>
+							<Network class="size-4 shrink-0 text-file-icon-folder" aria-hidden="true" />
+							<span class="min-w-0 flex-1 break-words">{label}</span>
+							<Switch
+								aria-label={label}
+								checked={dialog.executorIds.includes(id)}
+								disabled={dialog.isSaving}
+								onCheckedChange={(checked) => dialog.setExecutorSelected(id, checked)}
+							/>
+						</label>
+					{/snippet}
 					<div class="grid min-w-0 gap-2 sm:grid-cols-2">
 						{#each executors.executors as executor (executor.id)}
-							<label
-								class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm"
-							>
-								<Network class="size-4 shrink-0 text-file-icon-folder" aria-hidden="true" />
-								<span class="min-w-0 flex-1 break-words">{executor.label}</span>
-								<Switch
-									aria-label={executor.label}
-									checked={dialog.executorIds.includes(executor.id)}
-									disabled={dialog.isSaving}
-									onCheckedChange={(checked) => dialog.setExecutorSelected(executor.id, checked)}
-								/>
-							</label>
+							{@render executorAccess(executor.id, executor.label)}
+						{/each}
+						{#each unlistedExecutorIds as id (id)}
+							{@render executorAccess(id, m.settings_api_provider_dialog_unlisted_executor({ id }))}
 						{/each}
 					</div>
 				</fieldset>
@@ -297,11 +372,11 @@
 					</label>
 				{/if}
 
-				{#if dialog.error}
+				{#if dialog.visibleError}
 					<div
 						class="rounded border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
 					>
-						{dialog.error}
+						{dialog.visibleError}
 					</div>
 				{/if}
 

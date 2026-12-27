@@ -640,6 +640,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/direct-openai-compatible": "0700",
@@ -660,8 +664,6 @@
                   "createdAt": "{{timestamp}}",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "{{modelOrigin}}/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -687,7 +689,7 @@
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -722,7 +724,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -731,7 +732,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1/{{current-binding.body.agentSessionId}}.jsonl": {
@@ -1647,6 +1648,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/direct-openai-compatible": "0700",
@@ -1667,8 +1672,6 @@
                   "createdAt": "{{timestamp}}",
                   "endpoints": [
                     {
-                      "apiKey": "",
-                      "apiKeyLabel": "",
                       "baseUrl": "{{modelOrigin}}/v1",
                       "capabilities": {
                         "chatCompletions": true,
@@ -1694,7 +1697,7 @@
                 }
               ],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -1729,7 +1732,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -1738,7 +1740,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/agent-data/direct-openai-compatible/direct-sessions-v1/{{current-binding.body.agentSessionId}}.jsonl": {

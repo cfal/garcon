@@ -15,14 +15,14 @@
       "name": "keep-referenced-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true&revision=3"
       }
     },
     {
       "name": "remove-unreferenced-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true&revision=3"
       }
     },
     {
@@ -47,7 +47,7 @@
       "name": "remove-formerly-referenced-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true&revision=3"
       }
     },
     {

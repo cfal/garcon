@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	beginTelegramRecipientLink,
 	clearTelegramBotToken,
+	clearTelegramRecipient,
+	getRemoteSettings,
 	resolveTelegramRecipientLink,
 	saveTelegramBotToken,
 	sendTelegramTest,
@@ -12,6 +14,7 @@ import {
 import { ApiError } from '$lib/api/client.js';
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
+import { activeAuthStore } from '$lib/components/auth/__tests__/auth-test-context';
 import RemoteSettingsSectionTestHost from './RemoteSettingsSectionTestHost.svelte';
 import { setTestRemoteSettingsStore } from './remote-settings-test-context';
 import { generationModelTestConfigurationKey } from '$shared/generation-test-contracts';
@@ -42,6 +45,19 @@ vi.mock('$lib/api/settings.js', () => ({
 describe('remote settings sections', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	it('discards an unsaved Telegram token when the session is lost', async () => {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({}));
+		setTestRemoteSettingsStore(store);
+		const auth = activeAuthStore();
+		render(RemoteSettingsSectionTestHost, { section: 'notifications', auth });
+		const token = screen.getByLabelText<HTMLInputElement>('Bot token');
+		await fireEvent.input(token, { target: { value: 'synthetic-telegram-token' } });
+		expect(token.value).toBe('synthetic-telegram-token');
+		auth.availability = 'reauth-required';
+		await waitFor(() => expect(token.value).toBe(''));
 	});
 
 	it.each(['ready', 'offline'] as const)('identifies a %s generation executor beside the model field', (availability) => {
@@ -190,16 +206,17 @@ describe('remote settings sections', () => {
 					recipientDisplayName: null,
 					recipientLinked: false,
 					pendingLink: false,
-					linkUrl: null,
 				},
 			}),
 		);
 		setTestRemoteSettingsStore(store);
 		vi.mocked(beginTelegramRecipientLink)
-			.mockRejectedValueOnce(new Error('Could not create the setup link'))
+			.mockRejectedValueOnce(new ApiError(500, 'Could not create the setup link', 'INTERNAL_ERROR'))
 			.mockResolvedValueOnce({
 			success: true,
 			linkUrl: 'https://t.me/garcon_bot?start=abc',
+			linkId: 'synthetic-link-section',
+			telegramRevision: 1,
 			settings: makeRemoteSettingsSnapshot({
 				version: 2,
 				telegram: {
@@ -210,12 +227,14 @@ describe('remote settings sections', () => {
 					recipientDisplayName: null,
 					recipientLinked: false,
 					pendingLink: true,
-					linkUrl: 'https://t.me/garcon_bot?start=abc',
+					pendingLinkId: 'synthetic-link-section',
+					revision: 1,
 				},
 			}),
 		});
 		vi.mocked(resolveTelegramRecipientLink).mockResolvedValueOnce({
 			success: true,
+			telegramRevision: 2,
 			settings: makeRemoteSettingsSnapshot({
 				version: 3,
 				telegram: {
@@ -226,7 +245,7 @@ describe('remote settings sections', () => {
 					recipientDisplayName: 'Alice',
 					recipientLinked: true,
 					pendingLink: false,
-					linkUrl: null,
+					revision: 2,
 				},
 			}),
 		});
@@ -239,9 +258,9 @@ describe('remote settings sections', () => {
 		expect(screen.getByRole('button', { name: /test token/i })).toBeTruthy();
 
 		await waitFor(() => {
-			expect(beginTelegramRecipientLink).toHaveBeenCalledWith();
+			expect(beginTelegramRecipientLink).toHaveBeenCalledWith(0);
 		});
-		expect(await screen.findByText('Could not create the setup link')).toBeTruthy();
+		expect(await screen.findByText('Could not create the setup link (INTERNAL_ERROR)')).toBeTruthy();
 		expect(beginTelegramRecipientLink).toHaveBeenCalledOnce();
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		expect(beginTelegramRecipientLink).toHaveBeenCalledTimes(2);
@@ -254,8 +273,9 @@ describe('remote settings sections', () => {
 		expect(screen.queryByRole('button', { name: /open telegram/i })).toBeNull();
 
 		await fireEvent.click(screen.getByRole('button', { name: /check for user message/i }));
-		expect(resolveTelegramRecipientLink).toHaveBeenCalled();
+		expect(resolveTelegramRecipientLink).toHaveBeenCalledWith('synthetic-link-section');
 		expect((await screen.findAllByText('Linked to @alice.')).length).toBeGreaterThan(0);
+		expect(screen.queryByRole('link', { name: 'https://t.me/garcon_bot?start=abc' })).toBeNull();
 		const sendTestButton = screen.getByRole('button', { name: /send test/i });
 		const recipientLinkedLine = await screen.findByText('Recipient linked.');
 		expect(
@@ -264,7 +284,7 @@ describe('remote settings sections', () => {
 		).toBeTruthy();
 
 		await fireEvent.click(sendTestButton);
-		expect(sendTelegramTest).toHaveBeenCalled();
+		expect(sendTelegramTest).toHaveBeenCalledExactlyOnceWith(2);
 		const testSentLine = await screen.findByText('Test message sent.');
 		expect(
 			sendTestButton.compareDocumentPosition(testSentLine) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -283,7 +303,6 @@ describe('remote settings sections', () => {
 				recipientDisplayName: 'Recipient',
 				recipientLinked: true,
 				pendingLink: false,
-				linkUrl: null,
 			},
 		}));
 		setTestRemoteSettingsStore(store);
@@ -311,8 +330,8 @@ describe('remote settings sections', () => {
 		expect(toggle.hasAttribute('disabled')).toBe(true);
 		await fireEvent.click(toggle);
 		expect(updateRemoteSettings).toHaveBeenCalledOnce();
-		pending.reject(new Error('Settings could not be saved'));
-		expect(await screen.findByText('Settings could not be saved')).toBeTruthy();
+		pending.reject(new ApiError(400, 'Settings could not be saved', 'VALIDATION_FAILED'));
+		expect(await screen.findByText(/Settings could not be saved/)).toBeTruthy();
 		expect(toggle.getAttribute('aria-checked')).toBe('false');
 		expect(toggle.hasAttribute('disabled')).toBe(false);
 	});
@@ -1090,24 +1109,32 @@ describe('remote settings sections', () => {
 		expect(screen.getByRole('dialog')).toBe(dialog);
 	});
 
-	it('saves the Telegram bot token and applies the redacted settings snapshot', async () => {
+	it('saves the Telegram bot token, applies the redacted snapshot, and creates the pairing link separately', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot({ version: 1 }));
 		setTestRemoteSettingsStore(store);
+		const configured = {
+			botTokenAvailable: true,
+			botUsername: 'garcon_bot',
+			botFirstName: 'Garcon',
+			recipientUsername: null,
+			recipientDisplayName: null,
+			recipientLinked: false,
+			pendingLink: false,
+		};
 		vi.mocked(saveTelegramBotToken).mockResolvedValueOnce({
 			success: true,
+			telegramRevision: 0,
+			settings: makeRemoteSettingsSnapshot({ version: 2, telegram: configured }),
+		});
+		vi.mocked(beginTelegramRecipientLink).mockResolvedValueOnce({
+			success: true,
+			linkUrl: 'https://t.me/garcon_bot?start=abc',
+			linkId: 'synthetic-link-saved',
+			telegramRevision: 1,
 			settings: makeRemoteSettingsSnapshot({
-				version: 2,
-				telegram: {
-					botTokenAvailable: true,
-					botUsername: 'garcon_bot',
-					botFirstName: 'Garcon',
-					recipientUsername: null,
-					recipientDisplayName: null,
-					recipientLinked: false,
-					pendingLink: true,
-					linkUrl: 'https://t.me/garcon_bot?start=abc',
-				},
+				version: 3,
+				telegram: { ...configured, pendingLink: true, pendingLinkId: 'synthetic-link-saved', revision: 1 },
 			}),
 		});
 
@@ -1119,7 +1146,7 @@ describe('remote settings sections', () => {
 		await fireEvent.input(input, { target: { value: 'secret-token' } });
 		await fireEvent.click(screen.getByRole('button', { name: /save token/i }));
 
-		expect(saveTelegramBotToken).toHaveBeenCalledWith('secret-token');
+		expect(saveTelegramBotToken).toHaveBeenCalledWith('secret-token', expect.any(Number));
 		expect(store.snapshot?.telegram.botTokenAvailable).toBe(true);
 		expect(
 			await screen.findByRole('link', { name: 'https://t.me/garcon_bot?start=abc' }),
@@ -1132,7 +1159,8 @@ describe('remote settings sections', () => {
 			(screen.getByRole('button', { name: /clear token/i }) as HTMLButtonElement).disabled,
 		).toBe(false);
 		expect((input as HTMLInputElement).disabled).toBe(true);
-		expect(beginTelegramRecipientLink).not.toHaveBeenCalled();
+		expect(beginTelegramRecipientLink).toHaveBeenCalledOnce();
+		expect(store.snapshot?.telegram).not.toHaveProperty('linkUrl');
 		expect(screen.queryByDisplayValue('secret-token')).toBeNull();
 	});
 
@@ -1150,13 +1178,13 @@ describe('remote settings sections', () => {
 					recipientDisplayName: 'Alice',
 					recipientLinked: true,
 					pendingLink: false,
-					linkUrl: null,
 				},
 			}),
 		);
 		setTestRemoteSettingsStore(store);
 		vi.mocked(clearTelegramBotToken).mockResolvedValueOnce({
 			success: true,
+			telegramRevision: 0,
 			settings: makeRemoteSettingsSnapshot({
 				version: 2,
 				ui: { notifications: { telegram: { enabled: false } } },
@@ -1175,6 +1203,38 @@ describe('remote settings sections', () => {
 		expect(screen.queryByRole('button', { name: /clear token/i })).toBeNull();
 	});
 
+	it('keeps the unconfirmed-change notice and disabled controls after the panel is reopened', async () => {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			version: 1,
+			telegram: {
+				botTokenAvailable: true,
+				botUsername: 'garcon_bot',
+				botFirstName: 'Garcon',
+				recipientUsername: 'alice',
+				recipientDisplayName: 'Alice',
+				recipientLinked: true,
+				pendingLink: false,
+			},
+		}));
+		setTestRemoteSettingsStore(store);
+		vi.mocked(getRemoteSettings).mockReturnValueOnce(new Promise(() => {}));
+		vi.mocked(clearTelegramRecipient).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+		const first = render(RemoteSettingsSectionTestHost);
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear recipient' }));
+		expect(await screen.findByText(/last Telegram change could not be confirmed/)).toBeTruthy();
+		first.unmount();
+
+		render(RemoteSettingsSectionTestHost);
+		expect(screen.getByText(/last Telegram change could not be confirmed/)).toBeTruthy();
+		for (const name of ['Clear recipient', 'Clear token']) {
+			expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true);
+		}
+		expect(screen.getByRole<HTMLButtonElement>('switch', { name: 'Telegram notifications' }).disabled).toBe(true);
+		expect(clearTelegramRecipient).toHaveBeenCalledOnce();
+	});
+
 	it('shows the token validation error code when saving fails', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot({ version: 1 }));
@@ -1189,7 +1249,7 @@ describe('remote settings sections', () => {
 		await fireEvent.input(input, { target: { value: 'bad-token' } });
 		await fireEvent.click(screen.getByRole('button', { name: /save token/i }));
 
-		expect(saveTelegramBotToken).toHaveBeenCalledWith('bad-token');
+		expect(saveTelegramBotToken).toHaveBeenCalledWith('bad-token', expect.any(Number));
 		expect(
 			await screen.findByText(
 				'Telegram token test failed: Unauthorized (telegram_token_test_failed)',

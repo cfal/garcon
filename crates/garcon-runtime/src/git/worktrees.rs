@@ -417,6 +417,7 @@ pub async fn create_worktree(options: &CreateWorktreeOptions) -> ExecutorResult<
 
 pub async fn remove_worktree(options: &RemoveWorktreeOptions) -> ExecutorResult<GitMutationResult> {
     assert_git_repository(&options.project_path, None).await?;
+    super::operation_context::assert_git_tree_unprotected(&options.worktree_path).await?;
     let mut argv = args(["worktree", "remove"]);
     if options.force == Some(true) {
         argv.push("--force".into());

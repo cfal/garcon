@@ -22,7 +22,7 @@ describe('workspace event routing over the socket', () => {
 			executors: new ExecutorsStore(),
 			preambles: { refreshIfLoaded: vi.fn() },
 			preambleSelections: { publish: vi.fn() },
-			remoteSettings: { applySnapshot: vi.fn() },
+			remoteSettings: { applyBroadcast: vi.fn() },
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
 			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations,
@@ -79,7 +79,7 @@ describe('workspace event routing over the socket', () => {
 				chatId: '1700000000000001',
 				revision: 3,
 			});
-			expect(targets.remoteSettings.applySnapshot).toHaveBeenCalledExactlyOnceWith(snapshot);
+			expect(targets.remoteSettings.applyBroadcast).toHaveBeenCalledExactlyOnceWith(snapshot);
 			expect(targets.scheduledPrompts.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(receivedTicket).toHaveBeenCalledExactlyOnceWith({ kind: 'collection', revision: 4 });
@@ -154,7 +154,7 @@ describe('workspace workflow invalidation socket ordering', () => {
 			executors: { applySnapshot: () => undefined },
 			preambles: { refreshIfLoaded: async () => undefined },
 			preambleSelections: { publish: () => undefined },
-			remoteSettings: { applySnapshot: (snapshot) => snapshot },
+			remoteSettings: { applyBroadcast: (snapshot) => snapshot },
 			scheduledPrompts: { refreshIfLoaded: async () => undefined },
 			snippets: { refreshIfLoaded: async () => undefined },
 			ticketsInvalidations: { publish: () => undefined },

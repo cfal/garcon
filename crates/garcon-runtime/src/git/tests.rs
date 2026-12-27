@@ -16,6 +16,8 @@ mod mutation;
 #[cfg(unix)]
 mod network_options;
 #[cfg(unix)]
+mod protected_paths;
+#[cfg(unix)]
 mod push;
 mod read;
 mod refs;

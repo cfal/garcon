@@ -61,6 +61,7 @@ it('keeps only safe positive provider revisions with a usable endpoint', () => {
 		defaultModel: 'a',
 		supportsImages: false,
 		hasApiKey: true,
+		configuredHeaderNames: [],
 	};
 	const provider = {
 		id: 'provider',

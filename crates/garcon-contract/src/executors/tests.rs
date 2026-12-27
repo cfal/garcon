@@ -192,6 +192,7 @@ fn certificate_verification_opt_out_is_explicit_and_only_applies_to_the_dialing_
             connection_url: Some("wss://worker.test/executor#secret=synthetic".to_owned()),
             no_tls: false,
             allow_unverified_tls: Some(true),
+            expected_revision: None,
         }),
     };
     assert_eq!(
@@ -269,6 +270,7 @@ fn connection_updates_permit_an_omitted_url_but_reject_empty_or_malformed_url_fi
                     connection_url: None,
                     no_tls: true,
                     allow_unverified_tls: None,
+                    expected_revision: None,
                 }),
             })
         );
@@ -548,6 +550,7 @@ fn typed_executor_requests_accept_what_each_cross_field_rule_allows() {
                 connection_url: None,
                 no_tls: true,
                 allow_unverified_tls: Some(allow_unverified_tls),
+                expected_revision: None,
             })
         );
     }
@@ -734,13 +737,19 @@ fn typed_executor_requests_serialize_to_bodies_the_stored_configuration_parsers_
     );
     let update = json!({
         "label": " Worker ", "enabled": false, "allowControllerCli": true, "allowExecutorManagement": true,
-        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": false },
+        "connection": { "direction": "controller-connects", "connectionUrl": URL, "noTls": true, "allowUnverifiedTls": false, "expectedRevision": "synthetic-revision" },
     });
     let request = read::<UpdateExecutorRequest>(&update).unwrap();
     assert_eq!(
         parse_update_executor_request(&serde_json::to_value(&request).unwrap()),
         Some(request)
     );
+    for revision in [json!(null), json!({}), json!(1)] {
+        let mut invalid = update.clone();
+        invalid["connection"]["expectedRevision"] = revision;
+        assert_eq!(parse_update_executor_request(&invalid), None);
+        read::<UpdateExecutorRequest>(&invalid).unwrap_err();
+    }
 }
 
 fn snapshot(value: &Value) -> Option<ExecutorSnapshot> {

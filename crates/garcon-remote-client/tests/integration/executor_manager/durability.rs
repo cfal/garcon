@@ -262,7 +262,9 @@ impl Live {
             ExecutorManagerOptions {
                 config: config.clone(),
                 remote_factory: factory.clone(),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("executor-manager-durability-test")),
             },
             Rc::new(Runtime::new("local", ExecutorAvailability::Ready)),

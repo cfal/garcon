@@ -236,8 +236,8 @@ async fn environment_reads_and_credentials_are_bound_to_the_injected_host() {
             assert_eq!(request.reference.endpoint_id, "endpoint-1");
             assert!(request.signal.is_cancelled());
             Ok(Some(AgentResolvedCredential {
-                kind: "bearer".into(),
-                value: "synthetic credential".into(),
+                api_key: "synthetic credential".into(),
+                headers: Default::default(),
             }))
         })
     });
@@ -286,7 +286,7 @@ async fn environment_reads_and_credentials_are_bound_to_the_injected_host() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(credential.value, "synthetic credential");
+    assert_eq!(credential.api_key, "synthetic credential");
 }
 
 #[cfg(unix)]

@@ -7,7 +7,7 @@
       "name": "test-unconfigured",
       "http": {
         "method": "POST",
-        "path": "/api/v1/app/telegram/test",
+        "path": "/api/v1/app/telegram/test?expectedRevision=0",
         "json": {}
       }
     },
@@ -43,7 +43,7 @@
       "name": "link-unconfigured",
       "http": {
         "method": "POST",
-        "path": "/api/v1/app/telegram/recipient/link",
+        "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0",
         "json": {}
       }
     },
@@ -59,21 +59,21 @@
       "name": "clear-recipient",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/app/telegram/recipient"
+        "path": "/api/v1/app/telegram/recipient?expectedRevision=0"
       }
     },
     {
       "name": "clear-token",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/app/telegram/token"
+        "path": "/api/v1/app/telegram/token?expectedRevision=1"
       }
     },
     {
       "name": "link-after-clear",
       "http": {
         "method": "POST",
-        "path": "/api/v1/app/telegram/recipient/link",
+        "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2",
         "json": {}
       }
     },
@@ -89,7 +89,7 @@
       "name": "test-after-clear",
       "http": {
         "method": "POST",
-        "path": "/api/v1/app/telegram/test",
+        "path": "/api/v1/app/telegram/test?expectedRevision=2",
         "json": {}
       }
     },

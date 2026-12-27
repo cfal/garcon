@@ -1,7 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "telegram": {
-    "botToken": "fixture-token",
+    "botTokenCredential": {
+      "generation": "GENERATION"
+    },
     "botId": 123,
     "botUsername": "garcon_bot",
     "botFirstName": "Garcon",
@@ -10,6 +12,7 @@
     "chatId": "1234",
     "pendingLinkCode": "",
     "pendingLinkCreatedAt": "",
-    "updateOffset": 7
+    "updateOffset": 7,
+    "revision": 1
   }
 }

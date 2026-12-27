@@ -183,6 +183,7 @@ async fn paginated_github_lists_retain_their_detail_budget_on_local_and_remote()
         let project = &fixture.project;
         let local_budgets = Rc::new(RefCell::new(Vec::new()));
         let local = GitRuntime::new(GitRuntimeOptions {
+            protected_roots: Default::default(),
             scope: GitExecutorScope { executor_id: "local".into(), instance_id: "synthetic".into() },
             project_base_path: project.clone(),
             child_environment: Some(project_environment(project)),

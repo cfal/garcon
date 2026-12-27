@@ -24,7 +24,8 @@ use tokio_util::sync::CancellationToken;
 use super::comparison_errors::is_expected_missing_git_result;
 use super::git_domain_error::GitDomainError;
 use super::operation_context::{
-    assert_git_working_path, is_git_cancellation, mark_git_mutation_dispatched,
+    assert_git_pathspecs_unprotected, assert_git_working_path, git_protected_paths,
+    is_git_cancellation, mark_git_mutation_dispatched, protected_path,
 };
 use super::pathspecs::{chunk_git_pathspecs, literal_git_pathspec};
 use super::porcelain_status::parse_porcelain_v1_z;
@@ -483,6 +484,17 @@ pub async fn collect_commit_message_diff_context(
     run: &impl AsyncFn(&str, Vec<String>, GitCommandOptions) -> ExecutorResult<GitCommandResult>,
 ) -> ExecutorResult<String> {
     let mut context = String::new();
+    let protected = match git_protected_paths(project).await {
+        Ok(protected) => protected,
+        Err(error) if signal.is_some_and(CancellationToken::is_cancelled) => return Err(error),
+        Err(_) => {
+            create_logger("git:status").error("Failed to resolve the staged diff repository");
+            return Ok(context);
+        }
+    };
+    if protected.covers_everything() {
+        return Ok(context);
+    }
     for chunk in chunk_git_pathspecs(files) {
         let mut argv = args([
             "diff",
@@ -493,6 +505,7 @@ pub async fn collect_commit_message_diff_context(
             "--",
         ]);
         argv.extend(chunk.iter().cloned());
+        argv.extend(protected.exclusions());
         let mut opts = readonly(signal);
         opts.max_stdout_bytes = Some(320_000);
         opts.truncate_stdout = Some(true);
@@ -538,6 +551,7 @@ pub async fn get_status(project: &str) -> ExecutorResult<GitStatus> {
         resolve_status_branch(project),
         run_git(project, args(["status", "--porcelain", "-z", "-uall"]), readonly(None)),
     )?;
+    let protected = git_protected_paths(project).await?;
     let mut status = GitStatus {
         branch,
         has_commits,
@@ -549,6 +563,7 @@ pub async fn get_status(project: &str) -> ExecutorResult<GitStatus> {
     for entry in parse_porcelain_v1_z(&output.stdout) {
         let (index, worktree) = (entry.index_status, entry.work_tree_status);
         if entry.path.is_empty()
+            || protected.contains(&entry.path)
             || [index, worktree]
                 .iter()
                 .any(|code| matches!(code, 'R' | 'C'))
@@ -571,6 +586,38 @@ pub async fn get_status(project: &str) -> ExecutorResult<GitStatus> {
     Ok(status)
 }
 
+pub(super) async fn assert_index_unprotected(
+    project: &str,
+    protected: &super::operation_context::GitProtectedPaths,
+) -> ExecutorResult<()> {
+    if protected.covers_everything() {
+        return Err(protected_path().into());
+    }
+    let inclusions = protected.inclusions();
+    if inclusions.is_empty() {
+        return Ok(());
+    }
+    let mut diff = args([
+        "diff",
+        "--cached",
+        "--name-only",
+        "--no-renames",
+        "--no-relative",
+        "-z",
+        "--",
+    ]);
+    diff.extend(inclusions);
+    let staged = run_git(project, diff, readonly(None)).await?;
+    if staged
+        .stdout
+        .split('\0')
+        .any(|path| !path.is_empty() && protected.contains(path))
+    {
+        return Err(protected_path().into());
+    }
+    Ok(())
+}
+
 pub async fn initial_commit(project: &str) -> ExecutorResult<GitMutationResult> {
     assert_git_repository(project, None).await?;
     match run_git(project, args(["rev-parse", "HEAD"]), readonly(None)).await {
@@ -583,7 +630,15 @@ pub async fn initial_commit(project: &str) -> ExecutorResult<GitMutationResult> 
         Err(error) if error.is::<GitDomainError>() => return Err(error),
         Err(_) => {}
     }
-    run_git(project, args(["add", "."]), GitCommandOptions::default()).await?;
+    let protected = git_protected_paths(project).await?;
+    if protected.covers_everything() {
+        return Err(protected_path().into());
+    }
+    assert_index_unprotected(project, &protected).await?;
+    let mut add = args(["add", "--", "."]);
+    add.extend(protected.exclusions());
+    run_git(project, add, GitCommandOptions::default()).await?;
+    assert_index_unprotected(project, &protected).await?;
     let output = run_git(
         project,
         args(["commit", "-m", "Initial commit"]),
@@ -614,11 +669,19 @@ pub async fn commit(
             return Err(invalid("Pathspecs must resolve inside the project root.").into());
         }
     }
+    assert_git_pathspecs_unprotected(project, &request.files).await?;
     with_repository_mutation(lock, project, || async {
+        let protected = git_protected_paths(project).await?;
+        let exclusions = protected.exclusions();
         if !requires_whole_index_commit(project).await? {
-            let result =
-                commit_selected_files(project, &request.message, &request.files, index_environment)
-                    .await?;
+            let result = commit_selected_files(
+                project,
+                &request.message,
+                &request.files,
+                &exclusions,
+                index_environment,
+            )
+            .await?;
             return Ok(GitCommitResult {
                 success: true,
                 output: result.output,
@@ -626,14 +689,13 @@ pub async fn commit(
                 index_synchronized: result.index_synchronized,
             });
         }
+        assert_index_unprotected(project, &protected).await?;
         for file in &request.files {
-            run_git(
-                project,
-                args(["add", "--", &literal_git_pathspec(file)]),
-                GitCommandOptions::default(),
-            )
-            .await?;
+            let mut add = args(["add", "--", &literal_git_pathspec(file)]);
+            add.extend_from_slice(&exclusions);
+            run_git(project, add, GitCommandOptions::default()).await?;
         }
+        assert_index_unprotected(project, &protected).await?;
         let output = run_git(
             project,
             args(["commit", "-m", &request.message]),
@@ -966,6 +1028,7 @@ pub async fn delete_untracked(request: &FileOptions) -> ExecutorResult<GitMutati
     let file = &request.file;
     assert_git_repository(project, None).await?;
     let path = resolve_path_within_project(project, file)?;
+    assert_git_pathspecs_unprotected(project, &[file]).await?;
     if path == resolve_path_within_project(project, ".")? {
         return Err(
             invalid("The project directory cannot be deleted as an untracked file.").into(),
@@ -1025,6 +1088,7 @@ pub async fn commit_index(
     let project = &request.project_path;
     assert_git_repository(project, None).await?;
     with_repository_mutation(lock, project, || async {
+        assert_index_unprotected(project, &git_protected_paths(project).await?).await?;
         let output = run_git(
             project,
             args(["commit", "-m", &request.message]),
@@ -1036,10 +1100,14 @@ pub async fn commit_index(
     .await
 }
 
-fn pathspec_stdin(paths: &[String]) -> String {
+fn pathspec_stdin(paths: &[String], exclusions: Vec<String>) -> String {
     let mut input = String::new();
-    for path in paths {
-        input.push_str(&literal_git_pathspec(path));
+    for pathspec in paths
+        .iter()
+        .map(|path| literal_git_pathspec(path))
+        .chain(exclusions)
+    {
+        input.push_str(&pathspec);
         input.push('\0');
     }
     input
@@ -1060,24 +1128,40 @@ pub async fn stage_paths(request: &StagePathsOptions) -> ExecutorResult<GitMutat
         }
         resolve_path_within_project(project, path)?;
     }
-    let argv = match request.mode {
-        GitStageMode::Stage => args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
-        GitStageMode::Unstage => args([
-            "reset",
-            "-q",
-            "HEAD",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ]),
-    };
+    match request.mode {
+        GitStageMode::Stage => {
+            assert_git_pathspecs_unprotected(project, &request.paths).await?;
+            stage_admitted_paths(project, &request.paths).await?;
+        }
+        GitStageMode::Unstage => {
+            run_git_with_stdin(
+                project,
+                args([
+                    "reset",
+                    "-q",
+                    "HEAD",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ]),
+                pathspec_stdin(&request.paths, Vec::new()),
+                GitCommandOptions::default(),
+            )
+            .await?;
+        }
+    }
+    Ok(success(None))
+}
+
+pub(super) async fn stage_admitted_paths(project: &str, paths: &[String]) -> ExecutorResult<()> {
+    let exclusions = git_protected_paths(project).await?.exclusions();
     run_git_with_stdin(
         project,
-        argv,
-        pathspec_stdin(&request.paths),
+        args(["add", "--pathspec-from-file=-", "--pathspec-file-nul"]),
+        pathspec_stdin(paths, exclusions),
         GitCommandOptions::default(),
     )
     .await?;
-    Ok(success(None))
+    Ok(())
 }
 
 pub async fn revert_commit(request: &RevertCommitOptions) -> ExecutorResult<GitMutationResult> {

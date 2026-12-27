@@ -23,7 +23,7 @@ export async function prepareDelegatedHistory(fixture: IntegrationFixture): Prom
   const provider = await fixture.client.post<ApiProviderCatalogEntry>('/api/v1/api-providers', {
     templateId: 'custom', label: 'Synthetic startup compaction', endpoint: {
       protocol: 'openai-compatible', baseUrl: `${fixture.fakeProviders.openAi.baseUrl}/v1`,
-      apiKey: INTEGRATION_OPENAI_API_KEY, capabilities: { chatCompletions: true, responses: false },
+      apiKey: { action: 'replace', value: INTEGRATION_OPENAI_API_KEY }, capabilities: { chatCompletions: true, responses: false },
       defaultModel: COMPACTION_MODEL, models: [{ value: COMPACTION_MODEL, label: 'Synthetic summary' }],
       supportsImages: false, modelDiscovery: 'none',
     },

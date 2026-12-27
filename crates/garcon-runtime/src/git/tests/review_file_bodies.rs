@@ -29,6 +29,7 @@ impl Fixture {
     async fn new() -> Self {
         let repo = GitFixture::with_commit().await;
         let git = GitRuntime::new(GitRuntimeOptions {
+            protected_roots: Default::default(),
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: "review-bodies".into(),

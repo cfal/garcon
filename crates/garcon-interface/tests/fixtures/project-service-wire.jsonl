@@ -3,8 +3,8 @@
 "reconnecting"
 "offline"
 "disposed"
-{"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","modelDiscovery":"openai-models"}
-{"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","apiKey":"","modelDiscovery":"openai-models"}
+{"target":{"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","modelDiscovery":"openai-models"},"credential":{"kind":"none"}}
+{"target":{"proxy":{"mode":"direct"},"protocol":"openai-compatible","baseUrl":"https://example.invalid/v1","modelDiscovery":"openai-models"},"credential":{"kind":"saved","reference":{"kind":"api-provider-endpoint","apiProviderId":"synthetic","endpointId":"synthetic_openai","revision":2}}}
 {"projectPath":"/work/app","includeGitRepository":false}
 {"projectPath":"/work/app"}
 {"resolution":{"kind":"available","effectiveProjectKey":"/work/app"},"isGitRepository":true}

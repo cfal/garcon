@@ -75,7 +75,10 @@ export interface RemoteTelegramStatus {
   recipientDisplayName: string | null;
   recipientLinked: boolean;
   pendingLink: boolean;
-  linkUrl: string | null;
+  pendingLinkId?: string;
+  revision?: number;
+  storageUnavailable?: boolean;
+  botTokenUnreadable?: boolean;
 }
 
 export interface RemoteUiSettings {
@@ -242,6 +245,7 @@ export interface UpdateRemoteSettingsInput {
   };
   ui?: Partial<RemoteUiSettings>;
   paths?: RemotePathSettingsPatch;
+  expectedTelegramRevision?: number;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -705,18 +709,20 @@ function normalizeRemoteTelegramStatus(value: unknown): RemoteTelegramStatus | n
   if (typeof raw.botTokenAvailable !== 'boolean') return null;
   if (typeof raw.recipientLinked !== 'boolean') return null;
   if (typeof raw.pendingLink !== 'boolean') return null;
+  if (raw.pendingLinkId !== undefined && raw.pendingLinkId !== null && typeof raw.pendingLinkId !== 'string') return null;
+  if (raw.revision !== undefined && raw.revision !== null && !(Number.isSafeInteger(raw.revision) && (raw.revision as number) >= 0)) return null;
+  if (raw.storageUnavailable !== undefined && raw.storageUnavailable !== null && typeof raw.storageUnavailable !== 'boolean') return null;
+  if (raw.botTokenUnreadable !== undefined && raw.botTokenUnreadable !== null && typeof raw.botTokenUnreadable !== 'boolean') return null;
 
   const botUsername = normalizeNullableString(raw.botUsername);
   const botFirstName = normalizeNullableString(raw.botFirstName);
   const recipientUsername = normalizeNullableString(raw.recipientUsername);
   const recipientDisplayName = normalizeNullableString(raw.recipientDisplayName);
-  const linkUrl = normalizeNullableString(raw.linkUrl);
 
   if (botUsername === null && raw.botUsername !== undefined && raw.botUsername !== null) return null;
   if (botFirstName === null && raw.botFirstName !== undefined && raw.botFirstName !== null) return null;
   if (recipientUsername === null && raw.recipientUsername !== undefined && raw.recipientUsername !== null) return null;
   if (recipientDisplayName === null && raw.recipientDisplayName !== undefined && raw.recipientDisplayName !== null) return null;
-  if (linkUrl === null && raw.linkUrl !== undefined && raw.linkUrl !== null) return null;
 
   return {
     botTokenAvailable: raw.botTokenAvailable,
@@ -726,7 +732,10 @@ function normalizeRemoteTelegramStatus(value: unknown): RemoteTelegramStatus | n
     recipientDisplayName,
     recipientLinked: raw.recipientLinked,
     pendingLink: raw.pendingLink,
-    linkUrl,
+    ...(typeof raw.pendingLinkId === 'string' ? { pendingLinkId: raw.pendingLinkId } : {}),
+    ...(typeof raw.revision === 'number' && raw.revision > 0 ? { revision: raw.revision } : {}),
+    ...(raw.storageUnavailable === true ? { storageUnavailable: true } : {}),
+    ...(raw.botTokenUnreadable === true ? { botTokenUnreadable: true } : {}),
   };
 }
 

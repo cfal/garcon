@@ -8,6 +8,7 @@ use garcon_contract::{
         HIDDEN_BASH_COMMAND_PATTERN_MAX_COUNT, HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH,
         parse_hidden_bash_command_patterns,
     },
+    js_safe_u64::JsSafeU64,
     settings::{
         APP_TITLE_MAX_LENGTH, CliSearchFeatures, CliSearchSettings, GENERATION_UI_SETTING_KEYS,
         generation_selection_executor_error, normalize_agent_switch_compaction_ui_settings,
@@ -56,6 +57,8 @@ struct SettingsInput {
     ui: Value,
     #[serde(deserialize_with = "supplied")]
     features: Option<Value>,
+    #[serde(rename = "expectedTelegramRevision")]
+    expected_telegram_revision: Value,
 }
 
 #[derive(Deserialize, Default)]
@@ -119,6 +122,7 @@ fn section<'de, T: Deserialize<'de>>(input: &'de Value) -> Option<T> {
 struct Patch {
     paths: Option<Map<String, Value>>,
     ui: Option<Map<String, Value>>,
+    telegram_enabled_at: Option<u64>,
     transcript_search: Option<bool>,
 }
 
@@ -133,6 +137,7 @@ pub(super) async fn apply(
     let Patch {
         paths,
         ui,
+        telegram_enabled_at,
         transcript_search,
     } = match parse(input) {
         Ok(patch) => patch,
@@ -141,6 +146,11 @@ pub(super) async fn apply(
                 .into_response();
         }
     };
+    let telegram_admission = ui
+        .as_ref()
+        .and_then(|ui| ui.get("notifications"))
+        .is_some_and(|notifications| notifications["telegram"].is_object())
+        .then(|| host.admit_telegram_change());
     if let Some(ui) = &ui {
         host.assert_generation_selections_supported(ui).await?;
     }
@@ -152,6 +162,7 @@ pub(super) async fn apply(
     let reply_settings = settings.clone();
     let rejected = context
         .workspace_write(async move {
+            let _telegram_admission = telegram_admission;
             if let Some(enabled) = transcript_search {
                 match mutation_host.set_search_enabled(enabled).await {
                     Ok(()) => (),
@@ -169,8 +180,14 @@ pub(super) async fn apply(
                     Err(SearchSettingsError::Other(error)) => return Err(error),
                 }
             }
-            if let Some(ui) = ui {
-                settings.set_ui_settings(&ui).await?;
+            match (ui, telegram_enabled_at) {
+                (Some(ui), Some(revision)) => {
+                    mutation_host.enable_telegram(revision, &ui).await?;
+                }
+                (Some(ui), None) => {
+                    settings.set_ui_settings(&ui).await?;
+                }
+                (None, _) => {}
             }
             if let Some(paths) = &paths {
                 settings.set_path_settings(paths).await?;
@@ -238,6 +255,20 @@ fn parse(input: Value) -> Result<Patch, InvalidPatch> {
         return Err(InvalidPatch::settings(error));
     }
     let ui = sanitize_ui_patch(input.ui)?;
+    let telegram_enabled_at = if ui
+        .as_ref()
+        .and_then(|ui| ui.get("notifications"))
+        .is_some_and(|notifications| notifications["telegram"]["enabled"] == true)
+    {
+        let revision = JsSafeU64::deserialize(&input.expected_telegram_revision).map_err(|_| {
+            InvalidPatch::settings(
+                "expectedTelegramRevision is required to enable Telegram notifications",
+            )
+        })?;
+        Some(revision.get())
+    } else {
+        None
+    };
     let mut transcript_search = None;
     if let Some(features) = input.features {
         let invalid_search =
@@ -253,9 +284,15 @@ fn parse(input: Value) -> Result<Patch, InvalidPatch> {
             transcript_search = Some(search.enabled);
         }
     }
+    if telegram_enabled_at.is_some() && transcript_search.is_some() {
+        return Err(InvalidPatch::settings(
+            "Telegram notifications cannot be enabled together with feature settings",
+        ));
+    }
     Ok(Patch {
         paths,
         ui,
+        telegram_enabled_at,
         transcript_search,
     })
 }

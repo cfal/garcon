@@ -878,12 +878,15 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
             vec![MISSING, MISSING],
             Some((
                 false,
-                "Synthetic provider API error 404: missing checkpoint",
+                "Synthetic provider API error 404 (previous_response_not_found)",
             )),
         ),
         (
             vec![PARTIAL],
-            Some((true, "Synthetic provider stream error: lost after output")),
+            Some((
+                true,
+                "Synthetic provider stream error: Responses stream returned an error. (previous_response_not_found)",
+            )),
         ),
     ] {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -969,6 +972,63 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
 }
 
 #[tokio::test]
+async fn responses_failures_never_retain_a_credential_reported_as_an_error_code() {
+    const TEST: &str = "provider_http_tests::responses_failures_never_retain_a_credential_reported_as_an_error_code";
+    const CANARY: &str = "sk-synthetic-responses-canary-5b80";
+    if env::var_os(MODE).is_none() {
+        run_child(child_command(TEST, "isolated", "")).await;
+        return;
+    }
+    let error = json!({"code": CANARY, "message": CANARY, "type": CANARY});
+    for (status, media_type, payload) in [
+        (
+            "401 Unauthorized",
+            "application/json",
+            json!({"error": error}).to_string(),
+        ),
+        (
+            "200 OK",
+            "application/json",
+            json!({"status": "failed", "error": error}).to_string(),
+        ),
+        (
+            "200 OK",
+            "application/json",
+            json!({"status": "failed", "status_details": {"error": error}}).to_string(),
+        ),
+        (
+            "200 OK",
+            "text/event-stream",
+            format!("data: {}\n\n", json!({"type": "error", "error": error})),
+        ),
+        (
+            "200 OK",
+            "text/event-stream",
+            format!(
+                "data: {}\n\n",
+                json!({"type": "response.failed", "response": {"error": error}})
+            ),
+        ),
+    ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            take_request(&mut socket).await;
+            reply(&mut socket, status, media_type, &payload).await;
+        };
+        let (result, ()) = tokio::join!(
+            query("responses", url, ProviderProxyPolicy::Inherit),
+            server
+        );
+        let failure = result.unwrap_err();
+        let published = format!("{failure} {failure:?}");
+        assert!(published.contains("Synthetic provider"), "{published}");
+        assert!(!published.contains(CANARY), "{published}");
+    }
+}
+
+#[tokio::test]
 async fn accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_errors() {
     const TEST: &str = "provider_http_tests::accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_errors";
     if env::var_os(MODE).is_none() {
@@ -1031,7 +1091,12 @@ async fn accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_er
             (
                 "text/event-stream",
                 error_reply.as_str(),
-                Err("Synthetic provider stream error: provider failed".to_owned()),
+                Err(if kind == "responses" {
+                    "Synthetic provider stream error: Responses stream returned an error."
+                        .to_owned()
+                } else {
+                    "Synthetic provider stream error".to_owned()
+                }),
             ),
         ] {
             let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

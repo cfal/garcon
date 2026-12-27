@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 142;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 143;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -268,6 +268,7 @@ declare_rpc_methods! {
     CliUpdatesStartUpdate = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
     AgentProxyResolve = "agentProxy.resolve", Session, Fixed(Primary);
     CredentialsResolve = "credentials.resolve", Session, Fixed(Primary);
+    CredentialsResolveDiscovery = "credentials.resolveDiscovery", Session, Fixed(Primary);
     CallsReconcile = "calls.reconcile", Session, CallingLane;
     TerminalsList = "terminals.list", Session, Fixed(Primary);
     TerminalsCreate = "terminals.create", Session, Fixed(Primary);

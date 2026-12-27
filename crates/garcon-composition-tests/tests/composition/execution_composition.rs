@@ -198,7 +198,7 @@ async fn options(
         executor_config,
         provider_access,
         local: Some(LocalExecutor::Managed(local)),
-        resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
+        credentials: Rc::new(garcon_remote_client::executor_manager::DeniedExecutorCredentials),
     }
 }
 

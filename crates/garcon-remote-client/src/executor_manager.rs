@@ -1,7 +1,12 @@
+mod credentials;
 mod local;
 mod remote;
 mod snapshot_wire;
 
+pub use credentials::{
+    ApiProviderCredentialAuthority, DeniedExecutorCredentials, DiscoveryGrant,
+    ExecutorCredentialAuthority,
+};
 pub use snapshot_wire::ExecutorSnapshotWire;
 
 use std::{
@@ -42,7 +47,6 @@ use garcon_interface::{
         ExecutionProjectInspectRequest, ExecutionProjectService, ExecutionRuntimeApi,
         ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
     },
-    host::{AgentResolveCredentialRequest, AgentResolvedCredential},
     integration::AgentIntegration,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
@@ -72,18 +76,11 @@ type ChangedListener = dyn Fn();
 type AvailabilityListener = dyn Fn(&str, ExecutorAvailability);
 type AssertExecutorAuthority = Rc<dyn Fn() -> Result<(), DomainError>>;
 pub(crate) type AssertExecutorConfig = Rc<dyn Fn(&str) -> ExecutionOperationResult<()>>;
-pub type ResolveExecutorCredential = Rc<
-    dyn Fn(
-        String,
-        Vec<ApiProtocol>,
-        AgentResolveCredentialRequest,
-    ) -> LocalBoxFuture<'static, ExecutorResult<Option<AgentResolvedCredential>>>,
->;
 
 pub struct ExecutorManagerOptions {
     pub config: Rc<ExecutorConfigStore>,
     pub remote_factory: Rc<dyn RemoteExecutorFactory>,
-    pub resolve_credential: ResolveExecutorCredential,
+    pub credentials: Rc<dyn ExecutorCredentialAuthority>,
     pub logger: Rc<dyn Logger>,
 }
 
@@ -242,7 +239,8 @@ pub struct ExecutorManager {
     cli_settings: RefCell<Option<Rc<garcon_stores::settings::SettingsStore>>>,
     guards: RefCell<ExecutorConfigGuards>,
     remote_factory: Rc<dyn RemoteExecutorFactory>,
-    resolve_credential: ResolveExecutorCredential,
+    credentials: Rc<dyn ExecutorCredentialAuthority>,
+    discovery_grants: Rc<credentials::DiscoveryGrants>,
     logger: Rc<dyn Logger>,
 }
 
@@ -315,7 +313,8 @@ impl ExecutorManager {
                 cli_settings: RefCell::default(),
                 guards: RefCell::default(),
                 remote_factory: options.remote_factory,
-                resolve_credential: options.resolve_credential,
+                credentials: options.credentials,
+                discovery_grants: Rc::default(),
                 logger: options.logger,
             }
         });
@@ -773,7 +772,7 @@ impl ExecutorManager {
     pub fn create(
         self: &Rc<Self>,
         request: Value,
-        public_base: Option<String>,
+        public_base: Option<garcon_stores::executors::config_store::ExecutorPublicBase>,
         assert_current: Option<AssertExecutorAuthority>,
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, _| async move {
@@ -805,13 +804,24 @@ impl ExecutorManager {
         request: Value,
         assert_current: Option<AssertExecutorAuthority>,
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
+        self.update_with_public_base(id, request, None, assert_current)
+    }
+
+    pub fn update_with_public_base(
+        self: &Rc<Self>,
+        id: String,
+        request: Value,
+        public_base: Option<garcon_stores::executors::config_store::DerivedPublicBase>,
+        assert_current: Option<AssertExecutorAuthority>,
+    ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, changing| async move {
             let owner = manager.clone();
             Ok(manager
                 .config
-                .update(
+                .update_with_public_base(
                     id,
                     request,
+                    public_base,
                     Some(Box::new(move |previous, next| {
                         if !same_connector(previous, next) {
                             owner.require_idle(&previous.id, &changing)?;
@@ -1050,6 +1060,25 @@ impl ExecutorManager {
 
     fn entry(&self, id: &str) -> Option<Rc<ManagedRemote>> {
         self.remotes.borrow().get(id).cloned()
+    }
+
+    pub fn grant_discovery_credential(
+        &self,
+        executor_id: &str,
+        target: &garcon_interface::execution_runtime::ApiProviderDiscoveryTarget,
+        key: garcon_base::sensitive::SensitiveString,
+    ) -> Result<DiscoveryGrant, DomainError> {
+        let link = if executor_id == LOCAL_EXECUTOR_ID {
+            self.local.link()
+        } else {
+            self.entry(executor_id).and_then(|entry| entry.link())
+        };
+        let primary = link
+            .and_then(|link| link.current())
+            .filter(|_| !self.disposed.get() && self.is_ready(executor_id))
+            .ok_or_else(unavailable)?;
+        self.discovery_grants
+            .issue(executor_id, &primary.id, target, key)
     }
 
     pub fn known_agent_support(&self, agent_id: &str, executor_id: Option<&str>) -> Option<bool> {

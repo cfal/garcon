@@ -32,7 +32,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -751,7 +750,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -1275,7 +1273,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -1591,7 +1588,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -1728,7 +1724,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -1839,7 +1834,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -1950,7 +1944,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2061,7 +2054,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2172,7 +2164,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2283,7 +2274,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2394,7 +2384,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2507,7 +2496,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2622,7 +2610,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2739,7 +2726,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2821,6 +2807,32 @@
       "noise": []
     },
     {
+      "name": "settings-put-notifications-telegram-enable-unconfigured",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Connect a Telegram bot and recipient before enabling notifications",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/app/settings"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
       "name": "settings-put-ui",
       "expected": {
         "body": {
@@ -2852,7 +2864,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -2881,7 +2892,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "bottom",
@@ -2990,7 +3001,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -3019,7 +3029,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "bottom",
@@ -3127,7 +3137,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -3156,7 +3165,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -3281,7 +3290,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -3310,7 +3318,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -3434,7 +3442,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -3463,7 +3470,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -3586,7 +3593,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -3615,7 +3621,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -3740,7 +3746,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -3769,7 +3774,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -3893,7 +3898,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -3922,7 +3926,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -4071,7 +4075,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -4105,7 +4108,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -4256,7 +4259,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -4292,7 +4294,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -4416,7 +4418,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -4451,7 +4452,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -4575,7 +4576,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -4610,7 +4610,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -4693,6 +4693,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -4707,7 +4711,7 @@
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -4742,7 +4746,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -4751,7 +4754,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {
@@ -4976,7 +4979,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -5381,7 +5384,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -5416,7 +5418,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -5538,7 +5540,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -5574,7 +5575,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -5698,7 +5699,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -5734,7 +5734,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -6268,7 +6268,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2176",
+          "content-length": "2162",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -6346,7 +6346,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -6382,7 +6381,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -6543,7 +6542,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -6579,7 +6577,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -8003,7 +8001,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -8039,7 +8036,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -8241,7 +8238,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -8277,7 +8273,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -8479,7 +8475,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -8515,7 +8510,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -8717,7 +8712,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -8753,7 +8747,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -8955,7 +8949,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -8991,7 +8984,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -9193,7 +9186,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -9229,7 +9221,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -9431,7 +9423,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -9467,7 +9458,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -9669,7 +9660,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -9705,7 +9695,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -9907,7 +9897,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -9943,7 +9932,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -10145,7 +10134,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -10181,7 +10169,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -10383,7 +10371,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -10419,7 +10406,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -10621,7 +10608,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -10657,7 +10643,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -10859,7 +10845,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -10895,7 +10880,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -11097,7 +11082,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -11133,7 +11117,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -11335,7 +11319,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -11371,7 +11354,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -11573,7 +11556,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -11609,7 +11591,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -11811,7 +11793,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -11847,7 +11828,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -12049,7 +12030,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -12085,7 +12065,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -12287,7 +12267,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -12323,7 +12302,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -12525,7 +12504,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -12561,7 +12539,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -12763,7 +12741,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -12799,7 +12776,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -13001,7 +12978,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -13037,7 +13013,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -13239,7 +13215,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -13275,7 +13250,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -13477,7 +13452,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -13513,7 +13487,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -13715,7 +13689,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -13751,7 +13724,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -13953,7 +13926,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -13989,7 +13961,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -14191,7 +14163,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -14227,7 +14198,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -14429,7 +14400,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -14465,7 +14435,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -14667,7 +14637,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -14703,7 +14672,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -14905,7 +14874,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -14941,7 +14909,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -15143,7 +15111,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -15179,7 +15146,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -15381,7 +15348,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -15417,7 +15383,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -15619,7 +15585,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -15655,7 +15620,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -15857,7 +15822,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -15893,7 +15857,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -16095,7 +16059,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -16131,7 +16094,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -16333,7 +16296,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -16369,7 +16331,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -16571,7 +16533,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -16607,7 +16568,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -16809,7 +16770,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -16845,7 +16805,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -17047,7 +17007,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -17083,7 +17042,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -17285,7 +17244,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -17321,7 +17279,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -17523,7 +17481,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -17559,7 +17516,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -17761,7 +17718,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -17797,7 +17753,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -17999,7 +17955,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -18035,7 +17990,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -18237,7 +18192,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -18273,7 +18227,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -18475,7 +18429,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -18511,7 +18464,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -18713,7 +18666,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -18749,7 +18701,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -18951,7 +18903,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -18987,7 +18938,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -19189,7 +19140,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -19225,7 +19175,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -19427,7 +19377,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -19463,7 +19412,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -19665,7 +19614,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -19701,7 +19649,244 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
+                  }
+                },
+                "pinnedInsertPosition": "top",
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "model": "medium"
+                },
+                "ticketChat": {
+                  "customPrompt": "Ticket {{ticket_id}}: {{ticket_title}}"
+                },
+                "unknownUiKey": "kept?"
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 19
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/app/settings"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "settings-put-notifications-telegram-enable-unconfigured~unauthenticated",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "PUT",
+          "path": "/api/v1/app/settings"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "settings-put-notifications-telegram-enable-unconfigured~forged-token",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "forged",
+          "method": "PUT",
+          "path": "/api/v1/app/settings"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "settings-put-notifications-telegram-enable-unconfigured~malformed-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/app/settings"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "settings-put-notifications-telegram-enable-unconfigured~non-ascii-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "{{projectDir}}",
+                "byExecutor": {
+                  "{{uuid1}}": {
+                    "defaultPath": "/srv/remote",
+                    "pinnedPaths": [
+                      "/srv/remote"
+                    ],
+                    "recentPaths": []
+                  }
+                },
+                "pinnedProjectPaths": [
+                  "  /srv/other  ",
+                  "{{projectDir}}"
+                ],
+                "recentProjectPaths": [
+                  "{{projectDir}}",
+                  "/srv/old"
+                ]
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "appIdentity": {
+                  "title": "Parity <b>&\"ü 雪 😀"
+                },
+                "appIdentityExtra": {
+                  "icon": "y",
+                  "title": "x"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "model": "medium",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "model": "medium",
+                  "thinkingMode": "none"
+                },
+                "hiddenBashCommandPatterns": [
+                  {
+                    "mode": "regex",
+                    "pattern": "^echo secret"
+                  },
+                  {
+                    "mode": "glob",
+                    "pattern": "build/*"
+                  }
+                ],
+                "notifications": {
+                  "telegram": {
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -19903,7 +20088,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -19939,7 +20123,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -20075,7 +20259,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2176",
+          "content-length": "2162",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -20153,7 +20337,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -20189,7 +20372,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -20350,7 +20533,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -20386,7 +20568,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -20586,7 +20768,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -20622,7 +20803,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -20824,7 +21005,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -20860,7 +21040,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -20996,7 +21176,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2176",
+          "content-length": "2162",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -21074,7 +21254,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -21110,7 +21289,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -21271,7 +21450,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -21307,7 +21485,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -21507,7 +21685,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -21543,7 +21720,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -21745,7 +21922,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -21781,7 +21957,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -21917,7 +22093,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2176",
+          "content-length": "2162",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -21995,7 +22171,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -22031,7 +22206,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -22192,7 +22367,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -22228,7 +22402,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -22428,7 +22602,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -22464,7 +22637,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -22666,7 +22839,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -22702,7 +22874,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -22904,7 +23076,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -22940,7 +23111,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -23142,7 +23313,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -23178,7 +23348,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -23380,7 +23550,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -23416,7 +23585,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -23618,7 +23787,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -23654,7 +23822,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -23790,7 +23958,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2176",
+          "content-length": "2162",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -23868,7 +24036,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -23904,7 +24071,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -24065,7 +24232,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -24101,7 +24267,7 @@
               ],
               "notifications": {
                 "telegram": {
-                  "enabled": true
+                  "enabled": false
                 }
               },
               "pinnedInsertPosition": "top",
@@ -24301,7 +24467,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -24337,7 +24502,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -24539,7 +24704,6 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
@@ -24575,7 +24739,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",
@@ -26288,6 +26452,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -26302,7 +26470,7 @@
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -26337,7 +26505,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -26346,7 +26513,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {
@@ -26572,7 +26739,7 @@
                 ],
                 "notifications": {
                   "telegram": {
-                    "enabled": true
+                    "enabled": false
                   }
                 },
                 "pinnedInsertPosition": "top",

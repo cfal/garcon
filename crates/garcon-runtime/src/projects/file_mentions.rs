@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use garcon_base::path_boundary::realpath;
+use garcon_base::path_boundary::{CanonicalProtectedRoots, ProtectedRoots, realpath};
 use garcon_contract::file_mention_context::FILE_CONTEXT_SEPARATOR;
 use garcon_js::{path::native, trim};
 use serde::Serialize;
@@ -121,6 +121,7 @@ fn is_same_file(left: RevisionStat, right: RevisionStat) -> bool {
 async fn open_existing_file<F: Future<Output = ()>>(
     project_path: &str,
     real_project_path: &str,
+    protected: &CanonicalProtectedRoots,
     input: &str,
     before_open: impl Fn() -> F,
 ) -> Option<OpenedMentionFile> {
@@ -138,7 +139,7 @@ async fn open_existing_file<F: Future<Output = ()>>(
             continue;
         };
         let real_path = real_path.to_string_lossy();
-        if !is_within_root(real_project_path, &real_path) {
+        if !is_within_root(real_project_path, &real_path) || protected.contains(&real_path) {
             continue;
         }
         before_open().await;
@@ -155,7 +156,8 @@ async fn open_existing_file<F: Future<Output = ()>>(
             continue;
         };
         let verified_path = verified_path.to_string_lossy().into_owned();
-        if !is_within_root(real_project_path, &verified_path) {
+        if !is_within_root(real_project_path, &verified_path) || protected.contains(&verified_path)
+        {
             continue;
         }
         let Ok(verified_stat) = stat_path(&verified_path).await else {
@@ -209,7 +211,11 @@ async fn read_file_prefix(handle: &mut File, content_limit: usize) -> std::io::R
     Ok(bytes)
 }
 
-pub async fn resolve_file_mentions_in_command(command: &str, project_path: &str) -> String {
+pub async fn resolve_file_mentions_in_command(
+    command: &str,
+    project_path: &str,
+    protected: &ProtectedRoots,
+) -> String {
     if !command.contains('@') || project_path.is_empty() {
         return command.to_owned();
     }
@@ -221,17 +227,23 @@ pub async fn resolve_file_mentions_in_command(command: &str, project_path: &str)
         return command.to_owned();
     };
     let real_project_path = real_project_path.to_string_lossy();
+    let Ok(protected) = protected.canonical().await else {
+        return command.to_owned();
+    };
     let mut resolved = Vec::new();
     let mut seen = HashSet::new();
     for token in tokens {
         if resolved.len() >= MAX_MENTIONED_FILES {
             break;
         }
-        if let Some(opened) =
-            open_existing_file(project_path, &real_project_path, &token.path, || {
-                std::future::ready(())
-            })
-            .await
+        if let Some(opened) = open_existing_file(
+            project_path,
+            &real_project_path,
+            &protected,
+            &token.path,
+            || std::future::ready(()),
+        )
+        .await
             && seen.insert(opened.canonical_path.clone())
         {
             resolved.push(opened);
@@ -321,14 +333,16 @@ mod tests {
         fs::write(parent.join("note"), "inside").await.unwrap();
         fs::write(outside.join("note"), "outside").await.unwrap();
         let path = project.to_str().unwrap();
-        let opened = super::open_existing_file(path, path, "nested/note", || async {
+        let protected = super::CanonicalProtectedRoots::default();
+        let opened = super::open_existing_file(path, path, &protected, "nested/note", || async {
             fs::rename(&parent, project.join("retired")).await.unwrap();
             symlink(&outside, &parent).unwrap();
         })
         .await;
         assert!(opened.is_none());
         let command = "Read @nested/note and @retired/note";
-        let resolved = super::resolve_file_mentions_in_command(command, path).await;
+        let resolved =
+            super::resolve_file_mentions_in_command(command, path, &Default::default()).await;
         assert!(resolved.contains("inside"));
         assert!(!resolved.contains("outside"));
         assert_eq!(

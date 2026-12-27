@@ -982,7 +982,7 @@
       }
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host",
+      "name": "browser-connection-without-advertised-url-on-reserved-host",
       "http": {
         "method": "GET",
         "path": "/api/v1/executors/{{create-executor-connects-without-advertised-url.body.id}}/connection",

@@ -17,13 +17,16 @@ use tokio_util::sync::CancellationToken;
 use crate::files::file_revision::{FileStat, close_file, stat_handle, stat_path};
 
 use super::git_domain_error::GitDomainError;
-use super::operation_context::{assert_git_working_path, check_git_operation_cancelled};
+use super::operation_context::{
+    assert_git_pathspecs_unprotected, assert_git_working_path, check_git_operation_cancelled,
+};
 use super::pathspecs::literal_git_pathspec;
 use super::porcelain_status::parse_porcelain_v1_z;
 use super::run::{
     assert_git_repository, read_only_git_options, resolve_path_within_project, run_git,
 };
 use super::types::GitCommandOptions;
+use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 
 const MAX_CONFLICT_CONTENT_BYTES: usize = 256 * 1024;
 const MAX_CONFLICT_CONTENT_LINES: usize = 4_000;
@@ -320,11 +323,62 @@ fn successful_mutation() -> GitMutationResult {
     }
 }
 
+async fn assert_single_file(project: &str, file: &str) -> ExecutorResult<()> {
+    assert_git_pathspecs_unprotected(project, &[file]).await?;
+    let directory = tokio::fs::symlink_metadata(std::path::Path::new(project).join(file))
+        .await
+        .is_ok_and(|metadata| metadata.is_dir());
+    if directory {
+        return Err(single_conflicted_file().into());
+    }
+    Ok(())
+}
+
+fn single_conflicted_file() -> GitServiceError {
+    GitServiceError::new(
+        GitServiceErrorCode::GIT_INVALID_INPUT,
+        "Choose a single conflicted file.",
+    )
+}
+
+async fn assert_single_unmerged_entry(
+    project: &str,
+    file: &str,
+    signal: Option<&CancellationToken>,
+) -> ExecutorResult<()> {
+    assert_git_pathspecs_unprotected(project, &[file]).await?;
+    let entries = run_git(
+        project,
+        vec![
+            "ls-files".into(),
+            "-u".into(),
+            "-z".into(),
+            "--".into(),
+            literal_git_pathspec(file),
+        ],
+        options(signal),
+    )
+    .await?;
+    let paths: Vec<_> = entries
+        .stdout
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path))
+        .collect();
+    let requested = resolve_path_within_project(project, file)?;
+    let selects_request =
+        |path: &str| resolve_path_within_project(project, path).is_ok_and(|path| path == requested);
+    if paths.is_empty() || !paths.iter().all(|path| selects_request(path)) {
+        return Err(single_conflicted_file().into());
+    }
+    Ok(())
+}
+
 async fn stage_conflict_file(
     project: &str,
     file: &str,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<()> {
+    assert_single_file(project, file).await?;
     run_git(
         project,
         vec!["add".into(), "--".into(), literal_git_pathspec(file)],
@@ -345,6 +399,7 @@ pub async fn accept_conflict_side(
         GitConflictSide::Ours => "--ours",
         GitConflictSide::Theirs => "--theirs",
     };
+    assert_single_unmerged_entry(project, file, signal).await?;
     run_git(
         project,
         vec![

@@ -109,15 +109,35 @@ also clears browser-local preferences and drafts, but not server-side chats.
 Set `--base-path /garcon` with `--public-url https://controller.example.com/garcon/` (or the corresponding environment variables)
 on a proxied controller. The flag wins; the base path is retained when generating
 `wss://controller.example.com/garcon/executor/<id>`. Without configuration, the
-authenticated management request's validated `Host` and actual HTTP(S) scheme
+authenticated CLI management request's validated `Host` and actual HTTP(S) scheme
 provide a best-effort suggestion. Forwarded headers are not used. This cannot
 infer external TLS termination or proxy path rewriting: configure those explicitly.
 An executor's manually saved full URL overrides the generated default. No example
-URL is generated, and Copy is disabled for unusable addresses or WS without the
-explicit no-TLS opt-in. Changing the public base does not rotate executor secrets.
+URL is generated. The browser never receives a dialing worker's connection URL:
+after adding the executor in the Executors dialog, export it on the controller host
+with `garcon-cli --runtime controller executor connection <executor-id> --output <private-file>`,
+which writes the URL to a new owner-only file. Choose a file outside every project directory: the CLI does not
+create missing directories, and the command the dialog shows uses an example path that must be replaced. If the controller uses a custom
+configuration directory, add `--config-dir <dir>` or set `GARCON_CONFIG_DIR`. Changing the public base does not rotate executor secrets.
 TLS-policy edits preserve the inherited public URL. In connection PATCH requests,
 omit `connectionUrl` to retain the current address and secret; an explicit URL
-sets an override. Changing direction requires an explicit URL.
+sets an override. Converting a dialing worker into a listener requires the
+listener's connection URL. Converting a listener into a dialing worker may omit
+the URL only when `expectedRevision` carries the `revision` of the connection
+being replaced, as returned to browsers by `GET /api/v1/executors/:id/connection`;
+a request whose `expectedRevision` is no longer current is refused with `EXECUTOR_CONNECTION_CHANGED`. The listener address is
+discarded and the export derives the controller address from the configured
+public URL, or from the browser request that made the change, exactly as for a
+new dialing worker.
+
+The exported address of a dialing worker is, in order: its own full URL
+(`--advertise-url` or a saved override), the controller's configured public URL,
+the controller address recorded when a browser created or last needed one for
+that executor, and finally the host of the request that exports it. An executor
+created before addresses were recorded, or through the CLI, has none. Without a
+configured public URL, save it once in the Executors dialog opened at the address
+its worker can reach, set `--public-url` / `GARCON_PUBLIC_URL`, or give it a full
+URL; otherwise a local export can name the listener's loopback address.
 
 Add executors from the Executors dialog or the CLI management commands below.
 For an executor that connects to the
@@ -227,7 +247,7 @@ payloads now use `noTls`, replacing `allowInsecureDevelopment`; stored executor
 entries must use the new field before startup. The old startup flags are rejected,
 not treated as aliases. General controller HTTP TLS configuration is unchanged.
 
-Connection URLs are credentials. Their `#secret` fragment is removed before dialing the execution endpoint, never sent in the upgrade's HTTP headers, query, or WebSocket subprotocol. The authenticated management API still carries full descriptors; protect browser-to-controller access with HTTPS or a trusted private network. Keep the URL private: clipboard contents, shell history, process arguments, and captured onboarding output can expose it locally. Stored listener credentials and controller executor configuration require private file permissions. Use an independent random 32-byte secret for every executor; human-chosen passwords are not supported. For compromise, contain network access and revoke workspace CLI access first. Disabling an executor or changing its connection requires idle work; stop native work when necessary, then disable it and replace its credential on both endpoints before reconnecting. See [credential revocation](./security.md#connection-credentials-and-revocation). Routine connection diagnostics and executor-list responses omit credentials.
+Connection URLs are credentials. Their `#secret` fragment is removed before dialing the execution endpoint, never sent in the upgrade's HTTP headers, query, or WebSocket subprotocol. Browser management responses never contain a connection secret: creating a dialing worker in the browser returns its ID and non-secret connection settings, and the editor shows only the direction, the listener address without its `#secret` fragment, and TLS settings. Export the full URL privately on the controller host with `garcon-cli --runtime controller executor connection <executor-id> --output <private-file>`; the CLI create and connection operations, direct or forwarded with the management grant, still return full descriptors. Pasting a listener URL into the browser editor still sends it to the controller once, so protect browser-to-controller access with HTTPS or a trusted private network. Keep the URL private: clipboard contents, shell history, process arguments, and captured onboarding output can expose it locally. Stored listener credentials and controller executor configuration require private file permissions. Use an independent random 32-byte secret for every executor; human-chosen passwords are not supported. For compromise, contain network access and revoke workspace CLI access first. Disabling an executor or changing its connection requires idle work; stop native work when necessary, then disable it and replace its credential on both endpoints before reconnecting. See [credential revocation](./security.md#connection-credentials-and-revocation). Routine connection diagnostics and executor-list responses omit credentials.
 
 ## Executor Management
 
@@ -242,7 +262,7 @@ following up on a mutation.
 garcon-cli executor list --json
 garcon-cli executor create --label 'Build executor' --direction executor-connects \
   --advertise-url 'wss://controller.example.com/executor/{executorId}' --json
-garcon-cli executor connection <executor-id> --output ./worker-connection.txt
+garcon-cli executor connection <executor-id> --output <private-file>
 garcon-cli executor create --label 'Listening worker' --direction controller-connects \
   --connection-url - < ./listener-connection.txt
 garcon-cli executor update <executor-id> --label 'Build worker'
@@ -274,9 +294,12 @@ Forwarded CLI requests have no public Host: without an explicit override they
 require `GARCON_PUBLIC_URL` / `--public-url` on the controller, for both creation
 and `connection` reveal. Otherwise they fail with a configuration error rather
 than returning a synthetic address. Outbound creation takes the listening worker's
-full credential URL. The CLI prints only the new ID; the authenticated create
-API response also contains the sensitive connection descriptor used by browser
-onboarding. Saving configuration does not claim the worker is ready; use the
+full credential URL. The CLI prints only the new ID; the create API response to
+an authorized CLI request also contains the sensitive connection descriptor. A
+browser create returns only the ID and non-secret connection settings, and
+records the controller address the browser used when no public URL is configured
+and no address is advertised; see [Executor Connections](#executor-connections)
+for how `connection` chooses the exported address. Saving configuration does not claim the worker is ready; use the
 bounded readiness wait separately. That wait retries transient read failures
 within its original timeout, but stops on lost authority, a changed controller,
 malformed replies, or a missing or disabled executor.

@@ -1450,7 +1450,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid request body: connection: unknown field, expected one of `direction`, `connectionUrl`, `noTls`, `allowUnverifiedTls`",
+            "error": "Invalid request body: connection: unknown field, expected one of `direction`, `connectionUrl`, `noTls`, `allowUnverifiedTls`, `expectedRevision`",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1829,9 +1829,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "wss://executor-one.example.invalid/{{uuid1}}#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -1847,9 +1848,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-duplicate-label",
@@ -1885,9 +1884,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://127.0.0.1:1/link#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": true
+            "noTls": true,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -1903,9 +1903,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-executor-connects-without-advertised-url",
@@ -1914,9 +1912,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://127.0.0.1:{{port}}/executor/{{uuid1}}#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -1932,9 +1931,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-executor-connects-ipv6-address",
@@ -1943,9 +1940,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "wss://[::1]/link#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -1961,9 +1959,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "executors-after-create",
@@ -2796,8 +2792,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "wss://uno.example.invalid/other/#secret=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBAQ",
-            "noTls": true
+            "direction": "executor-connects",
+            "noTls": true,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -2822,8 +2819,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://127.0.0.1:{{port}}/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -2839,20 +2837,18 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host",
+      "name": "browser-connection-without-advertised-url-on-reserved-host",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
-            "error": "Public URL must have a reachable HTTP(S) host and no credentials, query, or fragment",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
+            "allowUnverifiedTls": false,
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -2866,7 +2862,7 @@
           "method": "GET",
           "path": "/api/v1/executors/{{create-executor-connects-without-advertised-url.body.id}}/connection"
         },
-        "status": 400
+        "status": 200
       },
       "noise": []
     },
@@ -2877,8 +2873,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://executor.example.invalid/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -2894,9 +2891,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "connection-without-advertised-url-and-host-with-a-space",
@@ -3379,8 +3374,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "wss://uno.example.invalid/other/#secret=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBAQ",
-            "noTls": true
+            "direction": "executor-connects",
+            "noTls": true,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -3938,9 +3934,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "wss://e.example.invalid/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/{{uuid1}}/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -3956,9 +3953,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-advertised-url-expanding-to-4097-characters",
@@ -3994,9 +3989,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://executor.example.invalid/executor/{{uuid1}}#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -4012,9 +4008,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-without-advertised-url-from-ipv6-host",
@@ -4023,9 +4017,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://[::1]:8080/executor/{{uuid1}}#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -4041,9 +4036,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "create-without-advertised-url-from-host-with-trailing-dot",
@@ -4052,9 +4045,10 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://executor.example.invalid./executor/{{uuid1}}#secret=[..base64url:43]",
+            "direction": "executor-connects",
             "id": "{{uuid1}}",
-            "noTls": false
+            "noTls": false,
+            "revision": "{{uuid2}}"
           }
         },
         "headers": {
@@ -4070,9 +4064,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "executors-after-creates-from-host",
@@ -14372,7 +14364,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "178",
+          "content-length": "124",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14411,8 +14403,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://127.0.0.1:{{port}}/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14428,9 +14421,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "connection-created-without-advertised-url~encoded-traversal",
@@ -14479,8 +14470,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://127.0.0.1:{{port}}/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14496,12 +14488,10 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~unauthenticated",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~unauthenticated",
       "expected": {
         "body": {
           "kind": "json",
@@ -14527,7 +14517,7 @@
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~forged-token",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~forged-token",
       "expected": {
         "body": {
           "kind": "json",
@@ -14553,14 +14543,14 @@
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~head",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~head",
       "expected": {
         "body": {
           "kind": "empty"
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "162",
+          "content-length": "124",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14568,12 +14558,12 @@
           "method": "HEAD",
           "path": "/api/v1/executors/{{create-executor-connects-without-advertised-url.body.id}}/connection"
         },
-        "status": 400
+        "status": 200
       },
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~trailing-slash",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~trailing-slash",
       "expected": {
         "body": {
           "kind": "text",
@@ -14593,15 +14583,15 @@
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~dot-segment",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~dot-segment",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
-            "error": "Public URL must have a reachable HTTP(S) host and no credentials, query, or fragment",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
+            "allowUnverifiedTls": false,
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14615,12 +14605,12 @@
           "method": "GET",
           "path": "/api/v1/executors/{{create-executor-connects-without-advertised-url.body.id}}/connection/../connection"
         },
-        "status": 400
+        "status": 200
       },
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~encoded-traversal",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~encoded-traversal",
       "expected": {
         "body": {
           "kind": "text",
@@ -14640,7 +14630,7 @@
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~non-ascii",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~non-ascii",
       "expected": {
         "body": {
           "kind": "text",
@@ -14660,15 +14650,15 @@
       "noise": []
     },
     {
-      "name": "connection-without-advertised-url-and-reserved-host~double-slash",
+      "name": "browser-connection-without-advertised-url-on-reserved-host~double-slash",
       "expected": {
         "body": {
           "kind": "json",
           "value": {
-            "error": "Public URL must have a reachable HTTP(S) host and no credentials, query, or fragment",
-            "errorCode": "VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
+            "allowUnverifiedTls": false,
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14682,7 +14672,7 @@
           "method": "GET",
           "path": "//api/v1/executors/{{create-executor-connects-without-advertised-url.body.id}}/connection"
         },
-        "status": 400
+        "status": 200
       },
       "noise": []
     },
@@ -14746,7 +14736,7 @@
         },
         "headers": {
           "cache-control": "no-store",
-          "content-length": "187",
+          "content-length": "124",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -14785,8 +14775,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://executor.example.invalid/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14802,9 +14793,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "connection-without-advertised-url-from-upper-case-host~encoded-traversal",
@@ -14853,8 +14842,9 @@
           "kind": "json",
           "value": {
             "allowUnverifiedTls": false,
-            "connectionUrl": "ws://executor.example.invalid/executor/{{create-executor-connects-without-advertised-url.body.id}}#secret=[..base64url:43]",
-            "noTls": false
+            "direction": "executor-connects",
+            "noTls": false,
+            "revision": "{{uuid1}}"
           }
         },
         "headers": {
@@ -14870,9 +14860,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.connectionUrl"
-      ]
+      "noise": []
     },
     {
       "name": "connection-without-advertised-url-and-host-with-a-space~unauthenticated",
@@ -19065,6 +19053,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -19079,7 +19071,7 @@
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -19114,7 +19106,6 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
@@ -19123,7 +19114,7 @@
                 "recipientUsername": "",
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {
@@ -19178,7 +19169,8 @@
                   },
                   "connection": {
                     "advertisedUrl": null,
-                    "kind": "executor-connects"
+                    "kind": "executor-connects",
+                    "publicBase": "{{origin}}/"
                   },
                   "enabled": true,
                   "id": "{{create-executor-connects-without-advertised-url.body.id}}",
@@ -19280,7 +19272,8 @@
                   },
                   "connection": {
                     "advertisedUrl": null,
-                    "kind": "executor-connects"
+                    "kind": "executor-connects",
+                    "publicBase": "http://executor.example.invalid/"
                   },
                   "enabled": true,
                   "id": "{{create-without-advertised-url-from-upper-case-host.body.id}}",
@@ -19314,7 +19307,8 @@
                   },
                   "connection": {
                     "advertisedUrl": null,
-                    "kind": "executor-connects"
+                    "kind": "executor-connects",
+                    "publicBase": "http://[::1]:8080/"
                   },
                   "enabled": true,
                   "id": "{{create-without-advertised-url-from-ipv6-host.body.id}}",
@@ -19348,7 +19342,8 @@
                   },
                   "connection": {
                     "advertisedUrl": null,
-                    "kind": "executor-connects"
+                    "kind": "executor-connects",
+                    "publicBase": "http://executor.example.invalid./"
                   },
                   "enabled": true,
                   "id": "{{create-without-advertised-url-from-host-with-trailing-dot.body.id}}",

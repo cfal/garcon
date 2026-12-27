@@ -88,6 +88,10 @@ pub async fn realpath(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     Ok(canonical)
 }
 
+pub async fn resolve_real_path(target: &str) -> io::Result<String> {
+    resolve_real_path_allow_missing(target).await
+}
+
 async fn resolve_real_path_allow_missing(target: &str) -> io::Result<String> {
     let mut candidate = resolve(target)?;
     let mut missing_segments = Vec::new();
@@ -150,6 +154,220 @@ pub async fn assert_real_within_base(root: &str, target: &str) -> Result<String,
         return Err(ProjectBoundaryError::default().into());
     }
     Ok(real_target)
+}
+
+pub const PROTECTED_PATH_MESSAGE: &str = "Path is protected";
+pub const CASE_INSENSITIVE_PATHS: bool = cfg!(any(windows, target_os = "macos"));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SecretFileFamily {
+    pub name: &'static str,
+}
+
+impl SecretFileFamily {
+    pub fn matches(&self, file_name: &str) -> bool {
+        self.matches_with(file_name, CASE_INSENSITIVE_PATHS)
+    }
+
+    fn matches_with(&self, file_name: &str, case_insensitive: bool) -> bool {
+        let name = comparable(self.name, case_insensitive);
+        let file_name = comparable(file_name, case_insensitive);
+        let quarantined = file_name
+            .strip_prefix(&*name)
+            .is_some_and(|rest| rest.starts_with(crate::json_file_store::QUARANTINE_INFIX));
+        let candidate = file_name
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_prefix(&*name))
+            .is_some_and(|rest| rest.starts_with('.') && rest.ends_with(".tmp"));
+        file_name == name || quarantined || candidate
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProtectedRoots {
+    subtrees: std::sync::Arc<[String]>,
+    scopes: std::sync::Arc<[String]>,
+    families: &'static [SecretFileFamily],
+}
+
+impl ProtectedRoots {
+    pub fn new(subtrees: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            subtrees: subtrees.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_secret_files(
+        mut self,
+        scopes: impl IntoIterator<Item = String>,
+        families: &'static [SecretFileFamily],
+    ) -> Self {
+        self.scopes = scopes.into_iter().collect();
+        self.families = families;
+        self
+    }
+
+    pub async fn canonical(&self) -> io::Result<CanonicalProtectedRoots> {
+        let mut subtrees = Vec::with_capacity(self.subtrees.len());
+        for root in self.subtrees.iter() {
+            subtrees.push(resolve_real_path_allow_missing(root).await?);
+        }
+        let mut scopes = Vec::with_capacity(self.scopes.len());
+        for scope in self.scopes.iter() {
+            scopes.push(resolve_real_path_allow_missing(scope).await?);
+        }
+        Ok(CanonicalProtectedRoots {
+            subtrees,
+            scopes,
+            families: self.families,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CanonicalProtectedRoots {
+    subtrees: Vec<String>,
+    scopes: Vec<String>,
+    families: &'static [SecretFileFamily],
+}
+
+impl CanonicalProtectedRoots {
+    pub fn subtrees(&self) -> &[String] {
+        &self.subtrees
+    }
+
+    pub fn secret_file_scopes(&self) -> &[String] {
+        &self.scopes
+    }
+
+    pub fn secret_file_families(&self) -> &'static [SecretFileFamily] {
+        self.families
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.subtrees.is_empty() && (self.scopes.is_empty() || self.families.is_empty())
+    }
+
+    pub fn contains(&self, real_path: &str) -> bool {
+        if self
+            .subtrees
+            .iter()
+            .any(|root| is_within_real_path(root, real_path))
+        {
+            return true;
+        }
+        let name = native::basename(real_path);
+        self.families.iter().any(|family| family.matches(&name))
+            && self
+                .scopes
+                .iter()
+                .any(|scope| is_within_real_path(scope, real_path))
+    }
+
+    pub fn holds_protected_subtree(&self, real_directory: &str) -> bool {
+        self.contains(real_directory)
+            || self
+                .subtrees
+                .iter()
+                .any(|root| is_within_real_path(real_directory, root))
+    }
+
+    pub fn may_hold_secret_files(&self, real_directory: &str) -> bool {
+        !self.families.is_empty()
+            && self.scopes.iter().any(|scope| {
+                is_within_real_path(real_directory, scope)
+                    || is_within_real_path(scope, real_directory)
+            })
+    }
+
+    pub fn admit(&self, real_path: String) -> Result<String, ProjectPathError> {
+        if self.contains(&real_path) {
+            return Err(ProjectBoundaryError {
+                message: PROTECTED_PATH_MESSAGE.into(),
+            }
+            .into());
+        }
+        Ok(real_path)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretFileSearch {
+    Pending,
+    Found,
+    Absent,
+}
+
+pub struct SecretFileScan {
+    policy: CanonicalProtectedRoots,
+    directories: Vec<PathBuf>,
+    open: Option<std::fs::ReadDir>,
+}
+
+impl SecretFileScan {
+    pub fn new(policy: CanonicalProtectedRoots, real_directory: &str) -> Self {
+        Self {
+            policy,
+            directories: vec![real_directory.into()],
+            open: None,
+        }
+    }
+
+    pub fn advance(&mut self, max_entries: usize) -> io::Result<SecretFileSearch> {
+        for _ in 0..max_entries {
+            let Some(entries) = &mut self.open else {
+                let Some(directory) = self.directories.pop() else {
+                    return Ok(SecretFileSearch::Absent);
+                };
+                self.open = existing(std::fs::read_dir(directory))?;
+                continue;
+            };
+            let Some(entry) = entries.next() else {
+                self.open = None;
+                continue;
+            };
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if self
+                .policy
+                .families
+                .iter()
+                .any(|family| family.matches(&name))
+                && self.policy.contains(&entry.path().to_string_lossy())
+            {
+                return Ok(SecretFileSearch::Found);
+            }
+            if existing(entry.file_type())?.is_some_and(|kind| kind.is_dir()) {
+                self.directories.push(entry.path());
+            }
+        }
+        Ok(SecretFileSearch::Pending)
+    }
+}
+
+fn existing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn is_within_real_path(root: &str, path: &str) -> bool {
+    within_resolved_root(
+        &comparable(root, CASE_INSENSITIVE_PATHS),
+        &comparable(path, CASE_INSENSITIVE_PATHS),
+    )
+}
+
+fn comparable(path: &str, case_insensitive: bool) -> std::borrow::Cow<'_, str> {
+    if case_insensitive {
+        std::borrow::Cow::Owned(path.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -231,6 +449,71 @@ mod tests {
                 .await
                 .unwrap(),
             format!(r"{root}/missing\file")
+        );
+    }
+
+    #[test]
+    fn secret_file_families_follow_the_case_rule_of_the_file_system() {
+        let family = SecretFileFamily {
+            name: "executor-secret.json",
+        };
+        for name in [
+            "executor-secret.json",
+            "executor-secret.json.corrupt-20260101T000000000Z-abcdef12",
+            ".executor-secret.json.synthetic.tmp",
+        ] {
+            let mixed = name.replace("executor-secret", "Executor-Secret");
+            for insensitive in [false, true] {
+                assert!(family.matches_with(name, insensitive), "{name}");
+                assert_eq!(family.matches_with(&mixed, insensitive), insensitive);
+                assert_eq!(
+                    family.matches_with(&name.to_uppercase(), insensitive),
+                    insensitive
+                );
+            }
+            assert_eq!(family.matches(&mixed), CASE_INSENSITIVE_PATHS);
+        }
+        for other in ["Executor-Secret.json.bak", "my-executor-secret.json"] {
+            assert!(!family.matches_with(other, true), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn protected_roots_cover_their_canonical_subtree_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let root = root.to_str().unwrap();
+        std::fs::create_dir_all(format!("{root}/real/credentials")).unwrap();
+        std::os::unix::fs::symlink(format!("{root}/real"), format!("{root}/link")).unwrap();
+        let protected = ProtectedRoots::new([
+            format!("{root}/link/credentials"),
+            format!("{root}/missing/credentials"),
+        ])
+        .canonical()
+        .await
+        .unwrap();
+        for inside in [
+            format!("{root}/real/credentials"),
+            format!("{root}/real/credentials/v1/x.json"),
+            format!("{root}/missing/credentials/later"),
+        ] {
+            assert!(protected.contains(&inside), "{inside}");
+            assert!(protected.admit(inside).is_err());
+        }
+        for outside in [
+            format!("{root}/real"),
+            format!("{root}/real/credentials-other"),
+            format!("{root}/link/credentials"),
+        ] {
+            assert!(!protected.contains(&outside), "{outside}");
+        }
+        assert!(
+            ProtectedRoots::default()
+                .canonical()
+                .await
+                .unwrap()
+                .admit(root.into())
+                .is_ok()
         );
     }
 }

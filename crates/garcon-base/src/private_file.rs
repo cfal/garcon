@@ -2,6 +2,44 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::path_boundary::{ProtectedRoots, SecretFileFamily};
+
+pub mod secure_directory;
+#[cfg(windows)]
+pub mod windows_security;
+
+pub const CREDENTIALS_DIRECTORY: &str = "credentials";
+pub const EXECUTOR_CONFIGURATION_FILE: &str = "executors.json";
+pub const LISTENER_SECRET_FILE: &str = "executor-secret.json";
+pub const PROVIDER_SETTINGS_FILE: &str = "api-providers.json";
+pub const NOTIFICATION_SETTINGS_FILE: &str = "notifications.json";
+
+const SECRET_FILES: [SecretFileFamily; 4] = [
+    SecretFileFamily {
+        name: EXECUTOR_CONFIGURATION_FILE,
+    },
+    SecretFileFamily {
+        name: LISTENER_SECRET_FILE,
+    },
+    SecretFileFamily {
+        name: PROVIDER_SETTINGS_FILE,
+    },
+    SecretFileFamily {
+        name: NOTIFICATION_SETTINGS_FILE,
+    },
+];
+
+pub fn credentials_root(config_dir: &str) -> String {
+    garcon_js::path::native::join(&[config_dir, CREDENTIALS_DIRECTORY])
+}
+
+pub fn host_protected_paths(config_dir: &str, workspace_dir: Option<&str>) -> ProtectedRoots {
+    ProtectedRoots::new([credentials_root(config_dir)]).with_secret_files(
+        std::iter::once(config_dir.to_owned()).chain(workspace_dir.map(str::to_owned)),
+        &SECRET_FILES,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerOnly {
     File,
@@ -191,6 +229,102 @@ pub fn async_file_options() -> tokio::fs::OpenOptions {
         options
     };
     options
+}
+
+pub async fn read_regular_file(path: &Path) -> io::Result<Vec<u8>> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || Ok(read_regular_file_blocking(&path)?.0)).await?
+}
+
+pub(crate) async fn read_regular_file_and_links(path: &Path) -> io::Result<(Vec<u8>, u64)> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let (contents, file) = read_regular_file_blocking(&path)?;
+        Ok((contents, link_count(&file)?))
+    })
+    .await?
+}
+
+fn read_regular_file_blocking(path: &Path) -> io::Result<(Vec<u8>, fs::File)> {
+    use std::io::Read;
+    let mut file = regular_read_options().open(path).map_err(|error| {
+        if is_link_refusal(&error) {
+            io::Error::other(format!("{} is a link", path.display()))
+        } else {
+            error
+        }
+    })?;
+    if !is_regular_file(&file.metadata()?) {
+        return Err(io::Error::other(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    let mut contents = Vec::new();
+    file.read_to_end(&mut contents)?;
+    Ok((contents, file))
+}
+
+pub async fn assert_single_link(path: &Path) -> io::Result<()> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        if link_count(&regular_read_options().open(&path)?)? == 1 {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "{} has other hard links, which would keep its plaintext credentials. Remove them before starting.",
+            path.display()
+        )))
+    })
+    .await?
+}
+
+#[cfg(unix)]
+fn link_count(file: &fs::File) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink())
+}
+
+#[cfg(windows)]
+fn link_count(file: &fs::File) -> io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: The handle is live and the output structure is writable.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(information.nNumberOfLinks.into())
+}
+
+fn regular_read_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options
+}
+
+fn is_link_refusal(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
 }
 
 pub async fn assert_private_file(file_path: impl AsRef<Path>) -> io::Result<()> {

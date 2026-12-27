@@ -130,7 +130,18 @@ pub struct RemoteTelegramStatus {
     pub recipient_display_name: Option<String>,
     pub recipient_linked: bool,
     pub pending_link: bool,
-    pub link_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_link_id: Option<String>,
+    #[serde(skip_serializing_if = "is_initial_telegram_revision")]
+    pub revision: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub storage_unavailable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bot_token_unreadable: bool,
+}
+
+fn is_initial_telegram_revision(revision: &u64) -> bool {
+    *revision == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -906,7 +917,26 @@ fn normalize_remote_telegram_status(value: &Value) -> Option<RemoteTelegramStatu
         recipient_display_name: nullable("recipientDisplayName")?,
         recipient_linked,
         pending_link,
-        link_url: nullable("linkUrl")?,
+        pending_link_id: nullable("pendingLinkId")?,
+        revision: match field(raw, "revision") {
+            Value::Null => 0,
+            value => value
+                .as_f64()
+                .filter(|revision| {
+                    revision.fract() == 0.0
+                        && *revision >= 0.0
+                        && *revision <= 9_007_199_254_740_991.0
+                })
+                .map(|revision| revision as u64)?,
+        },
+        storage_unavailable: match field(raw, "storageUnavailable") {
+            Value::Null => false,
+            value => value.as_bool()?,
+        },
+        bot_token_unreadable: match field(raw, "botTokenUnreadable") {
+            Value::Null => false,
+            value => value.as_bool()?,
+        },
     })
 }
 
@@ -1000,6 +1030,72 @@ mod tests {
             "projectBasePath": "",
             "telegram": {"botTokenAvailable": false, "recipientLinked": false, "pendingLink": false},
         })
+    }
+
+    #[test]
+    fn remote_telegram_status_keeps_a_reported_pending_link_identity_only() {
+        let mut value = snapshot(json!({}));
+        value["telegram"]["pendingLink"] = json!(true);
+        value["telegram"]["pendingLinkId"] = json!("synthetic-link");
+        let parsed = normalize_remote_settings_snapshot(&value).unwrap().unwrap();
+        assert_eq!(
+            parsed.telegram.pending_link_id.as_deref(),
+            Some("synthetic-link")
+        );
+        value["telegram"]["pendingLinkId"] = Value::Null;
+        let parsed = normalize_remote_settings_snapshot(&value).unwrap().unwrap();
+        assert!(
+            serde_json::to_value(&parsed.telegram)
+                .unwrap()
+                .get("pendingLinkId")
+                .is_none()
+        );
+        value["telegram"]["pendingLinkId"] = json!(7);
+        assert!(
+            normalize_remote_settings_snapshot(&value)
+                .unwrap()
+                .is_none()
+        );
+        value["telegram"]["pendingLinkId"] = Value::Null;
+        value["telegram"]["revision"] = json!(4);
+        let parsed = normalize_remote_settings_snapshot(&value).unwrap().unwrap();
+        assert_eq!(parsed.telegram.revision, 4);
+        assert_eq!(
+            serde_json::to_value(&parsed.telegram).unwrap()["revision"],
+            4
+        );
+        for revision in [json!(-1), json!(1.5), json!("3")] {
+            value["telegram"]["revision"] = revision;
+            assert!(
+                normalize_remote_settings_snapshot(&value)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn remote_telegram_status_reports_storage_and_token_problems_only_when_set() {
+        for (key, other) in [
+            ("storageUnavailable", "botTokenUnreadable"),
+            ("botTokenUnreadable", "storageUnavailable"),
+        ] {
+            let mut value = snapshot(json!({}));
+            let projected = |value: &Value| {
+                let parsed = normalize_remote_settings_snapshot(value).unwrap().unwrap();
+                serde_json::to_value(&parsed.telegram).unwrap()
+            };
+            assert!(projected(&value).get(key).is_none());
+            value["telegram"][key] = json!(true);
+            assert_eq!(projected(&value)[key], true);
+            assert!(projected(&value).get(other).is_none());
+            value["telegram"][key] = json!("yes");
+            assert!(
+                normalize_remote_settings_snapshot(&value)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]

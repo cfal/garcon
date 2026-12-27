@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;
 
 use futures::future::{LocalBoxFuture, try_join_all};
-use garcon_base::path_boundary::resolve_real_within_canonical_base;
+use garcon_base::path_boundary::{CanonicalProtectedRoots, resolve_real_within_canonical_base};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executor_path::to_executor_path;
 use garcon_contract::file_contracts::{FileTreeBreadcrumb, FileTreeEntry, FileTreeEntryType};
@@ -89,18 +89,22 @@ struct DirectoryEntries {
 pub async fn read_file_directory(
     root: &str,
     directory: &str,
+    protected: &CanonicalProtectedRoots,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<Vec<FileTreeEntry>> {
-    read_directory(root, directory, Selection::All, signal, stat_entry).await
+    let stat = async |root: &str, candidate: &str| stat_entry(root, candidate, protected).await;
+    read_directory(root, directory, Selection::All, signal, stat).await
 }
 
 pub async fn read_directory_candidates(
     root: &str,
     directory: &str,
+    protected: &CanonicalProtectedRoots,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<Vec<ExecutionFileEntry>> {
+    let stat = async |root: &str, candidate: &str| stat_entry(root, candidate, protected).await;
     Ok(
-        read_directory(root, directory, Selection::Directories, signal, stat_entry)
+        read_directory(root, directory, Selection::Directories, signal, stat)
             .await?
             .into_iter()
             .map(|entry| ExecutionFileEntry {
@@ -208,8 +212,12 @@ async fn read_batch(
     Ok(())
 }
 
-async fn stat_entry(root: &str, candidate: &str) -> ExecutorResult<std::fs::Metadata> {
-    resolve_real_within_canonical_base(root, candidate).await?;
+async fn stat_entry(
+    root: &str,
+    candidate: &str,
+    protected: &CanonicalProtectedRoots,
+) -> ExecutorResult<std::fs::Metadata> {
+    protected.admit(resolve_real_within_canonical_base(root, candidate).await?)?;
     Ok(fs::metadata(candidate).await?)
 }
 
@@ -270,6 +278,7 @@ fn mode(metadata: &std::fs::Metadata) -> u32 {
 
 #[derive(Default)]
 struct Listing {
+    protected: CanonicalProtectedRoots,
     files: Vec<ExecutionFileEntry>,
     bytes: usize,
     visited: usize,
@@ -278,17 +287,25 @@ struct Listing {
 
 pub async fn list_project_files(
     root: &str,
+    protected: &CanonicalProtectedRoots,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<ExecutionFileList> {
-    list_project_files_with(root, signal, async |path| fs::read_dir(path).await).await
+    list_project_files_with(root, protected, signal, async |path| {
+        fs::read_dir(path).await
+    })
+    .await
 }
 
 async fn list_project_files_with(
     root: &str,
+    protected: &CanonicalProtectedRoots,
     signal: Option<&CancellationToken>,
     open: impl AsyncFn(&str) -> std::io::Result<fs::ReadDir>,
 ) -> ExecutorResult<ExecutionFileList> {
-    let mut listing = Listing::default();
+    let mut listing = Listing {
+        protected: protected.clone(),
+        ..Listing::default()
+    };
     listing.visit(root, root, 0, signal, &open).await?;
     Ok(tokio::task::spawn_blocking(move || {
         let collation = Collation::english();
@@ -332,7 +349,8 @@ impl Listing {
                 let kind = entry.file_type().await?;
                 if kind.is_dir() && depth < 10 {
                     let child: ExecutorResult<()> = async {
-                        resolve_real_within_canonical_base(root, &candidate).await?;
+                        let real = resolve_real_within_canonical_base(root, &candidate).await?;
+                        self.protected.admit(real)?;
                         self.visit(root, &candidate, depth + 1, signal, open).await
                     }
                     .await;
@@ -342,7 +360,7 @@ impl Listing {
                             return Err(error);
                         }
                     }
-                } else if kind.is_file() {
+                } else if kind.is_file() && !self.protected.contains(&candidate) {
                     self.add_file(root, name, candidate)?;
                     if self.truncated {
                         return Ok(());

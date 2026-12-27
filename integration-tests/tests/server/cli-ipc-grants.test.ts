@@ -5,7 +5,7 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import type { TicketBootstrap, TicketPage, TicketWriteResult } from '../../../contract/tickets.js';
 import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import type { TicketsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.js';
@@ -13,7 +13,7 @@ import { BoundedLog } from '../../support/bounded-log.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { setExecutorCliPolicy, spawnCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
-import { ExecutorProcess, remoteBackendsForTrace } from '../../support/execution-backend.js';
+import { ExecutorProcess, exportControllerConnection, remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../support/fixture-auth.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { controllerLaunch, isolatedEnvironment, pumpLines } from '../../support/garcon-process.js';
@@ -256,11 +256,15 @@ for (const backend of remoteBackendsForTrace()) {
         });
         id = created.id;
       } else {
-        const created = await client.post<{ id: string } & ExecutorConnection>('/api/v1/executors', {
+        const created = await client.post<{ id: string }>('/api/v1/executors', {
           label: 'Synthetic worker', direction: 'executor-connects', noTls: true,
         });
         id = created.id;
-        wire = await startLinkRelay(new URL(created.connectionUrl), dialer);
+        const exported = new URL(await exportControllerConnection({
+          repoRoot: repo, configDir: controllerDirs.config, homeDir: controllerDirs.home,
+        }, id));
+        exported.host = new URL(controller.base).host;
+        wire = await startLinkRelay(exported, dialer);
         worker = await launch({ kind: 'dial', url: wire.url });
       }
       await worker.connected();

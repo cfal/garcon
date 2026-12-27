@@ -195,6 +195,8 @@ pub struct ExecutorConnectionUpdate {
     pub no_tls: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allow_unverified_tls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<String>,
 }
 
 const INVALID_LABEL: &str = "label must be non-blank text of at most 100 UTF-16 code units";
@@ -380,6 +382,8 @@ struct ExecutorConnectionUpdateBody {
     no_tls: bool,
     #[serde(default, deserialize_with = "non_null")]
     allow_unverified_tls: Option<bool>,
+    #[serde(default, deserialize_with = "non_null")]
+    expected_revision: Option<String>,
 }
 
 impl TryFrom<ExecutorConnectionUpdateBody> for ExecutorConnectionUpdate {
@@ -395,6 +399,7 @@ impl TryFrom<ExecutorConnectionUpdateBody> for ExecutorConnectionUpdate {
             connection_url: body.connection_url.map(|url| url.0),
             no_tls: body.no_tls,
             allow_unverified_tls: body.allow_unverified_tls,
+            expected_revision: body.expected_revision,
         })
     }
 }
@@ -418,6 +423,25 @@ pub struct CreatedExecutor {
     pub id: ExecutorId,
     #[serde(flatten)]
     pub connection: ExecutorConnection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserExecutorConnection {
+    pub revision: String,
+    pub direction: ExecutorDirection,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_url: Option<String>,
+    pub no_tls: bool,
+    pub allow_unverified_tls: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCreatedExecutor {
+    pub id: ExecutorId,
+    #[serde(flatten)]
+    pub connection: BrowserExecutorConnection,
 }
 
 #[derive(Deserialize)]
@@ -712,7 +736,13 @@ fn parse_executor_connection_update(value: &Value) -> Option<ExecutorConnectionU
     };
     if !has_only_keys(
         object,
-        &["direction", "connectionUrl", "noTls", "allowUnverifiedTls"],
+        &[
+            "direction",
+            "connectionUrl",
+            "noTls",
+            "allowUnverifiedTls",
+            "expectedRevision",
+        ],
     ) || !absent_or_boolean(object.get("allowUnverifiedTls"))
         || direction == ExecutorDirection::ExecutorConnects
             && object.get("allowUnverifiedTls") == Some(&Value::Bool(true))
@@ -720,7 +750,12 @@ fn parse_executor_connection_update(value: &Value) -> Option<ExecutorConnectionU
     {
         return None;
     }
+    let expected_revision = match object.get("expectedRevision") {
+        None => None,
+        Some(value) => Some(value.as_str()?.to_owned()),
+    };
     Some(ExecutorConnectionUpdate {
+        expected_revision,
         direction,
         connection_url: optional_text(object, "connectionUrl"),
         no_tls: object.get("noTls")?.as_bool()?,

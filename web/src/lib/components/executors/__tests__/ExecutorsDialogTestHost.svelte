@@ -6,9 +6,15 @@
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import type { AuthStore } from '$lib/stores/auth.svelte';
+	import { activeAuthStore, setAuthTestContext } from '$lib/components/auth/__tests__/auth-test-context';
 	import ExecutorsSection from '../ExecutorsSection.svelte';
 
-	let { appShell = createAppShellStore() }: { appShell?: AppShellStore } = $props();
+	let {
+		appShell = createAppShellStore(),
+		auth = activeAuthStore(),
+	}: { appShell?: AppShellStore; auth?: AuthStore } = $props();
+	setAuthTestContext(untrack(() => auth));
 	setAppShell(untrack(() => appShell));
 	setExecutors(new ExecutorsStore());
 	setTransientLayers(new TransientLayerRegistry(new WorkspaceInteractionGate()));

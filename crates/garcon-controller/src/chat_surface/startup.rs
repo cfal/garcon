@@ -22,7 +22,6 @@ use garcon_base::performance_clock::performance_now_ms;
 use garcon_base::{
     KeyedLock,
     detached_failures::DetachedFailures,
-    errors::abort_error,
     event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_agent_logger},

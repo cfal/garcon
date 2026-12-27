@@ -1,6 +1,6 @@
 # Native Scenario Replay
 
-The black-box runner checks 132 scenarios (13,538 cases, including 132 final
+The black-box runner checks 132 scenarios (13,568 cases, including 132 final
 disk snapshots) against the Rust server. It starts an isolated server per
 scenario, makes HTTP and WebSocket requests, carries response IDs between
 steps, and checks persisted state after shutdown. Restart steps reuse the same
@@ -23,8 +23,11 @@ Recordings replace values of the server start, clock-derived values and
 identifiers with placeholders. A UUID that no fixture, scenario or earlier
 response named becomes `{{uuid1}}`, `{{uuid2}}`, ... in the order the case
 first shows it, with object keys and table rows in recorded order, so replay
-still checks which identifiers are equal and which differ. Each response,
-socket exchange and disk snapshot is numbered separately.
+still checks which identifiers are equal and which differ. Credential
+generations in `credentials/v1/<namespace>/<generation>.json` file names and
+`generation` references share that numbering, ordered by their references in
+`api-providers.json` and `notifications.json`. Each response, socket exchange
+and disk snapshot is numbered separately.
 
 To update an intentional behavior change, run
 `bun parity/cli.ts record --scenario <name>` and review the golden diff, including

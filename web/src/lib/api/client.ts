@@ -84,27 +84,39 @@ export class ApiError extends Error {
 	}
 }
 
+function isIntermediaryStatus(status: number): boolean {
+	return status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
 export function isIntermediaryResponse(error: ApiError): boolean {
-	return (
-		error.errorCode === undefined &&
-		(error.status === 408 || error.status === 425 || error.status === 429 || error.status >= 500)
-	);
+	return error.errorCode === undefined && isIntermediaryStatus(error.status);
 }
 
 export function isDefiniteMutationFailure(
 	error: unknown,
 	options: {
-		unknownCode?: string;
+		unknownCodes?: readonly string[];
 		clientErrorOnly?: 'coded' | 'envelope';
 	} = {},
 ): error is ApiError {
 	if (!(error instanceof ApiError) || isIntermediaryResponse(error)) return false;
-	if (options.unknownCode !== undefined && error.errorCode === options.unknownCode) return false;
+	if (error.errorCode !== undefined && options.unknownCodes?.includes(error.errorCode)) return false;
 	if (!options.clientErrorOnly) return true;
 	if (error.status < 400 || error.status >= 500) return false;
 	return options.clientErrorOnly === 'envelope'
 		? isHttpErrorResponse(error.payload)
 		: Boolean(error.errorCode);
+}
+
+export function isControllerRefusal(
+	error: unknown,
+	unknownCodes: readonly string[],
+): error is ApiError {
+	return (
+		error instanceof ApiError &&
+		error.errorCode !== undefined &&
+		isDefiniteMutationFailure(error, { unknownCodes })
+	);
 }
 
 export function isTransientRequestFailure(error: unknown): boolean {
@@ -153,7 +165,7 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 				retryable = body.retryable;
 			} else if (isRecord(body) && typeof body.error === 'string') {
 				message = body.error;
-				if (hasErrorCode(body.errorCode)) errorCode = body.errorCode;
+				if (hasErrorCode(body.errorCode) && !isIntermediaryStatus(response.status)) errorCode = body.errorCode;
 				if (typeof body.details === 'string') details = body.details;
 			}
 		} catch {

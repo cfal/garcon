@@ -12,7 +12,10 @@ use garcon_stores::api_providers::{
 };
 
 use serde_json::{Value, json};
-use tokio::task::{LocalSet, yield_now};
+use tokio::{
+    sync::oneshot,
+    task::{LocalSet, yield_now},
+};
 
 async fn live(
     check: impl AsyncFnOnce(&ApiProviderDiscoveryService, &ApiProviderStore, &Runtime, &Runtime),
@@ -59,7 +62,7 @@ async fn live(
 fn profile(label: &str) -> Value {
     json!({"templateId":"custom","label":label,"endpoint":{
         "protocol":"openai-compatible","baseUrl":"https://api.synthetic.test/v1",
-        "apiKey":"synthetic-stored-key","defaultModel":"synthetic/model","models":[],
+        "apiKey":{"action":"replace","value":"synthetic-stored-key"},"defaultModel":"synthetic/model","models":[],
         "modelDiscovery":"openai-models",
     }})
 }
@@ -77,21 +80,30 @@ async fn sends_only_normalized_discovery_inputs_and_resolved_credentials_to_the_
         let created = service.providers.create(input.clone(), "local").await.unwrap().entry;
         service.providers.assign(ID.into(), created.id.clone(), None).await.unwrap();
         assert!(service.discover_models(&probe(&created), ID).await.unwrap().success);
-        assert!(service.test(&input, ID).await.unwrap().success);
+        let mut saved = input.clone();
+        saved["endpoint"].as_object_mut().unwrap().shift_remove("apiKey");
+        saved["apiProviderId"] = json!(created.id);
+        saved["endpointId"] = json!(created.endpoints[0].id);
+        saved["revision"] = json!(created.revision);
+        assert!(service.test(&saved, ID).await.unwrap().success);
 
         assert!(local.discovery_requests.borrow().as_ref().unwrap().is_empty());
         let requests = remote.discovery_requests.borrow();
         let requests = requests.as_ref().unwrap();
-        let request = json!({"proxy":{"mode":"inherit"},"protocol":"openai-compatible","baseUrl":"https://api.synthetic.test/v1",
-            "apiKey":"synthetic-stored-key","modelDiscovery":"openai-models"});
+        let request = json!({
+            "target":{"proxy":{"mode":"inherit"},"protocol":"openai-compatible",
+                "baseUrl":"https://api.synthetic.test/v1","modelDiscovery":"openai-models"},
+            "credential":{"kind":"saved","reference":{"kind":"api-provider-endpoint",
+                "apiProviderId":created.id,"endpointId":created.endpoints[0].id,"revision":created.revision}},
+        });
         assert_eq!(json!(requests), json!([request, request]));
+        assert!(!json!(requests).to_string().contains("synthetic-stored-key"));
         assert_eq!(store.redacted_list().unwrap().len(), 1);
     }).await;
 }
 
 #[tokio::test]
-async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_but_permits_an_entered_key()
- {
+async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_or_unbound_draft_keys() {
     live(async |service, _, local, remote| {
         let first = service
             .providers
@@ -139,7 +151,10 @@ async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_but_p
         );
         service
             .providers
-            .update(first.id.clone(), json!({"endpoint":{"apiKey":"rotated"}}))
+            .update(
+                first.id.clone(),
+                json!({"revision":first.revision,"endpoint":{"apiKey":{"action":"replace","value":"rotated"}}}),
+            )
             .await
             .unwrap();
         refused(
@@ -161,12 +176,10 @@ async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_but_p
             "protocol":input["protocol"], "baseUrl":input["baseUrl"], "apiKey":input["apiKey"],
             "proxy":{"mode":"direct"},
         });
-        assert!(service.discover_models(&draft, ID).await.unwrap().success);
-        let calls = remote.discovery_requests.borrow();
-        let calls = calls.as_ref().unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(json!(calls[0].proxy), json!({"mode":"direct"}));
-        assert_eq!(calls[0].api_key.as_deref(), Some("explicit-draft-key"));
+        refused(
+            service.discover_models(&draft, ID).await,
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+        );
         assert!(
             local
                 .discovery_requests
@@ -175,6 +188,68 @@ async fn never_dispatches_unassigned_mismatched_or_stale_stored_key_probes_but_p
                 .unwrap()
                 .is_empty()
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_saved_probe_that_outlives_its_configuration_reports_the_change_instead_of_its_result() {
+    live(async |service, _, _, remote| {
+        for (unassigned, reassigned) in [(false, false), (true, false), (true, true)] {
+            let created = service
+                .providers
+                .create(profile(&format!("Synthetic {unassigned} {reassigned}")), "local")
+                .await
+                .unwrap()
+                .entry;
+            service
+                .providers
+                .assign(ID.into(), created.id.clone(), None)
+                .await
+                .unwrap();
+            let before = remote.discovery_requests.borrow().as_ref().unwrap().len();
+            let (release, held) = oneshot::channel();
+            remote.hold_discovery.replace(Some(held));
+            let input = probe(&created);
+            let change = async {
+                while remote.discovery_requests.borrow().as_ref().unwrap().len() == before {
+                    yield_now().await;
+                }
+                if unassigned {
+                    service
+                        .providers
+                        .unassign(ID.into(), created.id.clone(), None)
+                        .await
+                        .unwrap();
+                    if reassigned {
+                        service
+                            .providers
+                            .assign(ID.into(), created.id.clone(), None)
+                            .await
+                            .unwrap();
+                    }
+                } else {
+                    service
+                        .providers
+                        .update(
+                            created.id.clone(),
+                            json!({"revision":created.revision,"endpoint":{"apiKey":{"action":"replace","value":"synthetic-rotated-key"}}}),
+                        )
+                        .await
+                        .unwrap();
+                }
+                release.send(()).unwrap();
+            };
+            let (reply, ()) = tokio::join!(service.discover_models(&input, ID), change);
+            assert_eq!(
+                as_domain_error(reply.unwrap_err().as_ref()).unwrap().code,
+                if unassigned && !reassigned {
+                    ErrorCode::API_PROVIDER_UNAVAILABLE
+                } else {
+                    ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+                }
+            );
+        }
     })
     .await;
 }

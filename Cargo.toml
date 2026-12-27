@@ -137,6 +137,7 @@ tokio-util = "0.7"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 windows-sys = "0.61"
+zeroize = "1"
 
 [workspace.lints.rust]
 unreachable_pub = "deny"

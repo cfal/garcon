@@ -1715,7 +1715,11 @@ async fn workflow_report_passes_unavailable_or_stale_reports() {
                         .manager
                         .create(
                             json!({"label":"Offline worker","direction":"executor-connects"}),
-                            Some("https://fixture.invalid".into()),
+                            Some(
+                                garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                                    "https://fixture.invalid".into(),
+                                ),
+                            ),
                             None,
                         )
                         .await

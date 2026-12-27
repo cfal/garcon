@@ -1,4 +1,5 @@
-import { mkdir, readFile, utimes } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import {
@@ -7,7 +8,8 @@ import {
 } from './garcon-process.js';
 import { withTimeout } from './deferred.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
-import { parseExecutors, type ExecutorConnection } from '../../contract/executors.js';
+import { parseExecutors } from '../../contract/executors.js';
+import { cliEnvironment } from './cli-environment.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 import { requireRustTestBinary } from './rust-test-binary.js';
 
@@ -199,6 +201,28 @@ export class ExecutorProcess {
   }
 }
 
+export async function exportControllerConnection(
+  options: Pick<GarconProcessOptions, 'repoRoot' | 'configDir' | 'homeDir'>, executorId: string,
+): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'garcon-connection-'));
+  const output = join(directory, 'connection.txt');
+  try {
+    const child = Bun.spawn([
+      requireRustTestBinary(options.repoRoot, process.env.GARCON_TEST_RUST_CLI_BINARY, 'garcon-cli'),
+      '--config-dir', options.configDir, '--runtime', 'controller',
+      'executor', 'connection', executorId, '--output', output,
+    ], {
+      cwd: options.repoRoot, env: cliEnvironment({ HOME: options.homeDir }),
+      stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+    });
+    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(`Executor connection export failed (${code}): ${stderr}`);
+    return (await readFile(output, 'utf8')).trim();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 export class ExecutionBackendFixture {
   #worker: ExecutorProcess | null = null;
   readonly #completedLogs: ProcessLogLine[] = [];
@@ -269,11 +293,11 @@ export class ExecutionBackendFixture {
         }
       } else {
         if (!this.#executorId) {
-          const created = await this.#request<{ id: string } & ExecutorConnection>('/api/v1/executors', 'POST', {
+          const created = await this.#request<{ id: string }>('/api/v1/executors', 'POST', {
             label: 'Integration worker', direction: 'executor-connects', noTls: true,
           });
           this.#executorId = created.id;
-          const url = new URL(created.connectionUrl);
+          const url = new URL(await exportControllerConnection(options, created.id));
           const controllerUrl = new URL(controller.baseUrl);
           url.protocol = 'ws:';
           url.host = controllerUrl.host;

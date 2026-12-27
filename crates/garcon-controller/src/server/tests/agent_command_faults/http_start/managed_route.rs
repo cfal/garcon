@@ -28,7 +28,7 @@ async fn edit_endpoint(f: &Fixture, entered: oneshot::Receiver<()>, release: one
     entered.await.unwrap();
     let (status, body) = http_runs::request_json_at(
         &f.controller, "PUT", &format!("/api-providers?id={PROFILE}"),
-        &json!({"revision": PROFILE_REVISION, "endpoint": {"id": ENDPOINT, "baseUrl":"https://changed.example.invalid/v1"}}),
+        &json!({"revision": PROFILE_REVISION, "endpoint": {"id": ENDPOINT, "baseUrl":"https://fixture.example.invalid/v2"}}),
     ).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["revision"], PROFILE_REVISION + 1);

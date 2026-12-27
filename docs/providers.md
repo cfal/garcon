@@ -60,16 +60,16 @@ The controller persists non-default `proxy` settings with the profile revision i
 The controller admits custom-provider use against the selected executor before forwarding execution metadata. It releases credentials separately:
 
 1. The controller resolves the selected provider, endpoint, and model from its store and checks the executor's assignment.
-2. [Execution planning](../crates/garcon-execution/src/execution_planning.rs) constructs an `AgentEndpointSelection` containing provider/endpoint IDs, label, URL, protocol, selected model, local-model classification, capabilities, headers, and a credential reference.
+2. [Execution planning](../crates/garcon-execution/src/execution_planning.rs) constructs an `AgentEndpointSelection` containing provider/endpoint IDs, label, URL, protocol, selected model, local-model classification, capabilities, the fixed public headers of the profile's template, and a credential reference. Private header values never enter the selection.
 3. [Runtime routing](../crates/garcon-execution/src/runtime_router.rs) includes that selection in execution requests. The remote integration forwards it to the chosen executor.
-4. The worker resolves the reference through `credentials.resolve` on the same authenticated connection. The controller returns the stored key.
+4. The worker resolves the reference through `credentials.resolve` on the same authenticated connection. The controller rechecks assignment, revision and protocol, reads the profile's credential generations from its private credential store, rechecks the profile before replying, and registers a reply guard so a revoked assignment, changed revision or replaced session cannot publish the reply. The reply carries the API key (empty for an intentionally keyless endpoint) and the private header values.
 5. The executor's integration configures its runtime and contacts the endpoint from that executor.
 
 The full stored provider object is not sent in the startup frame. Execution metadata is sent with the request; credentials are resolved separately. Management metadata, discovery preferences, and the complete saved model list stay controller-owned.
 
 | Area | Current ownership |
 | --- | --- |
-| [Provider store](../crates/garcon-stores/src/api_providers/store.rs) | The controller stores global profile and endpoint IDs in its config directory's private `api-providers.json`. |
+| [Provider store](../crates/garcon-stores/src/api_providers/store.rs) | The controller stores global profile and endpoint IDs in its config directory's private `api-providers.json` (version 3). The file holds only credential generation references; API keys and private header values live in the [credential store](../crates/garcon-stores/src/credentials.rs) under `credentials/v1/api-providers/`. |
 | [Executor configuration](../crates/garcon-stores/src/executors/config_store.rs) | `workspaceDir/executors.json`. Executor IDs identify configured trust relationships within a workspace. Assignments must respect this ownership. |
 | [Endpoint resolver](../crates/garcon-stores/src/api_providers/endpoint_resolver.rs) | Checks executor-qualified availability when resolving a profile. |
 | [Agent catalog](../crates/garcon-execution/src/catalog_service.rs) | Scopes discovery by executor and merges only assigned compatible endpoint models. |
@@ -172,6 +172,10 @@ Same-origin checks are insufficient across executors: two workers can both use `
 
 Testing an unsaved configuration with an explicitly entered key is an intentional disclosure to the selected executor. It does not create a persistent assignment. Testing with a saved key requires assignment first. The dialog must make that distinction clear rather than silently borrowing credentials from an unassigned profile.
 
+The journaled `apiProviders.discoverModels` request never carries a key. A saved-key probe carries the revisioned credential reference, and the worker resolves it through the session-scoped `credentials.resolveDiscovery` reverse call; the controller rechecks assignment, revision, protocol, proxy policy and URL origin before releasing the key. An explicitly entered draft key is held by the controller as a single-use grant bound to the executor's current primary session and the exact probe target. The request carries only the grant ID, so a resend to a replacement session cannot redeem it. Discovery errors have the key redacted, and a successful result whose model identifiers or labels contain the key is refused with a fixed error.
+
+Browser and CLI writes use a typed credential edit for `endpoint.apiKey`: `{"action":"keep"}` (valid only when a key is saved), `{"action":"replace","value":"..."}` or `{"action":"clear"}`; omission means no change. Create accepts only omission or `replace`, and templates that require a key reject omission. No edit may introduce a newly missing required key, so `clear` is refused there; endpoints already missing one (migrated legacy profiles) stay editable and can be repaired one at a time. The endpoint object accepts only its documented fields; an unknown field such as `clearApiKey` is a validation error. Every update that replaces or clears a key, or changes a base URL, must carry the expected profile `revision`. A base URL change to another origin (scheme, host or port) is refused while the endpoint would keep a saved key or private header: the same update must replace or clear `endpoint.apiKey` and, when headers are configured, send `endpoint.privateHeaders: {"action":"clear"}`, an update-only edit that removes every private header. The editor explains this and requires the new key (or an explicit removal) before saving. Test of an endpoint without model discovery answers "does not support testing" before any saved or draft key is released. Reads expose only `hasApiKey` and `configuredHeaderNames`; no key label, fragment, digest or generation is returned. Provider routes answer with `Cache-Control: no-store`.
+
 Discovery results remain draft data until Save. Saving a model list changes the shared profile for all assigned executors; if inventories should differ, use separate profiles. Fence responses by selected executor, profile/endpoint, request generation, and captured edit context so stale results cannot overwrite another executor's form or later user edits.
 
 ## Configuration Lifecycle
@@ -196,7 +200,7 @@ Editing a shared profile affects every assignment. Key rotation can update the s
 
 Before profile deletion, check current-workspace durable selections, including chats, scheduled new chats, saved generation/default selections, and relevant in-progress ownership decisions. Treat recents and historical transcript labels as soft references, not perpetual deletion blockers. Make replacement/unassignment and global deletion separate operations with explicit impact.
 
-Deletion checks current-workspace chats, settings, schedules, ownership records, and pending reference writes. The API requires `acknowledgeSharedImpact=true` because profiles may serve several executors. Archived workspaces are not scanned; unresolved references remain repairable, never redirected to a same-label profile.
+Deletion checks current-workspace chats, settings, schedules, ownership records, and pending reference writes. The API requires `acknowledgeSharedImpact=true` because profiles may serve several executors, and the `revision` the deletion was confirmed against; a profile changed since then is refused with `API_PROVIDER_CONFIGURATION_CHANGED` instead of removing its newer credential. Archived workspaces are not scanned; unresolved references remain repairable, never redirected to a same-label profile.
 
 ### Executor Removal And Restart
 

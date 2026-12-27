@@ -228,7 +228,7 @@ export async function createDirectory(params: CreateDirectoryParams, options?: A
 		return created;
 	} catch (error) {
 		if (error instanceof ApiMutationOutcomeUnknownError) throw error;
-		if (isDefiniteMutationFailure(error, { unknownCode: 'FILE_CREATE_OUTCOME_UNKNOWN' })) throw error;
+		if (isDefiniteMutationFailure(error, { unknownCodes: ['FILE_CREATE_OUTCOME_UNKNOWN'] })) throw error;
 		throw new ApiMutationOutcomeUnknownError(
 			'The directory creation outcome could not be confirmed.',
 			{ cause: error },

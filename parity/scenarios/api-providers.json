@@ -635,13 +635,13 @@
       }
     },
     {
-      "name": "update-clear-api-key-not-boolean",
+      "name": "update-api-key-unknown-action",
       "http": {
         "method": "PUT",
         "path": "/api/v1/api-providers?id=missing-provider",
         "json": {
           "endpoint": {
-            "clearApiKey": "yes"
+            "apiKey": { "action": "rotate" }
           }
         }
       }
@@ -693,7 +693,7 @@
       "name": "delete-unknown-profile",
       "http": {
         "method": "DELETE",
-        "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true"
+        "path": "/api/v1/api-providers?id=missing-provider&acknowledgeSharedImpact=true&revision=1"
       }
     },
     {
@@ -730,7 +730,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           }
@@ -748,7 +748,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           }
@@ -766,7 +766,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           }
@@ -784,7 +784,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "none"
           }
@@ -802,7 +802,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "openai-models"
           }
@@ -820,7 +820,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "ollama-tags"
           }
@@ -838,7 +838,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "http://127.0.0.1:9/v1",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "openrouter-models"
           }
@@ -856,7 +856,7 @@
           "endpoint": {
             "protocol": "anthropic-messages",
             "baseUrl": "http://127.0.0.1:9",
-            "apiKey": "sk-offline-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-offline-1234567890" },
             "defaultModel": "m1",
             "modelDiscovery": "anthropic-models"
           }
@@ -1052,7 +1052,7 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": " api.example.invalid/v1/// ",
-            "apiKey": "sk-test-1234567890",
+            "apiKey": { "action": "replace", "value": "sk-test-1234567890" },
             "defaultModel": "default-model",
             "models": [
               {
@@ -1094,8 +1094,24 @@
           "endpoint": {
             "protocol": "openai-compatible",
             "baseUrl": "openrouter.example.invalid/api/v1",
-            "apiKey": "sk-or",
+            "apiKey": { "action": "replace", "value": "sk-or" },
             "defaultModel": "r1"
+          }
+        }
+      }
+    },
+    {
+      "name": "create-required-key-template-without-key",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/api-providers",
+        "json": {
+          "templateId": "alibaba-cloud",
+          "label": "Anthropic",
+          "endpoint": {
+            "protocol": "anthropic-messages",
+            "baseUrl": "example.invalid",
+            "defaultModel": "a1"
           }
         }
       }
@@ -1111,6 +1127,7 @@
           "endpoint": {
             "protocol": "anthropic-messages",
             "baseUrl": "example.invalid",
+            "apiKey": { "action": "replace", "value": "sk-anthropic" },
             "defaultModel": "a1",
             "models": [
               {
@@ -1118,6 +1135,23 @@
                 "label": "A2"
               }
             ]
+          }
+        }
+      }
+    },
+    {
+      "name": "create-api-key-not-an-edit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/api-providers",
+        "json": {
+          "templateId": "custom",
+          "label": "Responses",
+          "endpoint": {
+            "protocol": "openai-compatible",
+            "baseUrl": "https://responses.example.invalid",
+            "defaultModel": "r1",
+            "apiKey": 7
           }
         }
       }
@@ -1138,8 +1172,7 @@
               "responses": true
             },
             "defaultModel": "r1",
-            "modelDiscovery": "none",
-            "apiKey": 7
+            "modelDiscovery": "none"
           }
         }
       }

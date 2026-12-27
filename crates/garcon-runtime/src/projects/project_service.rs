@@ -93,6 +93,7 @@ pub struct ProjectService {
     inspection: std::cell::RefCell<Option<Rc<InspectionObserver>>>,
     assert_available: Rc<AssertAvailable>,
     child_environment: Option<ChildEnvironment>,
+    protected_roots: garcon_base::path_boundary::ProtectedRoots,
 }
 
 impl ProjectService {
@@ -110,7 +111,16 @@ impl ProjectService {
             inspection: Default::default(),
             assert_available,
             child_environment: None,
+            protected_roots: Default::default(),
         })
+    }
+
+    pub fn with_protected_roots(
+        mut self,
+        protected_roots: garcon_base::path_boundary::ProtectedRoots,
+    ) -> Self {
+        self.protected_roots = protected_roots;
+        self
     }
 
     pub fn with_child_environment(mut self, environment: ChildEnvironment) -> Self {
@@ -269,8 +279,12 @@ impl ExecutionProjectService for ProjectService {
                 .into());
             }
         };
-        let command =
-            resolve_file_mentions_in_command(&request.command, &to_native_path(&path, None)).await;
+        let command = resolve_file_mentions_in_command(
+            &request.command,
+            &to_native_path(&path, None),
+            &self.protected_roots,
+        )
+        .await;
         (self.assert_available)(options.as_ref())?;
         Ok(command)
     }

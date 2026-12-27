@@ -39,17 +39,18 @@ struct GatedWriter {
 }
 
 #[async_trait::async_trait(?Send)]
-impl<T: Serialize> AtomicJsonWriter<T> for GatedWriter {
-    async fn write_json(
+impl<T: Serialize> StoredJsonWriter<T> for GatedWriter {
+    async fn replace_json(
         &self,
         path: &Path,
         value: &T,
+        check: &ReplacementCheck<'_>,
     ) -> std::result::Result<(), AtomicWriteFailure> {
         if self.hold_next.replace(false) {
             self.writing.notify_one();
             self.release.notified().await;
         }
-        self.disk.write_json(path, value).await
+        self.disk.replace_json(path, value, check).await
     }
 }
 
@@ -166,9 +167,14 @@ impl Fixture {
     async fn remove(&self) -> Result<()> {
         let (settings, schedules) = (self.settings.clone(), self.schedules.clone());
         self.store
-            .delete_api_provider(self.provider.id.clone(), move |id| {
-                Ok(settings.references_api_provider(id) || schedules.references_api_provider(id))
-            })
+            .delete_api_provider(
+                self.provider.id.clone(),
+                self.provider.revision,
+                move |id| {
+                    Ok(settings.references_api_provider(id)
+                        || schedules.references_api_provider(id))
+                },
+            )
             .await
     }
 
@@ -191,6 +197,65 @@ fn assert_error(error: impl Into<Box<dyn std::error::Error>>, code: ErrorCode) {
             .code,
         code
     );
+}
+
+#[tokio::test]
+async fn an_editor_read_waits_for_a_create_whose_caller_disconnected_and_reports_its_access() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            seed_assignments(root.path()).await;
+            let writer = Rc::new(GatedWriter::default());
+            let store = ApiProviderStore::open_with_writer(
+                root.path(),
+                Rc::new(SystemClock),
+                writer.clone(),
+            )
+            .await
+            .unwrap();
+            let assignments = ApiProviderAssignmentStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            assignments
+                .bind_executor_retention(Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))))
+                .unwrap();
+            let access = ApiProviderAccess::new(store, assignments, Rc::new(|id| id == "local"));
+            let service = ApiProviderService::new(access);
+            writer.hold_next.set(true);
+            let caller = tokio::task::spawn_local({
+                let service = service.clone();
+                async move {
+                    let input = json!({"templateId":"custom","label":"Synthetic","endpoint":{
+                        "protocol":"openai-compatible","baseUrl":"http://localhost:1234/v1",
+                        "apiKey":{"action":"replace","value":"synthetic-disconnected-key"},
+                        "defaultModel":"model","models":[]}});
+                    service.create(input, "local").await.map(drop)
+                }
+            });
+            timeout(Duration::from_secs(5), writer.writing.notified())
+                .await
+                .unwrap();
+            caller.abort();
+            assert!(caller.await.unwrap_err().is_cancelled());
+            let mut read = std::pin::pin!(service.editor_snapshot());
+            assert!(
+                timeout(Duration::from_millis(50), read.as_mut())
+                    .await
+                    .is_err()
+            );
+            writer.release.notify_one();
+            let snapshot = timeout(Duration::from_secs(5), read)
+                .await
+                .unwrap()
+                .unwrap();
+            let snapshot = serde_json::to_value(&snapshot).unwrap();
+            assert_eq!(snapshot["providers"][0]["label"], "Synthetic");
+            assert_eq!(
+                snapshot["assignments"]["assignments"]["local"],
+                json!([snapshot["providers"][0]["id"]])
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -281,7 +346,7 @@ async fn historical_settings_references_survive_unrelated_writes_and_can_be_remo
                 ErrorCode::API_PROVIDER_IN_USE,
             );
             f.store
-                .delete_api_provider(f.provider.id.clone(), |_| Ok(false))
+                .delete_api_provider(f.provider.id.clone(), f.provider.revision, |_| Ok(false))
                 .await
                 .unwrap();
             f.assert_provider_present(false);

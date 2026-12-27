@@ -82,7 +82,7 @@ interface ModelCatalogSnapshot {
 	lastValidatedAt: number | null;
 }
 
-const SNAPSHOT_SCHEMA_VERSION = 3;
+const SNAPSHOT_SCHEMA_VERSION = 4;
 
 function normalizeModelOption(value: unknown): ModelOption | null {
 	if (!value || typeof value !== 'object') return null;
@@ -220,6 +220,10 @@ function normalizeOpenAiCapabilities(value: unknown): OpenAiEndpointCapabilities
 	};
 }
 
+function isStringArray(value: unknown): value is readonly string[] {
+	return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
 function normalizeApiProviderEndpoint(value: unknown): ApiProviderEndpointCatalogEntry | null {
 	if (!value || typeof value !== 'object') return null;
 	const entry = value as Record<string, unknown>;
@@ -233,7 +237,8 @@ function normalizeApiProviderEndpoint(value: unknown): ApiProviderEndpointCatalo
 		typeof entry.baseUrl !== 'string' ||
 		typeof entry.defaultModel !== 'string' ||
 		typeof entry.supportsImages !== 'boolean' ||
-		typeof entry.hasApiKey !== 'boolean'
+		typeof entry.hasApiKey !== 'boolean' ||
+		!isStringArray(entry.configuredHeaderNames)
 	) {
 		return null;
 	}
@@ -250,7 +255,7 @@ function normalizeApiProviderEndpoint(value: unknown): ApiProviderEndpointCatalo
 			: [],
 		supportsImages: entry.supportsImages,
 		hasApiKey: entry.hasApiKey,
-		apiKeyLabel: typeof entry.apiKeyLabel === 'string' ? entry.apiKeyLabel : undefined,
+		configuredHeaderNames: [...entry.configuredHeaderNames],
 		modelDiscovery: normalizeModelDiscovery(entry.modelDiscovery),
 	};
 }
@@ -478,6 +483,36 @@ export function persist(executorId: string, snapshot: ModelCatalogSnapshot, owne
 		return;
 	}
 	writeExecutorSnapshots(owner, { ...readExecutorSnapshots(owner), [executorId]: snapshot });
+}
+
+function isObsolete(value: unknown): boolean {
+	return !isRecord(value) || value.schemaVersion !== SNAPSHOT_SCHEMA_VERSION;
+}
+
+function parseStored(raw: string): unknown {
+	try {
+		return JSON.parse(raw);
+	} catch {
+		return null;
+	}
+}
+
+export function discardObsoleteCatalogs(): void {
+	removeLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalogLegacy);
+	const local = getLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalog);
+	if (local !== null && isObsolete(parseStored(local)))
+		removeLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalog);
+	const stored = getLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalogExecutors);
+	if (stored === null) return;
+	const parsed = parseStored(stored);
+	const entries = isRecord(parsed) ? Object.entries(parsed) : [];
+	const current = entries.filter(([, value]) => !isObsolete(value));
+	if (current.length === 0) removeLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalogExecutors);
+	else if (current.length < entries.length)
+		setLocalStorageItem(
+			LOCAL_STORAGE_KEYS.modelCatalogExecutors,
+			JSON.stringify(Object.fromEntries(current)),
+		);
 }
 
 export function clearPersistedCatalogs(): void {

@@ -2,6 +2,7 @@
 	import { setMinuteClock } from '$lib/context';
 	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
+	import { setAuthTestContext } from '$lib/components/auth/__tests__/auth-test-context';
 	import Settings from '../Settings.svelte';
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
@@ -30,6 +31,7 @@
 	import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
 	import { getThemeProfile, resolveThemeId } from '$lib/theme/themes.js';
 
+	setAuthTestContext();
 	const minuteClock = new MinuteClockStore();
 	setMinuteClock(minuteClock);
 	onDestroy(() => minuteClock.destroy());
@@ -207,7 +209,7 @@
 	setAppShell(untrack(() => appShell));
 	setApiProviders(new ApiProvidersStore(() => {}, {
 		read: async () => ({ providers: [], assignments: { version: 1, revision: 0, assignments: {} } }),
-		delete: async () => ({ success: true }),
+		delete: async () => {},
 	}));
 	const files: Pick<FileSessionRegistry, 'clearRecovery'> = {
 		clearRecovery: () => onClearRecovery(),

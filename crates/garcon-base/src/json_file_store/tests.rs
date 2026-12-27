@@ -12,15 +12,264 @@ fn candidate_writer() -> &'static str {
 
 #[test]
 fn syncs_the_temp_file_before_the_atomic_rename() {
-    let writer = candidate_writer();
-    assert!(writer.find("file.sync_all().await").unwrap() < writer.find("fs::rename(").unwrap());
+    let existing = SOURCE
+        .split_once("async fn write_existing(")
+        .unwrap()
+        .1
+        .split_once("async fn reserve_candidate(")
+        .unwrap()
+        .0;
+    assert!(
+        existing.find("reserve_candidate(").unwrap() < existing.find("write_candidate(").unwrap()
+    );
+    let reserve = SOURCE.split_once("async fn reserve_candidate(").unwrap().1;
+    assert!(reserve.find("write_temporary(").is_some());
+    assert!(candidate_writer().contains("place(temporary_path, payload, file_path, placement)"));
+    let place = SOURCE.split_once("async fn place(").unwrap().1;
+    assert!(place.contains("fs::rename(temporary_path, file_path)"));
+    let temporary = SOURCE
+        .split_once("async fn write_temporary(")
+        .unwrap()
+        .1
+        .split_once("enum Placement")
+        .unwrap()
+        .0;
+    assert!(temporary.contains("file.sync_all().await"));
+}
+
+#[tokio::test]
+async fn private_json_creation_never_replaces_an_existing_file() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let store = JsonFileStore::default();
+    assert!(
+        store
+            .create_private_json(&path, &[1], async || Ok(()))
+            .await
+            .unwrap()
+    );
+    assert_eq!(fs::read_to_string(&path).await.unwrap(), "[\n  1\n]\n");
+    assert!(
+        !store
+            .create_private_json(&path, &[2], async || Ok(()))
+            .await
+            .unwrap()
+    );
+    assert_eq!(fs::read_to_string(&path).await.unwrap(), "[\n  1\n]\n");
+    let mut names = Vec::new();
+    let mut entries = fs::read_dir(root.path()).await.unwrap();
+    while let Some(entry) = entries.next_entry().await.unwrap() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    assert_eq!(names, ["state.json"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(&path).await.unwrap();
+        assert_eq!(metadata.mode() & 0o777, 0o600);
+        assert_eq!(metadata.nlink(), 1);
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn a_file_replaced_before_the_rename_is_kept_instead_of_overwritten() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let config = tempfile::tempdir().unwrap();
+    let directory = SecureDirectory::open(
+        config.path(),
+        &[private_file::secure_directory::PrivateFileName::new("credentials").unwrap()],
+    )
+    .await
+    .unwrap();
+    let store = JsonFileStore::default();
+    store
+        .create_private_json(&path, &[1], async || Ok(()))
+        .await
+        .unwrap();
+    fs::write(&path, "[1]").await.unwrap();
+    let stored = StoredContents::of_private_json(&[1]).unwrap();
+    let check = ReplacementCheck::new(&stored, &directory, Vec::new());
+    store.replace_json(&path, &[2], &check).await.unwrap();
+    let stored = StoredContents::of_private_json(&[2]).unwrap();
+    let check = ReplacementCheck::new(&stored, &directory, Vec::new());
+    for foreign in [Some("[\n  1\n]\n"), None] {
+        let mut gate = testing::hold_rename(&path, 0);
+        let replacement = async {
+            (&mut gate.entered).await.unwrap();
+            match foreign {
+                Some(text) => std::fs::write(&path, text).unwrap(),
+                None => std::fs::remove_file(&path).unwrap(),
+            }
+            gate.release.send(Ok(())).unwrap();
+        };
+        let (written, ()) = tokio::join!(store.replace_json(&path, &[3], &check), replacement);
+        let error = written.unwrap_err();
+        assert!(matches!(
+            error.refusal(),
+            Some(ReplacementRefusal::Superseded(_))
+        ));
+        assert!(!error.renamed);
+        assert_eq!(fs::read_to_string(&path).await.ok().as_deref(), foreign);
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            usize::from(foreign.is_some())
+        );
+        std::fs::write(&path, "[\n  2\n]\n").unwrap();
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
+async fn a_staged_file_altered_before_publication_is_never_published() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let config = tempfile::tempdir().unwrap();
+    let directory = SecureDirectory::open(
+        config.path(),
+        &[private_file::secure_directory::PrivateFileName::new("credentials").unwrap()],
+    )
+    .await
+    .unwrap();
+    let store = JsonFileStore::default();
+    let alter = || {
+        testing::change_before_rename(testing::hold_rename(&path, 0), || {
+            let staged = std::fs::read_dir(root.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|entry| entry.extension().is_some_and(|name| name == "tmp"))
+                .unwrap();
+            std::fs::remove_file(&staged).unwrap();
+            std::fs::write(&staged, "[9]").unwrap();
+        })
+    };
+    let (created, ()) = tokio::join!(
+        store.create_private_json(&path, &[1], async || Ok(())),
+        alter()
+    );
+    let error = created.unwrap_err().to_string();
+    assert!(error.contains("altered before"), "{error}");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+    store
+        .create_private_json(&path, &[1], async || Ok(()))
+        .await
+        .unwrap();
+    let before = fs::read(&path).await.unwrap();
+    let stored = StoredContents::of_private_json(&[1]).unwrap();
+    let check = ReplacementCheck::new(&stored, &directory, Vec::new());
+    let (replaced, ()) = tokio::join!(store.replace_json(&path, &[2], &check), alter());
+    let error = replaced.unwrap_err();
+    assert!(!error.renamed);
+    assert!(error.to_string().contains("altered before"), "{error}");
+    assert_eq!(fs::read(&path).await.unwrap(), before);
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn a_file_that_replaced_a_corrupt_one_is_never_quarantined() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let store = JsonFileStore::default();
+    fs::write(&path, "[1]").await.unwrap();
+    let error = store
+        .read_regular_json_state_file(
+            &path,
+            || (),
+            |_, _| {
+                std::fs::write(&path, "[2]").unwrap();
+                Err("synthetic corruption".into())
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("was replaced"), "{error}");
+    assert_eq!(fs::read_to_string(&path).await.unwrap(), "[2]");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    let error = store
+        .read_regular_json_state_file(&path, || (), |_, _| Err("synthetic corruption".into()))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ReadJsonStateError::Corrupt(_)));
+    assert!(!fs::try_exists(&path).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_corrupt_file_is_never_quarantined_once_its_path_cannot_be_read_again() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    fs::write(&path, "[1]").await.unwrap();
+    let error = JsonFileStore::default()
+        .read_regular_json_state_file(
+            &path,
+            || (),
+            |_, _| {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                Err("synthetic corruption".into())
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ReadJsonStateError::Io(_)), "{error}");
+    assert!(error.to_string().contains("was replaced"), "{error}");
+    assert!(path.is_dir());
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn stored_contents_never_equal_a_file_with_a_repeated_member() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let stored = StoredContents::of_private_json(&serde_json::json!({"a": 2})).unwrap();
+    for (text, equal) in [
+        (r#"{ "a" : 2 }"#, true),
+        (r#"{"a":1,"a":2}"#, false),
+        (r#"{"a":2,"\u0061":2}"#, false),
+    ] {
+        fs::write(&path, text).await.unwrap();
+        assert_eq!(stored.matches(&path).await, equal, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn stored_contents_never_equal_a_file_with_an_unpaired_surrogate() {
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let stored = StoredContents::of_private_json(&["\u{fffd}"]).unwrap();
+    for (text, equal) in [
+        ("[ \"\u{fffd}\" ]", true),
+        (r#"["\ufffd"]"#, true),
+        (r#"["\ud800"]"#, false),
+    ] {
+        fs::write(&path, text).await.unwrap();
+        assert_eq!(stored.matches(&path).await, equal, "{text}");
+    }
 }
 
 #[test]
 fn syncs_the_parent_directory_after_the_atomic_rename() {
     let writer = candidate_writer();
     assert!(
-        writer.find("fs::rename(").unwrap() < writer.find("sync_directory(dir).await").unwrap()
+        writer
+            .find("place(temporary_path, payload, file_path, placement)")
+            .unwrap()
+            < writer.find("sync_directory(dir).await").unwrap()
     );
     let sync = SOURCE.split_once("pub async fn sync_directory(").unwrap().1;
     let sync = sync.split_once("#[cfg(test)]").unwrap().0;
@@ -281,4 +530,157 @@ fn a_corrupt_state_file_resolves_bare_and_through_the_read_error() {
             "{error}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_state_file_restored_between_the_read_and_the_entry_check_is_read_again() {
+    use std::cell::Cell;
+
+    use super::{EntryKind, StateBytes, io, read_state_bytes};
+
+    let path = std::path::Path::new("/synthetic/state.json");
+    let reads = Cell::new(0);
+    let read = async |_: &std::path::Path| {
+        reads.set(reads.get() + 1);
+        if reads.get() == 1 {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        } else {
+            Ok(b"{}".to_vec())
+        }
+    };
+    let entry = async |_: &std::path::Path| Ok(EntryKind::Other);
+    assert!(matches!(
+        read_state_bytes(path, read, entry).await.unwrap(),
+        StateBytes::Present(raw) if raw == b"{}"
+    ));
+    assert_eq!(reads.get(), 2);
+
+    let missing = async |_: &std::path::Path| Err(io::Error::from(io::ErrorKind::NotFound));
+    let dangling = async |_: &std::path::Path| Ok(EntryKind::SymbolicLink);
+    assert!(
+        read_state_bytes(path, missing, dangling)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("symbolic link to a missing target")
+    );
+    let absent = async |_: &std::path::Path| Err(io::Error::from(io::ErrorKind::NotFound));
+    assert!(matches!(
+        read_state_bytes(path, missing, absent).await.unwrap(),
+        StateBytes::Missing(_)
+    ));
+    let flapping = async |_: &std::path::Path| Ok(EntryKind::Other);
+    assert!(
+        read_state_bytes(path, missing, flapping)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("kept changing")
+    );
+    let denied = async |_: &std::path::Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    assert!(read_state_bytes(path, missing, denied).await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_entry_check_distinguishes_a_symbolic_link_from_a_regular_file() {
+    use super::{EntryKind, entry_kind};
+
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("state.json");
+    let link = root.path().join("link.json");
+    std::fs::write(&file, "{}").unwrap();
+    std::os::unix::fs::symlink(root.path().join("missing.json"), &link).unwrap();
+    assert_eq!(entry_kind(&file).await.unwrap(), EntryKind::Other);
+    assert_eq!(entry_kind(&link).await.unwrap(), EntryKind::SymbolicLink);
+    assert!(entry_kind(&root.path().join("absent.json")).await.is_err());
+}
+
+#[tokio::test]
+async fn candidate_collisions_never_truncate_or_remove_a_foreign_temporary_file() {
+    use std::cell::Cell;
+
+    use super::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let colliding = Uuid::from_u128(1);
+    let fresh = Uuid::from_u128(2);
+    let foreign = |name: &str| {
+        root.path()
+            .join(format!(".{name}.{}.{colliding}.tmp", std::process::id()))
+    };
+    for name in ["created.json", "replaced.json"] {
+        std::fs::write(foreign(name), "foreign").unwrap();
+    }
+    let calls = Cell::new(0);
+    let store = JsonFileStore::new(SystemClock, || {
+        calls.set(calls.get() + 1);
+        if calls.get() % 2 == 1 {
+            colliding
+        } else {
+            fresh
+        }
+    });
+    assert!(
+        store
+            .create_private_json(&root.path().join("created.json"), &[1], async || Ok(()))
+            .await
+            .unwrap()
+    );
+    store
+        .write_json_file_atomic(&root.path().join("replaced.json"), &[2], PRIVATE_JSON)
+        .await
+        .unwrap();
+    for (name, content) in [
+        ("created.json", "[\n  1\n]\n"),
+        ("replaced.json", "[\n  2\n]\n"),
+    ] {
+        assert_eq!(fs::read_to_string(foreign(name)).await.unwrap(), "foreign");
+        assert_eq!(
+            fs::read_to_string(root.path().join(name)).await.unwrap(),
+            content
+        );
+    }
+
+    let always = JsonFileStore::new(SystemClock, || colliding);
+    std::fs::write(foreign("created.json.next"), "foreign").unwrap();
+    let refused = always
+        .create_private_json(
+            &root.path().join("created.json.next"),
+            &[3],
+            async || Ok(()),
+        )
+        .await;
+    assert!(refused.is_err());
+    assert!(!root.path().join("created.json.next").exists());
+    assert_eq!(
+        fs::read_to_string(foreign("created.json.next"))
+            .await
+            .unwrap(),
+        "foreign"
+    );
+    std::fs::write(
+        root.path().join(format!(
+            ".blocked.json.{}.{colliding}.tmp",
+            std::process::id()
+        )),
+        "foreign",
+    )
+    .unwrap();
+    let blocked = always
+        .write_json_file_atomic(&root.path().join("blocked.json"), &[4], PRIVATE_JSON)
+        .await;
+    assert!(
+        matches!(blocked, Err(WriteFileError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists)
+    );
+    assert!(!root.path().join("blocked.json").exists());
+    assert_eq!(
+        fs::read_to_string(root.path().join(format!(
+            ".blocked.json.{}.{colliding}.tmp",
+            std::process::id()
+        )))
+        .await
+        .unwrap(),
+        "foreign"
+    );
 }

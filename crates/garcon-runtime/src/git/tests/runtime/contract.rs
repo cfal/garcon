@@ -91,6 +91,7 @@ impl Fixture {
         review_registry: Option<Rc<GitReviewDocumentRegistry>>,
     ) -> GitRuntimeOptions {
         GitRuntimeOptions {
+            protected_roots: Default::default(),
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: instance_id.into(),

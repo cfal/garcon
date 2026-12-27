@@ -28,6 +28,7 @@ use super::diff_file_list::{
     ParsedDiffFile, parse_name_status_z, parse_numstat_z, parse_unmerged_paths,
 };
 use super::git_domain_error::GitDomainError;
+use super::operation_context::git_protected_paths;
 use super::porcelain_status::parse_porcelain_v1_z;
 use super::ref_validation::assert_safe_ref;
 use super::review_diff_batch::GitReviewDiffBatchContext;
@@ -214,10 +215,21 @@ async fn summarize_files(
     diff: DiffOutput,
     inputs: SummaryInputs<'_>,
 ) -> ExecutorResult<ComparedFiles> {
+    let protected = git_protected_paths(inputs.project).await?;
     let mut files = parse_name_status_z(&diff.names, &parse_numstat_z(&diff.stats));
+    files.retain(|file| {
+        !protected.contains(&file.path)
+            && !file
+                .original_path
+                .as_deref()
+                .is_some_and(|original| protected.contains(original))
+    });
     let mut seen: IndexSet<_> = files.iter().map(|file| file.path.clone()).collect();
     for entry in parse_porcelain_v1_z(inputs.status) {
-        if entry.index_status == '?' && seen.insert(entry.path.clone()) {
+        if entry.index_status == '?'
+            && !protected.contains(&entry.path)
+            && seen.insert(entry.path.clone())
+        {
             files.push(ParsedDiffFile {
                 path: entry.path,
                 status: "?".into(),

@@ -106,6 +106,12 @@ export class AuthStore {
 	isAuthenticated = $derived(
 		this.availability === 'active' && (this.authDisabled || (!!this.token && !!this.user)),
 	);
+	acceptedSession = $derived.by((): string | null => {
+		if (!this.isAuthenticated) return null;
+		if (this.authDisabled) return 'local';
+		const identity = authTokenIdentity(this.token);
+		return identity && [identity.ownerKey, identity.sessionId, identity.credentialRevision].join(':');
+	});
 
 	constructor(
 		private readonly navigateAfterLogout: (url: string) => void = (url) =>

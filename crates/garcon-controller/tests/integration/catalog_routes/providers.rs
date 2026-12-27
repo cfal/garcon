@@ -69,7 +69,7 @@ impl ExecutionRuntimeApi for Local {
         request: ApiProviderDiscoveryRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        let models = (request.protocol == ApiProtocol::OpenAiCompatible).then(|| {
+        let models = (request.target.protocol == ApiProtocol::OpenAiCompatible).then(|| {
             vec![
                 garcon_js::json::from_str(
                     r#"{"value":"synthetic-model","label":"Synthetic model"}"#,
@@ -180,7 +180,7 @@ async fn profile_changes(
     let (status, body) = request(address, method, path, input).await;
     assert_eq!(status, if method == "POST" { 201 } else { 200 }, "{body}");
     assert!(matches!(
-        event(&mut socket).await,
+        next_event(&mut socket, &[EventKey::ApiProvidersInvalidated]).await,
         ServerWsMessage::ApiProvidersInvalidated(_)
     ));
     let (after, profiles) = catalog(address).await;
@@ -236,7 +236,7 @@ async fn clears_the_model_catalog_response_cache_after_deleting_a_provider() {
             root,
             address,
             "DELETE",
-            &format!("{PROVIDERS}?id={id}&acknowledgeSharedImpact=true"),
+            &format!("{PROVIDERS}?id={id}&acknowledgeSharedImpact=true&revision=1"),
             Value::Null,
             None,
         )
@@ -249,13 +249,13 @@ async fn probe(address: SocketAddr, discover: bool) {
     let (operation, input, expected) = if discover {
         (
             "models",
-            json!({"protocol":"openai-compatible","baseUrl":"https://example.test/v1","apiKey":"synthetic-key","modelDiscovery":"openai-models"}),
+            json!({"protocol":"openai-compatible","baseUrl":"https://example.test/v1","modelDiscovery":"openai-models"}),
             json!({"success":true,"models":[{"value":"synthetic-model","label":"Synthetic model"}]}),
         )
     } else {
         (
             "test",
-            json!({"templateId":"custom","label":"Probe","endpoint":{"protocol":"anthropic-messages","baseUrl":"https://example.test/anthropic","defaultModel":"synthetic-model","models":[]}}),
+            json!({"templateId":"custom","label":"Probe","endpoint":{"protocol":"anthropic-messages","baseUrl":"https://example.test/anthropic","defaultModel":"synthetic-model","modelDiscovery":"anthropic-models","models":[]}}),
             json!({"success":true}),
         )
     };
@@ -288,12 +288,14 @@ async fn does_not_persist_probe(root: &Path, address: SocketAddr, local: &Local,
     let calls = local.probes.borrow();
     assert_eq!(calls.len(), 1);
     if discover {
-        assert_eq!(calls[0].base_url, "https://example.test/v1");
-        assert_eq!(calls[0].api_key.as_deref(), Some("synthetic-key"));
+        assert_eq!(calls[0].target.base_url, "https://example.test/v1");
     } else {
-        assert_eq!(calls[0].base_url, "https://example.test/anthropic");
-        assert_eq!(calls[0].api_key, None);
+        assert_eq!(calls[0].target.base_url, "https://example.test/anthropic");
     }
+    assert_eq!(
+        calls[0].credential,
+        garcon_interface::execution_runtime::ApiProviderDiscoveryCredential::None
+    );
 }
 
 #[tokio::test]

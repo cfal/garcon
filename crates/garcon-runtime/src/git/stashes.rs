@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::git_domain_error::GitDomainError;
 use super::log_records::nul_records;
+use super::operation_context::{git_protected_paths, protected_path};
 use super::run::{assert_git_repository, read_only_git_options, run_git};
 use super::types::GitCommandOptions;
 
@@ -129,6 +130,16 @@ pub async fn create_stash(
         .filter(|message| !message.is_empty())
     {
         args.extend(["-m".into(), message.into()]);
+    }
+    let protected = git_protected_paths(&request.project_path).await?;
+    if protected.covers_everything() {
+        return Err(protected_path().into());
+    }
+    super::status::assert_index_unprotected(&request.project_path, &protected).await?;
+    let exclusions = protected.exclusions();
+    if !exclusions.is_empty() {
+        args.extend(["--".into(), ":(top)".into()]);
+        args.extend(exclusions);
     }
     let output = run_git(&request.project_path, args, options(signal)).await?;
     Ok(success(Some(trim(&output.stdout).into())))

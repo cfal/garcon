@@ -90,7 +90,7 @@ impl Model {
             "version": 2, "legacyProviderIds": [], "apiProviders": [{
                 "id": "fixture", "revision": 1, "label": "Fixture", "createdAt": at, "updatedAt": at,
                 "endpoints": [{"id":"fixture_endpoint", "protocol":"openai-compatible",
-                    "baseUrl": self.url, "apiKey":"", "defaultModel":"synthetic",
+                    "baseUrl": self.url, "defaultModel":"synthetic",
                     "models":[{"value":"synthetic","label":"Synthetic"}],
                     "capabilities":{"chatCompletions":true,"responses":false}}],
             }],

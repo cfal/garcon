@@ -75,11 +75,11 @@ pub async fn build_codex_app_server_endpoint_runtime(
     }
     let mut literal_headers = Map::new();
     let mut env_headers = Map::new();
-    let mut headers: Vec<_> = selection.headers.iter().collect();
+    let mut headers: Vec<_> = endpoint.headers().collect();
     headers.sort_by_key(|(header, _)| array_index(header).unwrap_or(u64::MAX));
     for (index, (header, value)) in headers.into_iter().enumerate() {
         if trim(value).is_empty() {
-            literal_headers.insert(header.clone(), json!(value));
+            literal_headers.insert(header.clone(), json!(""));
             continue;
         }
         let env_name = format!("GARCON_CODEX_PROVIDER_HEADER_{index}_{env_name_suffix}");

@@ -2,12 +2,13 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use garcon_base::errors::NamedError;
+use garcon_base::sensitive::SensitiveString;
 use garcon_contract::{
     agents::AgentModelOption,
     api_providers::{ApiProviderModelDiscoveryResponse, ModelDiscoveryKind},
 };
 use garcon_interface::{
-    execution_runtime::ApiProviderDiscoveryRequest,
+    execution_runtime::ApiProviderDiscoveryTarget,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{number_to_string, trim};
@@ -56,8 +57,17 @@ fn open_ai_models(body: &Value) -> Vec<AgentModelOption> {
         .collect()
 }
 
-fn key(request: &ApiProviderDiscoveryRequest) -> Option<&str> {
-    request.api_key.as_deref().filter(|key| !key.is_empty())
+pub struct ApiProviderDiscoveryProbe {
+    pub target: ApiProviderDiscoveryTarget,
+    pub api_key: Option<SensitiveString>,
+}
+
+fn key(request: &ApiProviderDiscoveryProbe) -> Option<&str> {
+    request
+        .api_key
+        .as_ref()
+        .map(SensitiveString::expose)
+        .filter(|key| !key.is_empty())
 }
 
 async fn get_json(
@@ -78,7 +88,7 @@ fn parse_url(url: &str) -> ExecutorResult<Url> {
 }
 
 async fn anthropic_models(
-    request: &ApiProviderDiscoveryRequest,
+    request: &ApiProviderDiscoveryProbe,
 ) -> ExecutorResult<Vec<AgentModelOption>> {
     let mut headers = header::HeaderMap::new();
     if let Some(key) = key(request) {
@@ -88,7 +98,7 @@ async fn anthropic_models(
         "anthropic-version",
         header::HeaderValue::from_static("2023-06-01"),
     );
-    let base = request.base_url.trim_end_matches('/');
+    let base = request.target.base_url.trim_end_matches('/');
     let suffix = if base.ends_with("/v1") {
         "models"
     } else {
@@ -104,7 +114,7 @@ async fn anthropic_models(
             url.query_pairs_mut().append_pair("after_id", cursor);
         }
         let body = get_json(
-            &request.proxy,
+            &request.target.proxy,
             url.as_str(),
             headers.clone(),
             "Model discovery",
@@ -150,16 +160,16 @@ async fn anthropic_models(
     Ok(models)
 }
 
-async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<AgentModelOption>> {
-    let base = request.base_url.trim_end_matches('/');
-    match request.model_discovery {
-        ModelDiscoveryKind::None => Ok(Vec::new()),
-        ModelDiscoveryKind::AnthropicModels => anthropic_models(&request).await,
+async fn discover(request: &ApiProviderDiscoveryProbe) -> ExecutorResult<Vec<AgentModelOption>> {
+    let base = request.target.base_url.trim_end_matches('/');
+    match request.target.model_discovery {
+        ModelDiscoveryKind::None => Err("This endpoint does not support model discovery.".into()),
+        ModelDiscoveryKind::AnthropicModels => anthropic_models(request).await,
         ModelDiscoveryKind::OllamaTags => {
             let url = format!("{}/api/tags", base.strip_suffix("/v1").unwrap_or(base));
             let url = Url::parse(&url).map_err(|_| "fetch() URL is invalid")?;
             let body = get_json(
-                &request.proxy,
+                &request.target.proxy,
                 url.as_str(),
                 header::HeaderMap::new(),
                 "Ollama model discovery",
@@ -198,7 +208,7 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
                 "models"
             };
             let mut headers = header::HeaderMap::new();
-            if let Some(key) = key(&request) {
+            if let Some(key) = key(request) {
                 headers.insert(
                     header::AUTHORIZATION,
                     sensitive_header(&format!("Bearer {key}"))?,
@@ -206,7 +216,7 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
             }
             Ok(open_ai_models(
                 &get_json(
-                    &request.proxy,
+                    &request.target.proxy,
                     &format!("{base}/{suffix}"),
                     headers,
                     "Model discovery",
@@ -214,6 +224,25 @@ async fn discover(request: ApiProviderDiscoveryRequest) -> ExecutorResult<Vec<Ag
                 .await?,
             ))
         }
+    }
+}
+
+fn credential_text(request: &ApiProviderDiscoveryProbe) -> Option<&str> {
+    key(request).map(trim).filter(|text| !text.is_empty())
+}
+
+fn exposes_credential(models: &[AgentModelOption], credential: Option<&str>) -> bool {
+    credential.is_some_and(|key| {
+        models
+            .iter()
+            .any(|model| model.value.contains(key) || model.label.contains(key))
+    })
+}
+
+fn redact(message: String, credential: Option<&str>) -> String {
+    match credential {
+        Some(key) => message.replace(key, "[redacted]"),
+        None => message,
     }
 }
 
@@ -238,7 +267,7 @@ fn model_discovery_timeout(timeout_ms: Option<f64>) -> ExecutorResult<Duration> 
 }
 
 pub async fn discover_api_provider_models(
-    request: ApiProviderDiscoveryRequest,
+    request: ApiProviderDiscoveryProbe,
     options: Option<ExecutorCallOptions>,
 ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
     let options = options.unwrap_or_default();
@@ -254,9 +283,18 @@ pub async fn discover_api_provider_models(
             }
             elapsed.await;
         } => Err("The operation timed out.".into()),
-        result = discover(request) => result,
+        result = discover(&request) => result,
     };
     match result {
+        Ok(models) if exposes_credential(&models, credential_text(&request)) => {
+            Ok(ApiProviderModelDiscoveryResponse {
+                success: false,
+                models: None,
+                error: Some(
+                    "Model discovery returned a response that contains the API key.".into(),
+                ),
+            })
+        }
         Ok(models) => Ok(ApiProviderModelDiscoveryResponse {
             success: true,
             models: (!models.is_empty()).then(|| dedupe(models)),
@@ -265,7 +303,7 @@ pub async fn discover_api_provider_models(
         Err(error) => Ok(ApiProviderModelDiscoveryResponse {
             success: false,
             models: None,
-            error: Some(error.to_string()),
+            error: Some(redact(error.to_string(), credential_text(&request))),
         }),
     }
 }

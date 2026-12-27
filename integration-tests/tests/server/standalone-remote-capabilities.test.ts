@@ -178,7 +178,7 @@ async function createLocalWitness(fixture: IntegrationFixture) {
   const provider = await client.post<ApiProviderCatalogEntry>(api('/api-providers', { executorId: 'local' }), {
     templateId: 'custom', label: 'Local capability endpoint', endpoint: {
       protocol: 'openai-compatible', baseUrl: `${fixture.fakeProviders.openAi.baseUrl}/v1`,
-      apiKey: INTEGRATION_OPENAI_API_KEY, capabilities: { chatCompletions: true, responses: false },
+      apiKey: { action: 'replace', value: INTEGRATION_OPENAI_API_KEY }, capabilities: { chatCompletions: true, responses: false },
       defaultModel: LOCAL_MODEL, models: [{ value: LOCAL_MODEL, label: 'Local capability model' }],
       supportsImages: false,
     },

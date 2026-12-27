@@ -294,7 +294,9 @@ impl Fixture {
             ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("file-routes-test")),
             },
             Rc::new(runtime),

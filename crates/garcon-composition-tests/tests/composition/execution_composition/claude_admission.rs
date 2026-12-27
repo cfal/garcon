@@ -18,8 +18,12 @@ use garcon_interface::{
     execution::{AgentExecutionContext, AgentExecutionStartRequest},
     host::AgentResolvedCredential,
     producer::AgentProducerBindRequest,
-    resources::{AgentProducerBindingKind, ExecutorCallOptions, create_agent_resource_ref},
+    resources::{
+        AgentProducerBindingKind, ExecutorCallOptions, ExecutorResult, create_agent_resource_ref,
+    },
 };
+use garcon_remote_client::executor_manager::ExecutorCredentialAuthority;
+use garcon_stores::api_providers::access::CredentialRelease;
 use serde_json::Value;
 use tokio::sync::Notify;
 
@@ -29,6 +33,51 @@ use crate::managed_local::executor_with_environment;
 const CHAT: &str = "1767225600000001";
 const TURN: &str = "synthetic-turn";
 const REQUEST: &str = "synthetic-request";
+
+struct CancelledCredentials {
+    entered: Rc<Notify>,
+    undelivered_read: bool,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ExecutorCredentialAuthority for CancelledCredentials {
+    async fn resolve_integration(
+        &self,
+        executor_id: &str,
+        _: &[ApiProtocol],
+        reference: &AgentCredentialReference,
+        signal: tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<CredentialRelease<AgentResolvedCredential>> {
+        assert_eq!(executor_id, "local");
+        assert_eq!(reference.endpoint_id, "synthetic-endpoint");
+        self.entered.notify_one();
+        signal.cancelled().await;
+        if self.undelivered_read {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::NotDispatched,
+                "synthetic credential read not dispatched",
+            )
+            .into());
+        }
+        Ok(CredentialRelease {
+            value: AgentResolvedCredential {
+                api_key: "synthetic".into(),
+                headers: Default::default(),
+            },
+            current: Rc::new(|| true),
+        })
+    }
+
+    async fn resolve_saved_discovery(
+        &self,
+        _: &str,
+        _: &AgentCredentialReference,
+        _: &garcon_interface::execution_runtime::ApiProviderDiscoveryTarget,
+        _: tokio_util::sync::CancellationToken,
+    ) -> ExecutorResult<CredentialRelease<garcon_base::sensitive::SensitiveString>> {
+        Err("unexpected discovery credential".into())
+    }
+}
 
 async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     let root = tempfile::tempdir().unwrap();
@@ -52,29 +101,9 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
     let executor_config = ExecutorConfigStore::open(path).await.unwrap();
     let (link, url, secret) = bind_link().await;
     let mut startup = options(executor_config, link, root.path()).await;
-    startup.resolve_credential = Rc::new({
-        let entered = entered.clone();
-        move |executor, _, request| {
-            let entered = entered.clone();
-            Box::pin(async move {
-                assert_eq!(executor, "local");
-                assert_eq!(request.reference.endpoint_id, "synthetic-endpoint");
-                entered.notify_one();
-                request.signal.cancelled().await;
-                if undelivered_read {
-                    Err(AgentCallError::new(
-                        AgentDeliveryOutcome::NotDispatched,
-                        "synthetic credential read not dispatched",
-                    )
-                    .into())
-                } else {
-                    Ok(Some(AgentResolvedCredential {
-                        kind: "anthropic-api-key".into(),
-                        value: "synthetic".into(),
-                    }))
-                }
-            })
-        }
+    startup.credentials = Rc::new(CancelledCredentials {
+        entered: entered.clone(),
+        undelivered_read,
     });
     let foundation = ExecutionFoundation::start(startup).await.unwrap();
     let worker =

@@ -11,6 +11,7 @@
 	import { executorStatus } from '$lib/executors/executors-store.svelte.js';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import type { ExecutorSnapshot } from '$shared/executors';
+	import { discardCredentialsOnSessionChange } from '$lib/components/auth/discard-credentials.svelte.js';
 	import { ExecutorEditor } from './executor-editor.svelte.js';
 
 	import ExecutorPolicyEditor from '../permissions/ExecutorPolicyEditor.svelte';
@@ -29,11 +30,15 @@
 		if (editor.id) return m.common_save();
 		return m.executors_add();
 	});
+	const connectionUrlDescription = $derived(
+		editor.withoutTls ? 'executor-url-hint executor-tls-warning' : 'executor-url-hint',
+	);
 
 	onMount(() => {
 		void executors.refresh();
 	});
 	onDestroy(() => editor.clear());
+	discardCredentialsOnSessionChange(() => editor.discardConnectionUrl());
 
 	function beginCreate(): void {
 		editor.clear();
@@ -78,11 +83,11 @@
 		if (await editor.remove()) closeEditor();
 	}
 
-	async function copyConnectionUrl(): Promise<void> {
-		if (!editor.canCopyConnection) return;
-		const url = editor.connectionUrl;
-		copied = await copyToClipboard(url, content ?? undefined, () => editor.connectionUrl === url);
-		if (!copied) editor.error = 'Unable to copy connection URL';
+	async function copyExportCommand(): Promise<void> {
+		const command = editor.exportCommand;
+		if (!command) return;
+		copied = await copyToClipboard(command, content ?? undefined, () => editor.exportCommand === command);
+		if (!copied) editor.error = m.executors_copy_command_failed();
 	}
 
 	function connectionLabel(executor: ExecutorSnapshot): string {
@@ -215,56 +220,82 @@
 					id="executor-direction"
 					class={`${inputClass} text-base pointer-fine:text-sm`}
 					bind:value={editor.direction}
-					disabled={editor.busy}
+					disabled={!editor.canEditConnection}
 				>
 					<option value="executor-connects">{m.executors_worker_connects()}</option>
 					<option value="controller-connects">{m.executors_controller_connects()}</option>
 				</select>
 			</label>
-			{#if editor.id || editor.direction === 'controller-connects'}
+			{#if editor.showsSavedTarget}
+				<div class="space-y-1 text-sm">
+					<p>{m.executors_saved_address()}</p>
+					<p id="executor-saved-address" class="break-all font-mono text-xs text-muted-foreground">
+						{editor.savedTargetUrl}
+					</p>
+				</div>
+			{/if}
+			{#if editor.acceptsConnectionUrl}
 				<label class="block space-y-1 text-sm"
-					>{m.executors_connection_url()}
+					>{editor.showsSavedTarget ? m.executors_replacement_connection_url() : m.executors_connection_url()}
 					<input
 						id="executor-url"
 						class={`${inputClass} text-base pointer-fine:text-sm`}
 						type="text"
 						bind:value={editor.connectionUrl}
-						required
+						required={editor.requiresConnectionUrl}
 						autocomplete="off"
 						spellcheck={false}
-						disabled={editor.busy}
-						aria-describedby={editor.withoutTls ? 'executor-tls-warning' : undefined}
+						disabled={!editor.canEditConnection}
+						aria-describedby={connectionUrlDescription}
 					/>
 				</label>
-				{#if editor.withoutTls}
-					<p id="executor-tls-warning" role="alert" class="text-sm text-destructive">
-						{m.executors_no_tls_warning()}
-					</p>
-				{/if}
-				<div class="flex items-center gap-2">
-					<Button
-						type="button"
-						variant="outline"
-						size="icon-sm"
-						title={m.executors_copy_url()}
-						aria-label={m.executors_copy_url()}
-						disabled={!editor.canCopyConnection}
-						onclick={copyConnectionUrl}><Copy class="size-4" /></Button
-					>
-					{#if copied}<span role="status" class="text-xs text-muted-foreground"
-							>{m.common_copied()}</span
-						>{/if}
-				</div>
-				<p class="text-xs text-muted-foreground">
+				<p id="executor-url-hint" class="text-xs text-muted-foreground">
+					{editor.showsSavedTarget ? m.executors_replace_connection_hint() : m.executors_paste_connection_hint()}
 					{m.executors_secret_warning()}
 				</p>
+			{/if}
+			{#if editor.convertsToWorkerConnects}
+				<p id="executor-convert-hint" class="text-xs text-muted-foreground">
+					{m.executors_convert_to_worker_hint()}
+				</p>
+			{/if}
+			{#if editor.withoutTls}
+				<p id="executor-tls-warning" role="alert" class="text-sm text-destructive">
+					{m.executors_no_tls_warning()}
+				</p>
+			{/if}
+			{#if editor.showsWorkerOnboarding && editor.exportCommand}
+				<div class="space-y-2 rounded-md border border-border bg-muted/50 p-3 text-sm">
+					<p id="executor-export-save-first" class="text-xs text-muted-foreground">
+						{m.executors_export_save_first()}
+					</p>
+					<p>{m.executors_export_instructions()}</p>
+					<div class="flex min-w-0 items-start gap-2">
+						<code id="executor-export-command" class="min-w-0 flex-1 break-all font-mono text-xs"
+							>{editor.exportCommand}</code
+						>
+						<Button
+							type="button"
+							variant="outline"
+							size="icon-sm"
+							title={m.executors_copy_command()}
+							aria-label={m.executors_copy_command()}
+							disabled={editor.busy}
+							onclick={copyExportCommand}><Copy class="size-4" /></Button
+						>
+					</div>
+					{#if copied}<p role="status" class="text-xs text-muted-foreground">{m.common_copied()}</p>{/if}
+					<p class="text-xs text-muted-foreground">
+						{m.executors_export_start()}
+					</p>
+				</div>
 			{/if}
 			<label class="flex items-center gap-2 text-sm"
 				><input
 					id="executor-insecure"
 					type="checkbox"
 					bind:checked={editor.noTls}
-					disabled={editor.busy}
+					disabled={!editor.canEditConnection}
 				/>{m.executors_allow_no_tls()}</label
 			>
 			{#if editor.direction === 'controller-connects' && !editor.withoutTls}
@@ -273,7 +304,7 @@
 						id="executor-unverified-tls"
 						type="checkbox"
 						bind:checked={editor.allowUnverifiedTls}
-						disabled={editor.busy}
+						disabled={!editor.canEditConnection}
 					/>{m.executors_allow_unverified_tls()}</label
 				>
 				{#if editor.allowUnverifiedTls}
@@ -289,6 +320,23 @@
 						disabled={editor.busy}
 					/>{m.executors_enabled()}</label
 				>{/if}
+			{#if editor.connectionLoadError || editor.canRetryConnectionLoad}
+				<div class="space-y-2 text-sm">
+					{#if editor.connectionLoadError}
+						<div role="alert" class="space-y-1 text-destructive">
+							<p>{m.executors_connection_load_failed()}</p>
+							<p class="break-words text-xs">{editor.connectionLoadError}</p>
+						</div>
+					{/if}
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={!editor.canRetryConnectionLoad}
+						onclick={() => void editor.retryConnectionLoad()}>{m.common_retry()}</Button
+					>
+				</div>
+			{/if}
 			{#if editor.error}<p role="alert" class="break-words text-sm text-destructive">
 					{editor.error}
 				</p>{/if}
@@ -330,7 +378,9 @@
 					<span></span>
 				{/if}
 				{#if !editor.confirmDelete}
-					<Button type="submit" disabled={editor.busy || !editor.label.trim()}
+					<Button
+						type="submit"
+						disabled={!editor.canSave}
 						>{saveButtonLabel}</Button
 					>
 				{/if}

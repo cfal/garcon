@@ -85,13 +85,14 @@ pub async fn commit_selected_files(
     project_path: &str,
     message: &str,
     files: &[String],
+    exclusions: &[String],
     environment: &TemporaryGitIndexEnvironment,
 ) -> ExecutorResult<SelectedFileCommitResult> {
     let pathspecs: Vec<_> = files
         .iter()
         .map(|path| literal_git_pathspec(path))
         .collect();
-    let input = encode_pathspecs(&pathspecs);
+    let input = encode_pathspecs(&[&pathspecs, exclusions].concat());
     let temporary = create_temporary_git_index(project_path, None, environment).await?;
     let result = async {
         let options = GitCommandOptions {

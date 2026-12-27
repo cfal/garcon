@@ -22,6 +22,7 @@ use garcon_agents_common::shared::json_response::truthy_message;
 use super::direct_chat_runtime_base::{
     DirectChatProtocol, DirectStreamSession, DirectTurnCompletion,
 };
+use super::provider_errors::{http_failure_message, provider_error_code, reported_failure_message};
 use super::response_media_type::is_json_response;
 use super::runtime_types::DirectMessageRole;
 use super::single_query_options::{DirectSingleQueryOptions, until_single_query_done};
@@ -121,7 +122,7 @@ async fn read_open_ai_compatible_text_stream(
         return Err(format!("{label} response did not include a stream body.").into());
     }
     let mut text = String::new();
-    let mut error = None;
+    let mut error: Option<Option<String>> = None;
     let mut saw_done = false;
     read_sse(response, |data| {
         if data == "[DONE]" {
@@ -129,8 +130,8 @@ async fn read_open_ai_compatible_text_stream(
             return Ok(());
         }
         if let Ok(value) = json::parse(data) {
-            if let Some(message) = truthy_message(&value["error"]["message"]) {
-                error = Some(message.into_owned());
+            if truthy_message(&value["error"]["message"]).is_some() {
+                error = Some(provider_error_code(&value["error"]).map(str::to_owned));
             } else {
                 append_delta_text(&mut text, &value["choices"][0]["delta"]["content"]);
             }
@@ -138,8 +139,8 @@ async fn read_open_ai_compatible_text_stream(
         Ok(())
     })
     .await?;
-    if let Some(error) = error {
-        return Err(format!("{label} stream error: {error}").into());
+    if let Some(code) = error {
+        return Err(reported_failure_message(label, "stream error", code.as_deref()).into());
     }
     if !saw_done {
         return Err(format!("{label} stream ended before [DONE]").into());
@@ -153,8 +154,13 @@ async fn read_open_ai_compatible_response(
 ) -> ExecutorResult<String> {
     let text = if is_json_response(content_type(&response).as_deref()) {
         let value = read_json_response(response, label).await?;
-        if let Some(error) = truthy_message(&value["error"]["message"]) {
-            return Err(format!("{label} response error: {error}").into());
+        if truthy_message(&value["error"]["message"]).is_some() {
+            return Err(reported_failure_message(
+                label,
+                "response error",
+                provider_error_code(&value["error"]),
+            )
+            .into());
         }
         let mut text = String::new();
         append_delta_text(&mut text, &value["choices"][0]["message"]["content"]);
@@ -188,12 +194,8 @@ impl OpenAiCompatibleChatProtocol {
         .await?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
-            return Err(format!(
-                "{} API error {status}: {}",
-                endpoint.runtime_label,
-                text_body(response).await?
-            )
-            .into());
+            let body = text_body(response).await?;
+            return Err(http_failure_message(&endpoint.runtime_label, status, &body).into());
         }
         read_open_ai_compatible_response(response, &endpoint.runtime_label).await
     }

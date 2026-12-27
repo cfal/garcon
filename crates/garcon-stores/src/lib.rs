@@ -4,6 +4,7 @@ pub mod browser_policy_store;
 mod catalog_timestamp;
 pub mod chat_boards;
 pub mod chat_canvas;
+pub mod credentials;
 pub mod diagnostics;
 pub mod error;
 pub mod executors;

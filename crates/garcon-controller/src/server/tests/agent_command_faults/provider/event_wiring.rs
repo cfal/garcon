@@ -657,10 +657,16 @@ async fn configure_telegram(fixture: &Fixture, script: &RecordingTelegram) {
         fixture,
         "PUT",
         "app/telegram/token",
-        json!({"botToken":"123:token"}),
+        json!({"botToken":"123:token","expectedRevision":0}),
     )
     .await;
-    let link = api(fixture, "POST", "app/telegram/recipient/link", Value::Null).await;
+    let link = api(
+        fixture,
+        "POST",
+        "app/telegram/recipient/link?expectedRevision=1",
+        Value::Null,
+    )
+    .await;
     let (_, code) = link["linkUrl"]
         .as_str()
         .unwrap()
@@ -674,7 +680,10 @@ async fn configure_telegram(fixture: &Fixture, script: &RecordingTelegram) {
     api(
         fixture,
         "POST",
-        "app/telegram/recipient/resolve",
+        &format!(
+            "app/telegram/recipient/resolve?linkId={}",
+            link["linkId"].as_str().unwrap()
+        ),
         Value::Null,
     )
     .await;
@@ -682,12 +691,15 @@ async fn configure_telegram(fixture: &Fixture, script: &RecordingTelegram) {
 }
 
 async fn telegram_enabled(fixture: &Fixture, enabled: bool) {
+    let settings = api(fixture, "GET", "app/settings", Value::Null).await;
+    let telegram_revision = settings["telegram"]["revision"].clone();
     api(
         fixture,
         "PUT",
         "app/settings",
         json!({
-            "ui":{"notifications":{"telegram":{"enabled":enabled}}}
+            "ui":{"notifications":{"telegram":{"enabled":enabled}}},
+            "expectedTelegramRevision": telegram_revision,
         }),
     )
     .await;

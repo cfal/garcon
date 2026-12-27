@@ -15,7 +15,7 @@ they own, not by the binary that happens to link them.
 | `garcon-execution` | Turn admission and settlement, queues, executor selection, ticket commands, fork and handoff orchestration. |
 | `garcon-remote-client` | Controller-side executor directory, link lifecycle and continuity, reverse CLI dispatch, reference guards and remote runtime adapters. Has no direct chat or ledger dependency. |
 | `garcon-chats` | Chat registry with typed workflow run entries and the shared chat and run ID allocator, metadata, carryover, ownership journal, chat projections and transcript presentation. |
-| `garcon-stores` | Workspace stores for auth, settings, API providers, executors, snippets, preambles, boards, canvases, schedules, shares and tickets, and workflows: `workflows.sqlite` for definitions, revisions, launch receipts and compact run summaries, plus one journal and artifacts directory per run. |
+| `garcon-stores` | Workspace stores for auth, settings, the private credential store, API providers, executors, snippets, preambles, boards, canvases, schedules, shares and tickets, and workflows: `workflows.sqlite` for definitions, revisions, launch receipts and compact run summaries, plus one journal and artifacts directory per run. |
 | `garcon-ledger` | View identity, authoritative per-chat SQLite transcript, writer fencing, staging and read folds. Never chooses a provider. |
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
 | `garcon-workflows` | The workflow host: immutable bundle validation, deterministic journal replay into operations and traces, and fixture-only simulation. No storage, providers, files or network; callers run it off the event loop. |
@@ -31,7 +31,7 @@ they own, not by the binary that happens to link them.
 | `garcon-contract` | Shared DTOs, protocol payloads, parsers and projections, including executor connection URL parsing. No provider or storage ownership. |
 | `garcon-interface` | Runtime capability, provider integration and producer traits, the domain error vocabulary and the composed erased-error metadata. Keep provider-specific code behind these ports. |
 | `garcon-ipc` | Account-private local streams, endpoint addresses and generation verification shared by the CLI client and both server roles. |
-| `garcon-base` | Shared logging, process, concurrency, persistence and diagnostic primitives. |
+| `garcon-base` | Shared logging, process, concurrency, persistence, owner-only file and sensitive-value primitives, and diagnostics. |
 | `garcon-js` | JavaScript-compatible JSON, numbers, strings, dates and paths where existing contracts require them. |
 | `garcon-tls`, `garcon-outbound` | TLS configuration and shared outbound network primitives. |
 | `garcon-xtask` | Runs Linux distribution packaging from Cargo. Excluded from shipped bundles. |

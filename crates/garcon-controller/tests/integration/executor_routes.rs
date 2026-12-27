@@ -40,7 +40,9 @@ async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
             let manager = ExecutorManager::start_without_local(ExecutorManagerOptions {
                 config,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("executor-route-test")),
             })
             .await
@@ -141,6 +143,15 @@ async fn read_event(socket: &mut TcpStream) -> Value {
     garcon_js::json::from_slice(&frame).unwrap()
 }
 
+async fn executors_changed(socket: &mut TcpStream) -> Value {
+    loop {
+        let event = read_event(socket).await;
+        if event["type"] == "executors-changed" {
+            return event;
+        }
+    }
+}
+
 #[tokio::test]
 async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
     LocalSet::new()
@@ -179,13 +190,12 @@ async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
                 assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {created}");
                 assert!(head.contains("\r\ncache-control: no-store"), "{head}");
                 let id = created["id"].as_str().unwrap();
-                assert!(created["connectionUrl"].as_str().unwrap()
-                    .starts_with(&format!("wss://executor.example.invalid/executor/{id}#secret=")));
+                assert_eq!(created, json!({"id": id, "revision": created["revision"], "direction": "executor-connects", "noTls": false, "allowUnverifiedTls": false}));
                 let (_, list) = exchange(address, "GET", "/api/v1/executors", Value::Null).await;
                 assert_eq!(list["executors"][0]["id"], "local");
                 assert_eq!(list["executors"][1]["id"], id);
                 assert_eq!(list["executors"][1]["label"], "Remote fixture");
-                let event = read_event(&mut ws).await;
+                let event = executors_changed(&mut ws).await;
                 assert_eq!(event["type"], "executors-changed");
                 assert_eq!(event["executors"].to_string(), list["executors"].to_string());
                 assert_eq!(list["executors"][1].as_object().unwrap().keys().nth(4).unwrap(), "allowControllerCli");
@@ -194,11 +204,11 @@ async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
                 let (head, updated) = exchange(address, "PATCH", &path, json!({"label":"Renamed"})).await;
                 assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {updated}");
                 assert_eq!(updated["executors"][1]["label"], "Renamed");
-                assert_eq!(read_event(&mut ws).await["executors"].to_string(), updated["executors"].to_string());
+                assert_eq!(executors_changed(&mut ws).await["executors"].to_string(), updated["executors"].to_string());
                 let (head, removed) = exchange(address, "DELETE", &path, Value::Null).await;
                 assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {removed}");
                 assert_eq!(removed["executors"].as_array().unwrap().len(), 1);
-                assert_eq!(read_event(&mut ws).await["executors"].to_string(), removed["executors"].to_string());
+                assert_eq!(executors_changed(&mut ws).await["executors"].to_string(), removed["executors"].to_string());
             }).await.unwrap();
             controller.shutdown().await.unwrap();
         })

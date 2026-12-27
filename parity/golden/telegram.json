@@ -32,7 +32,6 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
@@ -114,6 +113,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -121,7 +121,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=0"
         },
         "status": 400
       },
@@ -140,6 +140,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -166,6 +167,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -192,6 +194,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -218,6 +221,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -225,7 +229,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0"
         },
         "status": 400
       },
@@ -244,6 +248,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -289,11 +294,11 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
-                "recipientUsername": null
+                "recipientUsername": null,
+                "revision": 1
               },
               "ui": {},
               "uiEffective": {
@@ -343,10 +348,12 @@
               },
               "version": 0
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 1
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -354,7 +361,7 @@
         "request": {
           "auth": "token",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/recipient"
+          "path": "/api/v1/app/telegram/recipient?expectedRevision=0"
         },
         "status": 200
       },
@@ -392,11 +399,11 @@
                 "botFirstName": null,
                 "botTokenAvailable": false,
                 "botUsername": null,
-                "linkUrl": null,
                 "pendingLink": false,
                 "recipientDisplayName": null,
                 "recipientLinked": false,
-                "recipientUsername": null
+                "recipientUsername": null,
+                "revision": 2
               },
               "ui": {
                 "notifications": {
@@ -452,10 +459,12 @@
               },
               "version": 1
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 2
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -463,7 +472,7 @@
         "request": {
           "auth": "token",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/token"
+          "path": "/api/v1/app/telegram/token?expectedRevision=1"
         },
         "status": 200
       },
@@ -500,11 +509,11 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
-              "recipientUsername": null
+              "recipientUsername": null,
+              "revision": 2
             },
             "ui": {
               "notifications": {
@@ -588,6 +597,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -595,7 +605,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2"
         },
         "status": 400
       },
@@ -614,6 +624,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -640,6 +651,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -647,7 +659,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=2"
         },
         "status": 400
       },
@@ -752,7 +764,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1386",
+          "content-length": "1384",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -815,11 +827,11 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
-              "recipientUsername": null
+              "recipientUsername": null,
+              "revision": 2
             },
             "ui": {
               "notifications": {
@@ -961,11 +973,11 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
-              "recipientUsername": null
+              "recipientUsername": null,
+              "revision": 2
             },
             "ui": {
               "notifications": {
@@ -1049,6 +1061,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1056,7 +1069,7 @@
         "request": {
           "auth": "none",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=0"
         },
         "status": 401
       },
@@ -1075,6 +1088,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1082,7 +1096,7 @@
         "request": {
           "auth": "forged",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=0"
         },
         "status": 401
       },
@@ -1094,13 +1108,14 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1108,9 +1123,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=0"
         },
-        "status": 400
+        "status": 409
       },
       "noise": []
     },
@@ -1120,13 +1135,14 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1134,9 +1150,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=0"
         },
-        "status": 400
+        "status": 409
       },
       "noise": []
     },
@@ -1153,6 +1169,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1179,6 +1196,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1205,6 +1223,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1231,6 +1250,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1257,6 +1277,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1283,6 +1304,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1309,6 +1331,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1335,6 +1358,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1361,6 +1385,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1387,6 +1412,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1413,6 +1439,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1439,6 +1466,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1465,6 +1493,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1472,7 +1501,7 @@
         "request": {
           "auth": "none",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0"
         },
         "status": 401
       },
@@ -1491,6 +1520,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1498,7 +1528,7 @@
         "request": {
           "auth": "forged",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0"
         },
         "status": 401
       },
@@ -1510,13 +1540,14 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1524,9 +1555,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0"
         },
-        "status": 400
+        "status": 409
       },
       "noise": []
     },
@@ -1536,13 +1567,14 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1550,9 +1582,9 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=0"
         },
-        "status": 400
+        "status": 409
       },
       "noise": []
     },
@@ -1569,6 +1601,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1595,6 +1628,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1621,6 +1655,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1647,6 +1682,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1673,6 +1709,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1680,7 +1717,7 @@
         "request": {
           "auth": "none",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/recipient"
+          "path": "/api/v1/app/telegram/recipient?expectedRevision=0"
         },
         "status": 401
       },
@@ -1699,6 +1736,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1706,7 +1744,7 @@
         "request": {
           "auth": "forged",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/recipient"
+          "path": "/api/v1/app/telegram/recipient?expectedRevision=0"
         },
         "status": 401
       },
@@ -1725,6 +1763,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1732,7 +1771,7 @@
         "request": {
           "auth": "none",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/token"
+          "path": "/api/v1/app/telegram/token?expectedRevision=1"
         },
         "status": 401
       },
@@ -1751,6 +1790,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -1758,7 +1798,7 @@
         "request": {
           "auth": "forged",
           "method": "DELETE",
-          "path": "/api/v1/app/telegram/token"
+          "path": "/api/v1/app/telegram/token?expectedRevision=1"
         },
         "status": 401
       },
@@ -1823,7 +1863,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1386",
+          "content-length": "1384",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -1886,11 +1926,11 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
-              "recipientUsername": null
+              "recipientUsername": null,
+              "revision": 2
             },
             "ui": {
               "notifications": {
@@ -2032,11 +2072,11 @@
               "botFirstName": null,
               "botTokenAvailable": false,
               "botUsername": null,
-              "linkUrl": null,
               "pendingLink": false,
               "recipientDisplayName": null,
               "recipientLinked": false,
-              "recipientUsername": null
+              "recipientUsername": null,
+              "revision": 2
             },
             "ui": {
               "notifications": {
@@ -2120,6 +2160,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2127,7 +2168,7 @@
         "request": {
           "auth": "none",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2"
         },
         "status": 401
       },
@@ -2146,6 +2187,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2153,7 +2195,7 @@
         "request": {
           "auth": "forged",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2"
         },
         "status": 401
       },
@@ -2172,6 +2214,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2179,7 +2222,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2"
         },
         "status": 400
       },
@@ -2198,6 +2241,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2205,7 +2249,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/recipient/link"
+          "path": "/api/v1/app/telegram/recipient/link?expectedRevision=2"
         },
         "status": 400
       },
@@ -2224,6 +2268,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2250,6 +2295,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2276,6 +2322,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2302,6 +2349,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2328,6 +2376,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2335,7 +2384,7 @@
         "request": {
           "auth": "none",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=2"
         },
         "status": 401
       },
@@ -2354,6 +2403,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2361,7 +2411,7 @@
         "request": {
           "auth": "forged",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=2"
         },
         "status": 401
       },
@@ -2380,6 +2430,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2387,7 +2438,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=2"
         },
         "status": 400
       },
@@ -2406,6 +2457,7 @@
           }
         },
         "headers": {
+          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -2413,7 +2465,7 @@
         "request": {
           "auth": "token",
           "method": "POST",
-          "path": "/api/v1/app/telegram/test"
+          "path": "/api/v1/app/telegram/test?expectedRevision=2"
         },
         "status": 400
       },
@@ -2741,6 +2793,10 @@
         "directories": {
           "config": "0700",
           "config/.ipc": "0700",
+          "config/credentials": "0700",
+          "config/credentials/v1": "0700",
+          "config/credentials/v1/api-providers": "0700",
+          "config/credentials/v1/telegram": "0700",
           "workspace": "0700",
           "workspace/agent-data": "0700",
           "workspace/agent-data/shell": "0700",
@@ -2755,7 +2811,7 @@
             "value": {
               "apiProviders": [],
               "legacyProviderIds": [],
-              "version": 2
+              "version": 3
             }
           },
           "config/auth-sessions.json": {
@@ -2790,16 +2846,16 @@
               "telegram": {
                 "botFirstName": "",
                 "botId": null,
-                "botToken": "",
                 "botUsername": "",
                 "chatId": "",
                 "pendingLinkCode": "",
                 "pendingLinkCreatedAt": "",
                 "recipientDisplayName": "",
                 "recipientUsername": "",
+                "revision": 2,
                 "updateOffset": null
               },
-              "version": 1
+              "version": 2
             }
           },
           "workspace/api-provider-assignments.json": {

@@ -127,6 +127,12 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   `crates/garcon-runtime/src/gh/` runs `gh` on that executor. Garcon stores no
   repository connection, scan or review state, starts no review, and writes
   nothing to GitHub.
+- Stored reusable credentials (provider API keys, private provider headers and
+  the Telegram bot token) are `crates/garcon-stores/src/credentials/`, one
+  namespace per owning settings store under `<config-dir>/credentials/v1/`.
+  Owner-only directory and file primitives and the Windows owner-only ACL
+  helpers are `crates/garcon-base/src/private_file/`; non-cloneable,
+  zeroizing secret holders are `crates/garcon-base/src/sensitive.rs`.
 - [Workflows](workflow-engine.md) use the replay engine in `crates/garcon-workflows/`
   and the stores in `crates/garcon-stores/src/workflows/`.
   `workflows.sqlite` holds saved definitions, revisions, scheduling, launch

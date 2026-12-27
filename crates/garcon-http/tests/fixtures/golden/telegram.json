@@ -186,7 +186,8 @@
               },
               "version": 0
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 1
           }
         }
       }
@@ -293,7 +294,8 @@
               },
               "version": 1
             },
-            "success": true
+            "success": true,
+            "telegramRevision": 2
           }
         }
       }
@@ -366,12 +368,12 @@
     {
       "name": "test-unconfigured~malformed-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
@@ -381,12 +383,12 @@
     {
       "name": "test-unconfigured~non-ascii-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
@@ -486,12 +488,12 @@
     {
       "name": "link-unconfigured~malformed-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }
@@ -501,12 +503,12 @@
     {
       "name": "link-unconfigured~non-ascii-json",
       "expected": {
-        "status": 400,
+        "status": 409,
         "body": {
           "kind": "json",
           "value": {
-            "error": "Telegram bot token is not configured",
-            "errorCode": "VALIDATION_FAILED",
+            "error": "Telegram settings changed. Try again.",
+            "errorCode": "NOTIFICATION_SETTINGS_CHANGED",
             "retryable": false,
             "success": false
           }

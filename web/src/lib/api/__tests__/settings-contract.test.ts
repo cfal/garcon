@@ -47,7 +47,6 @@ function makeSnapshot(overrides?: Record<string, unknown>) {
 			recipientDisplayName: null,
 			recipientLinked: false,
 			pendingLink: false,
-			linkUrl: null,
 		},
 		...overrides,
 	};
@@ -82,6 +81,12 @@ describe('settings API contract', () => {
 		const [url, opts] = fetchMock.mock.calls[0];
 		expect(url).toBe('/api/v1/app/settings');
 		expect(opts.method ?? 'GET').toBe('GET');
+	});
+
+	it('getRemoteSettings can wait for Telegram changes that are still being saved', async () => {
+		fetchMock.mockResolvedValue(jsonResponse(makeSnapshot()));
+		await getRemoteSettings({ telegramSettled: true });
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/app/settings?telegramSettled=true');
 	});
 
 	it('updateRemoteSettings sends PUT and returns canonical snapshot', async () => {
@@ -267,7 +272,7 @@ describe('settings API contract', () => {
 		);
 	});
 
-	it('saves Telegram bot token without expecting the token in the response', async () => {
+	it('saves Telegram bot token without expecting the token or a pairing URL in the response', async () => {
 		const snapshot = makeSnapshot({
 			telegram: {
 				botTokenAvailable: true,
@@ -276,35 +281,35 @@ describe('settings API contract', () => {
 				recipientUsername: null,
 				recipientDisplayName: null,
 				recipientLinked: false,
-				pendingLink: true,
-				linkUrl: 'https://t.me/garcon_bot?start=abc',
+				pendingLink: false,
 			},
 		});
-		fetchMock.mockResolvedValue(jsonResponse({ success: true, settings: snapshot }));
+		fetchMock.mockResolvedValue(jsonResponse({ success: true, telegramRevision: 8, settings: snapshot }));
 
-		const result = await saveTelegramBotToken('secret-token');
+		const result = await saveTelegramBotToken('secret-token', 7);
 
 		expect(result.settings.telegram.botTokenAvailable).toBe(true);
-		expect(result.settings.telegram.linkUrl).toBe('https://t.me/garcon_bot?start=abc');
+		expect(result.settings.telegram).not.toHaveProperty('linkUrl');
+		expect(result).not.toHaveProperty('linkUrl');
 		const [url, opts] = fetchMock.mock.calls[0];
 		expect(url).toBe('/api/v1/app/telegram/token');
 		expect(opts.method).toBe('PUT');
-		expect(JSON.parse(opts.body)).toEqual({ botToken: 'secret-token' });
+		expect(JSON.parse(opts.body)).toEqual({ botToken: 'secret-token', expectedRevision: 7 });
 	});
 
 	it('clears Telegram bot token and returns the canonical settings snapshot', async () => {
 		const snapshot = makeSnapshot();
-		fetchMock.mockResolvedValue(jsonResponse({ success: true, settings: snapshot }));
+		fetchMock.mockResolvedValue(jsonResponse({ success: true, telegramRevision: 8, settings: snapshot }));
 
-		const result = await clearTelegramBotToken();
+		const result = await clearTelegramBotToken(7);
 
 		expect(result.settings.telegram.botTokenAvailable).toBe(false);
 		const [url, opts] = fetchMock.mock.calls[0];
-		expect(url).toBe('/api/v1/app/telegram/token');
+		expect(url).toBe('/api/v1/app/telegram/token?expectedRevision=7');
 		expect(opts.method).toBe('DELETE');
 	});
 
-	it('tests a Telegram token through the token test endpoint', async () => {
+	it('tests the saved Telegram token of the shown revision through the token test endpoint', async () => {
 		fetchMock.mockResolvedValue(
 			jsonResponse({
 				success: true,
@@ -312,13 +317,13 @@ describe('settings API contract', () => {
 			}),
 		);
 
-		const result = await testTelegramBotToken('secret-token');
+		const result = await testTelegramBotToken(4);
 
 		expect(result.bot.username).toBe('garcon_bot');
 		const [url, opts] = fetchMock.mock.calls[0];
 		expect(url).toBe('/api/v1/app/telegram/token/test');
 		expect(opts.method).toBe('POST');
-		expect(JSON.parse(opts.body)).toEqual({ botToken: 'secret-token' });
+		expect(JSON.parse(opts.body)).toEqual({ expectedRevision: 4 });
 	});
 
 	it('creates and resolves a Telegram recipient link', async () => {
@@ -331,7 +336,6 @@ describe('settings API contract', () => {
 				recipientDisplayName: null,
 				recipientLinked: false,
 				pendingLink: true,
-				linkUrl: 'https://t.me/garcon_bot?start=abc',
 			},
 		});
 		const linked = makeSnapshot({
@@ -341,36 +345,66 @@ describe('settings API contract', () => {
 				recipientDisplayName: 'Alice',
 				recipientLinked: true,
 				pendingLink: false,
-				linkUrl: null,
 			},
 		});
 		fetchMock
 			.mockResolvedValueOnce(
-				jsonResponse({ success: true, linkUrl: pending.telegram.linkUrl, settings: pending }),
+				jsonResponse({
+					success: true,
+					linkUrl: 'https://t.me/garcon_bot?start=abc',
+					linkId: 'synthetic-link-1',
+					telegramRevision: 4,
+					settings: { ...pending, telegram: { ...pending.telegram, pendingLinkId: 'synthetic-link-1' } },
+				}),
 			)
-			.mockResolvedValueOnce(jsonResponse({ success: true, settings: linked }));
+			.mockResolvedValueOnce(jsonResponse({ success: true, telegramRevision: 5, settings: linked }));
 
-		const link = await beginTelegramRecipientLink();
-		const resolved = await resolveTelegramRecipientLink();
+		const link = await beginTelegramRecipientLink(3);
+		const resolved = await resolveTelegramRecipientLink('synthetic-link-1');
 
 		expect(link.linkUrl).toBe('https://t.me/garcon_bot?start=abc');
+		expect(link.linkId).toBe('synthetic-link-1');
+		expect(link.settings.telegram.pendingLinkId).toBe('synthetic-link-1');
+		expect(link.settings.telegram).not.toHaveProperty('linkUrl');
 		expect(resolved.settings.telegram.recipientLinked).toBe(true);
-		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/app/telegram/recipient/link');
-		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/app/telegram/recipient/resolve');
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/app/telegram/recipient/link?expectedRevision=3');
+		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/app/telegram/recipient/resolve?linkId=synthetic-link-1');
+	});
+
+	it('rejects a Telegram link response without its pending link identity', async () => {
+		fetchMock.mockResolvedValueOnce(
+			jsonResponse({ success: true, linkUrl: 'https://t.me/garcon_bot?start=abc', telegramRevision: 2, settings: makeSnapshot() }),
+		);
+		await expect(beginTelegramRecipientLink(1)).rejects.toThrow('Invalid Telegram recipient link response');
+	});
+
+	it('rejects a Telegram recipient link response without its pairing URL', async () => {
+		fetchMock.mockResolvedValue(jsonResponse({ success: true, telegramRevision: 2, settings: makeSnapshot() }));
+
+		await expect(beginTelegramRecipientLink(1)).rejects.toThrow('Invalid Telegram recipient link response');
+	});
+
+	it('rejects a Telegram change reply without the revision it committed', async () => {
+		fetchMock.mockImplementation(async () => jsonResponse({ success: true, settings: makeSnapshot() }));
+
+		await expect(saveTelegramBotToken('secret-token', 7)).rejects.toThrow();
+		await expect(clearTelegramBotToken(7)).rejects.toThrow();
+		await expect(resolveTelegramRecipientLink('synthetic-link-1')).rejects.toThrow();
+		await expect(clearTelegramRecipient(4)).rejects.toThrow();
 	});
 
 	it('clears Telegram recipient and sends test messages to the linked recipient', async () => {
 		const snapshot = makeSnapshot();
 		fetchMock
-			.mockResolvedValueOnce(jsonResponse({ success: true, settings: snapshot }))
+			.mockResolvedValueOnce(jsonResponse({ success: true, telegramRevision: 8, settings: snapshot }))
 			.mockResolvedValueOnce(jsonResponse({ success: true }));
 
-		await clearTelegramRecipient();
-		await sendTelegramTest();
+		await clearTelegramRecipient(4);
+		await sendTelegramTest(8);
 
-		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/app/telegram/recipient');
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/app/telegram/recipient?expectedRevision=4');
 		expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
-		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/app/telegram/test');
+		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/app/telegram/test?expectedRevision=8');
 		expect(fetchMock.mock.calls[1][1].method).toBe('POST');
 	});
 });

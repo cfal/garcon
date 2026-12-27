@@ -44,6 +44,7 @@ impl WorkerFixture {
         let mut worker = Worker::new(
             link.clone(),
             project.into(),
+            Default::default(),
             project.into(),
             environment.clone(),
         );
@@ -60,6 +61,7 @@ impl WorkerFixture {
             ExecutorOptions {
                 executor_id: executor_id.into(),
                 project_base_path: project.into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: Some(link.runtime_id.clone()),
                 user_shell: None,
                 child_environment: Some(environment),

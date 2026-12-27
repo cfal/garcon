@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
@@ -199,7 +200,7 @@ test.each(['paginated', 'legacy'] as const)('preserves endpoint-bound Codex sess
           templateId: 'custom', label,
           endpoint: {
             protocol: 'openai-compatible', baseUrl: `http://127.0.0.1:${endpoints[index]!.port}/v1`,
-            apiKey: 'synthetic-endpoint-key', capabilities: { chatCompletions: false, responses: true },
+            apiKey: { action: 'replace', value: 'synthetic-endpoint-key' }, capabilities: { chatCompletions: false, responses: true },
             defaultModel: codexRequestModel(), models: [{ value: codexRequestModel(), label: 'Synthetic model' }],
             supportsImages: false,
           },
@@ -213,13 +214,27 @@ test.each(['paginated', 'legacy'] as const)('preserves endpoint-bound Codex sess
       await fixture.restartGarcon({ beforeStart: async () => {
         const path = join(fixture.dirs.config, 'api-providers.json');
         const config = JSON.parse(await readFile(path, 'utf8'));
+        const credentials = join(fixture.dirs.config, 'credentials', 'v1', 'api-providers');
         for (const provider of config.apiProviders) {
-          if (providers.some((entry) => entry.id === provider.id)) {
-            provider.endpoints[0].headers = { 'X.Gateway.Key': headerSecret, 'X.Empty.Header': '' };
-          }
+          if (!providers.some((entry) => entry.id === provider.id)) continue;
+          const endpoint = provider.endpoints[0];
+          const generation = randomBytes(32).toString('hex');
+          await writeFile(join(credentials, `${generation}.json`), JSON.stringify({
+            version: 1,
+            slot: { type: 'provider-header', providerId: provider.id, endpointId: endpoint.id, name: 'x.gateway.key' },
+            value: headerSecret,
+          }), { mode: 0o600, flag: 'wx' });
+          endpoint.headerCredentials = { 'x.gateway.key': { generation }, 'x.empty.header': { empty: true } };
         }
         await writeFile(path, JSON.stringify(config));
       } });
+      const editor = await fixture.client.get<{ providers: ApiProviderCatalogEntry[] }>('/api/v1/api-providers');
+      for (const provider of providers) {
+        const listed = editor.providers.find((entry) => entry.id === provider.id)!;
+        expect(listed.endpoints[0]!.configuredHeaderNames).toEqual(['x.gateway.key', 'x.empty.header']);
+      }
+      expect(JSON.stringify(editor)).not.toContain(headerSecret);
+      expect(JSON.stringify(editor)).not.toContain('synthetic-endpoint-key');
       const chatId = fixture.newChatId();
       const answer = 'Synthetic answer on the selected endpoint.';
       environment.model.scriptTurn([codexAssistantMessage(answer)]);

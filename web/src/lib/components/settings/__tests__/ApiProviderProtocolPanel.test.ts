@@ -23,6 +23,7 @@ const workerProfile = {
 		protocol: 'openai-compatible',
 		baseUrl: 'http://localhost:1234/v1',
 		hasApiKey: true,
+		configuredHeaderNames: [],
 		supportsImages: false,
 		defaultModel: 'synthetic-model',
 		models: [{ value: 'synthetic-model', label: 'Synthetic Model' }],
@@ -38,7 +39,10 @@ const secondWorker = {
 
 describe('ApiProviderProtocolPanel', () => {
 	beforeEach(() => {
-		vi.mocked(updateApiProvider).mockReset().mockResolvedValue(workerProfile);
+		vi.mocked(updateApiProvider).mockReset().mockImplementation(async (_id, patch) => ({
+			...workerProfile,
+			...(patch.executorIds ? { assignment: { executorIds: patch.executorIds, status: 'assigned' } } : {}),
+		}));
 	});
 	afterEach(() => {
 		cleanup();
@@ -100,6 +104,81 @@ describe('ApiProviderProtocolPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
 		const host = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Test from' });
 		expect(host.value).toBe(expectedExecutorId);
+	});
+
+	it('shows assigned executors missing from the executor list and can remove them', async () => {
+		render(ApiProviderProtocolPanelTestHost, {
+			protocol: 'openai-compatible', title: 'OpenAI Providers', description: '', addLabel: 'Add provider',
+			executors: [localExecutor],
+			assignments: { local: [workerProfile.id], [remoteExecutor.id]: [workerProfile.id] },
+			apiProviderCatalog: [workerProfile],
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
+		const unlisted = await screen.findByRole('switch', { name: `Unlisted executor ${remoteExecutor.id}` });
+		expect(unlisted.getAttribute('aria-checked')).toBe('true');
+		await fireEvent.click(unlisted);
+		expect(unlisted.getAttribute('aria-checked')).toBe('false');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(updateApiProvider).toHaveBeenCalledOnce());
+		expect(vi.mocked(updateApiProvider).mock.calls[0]![1]).toMatchObject({
+			executorIds: ['local'], expectedExecutorIds: ['local', remoteExecutor.id],
+		});
+	});
+
+	it.each([
+		['changed', [{ ...workerProfile, revision: 2 }]],
+		['removed', []],
+	])('discards an entered key and blocks the editor once its profile is %s elsewhere', async (_case, apiProviderCatalog) => {
+		const props = {
+			protocol: 'openai-compatible' as const, title: 'OpenAI Providers', description: '', addLabel: 'Add provider',
+			assignments: { local: [workerProfile.id] },
+		};
+		const { rerender } = render(ApiProviderProtocolPanelTestHost, { ...props, apiProviderCatalog: [workerProfile] });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
+		const key = await screen.findByLabelText<HTMLInputElement>('API key or token');
+		await fireEvent.input(key, { target: { value: 'synthetic-entered-key' } });
+		const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' });
+		expect(save.disabled).toBe(false);
+		await rerender({ ...props, apiProviderCatalog });
+		await waitFor(() => expect(key.value).toBe(''));
+		expect(screen.getByText(/changed or removed elsewhere/)).toBeTruthy();
+		expect(save.disabled).toBe(true);
+	});
+
+	it('withdraws a deletion confirmation when the profile changes and deletes only the shown revision', async () => {
+		const onDelete = vi.fn();
+		const props = {
+			protocol: 'openai-compatible' as const, title: 'OpenAI Providers', description: '', addLabel: 'Add provider', onDelete,
+		};
+		const { rerender } = render(ApiProviderProtocolPanelTestHost, { ...props, apiProviderCatalog: [workerProfile] });
+		const confirm = () => screen.queryByRole('button', { name: 'Delete shared profile' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete Worker endpoint' }));
+		expect(confirm()).toBeTruthy();
+		await rerender({ ...props, apiProviderCatalog: [{ ...workerProfile, revision: 2 }] });
+		expect(confirm()).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete Worker endpoint' }));
+		await fireEvent.click(confirm()!);
+		await waitFor(() => expect(onDelete).toHaveBeenCalledExactlyOnceWith('synthetic', 2));
+	});
+
+	it('offers to remove private headers and saves only that removal', async () => {
+		render(ApiProviderProtocolPanelTestHost, {
+			protocol: 'openai-compatible', title: 'OpenAI Providers', description: '', addLabel: 'Add provider',
+			apiProviderCatalog: [{
+				...workerProfile,
+				endpoints: [{ ...workerProfile.endpoints[0], configuredHeaderNames: ['x-synthetic-tenant'] }],
+			}],
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
+		expect(await screen.findByText('x-synthetic-tenant')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove private headers' }));
+		expect(screen.getByText(/The private headers are removed when you save/)).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Keep private headers' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(updateApiProvider).toHaveBeenCalledWith('synthetic', {
+			revision: 1,
+			endpoint: { id: 'synthetic_openai', privateHeaders: { action: 'clear' } },
+		}));
 	});
 
 	it('edits a remote-only profile on its assigned host and preserves input when changing probe hosts', async () => {
@@ -237,14 +316,16 @@ describe('ApiProviderProtocolPanel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker endpoint' }));
 		expect((await screen.findByRole('switch', { name: 'Local' })).getAttribute('aria-checked')).toBe('false');
 		await fireEvent.click(screen.getByRole('switch', { name: 'Worker' }));
-		vi.mocked(updateApiProvider).mockRejectedValueOnce(new ApiError(400, 'Assignment write failed'));
+		vi.mocked(updateApiProvider).mockRejectedValueOnce(new ApiError(400, 'Assignment write failed', 'VALIDATION_FAILED'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await screen.findByText('Assignment write failed');
 		expect(screen.getByRole('switch', { name: 'Worker' }).getAttribute('aria-checked')).toBe('false');
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(updateApiProvider).toHaveBeenCalledTimes(2);
-		expect(updateApiProvider).toHaveBeenLastCalledWith(workerProfile.id, { revision: 1, executorIds: [] });
+		expect(updateApiProvider).toHaveBeenLastCalledWith(workerProfile.id, {
+			revision: 1, executorIds: [], expectedExecutorIds: [offlineWorker.id],
+		});
 	});
 
 	it('labels an unassigned provider without implying Local access', () => {
@@ -409,7 +490,8 @@ describe('ApiProviderProtocolPanel', () => {
 							models: [{ value: 'openai/gpt-5.4', label: 'GPT-5.4' }],
 							supportsImages: true,
 							hasApiKey: true,
-							modelDiscovery: 'openrouter-models',
+							configuredHeaderNames: [],
+							modelDiscovery:'openrouter-models',
 						},
 					],
 				},
@@ -447,7 +529,8 @@ describe('ApiProviderProtocolPanel', () => {
 							models: [{ value: 'zebra-1', label: 'Zebra 1' }],
 							supportsImages: false,
 							hasApiKey: true,
-							modelDiscovery: 'openai-models',
+							configuredHeaderNames: [],
+							modelDiscovery:'openai-models',
 						},
 					],
 				},
@@ -468,7 +551,8 @@ describe('ApiProviderProtocolPanel', () => {
 							models: [{ value: 'alpha-1', label: 'Alpha 1' }],
 							supportsImages: false,
 							hasApiKey: true,
-							modelDiscovery: 'openai-models',
+							configuredHeaderNames: [],
+							modelDiscovery:'openai-models',
 						},
 					],
 				},
@@ -489,7 +573,8 @@ describe('ApiProviderProtocolPanel', () => {
 							models: [{ value: 'middle-1', label: 'Middle 1' }],
 							supportsImages: false,
 							hasApiKey: true,
-							modelDiscovery: 'openai-models',
+							configuredHeaderNames: [],
+							modelDiscovery:'openai-models',
 						},
 					],
 				},

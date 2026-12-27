@@ -54,7 +54,9 @@ async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_request
                 ExecutorManagerOptions {
                     config,
                     remote_factory: Rc::new(RemoteExecutorClientFactory),
-                    resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                    credentials: Rc::new(
+                        garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                    ),
                     logger: Rc::new(create_logger("cancelled-file-requests")),
                 },
                 link,

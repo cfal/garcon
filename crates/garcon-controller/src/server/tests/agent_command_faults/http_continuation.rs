@@ -177,7 +177,11 @@ async fn rejects_an_offline_executor_before_accepting_or_creating_a_continuation
             .manager
             .create(
                 json!({"label":"Synthetic offline worker","direction":"executor-connects"}),
-                Some("https://fixture.invalid".into()),
+                Some(
+                    garcon_stores::executors::config_store::ExecutorPublicBase::Current(
+                        "https://fixture.invalid".into(),
+                    ),
+                ),
                 None,
             )
             .await

@@ -82,6 +82,7 @@ impl Fixture {
 
     fn runtime(&self) -> GitRuntime {
         GitRuntime::new(GitRuntimeOptions {
+            protected_roots: Default::default(),
             scope: GitExecutorScope {
                 executor_id: "local".into(),
                 instance_id: "synthetic".into(),
@@ -583,6 +584,7 @@ async fn caller_abort_and_scoped_deadline_reap_gh_without_confusing_missing_exec
             );
             let empty = Runner::new("");
             let unavailable = GitRuntime::new(GitRuntimeOptions {
+                protected_roots: Default::default(),
                 scope: GitExecutorScope {
                     executor_id: "local".into(),
                     instance_id: "synthetic".into(),

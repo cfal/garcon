@@ -411,7 +411,9 @@ impl Fixture {
             ExecutorManagerOptions {
                 config: store,
                 remote_factory: Rc::new(RemoteExecutorClientFactory),
-                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                credentials: Rc::new(
+                    garcon_remote_client::executor_manager::DeniedExecutorCredentials,
+                ),
                 logger: Rc::new(create_logger("workflow-capture-test")),
             },
             Rc::new(Local(disk.clone())),

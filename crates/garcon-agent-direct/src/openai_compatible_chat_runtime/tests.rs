@@ -76,7 +76,7 @@ async fn rejects_partial_one_shot_output_followed_by_a_provider_stream_error() {
     ]);
     assert_eq!(
         query(reply).await.unwrap_err().to_string(),
-        "Direct (Chat Completions) stream error: generation failed"
+        "Direct (Chat Completions) stream error"
     );
 }
 
@@ -85,7 +85,7 @@ async fn surfaces_a_provider_error_from_an_empty_one_shot_stream() {
     let reply = completed([json!({"error":{"message":"request rejected"}})]);
     assert_eq!(
         query(reply).await.unwrap_err().to_string(),
-        "Direct (Chat Completions) stream error: request rejected"
+        "Direct (Chat Completions) stream error"
     );
 }
 
@@ -373,4 +373,117 @@ async fn hydrates_an_unknown_session_from_persisted_native_history() {
         ]));
         wire.assert_no_more_requests();
     }).await;
+}
+
+#[tokio::test]
+async fn sanitized_provider_failures_keep_their_authentication_and_retry_classification() {
+    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+
+    for (code, expected, retryable) in [
+        (
+            "invalid_api_key",
+            AgentIntegrationErrorCode::AUTH_REQUIRED,
+            false,
+        ),
+        (
+            "authentication_error",
+            AgentIntegrationErrorCode::AUTH_REQUIRED,
+            false,
+        ),
+        (
+            "permission_error",
+            AgentIntegrationErrorCode::AUTH_REQUIRED,
+            false,
+        ),
+        (
+            "rate_limit_exceeded",
+            AgentIntegrationErrorCode::RATE_LIMITED,
+            true,
+        ),
+        (
+            "rate_limit_error",
+            AgentIntegrationErrorCode::RATE_LIMITED,
+            true,
+        ),
+        (
+            "insufficient_quota",
+            AgentIntegrationErrorCode::RATE_LIMITED,
+            true,
+        ),
+        ("timeout_error", AgentIntegrationErrorCode::TIMEOUT, true),
+        (
+            "server_error",
+            AgentIntegrationErrorCode::PROVIDER_FAILURE,
+            true,
+        ),
+    ] {
+        let failure = json!({"error":{"message":"Synthetic upstream text","code":code}});
+        for reply in [Reply::json(failure.clone()), completed([failure.clone()])] {
+            let error =
+                crate::errors::classify_direct_integration_error(query(reply).await.unwrap_err());
+            let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.code, expected, "{code}");
+            assert_eq!(error.retryable, retryable, "{code}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn sanitized_http_failures_are_classified_by_status() {
+    use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+
+    for (status, expected) in [
+        ("403 Forbidden", AgentIntegrationErrorCode::AUTH_REQUIRED),
+        (
+            "429 Too Many Requests",
+            AgentIntegrationErrorCode::RATE_LIMITED,
+        ),
+        (
+            "503 Service Unavailable",
+            AgentIntegrationErrorCode::UNAVAILABLE,
+        ),
+        ("504 Gateway Timeout", AgentIntegrationErrorCode::TIMEOUT),
+        (
+            "500 Internal Server Error",
+            AgentIntegrationErrorCode::PROVIDER_FAILURE,
+        ),
+    ] {
+        let reply = Reply::raw(status, "text/plain", "synthetic upstream text".to_owned());
+        let error =
+            crate::errors::classify_direct_integration_error(query(reply).await.unwrap_err());
+        let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+        assert_eq!(error.code, expected, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn provider_failures_never_echo_credential_material() {
+    const CANARY: &str = "sk-synthetic-direct-canary-4b90";
+    let echoed = json!({"error":{"message":format!("Incorrect API key provided: {CANARY}"),"type":"invalid_request_error","code":"invalid_api_key"}});
+    for (reply, expected) in [
+        (
+            Reply::raw("401 Unauthorized", "application/json", echoed.to_string()),
+            "Direct (Chat Completions) API error 401 (invalid_api_key)",
+        ),
+        (
+            Reply::raw(
+                "401 Unauthorized",
+                "text/plain",
+                format!("Authorization: Bearer {CANARY}"),
+            ),
+            "Direct (Chat Completions) API error 401",
+        ),
+        (
+            Reply::json(echoed.clone()),
+            "Direct (Chat Completions) response error (invalid_api_key)",
+        ),
+        (
+            completed([echoed.clone()]),
+            "Direct (Chat Completions) stream error (invalid_api_key)",
+        ),
+    ] {
+        let message = query(reply).await.unwrap_err().to_string();
+        assert_eq!(message, expected);
+        assert!(!message.contains(CANARY));
+    }
 }

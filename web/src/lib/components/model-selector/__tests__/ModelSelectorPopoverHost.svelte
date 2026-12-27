@@ -178,6 +178,7 @@
 				models: [],
 				supportsImages: true,
 				hasApiKey: true,
+				configuredHeaderNames: [],
 			};
 			return {
 				apiProvider: {

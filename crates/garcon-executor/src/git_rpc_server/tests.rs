@@ -40,6 +40,7 @@ async fn dispatches_git_against_the_selected_executor_and_keeps_the_wire_scope()
             let executor = Executor::start(ExecutorOptions {
                 executor_id: "local".into(),
                 project_base_path: path.into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: None,
                 user_shell: None,
                 child_environment: None,
@@ -77,6 +78,7 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
             let executor = Executor::start(ExecutorOptions {
                 executor_id: "local".into(),
                 project_base_path: root.path().to_str().unwrap().into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: None,
                 user_shell: None,
                 child_environment: None,
@@ -173,6 +175,7 @@ async fn serves_github_reads_from_the_executor_environment() {
             let executor = Executor::start(ExecutorOptions {
                 executor_id: "local".into(),
                 project_base_path: path.into(),
+                protected_roots: Default::default(),
                 terminal_runtime_id: None,
                 user_shell: None,
                 child_environment: Some(
@@ -234,6 +237,7 @@ fn records_deadline_and_input_rejections_against_the_original() {
         Executor::start(ExecutorOptions {
             executor_id: "local".into(),
             project_base_path: root.path().to_str().unwrap().into(),
+            protected_roots: Default::default(),
             terminal_runtime_id: None,
             user_shell: None,
             child_environment: None,

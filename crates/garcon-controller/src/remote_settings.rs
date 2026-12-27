@@ -27,6 +27,7 @@ use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
+    persistence::WriteAdmission,
     settings::{SettingsStore, sorted_pinned_project_paths},
     telegram_settings_store::TelegramSettingsStore,
 };
@@ -137,6 +138,29 @@ fn effective_settings_from_context(
 
 #[async_trait(?Send)]
 impl AppSettingsHost for WorkspaceSettings {
+    fn admit_telegram_change(&self) -> WriteAdmission {
+        self.telegram.admit_change()
+    }
+
+    async fn telegram_changes_settled(&self) {
+        self.telegram.changes_settled().await;
+    }
+
+    async fn enable_telegram(
+        &self,
+        expected_revision: u64,
+        ui: &Map<String, Value>,
+    ) -> ExecutorResult<()> {
+        let save = async {
+            self.settings.set_ui_settings(ui).await?;
+            Ok(())
+        };
+        Ok(self
+            .telegram
+            .while_deliverable(expected_revision, save)
+            .await?)
+    }
+
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {

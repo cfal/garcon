@@ -16,6 +16,7 @@ import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { ApiProviderCatalogEntry } from '$shared/api-providers';
 import {
 	clearPersistedCatalogs,
+	discardObsoleteCatalogs,
 	emptySnapshot,
 	parseCatalogResponse,
 	persist,
@@ -495,5 +496,6 @@ export class ModelCatalogStore {
 }
 
 export function createModelCatalogStore(): ModelCatalogStore {
+	discardObsoleteCatalogs();
 	return new ModelCatalogStore();
 }

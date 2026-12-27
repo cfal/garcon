@@ -403,7 +403,7 @@ fn build_endpoint_selection(
         model: model.into(),
         is_local,
         capabilities: endpoint.capabilities,
-        headers: endpoint.headers.clone().unwrap_or_default(),
+        headers: profile.public_headers(endpoint),
         credential: Some(AgentCredentialReference {
             kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
             api_provider_id: profile.id.clone(),

@@ -2,11 +2,12 @@ use std::error::Error;
 
 use garcon_base::json_file_store::ReadJsonStateError;
 use garcon_contract::error_codes::ErrorCode;
-use garcon_interface::domain_error::as_domain_error;
+use garcon_interface::domain_error::{DomainError, as_domain_error};
 use serde_json::{Value, json};
+
 use tokio::task::LocalSet;
 
-use super::config_store::ExecutorConfigStore;
+use super::config_store::{ExecutorConfigStore, ExecutorPublicBase, RemoteExecutorConnection};
 
 fn create(label: &str) -> Value {
     json!({"direction":"executor-connects","label":label})
@@ -607,6 +608,101 @@ async fn normalized_connection_addresses_remain_usable_within_request_and_respon
 }
 
 #[tokio::test]
+async fn a_connection_edit_made_against_an_older_connection_is_refused() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let id = store.create(create("Worker"), None).await.unwrap().id;
+            let revision = |id: &str| store.browser_connection(id).unwrap().revision;
+            let stale = revision(&id);
+            let listener =
+                |key: &str| format!("wss://worker.test/executor#secret={}A", key.repeat(42));
+            store
+                .update(
+                    id.clone(),
+                    json!({"connection":{"direction":"controller-connects","noTls":false,
+                        "connectionUrl":listener("B"),"expectedRevision":stale}}),
+                    None,
+                )
+                .await
+                .unwrap();
+            let first = revision(&id);
+            assert_ne!(first, stale);
+            store
+                .update(id.clone(), json!({"label":"Renamed"}), None)
+                .await
+                .unwrap();
+            assert_eq!(revision(&id), first);
+            store
+                .update(
+                    id.clone(),
+                    json!({"connection":{"direction":"controller-connects","noTls":false,
+                        "connectionUrl":listener("C")}}),
+                    None,
+                )
+                .await
+                .unwrap();
+            let saved = store.connection(&id, None).unwrap();
+            for edit in [
+                json!({"direction":"executor-connects","noTls":true,"expectedRevision":stale}),
+                json!({"direction":"controller-connects","noTls":false,
+                    "allowUnverifiedTls":true,"expectedRevision":first}),
+                json!({"direction":"controller-connects","noTls":false,
+                    "connectionUrl":listener("D"),"expectedRevision":first}),
+            ] {
+                let error: Box<dyn std::error::Error> = store
+                    .update_with_public_base(
+                        id.clone(),
+                        json!({ "connection": edit }),
+                        Some(Ok(ExecutorPublicBase::Current(
+                            "https://controller.test".into(),
+                        ))),
+                        None,
+                    )
+                    .await
+                    .err()
+                    .unwrap()
+                    .into();
+                let error = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(
+                    (error.code, error.status),
+                    (ErrorCode::EXECUTOR_CONNECTION_CHANGED, 409)
+                );
+                assert_eq!(store.connection(&id, None).unwrap(), saved);
+            }
+            let convert = |expected: Option<String>| {
+                let mut connection = json!({"direction":"executor-connects","noTls":true});
+                if let Some(expected) = expected {
+                    connection["expectedRevision"] = json!(expected);
+                }
+                store.update_with_public_base(
+                    id.clone(),
+                    json!({ "connection": connection }),
+                    Some(Ok(ExecutorPublicBase::Current(
+                        "https://controller.test".into(),
+                    ))),
+                    None,
+                )
+            };
+            let error = convert(None).await.err().unwrap();
+            assert_eq!(
+                error.to_string(),
+                "Changing connection direction requires a connection URL"
+            );
+            assert_eq!(store.connection(&id, None).unwrap(), saved);
+            convert(Some(revision(&id))).await.unwrap();
+            assert_eq!(
+                store.browser_connection(&id).unwrap().direction,
+                garcon_contract::executors::ExecutorDirection::ExecutorConnects
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn policy_only_updates_validate_the_retained_explicit_url() {
     LocalSet::new()
         .run_until(async {
@@ -827,7 +923,10 @@ async fn policy_only_updates_preserve_inherited_public_urls_across_restart_and_p
             let workspace = root.path().to_str().unwrap();
             let store = ExecutorConfigStore::open(workspace).await.unwrap();
             let executor = store
-                .create(create("Inherited"), Some("https://old.test".into()))
+                .create(
+                    create("Inherited"),
+                    Some(ExecutorPublicBase::Current("https://old.test".into())),
+                )
                 .await
                 .unwrap();
             let id = executor.id;
@@ -843,7 +942,8 @@ async fn policy_only_updates_preserve_inherited_public_urls_across_restart_and_p
             assert!(matches!(
                 reloaded.require(&id).unwrap().connection,
                 super::config_store::RemoteExecutorConnection::ExecutorConnects {
-                    advertised_url: None
+                    advertised_url: None,
+                    public_base: None,
                 }
             ));
             let connection = reloaded
@@ -910,6 +1010,163 @@ async fn existing_duplicate_labels_stay_readable_and_configurable_while_a_rename
                 .unwrap();
             assert_eq!(updated.label, "Repaired");
             assert_eq!(updated.secret, second.secret);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn onboarding_public_bases_persist_until_an_address_is_advertised() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let store = ExecutorConfigStore::open(workspace).await.unwrap();
+            let base = "http://workstation.lan:8080/";
+            let executor = store
+                .create(
+                    json!({"direction":"executor-connects","label":"Lan","noTls":true}),
+                    Some(ExecutorPublicBase::Onboarding(base.into())),
+                )
+                .await
+                .unwrap();
+            let id = executor.id.clone();
+            store
+                .update(id.clone(), json!({"label":"Renamed"}), None)
+                .await
+                .unwrap();
+            store
+                .update(
+                    id.clone(),
+                    json!({"connection":{"direction":"executor-connects","noTls":true}}),
+                    None,
+                )
+                .await
+                .unwrap();
+            let reloaded = ExecutorConfigStore::open(workspace).await.unwrap();
+            let stored = reloaded.require(&id).unwrap();
+            assert_eq!(stored.connection.onboarding_public_base(), Some(base));
+            let raw = tokio::fs::read_to_string(root.path().join("executors.json"))
+                .await
+                .unwrap();
+            assert!(!raw.contains(&format!("{base}executor")));
+            assert!(
+                reloaded
+                    .connection(&id, stored.connection.onboarding_public_base())
+                    .unwrap()
+                    .connection_url
+                    .starts_with(&format!("ws://workstation.lan:8080/executor/{id}#secret="))
+            );
+            let advertised = format!("ws://advertised.lan/executor/{id}");
+            store
+                .update(
+                    id.clone(),
+                    json!({"connection":{"direction":"executor-connects","noTls":true,
+                        "connectionUrl": format!("{advertised}#secret={}", executor.secret)}}),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                store
+                    .require(&id)
+                    .unwrap()
+                    .connection
+                    .onboarding_public_base(),
+                None
+            );
+            let current = store
+                .create(
+                    create("Configured"),
+                    Some(ExecutorPublicBase::Current("https://public.test/".into())),
+                )
+                .await
+                .unwrap();
+            assert_eq!(current.connection.onboarding_public_base(), None);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_update_records_only_a_missing_onboarding_public_base() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let onboarding = |base: &str| Some(Ok(ExecutorPublicBase::Onboarding(base.to_owned())));
+            let existing = store.create(create("Existing"), None).await.unwrap().id;
+            let advertised = store
+                .create(
+                    json!({"direction":"executor-connects","label":"Advertised","noTls":true,
+                        "advertisedUrl":"ws://advertised.lan/executor/{executorId}"}),
+                    None,
+                )
+                .await
+                .unwrap()
+                .id;
+            let base = |id: &str| match store.require(id).unwrap().connection {
+                RemoteExecutorConnection::ExecutorConnects { public_base, .. } => public_base,
+                RemoteExecutorConnection::ControllerConnects { .. } => panic!("not dialing"),
+            };
+            let update = |id: &str, label: &str, base| {
+                store.update_with_public_base(id.into(), json!({"label": label}), base, None)
+            };
+            let unusable = Some(Err(DomainError::new_validation("No public address").into()));
+            update(&existing, "Without address", unusable)
+                .await
+                .unwrap();
+            assert_eq!(base(&existing), None);
+            let oversized = format!("http://{}.lan/", "a".repeat(4096));
+            update(&existing, "Oversized address", onboarding(&oversized))
+                .await
+                .unwrap();
+            assert_eq!(store.require(&existing).unwrap().label, "Oversized address");
+            assert_eq!(base(&existing), None);
+            update(&existing, "First", onboarding("http://first.lan/"))
+                .await
+                .unwrap();
+            update(&existing, "Second", onboarding("http://second.lan/"))
+                .await
+                .unwrap();
+            assert_eq!(base(&existing).as_deref(), Some("http://first.lan/"));
+            update(&advertised, "Kept", onboarding("http://first.lan/"))
+                .await
+                .unwrap();
+            assert_eq!(base(&advertised), None);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_malformed_onboarding_public_base_is_corrupt() {
+    LocalSet::new()
+        .run_until(async {
+            for base in [
+                Value::Null,
+                json!("ws://not-http.test/"),
+                json!(7),
+                json!("http://0.0.0.0/"),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let store = ExecutorConfigStore::open(workspace).await.unwrap();
+                store.create(create("Lan"), None).await.unwrap();
+                drop(store);
+                let path = root.path().join("executors.json");
+                let mut file: Value =
+                    garcon_js::json::from_str(&tokio::fs::read_to_string(&path).await.unwrap())
+                        .unwrap();
+                file["executors"][0]["connection"]["publicBase"] = base.clone();
+                tokio::fs::write(&path, serde_json::to_vec(&file).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    ExecutorConfigStore::open(workspace).await.is_ok(),
+                    base.is_null(),
+                    "{base}"
+                );
+            }
         })
         .await;
 }

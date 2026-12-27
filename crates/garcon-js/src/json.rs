@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::{self, Write};
 use std::ops::Deref;
 
@@ -120,6 +121,62 @@ impl<'de> serde::de::Visitor<'de> for Discard {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut keys: A) -> Result<Self, A::Error> {
         while keys.next_entry::<Self, Self>()?.is_some() {}
+        Ok(self)
+    }
+}
+
+struct UniqueMembers;
+
+impl<'de> Deserialize<'de> for UniqueMembers {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        decoder.deserialize_any(UniqueMembers)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for UniqueMembers {
+    type Value = Self;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value without repeated object members")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut members: A) -> Result<Self, A::Error> {
+        let mut names = HashSet::new();
+        while let Some(name) = members.next_key::<String>()? {
+            if !names.insert(name) {
+                return Err(serde::de::Error::custom("a repeated object member"));
+            }
+            members.next_value::<Self>()?;
+        }
         Ok(self)
     }
 }
@@ -505,6 +562,13 @@ pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
         return Err(WellFormedJsonError::LoneSurrogate);
     }
     Ok(value.into_value())
+}
+
+pub fn parse_unambiguous(text: &str) -> Result<Value, WellFormedJsonError> {
+    let value = parse_well_formed(text)?;
+    deserialize::<UniqueMembers>(text.as_bytes(), MAX_JSON_DEPTH)
+        .map_err(WellFormedJsonError::Syntax)?;
+    Ok(value)
 }
 
 pub fn stringify(value: &Value) -> String {
@@ -1027,6 +1091,33 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn unambiguous_parsing_refuses_repeated_members_at_any_depth() {
+        for text in [
+            r#"{"a":1,"a":1}"#,
+            r#"{"x-token":1,"x\u002dtoken":2}"#,
+            r#"[{"deep":[{"a":null,"b":"x","a":[true,-1,0.5]}]}]"#,
+        ] {
+            assert!(parse_well_formed(text).is_ok(), "{text}");
+            let error = parse_unambiguous(text).unwrap_err();
+            assert!(matches!(error, WellFormedJsonError::Syntax(_)), "{text}");
+            assert!(!error.to_string().contains("token"));
+        }
+        for text in [
+            r#"{"a":{"a":[{"a":1},{"a":-2}]},"b":null,"A":0.5,"":"😀","c":true}"#,
+            "[1,1]",
+        ] {
+            assert_eq!(
+                parse_unambiguous(text).unwrap(),
+                parse_well_formed(text).unwrap()
+            );
+        }
+        assert!(matches!(
+            parse_unambiguous(r#"{"a":"\ud800"}"#),
+            Err(WellFormedJsonError::LoneSurrogate)
+        ));
     }
 
     #[test]

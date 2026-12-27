@@ -356,6 +356,19 @@ pub struct RouteMetadata {
     pub workspace_mutation: bool,
 }
 
+impl RouteMetadata {
+    pub fn sensitive() -> Self {
+        Self {
+            no_store: true,
+            response_headers: HeaderMap::from_iter([(
+                http::header::CACHE_CONTROL,
+                http::HeaderValue::from_static("no-store"),
+            )]),
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Route {
     pub metadata: RouteMetadata,

@@ -17,6 +17,8 @@ fn endpoint(value: &Value) -> ResolvedAgentEndpoint {
     ResolvedAgentEndpoint {
         selection: serde_json::from_value(value["selection"].clone()).unwrap(),
         credential: value["credential"].as_str().map(str::to_owned),
+        private_headers: serde_json::from_value(value["privateHeaders"].clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -90,7 +92,7 @@ async fn keeps_credentials_in_the_spawn_environment_and_blanks_in_literal_header
             "protocol":"openai-compatible","baseUrl":"https://example.invalid/v1",
             "capabilities":{"chatCompletions":false,"responses":true},"model":"fixture-code",
             "isLocal":false,"credential":null,
-            "headers":{"X.Empty.Header":"  ","X.Gateway.Key":"synthetic-header-secret"},
+            "headers":{"X.Empty.Header":" \t ","X.Gateway.Key":"synthetic-header-secret"},
         },
         "credential":"synthetic-api-key",
     }));
@@ -104,7 +106,7 @@ async fn keeps_credentials_in_the_spawn_environment_and_blanks_in_literal_header
     let args = args.join(" ");
     assert!(!args.contains("synthetic-api-key"));
     assert!(!args.contains("synthetic-header-secret"));
-    assert!(args.contains(r#""X.Empty.Header" = "  ""#));
+    assert!(args.contains(r#""X.Empty.Header" = """#));
     assert!(args.contains(r#""X.Gateway.Key" = "GARCON_CODEX_PROVIDER_HEADER_1_ACME_OPENAI""#));
     let env = config.env.unwrap();
     assert_eq!(
@@ -115,5 +117,46 @@ async fn keeps_credentials_in_the_spawn_environment_and_blanks_in_literal_header
         env["GARCON_CODEX_PROVIDER_HEADER_1_ACME_OPENAI"],
         "synthetic-header-secret"
     );
+    catalog.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn private_template_header_overrides_replace_the_public_template_headers() {
+    let catalog = CompiledCodexModelCatalog::prepare().await.unwrap();
+    let selected = endpoint(&json!({
+        "selection":{
+            "apiProviderId":"fixture","endpointId":"router_openai","proxy":{"mode":"inherit"},"providerLabel":"Router",
+            "protocol":"openai-compatible","baseUrl":"https://example.invalid/v1",
+            "capabilities":{"chatCompletions":false,"responses":true},"model":"fixture-code",
+            "isLocal":false,"credential":null,
+            "headers":{"HTTP-Referer":"https://public.example.invalid","X-OpenRouter-Title":"Garcon","X-Kept":"public"},
+        },
+        "privateHeaders":{"http-referer":"https://private.example.invalid","x-openrouter-title":""},
+    }));
+    let config = build_codex_app_server_endpoint_runtime(&selected, &catalog)
+        .await
+        .unwrap()
+        .unwrap()
+        .codex_config;
+    let provider_id = config.config["model_provider"].as_str().unwrap();
+    let provider = &config.config["model_providers"][provider_id];
+    let mut names: Vec<_> = ["http_headers", "env_http_headers"]
+        .iter()
+        .filter_map(|key| provider[key].as_object())
+        .flat_map(|headers| headers.keys().map(|name| name.to_ascii_lowercase()))
+        .collect();
+    names.sort();
+    assert_eq!(names, ["http-referer", "x-kept", "x-openrouter-title"]);
+    assert_eq!(provider["http_headers"]["x-openrouter-title"], "");
+    let env = config.env.unwrap();
+    assert!(
+        env.values()
+            .any(|value| value == "https://private.example.invalid")
+    );
+    assert!(
+        !env.values()
+            .any(|value| value == "https://public.example.invalid")
+    );
+    assert!(!format!("{provider}").contains("public.example.invalid"));
     catalog.close().await.unwrap();
 }

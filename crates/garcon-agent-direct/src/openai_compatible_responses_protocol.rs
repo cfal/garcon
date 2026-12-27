@@ -8,6 +8,9 @@ use garcon_outbound::provider_http::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::provider_errors::{
+    http_failure_message, provider_error_code, published_error_code, with_published_code,
+};
 use super::response_media_type::is_json_response;
 use super::strip_think_blocks::strip_think_blocks;
 
@@ -77,6 +80,16 @@ fn error_field<'a>(response: &'a Value, field: &str) -> Option<&'a str> {
         .or_else(|| response["status_details"]["error"][field].as_str())
 }
 
+fn retained_code(code: Option<&str>) -> Option<String> {
+    published_error_code(code).map(str::to_owned)
+}
+
+fn failure_code(response: &Value) -> Option<&str> {
+    provider_error_code(&response["error"])
+        .or_else(|| provider_error_code(&response["status_details"]["error"]))
+        .or_else(|| incomplete_reason(response))
+}
+
 fn incomplete_reason(fields: &Value) -> Option<&str> {
     fields["incomplete_details"]["reason"].as_str()
 }
@@ -101,13 +114,11 @@ pub fn consume_responses_stream_event(state: &mut ResponsesStreamState, event: &
             state.response_id = response_id(&event["response"]["id"]);
         }
         Some("error") => {
-            state.error_message = Some(
-                event["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Responses stream returned an error.")
-                    .to_owned(),
-            );
-            state.error_code = event["error"]["code"].as_str().map(str::to_owned);
+            state.error_message = Some(with_published_code(
+                "Responses stream returned an error.".to_owned(),
+                provider_error_code(&event["error"]),
+            ));
+            state.error_code = retained_code(event["error"]["code"].as_str());
         }
         Some(kind @ ("response.failed" | "response.incomplete")) => {
             let response = &event["response"];
@@ -116,15 +127,11 @@ pub fn consume_responses_stream_event(state: &mut ResponsesStreamState, event: &
             } else {
                 ResponsesTerminal::Incomplete
             });
-            state.error_message = Some(
-                error_field(response, "message")
-                    .or_else(|| incomplete_reason(response))
-                    .map_or_else(
-                        || format!("Responses stream ended with {kind}."),
-                        str::to_owned,
-                    ),
-            );
-            state.error_code = error_field(response, "code").map(str::to_owned);
+            state.error_message = Some(with_published_code(
+                format!("Responses stream ended with {kind}."),
+                failure_code(response),
+            ));
+            state.error_code = retained_code(error_field(response, "code"));
         }
         _ => {}
     }
@@ -141,20 +148,18 @@ pub async fn read_open_ai_responses_response(
         if matches!(status, Some("failed" | "incomplete"))
             || response_error.is_some_and(|error| !error.is_empty())
         {
-            let detail = response_error
-                .or_else(|| incomplete_reason(&data))
-                .map_or_else(
-                    || {
-                        format!(
-                            "Responses API returned status {}.",
-                            status.unwrap_or("undefined")
-                        )
-                    },
-                    str::to_owned,
-                );
+            let detail = with_published_code(
+                match status {
+                    Some(status @ ("failed" | "incomplete")) => {
+                        format!("Responses API returned status {status}.")
+                    }
+                    _ => "Responses API returned an error.".to_owned(),
+                },
+                failure_code(&data),
+            );
             return Err(ResponsesRequestError {
                 message: format!("{label} response error: {detail}"),
-                response_code: error_field(&data, "code").map(str::to_owned),
+                response_code: retained_code(error_field(&data, "code")),
                 output_accepted: has_responses_output_text(&data),
             }
             .into());
@@ -203,15 +208,13 @@ pub async fn throw_responses_http_error<T>(response: Response, label: &str) -> E
     let status = response.status().as_u16();
     let text = text_body(response).await?;
     let parsed = json::parse(&text).ok();
-    let error = parsed.as_ref().map(|data| &data["error"]);
-    let message = error
-        .and_then(|error| error["message"].as_str())
-        .unwrap_or(&text);
-    let code = error
-        .and_then(|error| error["code"].as_str())
-        .map(str::to_owned);
+    let code = retained_code(
+        parsed
+            .as_ref()
+            .and_then(|data| data["error"]["code"].as_str()),
+    );
     Err(ResponsesRequestError {
-        message: format!("{label} API error {status}: {message}"),
+        message: http_failure_message(label, status, &text),
         response_code: code,
         output_accepted: false,
     }

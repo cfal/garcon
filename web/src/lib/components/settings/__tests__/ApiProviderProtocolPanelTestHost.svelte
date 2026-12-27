@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
+	import { setAuthTestContext } from '$lib/components/auth/__tests__/auth-test-context';
 	import ApiProviderProtocolPanel from '../ApiProviderProtocolPanel.svelte';
 	import { setModelCatalog, setApiProviders } from '$lib/context';
 	import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
@@ -16,6 +17,7 @@
 		apiProviderCatalog = [],
 		executors,
 		assignments,
+		onDelete,
 	}: {
 		protocol: ApiProtocol;
 		title: string;
@@ -24,7 +26,9 @@
 		apiProviderCatalog?: ApiProviderCatalogEntry[];
 		executors?: readonly ExecutorSnapshot[];
 		assignments?: Record<string, string[]>;
+		onDelete?: (id: string, revision: number) => void;
 	} = $props();
+	setAuthTestContext();
 	setExecutorsTestContext(untrack(() => executors));
 
 	const catalog = new ModelCatalogStore();
@@ -38,7 +42,12 @@
 	});
 	const providers = new ApiProvidersStore(() => catalog.invalidateAll(), {
 		read: async () => snapshot(),
-		delete: async () => ({ success: true }),
+		delete: async (id, revision) => {
+			onDelete?.(id, revision);
+		},
+	});
+	$effect.pre(() => {
+		providers.snapshot = snapshot();
 	});
 	providers.snapshot = untrack(snapshot);
 	setApiProviders(providers);

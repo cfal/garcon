@@ -1,4 +1,4 @@
-use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
+use std::{error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
@@ -13,8 +13,9 @@ use garcon_js::{
 };
 use garcon_outbound::provider_http::{self, Method};
 use garcon_stores::telegram_settings_store::{
-    TelegramBotIdentity, TelegramLinkResolution as StoredLinkResolution,
-    TelegramResolvedRecipient as StoredRecipient,
+    TelegramBotIdentity, TelegramDeliveryTarget, TelegramLinkResolution as StoredLinkResolution,
+    TelegramPendingRecipientLink, TelegramResolvedRecipient as StoredRecipient,
+    TelegramTokenSource,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -109,7 +110,7 @@ async fn before_deadline<T>(
 }
 
 pub(crate) struct TelegramNotifier {
-    bot_token: RefCell<String>,
+    tokens: Rc<dyn TelegramTokenSource>,
     transport: Rc<dyn Transport>,
     logger: Rc<dyn Logger>,
 }
@@ -117,35 +118,52 @@ pub(crate) struct TelegramNotifier {
 pub(crate) struct TelegramTransport(Rc<dyn Transport>);
 
 impl TelegramNotifier {
-    pub(crate) fn new(bot_token: String) -> Self {
-        Self::with_transport(bot_token, TelegramTransport(Rc::new(Http)))
+    pub(crate) fn new(tokens: Rc<dyn TelegramTokenSource>) -> Self {
+        Self::with_transport(tokens, TelegramTransport(Rc::new(Http)))
     }
 
-    pub(crate) fn with_transport(bot_token: String, transport: TelegramTransport) -> Self {
+    pub(crate) fn with_transport(
+        tokens: Rc<dyn TelegramTokenSource>,
+        transport: TelegramTransport,
+    ) -> Self {
         Self {
-            bot_token: RefCell::new(bot_token),
+            tokens,
             transport: transport.0,
             logger: Rc::new(create_logger("notifications:telegram")),
         }
     }
 
-    pub(crate) fn set_bot_token(&self, bot_token: String) {
-        self.bot_token.replace(bot_token);
+    pub(crate) fn is_configured(&self) -> bool {
+        self.tokens.is_configured()
     }
 
-    pub(crate) fn is_configured(&self) -> bool {
-        !self.bot_token.borrow().is_empty()
+    pub(crate) fn delivery_target(&self) -> Option<TelegramDeliveryTarget> {
+        self.tokens.delivery_target()
+    }
+
+    async fn saved_token(
+        &self,
+        expected: Option<&garcon_stores::credentials::CredentialReference>,
+    ) -> Result<garcon_base::sensitive::SensitiveString> {
+        self.tokens
+            .read_bot_token(expected)
+            .await?
+            .ok_or_else(|| error("Error", "Telegram bot token is not configured"))
     }
 
     pub(crate) async fn get_bot_identity(
         &self,
         override_token: Option<&str>,
     ) -> Result<TelegramBotIdentity> {
+        let saved = match override_token {
+            Some(_) => None,
+            None => Some(self.saved_token(None).await?),
+        };
         let token = override_token
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.bot_token.borrow().clone());
+            .or_else(|| saved.as_ref().map(|saved| saved.expose()))
+            .unwrap_or_default();
         let result = self
-            .request("getMe", &token, &serde_json::json!({}), Some(SHORT_TIMEOUT))
+            .request("getMe", token, &serde_json::json!({}), Some(SHORT_TIMEOUT))
             .await?;
         if result.is_null() {
             return Err(error(
@@ -180,15 +198,12 @@ impl TelegramNotifier {
 
     pub(crate) async fn resolve_recipient_link(
         &self,
-        link_code: &str,
-        offset: Option<Number>,
+        link: &TelegramPendingRecipientLink,
         timeout_seconds: Number,
     ) -> Result<TelegramLinkResolution> {
-        let token = self.bot_token.borrow().clone();
-        if token.is_empty() {
-            return Err(error("Error", "Telegram bot token is not configured"));
-        }
-        let code = trim(link_code);
+        let token = self.saved_token(Some(&link.bot_token)).await?;
+        let offset = link.offset;
+        let code = trim(&link.link_code);
         if code.is_empty() {
             return Err(error("Error", "Telegram link code is not configured"));
         }
@@ -204,17 +219,19 @@ impl TelegramNotifier {
             allowed_updates: ["message"],
             offset: offset.filter(|number| is_safe_integer(number.0) && number.0 >= 0.0),
         };
-        let updates = self.request("getUpdates", &token, &payload, None).await?;
+        let updates = self
+            .request("getUpdates", token.expose(), &payload, None)
+            .await?;
         resolve_updates(&updates, code, offset)
     }
 
     pub(crate) fn send(
         &self,
-        chat_id: &str,
+        target: TelegramDeliveryTarget,
         message: &str,
         html: bool,
     ) -> impl Future<Output = bool> + use<> {
-        let token = self.bot_token.borrow().clone();
+        let tokens = self.tokens.clone();
         let transport = self.transport.clone();
         let logger = self.logger.clone();
         let deadline = Instant::now() + SHORT_TIMEOUT;
@@ -225,9 +242,9 @@ impl TelegramNotifier {
             #[serde(skip_serializing_if = "Option::is_none")]
             parse_mode: Option<&'static str>,
         }
-        let body = (!token.is_empty() && !chat_id.is_empty()).then(|| {
+        let body = (tokens.delivery_target().as_ref() == Some(&target)).then(|| {
             serde_json::to_vec(&Payload {
-                chat_id,
+                chat_id: &target.chat_id,
                 text: message,
                 parse_mode: html.then_some("HTML"),
             })
@@ -236,6 +253,18 @@ impl TelegramNotifier {
             let Some(body) = body else {
                 return false;
             };
+            let token = match tokens.read_bot_token(Some(&target.bot_token)).await {
+                Ok(Some(token)) => token,
+                Ok(None) => return false,
+                Err(failure) => {
+                    logger.warn(&format!("telegram: send error: {failure}"));
+                    return false;
+                }
+            };
+            if tokens.delivery_target().as_ref() != Some(&target) {
+                return false;
+            }
+            let token = token.expose();
             let outcome = match body {
                 Ok(body) => {
                     transport
@@ -251,18 +280,16 @@ impl TelegramNotifier {
             match outcome {
                 Ok(reply) if reply.ok() => true,
                 Ok(reply) => {
-                    let body = reply.body.await.unwrap_or_default();
                     logger.warn(&format!(
-                        "telegram: sendMessage failed ({}): {}",
-                        reply.status,
-                        redact(body, &token)
+                        "telegram: sendMessage failed (HTTP {})",
+                        reply.status
                     ));
                     false
                 }
                 Err(failure) => {
                     logger.warn(&format!(
-                        "telegram: send error: {}",
-                        redact(failure.to_string(), &token)
+                        "telegram: {}",
+                        transport_failure("sendMessage", failure.as_ref())
                     ));
                     false
                 }
@@ -284,13 +311,9 @@ impl TelegramNotifier {
         let reply = self
             .post(method, token, payload, timeout)
             .await
-            .map_err(|failure| {
-                let name = failure
-                    .downcast_ref::<NamedError>()
-                    .map_or("Error", |failure| failure.name.as_str());
-                error(name, redact(failure.to_string(), token))
-            })?;
+            .map_err(|failure| transport_failure(method, failure.as_ref()))?;
         let ok = reply.ok();
+        let status = reply.status;
         let parse_error = || {
             error(
                 "Error",
@@ -315,16 +338,7 @@ impl TelegramNotifier {
         {
             return Ok(result);
         }
-        let detail = body
-            .get("description")
-            .filter(|value| is_truthy(value))
-            .map_or_else(String::new, |value| {
-                format!(": {}", js_string(ErrorInput::Json(value)))
-            });
-        Err(error(
-            "Error",
-            redact(format!("Telegram {method} failed{detail}"), token),
-        ))
+        Err(error("Error", failure_message(method, status, &body)))
     }
 
     async fn post(
@@ -351,12 +365,8 @@ impl TelegramDelivery for TelegramNotifier {
         TelegramNotifier::is_configured(self)
     }
 
-    fn set_bot_token(&self, bot_token: &str) {
-        TelegramNotifier::set_bot_token(self, bot_token.to_owned());
-    }
-
-    async fn send_text(&self, chat_id: &str, message: &str) -> bool {
-        TelegramNotifier::send(self, chat_id, message, false).await
+    async fn send_text(&self, target: TelegramDeliveryTarget, message: &str) -> bool {
+        TelegramNotifier::send(self, target, message, false).await
     }
 
     async fn bot_identity(&self, bot_token: Option<&str>) -> Result<TelegramBotIdentity> {
@@ -365,13 +375,11 @@ impl TelegramDelivery for TelegramNotifier {
 
     async fn resolve_link(
         &self,
-        link_code: &str,
-        offset: Option<Number>,
+        link: &TelegramPendingRecipientLink,
         timeout_seconds: Number,
     ) -> Result<StoredLinkResolution> {
         Ok(StoredLinkResolution::from(
-            self.resolve_recipient_link(link_code, offset, timeout_seconds)
-                .await?,
+            self.resolve_recipient_link(link, timeout_seconds).await?,
         ))
     }
 }
@@ -475,12 +483,21 @@ fn start_payload_from_text(value: &Value) -> Result<Option<&str>> {
     .then_some(payload))
 }
 
-fn redact(message: String, token: &str) -> String {
-    let trimmed = trim(token);
-    if trimmed.is_empty() {
-        message.replace(token, "[redacted]")
-    } else {
-        message.replace(trimmed, "[redacted]")
+fn failure_message(method: &str, status: u16, body: &Value) -> String {
+    let code = body
+        .get("error_code")
+        .and_then(as_number)
+        .filter(|code| is_safe_integer(*code) && (100.0..=599.0).contains(code))
+        .map_or_else(String::new, |code| format!(", error {code}"));
+    format!("Telegram {method} failed (HTTP {status}{code})")
+}
+
+fn transport_failure(method: &str, failure: &(dyn Error + 'static)) -> Box<dyn Error> {
+    match failure.downcast_ref::<NamedError>() {
+        Some(named) if named.name == "TimeoutError" => {
+            error("TimeoutError", format!("Telegram {method} timed out"))
+        }
+        _ => error("Error", format!("Telegram {method} request failed")),
     }
 }
 

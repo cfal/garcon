@@ -214,6 +214,7 @@ async fn dropping_a_read_reply_keeps_its_admission_until_git_settles() {
 
 fn runtime(project: &str, child_environment: Option<ChildEnvironment>) -> GitRuntime {
     GitRuntime::new(GitRuntimeOptions {
+        protected_roots: Default::default(),
         scope: GitExecutorScope {
             executor_id: "local".into(),
             instance_id: "serving-test".into(),

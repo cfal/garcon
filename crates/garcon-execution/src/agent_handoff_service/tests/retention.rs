@@ -53,6 +53,14 @@ impl Fixture {
         self.providers.drain().await;
     }
 
+    fn revision(&self, provider: &str) -> i64 {
+        self.providers
+            .get_api_provider(provider)
+            .unwrap()
+            .unwrap()
+            .revision
+    }
+
     async fn assert_protected(&self) {
         let journal = self.runtime.journal.clone();
         let registry = self.service.deps.registry.clone();
@@ -71,7 +79,7 @@ impl Fixture {
         let observed = checked.clone();
         let error = self
             .providers
-            .delete_api_provider(PROFILE.into(), move |id| {
+            .delete_api_provider(PROFILE.into(), self.revision(PROFILE), move |id| {
                 observed.set(true);
                 Ok(registry.references_api_provider(id) || journal.references_api_provider(id))
             })
@@ -89,7 +97,7 @@ impl Fixture {
     async fn assert_provider_lease(&self) {
         let error = self
             .providers
-            .delete_api_provider(PROFILE.into(), |_| Ok(false))
+            .delete_api_provider(PROFILE.into(), self.revision(PROFILE), |_| Ok(false))
             .await
             .unwrap_err();
         assert_eq!(
@@ -225,7 +233,7 @@ async fn simulate_crash_without_final_flush(
         let registry = first.service.deps.registry.clone();
         let journal = first.runtime.journal.clone();
         providers
-            .delete_api_provider("unrelated".into(), move |id| {
+            .delete_api_provider("unrelated".into(), first.revision("unrelated"), move |id| {
                 Ok(registry.references_api_provider(id) || journal.references_api_provider(id))
             })
             .await

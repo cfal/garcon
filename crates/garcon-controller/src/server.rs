@@ -1852,8 +1852,9 @@ pub(crate) mod tests {
                 let controller = Controller::start_for_test(initial).await.unwrap();
                 let bytes = fs::read(&notifications).await.unwrap();
                 let value: Value = garcon_js::json::from_slice(&bytes).unwrap();
-                assert_eq!(value["version"], 1);
-                assert_eq!(value["telegram"]["botToken"], "");
+                assert_eq!(value["version"], 2);
+                assert!(value["telegram"].get("botToken").is_none());
+                assert!(value["telegram"].get("botTokenCredential").is_none());
                 controller.shutdown().await.unwrap();
 
                 fs::write(&notifications, br#"{"version":2}"#)
@@ -1917,7 +1918,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn exports_the_stored_executor_connection_for_an_unavailable_local() {
+    async fn browser_connection_reads_for_an_unavailable_local_omit_the_stored_secret() {
         async fn read(address: SocketAddr, path: &str) -> String {
             let mut stream = TcpStream::connect(address).await.unwrap();
             stream.write_all(format!("GET /fixture/api/v1/executors{path} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
@@ -1959,12 +1960,10 @@ pub(crate) mod tests {
                 assert!(head.contains("\r\ncache-control: no-store"), "{head}");
                 let payload = garcon_js::json::parse(body).unwrap();
                 assert_eq!(
-                    payload["connectionUrl"],
-                    format!(
-                        "wss://public.test/fixture/executor/{}#secret={}",
-                        stored.id, stored.secret
-                    )
+                    payload,
+                    serde_json::json!({"revision":payload["revision"],"direction":"executor-connects","noTls":false,"allowUnverifiedTls":false})
                 );
+                assert!(!body.contains(&stored.secret));
                 let list = read(address, "").await;
                 assert!(list.starts_with("HTTP/1.1 200 "), "{list}");
                 assert!(list.contains("\r\ncache-control: no-store\r\n"), "{list}");

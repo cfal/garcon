@@ -981,6 +981,27 @@ describe('same-origin repair', () => {
 			expect(canDispatchAuthenticated()).toBe(false);
 		},
 	);
+	it('names a newer stored session of the same owner without leaving the authenticated state', async () => {
+		const auth = await signedIn();
+		const before = auth.acceptedSession;
+		expect(before).not.toBeNull();
+		await auth.reconcile();
+		expect(auth.acceptedSession).toBe(before);
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.authToken,
+			JSON.stringify({ token: session(2).token, epoch: null }),
+		);
+		const checked = Promise.withResolvers<{ user: typeof user }>();
+		vi.mocked(api.getUser).mockReturnValueOnce(checked.promise);
+		const reconciled = auth.reconcile();
+		expect(auth.isAuthenticated).toBe(true);
+		checked.resolve({ user });
+		await reconciled;
+		expect(auth.isAuthenticated).toBe(true);
+		expect(auth.acceptedSession).not.toBe(before);
+		expect(auth.acceptedSession).not.toBeNull();
+	});
+
 	it('validates storage replacement and refuses late old login completion', async () => {
 		const auth = await signedIn();
 		const pending = Promise.withResolvers<AuthSessionResponse>();

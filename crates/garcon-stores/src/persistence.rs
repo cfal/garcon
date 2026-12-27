@@ -1,4 +1,10 @@
-use std::{error::Error, future::Future, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    error::Error,
+    future::Future,
+    rc::Rc,
+};
 
 use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
 use garcon_contract::error_codes::ErrorCode;
@@ -155,6 +161,48 @@ impl DetachedWrites {
     }
 }
 
+#[derive(Default)]
+pub struct AdmittedWrites {
+    next: Cell<u64>,
+    pending: RefCell<BTreeMap<u64, CancellationToken>>,
+}
+
+#[must_use = "dropping the admission reports the write as settled"]
+pub struct WriteAdmission {
+    writes: Rc<AdmittedWrites>,
+    id: u64,
+}
+
+impl AdmittedWrites {
+    pub fn admit(self: &Rc<Self>) -> WriteAdmission {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        self.pending
+            .borrow_mut()
+            .insert(id, CancellationToken::new());
+        WriteAdmission {
+            writes: self.clone(),
+            id,
+        }
+    }
+
+    pub async fn settled(&self) {
+        let admitted: Vec<_> = self.pending.borrow().values().cloned().collect();
+        for settled in admitted {
+            settled.cancelled().await;
+        }
+    }
+}
+
+impl Drop for WriteAdmission {
+    fn drop(&mut self) {
+        let settled = self.writes.pending.borrow_mut().remove(&self.id);
+        if let Some(settled) = settled {
+            settled.cancel();
+        }
+    }
+}
+
 fn shutting_down() -> DomainError {
     DomainError::new(
         ErrorCode::SERVER_SHUTTING_DOWN,
@@ -185,6 +233,20 @@ mod tests {
         drop(owner);
         drained.await;
         assert!(writes.lock(&lock).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn settling_waits_for_earlier_admissions_and_not_for_later_ones() {
+        let writes = Rc::new(AdmittedWrites::default());
+        writes.settled().await;
+        let (first, second) = (writes.admit(), writes.admit());
+        let mut settled = std::pin::pin!(writes.settled());
+        assert!(futures::poll!(&mut settled).is_pending());
+        let _later = writes.admit();
+        drop(second);
+        assert!(futures::poll!(&mut settled).is_pending());
+        drop(first);
+        settled.await;
     }
 
     #[tokio::test]

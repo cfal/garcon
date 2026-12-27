@@ -1,13 +1,17 @@
 use std::{io, time::Duration};
 
 use garcon_base::errors::NamedError;
+use garcon_base::sensitive::SensitiveString;
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::api_providers::{ApiProtocol, ModelDiscoveryKind};
+use garcon_contract::{
+    api_providers::ApiProviderModelDiscoveryResponse, provider_proxy::ProviderProxyPolicy,
+};
 use garcon_interface::{
-    execution_runtime::ApiProviderDiscoveryRequest,
+    execution_runtime::ApiProviderDiscoveryTarget,
     resources::{ExecutorCallOptions, ExecutorResult},
 };
-use garcon_runtime::providers::discovery::discover_api_provider_models;
+use garcon_runtime::providers::discovery::ApiProviderDiscoveryProbe;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{
@@ -16,6 +20,36 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiProviderDiscoveryRequest {
+    #[serde(default)]
+    proxy: ProviderProxyPolicy,
+    protocol: ApiProtocol,
+    base_url: String,
+    api_key: Option<String>,
+    model_discovery: ModelDiscoveryKind,
+}
+
+async fn discover_api_provider_models(
+    request: ApiProviderDiscoveryRequest,
+    options: Option<ExecutorCallOptions>,
+) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+    garcon_runtime::providers::discovery::discover_api_provider_models(
+        ApiProviderDiscoveryProbe {
+            target: ApiProviderDiscoveryTarget {
+                proxy: request.proxy,
+                protocol: request.protocol,
+                base_url: request.base_url,
+                model_discovery: request.model_discovery,
+            },
+            api_key: request.api_key.map(SensitiveString::new),
+        },
+        options,
+    )
+    .await
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -258,7 +292,10 @@ async fn validates_the_timeout_before_starting_any_discovery() {
     let result = discover_api_provider_models(no_discovery(), options(-0.5))
         .await
         .unwrap();
-    assert!(result.success);
+    assert_eq!(
+        result.error.as_deref(),
+        Some("This endpoint does not support model discovery.")
+    );
 
     let signal = CancellationToken::new();
     signal.cancel();
@@ -276,4 +313,88 @@ async fn validates_the_timeout_before_starting_any_discovery() {
         cancelled.error.as_deref(),
         Some("The operation was aborted.")
     );
+}
+
+#[tokio::test]
+async fn refuses_models_whose_identifiers_or_labels_carry_the_api_key() {
+    const CANARY: &str = "synthetic-discovery-canary-51c2";
+    let models = |field: &str| {
+        let mut entry = json!({"id": "synthetic-model", "display_name": "Synthetic model"});
+        entry[field] = json!(format!("echo {CANARY} echo"));
+        json!({"data": [entry]})
+    };
+    for (protocol, discovery, path) in [
+        (ApiProtocol::OpenAiCompatible, "openai-models", "/v1"),
+        (ApiProtocol::AnthropicMessages, "anthropic-models", ""),
+    ] {
+        for field in ["id", "display_name"] {
+            let selection = Selection {
+                protocol,
+                path: path.into(),
+                api_key: Some(CANARY.into()),
+                model_discovery: garcon_js::json::from_str(&format!("\"{discovery}\"")).unwrap(),
+            };
+            let reply = Reply {
+                status: Some(200),
+                body: Some(models(field)),
+                raw: None,
+            };
+            let outcome = serve_case(selection, vec![reply]).await.unwrap();
+            let result = &outcome["result"];
+            assert_eq!(
+                result["error"], "Model discovery returned a response that contains the API key.",
+                "{field}: {outcome}"
+            );
+            assert!(result.get("models").is_none_or(Value::is_null));
+            assert!(!result.to_string().contains(CANARY), "{field}: {result}");
+        }
+    }
+    for field in ["id", "display_name"] {
+        let padded = format!("{CANARY} ");
+        let mut entry = json!({"id": "synthetic-model", "display_name": "Synthetic model"});
+        entry[field] = json!(padded);
+        let selection = Selection {
+            protocol: ApiProtocol::OpenAiCompatible,
+            path: "/v1".into(),
+            api_key: Some(padded),
+            model_discovery: ModelDiscoveryKind::OpenAiModels,
+        };
+        let reply = Reply {
+            status: Some(200),
+            body: Some(json!({"data": [entry]})),
+            raw: None,
+        };
+        let outcome = serve_case(selection, vec![reply]).await.unwrap();
+        assert_eq!(outcome["result"]["success"], false, "{field}: {outcome}");
+        assert!(!outcome["result"].to_string().contains(CANARY), "{field}");
+    }
+    let selection = Selection {
+        protocol: ApiProtocol::AnthropicMessages,
+        path: String::new(),
+        api_key: Some("86753091 ".into()),
+        model_discovery: ModelDiscoveryKind::AnthropicModels,
+    };
+    let reply = Reply {
+        status: Some(200),
+        body: Some(json!({"data": 86753091})),
+        raw: None,
+    };
+    let outcome = serve_case(selection, vec![reply]).await.unwrap();
+    assert_eq!(
+        outcome["result"]["error"], "[redacted].0 is not iterable",
+        "{outcome}"
+    );
+    let unrelated = Selection {
+        protocol: ApiProtocol::OpenAiCompatible,
+        path: "/v1".into(),
+        api_key: Some(CANARY.into()),
+        model_discovery: ModelDiscoveryKind::OpenAiModels,
+    };
+    let reply = Reply {
+        status: Some(200),
+        body: Some(json!({"data": [{"id": "synthetic-model"}]})),
+        raw: None,
+    };
+    let outcome = serve_case(unrelated, vec![reply]).await.unwrap();
+    assert_eq!(outcome["result"]["success"], true, "{outcome}");
 }

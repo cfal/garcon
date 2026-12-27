@@ -49,7 +49,6 @@ export function makeRemoteSettingsSnapshot(
 			recipientDisplayName: null,
 			recipientLinked: false,
 			pendingLink: false,
-			linkUrl: null,
 		},
 	};
 	return {

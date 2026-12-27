@@ -57,6 +57,16 @@ impl RemoteSettingsSource for FailingHost {
 
 #[async_trait(?Send)]
 impl AppSettingsHost for FailingHost {
+    fn admit_telegram_change(&self) -> WriteAdmission {
+        panic!("this request does not change Telegram notifications")
+    }
+
+    async fn telegram_changes_settled(&self) {}
+
+    async fn enable_telegram(&self, _: u64, _: &Map<String, Value>) -> ExecutorResult<()> {
+        panic!("this request does not enable Telegram notifications")
+    }
+
     async fn effective_generation_settings(
         &self,
     ) -> ExecutorResult<EffectiveGenerationSettingsWireResponse> {

@@ -52,6 +52,7 @@ pub struct Runtime {
     pub info: RefCell<ExecutorInfo>,
     availability: Cell<ExecutorAvailability>,
     pub discovery_requests: RefCell<Option<Vec<ApiProviderDiscoveryRequest>>>,
+    pub hold_discovery: RefCell<Option<oneshot::Receiver<()>>>,
     listener: RefCell<Option<AvailabilityListener>>,
     pub hold_info: RefCell<Option<oneshot::Receiver<()>>>,
     rpc: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -80,6 +81,7 @@ impl Runtime {
             }),
             availability: Cell::new(availability),
             discovery_requests: RefCell::new(None),
+            hold_discovery: RefCell::default(),
             listener: RefCell::default(),
             hold_info: RefCell::default(),
             rpc: RefCell::default(),
@@ -134,12 +136,15 @@ impl ExecutionRuntimeApi for Runtime {
         request: ApiProviderDiscoveryRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        let mut calls = self.discovery_requests.borrow_mut();
-        let Some(calls) = calls.as_mut() else {
-            return Err("unexpected discovery request".into());
-        };
         assert!(options.is_none());
-        calls.push(request);
+        match self.discovery_requests.borrow_mut().as_mut() {
+            Some(calls) => calls.push(request),
+            None => return Err("unexpected discovery request".into()),
+        }
+        let hold = self.hold_discovery.take();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
         Ok(ApiProviderModelDiscoveryResponse {
             success: true,
             models: Some(vec![]),
@@ -303,7 +308,7 @@ pub async fn fixture_with_optional_local(
     let options = ExecutorManagerOptions {
         config,
         remote_factory: factory.clone(),
-        resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+        credentials: Rc::new(crate::executor_manager::DeniedExecutorCredentials),
         logger,
     };
     let manager = match local {

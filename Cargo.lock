@@ -1440,6 +1440,7 @@ dependencies = [
  "http-body-util",
  "indexmap",
  "libc",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -1448,6 +1449,7 @@ dependencies = [
  "tokio-util",
  "uuid",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1807,6 +1809,7 @@ dependencies = [
 name = "garcon-ipc"
 version = "0.5.1"
 dependencies = [
+ "garcon-base",
  "garcon-contract",
  "http-body-util",
  "hyper",
@@ -1959,6 +1962,7 @@ dependencies = [
  "garcon-remote-client",
  "garcon-stores",
  "garcon-test-doubles",
+ "getrandom 0.4.3",
  "indexmap",
  "serde",
  "serde_json",

@@ -45,7 +45,7 @@ Revoking a rule invalidates old authorization leases and cancels bridge waits be
 
 Executor links require Noise shared-secret authentication and encryption in both directions, including over `ws:`. Use an independently generated random 32-byte secret for each executor. The underlying Noise library is new and unaudited; integration tests are not a security audit.
 
-Use TLS as well. It protects outer transport metadata and verifies the endpoint certificate. Noise does not protect browser HTTP, hide traffic timing, eliminate denial of service or secure the management API that returns full connection descriptors. Avoid unverified certificates; install the correct certificate or trusted private CA instead.
+Use TLS as well. It protects outer transport metadata and verifies the endpoint certificate. Noise does not protect browser HTTP, hide traffic timing, eliminate denial of service or secure the CLI management API that returns full connection descriptors. Avoid unverified certificates; install the correct certificate or trusted private CA instead.
 
 Connection URLs are credentials. Keep their `#secret` fragment out of commits, routine logs, screenshots and command arguments. Supply a dialing worker's URL using `GARCON_CONTROLLER_URL` from a private service secret. The worker consumes it before launching agent and terminal children, but administrators can still inspect the initial environment.
 

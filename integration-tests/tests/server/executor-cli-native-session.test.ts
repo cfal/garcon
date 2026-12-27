@@ -2,11 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ExecutorConnection } from '../../../contract/executors.js';
 import { parseExecutors } from '../../../contract/executors.js';
 import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
-import { ExecutorProcess, remoteBackendsForTrace } from '../../support/execution-backend.js';
+import { ExecutorProcess, exportControllerConnection, remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
@@ -35,10 +34,12 @@ for (const executionBackend of remoteBackendsForTrace()) {
       const root = join(dirs.root, 'lookup-target');
       const workerDirs = { root, config: join(root, 'config'), workspace: join(root, 'workspace'), project: join(root, 'project'), home: join(root, 'home') };
       for (const directory of Object.values(workerDirs)) await mkdir(directory, { recursive: true });
-      const target = await client.post<ExecutorConnection & { id: string }>('/api/v1/executors', {
+      const target = await client.post<{ id: string }>('/api/v1/executors', {
         label: 'Lookup target', direction: 'executor-connects', noTls: true,
       });
-      const connection = new URL(target.connectionUrl);
+      const connection = new URL(await exportControllerConnection({
+        repoRoot: REPO, configDir: dirs.config, homeDir: dirs.home,
+      }, target.id));
       connection.protocol = 'ws:';
       connection.host = new URL(fixture.garcon.baseUrl).host;
       const worker = await ExecutorProcess.start({

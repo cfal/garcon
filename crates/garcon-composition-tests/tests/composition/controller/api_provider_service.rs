@@ -109,9 +109,17 @@ impl Fixture {
     }
 
     async fn profile(&self, base: &str, key: &str, mode: &str) -> Value {
-        let (status, profile) = self.post(PROVIDERS, json!({"templateId":"custom","label":"Synthetic",
-            "endpoint":{"protocol":"openai-compatible","baseUrl":base,"apiKey":key,"defaultModel":"synthetic-model",
-                "models":[],"supportsImages":false,"modelDiscovery":mode}})).await;
+        let mut endpoint = json!({"protocol":"openai-compatible","baseUrl":base,"defaultModel":"synthetic-model",
+            "models":[],"supportsImages":false,"modelDiscovery":mode});
+        if !key.is_empty() {
+            endpoint["apiKey"] = json!({"action":"replace","value":key});
+        }
+        let (status, profile) = self
+            .post(
+                PROVIDERS,
+                json!({"templateId":"custom","label":"Synthetic","endpoint":endpoint}),
+            )
+            .await;
         assert_eq!(status, 201, "{profile}");
         profile
     }

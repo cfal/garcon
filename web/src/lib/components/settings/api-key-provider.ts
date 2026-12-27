@@ -40,7 +40,18 @@ export function detectApiKeyProvider(input: string): ApiProviderTemplate | null 
 	return null;
 }
 
-export interface ApiKeyProviderDraft {
+export class ApiKeyProviderDraft {
 	readonly template: ApiProviderTemplate;
-	readonly apiKey: string;
+	#apiKey: string;
+
+	constructor(template: ApiProviderTemplate, apiKey: string) {
+		this.template = template;
+		this.#apiKey = apiKey;
+	}
+
+	takeApiKey(): string {
+		const apiKey = this.#apiKey;
+		this.#apiKey = '';
+		return apiKey;
+	}
 }

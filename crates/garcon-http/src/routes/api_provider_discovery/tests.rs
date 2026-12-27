@@ -172,7 +172,7 @@ async fn check_discovery_routes() {
     use garcon_stores::api_providers::{
         access::ApiProviderAccess,
         assignments::ApiProviderAssignmentStore,
-        service::{ApiProviderService, PreparedDiscovery},
+        service::{ApiProviderService, PreparedDiscovery, PreparedDiscoveryCredential},
         store::ApiProviderStore,
     };
 
@@ -196,7 +196,7 @@ async fn check_discovery_routes() {
     let proxy = json!({"mode":"custom","httpsProxy":"http://proxy.example"});
     let mut endpoint = json!({
         "protocol":"openai-compatible","baseUrl":"https://api.example/v1",
-        "defaultModel":"synthetic","apiKey":"saved-key"
+        "defaultModel":"synthetic","apiKey":{"action":"replace","value":"saved-key"}
     });
     let profile = service
         .create(
@@ -208,7 +208,7 @@ async fn check_discovery_routes() {
         .await
         .unwrap()
         .entry;
-    endpoint.as_object_mut().unwrap().remove("apiKey");
+    endpoint.as_object_mut().unwrap().shift_remove("apiKey");
     let captured = Rc::new(RefCell::new(Vec::new()));
     let requests = captured.clone();
     let routes = discovery_routes(async move |action, body, executor| {
@@ -220,7 +220,16 @@ async fn check_discovery_routes() {
         match prepared {
             PreparedDiscovery::Answer(answer) => Ok(answer),
             PreparedDiscovery::Request(request) => {
-                requests.borrow_mut().push((request.proxy, request.api_key));
+                let credential = match request.credential {
+                    PreparedDiscoveryCredential::None => "none".to_owned(),
+                    PreparedDiscoveryCredential::Saved(reference) => {
+                        format!("saved:{}", reference.revision)
+                    }
+                    PreparedDiscoveryCredential::Draft(key) => format!("draft:{}", key.expose()),
+                };
+                requests
+                    .borrow_mut()
+                    .push((request.target.proxy, credential));
                 Ok(ApiProviderModelDiscoveryResponse {
                     success: true,
                     models: None,
@@ -234,7 +243,9 @@ async fn check_discovery_routes() {
         let mut body = if path == MODELS {
             endpoint.clone()
         } else {
-            json!({"templateId":"custom","label":"Example","endpoint":endpoint})
+            let mut kept = endpoint.clone();
+            kept["apiKey"] = json!({"action":"keep"});
+            json!({"templateId":"custom","label":"Example","endpoint":kept})
         };
         body["apiProviderId"] = json!(profile.id);
         body["endpointId"] = json!(profile.endpoints[0].id);
@@ -274,7 +285,11 @@ async fn check_discovery_routes() {
         } else {
             &mut explicit["endpoint"]
         };
-        target["apiKey"] = json!("draft-key");
+        target["apiKey"] = if path == MODELS {
+            json!("draft-key")
+        } else {
+            json!({"action":"replace","value":"draft-key"})
+        };
         assert_eq!(post_body(&routes, path, REMOTE, &explicit).await, success);
         let mut standalone = explicit.clone();
         standalone["apiProviderId"] = json!("unrelated");
@@ -292,10 +307,10 @@ async fn check_discovery_routes() {
         assert_eq!(
             captured.take(),
             vec![
-                (saved.clone(), Some("saved-key".to_owned())),
-                (ProviderProxyPolicy::Direct, Some("draft-key".to_owned())),
-                (ProviderProxyPolicy::Inherit, Some("draft-key".to_owned())),
-                (ProviderProxyPolicy::Direct, None),
+                (saved.clone(), format!("saved:{}", profile.revision)),
+                (ProviderProxyPolicy::Direct, "draft:draft-key".to_owned()),
+                (ProviderProxyPolicy::Inherit, "draft:draft-key".to_owned()),
+                (ProviderProxyPolicy::Direct, "none".to_owned()),
             ]
         );
     }

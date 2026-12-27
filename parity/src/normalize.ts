@@ -58,6 +58,8 @@ function replacements(server: ServerValues, carried: Normalization['carried']): 
 }
 
 const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const CREDENTIAL_FILE_GENERATION = /(?<=\bcredentials\/v1\/[a-z-]+\/)[0-9a-f]{64}(?=\.json\b)/g;
+export const CREDENTIAL_GENERATION = /^[0-9a-f]{64}$/;
 const VOLATILE_FORMATS: Array<[RegExp, string]> = [
   [/\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g, '{{jwt}}'],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '{{timestamp}}'],
@@ -99,9 +101,17 @@ function normalizeString(value: string, { pairs, days, shield, nameUuid }: Conte
   );
   const volatile = VOLATILE_FORMATS
     .reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), replaced)
-    .replace(UUID_PATTERN, (id) => nameUuid(id));
+    .replace(UUID_PATTERN, (id) => nameUuid(id))
+    .replace(CREDENTIAL_FILE_GENERATION, (generation) => nameUuid(generation));
   const normalized = days.reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), volatile);
   return setAside.length > 0 ? normalized.replace(SET_ASIDE, (_slot, index: string) => setAside[Number(index)]!) : normalized;
+}
+
+function normalizeEntry(key: string, item: Json, context: Context): Json {
+  if (typeof item !== 'string') return normalizeJson(item, context);
+  if (key === 'pricingAsOf' && /^\d{4}-\d{2}-\d{2}$/.test(item)) return item;
+  if (key === 'generation' && CREDENTIAL_GENERATION.test(item)) return context.nameUuid(item);
+  return normalizeString(item, context);
 }
 
 function normalizeJson(value: Json, context: Context): Json {
@@ -126,8 +136,7 @@ function normalizeJson(value: Json, context: Context): Json {
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([, key, item]) => [
         normalizeString(key, context),
-        key === 'pricingAsOf' && typeof item === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item)
-          ? item : normalizeJson(item, context),
+        normalizeEntry(key, item, context),
       ]));
   }
   return value;

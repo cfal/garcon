@@ -2,8 +2,8 @@
 
 Build: `native`
 
-Passed: 13543/13543 cases
-Mismatching: 0/13543 cases
+Passed: 13568/13568 cases
+Mismatching: 0/13568 cases
 Disk snapshots matched: 132/132 scenarios
 
 ## Scenarios
@@ -22,8 +22,8 @@ Disk snapshots matched: 132/132 scenarios
 | api-provider-deletion-references | 7/7 | 0 |
 | api-provider-probes | 4/4 | 0 |
 | api-providers-management | 4/4 | 0 |
-| api-providers-seeded | 373/373 | 0 |
-| api-providers | 460/460 | 0 |
+| api-providers-seeded | 383/383 | 0 |
+| api-providers | 470/470 | 0 |
 | api-session | 197/197 | 0 |
 | auth-count-limit | 72/72 | 0 |
 | auth-credentials | 29/29 | 0 |
@@ -141,4 +141,4 @@ Disk snapshots matched: 132/132 scenarios
 | workflow-save-and-consent | 29/29 | 0 |
 | workflow-sidebar | 24/24 | 0 |
 | workspace-seeded | 66/66 | 0 |
-| workspace | 504/504 | 0 |
+| workspace | 509/509 | 0 |

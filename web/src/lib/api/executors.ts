@@ -1,10 +1,12 @@
 import { apiDelete, apiGet, apiPatch, apiPost } from './client.js';
 import { isRecord } from '$shared/json';
 import {
-	isRemoteExecutorId,
+	parseBrowserCreatedExecutor,
+	parseBrowserExecutorConnection,
 	parseExecutors,
+	type BrowserCreatedExecutor,
+	type BrowserExecutorConnection,
 	type CreateExecutorRequest,
-	type ExecutorConnection,
 	type ExecutorSnapshot,
 	type UpdateExecutorRequest,
 } from '$shared/executors';
@@ -15,22 +17,14 @@ function executorsResponse(value: unknown): readonly ExecutorSnapshot[] {
 	return executors;
 }
 
-function connectionResponse(value: unknown): ExecutorConnection {
-	if (!isRecord(value) || typeof value.connectionUrl !== 'string'
-		|| typeof value.noTls !== 'boolean' || typeof value.allowUnverifiedTls !== 'boolean') {
-		throw new Error('Invalid executor connection response');
-	}
-	return { connectionUrl: value.connectionUrl, noTls: value.noTls, allowUnverifiedTls: value.allowUnverifiedTls };
-}
-
 export async function getExecutors(): Promise<readonly ExecutorSnapshot[]> {
 	return executorsResponse(await apiGet<unknown>('/api/v1/executors'));
 }
 
-export async function createExecutor(request: CreateExecutorRequest): Promise<ExecutorConnection & { id: string }> {
-	const response = await apiPost<unknown>('/api/v1/executors', request);
-	if (!isRecord(response) || !isRemoteExecutorId(response.id)) throw new Error('Invalid executor response');
-	return { id: response.id, ...connectionResponse(response) };
+export async function createExecutor(request: CreateExecutorRequest): Promise<BrowserCreatedExecutor> {
+	const created = parseBrowserCreatedExecutor(await apiPost<unknown>('/api/v1/executors', request));
+	if (!created) throw new Error('Invalid executor response');
+	return created;
 }
 
 export async function updateExecutor(id: string, request: UpdateExecutorRequest): Promise<readonly ExecutorSnapshot[]> {
@@ -41,6 +35,10 @@ export async function removeExecutor(id: string): Promise<readonly ExecutorSnaps
 	return executorsResponse(await apiDelete<unknown>(`/api/v1/executors/${encodeURIComponent(id)}`));
 }
 
-export async function getExecutorConnection(id: string): Promise<ExecutorConnection> {
-	return connectionResponse(await apiGet<unknown>(`/api/v1/executors/${encodeURIComponent(id)}/connection`));
+export async function getExecutorConnection(id: string): Promise<BrowserExecutorConnection> {
+	const connection = parseBrowserExecutorConnection(
+		await apiGet<unknown>(`/api/v1/executors/${encodeURIComponent(id)}/connection`),
+	);
+	if (!connection) throw new Error('Invalid executor connection response');
+	return connection;
 }

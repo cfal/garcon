@@ -42,7 +42,8 @@ test.each(backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])
     await client.waitForProcessing(chatId, false);
     expect(await rejectionOf(client.refinePrompt({ draft: 'Synthetic blocked generation', target: 'prompt' }))).toMatchObject({ status: 502, body: { errorCode: 'PROMPT_REFINEMENT_FAILED' } });
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(before);
-    expect(await rejectionOf(client.delete(`/api/v1/api-providers?id=${providerId}&acknowledgeSharedImpact=true`))).toMatchObject({ status: 409, body: { errorCode: 'API_PROVIDER_IN_USE' } });
+    const deletion = `/api/v1/api-providers?id=${providerId}&acknowledgeSharedImpact=true&revision=1`;
+    expect(await rejectionOf(client.delete(deletion))).toMatchObject({ status: 409, body: { errorCode: 'API_PROVIDER_IN_USE' } });
     await fixture.restartGarcon();
     client = fixture.client;
     expect((await catalog(client.executorId)).some((entry) => entry.id === providerId)).toBe(false);
@@ -60,7 +61,7 @@ test.each(backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])
     expect(await client.waitForTurnTerminal(chatId, repaired.turnId)).toMatchObject({ type: 'agent-run-finished' });
     expect((await client.listChats()).sessions.find((entry) => entry.id === chatId)?.apiProviderId).toBe(replacement.provider.providerId);
     await client.updateSettings({ ui: { promptRefinement: {} } });
-    await client.delete(`/api/v1/api-providers?id=${providerId}&acknowledgeSharedImpact=true`);
+    await client.delete(deletion);
     expect((await client.get<ApiProviderManagement>('/api/v1/api-providers')).providers.some((entry) => entry.id === providerId)).toBe(false);
   }, { executionBackend });
 }, 45_000);
@@ -89,7 +90,7 @@ test.each(backendsForTrace(['local', 'remote-controller-dials', 'remote-executor
     const executorIds = [...new Set(['local', client.executorId, offline.id])];
     const saved = await client.post<ApiProviderCreateResult>('/api/v1/api-providers', {
       templateId: 'custom', label: 'Synthetic shared account', executorIds,
-      endpoint: { protocol: 'openai-compatible', baseUrl: fakeProviders.openAi.baseUrl, apiKey: 'synthetic-key',
+      endpoint: { protocol: 'openai-compatible', baseUrl: fakeProviders.openAi.baseUrl, apiKey: { action: 'replace', value: 'synthetic-key' },
         defaultModel: 'synthetic-model', models: [{ value: 'synthetic-model', label: 'Synthetic Model' }], supportsImages: false },
     });
     expect(saved.assignment).toEqual({ status: 'assigned', executorIds });

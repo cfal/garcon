@@ -175,6 +175,7 @@ pub(super) fn endpoint(id: &str) -> DirectEndpointRuntime {
         }))
         .unwrap(),
         credential: None,
+        private_headers: Default::default(),
     }
 }
 

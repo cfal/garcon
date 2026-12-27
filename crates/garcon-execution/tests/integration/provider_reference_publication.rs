@@ -278,12 +278,16 @@ impl Fixture {
         let journal = self.journal.clone();
         Ok(self
             .store
-            .delete_api_provider(self.provider.id.clone(), move |id| {
-                Ok(chats.references_api_provider(id)
-                    || settings.references_api_provider(id)
-                    || schedules.references_api_provider(id)
-                    || journal.references_api_provider(id))
-            })
+            .delete_api_provider(
+                self.provider.id.clone(),
+                self.provider.revision,
+                move |id| {
+                    Ok(chats.references_api_provider(id)
+                        || settings.references_api_provider(id)
+                        || schedules.references_api_provider(id)
+                        || journal.references_api_provider(id))
+                },
+            )
             .await?)
     }
 
@@ -518,7 +522,7 @@ async fn unknown_historical_provider_references_can_be_retained_and_removed_with
             let f = Fixture::new().await;
             f.publish(Owner::Settings).await.unwrap();
             f.store
-                .delete_api_provider(f.provider.id.clone(), |_| Ok(false))
+                .delete_api_provider(f.provider.id.clone(), f.provider.revision, |_| Ok(false))
                 .await
                 .unwrap();
             f.update_settings(json!({"promptRefinement":{}}))

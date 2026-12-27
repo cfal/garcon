@@ -111,6 +111,66 @@ and unknown tokens receive one identical 404. The three routes share one budget 
 set. A trusted proxy must overwrite `X-Forwarded-For`, because the limiter reads its leftmost
 entry and a client-supplied value would otherwise select a fresh quota.
 
+## Stored Credentials
+
+The controller keeps reusable credentials in a private credential store under
+`<config-dir>/credentials/v1/`, separate from the settings files that reference
+them. Custom provider API keys and private provider header values live in
+`api-providers/`; the Telegram bot token lives in `telegram/`. `api-providers.json`
+(version 3) and `notifications.json` (version 2) contain only immutable
+credential generation references. Each replacement writes a new randomly named
+generation, so a profile revision always resolves the exact credentials saved
+with it, and the settings write is the publication point. Superseded and
+unreachable generations are removed after a confirmed write or at the next
+startup; an uncertain settings write fences the owning store until restart and
+removes nothing. Startup refuses, and removes nothing, when stored generations
+exist but their settings file is missing or is a symbolic link to a missing
+target, and it refuses a settings path that is a link or any other non-regular
+file (a FIFO is refused without waiting for a writer).
+
+Directories are created `0700` and files `0600` on Unix, and with a protected
+owner-only ACL on Windows. Opening the store refuses symlinked, foreign-owned or
+group-accessible directories, and reads refuse symlinks, hard-linked files,
+non-regular files, wide permissions and oversized envelopes. A configured
+credential that cannot be read fails the operation; it never becomes an empty
+key. Startup extracts keys, header values and the Telegram token from older
+settings files once and rewrites them without the plaintext; a malformed legacy
+credential field quarantines the file instead of being dropped. Existing
+backups, old copies and filesystem snapshots of those files may still contain
+the values.
+
+Garcon's own Files surface treats the credential directory as a protected root:
+tree, browse and project listings omit it, and reads, downloads, revisions,
+identities, saves, directory creation and `` mentions refuse it, including
+through symlinks, even when the project base contains the config directory.
+The same host-level protection, registered identically by the controller's
+Local worker and by a standalone listener, covers every `executors.json`,
+`executor-secret.json`, `api-providers.json` and `notifications.json` under the
+config root and the configured workspace, with their atomic-write candidates
+and quarantined `.corrupt-*` copies. The provider and notification settings are
+protected even though migrated copies hold only references, because a
+standalone listener cannot tell whether a shared config root has been migrated
+and because `notifications.json` holds the pending recipient-link code. Git status, review,
+staging, commits, stashes, conflict resolution and worktree removal apply it
+relative to the repository top level.
+This does not sandbox terminals, Git subprocesses or provider shells running
+under the same account.
+
+Credential files are plaintext protected only by the OS account, filesystem
+permissions and deployment security. Anyone with equivalent account access can
+read them; use volume encryption and protected backups. Deleting a credential
+file does not guarantee physical erasure.
+
+Browser reads never return stored credentials. Provider profiles expose only
+`hasApiKey` and the names of configured private headers; edits use explicit
+`keep`, `replace` and `clear` actions with the profile revision. Telegram
+settings expose only whether a token is saved, and the temporary pairing URL is
+returned only by the explicit recipient-link operation, never in settings
+snapshots or broadcasts. Provider and Telegram routes answer with
+`Cache-Control: no-store`. Executors receive provider credentials only through
+the session-scoped `credentials.resolve` and `credentials.resolveDiscovery`
+reverse calls described in [Custom Providers](./providers.md).
+
 ## Executor Trust Boundary
 
 An executor is a trusted host/OS-account boundary, not a sandbox for mutually
@@ -162,8 +222,8 @@ Behind a TLS terminator, start the worker with `--no-tls`, bind its raw listener
 to loopback or a protected private interface, and permit access only from the
 proxy. Advertise the external `wss:` endpoint. Never expose the raw backend as
 an accidental alternative to the TLS endpoint. Keep browser/controller HTTP
-behind HTTPS too; executor Noise does not secure the management API that
-returns connection credentials. A private-network-only WS deployment must
+behind HTTPS too; executor Noise does not secure the browser management API,
+which receives pasted listener URLs and provider keys on save. A private-network-only WS deployment must
 explicitly opt into `--no-tls` and accept exposed connection metadata.
 
 For a worker dialing the controller, the proxy forwards upgrades to
@@ -190,9 +250,14 @@ crash dumps, or diagnostics.
 
 Routine worker output omits connection secrets. `garcon executor connection-url`
 is an explicit reveal operation for an existing listener credential; protect
-its stdout and do not send it to routine log capture. The authenticated editor
-and Copy action also expose the full URL. Clipboard managers, screenshots, shell
-history, and backups may retain it. URL fragments are removed before dialing:
+its stdout and do not send it to routine log capture. The browser never receives
+a stored connection secret: its executor editor shows only the direction, the
+listener address without the `#secret` fragment, and TLS settings, and it has no
+copy action. Export a dialing worker's URL on the controller host with
+`garcon-cli --runtime controller executor connection <executor-id> --output <private-file>`,
+which writes an owner-only file; the operation keeps its existing management
+authorization. Clipboard managers, screenshots, shell history, and backups may
+retain a pasted or exported URL. URL fragments are removed before dialing:
 the secret is not sent in HTTP upgrade headers, queries, or subprotocols.
 
 The controller stores executor secrets in its private `executors.json`; a

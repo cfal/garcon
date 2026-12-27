@@ -324,7 +324,7 @@ async fn hub() -> (tempfile::TempDir, Rc<BrowserHub>, Rc<FakeBrowser>) {
             config,
             remote_factory: Rc::new(RemoteExecutorClientFactory),
             logger: Rc::new(create_logger("browser-hub-test")),
-            resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+            credentials: Rc::new(garcon_remote_client::executor_manager::DeniedExecutorCredentials),
         },
         Rc::new(Runtime {
             browser: browser.clone(),

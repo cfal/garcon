@@ -7,6 +7,8 @@ import {
 	apiPatch,
 	apiDelete,
 	ApiError,
+	isControllerRefusal,
+	isDefiniteMutationFailure,
 	isIntermediaryResponse,
 	publicApiFetch,
 	getAuthToken,
@@ -203,6 +205,33 @@ describe('API client helpers', () => {
 			}
 		},
 	);
+
+	it.each([408, 425, 429, 502, 503])(
+		'ignores a gateway error code outside the controller envelope at status %i',
+		async (status) => {
+			fetchMock.mockResolvedValue(
+				jsonResponse({ error: 'Bad Gateway', errorCode: 'UPSTREAM_FAILURE' }, status),
+			);
+			const error = await apiPost('/api/v1/api-providers', {}).catch((reason: unknown) => reason);
+			expect(error).toMatchObject({ status, message: 'Bad Gateway', errorCode: undefined });
+			expect(isIntermediaryResponse(error as ApiError)).toBe(true);
+			expect(isDefiniteMutationFailure(error)).toBe(false);
+		},
+	);
+
+	it.each([
+		['an HTML page', new Response('<h1>Forbidden</h1>', { status: 403 }), false],
+		['an uncoded JSON body', jsonResponse({ error: 'Forbidden' }, 403), false],
+		['a gateway failure', jsonResponse({ error: 'Bad Gateway' }, 502), false],
+		['a coded refusal', jsonResponse({ success: false, error: 'Changed', errorCode: 'CHANGED', retryable: false }, 409), true],
+		['a coded server failure', jsonResponse({ success: false, error: 'Not saved', errorCode: 'NOT_SAVED', retryable: false }, 503), true],
+		['a declared unknown outcome', jsonResponse({ success: false, error: 'Unknown', errorCode: 'UNKNOWN', retryable: false }, 503), false],
+	])('recognizes %s as a controller refusal only when the controller said so', async (_case, response, refused) => {
+		fetchMock.mockResolvedValue(response);
+		const error = await apiPost('/api/v1/api-providers', {}).catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(ApiError);
+		expect(isControllerRefusal(error, ['UNKNOWN'])).toBe(refused);
+	});
 
 	it('keeps legacy error bodies working without using message fallback', async () => {
 		fetchMock.mockResolvedValue(

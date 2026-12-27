@@ -37,6 +37,7 @@ function makeCatalog(): ModelCatalogStore {
 		models: [],
 		supportsImages: true,
 		hasApiKey: true,
+		configuredHeaderNames: [],
 	};
 
 	const getModelForSelection = (
