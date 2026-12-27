@@ -154,6 +154,13 @@ including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
 paths with `/` or `\` stay text without quotes. Quote other colon forms such as
 `mailto:user@example.com` and `C:relative` to keep them as text.
 
+Scripts skip chats whose ownership cannot be confirmed before paging or searching.
+Executor-scoped lists and searches skip chats that change owners during
+selection. If a hit or failed chat changes owners, Garcon retries the search
+once without the moved chats. Off-page changes can leave totals slightly out
+of date. If the retry returns `CLI_SERVICE_BUSY`, run the search again.
+Creating an unrelated chat does not invalidate a session approval.
+
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
 **Transcript search** setting under **Settings > General**.

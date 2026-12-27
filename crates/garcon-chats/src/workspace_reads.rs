@@ -1,4 +1,7 @@
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 use garcon_base::{errors::abort_error_with_message, event_loop::EventLoopSteps};
 use garcon_contract::{
@@ -22,7 +25,10 @@ use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
 
-use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
+use crate::{
+    chat_list_projector::ChatListProjector,
+    store::{ChatOwnership, ChatRegistry},
+};
 
 mod search;
 #[cfg(test)]
@@ -104,7 +110,17 @@ pub fn script_chat_filter(
     Ok((checked_chat_filter(Some(&rest.join(" ")))?, sessions))
 }
 
-fn narrow_session_chats(registry: &ChatRegistry, sessions: &[String], ids: &mut Vec<ChatId>) {
+fn retain_script_chats(
+    registry: &ChatRegistry,
+    access: ChatListAccess<'_>,
+    sessions: &[String],
+    ids: &mut Vec<ChatId>,
+) {
+    if access.executor_id.is_none() {
+        ids.retain(|id| {
+            registry.chat_mutation_durability(id) == crate::store::ChatMutationDurability::Confirmed
+        });
+    }
     if sessions.is_empty() {
         return;
     }
@@ -167,8 +183,31 @@ pub async fn matching_chat_ids(
     order: ChatMatchOrder,
     signal: &CancellationToken,
 ) -> ExecutorResult<Vec<ChatId>> {
+    Ok(
+        select_chats(registry, projector, filter, access, order, signal)
+            .await?
+            .0,
+    )
+}
+
+type SelectedOwners = HashMap<ChatId, ChatOwnership>;
+
+fn still_owned(registry: &ChatRegistry, owners: &SelectedOwners, executor: &str, id: &str) -> bool {
+    owners
+        .get(id)
+        .is_some_and(|token| registry.chat_ownership(id, executor).as_ref() == Some(token))
+}
+
+async fn select_chats(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    filter: &ChatFilterSpec,
+    access: ChatListAccess<'_>,
+    order: ChatMatchOrder,
+    signal: &CancellationToken,
+) -> ExecutorResult<(Vec<ChatId>, SelectedOwners)> {
     check_signal(signal)?;
-    let revision = registry.ownership_revision();
+    let mut owners = HashMap::new();
     let membership = projector.membership_snapshot();
     let mut steps = EventLoopSteps::new("workspace.chat_filter");
     let mut matched = Vec::new();
@@ -187,6 +226,12 @@ pub async fn matching_chat_ids(
             entry.0.title = projector.metadata_only_title(&id);
         }
         if matches(&entry, filter, access) {
+            if let Some(executor) = access.executor_id {
+                let Some(token) = registry.chat_ownership(&id, executor) else {
+                    continue;
+                };
+                owners.insert(id.clone(), token);
+            }
             let time = match order {
                 ChatMatchOrder::Registry => 0,
                 ChatMatchOrder::Activity | ChatMatchOrder::Created => {
@@ -206,7 +251,7 @@ pub async fn matching_chat_ids(
             matched.push((Reverse(time), id));
         }
     }
-    let ids = tokio::task::spawn_blocking(move || {
+    let mut ids: Vec<ChatId> = tokio::task::spawn_blocking(move || {
         if !matches!(order, ChatMatchOrder::Registry) {
             matched.sort_unstable();
         }
@@ -214,16 +259,10 @@ pub async fn matching_chat_ids(
     })
     .await?;
     check_signal(signal)?;
-    if access.executor_id.is_some() && registry.ownership_revision() != revision {
-        return Err(DomainError::new(
-            garcon_contract::error_codes::ErrorCode::CLI_SERVICE_BUSY,
-            "Chat ownership changed during filtering; retry the page",
-            503,
-            true,
-        )
-        .into());
+    if let Some(executor) = access.executor_id {
+        ids.retain(|id| still_owned(registry, &owners, executor, id));
     }
-    Ok(ids)
+    Ok((ids, owners))
 }
 
 pub async fn list_chats(
@@ -384,7 +423,7 @@ pub async fn script_chat_list(
         signal,
     )
     .await?;
-    narrow_session_chats(registry, &sessions, &mut ids);
+    retain_script_chats(registry, access, &sessions, &mut ids);
     let membership = projector.membership_snapshot();
     let total = ids.len() as u64;
     let envelope = serde_json::to_vec(&ScriptChatListPage {
