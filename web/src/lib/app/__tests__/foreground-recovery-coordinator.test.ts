@@ -128,8 +128,12 @@ const idle = {
 	...remoteExecutor, id: '33333333-3333-4333-8333-333333333333', label: 'remote-idle', instanceId: 'idle',
 };
 
+const failedIdle = {
+	...remoteExecutor, id: '44444444-4444-4444-8444-444444444444', label: 'remote-failed', instanceId: 'failed',
+};
+
 function remoteFixture(inventoryFails = false) {
-	const inventory = [localExecutor, workflow, idle];
+	const inventory = [localExecutor, workflow, idle, failedIdle];
 	const executors = new ExecutorsStore(async () => {
 		if (inventoryFails) throw new TypeError('offline');
 		return inventory;
@@ -152,7 +156,7 @@ function remoteFixture(inventoryFails = false) {
 	});
 	vi.stubGlobal('fetch', fetchCatalog);
 	return {
-		recovery, executors, remote, unused, fetchCatalog,
+		recovery, executors, remote, unused, fetchCatalog, failed: modelCatalog.forExecutor(failedIdle.id),
 		dispose() {
 			recovery.dispose();
 			unsubscribe();
@@ -192,12 +196,17 @@ it.each(['in flight', 'backoff', 'inventory failure'])('restarts only interrupte
 	}
 });
 
-it('notifies mounted workflow demand without fetching an idle catalog', async () => {
-	const { recovery, executors, remote, unused, fetchCatalog, dispose } = remoteFixture();
+it.each([200, 403])('notifies mounted workflow demand after %i without fetching healthy or errored idle catalogs', async status => {
+	const { recovery, executors, remote, unused, failed, fetchCatalog, dispose } = remoteFixture();
 	let unsubscribe: (() => void) | undefined;
 	try {
-		await remote.forceRefresh();
 		await unused.forceRefresh();
+		fetchCatalog.mockResolvedValueOnce(new Response(null, { status: 403 }));
+		await failed.forceRefresh();
+		expect(failed.error).not.toBeNull();
+		if (status === 403) fetchCatalog.mockResolvedValueOnce(new Response(null, { status }));
+		await remote.forceRefresh();
+		expect(remote.error !== null).toBe(status === 403);
 		let demand = Promise.resolve();
 		const version = toStore(() => executors.isReady(workflow.id) ? remote.version : null);
 		unsubscribe = version.subscribe(value => {
@@ -209,6 +218,7 @@ it('notifies mounted workflow demand without fetching an idle catalog', async ()
 		flushSync();
 		await demand;
 		expect(remote.isStale()).toBe(false);
+		expect(failed.error).not.toBeNull();
 		expect(unused.isStale()).toBe(true);
 		expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
 			'/api/v1/models', `/api/v1/models?executorId=${workflow.id}`,
@@ -216,5 +226,29 @@ it('notifies mounted workflow demand without fetching an idle catalog', async ()
 	} finally {
 		unsubscribe?.();
 		dispose();
+	}
+});
+
+it('replaces an in-flight non-chat read on visibility recovery without fetching idle remotes', async () => {
+	vi.useFakeTimers();
+	const { recovery, remote, unused, fetchCatalog, dispose } = remoteFixture();
+	try {
+		const old = Promise.withResolvers<Response>();
+		fetchCatalog.mockReturnValueOnce(old.promise);
+		const pending = remote.refreshIfStale();
+		await vi.advanceTimersByTimeAsync(1);
+		recovery.visibilityChanged(true);
+		recovery.visibilityChanged(false);
+		await recovery.recover();
+		expect(remote.isValidated).toBe(true);
+		old.resolve(new Response(null, { status: 403 }));
+		await pending;
+		expect(remote.error).toBeNull();
+		expect(unused.isStale()).toBe(true);
+		const url = `/api/v1/models?executorId=${workflow.id}`;
+		expect(fetchCatalog.mock.calls.map(([path]) => path)).toEqual([url, '/api/v1/models', url]);
+	} finally {
+		dispose();
+		vi.useRealTimers();
 	}
 });

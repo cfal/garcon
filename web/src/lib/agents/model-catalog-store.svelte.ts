@@ -451,7 +451,7 @@ export class ModelCatalogStore {
 
 	#markReconnectStale(): void {
 		this.#retryAttempt = 0;
-		if (this.#syncPromise !== null || this.error !== null || this.#retryTimer !== undefined)
+		if (this.#syncPromise !== null || this.#retryTimer !== undefined)
 			this.#interruptedByReconnect = true;
 		this.#reconnectGeneration++;
 		this.#reconnectStale = true;
@@ -484,12 +484,8 @@ export class ModelCatalogStore {
 	async recoverActive(options: { supersedeStartedBefore?: number; activeExecutorIds?: readonly string[] } = {}): Promise<void> {
 		const ids = new Set(['local', ...(options.activeExecutorIds ?? []).map(effectiveExecutorId)]);
 		for (const [id, catalog] of this.catalogs) {
-			if (catalog.#interruptedByReconnect) ids.add(id);
-			if (ids.has(id) || !this.#ready(id)) continue;
-			if (catalog.#loginRefreshInstance === null && catalog.#syncPromise &&
-				options.supersedeStartedBefore !== undefined && catalog.#syncStartedAt < options.supersedeStartedBefore)
-				catalog.#supersedeRefresh();
-			if (catalog.isStale() || catalog.error) catalog.version += 1;
+			if (catalog.#interruptedByReconnect || catalog.#syncPromise) ids.add(id);
+			if (!ids.has(id) && this.#ready(id) && (catalog.isStale() || catalog.error)) catalog.version += 1;
 		}
 		await Promise.all([...ids].map(async id => {
 			if (!this.#ready(id)) return;
@@ -504,8 +500,10 @@ export class ModelCatalogStore {
 			const pending = this.#syncPromise;
 			const owner = this.#owner;
 			const reconnectGeneration = this.#reconnectGeneration;
+			const requestVersion = this.#requestVersion;
 			await pending;
-			if (owner !== this.#owner || !this.#ready(this.executorId) || this.catalogs.get(this.executorId) !== this) return;
+			if (owner !== this.#owner || requestVersion !== this.#requestVersion ||
+				!this.#ready(this.executorId) || this.catalogs.get(this.executorId) !== this) return;
 			if (!this.#reconnectStale && this.#reconnectGeneration === reconnectGeneration) return;
 			await this.syncWithServer({ bypassThrottle: true });
 			return;

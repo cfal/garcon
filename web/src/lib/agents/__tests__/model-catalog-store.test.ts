@@ -58,6 +58,18 @@ function catalogBody(agents: unknown[], apiProviders: unknown[] = []): unknown {
 	return { catalog: { agents, apiProviders } };
 }
 
+function mockSuccessfulLogin(instanceId: string) {
+	vi.spyOn(agentApi, 'launchAgentAuthLogin').mockResolvedValue({
+		sessionId: 'login', launched: true, alreadyRunning: false,
+	});
+	vi.spyOn(agentApi, 'getAgentAuthLoginStatus').mockResolvedValue({
+		state: 'succeeded', running: false, sessionId: 'login', instanceId,
+	});
+	vi.spyOn(agentApi, 'getAgentAuthStatus').mockResolvedValue({
+		authenticated: true, canReauth: true, label: 'Account',
+	});
+}
+
 describe('ModelCatalogStore', () => {
 	it('retains selection-specific input formats through cold hydration', async () => {
 		localStorage.clear();
@@ -1028,15 +1040,7 @@ describe('ModelCatalogStore', () => {
 			}
 			const previousValidation = store.lastValidatedAt;
 			await vi.advanceTimersByTimeAsync(100);
-			vi.spyOn(agentApi, 'launchAgentAuthLogin').mockResolvedValue({
-				sessionId: 'login', launched: true, alreadyRunning: false,
-			});
-			vi.spyOn(agentApi, 'getAgentAuthLoginStatus').mockResolvedValue({
-				state: 'succeeded', running: false, sessionId: 'login', instanceId,
-			});
-			vi.spyOn(agentApi, 'getAgentAuthStatus').mockResolvedValue({
-				authenticated: true, canReauth: true, label: 'Account',
-			});
+			mockSuccessfulLogin(instanceId);
 			const old = Promise.withResolvers<Response>();
 			const fresh = Promise.withResolvers<Response>();
 			if (fallback) api.mockRejectedValueOnce(new clientApi.ApiError(503, 'Busy', 'MODEL_DISCOVERY_UNAVAILABLE'));
@@ -1074,6 +1078,34 @@ describe('ModelCatalogStore', () => {
 			expect(store.isStale()).toBe(false);
 			expect(store.isValidated).toBe(true);
 			expect(api).toHaveBeenCalledTimes(calls + 1);
+		} finally {
+			store.dispose();
+			vi.restoreAllMocks();
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not restart discovery after disposal while recovery awaits login', async () => {
+		vi.useFakeTimers();
+		const store = createModelCatalogStore();
+		try {
+			store.reconcileExecutors([localExecutor]);
+			mockSuccessfulLogin(localExecutor.instanceId);
+			const login = Promise.withResolvers<Response>();
+			const api = vi.mocked(clientApi.apiFetch).mockReturnValueOnce(login.promise)
+				.mockRejectedValue(new TypeError('offline'));
+			await store.beginLogin('antigravity');
+			await vi.advanceTimersByTimeAsync(0);
+			expect(api.mock.calls[0]?.[0]).toContain('loginInstance=');
+			const recovery = store.recoverActive();
+			store.markAllReconnectStale();
+			store.dispose();
+			login.resolve(mockResponse(null, 304));
+			await recovery;
+			expect(api).toHaveBeenCalledOnce();
+			expect(vi.getTimerCount()).toBe(0);
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(api).toHaveBeenCalledOnce();
 		} finally {
 			store.dispose();
 			vi.restoreAllMocks();
