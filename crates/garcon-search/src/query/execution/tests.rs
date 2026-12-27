@@ -300,14 +300,12 @@ fn staging_write_finishes_with_the_snapshot_open() {
             duration < Duration::from_secs(60),
             "the probe never finished"
         );
-        let started = Instant::now();
         budget.set_relative(duration);
         match stage_chunks(&snapshot, None, &budget) {
             Ok(staged) => {
                 assert!(staged);
                 assert!(!snapshot.is_autocommit());
-                assert!(started.elapsed() >= duration);
-                budget.lift();
+                assert_eq!(budget.deadline.load(AtomicOrdering::Relaxed), u64::MAX);
                 break;
             }
             Err(error)
