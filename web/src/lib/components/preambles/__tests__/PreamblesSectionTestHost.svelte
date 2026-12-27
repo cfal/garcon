@@ -4,12 +4,19 @@
 	import PreamblesSection from '../PreamblesSection.svelte';
 	import {
 		setAppShell,
+		setChatSessions,
 		setLocalSettings,
+		setMinuteClock,
 		setModelCatalog,
 		setPreambles,
 		setSidebarSearch,
+		setWs,
 	} from '$lib/context';
-	import { createAppShellStore } from '$lib/stores/app-shell.svelte';
+	import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+	import { createAppShellStore, type AppShellStore } from '$lib/stores/app-shell.svelte';
+	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
+	import { WsConnection } from '$lib/ws/connection.svelte.js';
+	import type { ChatListEntry } from '$shared/chat-list';
 	import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import { PreamblesStore, type PreamblesStoreDeps } from '$lib/preambles/preambles-store.svelte';
 	import {
@@ -56,17 +63,35 @@
 		snapshot,
 		deps = {},
 		allowDirectChats = false,
+		chats = [],
 		onStore,
+		onContexts,
 	}: {
 		snapshot: PreamblesSnapshot;
 		deps?: PreamblesStoreDeps;
 		allowDirectChats?: boolean;
+		chats?: ChatListEntry[];
 		onStore?: (store: PreamblesStore) => void;
+		onContexts?: (contexts: { ws: WsConnection; appShell: AppShellStore }) => void;
 	} = $props();
 	const preambles = new PreamblesStore(untrack(() => deps));
 	preambles.applySnapshot(untrack(() => snapshot));
 	untrack(() => onStore?.(preambles));
-	setAppShell(createAppShellStore());
+	const appShell = createAppShellStore();
+	setAppShell(appShell);
+	const sessions = new ChatSessionsStore();
+	sessions.upsertFromServer(untrack(() => chats));
+	setChatSessions(sessions);
+	const clock = new MinuteClockStore();
+	setMinuteClock(clock);
+	const ws = new WsConnection();
+	ws.isConnected = true;
+	setWs(ws);
+	untrack(() => onContexts?.({ ws, appShell }));
+	onDestroy(() => {
+		clock.destroy();
+		ws.disconnect();
+	});
 	const localSettings = createLocalSettingsStore();
 	localSettings.allowDirectChats = untrack(() => allowDirectChats);
 	setLocalSettings(localSettings);
