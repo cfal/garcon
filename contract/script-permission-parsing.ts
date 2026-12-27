@@ -221,7 +221,7 @@ function isWorkflowApproval(value: unknown): value is WorkflowApproval {
 		(step.mode === null || isPermissionMode(step.mode)));
 }
 
-function parseOperation(value: unknown): ScriptApprovalPresentation | null {
+function parseOperation(value: unknown, allowEscapes = false): ScriptApprovalPresentation | null {
 	if (!isRecord(value) || !hasOnly(value, ['summary', 'details', 'workflow'])) return null;
 	const { summary, details } = value;
 	if (!nonemptyString(summary) || summary.length > maxOperationBytes || !Array.isArray(details) ||
@@ -229,11 +229,15 @@ function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 	const encoder = new TextEncoder();
 	let bytes = encoder.encode(summary).length;
 	for (const line of details) {
-		if (typeof line !== 'string' || line.length > maxOperationBytes) return null;
+		if (typeof line !== 'string' || line.length > maxOperationBytes * 6) return null;
 		bytes += encoder.encode(line).length;
-		if (bytes > maxOperationBytes) return null;
+		if (bytes > maxOperationBytes && !allowEscapes) return null;
+		if (bytes > maxOperationBytes * 6) return null;
 	}
-	if (bytes > maxOperationBytes) return null;
+	if (bytes > maxOperationBytes) {
+		const decoded = details.map((line: string) => line.replace(/\\u[0-9a-f]{4}/giu, 'x'));
+		if (encoder.encode(summary + decoded.join('')).length > maxOperationBytes) return null;
+	}
 	if (Object.hasOwn(value, 'workflow')) {
 		if (!isWorkflowApproval(value.workflow) ||
 			(value.workflow.source !== null && encoder.encode(value.workflow.source).length > 64 * 1024) ||
@@ -256,7 +260,7 @@ function parseApproval(value: unknown): PendingScriptApproval | null {
 		typeof expiresAt !== 'string') return null;
 	const expiry = Date.parse(expiresAt);
 	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
-	const operation = parseOperation(value.operation);
+	const operation = parseOperation(value.operation, !allowsSession);
 	if (!operation || (operation.workflow && allowsSession)) return null;
 	if (Object.hasOwn(value, 'toolId')) {
 		if (!isScriptToolId(value.toolId)) return null;

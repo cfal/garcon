@@ -2,7 +2,8 @@
 	import { untrack } from 'svelte';
 	import { ApiError } from '$lib/api/client.js';
 	import { Button } from '$lib/components/ui/button';
-	import { getPreambles } from '$lib/context';
+	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
+	import { getAppShell, getPreambles } from '$lib/context';
 	import { filterPreambles } from '$lib/preambles/preamble-filter.js';
 	import {
 		PREAMBLE_ERROR_CODES,
@@ -20,6 +21,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import PreambleFormDialog from './PreambleFormDialog.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import PreambleStorageDialog from './PreambleStorageDialog.svelte';
 	import PreambleRow from './PreambleRow.svelte';
 	import RestoreBuiltInPreamblesDialog from './RestoreBuiltInPreamblesDialog.svelte';
 
@@ -33,12 +35,14 @@
 		| { kind: 'edit'; preamble: Preamble; revision: number };
 
 	let { active }: Props = $props();
+	const appShell = getAppShell();
 	const preambles = getPreambles();
 	let query = $state('');
 	let form = $state<PreambleFormTarget>({ kind: 'closed' });
 	let removeTarget = $state<{ preamble: Preamble; revision: number } | null>(null);
 	let restoreTarget = $state<{ entries: readonly RestorablePreamble[]; revision: number } | null>(null);
 	let restoreError = $state<string | null>(null);
+	let storageTarget = $state<Preamble | null>(null);
 	let removing = $state(false);
 	let removeError = $state<string | null>(null);
 	let catalogMutationBusy = $state(false);
@@ -76,6 +80,11 @@
 	function closeForm(): void {
 		form = { kind: 'closed' };
 		editConflict = false;
+	}
+
+	function openChat(chatId: string): void {
+		appShell.dismissPreambles();
+		void gotoChat(chatId);
 	}
 
 	function openRemove(preamble: Preamble): void {
@@ -344,6 +353,7 @@
 						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}
 						onEdit={() => openEdit(preamble)}
+						onOpenStorage={() => (storageTarget = preamble)}
 						onRemove={() => openRemove(preamble)}
 						onMoveUp={() => void move(preamble, 'up')}
 						onMoveDown={() => void move(preamble, 'down')}
@@ -380,7 +390,15 @@
 		isStale={formIsStale}
 		disabled={operationLocked}
 		onSave={save}
+		onOpenChat={openChat}
 		onClose={closeForm}
+	/>
+{/if}
+{#if storageTarget}
+	<PreambleStorageDialog
+		preamble={storageTarget}
+		onOpenChat={openChat}
+		onClose={() => (storageTarget = null)}
 	/>
 {/if}
 {#if removeTarget}

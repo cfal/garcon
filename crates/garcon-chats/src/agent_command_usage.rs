@@ -102,6 +102,7 @@ enum ScriptOperationFamily {
     ReplyParent,
     WatchTurns,
     ArchiveChildChat,
+    PreambleData,
     Stop,
     Delete,
     Send,
@@ -135,6 +136,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::GetTurn(_)
             | ScriptCall::WatchChildTurns(_)
             | ScriptCall::GetChildTurn(_) => Self::WatchTurns,
+            ScriptCall::SetPreambleData { .. } | ScriptCall::DeletePreambleData { .. } => {
+                Self::PreambleData
+            }
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
@@ -223,7 +227,7 @@ pub(crate) enum ScriptQueueOutcome {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ScriptStateFailure {
+pub(crate) enum ScriptChatDataFailure {
     Load,
     CommitRefused,
     CommitConflict,
@@ -235,7 +239,7 @@ pub struct ScriptUsage {
     evaluation: Cell<EvaluationTotals>,
     queue: [Cell<QueueTotals>; 2],
     operations: [[Cell<OperationTotals>; ScriptOperationFamily::COUNT]; 2],
-    state_failures: [Cell<u64>; 4],
+    chat_data_failures: [Cell<u64>; 4],
     suppressions: [[Cell<u64>; 3]; 2],
 }
 
@@ -252,7 +256,7 @@ impl ScriptUsage {
             evaluation: Default::default(),
             queue: Default::default(),
             operations: Default::default(),
-            state_failures: Default::default(),
+            chat_data_failures: Default::default(),
             suppressions: Default::default(),
         }
     }
@@ -338,10 +342,12 @@ impl ScriptUsage {
         )
     }
 
-    pub(crate) fn state_failure(&self, failure: ScriptStateFailure) {
-        let count = increment(&self.state_failures[failure as usize]);
+    pub(crate) fn chat_data_failure(&self, failure: ScriptChatDataFailure) {
+        let count = increment(&self.chat_data_failures[failure as usize]);
         if count.is_power_of_two() {
-            self.log(format_args!("state_failure kind={failure:?} count={count}"));
+            self.log(format_args!(
+                "chat_data_failure kind={failure:?} count={count}"
+            ));
         }
     }
 
@@ -549,8 +555,8 @@ mod tests {
             Some(ScriptEffectStatus::Unknown),
             false,
         );
-        usage.state_failure(ScriptStateFailure::Load);
-        usage.state_failure(ScriptStateFailure::CommitUnknown);
+        usage.chat_data_failure(ScriptChatDataFailure::Load);
+        usage.chat_data_failure(ScriptChatDataFailure::CommitUnknown);
         usage.suppressed(ScriptUsageKind::Legacy, ScriptFollowUpSuppression::Stale);
         let lines = output.borrow().join("\n");
         for forbidden in ["1700000000000002", "private-", "USER_DENIED"] {
@@ -562,8 +568,8 @@ mod tests {
         );
         assert!(lines.contains("operation mode=Python family=Send"));
         assert!(lines.contains("unknown: 1"));
-        assert!(lines.contains("state_failure kind=Load"));
-        assert!(lines.contains("state_failure kind=CommitUnknown"));
+        assert!(lines.contains("chat_data_failure kind=Load"));
+        assert!(lines.contains("chat_data_failure kind=CommitUnknown"));
         assert!(lines.contains("follow_up_suppressed mode=Legacy reason=Stale"));
     }
 }

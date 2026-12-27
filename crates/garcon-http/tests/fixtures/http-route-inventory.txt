@@ -12,6 +12,7 @@ DELETE /api/v1/chats/queue/entries
 DELETE /api/v1/chats/share
 DELETE /api/v1/executors/:executorId
 DELETE /api/v1/preambles
+DELETE /api/v1/preambles/data
 DELETE /api/v1/scheduled-prompts
 DELETE /api/v1/snippets
 DELETE /api/v1/terminals
@@ -215,6 +216,8 @@ POST /api/v1/git/working-tree/fingerprint
 POST /api/v1/git/worktrees/create
 POST /api/v1/git/worktrees/remove
 POST /api/v1/preambles
+POST /api/v1/preambles/data
+POST /api/v1/preambles/data/clear
 POST /api/v1/preambles/preview
 POST /api/v1/preambles/selection-preview
 POST /api/v1/prompts/refine
@@ -270,6 +273,7 @@ PUT /api/v1/chats/queue/entries/move
 PUT /api/v1/chats/tags
 PUT /api/v1/files/text
 PUT /api/v1/preambles
+PUT /api/v1/preambles/data
 PUT /api/v1/preambles/reorder
 PUT /api/v1/scheduled-prompts
 PUT /api/v1/scheduled-prompts/enabled

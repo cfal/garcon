@@ -25,7 +25,7 @@ fn request(source: &str, libraries: Vec<ScriptLibrary>) -> ScriptStepRequest {
         version: SCRIPT_VERSION,
         profile: ScriptProfile::Interactive {
             args: None,
-            persist: None,
+            chat_data: None,
         },
         source: source.into(),
         libraries,
@@ -40,7 +40,12 @@ fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
 
 fn record(script: &mut ScriptStepRequest, expected: Value, receipt: Value) {
     let reply = evaluate(script);
-    let ScriptStepReply::Need { index, call } = reply else {
+    let ScriptStepReply::Need {
+        chat_data: _,
+        index,
+        call,
+    } = reply
+    else {
         panic!("{reply:?}")
     };
     assert_eq!(index as usize, script.answers.len());
@@ -82,7 +87,7 @@ fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_childr
     );
     script.profile = ScriptProfile::Interactive {
         args: None,
-        persist: Some(Default::default()),
+        chat_data: Some(Default::default()),
     };
     record(
         &mut script,
@@ -111,7 +116,7 @@ fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_childr
         evaluate(&script),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(serde_json::from_value(json!({"chat_id":CHILD})).unwrap()),
-            persist: Some(serde_json::from_value(json!({"garcon_manager_roster":{}})).unwrap())
+            chat_data: Some(serde_json::from_value(json!({"garcon_manager_roster":{}})).unwrap())
         }
     );
     script.answers[1].call_digest = "f".repeat(64);
@@ -147,7 +152,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     );
     let ScriptStepReply::Done {
         result: ScriptReturn::Value(answer),
-        persist: None,
+        chat_data: None,
     } = evaluate(&script)
     else {
         panic!("missing answer")
@@ -156,7 +161,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     script.answers[0].outcome = ScriptOutcome::Refused {
         message: "sensitive".into(),
     };
-    location(&script, ScriptErrorCode::HostRefused, PANEL, 2);
+    location(&script, ScriptErrorCode::HostRefused, PANEL, 3);
 }
 
 #[test]
@@ -177,7 +182,7 @@ fn amp_cleanup_deletes_only_the_specialists_of_its_batch() {
         evaluate(&script),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(serde_json::from_value(json!([other, CHILD])).unwrap()),
-            persist: None,
+            chat_data: None,
         }
     );
 }
@@ -202,14 +207,14 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
             result: ScriptReturn::Value(
                 serde_json::from_value(json!({"turn_id":"a","delivery":"steered"})).unwrap()
             ),
-            persist: None
+            chat_data: None
         }
     );
     script.answers.clear();
     for source in [
         "return garcon_manager_init()",
         "return specialist('x','y','z')",
-        "return persist",
+        "return chat_data",
     ] {
         script.source = source.into();
         location(&script, ScriptErrorCode::Syntax, "main", 1);
@@ -226,7 +231,7 @@ fn replayed_library_calls_do_not_own_later_failures() {
     );
     script.profile = ScriptProfile::Interactive {
         args: None,
-        persist: Some(Default::default()),
+        chat_data: Some(Default::default()),
     };
     record(
         &mut script,
@@ -245,12 +250,12 @@ fn replayed_library_calls_do_not_own_later_failures() {
         script.source = format!("message_manager('ready')\n{suffix}");
         location(&script, code, "main", line);
     }
-    script.source = "message_manager('ready')\npersist['bad'] = None".into();
+    script.source = "message_manager('ready')\nchat_data['bad'] = None".into();
     let reply = evaluate(&script);
     assert!(matches!(
         reply,
         ScriptStepReply::Failed {
-            code: ScriptErrorCode::InvalidPersist,
+            code: ScriptErrorCode::InvalidChatData,
             line: None,
             message,
             ..
@@ -278,7 +283,7 @@ fn manager_diagnostics_use_the_original_file_after_role_filtering() {
     location(&script, ScriptErrorCode::Syntax, TEAM, 15);
     script.profile = ScriptProfile::Interactive {
         args: None,
-        persist: Some(Default::default()),
+        chat_data: Some(Default::default()),
     };
     location(&script, ScriptErrorCode::Runtime, TEAM, 35);
     script.source = "return message_manager('ready')".into();
@@ -307,7 +312,7 @@ fn inline_reporter_replays_from_the_documented_declaration() {
         evaluate(&script),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(_),
-            persist: None
+            chat_data: None
         }
     ));
     script.source = "return report('changed')".into();
@@ -336,11 +341,13 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
         let mut i = 0;
         while source.len() + 512 < MAX_LIBRARY_BYTES - 128 {
             source.push_str(&format!(
-                "\ndef consult{i}(role, request, specs, protocol):\n    saved = persist.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    persist['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_child_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_child_turns(turns, ref=ref)\n    return turns\n"
+                "\ndef consult{i}(role, request, specs, protocol):\n    saved = chat_data.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    chat_data['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_child_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_child_turns(turns, ref=ref)\n    return turns\n"
             ));
             i += 1;
         }
         ScriptLibrary {
+            data_unavailable: false,
+            data: None,
             id: id.into(),
             group: "default".into(),
             source,
@@ -356,7 +363,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
     );
     script.profile = ScriptProfile::Interactive {
         args: None,
-        persist: Some(Default::default()),
+        chat_data: Some(Default::default()),
     };
     script.validate().unwrap();
     assert_eq!(
@@ -365,7 +372,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
             result: ScriptReturn::Value(
                 serde_json::from_value(json!([7 + "entry_a".len(), 10 + "entry_b".len()])).unwrap()
             ),
-            persist: Some(Default::default()),
+            chat_data: Some(Default::default()),
         }
     );
 }
@@ -380,4 +387,90 @@ fn library_errors_beyond_65536_lines_are_reported_on_that_library_line() {
     location(&script, ScriptErrorCode::Runtime, TEAM, 66_000);
     script.source = "return host_error()".into();
     location(&script, ScriptErrorCode::InvalidArgument, TEAM, 66_002);
+}
+
+#[test]
+fn preamble_data_belongs_to_the_library_and_changes_at_the_write() {
+    let source = r#"def helper():
+    before = get_preamble_data("count", default=0)
+    set_preamble_data("count", before + 1)
+    return [before, get_preamble_data("count")]
+def increment():
+    return helper()
+preamble(name="Example", groups={"default":{"exports":[increment]}, "second":{"exports":[increment]}})"#;
+    let other = r#"def read_other():
+    return get_preamble_data("count", default=0)
+preamble(name="Other", groups={"default":{"exports":[read_other]}})"#;
+    for group in ["default", "second"] {
+        let mut script = request(
+            "return [increment(), read_other()]",
+            vec![
+                selected(source, TEAM, group),
+                selected(other, PANEL, "default"),
+            ],
+        );
+        record(
+            &mut script,
+            json!({"kind":"set_preamble_data","id":TEAM,"key":"count","value":1}),
+            json!({"kind":"preamble_data"}),
+        );
+        let reply = evaluate(&script);
+        let ScriptStepReply::Done { result, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["value"],
+            json!([[0, 1], 0])
+        );
+    }
+}
+
+#[test]
+fn ordinary_blocks_cannot_access_preamble_data() {
+    for source in [
+        "get_preamble_data()",
+        "set_preamble_data('x', 1)",
+        "delete_preamble_data('x')",
+    ] {
+        assert!(matches!(
+            evaluate(&request(source, vec![])),
+            ScriptStepReply::Failed {
+                code: ScriptErrorCode::Syntax,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn reads_copy_nested_values_without_using_the_call_budget() {
+    let source = r#"def read():
+    for i in range(18):
+        copy = get_preamble_data()
+        copy["items"].append(i)
+    return get_preamble_data("items")
+preamble(name="Example", groups={"default":{"exports":[read]}})"#;
+    let mut library = selected(source, TEAM, "default");
+    library.data = Some(serde_json::from_value(json!({"items":[1]})).unwrap());
+    let reply = evaluate(&request("return read()", vec![library]));
+    assert_eq!(
+        reply,
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(serde_json::from_value(json!([1])).unwrap()),
+            chat_data: None,
+        }
+    );
+}
+
+#[test]
+fn unavailable_data_only_fails_when_a_data_function_runs() {
+    let source = r#"def setting():
+    return get_preamble_data("counter", default=0)
+preamble(name="Example", groups={"default":{"exports":[setting]}})"#;
+    let mut library = selected(source, TEAM, "default");
+    library.data_unavailable = true;
+    let mut script = request("return 1", vec![library]);
+    assert!(matches!(evaluate(&script), ScriptStepReply::Done { .. }));
+    script.source = "return setting()".into();
+    location(&script, ScriptErrorCode::InvalidArgument, TEAM, 2);
 }

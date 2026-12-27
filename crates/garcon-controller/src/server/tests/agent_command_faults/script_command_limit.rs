@@ -145,7 +145,7 @@ fn assert_limit_agent_input(input: &str) -> u64 {
         .expect("script result frame");
     let value: Value = garcon_js::json::from_str(json).unwrap();
     assert_eq!(value["status"], json!("error"));
-    assert_eq!(value["persistStatus"], json!("unchanged"));
+    assert_eq!(value["chatDataStatus"], json!("unchanged"));
     assert_eq!(value["error"]["phase"], json!("limit"));
     assert_eq!(value["error"]["code"], json!(LIMIT_CODE));
     assert_eq!(value["error"]["message"], json!(LIMIT_MESSAGE));

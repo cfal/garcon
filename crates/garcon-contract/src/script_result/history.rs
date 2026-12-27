@@ -12,11 +12,14 @@ struct HistoricalResult {
     request_ordinal: u64,
     status: ScriptResultStatus,
     effects: Vec<ScriptValue>,
-    persist_status: ScriptPersistStatus,
+    #[serde(default, deserialize_with = "present")]
+    chat_data_status: Option<ScriptChatDataStatus>,
+    #[serde(default, deserialize_with = "present")]
+    persist_status: Option<ScriptChatDataStatus>,
     #[serde(default = "silent", deserialize_with = "deserialize_return")]
     value: ScriptReturn,
     #[serde(default, deserialize_with = "present")]
-    error: Option<ScriptResultError>,
+    error: Option<ScriptValue>,
 }
 
 pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
@@ -25,7 +28,21 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
     }
     let raw: HistoricalResult = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
     let mut effects = serde_json::to_value(raw.effects).ok()?;
-    let mut historical = false;
+    let mut historical = raw.persist_status.is_some();
+    let chat_data_status = raw.chat_data_status.xor(raw.persist_status)?;
+    let error = match raw.error {
+        Some(mut value) => {
+            if let ScriptValue::Object(fields) = &mut value
+                && let Some(ScriptValue::String(phase)) = fields.get_mut("phase")
+                && phase == "persist"
+            {
+                *phase = "chat_data".into();
+                historical = true;
+            }
+            Some(serde_json::from_value(serde_json::to_value(value).ok()?).ok()?)
+        }
+        None => None,
+    };
     for effect in effects.as_array_mut()? {
         let fields = effect.as_object_mut()?;
         let name = match fields.get("kind")?.as_str()? {
@@ -69,9 +86,9 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
         request_ordinal: raw.request_ordinal,
         status: raw.status,
         effects: serde_json::from_value(effects).ok()?,
-        persist_status: raw.persist_status,
+        chat_data_status,
         value: raw.value,
-        error: raw.error,
+        error,
     };
     if result.status == ScriptResultStatus::Ok && is_silent(&result.value) {
         return None;

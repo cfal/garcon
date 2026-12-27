@@ -26,17 +26,31 @@ function acceptedTurn(result: Record<string, unknown>) {
   return turn;
 }
 
+test('a failed second start keeps the counter saved before the first launch', async () => {
+  await withIntegrationFixture('script-start-counter', async fixture => {
+    const { run } = delegation(fixture);
+    const result = await run([
+      'chat_data["amp:count"] = 1',
+      'start_child_chat("Synthetic task", ref="helper-1")',
+      'start_child_chat("Synthetic task", ref="helper-2", agent_id="missing-agent")',
+      'return True',
+    ].join('\n'));
+    expect(result).toMatchObject({ status: 'error', chatDataStatus: 'partlySaved' });
+    expect(await run('return chat_data["amp:count"]')).toMatchObject({ status: 'ok', value: 1 });
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
 test('Python preserves an ordered live watch across a Markdown selection change and leaves siblings unarchived', async () => {
   await withIntegrationFixture('script-watch-completed', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = delegation(fixture);
     const slow = openAi.holdNext({ lastUserText: 'Synthetic slow task' });
     const failed = await run([
-      'persist["slow"] = start_child_chat("Synthetic slow task", ref="slow")',
+      'chat_data["slow"] = start_child_chat("Synthetic slow task", ref="slow")',
       'return 1 // 0',
     ].join('\n'));
     expect(failed).toMatchObject({
-      status: 'error', error: { phase: 'runtime' }, persistStatus: 'discarded',
+      status: 'error', error: { phase: 'runtime' }, chatDataStatus: 'discarded',
       effects: [{ kind: 'start_child_chat', status: 'accepted', ref: 'slow' }],
     });
     const [launch] = failed.effects as [{ chatId: string; turnId: string }];

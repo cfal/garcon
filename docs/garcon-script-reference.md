@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 58 interactive functions accept required arguments by position or name.
+Interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -23,13 +23,15 @@ the next page. Check for optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
 and installed exports are separate from the interactive functions.
+Only preamble code can use [shared settings](garcon-script-preambles.md#share-settings-across-chats)
+through `get_preamble_data`, `set_preamble_data` and `delete_preamble_data`.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
-`persist: dict[str, Value]`. Values can be strings,
+`chat_data: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values. A returned value may also contain `None` and
 tuples at any depth: `None` becomes JSON `null` and a tuple becomes a list.
-Arguments and `persist` accept neither, so leave an optional argument out
+Arguments and `chat_data` accept neither, so leave an optional argument out
 instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
@@ -606,7 +608,7 @@ Keep source and individual encoded values within 64 KiB, nesting within
 Each step sends all prior answers to the executor again. Sixteen near-64 KiB
 answers can transfer about 8.5 MiB before escaping. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
-Store small checkpoints in `persist` only after checking the returned data.
+Store small checkpoints in `chat_data` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 
 Between new input a chat can run 25 script blocks, including reading calls.
@@ -623,11 +625,13 @@ old XML command, only the notice appears. Turning Script off, stopping the
 chat or revoking its rights suppresses the answer.
 
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
-`unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
+`unknown`), `chatDataStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
+A `chatDataStatus` of `partlySaved` means an earlier save succeeded before
+the failure. Inspect the saved values and effects before retrying.
 The message says what is wrong and what to do instead. When a value cannot be
 passed, returned or saved, it names the Python type. For calls and returns,
-`line` points at the call or `return`; persist and encoded-size failures omit
+`line` points at the call or `return`; chat_data and encoded-size failures omit
 `line` because no reliable source location is available. When the
 arguments of a call are refused, `function` and `callIndex` name that call.
 A failed host call stops evaluation. Workspace mutations record
@@ -639,7 +643,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
-| `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
+| `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_CHAT_DATA` | Reduce the page or return fewer fields. Keep state representable. |
 | `MEMORY_LIMIT`, `DEPTH_LIMIT`, `DEADLINE_EXCEEDED` | Bound loops and split work into smaller requests. |
 | `COMMAND_LIMIT_REACHED` | Sum up what is done, name open helper chats and wait for a new message. Watch notices and workflow reports still arrive, but allow no further blocks. |
 | `CANCELLED`, `HISTORY_MISMATCH`, `UNSUPPORTED_VERSION` | Check the active turn and controller/executor versions. |

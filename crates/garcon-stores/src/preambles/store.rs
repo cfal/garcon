@@ -1,3 +1,4 @@
+pub mod data;
 use crate::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
@@ -348,6 +349,7 @@ pub struct BundledPreambleInstallResult {
 }
 
 pub struct PreambleStore {
+    data: data::DataStore,
     occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
@@ -401,6 +403,7 @@ impl PreambleStore {
         };
         let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
+            data: data::DataStore::new(&path),
             occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
@@ -408,6 +411,7 @@ impl PreambleStore {
     }
 
     pub async fn drain(&self) {
+        self.data.writes.drain().await;
         self.catalog.drain().await;
     }
 
@@ -779,18 +783,32 @@ impl PreambleStore {
         expected_revision: u64,
         retain: RetainReferences,
     ) -> Result<()> {
-        self.mutate(expected_revision, Some(retain), move |file| {
-            let index = file
-                .preambles
-                .iter()
-                .position(|entry| entry.id == id)
-                .ok_or_else(not_found)?;
-            file.broken.remove(&id);
-            file.retired_preamble_ids
-                .push(file.preambles.remove(index).id);
-            Ok(())
-        })
-        .await
+        let store = self.clone();
+        self.data
+            .writes
+            .run(async move {
+                store
+                    .data
+                    .locks
+                    .run_exclusive_many(&[&id], || async {
+                        let target = id.clone();
+                        store
+                            .mutate(expected_revision, Some(retain), move |file| {
+                                let index = file
+                                    .preambles
+                                    .iter()
+                                    .position(|entry| entry.id == target)
+                                    .ok_or_else(not_found)?;
+                                file.broken.remove(&target);
+                                file.retired_preamble_ids
+                                    .push(file.preambles.remove(index).id);
+                                Ok(())
+                            })
+                            .await
+                    })
+                    .await
+            })
+            .await
     }
 
     pub async fn reorder(

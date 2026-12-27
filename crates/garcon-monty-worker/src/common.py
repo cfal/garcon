@@ -23,9 +23,9 @@ def _g_returned(line, column, value):
     return value
 
 def _g_check(x, budget, depth, measured=None, saving=False, returned=False, function=None):
-    bad = "persist" if saving else ("result" if returned else "invalid")
+    bad = "chat_data" if saving else ("result" if returned else "invalid")
     if depth > 32 or budget[0] < 1:
-        _g_fail("persist" if saving else "limit")
+        _g_fail("chat_data" if saving else "limit")
     budget[0] -= 1
     t = type(x)
     if t is _g_ref and len(budget) == 2 and x._g_display is not None:
@@ -33,7 +33,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
         budget[0] -= 18 + len(x._g_display)
     elif t is str:
         if len(x) > budget[0]:
-            _g_fail("persist" if saving else "limit")
+            _g_fail("chat_data" if saving else "limit")
         budget[0] -= len(x.encode())
     elif t is list or t is dict or (returned and t is tuple):
         if measured is None:
@@ -42,7 +42,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
         if prior is not None and prior[0] is x:
             budget[0] -= prior[1]
             if budget[0] < 0:
-                _g_fail("persist" if saving else "limit")
+                _g_fail("chat_data" if saving else "limit")
             return
         before = budget[0]
         for k in x:
@@ -62,7 +62,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False, func
     elif t is not bool and t is not float:
         _g_fail(bad, t.__name__, False, function)
     if budget[0] < 0:
-        _g_fail("persist" if saving else "limit")
+        _g_fail("chat_data" if saving else "limit")
 
 def _g_args(kind, name, args):
     result = []
@@ -110,8 +110,18 @@ def _g_answer(answer):
         value["checkpoint"] = _g_ref(extra)
     return value
 
-def _g_call(kind, name, receiver, args):
-    return _g_answer(_g_export(kind, name, None if receiver is None else receiver._g_key, _g_args(kind, name, args), _g_location[0], _g_location[1]))
+def _g_call(kind, name, receiver, args, changes=False):
+    key = None if receiver is None else receiver._g_key
+    checked = _g_args(kind, name, args)
+    if kind == "script":
+        saved = None
+        if _g_replay[0] > 0:
+            _g_replay[0] -= 1
+        elif changes and _g_saved is not None:
+            _g_check(_g_saved, [_g_limit], 0, saving=True)
+            saved = _g_saved
+        return _g_answer(_g_export(kind, name, key, checked, saved, _g_location[0], _g_location[1]))
+    return _g_answer(_g_export(kind, name, key, checked, _g_location[0], _g_location[1]))
 
 def _g_project(x):
     if type(x) is _g_ref:
@@ -150,7 +160,29 @@ def _g_turn(value):
         _g_fail("invalid")
     return {"chat_id": value["chat_id"], "turn_id": value["turn_id"]}
 
-def _g_script_site(line, column, name, positional):
+def _g_copy(value):
+    if type(value) is list:
+        return [_g_copy(item) for item in value]
+    if type(value) is dict:
+        return {key: _g_copy(value[key]) for key in value}
+    return value
+
+def _g_read_data(data, key=_g_silent, default=_g_silent):
+    if key is _g_silent:
+        if default is not _g_silent:
+            _g_fail("arguments", "get_preamble_data")
+        return _g_copy(data)
+    if type(key) is not str or not key or len(key.encode()) > 128 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in key):
+        _g_fail("arguments", "get_preamble_data")
+    if default is not _g_silent:
+        _g_check(default, [_g_limit], 0)
+    if key in data:
+        return _g_copy(data[key])
+    if default is _g_silent:
+        _g_fail("missing-key", key)
+    return _g_copy(default)
+
+def _g_script_site(line, column, name, positional, changes, data=None):
     def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
@@ -165,7 +197,16 @@ def _g_script_site(line, column, name, positional):
             kwargs["turn"] = _g_turn(kwargs["turn"])
         elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
             kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
-        result = _g_call("script", name, None, [kwargs])
+        if data is None and name in ("get_preamble_data", "set_preamble_data", "delete_preamble_data"):
+            _g_fail("unavailable-data")
+        if name == "get_preamble_data":
+            result = _g_read_data(data, **kwargs)
+        else:
+            result = _g_call("script", name, None, [kwargs], kwargs.get("to_file", False) if changes is None else changes)
+            if name == "set_preamble_data":
+                data[kwargs["key"]] = _g_copy(kwargs["value"])
+            elif name == "delete_preamble_data":
+                data.pop(kwargs["key"], None)
         _g_location[0] = 1
         _g_location[1] = 1
         return result

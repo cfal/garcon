@@ -302,12 +302,73 @@ Use disposable chats and review the script results after each block.
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
 
+## Share settings across chats
+
+Only code defined in a script preamble can use these functions. Helpers and
+exported functions use their defining preamble, even when called from an
+ordinary block. Every group shares the same data.
+
+```python
+def oracle():
+    return get_preamble_data("profile:oracle", default=["review"])
+
+def choose(profile):
+    set_preamble_data("profile:oracle", [profile])
+
+def reset():
+    delete_preamble_data("profile:oracle")
+```
+
+Keep defaults in code. A read returns a copy of the value, or of the whole
+dictionary when called without arguments. A missing key without a default
+raises an error. Reads use the initial snapshot plus this block’s successful
+writes and do not count against the 16 calls. Each set or delete counts once.
+Deleting a missing key succeeds. A changed key fails with
+`PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
+
+Use keys of 1 to 128 UTF-8 bytes without control characters. Encoded JSON
+values may use 32 KiB each and 64 KiB together including keys. A block may
+load 128 KiB across selected groups that read data. If a preamble changed,
+its data is unreadable or its snapshot exceeds that limit, the block can still
+run code that does not access that preamble’s data. The same value types as
+`chat_data` apply. The controller stores plain text in
+`preambles/<id>/data.json`. Editing or renaming a preamble preserves it.
+Deleting the preamble removes it. Export and import carry only code.
+
+## View and change stored data
+
+Open **Preambles** and choose the database button in the row of a script, or
+**Stored data** in its edit dialog. The list shows each key with a preview, its
+size, its last change and a link to the chat that made it, if that chat still
+exists. All keys and values of a preamble share 64 KiB.
+
+Text opens as text. Every other value opens as JSON, and the controller checks
+it when you save. To turn a text into another type, delete the key and add it
+again as JSON.
+
+If a chat changed the key while you were editing, nothing is saved. The dialog
+shows the value that is stored now next to yours, and you choose which one to
+keep. If the file cannot be read, the dialog shows the error and offers only
+to clear everything.
+
+## Preamble data API
+
+Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
+`key` with `value` and `expected` (null for a new key). DELETE takes
+`id`, `key` and the expected value. Each value has a `type` of `text` or
+`json` and a `text` string. Keep JSON as text to preserve large integers.
+
+POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
+Null matches only unreadable data. Successful writes return the full read
+response. Read again after `PREAMBLE_DATA_CHANGED` before editing.
+
 ## Preamble files
 
 Back up both `preambles.json` and the `preambles/` folder in the controller
 workspace while Garcon is stopped. Version 3 of the catalog records settings,
 order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
-containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
+containing either `content.txt` or `script.py` in UTF-8. Script settings live
+in `data.json` in the same folder. Leave any `.new`
 files in place so Garcon can finish an interrupted save on restart.
 
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit

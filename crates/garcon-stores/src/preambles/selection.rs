@@ -134,7 +134,7 @@ fn invalid_selection(message: impl Into<String>) -> DomainError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScriptRequirements {
-    pub requires_persist: bool,
+    pub requires_chat_data: bool,
 }
 
 enum SelectionPurpose<'a> {
@@ -282,9 +282,9 @@ fn select_scripts(
             }
         }
         let requirements = result.get_or_insert(ScriptRequirements {
-            requires_persist: false,
+            requires_chat_data: false,
         });
-        requirements.requires_persist |= role.requires_persist;
+        requirements.requires_chat_data |= role.requires_chat_data;
     }
     Ok(result)
 }

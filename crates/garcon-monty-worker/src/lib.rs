@@ -120,10 +120,10 @@ impl Engine {
         if input.profile() != profile {
             return Err(Code::InvalidArgument.into());
         }
-        let has_persist = matches!(
+        let has_chat_data = matches!(
             &input,
             PassInput::Interactive {
-                persist: Some(_),
+                chat_data: Some(_),
                 ..
             }
         );
@@ -132,13 +132,27 @@ impl Engine {
             PassInput::Interactive {
                 source,
                 libraries: selected,
+                answered,
                 args,
-                persist,
+                chat_data,
             } => {
                 libraries = selected;
-                let mut vars = vec![("args", value::input(args)?)];
-                if let Some(saved) = persist {
-                    vars.push(("persist", value::initial_persist(saved)?));
+                let mut vars = vec![
+                    ("args", value::input(args)?),
+                    ("_g_replay", value::input(serde_json::json!([answered]))?),
+                ];
+                if !libraries.is_empty() {
+                    let data = libraries
+                        .iter_mut()
+                        .map(|library| {
+                            (!library.data_unavailable)
+                                .then(|| library.data.take().unwrap_or_default())
+                        })
+                        .collect::<Vec<_>>();
+                    vars.push(("_g_preambles", value::input(serde_json::json!(data))?));
+                }
+                if let Some(saved) = chat_data {
+                    vars.push(("chat_data", value::initial_chat_data(saved)?));
                 }
                 (source, vars)
             }
@@ -157,7 +171,7 @@ impl Engine {
         let (code, offset, columns) = syntax::compile(
             &source,
             profile,
-            has_persist,
+            has_chat_data,
             &self.bundle,
             &mut self.position,
             &libraries,
@@ -367,16 +381,26 @@ impl Engine {
         }
         .filter(ScriptFailureDetail::is_valid);
         match text(0) {
+            Some("unavailable-data") => Failure {
+                code: Code::InvalidArgument,
+                detail: Some(ScriptFailureDetail::UnavailablePreambleData),
+            },
+            Some("missing-key") => Failure {
+                code: Code::InvalidArgument,
+                detail: name
+                    .map(|key| ScriptFailureDetail::MissingPreambleKey { key: key.into() })
+                    .filter(ScriptFailureDetail::is_valid),
+            },
             Some("limit") => Code::DataLimit.into(),
             Some("result") => Failure {
                 code: Code::InvalidResult,
                 detail,
             },
-            Some("persist") => {
+            Some("chat_data") => {
                 self.position.line = 0;
                 self.position.column = 0;
                 Failure {
-                    code: Code::InvalidPersist,
+                    code: Code::InvalidChatData,
                     detail,
                 }
             }
@@ -477,7 +501,7 @@ impl Engine {
                     return Ok(Event::Finished {
                         output: Box::new(value::output(value, self.profile).inspect_err(
                             |failure| {
-                                if matches!(failure.code, Code::InvalidPersist | Code::DataLimit)
+                                if matches!(failure.code, Code::InvalidChatData | Code::DataLimit)
                                     || matches!(
                                         &failure.detail,
                                         Some(ScriptFailureDetail::NonFiniteNumber)
