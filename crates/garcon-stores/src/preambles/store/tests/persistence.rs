@@ -29,6 +29,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
             assert_eq!(
                 store.snapshot(),
                 PreamblesSnapshot {
+                    text_errors: Default::default(),
                     revision: 0,
                     preambles: vec![]
                 }
@@ -55,6 +56,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
             assert_eq!(
                 store.snapshot(),
                 PreamblesSnapshot {
+                    text_errors: Default::default(),
                     revision: 3,
                     preambles: vec![second, first]
                 }
@@ -231,7 +233,6 @@ async fn loads_persisted_node_paths_without_interpreting_them_on_the_controller_
     fs::symlink(project_base.join("missing-ancestor"), &ancestor)
         .await
         .unwrap();
-    let workspace = tempfile::tempdir().unwrap();
     for path in [
         alias,
         project_base.parent().unwrap().into(),
@@ -240,6 +241,7 @@ async fn loads_persisted_node_paths_without_interpreting_them_on_the_controller_
         "C:/worker/project".into(),
         "//worker/share/project".into(),
     ] {
+        let workspace = tempfile::tempdir().unwrap();
         let path = path.to_str().unwrap();
         let mut row = preamble(LOCAL);
         row.definition = scoped(path, None, true, "Content");
@@ -266,4 +268,39 @@ async fn retains_a_canonical_persisted_rule_after_its_directory_is_deleted() {
     seed(workspace.path(), &legacy(&[row.clone()])).await;
     let store = open(workspace.path()).await.unwrap();
     assert_eq!(store.snapshot().preambles, [row]);
+}
+
+#[tokio::test]
+async fn stores_exact_text_outside_the_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path()).await.unwrap();
+            let mut entry = preamble(LOCAL);
+            entry.definition.content = "  café\r\nExample\n".into();
+            store
+                .create(entry.clone(), 0, no_references())
+                .await
+                .unwrap();
+            let catalog: Value =
+                garcon_js::json::from_slice(&fs::read(catalog_path(root.path())).await.unwrap())
+                    .unwrap();
+            assert_eq!(catalog["version"], 3);
+            assert_eq!(catalog["preambles"][0]["kind"], "text");
+            assert!(catalog["preambles"][0].get("content").is_none());
+            let path = root
+                .path()
+                .join("preambles")
+                .join(LOCAL)
+                .join("content.txt");
+            assert_eq!(
+                fs::read_to_string(path).await.unwrap(),
+                entry.definition.content
+            );
+            assert_eq!(
+                open(root.path()).await.unwrap().snapshot().preambles,
+                [entry]
+            );
+        })
+        .await;
 }

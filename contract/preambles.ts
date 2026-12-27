@@ -245,6 +245,7 @@ export interface PreambleDefinitionInput {
 export interface PreamblesSnapshot {
   readonly revision: number;
   readonly preambles: readonly Preamble[];
+  readonly textErrors?: Readonly<Record<string, string>>;
   readonly scriptErrors?: Readonly<Record<string, string>>;
 }
 
@@ -497,7 +498,7 @@ function normalizePreambleTagFilter(value: unknown): PreambleTagFilter | null {
   return { mode: raw.mode, tags };
 }
 
-function normalizePreambleDefinitionInput(value: unknown): PreambleDefinition | null {
+function normalizePreambleDefinitionInput(value: unknown, unavailable: boolean): PreambleDefinition | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'enabled',
@@ -519,9 +520,11 @@ function normalizePreambleDefinitionInput(value: unknown): PreambleDefinition | 
     || !title
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
-    || (raw.script === undefined
-      ? raw.content.trim().length === 0
-      : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
+    || (unavailable
+      ? raw.enabled || raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      : raw.script === undefined
+        ? raw.content.trim().length === 0
+        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
     || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
     || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
     || !scope
@@ -540,7 +543,7 @@ function normalizePreambleDefinitionInput(value: unknown): PreambleDefinition | 
   };
 }
 
-function normalizePreamble(value: unknown): Preamble | null {
+function normalizePreamble(value: unknown, unavailable: boolean): Preamble | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'id',
@@ -567,7 +570,7 @@ function normalizePreamble(value: unknown): Preamble | null {
     scope: raw.scope,
     agentIds: raw.agentIds,
     tagFilter: raw.tagFilter,
-  });
+  }, unavailable);
   const createdAt = timestamp(raw.createdAt);
   const updatedAt = timestamp(raw.updatedAt);
   return id && definition && createdAt && updatedAt
@@ -579,17 +582,25 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   const raw = asRecord(value);
   if (
     !raw
-    || !hasOnlyKeys(raw, ['revision', 'preambles', 'scriptErrors'])
+    || !hasOnlyKeys(raw, ['revision', 'preambles', 'scriptErrors', 'textErrors'])
     || !Number.isSafeInteger(raw.revision)
     || (raw.revision as number) < 0
     || !Array.isArray(raw.preambles)
     || raw.preambles.length > PREAMBLE_MAX_COUNT
   ) return null;
+  const textErrors = raw.textErrors === undefined ? {} : asRecord(raw.textErrors);
+  const errors = raw.scriptErrors === undefined ? {} : asRecord(raw.scriptErrors);
+  if (!textErrors || !Object.values(textErrors).every(nonEmptyString)
+    || !errors || !Object.values(errors).every(nonEmptyString)) return null;
   const preambles: Preamble[] = [];
   const ids = new Set<string>();
   const snippetShortNames = new Set<string>();
   for (const item of raw.preambles) {
-    const preamble = normalizePreamble(item);
+    const row = asRecord(item);
+    if (!row || typeof row.id !== 'string') return null;
+    const brokenText = Object.hasOwn(textErrors, row.id);
+    if (brokenText && row.script !== undefined) return null;
+    const preamble = normalizePreamble(item, brokenText || (row.script === '' && Object.hasOwn(errors, row.id)));
     if (
       !preamble
       || ids.has(preamble.id)
@@ -602,11 +613,11 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
     }
     preambles.push(preamble);
   }
-  const errors = raw.scriptErrors === undefined ? {} : asRecord(raw.scriptErrors);
-  if (!errors || !Object.values(errors).every(nonEmptyString)) return null;
+  if (!Object.keys(textErrors).every(id => ids.has(id))) return null;
   return {
     revision: raw.revision as number,
     preambles,
+    ...(raw.textErrors === undefined ? {} : { textErrors: textErrors as Record<string, string> }),
     ...(raw.scriptErrors === undefined
       ? {}
       : { scriptErrors: errors as Record<string, string> }),

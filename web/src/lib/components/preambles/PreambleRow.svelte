@@ -14,6 +14,7 @@
 		preamble: Preamble;
 		index: number;
 		total: number;
+		textError?: string;
 		scriptError?: string;
 		disabled?: boolean;
 		reorderDisabled?: boolean;
@@ -28,6 +29,7 @@
 		preamble,
 		index,
 		total,
+		textError,
 		scriptError,
 		disabled = false,
 		reorderDisabled = false,
@@ -81,9 +83,13 @@
 				{/if}
 			</div>
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-				{preamble.script ? m.preambles_script_python() : preamble.content}
+				{preamble.script !== undefined ? m.preambles_script_python() : preamble.content}
 			</p>
-			{#if scriptError}
+			{#if textError}
+				<p data-slot="preamble-row-text-error" class="break-words text-xs text-destructive">
+					{textError}
+				</p>
+			{:else if scriptError}
 				<p data-slot="preamble-row-script-error" class="break-words text-xs text-destructive">
 					{m.preambles_script_outdated({ error: scriptError })}
 				</p>
@@ -139,7 +145,7 @@
 			<Switch
 				class="col-span-2 mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1"
 				checked={preamble.enabled}
-				disabled={disabled || Boolean(scriptError)}
+				disabled={disabled || Boolean(scriptError || textError)}
 				onCheckedChange={onEnabledChange}
 				aria-label={preamble.enabled
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })

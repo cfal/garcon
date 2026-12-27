@@ -24,7 +24,24 @@ impl Catalog {
     }
 
     async fn disk(&self) -> Value {
-        json::from_slice(&self.bytes().await).unwrap()
+        let mut value: Value = json::from_slice(&self.bytes().await).unwrap();
+        if value["version"] == 3 {
+            for row in value["preambles"].as_array_mut().unwrap() {
+                let body = fs::read_to_string(
+                    self.0
+                        .path()
+                        .join("preambles")
+                        .join(row["id"].as_str().unwrap())
+                        .join("content.txt"),
+                )
+                .await
+                .unwrap();
+                row.as_object_mut().unwrap().remove("sha256").unwrap();
+                assert_eq!(row.as_object_mut().unwrap().remove("kind").unwrap(), "text");
+                row["content"] = body.into();
+            }
+        }
+        value
     }
 
     async fn seed(&self, file: Value) -> Vec<u8> {
@@ -72,6 +89,7 @@ fn legacy_row(id: &str) -> Value {
 
 fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
     PreamblesSnapshot {
+        text_errors: Default::default(),
         revision,
         preambles,
     }
@@ -173,7 +191,7 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
             assert_eq!(store.snapshot(), snapshot(8, expected.clone()));
             assert_eq!(
                 catalog.disk().await,
-                json!({"version":2,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
+                json!({"version":3,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
             );
         })
         .await;
@@ -210,7 +228,7 @@ async fn migrates_a_valid_version_one_catalog_at_initialization() {
     let store = catalog.open().await;
     assert_eq!(
         catalog.disk().await,
-        json!({"version":2,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]})
+        json!({"version":3,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]})
     );
     assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
     assert_eq!(catalog.open().await.snapshot(), store.snapshot());
@@ -223,9 +241,9 @@ async fn normalizes_legacy_version_two_filters_in_memory_and_persists_them_on_mu
         let original = catalog.seed(json!({"version":2,"revision":7,"preambles":[legacy_row(A)],"retiredPreambleIds":[]})).await;
         let store = catalog.open().await;
         assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
-        assert_eq!(catalog.bytes().await, original);
+        assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         store.reorder(vec![A.into()], 7, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":8,"preambles":[preamble(A)],"retiredPreambleIds":[]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":8,"preambles":[preamble(A)],"retiredPreambleIds":[]}));
     }).await;
 }
 
@@ -248,13 +266,13 @@ async fn moves_a_deleted_id_into_tombstones_atomically_and_preserves_it_across_r
         store.create(preamble(B), 1, no_references()).await.unwrap();
         store.remove(A.into(), 2, no_references()).await.unwrap();
         assert_eq!(store.snapshot(), snapshot(3, vec![preamble(B)]));
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
         let reopened = catalog.open().await;
         assert_eq!(reopened.snapshot(), store.snapshot());
         let error = reopened.create(preamble(A), 3, no_references()).await.unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::ID_COLLISION);
         reopened.create(preamble(C), 3, no_references()).await.unwrap();
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":4,"preambles":[preamble(B),preamble(C)],"retiredPreambleIds":[A]}));
     }).await;
 }
 
@@ -423,10 +441,10 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         let full = catalog.open().await;
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
         assert_eq!(code(full.create(preamble(C), 1, no_references()).await.unwrap_err()), PreambleErrorCode::ID_LIFETIME_LIMIT_REACHED);
-        assert_eq!(catalog.bytes().await, original);
+        assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         full.remove(active.clone(), 1, no_references()).await.unwrap();
         retired.push(active);
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
     }).await;
 }
@@ -450,12 +468,12 @@ async fn accounts_for_the_exact_written_payload_including_the_trailing_newline_a
                     .unwrap();
                 preambles.push(row);
             }
-            let file =
-                json!({"version":2,"revision":3,"preambles":preambles,"retiredPreambleIds":[]});
+            let file: Value = json::from_slice(&catalog.bytes().await).unwrap();
+            assert_eq!(file["revision"], 3);
             let expected = format!("{}\n", serde_json::to_string_pretty(&file).unwrap());
             let bytes = catalog.bytes().await;
             assert_eq!(bytes, expected.into_bytes());
-            assert!(bytes.len() > 90_000);
+            assert!(bytes.len() < 90_000);
             assert_eq!(catalog.open().await.snapshot(), snapshot(3, preambles));
         })
         .await;
@@ -485,13 +503,14 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
     LocalSet::new().run_until(async {
         let catalog = Catalog::new();
         catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.open().await;
         let writer = Rc::new(FaultWriter { rename: true, write_started: Notify::new(), release_write: Notify::new() });
         let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone()).await.unwrap();
         writer.release_write.notify_one();
         let error: Box<dyn std::error::Error> = store.remove(A.into(), 1, no_references()).await.unwrap_err().into();
         assert!(error.is::<PreambleCatalogCommittedUnknownError>());
         assert_eq!(store.snapshot(), snapshot(2, vec![]));
-        assert_eq!(catalog.disk().await, json!({"version":2,"revision":2,"preambles":[],"retiredPreambleIds":[A]}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":[A]}));
         assert_eq!(code(store.create(preamble(C), 2, no_references()).await.unwrap_err()), PreambleErrorCode::CATALOG_SAVE_UNKNOWN);
         let reopened = catalog.open().await;
         assert_eq!(reopened.snapshot(), store.snapshot());
@@ -505,7 +524,9 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
 async fn keeps_the_old_snapshot_authoritative_on_a_pre_rename_failure() {
     LocalSet::new().run_until(async {
         let catalog = Catalog::new();
-        let bytes = catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]})).await;
+        catalog.open().await;
+        let bytes=catalog.bytes().await;
         let writer = Rc::new(FaultWriter { rename: false, write_started: Notify::new(), release_write: Notify::new() });
         let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone()).await.unwrap();
         let before = store.snapshot();

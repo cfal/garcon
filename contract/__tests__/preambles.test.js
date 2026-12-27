@@ -188,6 +188,15 @@ describe('preamble contracts', () => {
     })).toBeNull();
   });
 
+  it('accepts empty text only for an unavailable entry', () => {
+    const entry = preamble(TEST_ID_ONE, { content: '', enabled: false });
+    const snapshot = { revision: 3, preambles: [entry], textErrors: { [TEST_ID_ONE]: 'Missing content.txt' } };
+    expect(normalizePreamblesSnapshot(snapshot)).toEqual(snapshot);
+    for (const textErrors of [undefined, {}, null, { [TEST_ID_ONE]: ' ' }]) {
+      expect(normalizePreamblesSnapshot({ ...snapshot, textErrors })).toBeNull();
+    }
+  });
+
   it('keeps the reasons for scripts that no longer work', () => {
     const snapshot = {
       revision: 2,

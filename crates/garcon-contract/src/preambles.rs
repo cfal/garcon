@@ -270,6 +270,13 @@ impl ScriptSource {
         self.0.library.as_ref().map_err(String::as_str)
     }
 
+    pub fn unavailable(reason: String) -> Self {
+        Self(Arc::new(ParsedScript {
+            source: "".into(),
+            library: Err(reason),
+        }))
+    }
+
     pub fn stored(source: &str) -> Self {
         source.parse().unwrap_or_else(|error| {
             Self(Arc::new(ParsedScript {
@@ -380,6 +387,8 @@ pub struct Preamble {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PreamblesSnapshot {
+    #[serde(default, rename = "textErrors")]
+    pub text_errors: BTreeMap<String, String>,
     pub revision: u64,
     pub preambles: Vec<Preamble>,
 }
@@ -391,12 +400,17 @@ impl Serialize for PreamblesSnapshot {
             .iter()
             .filter_map(|preamble| Some((&preamble.id, preamble.definition.script_error()?)))
             .collect();
-        let mut snapshot = serializer
-            .serialize_struct("PreamblesSnapshot", 2 + usize::from(!errors.is_empty()))?;
+        let mut snapshot = serializer.serialize_struct(
+            "PreamblesSnapshot",
+            2 + usize::from(!errors.is_empty()) + usize::from(!self.text_errors.is_empty()),
+        )?;
         snapshot.serialize_field("revision", &self.revision)?;
         snapshot.serialize_field("preambles", &self.preambles)?;
         if !errors.is_empty() {
             snapshot.serialize_field("scriptErrors", &errors)?;
+        }
+        if !self.text_errors.is_empty() {
+            snapshot.serialize_field("textErrors", &self.text_errors)?;
         }
         snapshot.end()
     }
@@ -760,7 +774,9 @@ struct PreambleCatalog {
     #[serde(rename = "preambles")]
     _preambles: serde::de::IgnoredAny,
     #[serde(default, rename = "scriptErrors")]
-    _script_errors: serde::de::IgnoredAny,
+    script_errors: BTreeMap<String, String>,
+    #[serde(default, rename = "textErrors")]
+    text_errors: BTreeMap<String, String>,
 }
 
 pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> {
@@ -773,7 +789,32 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     let mut ids = HashSet::new();
     let mut snippet_names = HashSet::new();
     for item in items {
-        let preamble = normalize_stored_preamble(item)?;
+        let preamble = if let Some(message) = catalog.text_errors.get(item["id"].as_str()?) {
+            if message.trim().is_empty()
+                || item["enabled"] != false
+                || item["content"] != ""
+                || item.get("script").is_some()
+            {
+                return None;
+            }
+            let mut row = item.clone();
+            row["content"] = "unavailable".into();
+            let mut preamble = normalize_stored_preamble(&row)?;
+            preamble.definition.content.clear();
+            preamble
+        } else if item["script"] == "" {
+            let reason = catalog.script_errors.get(item["id"].as_str()?)?;
+            if item["enabled"] != false || reason.trim().is_empty() {
+                return None;
+            }
+            let mut row = item.clone();
+            row["script"] = "unavailable".into();
+            let mut preamble = normalize_stored_preamble(&row)?;
+            preamble.definition.script = Some(ScriptSource::unavailable(reason.clone()));
+            preamble
+        } else {
+            normalize_stored_preamble(item)?
+        };
         if !ids.insert(preamble.id.clone())
             || preamble
                 .definition
@@ -785,7 +826,11 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
         }
         preambles.push(preamble);
     }
+    if !catalog.text_errors.keys().all(|id| ids.contains(id)) {
+        return None;
+    }
     Some(PreamblesSnapshot {
+        text_errors: catalog.text_errors,
         revision: catalog.revision.get(),
         preambles,
     })
@@ -879,6 +924,7 @@ mod tests {
         assert!(error.contains("removed_call"), "{error}");
 
         let snapshot = PreamblesSnapshot {
+            text_errors: Default::default(),
             revision: 3,
             preambles: vec![preamble],
         };

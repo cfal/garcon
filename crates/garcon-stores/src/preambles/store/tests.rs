@@ -398,7 +398,7 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
             let workspace = root.path().to_str().unwrap();
             let store = PreambleStore::open(workspace).await.unwrap();
             let migrated = json::parse(&fs::read_to_string(&path).await.unwrap()).unwrap();
-            assert_eq!(json::as_number(&migrated["version"]), Some(2.0));
+            assert_eq!(json::as_number(&migrated["version"]), Some(3.0));
             assert_eq!(migrated["retiredPreambleIds"], json!([]));
             assert_eq!(store.snapshot().revision, 42);
             assert_eq!(store.snapshot().preambles[0], original);
@@ -902,3 +902,5 @@ async fn change_listeners_can_revalidate_pinned_roles_against_the_published_cata
         })
         .await;
 }
+mod conversion;
+mod recovery;
