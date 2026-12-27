@@ -784,6 +784,34 @@ describe('native passthrough geometry', () => {
 		}
 	});
 
+	it.each(['timer', 'scrollend'])('opens only the clipped scrolling pane until %s', trigger => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const box = attach('<div style="overflow:hidden"><section><input></section></div>');
+		const pane = box.querySelector('section')!;
+		const input = box.querySelector('input')!;
+		let top = 80;
+		vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 300, 150));
+		vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, -20, 400, 200));
+		vi.spyOn(input, 'getBoundingClientRect').mockImplementation(() => new DOMRect(220, top, 60, 20));
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(input);
+		const policy = nativePolicy();
+		try {
+			const original = policy.flush();
+			top = 30;
+			pane.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenLastCalledWith([
+				{ x: 200, y: 0, width: 300, height: 150 }, ...original,
+			]);
+			pane.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenCalledTimes(2);
+			if (trigger === 'timer') vi.advanceTimersByTime(250);
+			else pane.dispatchEvent(new Event('scrollend'));
+			expect(policy.flush()).toEqual([{ x: 220, y: 30, width: 60, height: 20 }]);
+		} finally {
+			policy.dispose();
+		}
+	});
+
 	it.each(['timer', 'scrollend'])('clears stale input geometry immediately and republishes on %s', trigger => {
 		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		const input = attach('<input>');

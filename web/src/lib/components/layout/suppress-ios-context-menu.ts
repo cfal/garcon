@@ -108,8 +108,7 @@ function exposed(rect: NativePointerRect, visible: (hit: Element) => boolean): b
 	return probe(x + 4, y + 4) || probe(right, y + 4) || probe(x + 4, bottom) || probe(right, bottom);
 }
 
-function publishPointerPolicy(): void {
-	const rects: NativePointerRect[] = [];
+function createPointerClipper() {
 	const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
 	const clips = new Map<Element, typeof viewport>();
 	function clipFor(element: Element | null): typeof viewport {
@@ -134,14 +133,22 @@ function publishPointerPolicy(): void {
 		return clip;
 	}
 
-	function add(rect: DOMRect, clip: typeof viewport, visible: (hit: Element) => boolean) {
+	return (rect: DOMRect, ancestor: Element | null): NativePointerRect | null => {
+		const clip = clipFor(ancestor);
 		const x = Math.max(clip.left, rect.left);
 		const y = Math.max(clip.top, rect.top);
 		const width = Math.min(clip.right, rect.right) - x;
 		const height = Math.min(clip.bottom, rect.bottom) - y;
-		if (!(width > 0 && height > 0)) return;
-		const candidate = { x, y, width, height };
-		if (exposed(candidate, visible)) rects.push(candidate);
+		return width > 0 && height > 0 ? { x, y, width, height } : null;
+	};
+}
+
+function publishPointerPolicy(): NativePointerRect[] {
+	const rects: NativePointerRect[] = [];
+	const clip = createPointerClipper();
+	function add(rect: DOMRect, ancestor: Element | null, visible: (hit: Element) => boolean) {
+		const candidate = clip(rect, ancestor);
+		if (candidate && exposed(candidate, visible)) rects.push(candidate);
 	}
 
 	function surface(element: Element) {
@@ -151,7 +158,7 @@ function publishPointerPolicy(): void {
 		const bounds = element.matches('a[href]') ? element.getClientRects() : [element.getBoundingClientRect()];
 		for (const rect of bounds) {
 			if (rects.length >= RECT_LIMIT) break;
-			add(rect, clipFor(element.parentElement), hit => element.contains(hit));
+			add(rect, element.parentElement, hit => element.contains(hit));
 		}
 	}
 
@@ -169,7 +176,7 @@ function publishPointerPolicy(): void {
 			if (!owner || owner.closest('[hidden], [inert]')) continue;
 			for (const rect of range.getClientRects()) {
 				if (rects.length >= RECT_LIMIT) break;
-				add(rect, clipFor(owner), hit => range.intersectsNode(hit));
+				add(rect, owner, hit => range.intersectsNode(hit));
 			}
 		}
 	}
@@ -180,11 +187,14 @@ function publishPointerPolicy(): void {
 		}
 	}
 	setNativePointerPolicy(rects);
+	return rects;
 }
 
 function bindPointerPolicy() {
 	const controller = new AbortController();
 	const { signal } = controller;
+	const scrolled = new Set<Element>();
+	let published: readonly NativePointerRect[] | null = null;
 	let frame: number | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const schedule = () => {
@@ -193,7 +203,8 @@ function bindPointerPolicy() {
 			frame = undefined;
 			clearTimeout(timer);
 			timer = undefined;
-			publishPointerPolicy();
+			scrolled.clear();
+			published = publishPointerPolicy();
 		});
 	};
 	const settle = () => {
@@ -209,14 +220,29 @@ function bindPointerPolicy() {
 		if (targetElement(event.target)?.closest(PASSTHROUGH_SELECTOR) ||
 			targetElement(event.relatedTarget)?.closest(PASSTHROUGH_SELECTOR)) schedule();
 	}, capture);
-	const throttle = (invalidate = false) => {
-		if (invalidate) setNativePointerPolicy(null);
+	const throttle = () => {
 		if (frame === undefined && timer === undefined) timer = setTimeout(settle, 250);
 	};
-	window.addEventListener('scroll', () => throttle(true), capture);
+	window.addEventListener('scroll', ({ target }) => {
+		if (!(target instanceof Element) || target === document.documentElement || target === document.body) {
+			scrolled.clear();
+			published = null;
+			setNativePointerPolicy(null);
+		} else if (published && !scrolled.has(target)) {
+			scrolled.add(target);
+			const clip = createPointerClipper();
+			const scrollRects: NativePointerRect[] = [];
+			for (const element of scrolled) {
+				const rect = clip(element.getBoundingClientRect(), element.parentElement);
+				if (rect) scrollRects.push(rect);
+			}
+			setNativePointerPolicy([...scrollRects, ...published].slice(0, RECT_LIMIT));
+		}
+		throttle();
+	}, capture);
 	window.addEventListener('scrollend', settle, capture);
 	window.addEventListener('resize', schedule, { signal });
-	const observer = new MutationObserver(() => throttle(false));
+	const observer = new MutationObserver(throttle);
 	observer.observe(document.body, {
 		childList: true, subtree: true, attributes: true,
 		attributeFilter: ['hidden', 'inert', 'open', 'class', 'style', 'contenteditable'],
@@ -227,6 +253,8 @@ function bindPointerPolicy() {
 		observer.disconnect();
 		clearTimeout(timer);
 		if (frame !== undefined) cancelAnimationFrame(frame);
+		scrolled.clear();
+		published = null;
 		setNativePointerPolicy(null);
 	};
 }
