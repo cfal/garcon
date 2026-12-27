@@ -51,6 +51,10 @@ struct PreamblesFile {
     revision: u64,
     preambles: Vec<Preamble>,
     retired_preamble_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_retired_count: Option<usize>,
+    #[serde(skip)]
+    read_only: bool,
 }
 
 impl Default for PreamblesFile {
@@ -61,6 +65,8 @@ impl Default for PreamblesFile {
             revision: 0,
             preambles: Vec::new(),
             retired_preamble_ids: Vec::new(),
+            legacy_retired_count: None,
+            read_only: false,
         }
     }
 }
@@ -133,6 +139,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     if raw.keys().any(|key| match key.as_str() {
         "version" | "revision" | "preambles" => false,
         "retiredPreambleIds" => migrated,
+        "legacyRetiredCount" => version.and_then(json::as_number) != Some(3.0),
         _ => true,
     }) {
         return Err("preambles.json is invalid".into());
@@ -149,7 +156,22 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     } else {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
+    let legacy_retired_count = if version.and_then(json::as_number) == Some(2.0) {
+        (!retired_preamble_ids.is_empty()).then_some(retired_preamble_ids.len())
+    } else {
+        raw.get("legacyRetiredCount")
+            .map(|v| {
+                json::as_number(v)
+                    .and_then(JsSafeU64::from_f64)
+                    .and_then(|n| usize::try_from(n.get()).ok())
+                    .filter(|&n| n <= retired_preamble_ids.len())
+                    .ok_or("Invalid legacy retired count")
+            })
+            .transpose()?
+    };
     let file = PreamblesFile {
+        legacy_retired_count,
+        read_only: false,
         broken: Default::default(),
         version: FILE_VERSION,
         revision,
@@ -339,7 +361,7 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                let file = if json::as_number(&value["version"]) == Some(3.0) {
+                let mut file = if json::as_number(&value["version"]) == Some(3.0) {
                     files::restore(&path, &mut value, writer.as_ref()).await?
                 } else {
                     parse_file(&value)?
@@ -349,9 +371,17 @@ impl PreambleStore {
                         "preambles.json contains an invalid combined preamble composition".into(),
                     );
                 }
-                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"]) {
-                    files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
-                        .await?;
+                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"])
+                    && let Err(error) =
+                        files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
+                            .await
+                {
+                    if matches!(error, StoreError::Message(_)) {
+                        return Err(error);
+                    }
+                    file.read_only = true;
+                    use garcon_base::log::{Logger, create_logger};
+                    create_logger("preambles").warn(&format!("Could not convert preambles.json. Using the original catalog read-only: {error}"));
                 }
                 file
             }
@@ -633,6 +663,9 @@ impl PreambleStore {
             .mutate_with_retention(
                 expected_revision,
                 move |draft| {
+                    if draft.read_only {
+                        return Err(PreamblePolicy::unknown_durability_error());
+                    }
                     change(draft)?;
                     if let Some(name) = duplicate_short_name(&draft.preambles) {
                         return Err(PreambleDomainError::new(

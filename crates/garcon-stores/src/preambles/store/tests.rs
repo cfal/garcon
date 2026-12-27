@@ -904,3 +904,4 @@ async fn change_listeners_can_revalidate_pinned_roles_against_the_published_cata
 }
 mod conversion;
 mod recovery;
+mod startup;

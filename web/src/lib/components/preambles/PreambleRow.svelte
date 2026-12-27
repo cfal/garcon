@@ -40,6 +40,8 @@
 		onEnabledChange,
 	}: Props = $props();
 
+	const active = $derived(preamble.enabled && !textError && !scriptError);
+
 	function projectPathBadgeLabel(count: number): string {
 		if (count === 1) return m.preambles_project_path_badge_singular();
 		return m.preambles_project_path_badge_plural({ count });
@@ -53,7 +55,7 @@
 
 <article
 	data-slot="preamble-row"
-	class="rounded-md border border-border p-3 transition-colors {preamble.enabled
+	class="rounded-md border border-border p-3 transition-colors {active
 		? 'bg-card'
 		: 'bg-muted/30'}"
 >
@@ -76,7 +78,7 @@
 						{projectPathBadgeLabel(preamble.scope.rules.length)}
 					</span>
 				{/if}
-				{#if !preamble.enabled}
+				{#if !active}
 					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
 						{m.preambles_manual_only_badge()}
 					</span>
@@ -144,10 +146,10 @@
 		<div class="grid shrink-0 grid-cols-2 gap-1 sm:flex sm:items-center">
 			<Switch
 				class="col-span-2 mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1"
-				checked={preamble.enabled}
+				checked={active}
 				disabled={disabled || Boolean(scriptError || textError)}
 				onCheckedChange={onEnabledChange}
-				aria-label={preamble.enabled
+				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
 					: m.preambles_include_by_default_toggle({ title: preamble.title })}
 			/>

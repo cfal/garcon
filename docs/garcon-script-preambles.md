@@ -204,7 +204,16 @@ files in place so Garcon can finish an interrupted save on restart.
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
 the permissions of the workspace folder. Restrict access to that folder.
 
-Edit body files only while Garcon is stopped. On restart, valid edits update
-the hash and advance the catalog revision. If a file is missing or invalid,
+Edit body files only while Garcon is stopped. On restart, a changed body advances
+the catalog revision even if Garcon cannot use it. If the combined text is too
+long, Garcon checks enabled entries in order and skips each one that does
+not fit. If a file is missing or invalid,
 the row shows the problem and the preamble stays off. Its name remains
 reserved. Save a replacement in that row to repair it without changing its ID.
+The editor remembers whether the preamble was enabled before the error.
+
+If Garcon cannot confirm a catalog write or flush the workspace directory,
+it leaves preamble changes locked until restart. Check the controller log
+and fix the storage problem before restarting. After an interrupted change
+of kind, the previous file may remain. Garcon uses the kind in the catalog
+and leaves the other file for you to inspect.

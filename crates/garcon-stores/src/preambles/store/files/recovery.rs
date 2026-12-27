@@ -4,7 +4,6 @@ use garcon_contract::preambles::ScriptSource;
 #[derive(Debug, Clone)]
 pub(in crate::preambles::store) struct Broken {
     pub(super) digest: String,
-    pub(super) enabled: bool,
     pub(in crate::preambles::store) text_error: Option<String>,
 }
 
@@ -46,32 +45,44 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
     Ok(records)
 }
 
-async fn resolve(path: &Path, id: &str, record: &Record) -> Result<String> {
+async fn resolve(path: &Path, id: &str, record: &Record, writable: bool) -> Result<Loaded> {
     let dir = folder(path, id, false)
         .await?
         .ok_or("Missing preamble folder")?;
     let body = Body::new(&dir, &record.kind);
+    if metadata(&body.other).await?.is_some()
+        || metadata(&body.other.with_added_extension("new"))
+            .await?
+            .is_some()
+    {
+        create_logger("preambles").warn(&format!(
+            "Leaving files of the other kind in preamble folder {id}"
+        ));
+    }
     let current = read(&body.current).await;
-    if current.as_ref().is_ok_and(|t| hash(t) == record.digest) {
-        remove(&body.pending).await.unwrap_or_else(warn);
-    } else if regular(&body.pending).await? {
-        let pending = read(&body.pending).await?;
-        if hash(&pending) == record.digest {
-            body.finish().await?;
-            remove(&body.other).await.unwrap_or_else(warn);
-            return Ok(pending);
+    let matches = current
+        .as_ref()
+        .is_ok_and(|file| file.digest == record.digest);
+    if !matches
+        && let Ok(pending) = read(&body.pending).await
+        && pending.digest == record.digest
+        && pending.text.is_ok()
+    {
+        if writable {
+            body.finish().await.unwrap_or_else(warn);
         }
+        return Ok(pending);
     }
     let text = current?;
-    remove(&body.other).await.unwrap_or_else(warn);
+    if writable {
+        remove(&body.pending).await.unwrap_or_else(warn);
+    }
     Ok(text)
 }
 
 fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: String) {
     let entry = &mut file.preambles[index];
     let definition = &mut entry.definition;
-    let enabled = definition.enabled;
-    definition.enabled = false;
     definition.content.clear();
     let text_error = if record.kind == "script" {
         definition.script = Some(ScriptSource::unavailable(reason));
@@ -83,7 +94,6 @@ fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: Stri
         entry.id.clone(),
         Broken {
             digest: record.digest.clone(),
-            enabled,
             text_error,
         },
     );
@@ -106,54 +116,71 @@ pub(in crate::preambles::store) async fn restore(
     value: &mut Value,
     writer: &dyn AtomicBytesWriter,
 ) -> Result<PreamblesFile> {
-    let records = metadata_rows(value)?;
+    let mut records = metadata_rows(value)?;
     let mut file = parse_file(value)?;
-    let mut edited = Vec::new();
-    for (index, record) in records.iter().enumerate() {
+    if let Err(error) = sync_directory(containing_dir(path)).await {
+        warn(error);
+        file.read_only = true;
+    }
+    let mut changed = false;
+    for (index, record) in records.iter_mut().enumerate() {
         let id = &file.preambles[index].id;
-        let result = resolve(path, id, record).await.and_then(|text| {
-            let changed = hash(&text) != record.digest;
-            let entry = load_entry(&mut value["preambles"][index], record, text)?;
-            Ok((entry, changed))
-        });
-        match result {
-            Ok((mut entry, changed)) => {
-                if changed {
-                    edited.push((index, entry.definition.enabled));
-                    entry.definition.enabled = false;
+        let result = resolve(path, id, record, !file.read_only)
+            .await
+            .and_then(|loaded| {
+                if loaded.digest != record.digest {
+                    changed = true;
+                    record.digest = loaded.digest;
                 }
-                file.preambles[index] = entry;
-            }
+                load_entry(&mut value["preambles"][index], record, loaded.text?)
+            });
+        match result {
+            Ok(entry) => file.preambles[index] = entry,
             Err(e) => disable(&mut file, index, record, e.to_string()),
         }
     }
-    let mut changed = false;
-    for (index, enabled) in edited {
-        file.preambles[index].definition.enabled = enabled;
-        if matches!(composition_violation(&file.preambles), Ok(None)) {
-            changed = true;
-        } else {
-            disable(
-                &mut file,
-                index,
-                &records[index],
-                "This edit exceeds the combined preamble limit or contains a reserved separator."
-                    .into(),
-            );
+    if !matches!(composition_violation(&file.preambles), Ok(None)) {
+        for (index, record) in records.iter().enumerate() {
+            if file.preambles[index].definition.enabled
+                && !matches!(composition_violation(&file.preambles[..=index]), Ok(None))
+            {
+                disable(
+                    &mut file,
+                    index,
+                    record,
+                    "This preamble exceeds the combined limit or contains a reserved separator."
+                        .into(),
+                );
+            }
         }
     }
-    if changed {
-        if file.revision == crate::revisioned_catalog::MAX_REVISION {
-            return Err(PreamblePolicy::revision_exhausted_error());
-        }
-        file.revision += 1;
-        let bytes = file.byte_payload()?;
-        writer
-            .write_bytes(path, &bytes)
-            .await
-            .map_err(map_catalog_write_error::<PreamblePolicy>)?;
+    if changed
+        && !file.read_only
+        && let Err(error) = save_edits(path, writer, &mut file).await
+    {
+        file.read_only = true;
+        create_logger("preambles").warn(&format!("Cannot save edits to preambles.json: {error}"));
     }
     Ok(file)
+}
+
+async fn save_edits(
+    path: &Path,
+    writer: &dyn AtomicBytesWriter,
+    file: &mut PreamblesFile,
+) -> Result<()> {
+    if file.revision == crate::revisioned_catalog::MAX_REVISION {
+        return Err(PreamblePolicy::revision_exhausted_error());
+    }
+    file.revision += 1;
+    let bytes = file.byte_payload()?;
+    if bytes.len() > PREAMBLES_FILE_MAX_BYTES {
+        return Err("Edited preambles.json would exceed the maximum file size".into());
+    }
+    writer
+        .write_bytes(path, &bytes)
+        .await
+        .map_err(map_catalog_write_error::<PreamblePolicy>)
 }
 
 pub(in crate::preambles::store) async fn inspect(
@@ -171,13 +198,16 @@ pub(in crate::preambles::store) async fn inspect(
     let retired: HashSet<_> = file
         .retired_preamble_ids
         .iter()
+        .skip(file.legacy_retired_count.unwrap_or_default())
         .map(String::as_str)
         .collect();
     while let Ok(Some(item)) = entries.next_entry().await {
         let name = item.file_name();
         let id = name.to_string_lossy();
         if retired.contains(id.as_ref()) {
-            retire(path, &id).await.unwrap_or_else(warn);
+            if !file.read_only {
+                retire(path, &id).await.unwrap_or_else(warn);
+            }
         } else if !file.preambles.iter().any(|p| p.id == id) {
             if is_preamble_id(&Value::String(id.to_string()))
                 && occupied_folder(&item.path()).await.unwrap_or(true)
@@ -195,5 +225,5 @@ async fn occupied_folder(path: &Path) -> io::Result<bool> {
     if !directory(path, false).await? {
         return Ok(false);
     }
-    Ok(regular(&path.join("content.txt")).await? || regular(&path.join("script.py")).await?)
+    Ok(fs::read_dir(path).await?.next_entry().await?.is_some())
 }

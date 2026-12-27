@@ -312,6 +312,51 @@ describe('preambles', () => {
     });
   });
 
+  test('unavailable text stays selected but cannot be added to a chat or schedule', async () => {
+    await withIntegrationFixture('missing-preamble-text', async (fixture) => {
+      const entry = preambleByTitle(await createPreamble(fixture, {
+        enabled: true, title: 'Temporary instructions', content: 'Original', scope: { type: 'global' },
+      }), 'Temporary instructions');
+      const agent = fixture.directAgents.openAi;
+      const chatId = fixture.newChatId();
+      const started = await fixture.client.startDirectChat({
+        chatId, agent, projectPath: fixture.executionDirs.project, content: 'First turn',
+      });
+      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+      await writeFile(join(fixture.dirs.workspace, 'preambles', entry.id, 'content.txt'), '');
+      await fixture.restartGarcon();
+      const { client } = fixture;
+      const { target, save } = selectionApi(fixture, chatId);
+      expect((await target()).selection.orderedPreambleIds).toContain(entry.id);
+      const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+      expect(catalog.textErrors?.[entry.id]).toBeTruthy();
+      expect(preambleByTitle(catalog, entry.title).enabled).toBeTrue();
+      await save([]);
+      const refused = { status: 422, body: { errorCode: 'PREAMBLE_SELECTION_COMPOSITION_INVALID' } };
+      const orderedPreambleIds = [entry.id];
+      expect(await rejectionOf(save(orderedPreambleIds))).toMatchObject(refused);
+      expect(await rejectionOf(client.startDirectChat({
+        chatId: fixture.newChatId(), agent, projectPath: fixture.executionDirs.project,
+        content: 'New chat', orderedPreambleIds,
+      }))).toMatchObject(refused);
+      expect(await rejectionOf(client.createScheduledPrompt({
+        expectedRevision: (await client.getScheduledPrompts()).revision,
+        scheduledPrompt: {
+          schedule: { type: 'once', runAtUtc: nextScheduledRun() },
+          target: {
+            type: 'new-chat', executorId: client.executorId, agentId: agent.agentId,
+            projectPath: fixture.executionDirs.project, model: agent.provider.model,
+            apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
+            modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none',
+            agentSettingsById: { [agent.agentId]: agent.agentSettings }, tags: [],
+            preambleChoice: { mode: 'explicit', orderedPreambleIds },
+          },
+          prompt: 'Scheduled turn',
+        },
+      }))).toMatchObject(refused);
+    });
+  }, 60_000);
+
   test('[TLV5-PREAMBLE.03-SERVER-01] applies ordered current preambles once at every boundary', async () => {
     await withIntegrationFixture('preambles', async (fixture) => {
       const nestedProject = join(fixture.dirs.project, 'nested');

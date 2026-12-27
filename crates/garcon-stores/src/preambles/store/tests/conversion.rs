@@ -117,7 +117,8 @@ async fn failed_directory_flush_leaves_conversion_repeatable() {
             serde_json::to_vec(&json!({"version":1,"revision":19,"preambles":entries()})).unwrap();
         fs::write(&catalog, &raw).await.unwrap();
         let failure = fail_next_directory_sync(&root.path().join(name));
-        assert!(PreambleStore::open(root.path()).await.is_err());
+        let store = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(store.snapshot().preambles, entries());
         drop(failure);
         assert_eq!(fs::read(catalog).await.unwrap(), raw);
         let restored = PreambleStore::open(root.path()).await.unwrap();

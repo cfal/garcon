@@ -29,7 +29,7 @@ async fn missing_text_is_isolated_reserved_and_repairable() {
                 garcon_contract::preambles::normalize_preambles_snapshot(&wire).unwrap(),
                 store.snapshot()
             );
-            assert_eq!(wire["preambles"][0]["enabled"], false);
+            assert_eq!(wire["preambles"][0]["enabled"], true);
             assert!(store.get_by_snippet_short_name("example").is_some());
             store
                 .reorder(vec![REMOTE.into(), LOCAL.into()], 2, no_references())
@@ -90,7 +90,7 @@ async fn manual_edit_raises_revision_once() {
 }
 
 #[tokio::test]
-async fn invalid_manual_edits_leave_original_settings_and_hash_untouched() {
+async fn invalid_manual_edits_preserve_settings_and_advance_revision() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -106,7 +106,7 @@ async fn invalid_manual_edits_leave_original_settings_and_hash_untouched() {
                 .await
                 .unwrap();
             let catalog = root.path().join("preambles.json");
-            let before = fs::read(&catalog).await.unwrap();
+            let mut revision = 2;
             let path = root
                 .path()
                 .join("preambles")
@@ -123,7 +123,14 @@ async fn invalid_manual_edits_leave_original_settings_and_hash_untouched() {
                 let store = PreambleStore::open(root.path()).await.unwrap();
                 assert_eq!(store.snapshot().preambles[0], first);
                 assert!(store.snapshot().text_errors.contains_key(REMOTE));
-                assert_eq!(fs::read(&catalog).await.unwrap(), before);
+                let list: Value = json::from_slice(&fs::read(&catalog).await.unwrap()).unwrap();
+                assert_eq!(list["preambles"][1]["enabled"], true);
+                assert!(store.revision() > revision);
+                revision = store.revision();
+                assert_eq!(
+                    PreambleStore::open(root.path()).await.unwrap().revision(),
+                    revision
+                );
             }
         })
         .await;
