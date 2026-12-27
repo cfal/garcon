@@ -207,8 +207,9 @@ the permissions of the workspace folder. Restrict access to that folder.
 Edit body files only while Garcon is stopped. On restart, a changed body advances
 the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
-not fit. The editor still shows its text. Shorten the text or turn off other
-preambles and restart Garcon. Existing chats and schedules keep their selections
+not fit. The editor keeps the text or Python source. Shorten it and save
+to use it immediately. You can also switch it off in the editor, or turn off
+other preambles and restart Garcon. Existing chats and schedules keep their selections
 and run without unavailable text. New selections cannot include it.
 
 If a file is missing or invalid,

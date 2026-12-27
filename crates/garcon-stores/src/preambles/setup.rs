@@ -16,7 +16,7 @@ pub async fn initialize_preamble_store(
     for preamble in store.snapshot().preambles {
         if let Some(error) = preamble.definition.script_error() {
             create_logger("preambles").warn(&format!(
-                "The script of preamble \"{}\" does not work with this version of Garcon and stays off until it is edited: {error}",
+                "The script of preamble \"{}\" is unavailable. {error}",
                 preamble.definition.title
             ));
         }

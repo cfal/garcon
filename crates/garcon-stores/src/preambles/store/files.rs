@@ -180,7 +180,7 @@ async fn stage(
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
         if old.map(source) == Some((kind, text))
-            && before.broken.contains_key(&entry.id) == after.broken.contains_key(&entry.id)
+            && (!text.is_empty() || after.broken.contains_key(&entry.id))
         {
             continue;
         }

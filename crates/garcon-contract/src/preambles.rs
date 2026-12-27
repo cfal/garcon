@@ -270,9 +270,9 @@ impl ScriptSource {
         self.0.library.as_ref().map_err(String::as_str)
     }
 
-    pub fn unavailable(reason: String) -> Self {
+    pub fn unavailable(source: &str, reason: String) -> Self {
         Self(Arc::new(ParsedScript {
-            source: "".into(),
+            source: source.into(),
             library: Err(reason),
         }))
     }
@@ -802,15 +802,17 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
             } else {
                 normalize_stored_preamble(item)?
             }
-        } else if item["script"] == "" {
-            let reason = catalog.script_errors.get(item["id"].as_str()?)?;
+        } else if let Some(reason) = catalog.script_errors.get(item["id"].as_str()?) {
+            let source = item["script"].as_str()?;
             if reason.trim().is_empty() {
                 return None;
             }
             let mut row = item.clone();
-            row["script"] = "unavailable".into();
+            if source.is_empty() {
+                row["script"] = "unavailable".into();
+            }
             let mut preamble = normalize_stored_preamble(&row)?;
-            preamble.definition.script = Some(ScriptSource::unavailable(reason.clone()));
+            preamble.definition.script = Some(ScriptSource::unavailable(source, reason.clone()));
             preamble
         } else {
             normalize_stored_preamble(item)?

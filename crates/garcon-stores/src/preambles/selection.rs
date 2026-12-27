@@ -93,7 +93,12 @@ fn resolve_entries<T>(
             None => PreambleSelectionUnavailableReason::Missing,
             Some((preamble, _))
                 if catalog.text_errors.contains_key(&preamble.id)
-                    || !preamble_scope_matches(preamble, canonical_project_path, executor_id) =>
+                    || preamble.definition.script_error().is_some() =>
+            {
+                PreambleSelectionUnavailableReason::Missing
+            }
+            Some((preamble, _))
+                if !preamble_scope_matches(preamble, canonical_project_path, executor_id) =>
             {
                 PreambleSelectionUnavailableReason::OutOfScope
             }
@@ -252,7 +257,7 @@ fn select_scripts(
         let library = source.library().map_err(|error| {
             let title = entry.map_or(id, |entry| entry.definition.title.as_str());
             invalid_selection(format!(
-                "The script of preamble \"{title}\" does not work with this version of Garcon: {error}"
+                "The script of preamble \"{title}\" is unavailable. {error}"
             ))
         })?;
         bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {

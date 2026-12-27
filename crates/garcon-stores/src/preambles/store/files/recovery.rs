@@ -1,4 +1,5 @@
 use super::*;
+use crate::preambles::catalog_budget::Violation;
 use garcon_contract::preambles::ScriptSource;
 
 #[derive(Debug, Clone)]
@@ -49,7 +50,6 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
 pub(super) enum Resolution {
     Current(io::Result<Loaded>),
     Finish(Loaded),
-    HandEdit(io::Result<Loaded>),
 }
 
 impl Body {
@@ -60,7 +60,7 @@ impl Body {
         }
         match read(&self.pending).await {
             Ok(pending) if pending.digest == digest => Ok(Resolution::Finish(pending)),
-            Ok(_) => Ok(Resolution::HandEdit(current)),
+            Ok(_) => Ok(Resolution::Current(current)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Resolution::Current(current)),
             Err(e) => Err(e),
         }
@@ -87,19 +87,13 @@ async fn resolve(
         ));
     }
     match body.resolve(&record.digest).await? {
-        Resolution::Current(current) => {
-            if writable {
-                remove(&body.pending).await.unwrap_or_else(warn);
-            }
-            Ok((current?, None))
-        }
         Resolution::Finish(pending) => {
             if writable {
                 body.finish().await.unwrap_or_else(warn);
             }
             Ok((pending, None))
         }
-        Resolution::HandEdit(current) => Ok((current?, Some(body.pending))),
+        Resolution::Current(current) => Ok((current?, Some(body.pending))),
     }
 }
 
@@ -108,7 +102,8 @@ fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: Stri
     let definition = &mut entry.definition;
     let preserved = std::mem::take(&mut definition.content);
     let text_error = if record.kind == "script" {
-        definition.script = Some(ScriptSource::unavailable(reason));
+        let source = definition.script.as_deref().unwrap_or_default();
+        definition.script = Some(ScriptSource::unavailable(source, reason));
         None
     } else {
         Some(reason)
@@ -160,7 +155,9 @@ pub(in crate::preambles::store) async fn restore(
                     record.digest = loaded.digest;
                 }
                 let entry = load_entry(&mut value["preambles"][index], record, loaded.text?)?;
-                discard.extend(pending);
+                if entry.definition.script_error().is_none() {
+                    discard.extend(pending);
+                }
                 Ok(entry)
             });
         match result {
@@ -168,27 +165,14 @@ pub(in crate::preambles::store) async fn restore(
             Err(e) => {
                 create_logger("preambles").warn(&format!("Preamble {id} is unavailable. {e}"));
                 file.preambles[index].definition.content.clear();
+                file.preambles[index].definition.script = None;
                 disable(&mut file, index, record, e.to_string());
             }
         }
     }
-    if !matches!(composition_violation(&file.preambles), Ok(None)) {
-        for (index, record) in records.iter().enumerate() {
-            if file.preambles[index].definition.enabled
-                && !matches!(composition_violation(&file.preambles[..=index]), Ok(None))
-            {
-                disable(
-                    &mut file,
-                    index,
-                    record,
-                    "The combined preamble text is too long. Shorten it or turn off other preambles, then restart Garcon."
-                        .into(),
-                );
-            }
-        }
-    }
-    if changed && file.read_only.is_none() {
-        if let Err(error) = save_edits(path, writer, &mut file).await {
+    check_composition(&mut file, &records);
+    if file.read_only.is_none() {
+        if changed && let Err(error) = save_edits(path, writer, &mut file).await {
             file.freeze(format!("Cannot save edits to {}. {error}", path.display()));
         } else {
             for pending in discard {
@@ -197,6 +181,26 @@ pub(in crate::preambles::store) async fn restore(
         }
     }
     Ok(file)
+}
+
+fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
+    if matches!(composition_violation(&file.preambles), Ok(None)) {
+        return;
+    }
+    for (index, record) in records.iter().enumerate() {
+        if !file.preambles[index].definition.enabled {
+            continue;
+        }
+        let reason = match composition_violation(&file.preambles[..=index]) {
+            Ok(None) => continue,
+            Ok(Some(Violation::CombinedLimit { .. })) =>
+                "The combined preamble text is too long. Shorten this preamble to use it immediately, or turn off other preambles and restart Garcon.".into(),
+            Ok(Some(Violation::FileContextSeparator { .. })) =>
+                "The combined preamble text contains a reserved separator. Edit this preamble to remove it.".into(),
+            Err(error) => error.to_string(),
+        };
+        disable(file, index, record, reason);
+    }
 }
 
 async fn save_edits(

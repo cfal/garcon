@@ -464,3 +464,110 @@ async fn oversized_body_changes_are_detected_by_metadata() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn invalid_current_never_discards_the_only_readable_pending_text() {
+    LocalSet::new()
+        .run_until(async {
+            for invalid in [b"".as_slice(), &[0xff]] {
+                let root = Workspace::create().await;
+                fs::write(root.file("content.txt"), invalid).await.unwrap();
+                fs::write(root.file("content.txt.new"), "Recover me")
+                    .await
+                    .unwrap();
+                for _ in 0..2 {
+                    assert!(root.open().await.snapshot().text_errors.contains_key(LOCAL));
+                    assert_eq!(
+                        fs::read_to_string(root.file("content.txt.new"))
+                            .await
+                            .unwrap(),
+                        "Recover me"
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
+    LocalSet::new()
+        .run_until(async {
+            for shorten in [false, true] {
+                let root = Workspace::create().await;
+                let mut script = preamble(REMOTE);
+                script.definition.content.clear();
+                let source = format!(
+                    "preamble(name='Example', groups={{'default': {{'guidance': '{}'}}}})",
+                    "x".repeat(32000)
+                );
+                script.definition.script = Some(source.parse().unwrap());
+                root.open()
+                    .await
+                    .create(script, 1, no_references())
+                    .await
+                    .unwrap();
+                fs::write(root.file("content.txt"), "y".repeat(32000))
+                    .await
+                    .unwrap();
+                let store = root.open().await;
+                let snapshot = store.snapshot();
+                let mut definition = snapshot.preambles[1].definition.clone();
+                assert_eq!(definition.script.as_deref(), Some(source.as_str()));
+                assert!(definition.script_error().unwrap().contains("combined"));
+                let decoded =
+                    garcon_contract::preambles::normalize_preambles_snapshot(&json!(snapshot))
+                        .unwrap();
+                assert_eq!(
+                    decoded.preambles[1].definition.script_error(),
+                    definition.script_error()
+                );
+                definition.enabled = shorten;
+                let expected = if shorten {
+                    source.replace(&"x".repeat(32000), "short")
+                } else {
+                    source
+                };
+                definition.script = Some(expected.parse().unwrap());
+                let _no_body_write = (!shorten).then(|| {
+                    fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE))
+                });
+                store
+                    .update(
+                        REMOTE.into(),
+                        definition,
+                        CatalogTimestamp::fixture(EPOCH),
+                        store.revision(),
+                        || Ok(()),
+                        no_references(),
+                    )
+                    .await
+                    .unwrap();
+                for saved in [store.snapshot(), root.open().await.snapshot()] {
+                    let entry = &saved.preambles[1].definition;
+                    assert_eq!(entry.enabled, shorten);
+                    assert_eq!(entry.script.as_deref(), Some(expected.as_str()));
+                    assert!(entry.script_error().is_none());
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reserved_separator_is_distinct_from_the_combined_limit() {
+    LocalSet::new()
+        .run_until(async {
+            let root = Workspace::create().await;
+            fs::write(
+                root.file("content.txt"),
+                "\nReferenced file contents from @file mentions:\n\nExample",
+            )
+            .await
+            .unwrap();
+            let snapshot = root.open().await.snapshot();
+            assert!(snapshot.text_errors[LOCAL].contains("reserved separator"));
+            assert!(!snapshot.text_errors[LOCAL].contains("too long"));
+        })
+        .await;
+}

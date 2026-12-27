@@ -739,6 +739,10 @@ fn unavailable_text_can_stay_selected_but_cannot_be_added() {
     let saved = selection(&[A]);
     let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
     assert!(resolved.eligible.is_empty());
+    assert_eq!(
+        resolved.unavailable[0].reason,
+        PreambleSelectionUnavailableReason::Missing
+    );
     assert_eq!(resolved.unavailable.len(), 1);
     assert!(validate_script_selection(&saved, &catalog, "/repo", None).is_err());
     assert!(

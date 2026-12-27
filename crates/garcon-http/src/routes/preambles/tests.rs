@@ -371,3 +371,22 @@ preamble(name="Example", version="1", description="Roles", groups={
         service.store.drain().await;
     }).await;
 }
+
+#[tokio::test]
+async fn read_only_preamble_catalog_reports_the_failed_flush_before_a_stale_revision() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let initial = service(root.path(), invalidations.clone()).await;
+        let (status, _) = request(&initial, Method::POST, PATH, json!({
+            "expectedRevision":0,"preamble":{"enabled":true,"title":"Example","content":"Original","scope":{"type":"global"}}
+        })).await;
+        assert!(status.is_success());
+        let _fault = fail_next_directory_sync(root.path());
+        let reopened = service(root.path(),invalidations).await;
+        let (status,body) = request(&reopened,Method::DELETE,PATH,json!({"expectedRevision":0,"id":ID})).await;
+        assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
+        let reason = body["error"].as_str().unwrap();
+        assert!(reason.contains("flush") && reason.contains("preambles.json"),"{body}");
+    }).await;
+}
