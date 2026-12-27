@@ -1,7 +1,7 @@
 # Garcon Native Preview
 
 Tauri 2 client for the existing Garcon web application. Bundle identifier:
-`com.garconcloud.garcon`.
+`com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
 server-entry page, not `web/build`, Bun, providers, or a local execution runtime.

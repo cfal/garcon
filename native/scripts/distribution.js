@@ -76,7 +76,7 @@ function validateApk(path, version) {
   const buildTools = resolve(sdk, 'build-tools/37.0.0');
   const fingerprint = apkSignerFingerprint(command([resolve(buildTools, 'apksigner'), 'verify', '--verbose', '--print-certs', path]));
   const metadata = command([resolve(buildTools, 'aapt'), 'dump', 'badging', path]);
-  if (!metadata.includes("package: name='com.garconcloud.garcon'") || !metadata.includes(`versionName='${version}'`)) {
+  if (!metadata.includes("package: name='com.garconcode.garcon'") || !metadata.includes(`versionName='${version}'`)) {
     throw new Error('APK identity/version mismatch');
   }
   if (!metadata.includes('application-debuggable')) throw new Error('Expected a debug APK, not a distribution build');
