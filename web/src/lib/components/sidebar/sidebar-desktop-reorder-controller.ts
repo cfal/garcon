@@ -1,74 +1,76 @@
 import {
 	dropTargetForElements,
 	monitorForElements,
-	type ElementEventBasePayload,
+	type ElementEventPayloadMap,
 } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
-import type { DropTargetRecord, Input } from '@atlaskit/pragmatic-drag-and-drop/types';
 import { isSidebarChatDragData, type SidebarChatDragData } from './sidebar-pragmatic-dnd';
 
-type DropHandler = (
-	source: SidebarChatDragData,
-	dropTargets: DropTargetRecord[],
-	input: Input,
-) => void;
-
-export function bindSidebarDesktopReorder(
-	viewport: HTMLElement,
-	options: {
-		instanceId: symbol;
-		canReorder(): boolean;
-		preview: DropHandler;
-		finish: DropHandler;
-	},
-): () => void {
-	const stopDropTarget = dropTargetForElements({
-		element: viewport,
-		canDrop: ({ source }) =>
-			options.canReorder() &&
-			isSidebarChatDragData(source.data) &&
-			source.data.instanceId === options.instanceId,
-	});
-	const relay =
-		(handle: DropHandler) =>
-		({ source, location }: ElementEventBasePayload): void => {
-			if (!isSidebarChatDragData(source.data)) return;
-			handle(source.data, location.current.dropTargets, location.current.input);
-		};
-	const stopMonitor = monitorForElements({
-		canMonitor: ({ source }) =>
-			isSidebarChatDragData(source.data) && source.data.instanceId === options.instanceId,
-		onDrag: relay(options.preview),
-		onDropTargetChange: relay(options.preview),
-		onDrop: relay(options.finish),
-	});
-	return () => {
-		stopMonitor();
-		stopDropTarget();
-	};
+export interface SidebarDragPointer {
+	x: number;
+	y: number;
+	live: boolean;
 }
 
-export function bindSidebarAutoScroll(
-	viewport: HTMLElement,
-	instanceId: symbol,
-	canReorder: () => boolean,
+export function bindSidebarDesktopReorder(
+	dropContainer: HTMLElement,
+	options: {
+		instanceId: symbol;
+		canReorder(chatId: string): boolean;
+		preview(pointer: SidebarDragPointer): void;
+		finish(source: SidebarChatDragData): void;
+	},
 ): () => void {
-	let disposed = false;
-	let cleanupAutoScroll: (() => void) | undefined;
-	void import('@atlaskit/pragmatic-drag-and-drop-auto-scroll/element').then(
-		({ autoScrollForElements }) => {
-			if (disposed) return;
-			cleanupAutoScroll = autoScrollForElements({
-				element: viewport,
-				canScroll: ({ source }) =>
-					canReorder() &&
-					isSidebarChatDragData(source.data) &&
-					source.data.instanceId === instanceId,
-				getAllowedAxis: () => 'vertical',
-			});
+	function accepts(data: unknown): data is SidebarChatDragData {
+		return isSidebarChatDragData(data) && data.instanceId === options.instanceId;
+	}
+	let started = false;
+	let pointer: SidebarDragPointer | null = null;
+	function move(next: SidebarDragPointer) {
+		if (pointer && pointer.x === next.x && pointer.y === next.y && pointer.live === next.live)
+			return;
+		pointer = next;
+		if (started) options.preview(next);
+	}
+	function reset() {
+		started = false;
+		pointer = null;
+	}
+	function currentPointer({ location }: ElementEventPayloadMap['onDrag']): SidebarDragPointer {
+		const { input, dropTargets } = location.current;
+		return {
+			x: input.clientX,
+			y: input.clientY,
+			live: dropTargets.some(({ element }) => element === dropContainer),
+		};
+	}
+	const stopDropTarget = dropTargetForElements({
+		element: dropContainer,
+		getData({ input }) {
+			move({ x: input.clientX, y: input.clientY, live: true });
+			return {};
 		},
-	);
+		getDropEffect: () => 'move',
+		canDrop: ({ source }) => accepts(source.data) && options.canReorder(source.data.chatId),
+	});
+	const stopMonitor = monitorForElements({
+		canMonitor: ({ source }) => accepts(source.data),
+		onDragStart() {
+			started = true;
+			if (pointer) options.preview(pointer);
+		},
+		onDropTargetChange(event) {
+			move(currentPointer(event));
+		},
+		onDrop(event) {
+			reset();
+			if (!accepts(event.source.data)) return;
+			options.preview(currentPointer(event));
+			options.finish(event.source.data);
+		},
+	});
 	return () => {
-		disposed = true;
-		cleanupAutoScroll?.();
+		reset();
+		stopMonitor();
+		stopDropTarget();
 	};
 }

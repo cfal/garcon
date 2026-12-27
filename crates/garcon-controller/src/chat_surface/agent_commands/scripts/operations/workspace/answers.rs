@@ -194,9 +194,7 @@ impl Operations {
                 details.push(if allow { "Allow once" } else { "Deny" }.into());
             }
         }
-        let exact = target
-            .binding(&self.scope.chats.ownership_revision())
-            .map_err(|_| stale())?;
+        let exact = target.binding(&()).map_err(|_| stale())?;
         let current = target.into_guard(self.scope.clone(), request.replaced.clone());
         let control = ChatTransientControlAction {
             server_instance_id: snapshot.server_instance_id,

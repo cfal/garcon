@@ -587,21 +587,48 @@ describe('sidebar back-to-top control', () => {
 		const sizer = list.querySelector<HTMLElement>('[data-sidebar-virtual-sizer]')!;
 		const height = Number.parseFloat(list.style.height);
 		expect(height).toBeGreaterThan(Number.parseFloat(sizer.style.height) + 1);
+		vi.useFakeTimers();
+		const source = list.querySelector<HTMLElement>('[data-sidebar-virtual-row]')!;
+		const transfer = new DataTransfer();
+		transfer.setDragImage = vi.fn();
+		const drag = async (type: string, y: number) => {
+			const event = new MouseEvent(type, {
+				bubbles: true,
+				cancelable: true,
+				clientX: 20,
+				clientY: y,
+			});
+			Object.defineProperty(event, 'dataTransfer', { value: transfer });
+			await fireEvent(source, event);
+			vi.advanceTimersByTime(80);
+			await tick();
+		};
+		const bounds = vi.spyOn(viewport, 'getBoundingClientRect');
 		async function resize(viewportHeight: number) {
+			viewport.scrollTop = 0;
+			bounds.mockReturnValue(new DOMRect(0, 0, 320, viewportHeight));
 			Object.defineProperties(viewport, {
 				clientHeight: { configurable: true, value: viewportHeight },
 				scrollHeight: { configurable: true, value: Math.max(height, viewportHeight) },
 			});
 			ResizeObserverHarness.emit(viewport, 320, viewportHeight);
 			await tick();
-			await vi.dynamicImportSettled();
-			return viewport.hasAttribute('data-auto-scrollable');
+			if (!source.dataset.sidebarDragMode) await drag('dragstart', 20);
+			await drag('dragover', Math.max(0, viewportHeight - 1));
+			return viewport.scrollTop;
 		}
-		expect(await resize(height)).toBe(false);
-		expect(await resize(height - 1)).toBe(true);
-		expect(await resize(0)).toBe(false);
-		expect(await resize(height - 1)).toBe(true);
-		expect(await resize(height)).toBe(false);
+		try {
+			expect(await resize(height)).toBe(0);
+			expect(source.dataset.sidebarDragMode).toBe('reorder');
+			expect(await resize(height - 1)).toBe(1);
+			expect(await resize(0)).toBe(0);
+			expect(await resize(height - 1)).toBe(1);
+			expect(await resize(height)).toBe(0);
+		} finally {
+			await drag('dragend', 20);
+			bounds.mockRestore();
+			vi.useRealTimers();
+		}
 	});
 
 	it('returns the scroll viewport to the top without losing keyboard focus', async () => {

@@ -289,6 +289,28 @@ async function expectReadable(fixture: IntegrationFixture, parent: string, text:
   expect((await client.listChats()).sessions.find(chat => chat.id === parent)?.title === 'Renamed').toBe(readable);
 }
 
+test('one session approval covers two reads across an unrelated chat creation', async () => {
+  await withIntegrationFixture('script-read-session', async fixture => {
+    const parent = fixture.newChatId();
+    const child = await finishedChild(fixture, directScriptRunner(fixture, parent, 'session read'), 'read');
+    await setExecutorScriptRules(fixture, { read_chats: 'ask', manage_chats: 'ask' });
+    const read = `rows = read_chat("${child.chat_id}")`;
+    const block = await blockAtRename(fixture, parent, [read, 'rename_chat("Between reads")', read]);
+    await block.decide(/^Read a window/, 'allow-session');
+    expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');
+    const chatId = fixture.newChatId();
+    const turn = await fixture.client.startDirectChat({
+      chatId, content: 'Unrelated chat', projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+    });
+    await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
+    await block.decide(/^rename_chat$/, 'allow-once');
+    await block.decide(/^rename_chat$/, 'allow-once');
+    expect(await block.result()).toMatchObject({ status: 'ok', effectCount: 2 });
+    await expectReadable(fixture, parent, 'Answer of the read child', true);
+    expect((await block.policy()).sessionGrants).toHaveLength(1);
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
 test('a revoked session approval hides what was read, also after the block deleted the source', async () => {
   await withIntegrationFixture('script-revoke-after-delete', async fixture => {
     const parent = fixture.newChatId();

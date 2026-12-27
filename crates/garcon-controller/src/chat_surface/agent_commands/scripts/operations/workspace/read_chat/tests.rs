@@ -208,9 +208,7 @@ impl Approval {
         captured: &TranscriptTarget,
         drift: impl Future<Output = ()>,
     ) -> Authorized {
-        let exact_digest = captured
-            .approval_digest(&fixture.registry, &fixture.input)
-            .unwrap();
+        let exact_digest = captured.binding(&fixture.input).unwrap();
         let operation = ScriptOperation {
             request_ordinal: 1,
             call_index: 0,
@@ -376,9 +374,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
             for drift in [Drift::Ownership, Drift::View, Drift::Incarnation] {
                 let fixture = Fixture::new(Some(BODY)).await;
                 let target = fixture.capture().await.unwrap();
-                let before = target
-                    .approval_digest(&fixture.registry, &fixture.input)
-                    .unwrap();
+                let before = target.binding(&fixture.input).unwrap();
                 let approval = Approval::new();
                 let authorized = approval
                     .approve(&fixture, &target, async {
@@ -400,12 +396,7 @@ async fn ownership_aba_and_view_or_ledger_replacement_during_approval_refuse_dis
                 )
                 .await
                 .unwrap();
-                assert_ne!(
-                    before,
-                    current
-                        .approval_digest(&fixture.registry, &fixture.input)
-                        .unwrap()
-                );
+                assert_ne!(before, current.binding(&fixture.input).unwrap());
                 let outcome = target
                     .read(
                         (&fixture.registry, &fixture.store),

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import { onMount } from 'svelte';
 	import SidebarRunDialog from './SidebarRunDialog.svelte';
@@ -33,7 +34,10 @@
 		chatListStatus: ChatListLoadStatus;
 		chatListError: string | null;
 		onRetry: () => Promise<void> | void;
+		dockSide?: ChatListDock;
 		isMobile?: boolean;
+		scrollContainerRef?: HTMLElement | null;
+		onDraggingChange?: (dragging: boolean) => void;
 		currentTime: Date;
 		searchFilter: string;
 		onNewChat?: () => void;
@@ -57,7 +61,10 @@
 		chatListStatus,
 		chatListError,
 		onRetry,
+		dockSide = 'left',
 		isMobile = false,
+		scrollContainerRef,
+		onDraggingChange,
 		currentTime,
 		searchFilter,
 		onNewChat,
@@ -71,9 +78,7 @@
 	let isFiltered = $derived(searchFilter.trim().length > 0);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
-	let showChatsLoading = $derived(
-		(isLoading || chatListStatus === 'loading') && !hasVisibleRows,
-	);
+	let showChatsLoading = $derived((isLoading || chatListStatus === 'loading') && !hasVisibleRows);
 	let showCombinedEmpty = $derived(isFiltered && workflowControls !== undefined);
 	const appShell = getAppShell();
 	let pending = $state.raw<Confirmation | null>(null);
@@ -189,6 +194,9 @@
 		<SidebarVirtualSortableChatList
 			rows={projection.rowModel.rows}
 			{viewportRef}
+			{dockSide}
+			{scrollContainerRef}
+			{onDraggingChange}
 			{viewportHeight}
 			{selectedChatId}
 			{currentTime}
