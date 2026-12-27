@@ -224,6 +224,15 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           expect(assistantContents(child.messages)).toEqual(['Original answer.']);
         } else {
           expect(answers).toEqual(['Original answer.', reply]);
+          const evidence = await readSteerProbeEvidence(executionDirs.home);
+          const [firstChunk, firstEnd, successorChunk] = evidence;
+          if (firstChunk?.kind !== 'chunk' || successorChunk?.kind !== 'chunk') {
+            throw new Error('Expected original and successor chunks around the first bare prompt end.');
+          }
+          expect(firstChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: 'Original answer.' });
+          expect(firstEnd).toEqual({ kind: 'prompt-end', stopReason: 'end_turn', usage: null });
+          expect(successorChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: reply });
+          expect(successorChunk.messageId).not.toBe(firstChunk.messageId);
         }
       }
       expect(userContents(transcript)).toEqual(['Answer first.', steer]);
@@ -232,7 +241,13 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(requests[1]?.lastUserText).toContain(steer);
       model.assertSettled();
     }, {
-      serverEnvironment: { ...serverEnvironment, ...antigravitySteerProbeEnvironment(ANTIGRAVITY_BINARY, steer) },
+      serverEnvironment: {
+        ...serverEnvironment,
+        ...antigravitySteerProbeEnvironment(ANTIGRAVITY_BINARY, steer),
+        ...(outcome === 'success without usage'
+          ? antigravitySteerBoundaryProbeEnvironment(ANTIGRAVITY_BINARY, 'Original answer.')
+          : {}),
+      },
       resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
       async prepareWorkspace(dirs) {
         await prepareWorkspace(dirs);

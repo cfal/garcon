@@ -368,11 +368,20 @@ async fn preserves_full_provisional_answer_on_same_id_suffix_before_refusal() {
 #[tokio::test]
 async fn publishes_held_answer_once_without_fork_after_second_steer_refused() {
     support::bounded(async {
-        for refusal_first in [false, true] {
+        for (refusal_first, second_answer) in
+            [(false, None), (true, None), (false, Some("Second."))]
+        {
             let turn = WireTurn::open().await;
             turn.text_id("Held progress.", Some("step-3"));
             turn.submits_steer_after(1, natural()).await;
             assert!(turn.rows().is_empty());
+            let mut expected_rows = vec![assistant_pair("Held progress.")];
+            let mut expected_entries = vec![Value::Null];
+            if let Some(second_answer) = second_answer {
+                turn.text_id(second_answer, Some("step-5"));
+                expected_rows.push(assistant_pair(second_answer));
+                expected_entries.push(Value::Null);
+            }
             let flush = Deferred::<usize>::new();
             turn.h.agent.prompt_flush.replace(Some(flush.clone()));
             let steering2 = launch(turn.steer());
@@ -392,9 +401,9 @@ async fn publishes_held_answer_once_without_fork_after_second_steer_refused() {
             flush.resolve(0);
             turn.wait_for_drain().await;
 
-            assert_eq!(turn.rows(), vec![assistant_pair("Held progress.")]);
-            assert_eq!(turn.entry_ids(), vec![Value::Null]);
-            assert_finished(&turn, None);
+            assert_eq!(turn.rows(), expected_rows);
+            assert_eq!(turn.entry_ids(), expected_entries);
+            assert_finished(&turn, second_answer);
             turn.shutdown().await;
         }
     })
@@ -508,6 +517,20 @@ async fn repeated_overlaps_share_one_provisional_decision() {
         assert_eq!(turn.entry_ids(), vec![json!("step-3")]);
         assert_finished(&turn, Some(FULL));
         turn.shutdown().await;
+
+        let bare_end = WireTurn::open().await;
+        bare_end.text_id("Held progress.", Some("step-3"));
+        bare_end.submits_steer_after(1, natural()).await;
+        assert!(bare_end.rows().is_empty());
+        bare_end.submits_steer_after(2, bare()).await;
+        assert!(bare_end.rows().is_empty());
+        bare_end.reply(2, natural());
+        wait_ended(&bare_end.h.events, 1).await;
+
+        assert_eq!(bare_end.rows(), vec![assistant_pair("Held progress.")]);
+        assert_eq!(bare_end.entry_ids(), vec![Value::Null]);
+        assert_finished(&bare_end, None);
+        bare_end.shutdown().await;
     })
     .await;
 }
