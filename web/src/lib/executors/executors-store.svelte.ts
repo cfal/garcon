@@ -1,9 +1,13 @@
+import { isTransientRequestFailure } from '$lib/api/client';
+import { formatRequestErrorMessage } from '$lib/api/request-error-message';
 import { getExecutors } from '$lib/api/executors.js';
 import {
 	effectiveExecutorId,
 	parseExecutors,
 	type ExecutorSnapshot,
 } from '$shared/executors';
+
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
 const localFallback: readonly ExecutorSnapshot[] = [
 	{
@@ -28,6 +32,11 @@ export class ExecutorsStore {
 	error = $state<string | null>(null);
 	loading = $state(false);
 	#version = 0;
+	#controller: AbortController | null = null;
+	#requestStartedAt = 0;
+	#retryTimer: ReturnType<typeof setTimeout> | undefined;
+	#retryAttempt = 0;
+	#destroyed = false;
 	#request: Promise<void> | null = null;
 
 	constructor(private readonly read = getExecutors) {}
@@ -103,6 +112,8 @@ export class ExecutorsStore {
 	applySnapshot(value: unknown): void {
 		const executors = parseExecutors(value);
 		if (!executors) throw new Error('Invalid executors snapshot');
+		clearTimeout(this.#retryTimer);
+		this.#retryAttempt = 0;
 		this.#snapshot = executors;
 		this.error = null;
 		this.#version += 1;
@@ -116,23 +127,46 @@ export class ExecutorsStore {
 		};
 	}
 
-	async refresh(): Promise<void> {
-		if (this.#request) return this.#request;
+	destroy(): void {
+		this.#destroyed = true;
+		this.#controller?.abort();
+		clearTimeout(this.#retryTimer);
+		this.#listeners.clear();
+		this.loading = false;
+	}
+
+	async refresh(options: { force?: boolean; supersedeStartedBefore?: number } = {}): Promise<void> {
+		if (this.#destroyed) return;
+		if (this.#request && !options.force && (options.supersedeStartedBefore === undefined ||
+			this.#requestStartedAt >= options.supersedeStartedBefore)) return this.#request;
+		this.#controller?.abort();
+		clearTimeout(this.#retryTimer);
+		this.#controller = new AbortController();
+		const { signal } = this.#controller;
+		this.#requestStartedAt = Date.now();
 		const version = this.#version;
 		this.loading = true;
-		this.#request = this.read()
+		const request = this.read({ signal })
 			.then((executors) => {
-				if (version === this.#version) this.applySnapshot(executors);
+				if (!signal.aborted && version === this.#version) this.applySnapshot(executors);
 			})
 			.catch((error: unknown) => {
-				if (version === this.#version)
-					this.error = error instanceof Error ? error.message : 'Unable to load executors';
+				if (signal.aborted || version !== this.#version) return;
+				this.error = formatRequestErrorMessage(error, 'Unable to load executors');
+				const delay = RETRY_DELAYS_MS[this.#retryAttempt];
+				if (delay !== undefined && isTransientRequestFailure(error)) {
+					this.#retryAttempt++;
+					this.#retryTimer = setTimeout(() => void this.refresh(), delay);
+				}
 			})
 			.finally(() => {
+				if (this.#request !== request) return;
+				this.#controller = null;
 				this.loading = false;
 				this.#request = null;
 			});
-		return this.#request;
+		this.#request = request;
+		return request;
 	}
 
 	async refreshAfterMutation(): Promise<void> {

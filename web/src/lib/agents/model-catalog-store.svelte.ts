@@ -1,5 +1,6 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message';
 import { fetchModelCatalogResponse } from '$lib/api/model-catalog';
-import { ApiError, isTransientRequestFailure } from '$lib/api/client';
+import { ApiError, isTransientRequestFailure, readResponseJson } from '$lib/api/client';
 import { effectiveExecutorId, type ExecutorSnapshot } from '$shared/executors';
 import { agentLabelFor } from './agent-labels.js';
 import { PendingAgentLogins } from './pending-agent-logins.js';
@@ -33,6 +34,21 @@ export type { AgentMetadata, ModelOption } from './model-catalog-snapshot.js';
 const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
 const VALIDATION_RETRY_MS = 30_000;
 
+const CATALOG_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+
+interface CatalogOptions {
+	onExecutorInstanceMismatch?: (executorId: string, servingInstance: string | null) => Promise<void> | void;
+}
+
+function isRetryableCatalogError(error: unknown): boolean {
+	return isTransientRequestFailure(error) || (error instanceof ApiError &&
+		([408, 425, 429].includes(error.status) || error.status >= 500));
+}
+
+function preservesWarmValidation(error: unknown): boolean {
+	return isRetryableCatalogError(error) && !(error instanceof ApiError && error.errorCode === 'EXECUTOR_UNAVAILABLE');
+}
+
 type ExecutorAvailability = Pick<ExecutorSnapshot, 'enabled' | 'availability' | 'instanceId'>;
 
 export class ModelCatalogStore {
@@ -46,7 +62,14 @@ export class ModelCatalogStore {
 	error = $state<string | null>(null);
 	version = $state(0);
 	#syncPromise: Promise<void> | null = null;
-	#lastSyncAttemptAt = 0;
+	#syncController: AbortController | null = null;
+	#syncStartedAt = 0;
+	#retryTimer: ReturnType<typeof setTimeout> | undefined;
+	#retryAttempt = 0;
+	#refreshDirty = $state(false);
+	#reconnectStale = $state(false);
+	#mismatches = new Set<string | null>();
+	#lastSyncAttemptAt = -Infinity;
 	#requestVersion = 0;
 	#loginRefreshInstance: string | null = null;
 	#loginAgents = new Set<string>();
@@ -61,6 +84,7 @@ export class ModelCatalogStore {
 		private readonly catalogs = new Map<string, ModelCatalogStore>(),
 		owner: string | null = null,
 		private readonly executorAvailability = new Map<string, ExecutorAvailability>(),
+		private readonly options: CatalogOptions = {},
 	) {
 		this.#owner = owner;
 		this.pendingLogins = new PendingAgentLogins(executorId, (agentId, instanceId) => {
@@ -79,7 +103,7 @@ export class ModelCatalogStore {
 		const id = effectiveExecutorId(executorId);
 		const existing = this.catalogs.get(id);
 		if (existing) return existing;
-		const catalog = new ModelCatalogStore(id, this.catalogs, this.#owner, this.executorAvailability);
+		const catalog = new ModelCatalogStore(id, this.catalogs, this.#owner, this.executorAvailability, this.options);
 		const executor = this.executorAvailability.get(id);
 		catalog.#inventoryInstance = executor?.enabled && executor.availability === 'ready' ? executor.instanceId : null;
 		return catalog;
@@ -87,7 +111,7 @@ export class ModelCatalogStore {
 
 	get isValidated(): boolean {
 		const confirmed = !this.#requiresInventoryMatch || (this.#instanceId !== null && this.#instanceId === this.#inventoryInstance);
-		return confirmed && this.lastValidatedAt !== null && this.error === null;
+		return confirmed && this.lastValidatedAt !== null;
 	}
 
 	reconcileExecutors(executors: readonly ExecutorSnapshot[]): void {
@@ -116,10 +140,16 @@ export class ModelCatalogStore {
 			const persistedInstance = Object.hasOwn(persisted, executor.id)
 				? persisted[executor.id]?.instanceId
 				: null;
-			if (catalog) catalog.#inventoryInstance = enabled && availability === 'ready' ? instanceId : null;
+			if (catalog) {
+				const inventory = enabled && availability === 'ready' ? instanceId : null;
+				if (catalog.#inventoryInstance !== inventory) catalog.#mismatches.clear();
+				catalog.#inventoryInstance = inventory;
+				if (!enabled || availability !== 'ready') clearTimeout(catalog.#retryTimer);
+			}
 			const changed = previous && (enabled !== previous.enabled || availability !== previous.availability || instanceId !== previous.instanceId);
 			const cachedInstance = catalog ? catalog.#instanceId ?? persistedInstance : persistedInstance;
-			if (changed || (cachedInstance != null && cachedInstance !== instanceId)) {
+			if (changed || !enabled || availability === 'offline' ||
+				(cachedInstance != null && cachedInstance !== instanceId)) {
 				if (executor.id === 'local' && owner !== null) {
 					removeLocalStorageItem(LOCAL_STORAGE_KEYS.modelCatalog);
 				} else removeSnapshot(executor.id);
@@ -134,14 +164,21 @@ export class ModelCatalogStore {
 	}
 
 	#supersedeRefresh(): void {
+		clearTimeout(this.#retryTimer);
+		this.#syncController?.abort();
+		this.#syncController = null;
 		this.#requestVersion += 1;
 		this.#syncPromise = null;
 	}
 
 	invalidate(): void {
+		this.error = null;
+		this.#refreshDirty = false;
+		this.#reconnectStale = false;
+		this.#retryAttempt = 0;
 		this.#instanceId = null;
 		this.#supersedeRefresh();
-		this.#lastSyncAttemptAt = 0;
+		this.#lastSyncAttemptAt = -Infinity;
 		this.isRefreshing = false;
 		this.lastValidatedAt = null;
 		this.lastFetchedAt = null;
@@ -168,12 +205,11 @@ export class ModelCatalogStore {
 	}
 
 	beginLogin(agentId: string): Promise<void> {
-		if (this.#loginAgents.delete(agentId)) {
-			this.#supersedeRefresh();
-			this.isRefreshing = false;
-			this.#lastSyncAttemptAt = 0;
-			if (this.#loginAgents.size === 0) this.#loginRefreshInstance = null;
-		}
+		this.#supersedeRefresh();
+		this.#retryAttempt = 0;
+		this.isRefreshing = false;
+		this.#lastSyncAttemptAt = -Infinity;
+		if (this.#loginAgents.delete(agentId) && this.#loginAgents.size === 0) this.#loginRefreshInstance = null;
 		return this.pendingLogins.launch(agentId);
 	}
 
@@ -183,6 +219,7 @@ export class ModelCatalogStore {
 		for (const catalog of this.catalogs.values()) {
 			catalog.#retireLogins();
 			catalog.invalidate();
+			catalog.#mismatches.clear();
 			catalog.#owner = owner;
 			catalog.error = null;
 			catalog.hydrateFromStorage();
@@ -368,6 +405,7 @@ export class ModelCatalogStore {
 
 	hydrateFromStorage(): void {
 		const snapshot = this.#owner !== null ? readPersisted(this.executorId, this.#owner) : emptySnapshot();
+		this.#reconnectStale = snapshot.reconnectStale === true;
 		this.#instanceId = snapshot.instanceId;
 		this.#requiresInventoryMatch = snapshot.lastValidatedAt !== null;
 		this.agentModels = snapshot.agentModels;
@@ -385,28 +423,69 @@ export class ModelCatalogStore {
 	}
 
 	isStale(ttlMs: number = DEFAULT_TTL_MS): boolean {
-		if (!this.isValidated || this.#loginRefreshInstance !== null) return true;
+		if (this.#reconnectStale || this.#refreshDirty || !this.isValidated || this.#loginRefreshInstance !== null) return true;
 		return this.lastValidatedAt === null || Date.now() - this.lastValidatedAt >= ttlMs;
 	}
 
+	markAllReconnectStale(): void {
+		for (const catalog of this.catalogs.values()) catalog.#reconnectStale = true;
+		const owner = this.#owner;
+		if (owner === null) return;
+		const local = readPersisted('local', owner);
+		if (local.lastFetchedAt !== null || local.etag !== null)
+			persist('local', { ...local, reconnectStale: true }, owner);
+		const snapshots = readExecutorSnapshots(owner);
+		for (const snapshot of Object.values(snapshots)) snapshot.reconnectStale = true;
+		if (Object.keys(snapshots).length) writeExecutorSnapshots(owner, snapshots);
+	}
+
+	#ready(id: string): boolean {
+		const executor = this.executorAvailability.get(id);
+		return executor ? executor.enabled && executor.availability === 'ready' : id === 'local';
+	}
+
+	async recoverActive(options: { supersedeStartedBefore?: number; activeExecutorIds?: readonly string[] } = {}): Promise<void> {
+		const ids = new Set(['local', ...this.catalogs.keys(), ...(options.activeExecutorIds ?? [])]);
+		await Promise.all([...ids].map(async id => {
+			if (!this.#ready(id)) return;
+			const catalog = this.forExecutor(id);
+			if (catalog.isStale() || catalog.error || catalog.#syncPromise) await catalog.revalidate(options);
+		}));
+	}
+
+	async revalidate(options: { supersedeStartedBefore?: number } = {}): Promise<void> {
+		if (this.#loginRefreshInstance !== null && this.#syncPromise) return this.#syncPromise;
+		if (this.#syncPromise && options.supersedeStartedBefore !== undefined &&
+			this.#syncStartedAt < options.supersedeStartedBefore) this.#supersedeRefresh();
+		await this.syncWithServer({ bypassThrottle: true });
+	}
+
 	async forceRefresh(): Promise<void> {
+		this.#supersedeRefresh();
+		this.#retryAttempt = 0;
 		await this.syncWithServer({ force: true });
 	}
 
-	async syncWithServer(options: { force?: boolean } = {}): Promise<void> {
+	async syncWithServer(options: { force?: boolean; bypassThrottle?: boolean } = {}): Promise<void> {
 		const now = Date.now();
 		if (this.#syncPromise) return this.#syncPromise;
-		if (!options.force && now - this.#lastSyncAttemptAt < VALIDATION_RETRY_MS) return;
+		if (!options.force && !options.bypassThrottle && now - this.#lastSyncAttemptAt < VALIDATION_RETRY_MS) return;
 
+		clearTimeout(this.#retryTimer);
+		this.#syncController = new AbortController();
+		this.#syncStartedAt = now;
 		this.#lastSyncAttemptAt = now;
 		const requestVersion = this.#requestVersion;
-		this.#syncPromise = this.#syncWithServer(options, requestVersion).finally(() => {
-			if (requestVersion === this.#requestVersion) this.#syncPromise = null;
+		this.#syncPromise = this.#syncWithServer(options, requestVersion, this.#syncController.signal).finally(() => {
+			if (requestVersion === this.#requestVersion) {
+				this.#syncPromise = null;
+				this.#syncController = null;
+			}
 		});
 		return this.#syncPromise;
 	}
 
-	async #syncWithServer(options: { force?: boolean }, requestVersion: number): Promise<void> {
+	async #syncWithServer(options: { force?: boolean }, requestVersion: number, signal: AbortSignal): Promise<void> {
 		this.isRefreshing = true;
 
 		try {
@@ -414,26 +493,36 @@ export class ModelCatalogStore {
 			let ordinaryFallback = false;
 			let response: Response;
 			if (confirmation === null) {
-				response = await fetchModelCatalogResponse(this.executorId, options.force ? null : this.etag);
+				response = await fetchModelCatalogResponse(this.executorId, options.force ? null : this.etag, undefined, undefined, signal);
 			} else {
 				try {
-					response = await fetchModelCatalogResponse(this.executorId, null, confirmation, [...this.#loginAgents]);
+					response = await fetchModelCatalogResponse(this.executorId, null, confirmation, [...this.#loginAgents], signal);
 				} catch (error) {
 					if (requestVersion !== this.#requestVersion) return;
 					const canUseOrdinaryCatalog = !this.isValidated && error instanceof ApiError && error.errorCode === 'MODEL_DISCOVERY_UNAVAILABLE';
 					if (!canUseOrdinaryCatalog) throw error;
 					ordinaryFallback = true;
-					response = await fetchModelCatalogResponse(this.executorId, null);
+					response = await fetchModelCatalogResponse(this.executorId, null, undefined, undefined, signal);
 				}
 			}
 			if (requestVersion !== this.#requestVersion) return;
 			const responseEtag = response.headers?.get?.('etag') ?? null;
 			const servingInstance = response.headers?.get?.(CATALOG_INSTANCE_HEADER) ?? null;
-			const data = response.status === 304 ? null : await response.json() as unknown;
+			const data = response.status === 304 ? null : await readResponseJson<unknown>(response);
 			if (requestVersion !== this.#requestVersion) return;
+			const responseInstance = servingInstance ?? confirmation;
 			if ((ordinaryFallback && servingInstance !== confirmation) ||
-				(servingInstance && this.#inventoryInstance && this.#inventoryInstance !== servingInstance)) {
-				throw new Error('Executor changed during model discovery.');
+				(this.#inventoryInstance !== null && this.#inventoryInstance !== responseInstance)) {
+				const inventory = this.#inventoryInstance;
+				this.#revokeValidation();
+				this.error = 'Executor changed during model discovery.';
+				if (this.#mismatches.has(servingInstance)) return;
+				this.#mismatches.add(servingInstance);
+				const owner = this.#owner;
+				await this.options.onExecutorInstanceMismatch?.(this.executorId, servingInstance);
+				if (owner === this.#owner && inventory !== this.#inventoryInstance && this.#ready(this.executorId) &&
+					this.catalogs.get(this.executorId) === this && !this.#syncPromise) await this.revalidate();
+				return;
 			}
 
 			if (response.status === 304) {
@@ -456,31 +545,44 @@ export class ModelCatalogStore {
 			this.#recordValidation(this.lastFetchedAt, servingInstance, ordinaryFallback ? null : confirmation);
 		} catch (error) {
 			if (requestVersion !== this.#requestVersion) return;
-			if (this.#loginRefreshInstance !== null) {
-				const temporarilyBusy = error instanceof ApiError && (error.errorCode === 'EXECUTOR_BUSY' || error.errorCode === 'MODEL_DISCOVERY_UNAVAILABLE');
-				if (this.isValidated && (temporarilyBusy || isTransientRequestFailure(error))) return;
-				if (error instanceof ApiError && error.errorCode === 'LOGIN_INSTANCE_CHANGED') this.#loginRefreshInstance = null;
+			if (error instanceof ApiError && error.errorCode === 'LOGIN_INSTANCE_CHANGED') this.#loginRefreshInstance = null;
+			const retryable = isRetryableCatalogError(error);
+			if (!preservesWarmValidation(error)) this.#revokeValidation();
+			this.#refreshDirty = retryable && this.isValidated;
+			this.error = this.#refreshDirty ? null : formatRequestErrorMessage(error, 'Unknown error');
+			const delay = CATALOG_RETRY_DELAYS_MS[this.#retryAttempt];
+			if (retryable && delay !== undefined && this.#loginRefreshInstance === null && this.#ready(this.executorId)) {
+				this.#retryAttempt++;
+				this.#retryTimer = setTimeout(() => void this.syncWithServer({ bypassThrottle: true }), delay);
 			}
-			this.error = error instanceof Error ? error.message : 'Unknown error';
 		} finally {
 			if (requestVersion === this.#requestVersion) this.isRefreshing = false;
 		}
+	}
+
+	#revokeValidation(): void {
+		this.lastValidatedAt = null;
+		if (this.lastFetchedAt !== null) this.#persistSnapshot();
 	}
 
 	#persistSnapshot(): void {
 		if (this.#owner === null) return;
 		persist(this.executorId, {
 			instanceId: this.#instanceId,
+			...(this.#reconnectStale ? { reconnectStale: true } : {}),
 			agentModels: this.agentModels,
 			agentMetadata: this.agentMetadata,
 			apiProviderCatalog: this.apiProviderCatalog,
 			etag: this.etag,
-			lastFetchedAt: this.#loginRefreshInstance === null ? this.lastFetchedAt : null,
+			lastFetchedAt: this.#loginRefreshInstance === null && this.lastValidatedAt !== null ? this.lastFetchedAt : null,
 			lastValidatedAt: this.#loginRefreshInstance === null ? this.lastValidatedAt : null,
 		}, this.#owner);
 	}
 
 	#recordValidation(checkedAt: number, instanceId: string | null, confirmedLogin: string | null): void {
+		this.#retryAttempt = 0;
+		this.#refreshDirty = false;
+		this.#reconnectStale = false;
 		this.#instanceId = instanceId;
 		this.#requiresInventoryMatch = false;
 		if (confirmedLogin !== null) {
@@ -494,6 +596,6 @@ export class ModelCatalogStore {
 	}
 }
 
-export function createModelCatalogStore(): ModelCatalogStore {
-	return new ModelCatalogStore();
+export function createModelCatalogStore(options: CatalogOptions = {}): ModelCatalogStore {
+	return new ModelCatalogStore('local', new Map(), null, new Map(), options);
 }

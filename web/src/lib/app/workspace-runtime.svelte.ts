@@ -1,3 +1,5 @@
+import { ForegroundRecoveryCoordinator } from './foreground-recovery-coordinator.js';
+import { canDispatchAuthenticated } from '$lib/auth/session';
 import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
 import { BrowserNotificationsRouter } from '$lib/events/browser-notifications-router.js';
 import { BrowserNotificationService } from '$lib/notifications/browser-notifications.js';
@@ -86,6 +88,7 @@ export function createWorkspaceRuntime(
 	const scheduledPrompts = createScheduledPromptsStore();
 	const preambles = createPreamblesStore();
 	const executors = new ExecutorsStore();
+	lifetime.defer(() => executors.destroy());
 	const chatPreambleSelectionInvalidationHub = createChatPreambleSelectionInvalidationHub();
 	const chatBoardInvalidations = createChatBoardInvalidationHub();
 	const ticketsInvalidations = new TicketsInvalidationHub();
@@ -110,7 +113,9 @@ export function createWorkspaceRuntime(
 	lifetime.defer(() => chatProcessingReconciler.destroy());
 	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
 	lifetime.defer(() => readReceiptOutbox.destroy());
-	const modelCatalog = createModelCatalogStore();
+	const modelCatalog = createModelCatalogStore({
+		onExecutorInstanceMismatch: () => executors.refresh({ force: true }),
+	});
 	lifetime.defer(() => modelCatalog.dispose());
 	const ghCapability = createGhCapabilityStore(executors);
 	lifetime.defer(() => ghCapability.destroy());
@@ -343,6 +348,12 @@ export function createWorkspaceRuntime(
 			new URL(resolve('/'), window.location.origin),
 		),
 	);
+	const recovery = new ForegroundRecoveryCoordinator({
+		executors, modelCatalog, apiProviders,
+		canRecover: () => document.visibilityState !== 'hidden' && presentation().visible && canDispatchAuthenticated(),
+		activeExecutorIds: () => ['local', chatSessions.selectedChat?.executorId ?? 'local'],
+	});
+	lifetime.defer(() => recovery.dispose());
 	createWsReconnectEffect(
 		() => ws.connectionStatus,
 		() => {
@@ -350,9 +361,7 @@ export function createWorkspaceRuntime(
 			void scheduledPrompts.refreshIfLoaded();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
-			void executors.refresh();
-			apiProviders.invalidate();
-			void modelCatalog.refreshIfStale();
+			recovery.reconnect();
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
@@ -401,6 +410,7 @@ export function createWorkspaceRuntime(
 		};
 		const resumeWorkflows = (event: PageTransitionEvent) => {
 			if (!event.persisted) return;
+			void recovery.recover();
 			workflowWorkspace.resumeRequests();
 			refreshVisibleChats();
 		};
@@ -411,7 +421,9 @@ export function createWorkspaceRuntime(
 		window.addEventListener('pagehide', releaseTerminals, { signal });
 		window.addEventListener('pageshow', resumeWorkflows, { signal });
 		window.addEventListener('pageshow', renewTerminals, { signal });
+		window.addEventListener('online', () => void recovery.recover(), { signal });
 		const showDocument = () => {
+			recovery.visibilityChanged(document.visibilityState === 'hidden');
 			if (document.visibilityState !== 'visible') return;
 			workflowWorkspace.invalidateDefinitionCatalog();
 			refreshVisibleChats();

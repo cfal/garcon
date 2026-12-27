@@ -12,8 +12,10 @@ export async function createApiProvider(input: ApiProviderInput, executorId = 'l
 	return apiPost(`/api/v1/api-providers?executorId=${encodeURIComponent(executorId)}`, input);
 }
 
-export function getApiProviderManagement(): Promise<ProviderEditorSnapshot> {
-	return apiGet('/api/v1/api-providers');
+export function getApiProviderManagement(options?: { signal?: AbortSignal }): Promise<ProviderEditorSnapshot> {
+	return options?.signal === undefined
+		? apiGet('/api/v1/api-providers')
+		: apiGet('/api/v1/api-providers', options);
 }
 
 export async function updateApiProvider(
