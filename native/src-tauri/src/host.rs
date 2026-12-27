@@ -136,11 +136,16 @@ pub(crate) async fn connect_server(
                 let generation = locked(app.state::<Host>().inner())?.generation;
                 crate::ios_webview::arm_connection_timeout(&app, id, generation);
             }
-        } else {
-            locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
-                crate::switcher::CHOOSER_REFRESH_EVENT
+                crate::switcher::CHOOSER_UPDATE_EVENT
+            ));
+        } else {
+            let generation = locked(app.state::<Host>().inner())?.generation;
+            let _ = locked(app.state::<Host>().inner())?.cancel_attempt_if_current(id, generation);
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_UPDATE_EVENT
             ));
         }
         return result;
@@ -165,6 +170,31 @@ pub(crate) fn retry_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        let (id, target, generation) = {
+            let mut host = locked(app.state::<Host>().inner())?;
+            let id = host.retry_attempt(id)?;
+            let target = host.attempt(id)?.target.url.clone();
+            (id, target, host.generation)
+        };
+        let result = window
+            .navigate(target)
+            .map_err(|_| "Unable to retry the server.".to_string());
+        if result.is_ok() {
+            #[cfg(target_os = "ios")]
+            crate::ios_webview::arm_connection_timeout(&app, id, generation);
+            #[cfg(not(target_os = "ios"))]
+            let _ = generation;
+        } else {
+            locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+        }
+        let _ = window.eval(format!(
+            "window.dispatchEvent(new Event('{}'));",
+            crate::switcher::CHOOSER_UPDATE_EVENT
+        ));
+        return result;
+    }
     #[cfg(desktop)]
     return crate::loading::retry(&app, id);
     #[cfg(mobile)]
@@ -181,6 +211,17 @@ pub(crate) fn cancel_connection(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     launcher(&window)?;
+    let mode = connection_mode(std::env::consts::OS);
+    if mode == ConnectionMode::SingleWebview {
+        locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+        #[cfg(target_os = "ios")]
+        crate::ios_webview::stop_loading(&window);
+        let _ = window.eval(format!(
+            "window.dispatchEvent(new Event('{}'));",
+            crate::switcher::CHOOSER_UPDATE_EVENT
+        ));
+        return Ok(());
+    }
     #[cfg(desktop)]
     return crate::loading::cancel(&app, id);
     #[cfg(mobile)]
@@ -607,6 +648,14 @@ mod tests {
         let recents = host.choices(ConnectionMode::Switcher).unwrap().recents;
         let reserved = Deployment::parse("https://tauri.localhost/help").unwrap();
         assert!(begin_single_webview(&mut host, generation, reserved, None, None).is_err());
+        let dev_url = url::Url::parse("http://127.0.0.1:5173/").unwrap();
+        if tauri::is_dev() {
+            let dev_reserved = Deployment::parse("http://127.0.0.1:5173/help").unwrap();
+            assert!(
+                begin_single_webview(&mut host, generation, dev_reserved, None, Some(&dev_url),)
+                    .is_err()
+            );
+        }
         assert_eq!(host.generation, generation);
         assert!(host.attempt.is_none());
         assert_eq!(host.windows.len(), 1);
@@ -620,6 +669,10 @@ mod tests {
         assert_eq!(
             std::fs::read(directory.join("servers.json")).unwrap(),
             saved
+        );
+        let positive = Deployment::parse("http://127.0.0.1:5174/").unwrap();
+        assert!(
+            begin_single_webview(&mut host, generation, positive, None, Some(&dev_url)).is_ok()
         );
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();

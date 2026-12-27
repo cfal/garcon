@@ -1159,6 +1159,32 @@ describe('PromptComposer focus', () => {
 		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 	});
 
+	it('requires a ready non-empty presented draft for native steering', async () => {
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		const setSteerShortcutActive = mockNativeKeyboard();
+		const { rerender } = render(PromptComposerTestHost, { onsubmit, onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		textarea.focus();
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		expect(onsubmit).not.toHaveBeenCalled();
+
+		await inputAtCaret(textarea, 'Blocked draft', 13);
+		await rerender({ selectedStatus: 'draft', directAdmissionPending: true, onsubmit, onSteerPreferredSubmit });
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		await rerender({ selectedStatus: 'running', directAdmissionPending: false, onsubmit, onSteerPreferredSubmit });
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+		expect(onsubmit).not.toHaveBeenCalled();
+
+		await rerender({ isPresented: false, onsubmit, onSteerPreferredSubmit });
+		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+	});
+
 	it('applies the shared submit gate before Ctrl+Enter steering', async () => {
 		const onSteerPreferredSubmit = vi.fn();
 		const { rerender } = render(PromptComposerTestHost, { onSteerPreferredSubmit });

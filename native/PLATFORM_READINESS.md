@@ -128,18 +128,24 @@ action alone uses the public Objective-C `class_addMethod` runtime API.
 A first connection remains pending after navigation dispatch. Only an
 in-deployment page-load commit completes the attempt and records the
 authoritative committed URL. A synchronous error cancels immediately; a
-ten-second no-commit timer cancels the still-pending attempt and refreshes the
-chooser for a valid retry. Reserved launcher origins are rejected before
-persistence, without changing recents or generations.
+ten-second no-commit timer marks a retryable failure, stops the in-flight load,
+and presents **The server did not respond in time.** with working **Retry** and
+**Cancel** controls and no **Show page** action. Cancel stops loading and clears
+the attempt; Retry creates a fresh attempt and timeout. All connection refreshes
+use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
+origins are rejected before persistence, without changing recents or generations.
 
 Chooser return remains staged until a matching local launcher route commits.
-Navigation failure cancels immediately, and a five-second timeout fenced by both
-deployment and document generations cancels a missing commit while preserving
-the active deployment for retry. Rollback uses the latest desired shortcut state,
-not a dispatch snapshot. An intervening in-mount commit supersedes the stage. A
-late launcher commit still reconciles to a functional chooser and clears stale
-attempts/windows. Reload uses the committed current URL with the deployment base
-as fallback and equivalent revision-fenced no-commit recovery. All
+Staging preserves desired shortcut state without treating the request as a
+document commit. Navigation failure cancels immediately, and a five-second
+timeout fenced by both deployment and document generations cancels a missing
+commit while preserving the active deployment for retry. Rollback uses the latest
+desired shortcut state, not a dispatch snapshot. An intervening in-mount commit
+supersedes the stage. A late launcher commit still reconciles to a functional
+chooser and clears stale attempts/windows. Orphaned late remote commits return to
+the launcher rather than being accepted by a different attempt or stranding the
+user. Reload uses the committed current URL with the deployment base as fallback
+and equivalent revision-fenced no-commit recovery. All
 navigation-triggered UI work is spawned onto a later main-loop turn before
 calling the main-thread runtime, avoiding synchronous WebKit policy-callback
 re-entrancy. Native shortcut activation is removed for chooser return, reload,
@@ -182,9 +188,16 @@ following in both source and formatted composer modes:
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
 
-Failed first loads remain pending attempts until commit. Navigation errors and
-the ten-second no-commit timer cancel and refresh the chooser, while an
-in-deployment commit completes the attempt. Chooser return finalizes only on a
+Same-document `history.pushState` and SvelteKit `goto` routing does not create a
+new document commit. The committed deployment remains authoritative while the
+live route changes. Steering and Reload accept a current URL anywhere inside the
+active origin/mount, preserving chat routes on Reload. Provisional or out-of-mount
+URLs remain rejected, and a real document commit resets desired shortcut state
+and fences older alerts and revisions.
+
+Failed first loads remain pending attempts until commit. Navigation errors cancel;
+the ten-second no-commit timer marks a retryable failure and stops loading, while
+an in-deployment commit completes the attempt. Chooser return finalizes only on a
 matching launcher commit; navigation failure or a five-second timeout fenced by
 both deployment and document generations cancels the stage and preserves the
 active deployment for retry. Late launcher commits still reconcile to a

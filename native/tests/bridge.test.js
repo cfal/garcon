@@ -90,6 +90,20 @@ test('bridge handler name and navigation sentinels match the Rust host constants
   expect(platform).not.toContain('steer-shortcut-off');
 });
 
+test('Rust steering event matches the live web receiver and unsubscribe behavior', async () => {
+  const { subscribeNativeKeyboard } = await import('../../web/src/lib/native/native-keyboard.ts');
+  const { window } = fixture(false, false, { singleWebview: true });
+  const eventSource = iosHost.match(/const STEER_EVENT: &str = "([^"]+)";/)?.[1];
+  expect(eventSource).toBeDefined();
+  let deliveries = 0;
+  const unsubscribe = subscribeNativeKeyboard(window, () => { deliveries++; });
+  runInNewContext(eventSource, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+  unsubscribe();
+  runInNewContext(eventSource, { window, CustomEvent });
+  expect(deliveries).toBe(1);
+});
+
 test('iOS bridge never activates on bundled or exact development launcher origins', () => {
   for (const origin of [
     'tauri://localhost/', 'tauri://localhost/index.html',

@@ -344,22 +344,40 @@ hotkeys, right-click interception or network preflight is installed.
 A first iOS connection remains a pending attempt after `window.navigate`
 dispatches. Only an in-deployment `PageLoadEvent::Started` completes it and
 records the authoritative committed URL. A synchronous navigation error cancels
-immediately; otherwise a ten-second no-commit timer cancels the still-pending
-attempt and refreshes the chooser so the next Connect or Retry has a valid
-generation. External prompts and keyboard activation require that committed
-deployment, never a provisional `WKWebView.URL`.
+immediately; otherwise a ten-second no-commit timer marks the attempt failed with
+**The server did not respond in time.**, stops the in-flight load, and exposes
+working **Retry** and **Cancel** controls without a **Show page** action. Cancel
+also stops loading and clears the attempt. Retry dispatches a fresh attempt with
+a new identity and timeout. `garcon-chooser-update` refreshes these states while
+preserving the visible form's edited URL and name. External prompts and keyboard
+activation require that committed deployment, never a provisional
+`WKWebView.URL`.
 
 **Open server** starts a staged launcher return and finalizes only when a local
-launcher route commits. Its five-second timeout is fenced by both deployment and
-document generations, restores the current desired shortcut state, and leaves
+launcher route commits. Staging preserves the current desired shortcut without
+inventing a document commit. Its five-second timeout is fenced by both deployment
+and document generations, restores the latest desired shortcut state, and leaves
 the active deployment available for retry. An intervening in-mount commit cancels
 the stage instead. If the launcher commits after that timeout, the host still
 reconciles to a functional chooser and clears any uncommitted attempt or stale
-active window. **Reload** uses the committed current URL with the deployment base
-as fallback and has equivalent no-commit recovery. Cancel and Escape cannot hide
-the only iOS window. Exiting and reopening the app remains the recovery path when
-the WebView itself is unusable. Physical failed-load, retry, and background/resume
+active window. Late or orphaned remote commits that do not belong to the current
+attempt/deployment are stopped or replaced by a return to the launcher, including
+late server A commits after a retry to server B. **Reload** uses the committed
+current URL with the deployment base as fallback and has equivalent no-commit
+recovery. Cancel and Escape cannot hide the only iOS window. Exiting and
+reopening the app remains the recovery path when the WebView itself is unusable. Physical failed-load, retry, and background/resume
 behavior still requires device verification.
+
+## iOS Same-Document Routing
+
+Garcon's `history.pushState` and SvelteKit `goto` change `WKWebView.URL` without a
+`didCommitNavigation` event. The last real document commit remains proof of the
+active deployment while the live same-document route changes. Native steering
+and Reload accept any current URL inside that deployment's origin/mount, so chat
+routes keep working and Reload stays on the current chat instead of returning to
+the initial route. Out-of-mount or uncommitted provisional URLs remain rejected.
+A real document commit replaces this state and fences older shortcut updates and
+external alerts.
 
 ## Chooser Contract
 

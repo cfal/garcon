@@ -84,6 +84,9 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('arm_connection_timeout');
   expect(ios).toContain('arm_reload_timeout');
   expect(ios).toContain('handle_committed_page_load');
+  expect(ios).toContain('stop_loading');
+  expect(ios).toContain('stopLoading');
+  expect(ios).toContain('CHOOSER_UPDATE_EVENT');
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidShowNotification');

@@ -126,6 +126,24 @@ fn clear_main_input_assistant(app: &AppHandle) {
     });
 }
 
+pub(crate) fn stop_loading(window: &WebviewWindow) {
+    let _ = window.with_webview(move |platform| {
+        let Some(_mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        // SAFETY: On the main thread, Tauri returns a live WKWebView UIView subclass.
+        let Some(webview) =
+            (unsafe { Retained::<UIView>::retain(platform.inner().cast::<UIView>()) })
+        else {
+            return;
+        };
+        // SAFETY: The main-thread WKWebView receives the public stopLoading selector.
+        unsafe {
+            let _: () = objc2::msg_send![&*webview, stopLoading];
+        }
+    });
+}
+
 pub(crate) struct GarconKeyboardHandlerIvars {
     app: AppHandle,
 }
@@ -312,30 +330,14 @@ fn dispatch_steer_or_submit() {
     let Ok(host) = host.lock() else {
         return;
     };
-    if host.attempt.is_some()
-        || host.chooser_open
-        || host.chooser_return_pending
-        || host.reload_pending.is_some()
-    {
-        return;
-    }
-    let Some(deployment) = host.active_deployment().cloned() else {
-        return;
-    };
-    let Some(committed) = host
-        .committed_url
-        .clone()
-        .filter(|url| deployment.allows(url))
-    else {
-        return;
-    };
-    drop(host);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if !window.url().is_ok_and(|url| url == committed) {
+    let current = window.url().ok();
+    if !host.can_dispatch_steer_shortcut(current.as_ref()) {
         return;
     }
+    drop(host);
     let _ = window.eval(STEER_EVENT);
 }
 
@@ -409,10 +411,10 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             let Some(capture) = host.start_reload() else {
                 return false;
             };
-            let Some(target) = host.committed_url.clone().or_else(|| {
-                host.active_deployment()
-                    .map(|deployment| deployment.url().clone())
-            }) else {
+            let current = app
+                .get_webview_window("main")
+                .and_then(|window| window.url().ok());
+            let Some(target) = host.reload_target(current.as_ref()) else {
                 return false;
             };
             drop(host);
@@ -500,17 +502,31 @@ pub(crate) fn handle_page_load(
         return;
     };
     let outcome = host.handle_committed_page_load(payload.url(), dev_url);
+    let local_launcher = crate::platform::is_local_launcher_url(payload.url(), dev_url);
     drop(host);
-    if outcome.refresh_launcher {
-        emit_chooser_refresh(app);
+    if outcome.return_to_launcher
+        && let Some(launcher) = launcher_url(dev_url)
+    {
+        navigate_back_to_launcher(app, launcher);
+    }
+    if (outcome.refresh_launcher && !outcome.return_to_launcher) || local_launcher {
+        emit_chooser_update(app);
     }
 }
 
-fn emit_chooser_refresh(app: &AppHandle) {
+fn navigate_back_to_launcher(app: &AppHandle, launcher: Url) {
+    defer_main(app, move |app| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.navigate(launcher);
+        }
+    });
+}
+
+fn emit_chooser_update(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(format!(
             "window.dispatchEvent(new Event('{}'));",
-            crate::switcher::CHOOSER_REFRESH_EVENT
+            crate::switcher::CHOOSER_UPDATE_EVENT
         ));
     }
 }
@@ -521,12 +537,15 @@ pub(crate) fn arm_connection_timeout(app: &AppHandle, id: u64, generation: u64) 
         tokio::time::sleep(Duration::from_secs(10)).await;
         let task_handle = handle.clone();
         let _ = handle.run_on_main_thread(move || {
-            let cancelled = task_handle
+            let timed_out = task_handle
                 .state::<Host>()
                 .lock()
-                .is_ok_and(|mut host| host.cancel_attempt_if_current(id, generation));
-            if cancelled {
-                emit_chooser_refresh(&task_handle);
+                .is_ok_and(|mut host| host.timeout_single_webview_attempt(id, generation));
+            if timed_out {
+                if let Some(window) = task_handle.get_webview_window("main") {
+                    stop_loading(&window);
+                }
+                emit_chooser_update(&task_handle);
             }
         });
     }));
@@ -646,14 +665,8 @@ fn present_external_prompt(app: &AppHandle, capture: ActiveCapture, target: Url)
                 let Some(mtm) = MainThreadMarker::new() else {
                     return;
                 };
-                if !external_target_is_current(&open_handle, capture, &open_target) {
-                    return;
-                }
                 let admitted = open_handle.state::<Host>().lock().is_ok_and(|mut host| {
-                    !host.chooser_return_pending
-                        && host.generation == capture.generation
-                        && host.document_generation == capture.document_generation
-                        && host.windows.contains_key(&capture.id)
+                    host.external_destination(capture, &open_target).is_some()
                         && host.external_launch_gate.admit(Instant::now())
                 });
                 if admitted {
