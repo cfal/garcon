@@ -192,3 +192,14 @@ Use disposable chats and review the script results after each block.
 | Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
+
+## Preamble data API
+
+Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
+`key` with `value` and `expected` (null for a new key). DELETE takes
+`id`, `key` and the expected value. Each value has a `type` of `text` or
+`json` and a `text` string. Keep JSON as text to preserve large integers.
+
+POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
+Null matches only unreadable data. Successful writes return the full read
+response. Read again after `PREAMBLE_DATA_CHANGED` before editing.

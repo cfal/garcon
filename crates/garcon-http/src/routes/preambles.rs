@@ -2,6 +2,10 @@ use std::{collections::BTreeMap, error::Error, rc::Rc};
 
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
+    preamble_data::{
+        ClearPreambleDataRequest, DeletePreambleDataRequest, ReadPreambleDataRequest,
+        SetPreambleDataRequest,
+    },
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
     script_library::{Library, MAX_LIBRARY_BYTES},
@@ -120,6 +124,20 @@ async fn preview(request: HttpRequest) -> RouteResult {
     )?)
 }
 
+fn data_route<T: serde::de::DeserializeOwned + 'static>() -> Route {
+    Route::new(Default::default(), |request, _, _| async move {
+        let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+        read_json_request::<T>(request, code).await?;
+        RouteError::envelope(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "PREAMBLE_DATA_UNAVAILABLE",
+            "Preamble storage is unavailable.",
+            false,
+        )
+        .into_response()
+    })
+}
+
 pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
     let route = |mutation| {
         let preambles = preambles.clone();
@@ -135,6 +153,19 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         .workspace_mutation()
     };
     RouteMap::from([
+        (
+            "/api/v1/preambles/data".into(),
+            [
+                (Method::POST, data_route::<ReadPreambleDataRequest>()),
+                (Method::PUT, data_route::<SetPreambleDataRequest>().workspace_mutation()),
+                (Method::DELETE, data_route::<DeletePreambleDataRequest>().workspace_mutation()),
+            ]
+            .into(),
+        ),
+        (
+            "/api/v1/preambles/data/clear".into(),
+            [(Method::POST, data_route::<ClearPreambleDataRequest>().workspace_mutation())].into(),
+        ),
         (
             "/api/v1/preambles".into(),
             [

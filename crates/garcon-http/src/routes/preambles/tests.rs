@@ -363,3 +363,20 @@ preamble(name="Example", version="1", description="Roles", groups={
         service.store.drain().await;
     }).await;
 }
+
+#[tokio::test]
+async fn data_requires_an_explicit_old_value_before_setting_a_key() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = service(root.path(), Rc::new(RefCell::new(Vec::new()))).await;
+            let path = "/api/v1/preambles/data";
+            let mut set = json!({"id":ID,"key":"count","value":{"type":"json","text":"9007199254740993"}});
+            let (status, _) = request(&service, Method::PUT, path, set.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            set["expected"] = Value::Null;
+            let (status, _) = request(&service, Method::PUT, path, set).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        })
+        .await;
+}
