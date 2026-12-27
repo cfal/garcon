@@ -46,7 +46,7 @@
 	let operationError = $state<string | null>(null);
 	let operationLocked = $derived(catalogMutationBusy || preambles.isRefreshing);
 	let normalizedQuery = $derived(query.trim());
-	let visiblePreambles = $derived(filterPreambles(preambles.preambles, query));
+	let visiblePreambles = $derived(filterPreambles(preambles.snapshot?.preambles ?? [], query));
 	let formIsStale = $derived(
 		form.kind === 'edit' &&
 			(editConflict ||

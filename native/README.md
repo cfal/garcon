@@ -1,7 +1,7 @@
 # Garcon Native Preview
 
 Tauri 2 client for the existing Garcon web application. Bundle identifier:
-`com.garconcloud.garcon`.
+`com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
 server-entry page, not `web/build`, Bun, providers, or a local execution runtime.
@@ -106,11 +106,12 @@ The Android APK is in
 and x86_64 code. Debug keys generated on ephemeral runners are not stable release
 keys; a later APK may require uninstalling the earlier one, losing app-local data.
 
-The iOS simulator artifact is `artifacts/Garcon-simulator.app.zip`. It is **not a
-device-installable IPA**. Device signing and TestFlight/App Store uploads are
-deferred. Hosted macOS runners provide the required Xcode machine; no personal
-Mac is required. iOS supports 17.4+, matching the web app's declared WebKit floor;
-macOS is conservatively set to 14.4+.
+The unsigned preview at `artifacts/Garcon-simulator.app.zip` runs on the simulator.
+CI checks launch, relaunch, rotation, server switching and timeout recovery with
+synthetic servers on iPhone and iPad simulators. Artifact validation alone cannot
+attest to those runtime checks. The [iOS release plan](IOS_RELEASE_PLAN.md)
+covers operator-triggered device signing and Internal TestFlight uploads.
+iOS supports 17.4+, matching the web app's declared WebKit floor. macOS requires 14.4+.
 
 Generated mobile projects and icons are ignored. CI generates them from a fresh
 checkout using pinned CLI 2.12.4. Do not hand-edit `src-tauri/gen/`: changes will

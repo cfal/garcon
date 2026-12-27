@@ -454,3 +454,12 @@ describe('ProjectResolutionStore', () => {
 		lease.release();
 	});
 });
+
+it('formats project request timeouts', async () => {
+	const store = new ProjectResolutionStore(vi.fn().mockRejectedValue(new DOMException('raw', 'TimeoutError')));
+	const lease = store.retain(target);
+	await lease.resolve();
+	expect(lease.snapshot).toEqual({ kind: 'request-failed', message: 'The request timed out. Please try again.' });
+	lease.release();
+	store.destroy();
+});

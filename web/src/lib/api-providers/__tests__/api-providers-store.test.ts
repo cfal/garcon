@@ -54,3 +54,27 @@ describe('ApiProvidersStore', () => {
 		expect(store.mutating).toBe(false);
 	});
 });
+
+it('replaces stale reads without invalidating validated catalogs', async () => {
+	const { api, store, invalidate } = fixture();
+	store.reconcileOnReconnect();
+	expect(store.invalidation).toBe(1);
+	expect(api.read).not.toHaveBeenCalled();
+	const stale = Promise.withResolvers<ProviderEditorSnapshot>();
+	api.read.mockReturnValueOnce(stale.promise).mockResolvedValue(snapshot(2));
+	const release = store.retain();
+	store.reconcileOnReconnect();
+	expect(api.read).toHaveBeenNthCalledWith(1, { signal: expect.objectContaining({ aborted: true }) });
+	stale.resolve(snapshot());
+	await store.refresh();
+	expect(store.snapshot).toEqual(snapshot(2));
+	expect(invalidate).not.toHaveBeenCalled();
+	release();
+});
+
+it('formats interrupted provider reads', async () => {
+	const { api, store } = fixture();
+	api.read.mockRejectedValue(new DOMException('raw', 'NetworkError'));
+	await store.refresh();
+	expect(store.error).toBe('The connection was interrupted. Please try again.');
+});

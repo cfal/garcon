@@ -96,7 +96,7 @@
 				</p>
 			{:else if scriptError}
 				<p data-slot="preamble-row-script-error" class="break-words text-xs text-destructive">
-					{m.preambles_script_outdated({ error: scriptError })}
+					{scriptError}
 				</p>
 			{/if}
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}

@@ -358,6 +358,7 @@ describe('PromptComposer focus', () => {
 		});
 		const input = screen.getByRole('textbox');
 		await fireEvent.input(input, { target: { value: 'start' } });
+		expect(screen.getByText('Worker is unavailable.')).toBeTruthy();
 		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
 		expect(send.disabled).toBe(true);
 		await fireEvent.click(send);
@@ -487,6 +488,91 @@ describe('PromptComposer focus', () => {
 		expect(screen.getByRole('textbox')).toBe(textarea);
 		expect(textarea.value).toBe('Synthetic preserved draft');
 		await expectComposerFocus(textarea);
+	});
+
+	it('refreshes the startup executor and escalates slow loading to a re-pressable retry', async () => {
+		vi.useFakeTimers();
+		try {
+			const catalog = conversationalCatalog();
+			catalog.lastValidatedAt = Date.now();
+			const remote = catalog.forExecutor(remoteExecutor.id);
+			remote.invalidate();
+			remote.isRefreshing = true;
+			vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+			const refresh = vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+			const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+			render(PromptComposerTestHost, {
+				selectedStatus: 'draft', catalog, executors: [localExecutor, remoteExecutor],
+				startup: {
+					executorId: remoteExecutor.id, agentId: 'claude', model: 'opus',
+					permissionMode: 'default', thinkingMode: 'none', firstMessage: '',
+					agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+				},
+			});
+			const send = screen.getByRole('button', { name: 'Loading models...' });
+			await vi.advanceTimersByTimeAsync(349);
+			expect(refresh).toHaveBeenCalled();
+			expect(send.querySelector('.animate-spin')).toBeNull();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(send.querySelector('.animate-spin')).toBeTruthy();
+			expect(send.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(3_649);
+			expect(screen.queryByText('Loading models...')).toBeNull();
+			await vi.advanceTimersByTimeAsync(1);
+			const button = screen.getByRole('button', { name: 'Retry' });
+			expect(button.hasAttribute('aria-busy')).toBe(false);
+			await fireEvent.click(button);
+			expect(button.textContent?.trim()).toBe('Retrying...');
+			expect(button.getAttribute('aria-busy')).toBe('true');
+			expect(button).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(button.textContent?.trim()).toBe('Retry');
+			expect(button).toHaveProperty('disabled', false);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+			remote.lastValidatedAt = Date.now();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(screen.queryByText('Loading models...')).toBeNull();
+			expect(send.hasAttribute('aria-busy')).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['request-failed', 'missing'])('retries both catalog and project after %s', async failure => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		remote.error = 'Catalog failed';
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget): Promise<ProjectResolutionResponse> => {
+			if (failure === 'request-failed') throw new Error('Project failed');
+			return { target, resolution: { kind: 'unavailable', reason: 'not-found' } };
+		});
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			catalog, fetchProjectResolution,
+		});
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '/' } });
+		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());
+		await screen.findByText(failure === 'missing' ? 'Project folder unavailable' : 'Catalog failed');
+		fetchProjectResolution.mockReturnValue(new Promise(() => {}));
+		retry.mockReturnValue(new Promise(() => {}));
+		vi.useFakeTimers();
+		try {
+			const button = screen.getByRole('button', { name: 'Retry' });
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledOnce();
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(2_000);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('loads a cold remote catalog and blocks click and Enter until it is validated, including reconnect', async () => {
@@ -659,7 +745,7 @@ describe('PromptComposer focus', () => {
 		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-				onRetryCatalog: expect.any(Function),
+				onRetry: expect.any(Function),
 			}),
 		);
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(
@@ -3006,7 +3092,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it.each(['missing', 'request-failed'])(
-		'prioritizes executor, project (%s), then catalog notices across disconnect and recovery without losing the draft',
+		'prioritizes executor and distinguishes project (%s) from catalog notices across disconnect and recovery without losing the draft',
 		async (failure) => {
 			const catalog = conversationalCatalog();
 			const remote = catalog.forExecutor(remoteExecutor.id);
@@ -3035,8 +3121,14 @@ describe('PromptComposer focus', () => {
 			});
 			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 			await fireEvent.input(textarea, { target: { value: '/synthetic-preserved-draft' } });
-			await screen.findByText('Project folder unavailable');
-			expect(screen.queryByText('Synthetic catalog failure')).toBeNull();
+			await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());
+			if (failure === 'missing') {
+				await screen.findByText('Project folder unavailable');
+				expect(screen.queryByText('Synthetic catalog failure')).toBeNull();
+			} else {
+				await screen.findByText('Synthetic catalog failure');
+				expect(screen.queryByText('Project folder unavailable')).toBeNull();
+			}
 			expect(screen.queryByRole('listbox')).toBeNull();
 			component.applyExecutors([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
 			await screen.findByText('Worker is unavailable.');
@@ -3094,6 +3186,29 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
+	it.each(['@', '/'])('keeps the %s menu hidden during a hung project retry', async trigger => {
+		const fetchProjectResolution = vi.fn()
+			.mockRejectedValueOnce(new Error('Project check interrupted'))
+			.mockImplementation(() => new Promise(() => {}));
+		render(PromptComposerTestHost, { fetchProjectResolution });
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger } });
+		await screen.findByText('Project check interrupted');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+			const retry = screen.getByRole('button', { name: 'Retrying...' });
+			expect(retry).toHaveProperty('disabled', true);
+			await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger + 'a' } });
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(screen.queryByRole('listbox')).toBeNull();
+			expect(screen.getByText('Project check interrupted')).toBeTruthy();
+			await fireEvent.click(retry);
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps the durable chat folder action off an unavailable handoff destination', async () => {
 		const onChooseProjectFolder = vi.fn();
 		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
@@ -3140,7 +3255,7 @@ describe('PromptComposer focus', () => {
 
 		await rendered.rerender({ ...props, selectedChatId: 'notice-chat-two' });
 		const requestsBeforeRetry = fetchProjectResolution.mock.calls.length;
-		firstNotice.onRetryProject();
+		firstNotice.onRetry();
 		expect(fetchProjectResolution).toHaveBeenCalledTimes(requestsBeforeRetry);
 		firstNotice.onChooseProjectFolder?.();
 		expect(onChooseProjectFolder).toHaveBeenCalledWith('notice-chat-one');

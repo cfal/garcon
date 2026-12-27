@@ -55,7 +55,7 @@ struct PreamblesFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     legacy_retired_count: Option<usize>,
     #[serde(skip)]
-    read_only: bool,
+    read_only: Option<String>,
 }
 
 impl Default for PreamblesFile {
@@ -67,12 +67,18 @@ impl Default for PreamblesFile {
             preambles: Vec::new(),
             retired_preamble_ids: Vec::new(),
             legacy_retired_count: None,
-            read_only: false,
+            read_only: None,
         }
     }
 }
 
 impl PreamblesFile {
+    fn freeze(&mut self, reason: String) {
+        use garcon_base::log::{Logger, create_logger};
+        create_logger("preambles").warn(&reason);
+        self.read_only = Some(reason);
+    }
+
     fn byte_payload(&self) -> Result<Vec<u8>> {
         files::encode(self)
     }
@@ -172,7 +178,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     };
     let file = PreamblesFile {
         legacy_retired_count,
-        read_only: false,
+        read_only: None,
         broken: Default::default(),
         version: FILE_VERSION,
         revision,
@@ -381,9 +387,7 @@ impl PreambleStore {
                     if matches!(error, StoreError::Message(_)) {
                         return Err(error);
                     }
-                    file.read_only = true;
-                    use garcon_base::log::{Logger, create_logger};
-                    create_logger("preambles").warn(&format!("Could not convert preambles.json. Using the original catalog read-only: {error}"));
+                    file.freeze(format!("Cannot convert {}. {error}", path.display()));
                 }
                 file
             }
@@ -452,6 +456,10 @@ impl PreambleStore {
         })
     }
 
+    pub(super) fn read_only_reason(&self) -> Option<String> {
+        self.catalog.with_state(|file| file.read_only.clone())
+    }
+
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
             text_errors: file
@@ -465,7 +473,17 @@ impl PreambleStore {
                 })
                 .collect(),
             revision: file.revision,
-            preambles: file.preambles.clone(),
+            preambles: file
+                .preambles
+                .iter()
+                .cloned()
+                .map(|mut entry| {
+                    if let Some(issue) = file.broken.get(&entry.id) {
+                        entry.definition.content.clone_from(&issue.preserved);
+                    }
+                    entry
+                })
+                .collect(),
         })
     }
 
@@ -676,14 +694,19 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
+        if let Some(reason) = self.read_only_reason() {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+                reason,
+                503,
+            )
+            .into());
+        }
         let store = Rc::clone(self);
         self.catalog
             .mutate_with_retention(
                 expected_revision,
                 move |draft| {
-                    if draft.read_only {
-                        return Err(PreamblePolicy::unknown_durability_error());
-                    }
                     change(draft)?;
                     if let Some(name) = duplicate_short_name(&draft.preambles) {
                         return Err(PreambleDomainError::new(

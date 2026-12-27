@@ -181,7 +181,7 @@ async fn stage(
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
         if old.map(source) == Some((kind, text))
-            && before.broken.contains_key(&entry.id) == after.broken.contains_key(&entry.id)
+            && (!text.is_empty() || after.broken.contains_key(&entry.id))
         {
             continue;
         }
@@ -191,24 +191,28 @@ async fn stage(
         let body = Body::new(&dir, kind);
         let current = regular(&body.current).await?;
         let changing_kind = old.is_some_and(|entry| source(entry).0 != kind);
-        if old.is_none() && fs::read_dir(&dir).await?.next_entry().await?.is_some() {
-            return Err(format!("Preamble folder {} is not empty", dir.display()).into());
-        }
-        if changing_kind && current {
-            return Err(format!("A file already exists at {}", body.current.display()).into());
-        }
-        if regular(&body.pending).await? {
-            if let Some(previous) = old
-                && !changing_kind
-                && read(&body.pending).await?.text? == source(previous).1
-            {
-                body.finish().await?;
-            } else {
-                return Err(format!(
-                    "Pending file at {} must be resolved first",
-                    body.pending.display()
-                )
-                .into());
+        if changing_kind {
+            if current || regular(&body.pending).await? {
+                return Err(
+                    format!("A file already exists for {kind} in {}", dir.display()).into(),
+                );
+            }
+        } else if let Some(previous) = old {
+            if regular(&body.pending).await? {
+                let digest = before
+                    .broken
+                    .get(&entry.id)
+                    .map_or_else(|| hash(source(previous).1), |issue| issue.digest.clone());
+                if let recovery::Resolution::Finish(_) = body.resolve(&digest).await? {
+                    body.finish().await?;
+                }
+            }
+        } else {
+            let abandoned = recovery::abandoned_writes(&dir)
+                .await?
+                .ok_or_else(|| format!("Preamble folder {} is not empty", dir.display()))?;
+            for file in abandoned {
+                remove(&file).await?;
             }
         }
         let result = JsonFileStore::default()
@@ -266,30 +270,26 @@ async fn read(path: &Path) -> io::Result<Loaded> {
     use garcon_contract::script_library::MAX_LIBRARY_BYTES;
     use tokio::io::AsyncReadExt;
     if !regular(path).await? {
-        return Err(io::Error::other("Missing preamble file"));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "Missing preamble file",
+        ));
     }
-    let mut file = fs::File::open(path).await?;
-    let mut digest = Sha256::new();
+    let file = fs::File::open(path).await?;
+    let meta = file.metadata().await?;
     let mut bytes = Vec::new();
-    let mut chunk = vec![0; 64 * 1024];
-    loop {
-        let n = file.read(&mut chunk).await?;
-        if n == 0 {
-            break;
-        }
-        digest.update(&chunk[..n]);
-        if bytes.len() <= MAX_LIBRARY_BYTES {
-            bytes.extend_from_slice(&chunk[..n]);
-        }
+    file.take(MAX_LIBRARY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    if bytes.len() > MAX_LIBRARY_BYTES {
+        return Ok(Loaded {
+            digest: hash(&format!("oversized:{}:{:?}", meta.len(), meta.modified()?)),
+            text: Err(io::Error::other("Preamble file is too large")),
+        });
     }
-    let text = if bytes.len() > MAX_LIBRARY_BYTES {
-        Err(io::Error::other("Preamble file is too large"))
-    } else {
-        String::from_utf8(bytes).map_err(|_| io::Error::other("Preamble file is not UTF-8"))
-    };
     Ok(Loaded {
-        digest: format!("{:x}", digest.finalize()),
-        text,
+        digest: format!("{:x}", Sha256::digest(&bytes)),
+        text: String::from_utf8(bytes).map_err(|_| io::Error::other("Preamble file is not UTF-8")),
     })
 }
 

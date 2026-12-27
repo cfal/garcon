@@ -16,9 +16,10 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::{
     UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication,
-    UIApplicationOpenExternalURLOptionsKey, UIDevice, UIKeyCommand, UIKeyModifierFlags,
+    UIApplicationOpenExternalURLOptionsKey, UIColor, UIDevice, UIKeyCommand, UIKeyModifierFlags,
     UIKeyboardDidShowNotification, UIKeyboardWillChangeFrameNotification,
-    UIKeyboardWillShowNotification, UIUserInterfaceIdiom, UIView, UIViewController,
+    UIKeyboardWillShowNotification, UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle,
+    UIView, UIViewController,
 };
 use objc2_web_kit::{
     WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
@@ -84,6 +85,7 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             return;
         };
         clear_input_assistant(&webview, mtm);
+        install_launcher_background(&webview);
         install_keyboard_message_handler(&webview, &app, mtm);
         install_keyboard_observers(&app, mtm);
         // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
@@ -96,6 +98,27 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
         };
         install_key_command(&controller, &app, mtm);
     })
+}
+
+fn opaque_color(red: f64, green: f64, blue: f64) -> Retained<UIColor> {
+    UIColor::colorWithRed_green_blue_alpha(red, green, blue, 1.0)
+}
+
+fn install_launcher_background(webview: &UIView) {
+    let light = opaque_color(244.0 / 255.0, 246.0 / 255.0, 249.0 / 255.0);
+    let dark = opaque_color(20.0 / 255.0, 23.0 / 255.0, 25.0 / 255.0);
+    let provider = RcBlock::new(move |traits: NonNull<UITraitCollection>| {
+        // SAFETY: UIKit invokes the dynamic provider with a live trait collection.
+        let is_dark = unsafe { traits.as_ref().userInterfaceStyle() } == UIUserInterfaceStyle::Dark;
+        let color = if is_dark { &dark } else { &light };
+        NonNull::from(&**color)
+    });
+    // SAFETY: The provider returns colors retained by the block for its entire lifetime.
+    let background = unsafe { UIColor::colorWithDynamicProvider(&provider) };
+    webview.setBackgroundColor(Some(&background));
+    if let Some(parent) = webview.superview() {
+        parent.setBackgroundColor(Some(&background));
+    }
 }
 
 fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) {
@@ -417,7 +440,11 @@ fn defer_main(app: &AppHandle, task: impl FnOnce(AppHandle) + Send + 'static) {
 
 pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url>) -> bool {
     let window = app.get_webview_window("main");
-    let current = window.as_ref().and_then(|window| window.url().ok());
+    let current = if crate::platform::is_local_launcher_url(url, dev_url) {
+        None
+    } else {
+        window.as_ref().and_then(|window| window.url().ok())
+    };
     let loading = window.as_ref().and_then(webview_is_loading);
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
@@ -492,6 +519,38 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
         return Some(dev_url.clone());
     }
     Url::parse("tauri://localhost/").ok()
+}
+
+pub(crate) fn handle_content_process_terminate(webview: &tauri::Webview) {
+    if webview.label() != "main" {
+        return;
+    }
+    let app = webview.app_handle();
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let host_state = app.state::<Host>();
+    let Ok(mut host) = host_state.lock() else {
+        return;
+    };
+    let (generation, document_generation) = host.reset_single_webview_to_launcher();
+    drop(host);
+    set_steer_shortcut_active(&window, false);
+    let Some(launcher) = launcher_url(app.config().build.dev_url.as_ref()) else {
+        return;
+    };
+    defer_main(app, move |app| {
+        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+            host.termination_recovery_is_current(generation, document_generation)
+        });
+        if !valid {
+            return;
+        }
+        clear_main_input_assistant(&app);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.navigate(launcher);
+        }
+    });
 }
 
 fn navigate_to_launcher(app: &AppHandle, capture: ActiveCapture, generation: u64, launcher: Url) {

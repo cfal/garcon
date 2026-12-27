@@ -25,6 +25,21 @@ function preamble(id: PreambleId, overrides: Partial<Preamble> = {}): Preamble {
 }
 
 describe('projectDraftSelection', () => {
+	it('reports broken text and scripts as unavailable even with source retained', () => {
+		const result = projectDraftSelection({
+			draftIds: [ID_A, ID_B],
+			savedProjection: null,
+			catalog: {
+				preambles: [preamble(ID_A), preamble(ID_B, { content: '', script: 'source' })],
+				textErrors: { [ID_A]: 'Combined limit' },
+				scriptErrors: { [ID_B]: 'Combined limit' },
+			},
+			canonicalProjectPath: '/repo',
+		});
+		expect(result.rows.map((row) => row.reason)).toEqual(['missing', 'missing']);
+		expect(candidateUnavailableReason(preamble(ID_A, { content: '' }), '/repo')).toBe('missing');
+	});
+
 	it('keeps missing IDs in order and treats selected manual-only entries as eligible', () => {
 		const projected = projectDraftSelection({
 			draftIds: [ID_MISSING, ID_A, ID_B],

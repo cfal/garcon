@@ -10,6 +10,7 @@ it('retains an actionable error when an intermediary returns an empty status des
 	const catalog = createModelCatalogStore();
 	await catalog.forceRefresh();
 	expect(catalog.error).toBe('Failed to fetch model catalog: 503');
+	catalog.dispose();
 });
 
 it('reports catalog-only auth rejection through the shared HTTP boundary', async () => {
@@ -27,4 +28,15 @@ it('reports catalog-only auth rejection through the shared HTTP boundary', async
 	} finally {
 		unsubscribe();
 	}
+});
+
+it('classifies interrupted catalog body reads', async () => {
+	retainAuthToken('catalog-token');
+	const response = new Response();
+	vi.spyOn(response, 'json').mockRejectedValue(new DOMException('Fetch aborted', 'AbortError'));
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+	const catalog = createModelCatalogStore();
+	await catalog.forceRefresh();
+	expect(catalog.error).toBe('The connection was interrupted. Please try again.');
+	catalog.dispose();
 });

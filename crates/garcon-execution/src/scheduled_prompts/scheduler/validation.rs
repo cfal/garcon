@@ -147,10 +147,13 @@ impl ScheduledPromptScheduler {
         Ok(definition)
     }
 
-    pub(super) async fn validate_new_chat_target(
+    pub(super) async fn inspect_new_chat_target(
         &self,
-        target: &NewChatScheduledPromptTarget,
-    ) -> ExecutorResult<()> {
+        target: &ScheduledPromptTarget,
+    ) -> ExecutorResult<Option<String>> {
+        let ScheduledPromptTarget::NewChat(target) = target else {
+            return Ok(None);
+        };
         let resolution = self
             .deps
             .inspect_project
@@ -179,6 +182,27 @@ impl ScheduledPromptScheduler {
                 .into());
             }
         };
+        Ok(Some(canonical))
+    }
+
+    pub(super) fn validate_new_chat_target(
+        &self,
+        target: &ScheduledPromptTarget,
+        canonical: Option<&str>,
+        previous: Option<&ScheduledPromptTarget>,
+    ) -> ExecutorResult<()> {
+        let (ScheduledPromptTarget::NewChat(target), Some(canonical)) = (target, canonical) else {
+            return Ok(());
+        };
+        let retained = match previous {
+            Some(ScheduledPromptTarget::NewChat(old)) => match &old.preamble_choice {
+                PreambleSelectionChoice::Explicit {
+                    ordered_preamble_ids,
+                } => ordered_preamble_ids.as_slice(),
+                PreambleSelectionChoice::Defaults => &[],
+            },
+            _ => &[],
+        };
         let validation = &self.deps.validation;
         if validation.execution_policy(&target.agent_id, target.executor_id.as_deref())?
             == AgentExecutionPolicy::Conversation
@@ -186,9 +210,10 @@ impl ScheduledPromptScheduler {
                 ordered_preamble_ids,
             } = &target.preamble_choice
             && let Err(error) = validation.validate_explicit_preamble_selection(
-                &canonical,
+                canonical,
                 target,
                 ordered_preamble_ids,
+                retained,
             )
         {
             return Err(match as_domain_error(error.as_ref()) {

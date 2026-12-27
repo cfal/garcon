@@ -1,4 +1,4 @@
-import { ApiError, ApiMutationOutcomeUnknownError, isIntermediaryResponse } from '$lib/api/client.js';
+import { ApiError, ApiMutationOutcomeUnknownError, isTransientRequestFailure } from '$lib/api/client.js';
 import type { ChatTagReconciliationKind } from './chat-sessions-contract.js';
 import type { ChatTagsMutationResponse } from '$shared/chat-tag-mutations';
 import { normalizeTags } from '$shared/tags';
@@ -34,12 +34,7 @@ export function createChatTagMutationResult(
 }
 
 export function isUnknownChatTagOutcome(error: unknown): boolean {
-	if (error instanceof ApiMutationOutcomeUnknownError) return true;
-	if (error instanceof ApiError) {
-		if (error.errorCode === 'CHAT_TAG_SAVE_UNKNOWN') return true;
-		return isIntermediaryResponse(error);
-	}
-	return (
-		error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')
-	) || error instanceof TypeError;
+	return error instanceof ApiMutationOutcomeUnknownError ||
+		(error instanceof ApiError && error.errorCode === 'CHAT_TAG_SAVE_UNKNOWN') ||
+		isTransientRequestFailure(error);
 }

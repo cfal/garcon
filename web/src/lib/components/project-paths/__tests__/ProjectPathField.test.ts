@@ -100,6 +100,7 @@ describe('ProjectPathField', () => {
 		['checking', '.animate-spin'],
 		['valid', '.text-status-success-foreground'],
 		['invalid', '.text-destructive'],
+		['error', '.text-destructive'],
 	] as const)(
 		'renders %s feedback without showing stale status for an empty path',
 		async (status, icon) => {
@@ -107,7 +108,7 @@ describe('ProjectPathField', () => {
 			const field = view.container.querySelector('[data-slot="project-path-field"]')!;
 			expect(field.querySelector(icon)).not.toBeNull();
 			expect(screen.getByRole('textbox').getAttribute('title')).toBe(
-				status === 'invalid' ? 'Invalid folder' : null,
+				status === 'invalid' || status === 'error' ? 'Invalid folder' : null,
 			);
 			await view.rerender({ value: ' ' });
 			expect(field.querySelector('svg')).toBeNull();

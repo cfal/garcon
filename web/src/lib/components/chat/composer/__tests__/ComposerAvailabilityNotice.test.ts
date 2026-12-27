@@ -4,13 +4,35 @@ import ComposerAvailabilityNotice from '../ComposerAvailabilityNotice.svelte';
 
 function callbacks() {
 	return {
-		onRetryProject: vi.fn(),
 		onChooseProjectFolder: vi.fn(),
-		onRetryCatalog: vi.fn(),
+		onRetry: vi.fn(),
 	};
 }
 
 describe('ComposerAvailabilityNotice', () => {
+	it('allows replacing a hung catalog refresh after the short cooldown', async () => {
+		vi.useFakeTimers();
+		try {
+			const actions = callbacks();
+			render(ComposerAvailabilityNotice, { notice: { kind: 'catalog-loading' }, ...actions });
+			expect(screen.getByText('Loading models...')).toBeTruthy();
+			const retry = screen.getByRole('button', { name: 'Retry' });
+			expect(retry.hasAttribute('aria-busy')).toBe(false);
+			await fireEvent.click(retry);
+			expect(screen.getByRole('button', { name: 'Retrying...' })).toBe(retry);
+			expect(retry.getAttribute('aria-busy')).toBe('true');
+			expect(retry).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(screen.getByRole('button', { name: 'Retry' })).toBe(retry);
+			expect(retry.hasAttribute('aria-busy')).toBe(false);
+			expect(retry).toHaveProperty('disabled', false);
+			await fireEvent.click(retry);
+			expect(actions.onRetry).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('offers Retry for a failed model catalog in the shared notice card', async () => {
 		const actions = callbacks();
 		const { container } = render(ComposerAvailabilityNotice, {
@@ -24,8 +46,7 @@ describe('ComposerAvailabilityNotice', () => {
 		expect(screen.getByText('Failed to load model catalog')).toBeTruthy();
 		expect(screen.getByRole('status').textContent).toContain('Failed to fetch model catalog: 502');
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-		expect(actions.onRetryCatalog).toHaveBeenCalledOnce();
-		expect(actions.onRetryProject).not.toHaveBeenCalled();
+		expect(actions.onRetry).toHaveBeenCalledOnce();
 	});
 
 	it('keeps project recovery actions and the project notice marker', async () => {
@@ -39,9 +60,8 @@ describe('ComposerAvailabilityNotice', () => {
 		expect(screen.getByText('/workspace/missing')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }));
-		expect(actions.onRetryProject).toHaveBeenCalledOnce();
+		expect(actions.onRetry).toHaveBeenCalledOnce();
 		expect(actions.onChooseProjectFolder).toHaveBeenCalledOnce();
-		expect(actions.onRetryCatalog).not.toHaveBeenCalled();
 	});
 
 	it('explains executor and provider obstacles without offering unusable actions', async () => {

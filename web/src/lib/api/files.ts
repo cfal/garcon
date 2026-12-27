@@ -6,6 +6,7 @@ import {
 	apiPut,
 	isDefiniteMutationFailure,
 	parseApiResponse,
+	readResponseBlob,
 	type ApiFetchOptions,
 } from './client.js';
 import {
@@ -198,7 +199,7 @@ export async function readContent(
 	if (!response.ok) await parseApiResponse<never>(response);
 	const revision = response.headers.get(FILE_REVISION_HEADER);
 	if (!isFileRevision(revision)) throw new Error('Invalid file content revision');
-	return { blob: await response.blob(), revision };
+	return { blob: await readResponseBlob(response), revision };
 }
 
 export async function browseDirectory(

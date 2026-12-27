@@ -276,7 +276,7 @@ export class NewChatFormState {
 	get modelSelectionPending(): boolean {
 		if (!this.executorReady) return false;
 		if (!this.modelCatalogValidated)
-			return this.#modelCatalog.isRefreshing || !this.#modelCatalog.error;
+			return !this.#modelCatalog.error;
 		return (
 			!this.resolvedModelSelection &&
 			!this.#catalogRefreshCompleted &&
@@ -287,8 +287,7 @@ export class NewChatFormState {
 	get modelSelectionError(): string | null {
 		if (!this.executorReady) return m.chat_new_chat_errors_executor_unavailable();
 		if (this.modelSelectionPending) return null;
-		if (!this.modelCatalogValidated)
-			return this.#modelCatalog.error ?? m.model_selector_unavailable();
+		if (!this.modelCatalogValidated) return this.#modelCatalog.error;
 		if (this.resolvedModelSelection) return null;
 		return m.model_selector_unavailable();
 	}
@@ -579,6 +578,10 @@ export class NewChatFormState {
 		this.#pathValidation.validateSelectedPath();
 	}
 
+	retryPathValidation(): void {
+		this.#pathValidation.validateSelectedPath();
+	}
+
 	validateChangedPath(): void {
 		this.#pathValidation.validateChangedPath();
 	}
@@ -673,7 +676,7 @@ export class NewChatFormState {
 			this.error = m.chat_new_chat_errors_invalid_directory();
 			return null;
 		}
-		if (this.validationStatus === 'invalid' || this.validationStatus === 'idle') {
+		if (this.validationStatus !== 'valid') {
 			this.error = this.validationError || m.chat_new_chat_errors_invalid_directory();
 			return null;
 		}

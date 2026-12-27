@@ -92,6 +92,12 @@ fn resolve_entries<T>(
         let reason = match selected {
             None => PreambleSelectionUnavailableReason::Missing,
             Some((preamble, _))
+                if catalog.text_errors.contains_key(&preamble.id)
+                    || preamble.definition.script_error().is_some() =>
+            {
+                PreambleSelectionUnavailableReason::Missing
+            }
+            Some((preamble, _))
                 if !preamble_scope_matches(preamble, canonical_project_path, executor_id) =>
             {
                 PreambleSelectionUnavailableReason::OutOfScope
@@ -132,8 +138,8 @@ pub struct ScriptRequirements {
 }
 
 enum SelectionPurpose<'a> {
-    StrictRequirements,
-    Validate(&'a [PreambleId]),
+    StrictRequirements(&'a PreamblesSnapshot),
+    Validate(&'a [PreambleId], &'a PreamblesSnapshot),
     Collect(&'a mut Vec<ScriptLibrary>),
 }
 
@@ -148,7 +154,7 @@ pub fn script_requirements(
         &catalog.preambles,
         canonical_project_path,
         executor_id,
-        SelectionPurpose::StrictRequirements,
+        SelectionPurpose::StrictRequirements(catalog),
     )
 }
 
@@ -173,7 +179,7 @@ pub fn validate_selection_update(
         &catalog.preambles,
         canonical_project_path,
         executor_id,
-        SelectionPurpose::Validate(retained),
+        SelectionPurpose::Validate(retained, catalog),
     )
     .map(drop)
 }
@@ -217,9 +223,10 @@ fn select_scripts(
             return Err(invalid_selection("Select only one group per preamble").into());
         }
         let entry = by_id(id);
-        if let SelectionPurpose::Validate(retained) = purpose
+        if let SelectionPurpose::Validate(retained, catalog) = purpose
             && let Some(entry) = entry
-            && (entry.definition.script_error().is_some()
+            && (catalog.text_errors.contains_key(id)
+                || entry.definition.script_error().is_some()
                 || entry.definition.content.is_empty() && entry.definition.script.is_none())
         {
             if retained.contains(value) {
@@ -234,9 +241,9 @@ fn select_scripts(
             }
         }
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
-        if (matches!(purpose, SelectionPurpose::StrictRequirements) || source.is_some())
+        if (matches!(purpose, SelectionPurpose::StrictRequirements(_)) || source.is_some())
             && !entry.is_some_and(|entry| {
-                preamble_scope_matches(entry, canonical_project_path, executor_id)
+                !matches!(purpose, SelectionPurpose::StrictRequirements(catalog) if catalog.text_errors.contains_key(id)) && preamble_scope_matches(entry, canonical_project_path, executor_id)
             })
         {
             return Err(invalid_selection("Requested preamble is missing or out of scope").into());
@@ -250,7 +257,7 @@ fn select_scripts(
         let library = source.library().map_err(|error| {
             let title = entry.map_or(id, |entry| entry.definition.title.as_str());
             invalid_selection(format!(
-                "The script of preamble \"{title}\" does not work with this version of Garcon: {error}"
+                "The script of preamble \"{title}\" is unavailable. {error}"
             ))
         })?;
         bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {
@@ -312,7 +319,9 @@ pub fn default_ordered_preamble_ids(
     catalog
         .preambles
         .iter()
-        .filter(|entry| entry.id != bundled::SCRIPT_PREAMBLE_ID)
+        .filter(|entry| {
+            entry.id != bundled::SCRIPT_PREAMBLE_ID && !catalog.text_errors.contains_key(&entry.id)
+        })
         .filter(|entry| preamble_matches_new_chat_defaults(entry, context))
         .map(|entry| entry.id.clone())
         .collect()
@@ -379,6 +388,16 @@ pub fn resolve_new_chat_preamble_selection(
     chat_id: &str,
     ordered_preamble_ids: Option<&[PreambleId]>,
 ) -> Result<ChatPreambleSelection> {
+    resolve_chat_preamble_selection(catalog, context, chat_id, ordered_preamble_ids, &[])
+}
+
+pub fn resolve_chat_preamble_selection(
+    catalog: &PreamblesSnapshot,
+    context: &NewChatPreambleContext<'_>,
+    chat_id: &str,
+    ordered_preamble_ids: Option<&[PreambleId]>,
+    retained: &[PreambleId],
+) -> Result<ChatPreambleSelection> {
     let selection = ChatPreambleSelection {
         revision: 0,
         ordered_preamble_ids: ordered_preamble_ids.map_or_else(
@@ -386,8 +405,9 @@ pub fn resolve_new_chat_preamble_selection(
             <[PreambleId]>::to_vec,
         ),
     };
-    validate_script_selection(
+    validate_selection_update(
         &selection,
+        retained,
         catalog,
         context.canonical_project_path,
         context.executor_id,

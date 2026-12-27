@@ -121,6 +121,18 @@ describe('PreamblesSection', () => {
 		expect(document.getElementById('preamble-enabled')?.getAttribute('aria-checked')).toBe('true');
 	});
 
+	it('opens the retained text when the combined limit is exceeded', async () => {
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 2,
+				preambles: [globalPreamble('large', 'Large', 'Keep this text')],
+				textErrors: { large: 'Combined limit exceeded' },
+			},
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Large' }));
+		expect(await screen.findByDisplayValue('Keep this text')).toBeTruthy();
+	});
+
 	it('names the reason on the row of a script that no longer works', () => {
 		const outdated = { ...globalPreamble('old', 'Old team', ''), script: 'removed_call()' };
 		render(PreamblesSectionTestHost, {
@@ -710,6 +722,35 @@ describe('Python preamble editor', () => {
 		});
 		expect(post).toHaveBeenCalledWith('/api/v1/preambles/preview', { script: source }, { signal: undefined });
 		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Add Preamble' })).toBeNull());
+	});
+
+	it.each(['switch off', 'shorten'])('can %s a script over the combined limit', async (action) => {
+		const original = source.replace('Lead', 'Longer guidance');
+		const installed = { ...globalPreamble('example', 'Example', ''), script: original };
+		const reason = 'The combined preamble text is too long.';
+		const enabled = action === 'shorten';
+		const script = enabled ? source : original;
+		const update = vi.fn().mockResolvedValue({
+			success: true, snapshot: { revision: 2, preambles: [{ ...installed, enabled, script }] },
+		});
+		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 1, preambles: [installed], scriptErrors: { example: reason } },
+			deps: { update },
+		});
+		expect(screen.getByText(reason)).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
+		const editor = await pythonEditor(original);
+		if (enabled) {
+			editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: script } });
+			await tick();
+		} else {
+			await fireEvent.click(document.getElementById('preamble-enabled')!);
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Save Preamble' }));
+		await waitFor(() => expect(update).toHaveBeenCalledOnce());
+		expect(update.mock.calls[0]?.[0]).toMatchObject({ preamble: { enabled, script } });
+		await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
 	});
 
 	it('replaces installed script text in a plain editor and saves without a preview', async () => {

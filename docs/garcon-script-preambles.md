@@ -268,7 +268,12 @@ the permissions of the workspace folder. Restrict access to that folder.
 Edit body files only while Garcon is stopped. On restart, a changed body advances
 the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
-not fit. If a file is missing or invalid,
+not fit. The editor keeps the text or Python source. Shorten it and save
+to use it immediately. You can also switch it off in the editor, or turn off
+other preambles and restart Garcon. Existing chats and schedules keep their selections
+and run without unavailable text. New selections cannot include it.
+
+If a file is missing or invalid,
 the row shows the problem and the preamble stays off. Its name remains
 reserved. Save a replacement in that row to repair it without changing its ID.
 The editor remembers whether the preamble was enabled before the error.
