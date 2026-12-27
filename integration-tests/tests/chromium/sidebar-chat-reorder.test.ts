@@ -618,14 +618,12 @@ async function readDragTransitions(page: Page): Promise<{ animated: number; dura
 }
 
 function touchPressActivated(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const event = new MouseEvent('contextmenu', {
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
+  return page.evaluate(
+    () =>
+      document
+        .querySelector('[data-sidebar-virtual-list]')
+        ?.getAttribute('data-sidebar-drag-active') === 'true',
+  );
 }
 
 async function waitForTouchActivation(page: Page): Promise<void> {

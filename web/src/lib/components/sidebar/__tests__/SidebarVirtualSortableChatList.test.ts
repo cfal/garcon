@@ -586,6 +586,51 @@ describe('SidebarVirtualSortableChatList', () => {
 		await fireEvent.touchEnd(window, { touches: [], changedTouches: [press] });
 		expect(select).toHaveBeenCalledTimes(1);
 	});
+	it('sets data-sidebar-drag-active only after mobile touch drag activation and clears on end or cancel', async () => {
+		vi.useFakeTimers();
+		try {
+			const select = vi.fn();
+			render(SidebarVirtualSortableChatListHost, {
+				rows: makeRows(3),
+				isMobile: true,
+				viewportHeight: 640,
+				onEnterMultiSelect: select,
+			});
+			const list = document.querySelector<HTMLElement>('[data-sidebar-virtual-list]')!;
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			const press = touchAt(1, 20, 20);
+			const source = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-0"]')!;
+			await fireEvent.touchStart(source, { touches: [press], changedTouches: [press] });
+			vi.advanceTimersByTime(200);
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			vi.advanceTimersByTime(160);
+			await tick();
+			expect(list.getAttribute('data-sidebar-drag-active')).toBe('true');
+
+			await fireEvent.touchCancel(window, { touches: [], changedTouches: [press] });
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+
+			const secondPress = touchAt(2, 20, 20);
+			await fireEvent.touchStart(source, {
+				touches: [secondPress],
+				changedTouches: [secondPress],
+			});
+			vi.advanceTimersByTime(360);
+			await tick();
+			expect(list.getAttribute('data-sidebar-drag-active')).toBe('true');
+
+			await fireEvent.touchEnd(window, { touches: [], changedTouches: [secondPress] });
+			await tick();
+			expect(list.hasAttribute('data-sidebar-drag-active')).toBe(false);
+			expect(select).toHaveBeenCalledExactlyOnceWith('chat-0');
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('preserves bottom fold padding through an insertion above the anchored target', async () => {
 		vi.useFakeTimers();
 		const chats = [

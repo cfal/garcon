@@ -50,6 +50,7 @@
 	class="relative min-h-full"
 	style={`height:${list.totalHeight}px;`}
 	data-sidebar-virtual-list
+	data-sidebar-drag-active={list.draggingChatId !== null ? 'true' : undefined}
 	data-sidebar-filtered={isFiltered ? 'true' : 'false'}
 >
 	<div
