@@ -209,13 +209,14 @@ function bindPointerPolicy() {
 		if (targetElement(event.target)?.closest(PASSTHROUGH_SELECTOR) ||
 			targetElement(event.relatedTarget)?.closest(PASSTHROUGH_SELECTOR)) schedule();
 	}, capture);
-	const throttle = () => {
+	const throttle = (invalidate = false) => {
+		if (invalidate) setNativePointerPolicy(null);
 		if (frame === undefined && timer === undefined) timer = setTimeout(settle, 250);
 	};
-	window.addEventListener('scroll', throttle, capture);
+	window.addEventListener('scroll', () => throttle(true), capture);
 	window.addEventListener('scrollend', settle, capture);
 	window.addEventListener('resize', schedule, { signal });
-	const observer = new MutationObserver(throttle);
+	const observer = new MutationObserver(() => throttle(false));
 	observer.observe(document.body, {
 		childList: true, subtree: true, attributes: true,
 		attributeFilter: ['hidden', 'inert', 'open', 'class', 'style', 'contenteditable'],

@@ -784,12 +784,35 @@ describe('native passthrough geometry', () => {
 		}
 	});
 
+	it.each(['timer', 'scrollend'])('clears stale input geometry immediately and republishes on %s', trigger => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const input = attach('<input>');
+		let top = 80;
+		vi.spyOn(input, 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, top, 60, 20));
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(input);
+		const policy = nativePolicy();
+		try {
+			expect(policy.flush()).toEqual([{ x: 10, y: 80, width: 60, height: 20 }]);
+			top = 30;
+			window.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenLastCalledWith(null);
+			vi.advanceTimersByTime(249);
+			expect(policy.request).toHaveBeenCalledOnce();
+			if (trigger === 'timer') vi.advanceTimersByTime(1);
+			else window.dispatchEvent(new Event('scrollend'));
+			expect(policy.flush()).toEqual([{ x: 10, y: 30, width: 60, height: 20 }]);
+		} finally {
+			policy.dispose();
+		}
+	});
+
 	it('coalesces mutations and lets input preempt pending background work', async () => {
 		const input = attach('<input>');
 		const policy = nativePolicy();
 		policy.flush();
 		input.className = 'expanded';
 		await vi.waitFor(() => expect(policy.request).toHaveBeenCalledTimes(2));
+		expect(policy.setPointerPolicy).toHaveBeenCalledOnce();
 		policy.flush();
 		window.dispatchEvent(new Event('scroll'));
 		input.dispatchEvent(new Event('input'));
