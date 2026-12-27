@@ -98,7 +98,9 @@ ACP v1 supplies [message IDs](https://agentclientprotocol.com/protocol/v1/prompt
 
 Steering can close the earlier prompt RPC mid-sentence. For the answer in progress when this happens, a change between known IDs on nonempty text or thought releases the earlier answer before the new content. Matching IDs continue the answer. The live transcript preserves any leading newlines agy includes in a separate reply. A bare `end_turn` keeps the answer open unless the ID changes.
 
-When the reply carries `usage` and another prompt is open, Garcon defers the boundary only for buffered text with a native ID. If the next text or thought lacks an ID, Garcon closes the earlier answer. If the successor ends without continuing the answer, the earlier text remains in the transcript and cannot supply the successor's final response or fork position. If agy refuses the steer before write confirmation after the original prompt finishes, the original answer remains the run's final response without a fork position.
+When the reply carries `usage` and another prompt is open, Garcon defers the boundary only for buffered text with a native ID. If the next text or thought lacks an ID, Garcon closes the earlier answer. If the successor ends without continuing the answer, the earlier text remains in the transcript and cannot supply the successor's final response or fork position.
+
+If agy refuses a steer before write confirmation, a still-buffered answer from the immediately preceding completed prompt can supply the final response without a fork position. An older answer carried through an empty prompt cannot.
 
 ### Executor Errors
 

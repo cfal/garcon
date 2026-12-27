@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use garcon_agents_acp::event_converter::{
     AcpBlockingRequestToolUse, AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter,
-    AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION, acp_content_text,
-    as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
+    AcpProvisionalAnswerReason, AcpRuntimeBoundary, AcpSessionUpdateContext,
+    MAX_TOOL_ENTRIES_PER_SESSION, acp_content_text, as_object, evict_oldest_tool_entry,
+    is_acp_terminal_tool_status,
 };
 use garcon_agents_acp::in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_output_update_type};
 use garcon_contract::chat_types::{
@@ -49,6 +50,7 @@ enum QuestionClaim {
 struct SessionState {
     assistant_text: String,
     segment_boundary: SegmentBoundary,
+    restore_predecessor_answer: bool,
     assistant_message_id: Option<String>,
     answer_started: bool,
     thinking_text: String,
@@ -67,6 +69,7 @@ impl Default for SessionState {
         Self {
             assistant_text: String::new(),
             segment_boundary: SegmentBoundary::None,
+            restore_predecessor_answer: false,
             assistant_message_id: None,
             answer_started: false,
             thinking_text: String::new(),
@@ -196,6 +199,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let session = sessions.entry(id.to_owned()).or_default();
         session.assistant_text.clear();
         session.segment_boundary = SegmentBoundary::None;
+        session.restore_predecessor_answer = false;
         session.assistant_message_id = None;
         session.answer_started = false;
         session.thinking_text.clear();
@@ -299,6 +303,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let Some(session) = sessions.get_mut(&context.session_id) else {
             return;
         };
+        session.restore_predecessor_answer = false;
         if session.segment_boundary == SegmentBoundary::None && !session.assistant_text.is_empty() {
             session.segment_boundary = SegmentBoundary::CompareIds;
         }
@@ -309,20 +314,38 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let Some(session) = sessions.get_mut(&context.session_id) else {
             return false;
         };
-        if !session.assistant_text.is_empty() && session.assistant_message_id.is_some() {
-            session.segment_boundary = SegmentBoundary::Provisional;
+        if session.segment_boundary == SegmentBoundary::Provisional {
+            session.restore_predecessor_answer = false;
+            return true;
         }
-        session.segment_boundary == SegmentBoundary::Provisional
+        if session.assistant_text.is_empty() || session.assistant_message_id.is_none() {
+            return false;
+        }
+        session.segment_boundary = SegmentBoundary::Provisional;
+        session.restore_predecessor_answer = true;
+        true
     }
 
-    fn take_provisional_answer(&self, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
+    fn take_provisional_answer(
+        &self,
+        context: &AcpSessionUpdateContext,
+        reason: AcpProvisionalAnswerReason,
+    ) -> Vec<ChatMessage> {
         let mut sessions = self.sessions.borrow_mut();
-        let Some(session) = sessions
-            .get_mut(&context.session_id)
-            .filter(|session| session.segment_boundary == SegmentBoundary::Provisional)
-        else {
+        let Some(session) = sessions.get_mut(&context.session_id) else {
             return Vec::new();
         };
+        let take = match reason {
+            AcpProvisionalAnswerReason::Terminal => {
+                session.segment_boundary == SegmentBoundary::Provisional
+            }
+            AcpProvisionalAnswerReason::RefusedAfterPredecessor => {
+                session.restore_predecessor_answer
+            }
+        };
+        if !take {
+            return Vec::new();
+        }
         flush_segment(session, &context.timestamp)
     }
 
@@ -637,6 +660,7 @@ fn flush_thinking(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessag
 
 fn flush(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
     session.segment_boundary = SegmentBoundary::None;
+    session.restore_predecessor_answer = false;
     let mut messages = flush_thinking(session, timestamp);
     let content = mem::take(&mut session.assistant_text);
     session.assistant_message_id = None;

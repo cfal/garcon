@@ -26,8 +26,8 @@ use garcon_agents_common::execution::runtime_events::{
 use super::*;
 use crate::client::AcpPromptSessionParams;
 use crate::event_converter::{
-    AcpBlockingRequestToolUse, AcpCustomRequest, AcpRuntimeBoundary, AcpSessionUpdateContext,
-    as_object, as_string,
+    AcpBlockingRequestToolUse, AcpCustomRequest, AcpProvisionalAnswerReason, AcpRuntimeBoundary,
+    AcpSessionUpdateContext, as_object, as_string,
 };
 use crate::policy::{AcpPrompt, configure_session_for};
 use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
@@ -412,7 +412,10 @@ impl AcpAgentRuntime {
             AcpPromptBoundary::RefusedAfterPredecessor => {
                 let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
                 if !turn.borrow().aborted && !cancelled {
-                    let rows = self.0.converter.take_provisional_answer(&context);
+                    let rows = self.0.converter.take_provisional_answer(
+                        &context,
+                        AcpProvisionalAnswerReason::RefusedAfterPredecessor,
+                    );
                     if !rows.is_empty() {
                         let response = final_response_text(rows.iter());
                         self.publish_messages(turn, rows);
@@ -442,7 +445,10 @@ impl AcpAgentRuntime {
     ) {
         let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
         let can_finish = !turn.borrow().aborted && !cancelled;
-        let held = self.0.converter.take_provisional_answer(context);
+        let held = self
+            .0
+            .converter
+            .take_provisional_answer(context, AcpProvisionalAnswerReason::Terminal);
         self.publish_messages(turn, held);
         let rows = if succeeded && can_finish {
             self.0.converter.finish_prompt(context)

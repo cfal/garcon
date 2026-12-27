@@ -320,6 +320,88 @@ async fn resolves_held_answer_as_original_on_refusal_after_predecessor_before_wr
 }
 
 #[tokio::test]
+async fn preserves_full_provisional_answer_on_same_id_suffix_before_refusal() {
+    support::bounded(async {
+        for thought_suffix in [false, true] {
+            let turn = WireTurn::open().await;
+            turn.text_id(OPENING, Some("step-3"));
+            let flush = Deferred::<usize>::new();
+            turn.h.agent.prompt_flush.replace(Some(flush.clone()));
+            let steering = launch(turn.steer());
+            turn.wait_for_prompts(2).await;
+            let agent = turn.h.agent.clone();
+            agent.batch_output(|| {
+                agent.reply_to_prompt(0, natural());
+                if thought_suffix {
+                    turn.thought_id("Same-ID thought.", Some("step-3"));
+                } else {
+                    turn.text_id(CLOSING, Some("step-3"));
+                }
+                agent.reply_to_prompt(1, rpc_error(AGY_STEER_REFUSAL));
+            });
+            let refused = joined(steering).await.expect("steer settles");
+            assert_eq!(
+                pick(&steer_json(&refused), &["kind", "reason"]),
+                json!({ "kind": "rejected", "reason": "turn-not-steerable" })
+            );
+            flush.resolve(0);
+            turn.wait_for_drain().await;
+
+            if thought_suffix {
+                assert_eq!(
+                    turn.rows(),
+                    vec![thinking_pair("Same-ID thought."), assistant_pair(OPENING)]
+                );
+                assert_eq!(turn.entry_ids(), nulls(2));
+                assert_finished(&turn, Some(OPENING));
+            } else {
+                assert_eq!(turn.rows(), vec![assistant_pair(FULL)]);
+                assert_eq!(turn.entry_ids(), vec![Value::Null]);
+                assert_finished(&turn, Some(FULL));
+            }
+            turn.shutdown().await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn publishes_held_answer_once_without_fork_after_second_steer_refused() {
+    support::bounded(async {
+        for refusal_first in [false, true] {
+            let turn = WireTurn::open().await;
+            turn.text_id("Held progress.", Some("step-3"));
+            turn.submits_steer_after(1, natural()).await;
+            assert!(turn.rows().is_empty());
+            let flush = Deferred::<usize>::new();
+            turn.h.agent.prompt_flush.replace(Some(flush.clone()));
+            let steering2 = launch(turn.steer());
+            turn.wait_for_prompts(3).await;
+            let agent = turn.h.agent.clone();
+            agent.batch_output(|| {
+                if refusal_first {
+                    agent.reply_to_prompt(2, rpc_error(AGY_STEER_REFUSAL));
+                    agent.reply_to_prompt(1, natural());
+                } else {
+                    agent.reply_to_prompt(1, natural());
+                    agent.reply_to_prompt(2, rpc_error(AGY_STEER_REFUSAL));
+                }
+            });
+            let refused2 = joined(steering2).await.expect("steer 2 settles");
+            assert!(matches!(refused2, AgentSteerResult::Rejected { .. }));
+            flush.resolve(0);
+            turn.wait_for_drain().await;
+
+            assert_eq!(turn.rows(), vec![assistant_pair("Held progress.")]);
+            assert_eq!(turn.entry_ids(), vec![Value::Null]);
+            assert_finished(&turn, None);
+            turn.shutdown().await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn keeps_original_prompt_in_charge_on_refusal_before_predecessor() {
     support::bounded(async {
         let turn = WireTurn::open().await;
@@ -438,6 +520,7 @@ async fn preserves_idless_hard_separation_and_bare_fallback() {
             (natural(), Some("step-3"), None, false, false),
             (bare(), Some("step-1"), Some("step-3"), false, false),
             (bare(), Some("step-1"), Some("step-1"), false, true),
+            (bare(), Some("step-1"), None, false, true),
         ] {
             let turn = WireTurn::open().await;
             turn.text_id("First.", first_id);
@@ -452,7 +535,7 @@ async fn preserves_idless_hard_separation_and_bare_fallback() {
             wait_ended(&turn.h.events, 1).await;
             if joins {
                 assert_eq!(turn.rows(), vec![assistant_pair("First.Second.")]);
-                assert_eq!(turn.entry_ids(), vec![json!(first_id)]);
+                assert_eq!(turn.entry_ids(), vec![json!(second_id)]);
                 assert_finished(&turn, Some("First.Second."));
             } else {
                 assert_eq!(
@@ -517,17 +600,9 @@ async fn keeps_provisional_answer_intact_on_stop_before_predecessor() {
         turn.h.agent.cancel_reply.set(CancelReply::Ignored);
         assert!(turn.h.runtime.abort(&turn.id));
         let agent = turn.h.agent.clone();
-        let id = turn.id.clone();
         agent.batch_output(|| {
             agent.reply_to_prompt(0, natural());
-            agent.update(
-                &id,
-                json!({
-                    "sessionUpdate": "agent_message_chunk",
-                    "messageId": "step-3",
-                    "content": { "type": "text", "text": CLOSING },
-                }),
-            );
+            turn.text_id(CLOSING, Some("step-3"));
             agent.reply_to_prompt(1, json!({ "result": { "stopReason": "cancelled" } }));
         });
         let _ = joined(steering).await;

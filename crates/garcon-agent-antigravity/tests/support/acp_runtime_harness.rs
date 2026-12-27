@@ -14,8 +14,8 @@ use garcon_agent_antigravity::{
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
     event_converter::{
-        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpRuntimeBoundary,
-        AcpSessionUpdateContext,
+        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpProvisionalAnswerReason,
+        AcpRuntimeBoundary, AcpSessionUpdateContext,
     },
     execution::AcpExecution,
     protocol::AcpSessionUpdateNotification,
@@ -108,8 +108,12 @@ impl AcpEventConverter for SpyConverter {
         self.inner.defer_prompt_boundary(context)
     }
 
-    fn take_provisional_answer(&self, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
-        self.inner.take_provisional_answer(context)
+    fn take_provisional_answer(
+        &self,
+        context: &AcpSessionUpdateContext,
+        reason: AcpProvisionalAnswerReason,
+    ) -> Vec<ChatMessage> {
+        self.inner.take_provisional_answer(context, reason)
     }
 
     fn flush_pending(
