@@ -7692,6 +7692,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "deny"
                 },
@@ -7742,6 +7745,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -8114,6 +8120,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "deny"
                 },
@@ -8164,6 +8173,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -30325,7 +30337,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1315",
+          "content-length": "1381",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30471,6 +30483,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "deny"
                 },
@@ -30521,6 +30536,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -31383,7 +31401,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1315",
+          "content-length": "1381",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31529,6 +31547,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "deny"
                 },
@@ -31579,6 +31600,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {

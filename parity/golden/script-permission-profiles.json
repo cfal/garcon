@@ -66,6 +66,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -116,6 +119,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
@@ -196,6 +202,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -246,6 +255,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
@@ -1040,6 +1052,9 @@
                 "manage_chats": {
                   "value": "ask"
                 },
+                "preamble_data": {
+                  "value": "ask"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -1090,6 +1105,9 @@
                   "value": "ask"
                 },
                 "manage_chats": {
+                  "value": "ask"
+                },
+                "preamble_data": {
                   "value": "ask"
                 },
                 "read_chats": {
@@ -1264,6 +1282,9 @@
                 "manage_chats": {
                   "value": "ask"
                 },
+                "preamble_data": {
+                  "value": "ask"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -1314,6 +1335,9 @@
                   "value": "ask"
                 },
                 "manage_chats": {
+                  "value": "ask"
+                },
+                "preamble_data": {
                   "value": "ask"
                 },
                 "read_chats": {
@@ -1443,6 +1467,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -1493,6 +1520,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
@@ -1667,6 +1697,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "deny"
                 },
@@ -1717,6 +1750,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -1891,6 +1927,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -1941,6 +1980,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
@@ -2115,6 +2157,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2165,6 +2210,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -2421,6 +2469,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2471,6 +2522,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -2603,6 +2657,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2657,6 +2714,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -2737,6 +2797,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2791,6 +2854,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -2897,6 +2963,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2947,6 +3016,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -3027,6 +3099,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -3077,6 +3152,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -3492,6 +3570,9 @@
                 "manage_chats": {
                   "value": "ask"
                 },
+                "preamble_data": {
+                  "value": "ask"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -3542,6 +3623,9 @@
                   "value": "ask"
                 },
                 "manage_chats": {
+                  "value": "ask"
+                },
+                "preamble_data": {
                   "value": "ask"
                 },
                 "read_chats": {
@@ -3622,6 +3706,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -3672,6 +3759,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -4825,6 +4915,9 @@
                 "manage_chats": {
                   "value": "deny"
                 },
+                "preamble_data": {
+                  "value": "deny"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -4875,6 +4968,9 @@
                   "value": "deny"
                 },
                 "manage_chats": {
+                  "value": "deny"
+                },
+                "preamble_data": {
                   "value": "deny"
                 },
                 "read_chats": {
@@ -4981,6 +5077,9 @@
                 "manage_chats": {
                   "value": "ask"
                 },
+                "preamble_data": {
+                  "value": "ask"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -5031,6 +5130,9 @@
                   "value": "ask"
                 },
                 "manage_chats": {
+                  "value": "ask"
+                },
+                "preamble_data": {
                   "value": "ask"
                 },
                 "read_chats": {

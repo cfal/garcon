@@ -57,6 +57,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -107,6 +110,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
@@ -2826,6 +2832,9 @@
                 "manage_chats": {
                   "value": "allow"
                 },
+                "preamble_data": {
+                  "value": "allow"
+                },
                 "read_chats": {
                   "value": "allow"
                 },
@@ -2876,6 +2885,9 @@
                   "value": "allow"
                 },
                 "manage_chats": {
+                  "value": "allow"
+                },
+                "preamble_data": {
                   "value": "allow"
                 },
                 "read_chats": {
