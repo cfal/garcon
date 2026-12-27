@@ -41,7 +41,9 @@ pub fn render_script_preamble(
         if !available || value.is_none() {
             continue;
         }
-        let example = example(function);
+        let Some(example) = example(function) else {
+            continue;
+        };
         let name = function.qualified_name();
         writeln!(&mut examples, "{}{}\n", example.meaning, approval(value)).ok()?;
         writeln!(
@@ -108,9 +110,9 @@ struct Example {
     meaning: &'static str,
 }
 
-fn example(function: Call) -> Example {
+fn example(function: Call) -> Option<Example> {
     let (arguments, meaning) = match function {
-        Call::GetPreambleData | Call::SetPreambleData | Call::DeletePreambleData => unreachable!(),
+        Call::GetPreambleData | Call::SetPreambleData | Call::DeletePreambleData => return None,
         Call::ChatId => ("()", "Get the current chat ID."),
         Call::SendMessage => (
             "('1700000000000001', 'Synthetic update')",
@@ -365,7 +367,7 @@ workflow(name='Review', run=run)""", expected_revision=1)"#,
             "Read an ordered ticket history page.",
         ),
     };
-    Example { arguments, meaning }
+    Some(Example { arguments, meaning })
 }
 
 #[cfg(test)]

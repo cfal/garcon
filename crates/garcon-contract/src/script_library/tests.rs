@@ -799,7 +799,7 @@ preamble(name="Example", groups={"default":{"exports":[read]}})"#,
         selected.data = Some(
             [
                 ("a".into(), ScriptValue::String("a".repeat(32766))),
-                ("b".into(), ScriptValue::String("b".repeat(32753))),
+                ("b".into(), ScriptValue::String("b".repeat(32755))),
             ]
             .into(),
         );

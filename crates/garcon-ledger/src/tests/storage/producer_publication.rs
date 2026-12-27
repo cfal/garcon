@@ -655,7 +655,7 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
                 r#"<garcon-script-result>{{"requestViewId":"{VIEW}","requestOrdinal":72,"status":"ok","chatDataStatus":"unchanged","effects":[],"value":false,"value":null}}</garcon-script-result>"#
             )).await;
             let drafts = import_commands([
-                command_assistant("<garcon-script>return persist.sample</garcon-script>"),
+                command_assistant("<garcon-script>return chat_data.sample</garcon-script>"),
                 command_user(result),
             ])
             .await;
