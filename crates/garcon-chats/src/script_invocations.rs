@@ -1147,7 +1147,6 @@ impl ScriptInvocations {
                 if snapshots.contains_key(&library.id)
                     && let Some(message) = self.ports.preamble_change(library)
                 {
-                    library.data = None;
                     library.data_unavailable = true;
                     snapshots.remove(&library.id);
                     data_errors.insert(

@@ -197,16 +197,16 @@ def _g_script_site(line, column, name, positional, changes, data=None):
             kwargs["turn"] = _g_turn(kwargs["turn"])
         elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
             kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
-        if data is None and name in ("get_preamble_data", "set_preamble_data", "delete_preamble_data"):
+        if data is not None and data[1] and _g_replay[0] == 0:
             _g_fail("unavailable-data")
         if name == "get_preamble_data":
-            result = _g_read_data(data, **kwargs)
+            result = _g_read_data(data[0], **kwargs)
         else:
-            result = _g_call("script", name, None, [kwargs], kwargs.get("to_file", False) if changes is None else changes)
+            result = _g_call("script", name, None, [kwargs], (kwargs.get("to_file") is True) if changes is None else changes)
             if name == "set_preamble_data":
-                data[kwargs["key"]] = _g_copy(kwargs["value"])
+                data[0][kwargs["key"]] = _g_copy(kwargs["value"])
             elif name == "delete_preamble_data":
-                data.pop(kwargs["key"], None)
+                data[0].pop(kwargs["key"], None)
         _g_location[0] = 1
         _g_location[1] = 1
         return result

@@ -493,7 +493,7 @@ test('a changed preamble cannot read defaults from an older pinned export', asyn
       `add_chat_row(chat_id="${recipient}", body="Example")\nreturn read_setting("key")`,
       [id + ':reader'], approve,
     );
-    expect(result).toMatchObject({ status: 'error', error: { message: expect.stringContaining('has changed') } });
+    expect(result).toMatchObject({ status: 'error', error: { message: expect.stringContaining('Check completed effects before retrying.') } });
     expect((await run('return read_setting("key")')).result).toMatchObject({ value: 'edited' });
   });
 }, 60_000);
@@ -525,3 +525,68 @@ test('an unreadable or over-budget snapshot only stops the affected preamble dat
     });
   });
 }, 90_000);
+
+const prepareSharedWrites = prepareScriptWorkspace({ manage_chats: 'ask', preamble_data: 'ask' }, 'all-executors');
+
+for (const kind of ['read', 'write'] as const) {
+  test(`a preamble edit while appending a row preserves a completed ${kind}`, async () => {
+    await withIntegrationFixture('script-replay-' + kind, async fixture => {
+      const { recipient } = await announcementTarget(fixture);
+      const id = await save(fixture, 'Shared settings', settingsLibrary);
+      const chatId = fixture.newChatId();
+      await fixture.client.put(catalog + '/data', {
+        id, key: 'key', expected: null, value: { type: 'text', text: 'stored' },
+      });
+      const write = kind === 'write';
+      const source = [
+        write ? 'answer = change_setting("key", "saved")' : 'answer = read_setting("key")',
+        `add_chat_row(chat_id="${recipient}", body=answer)`,
+        'return answer',
+      ].join('\n');
+      const { result } = await scripts(fixture, chatId)(source, [write ? id : id + ':reader'], async () => {
+        if (write) await workflowDecision(fixture.client, chatId)();
+        await workflowDecision(fixture.client, chatId, async card => {
+          expect(card.operation.summary).toBe('Append a display-only transcript row');
+          await save(fixture, 'Shared settings', settingsLibrary.replaceAll('"missing"', '"edited"')
+            .replace('return get_preamble_data(key)', 'return "edited"'), id);
+        })();
+      });
+      expect(result).toMatchObject({ status: 'ok', value: write ? 'saved' : 'stored' });
+      const rows = (await fixture.client.getMessages(recipient)).messages.filter(item => item.message.type === 'cli-row');
+      expect(rows).toHaveLength(1);
+    }, { prepareControllerWorkspace: prepareSharedWrites });
+  }, 60_000);
+}
+
+test('the preamble title is current when asking and must still match when writing', async () => {
+  await withIntegrationFixture('script-data-title', async fixture => {
+    const { recipient } = await announcementTarget(fixture);
+    const id = await save(fixture, 'First title', settingsLibrary);
+    const chatId = fixture.newChatId();
+    const source = `add_chat_row(chat_id="${recipient}", body="Example")\nreturn change_setting("key", "value")`;
+    const { result } = await scripts(fixture, chatId)(source, [id], async () => {
+      await workflowDecision(fixture.client, chatId, async () => {
+        await save(fixture, 'Second title', settingsLibrary, id);
+      })();
+      await workflowDecision(fixture.client, chatId, async card => {
+        expect(card.operation.summary).toContain('Second title');
+        await save(fixture, 'Third title', settingsLibrary, id);
+      })();
+    });
+    expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
+    expect(await fixture.client.post(catalog + '/data', { id })).toMatchObject({ entries: [] });
+  }, { prepareControllerWorkspace: prepareSharedWrites });
+}, 60_000);
+
+test('unreadable data before a write approval is reported as unavailable', async () => {
+  await withIntegrationFixture('script-data-unreadable', async fixture => {
+    const { recipient } = await announcementTarget(fixture);
+    const id = await save(fixture, 'Shared settings', settingsLibrary);
+    const chatId = fixture.newChatId();
+    const source = `add_chat_row(chat_id="${recipient}", body="Example")\nreturn change_setting("key", "value")`;
+    const { result } = await scripts(fixture, chatId)(source, [id], workflowDecision(fixture.client, chatId, async () => {
+      await writeFile(join(fixture.dirs.workspace, 'preambles', id, 'data.json'), '{"version":99}');
+    }));
+    expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_UNAVAILABLE' } });
+  }, { prepareControllerWorkspace: prepareSharedWrites });
+}, 60_000);

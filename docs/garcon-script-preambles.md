@@ -214,6 +214,9 @@ Keep defaults in code. A read returns a copy of the value, or of the whole
 dictionary when called without arguments. A missing key without a default
 raises an error. Reads use the initial snapshot plus this block’s successful
 writes and do not count against the 16 calls. Each set or delete counts once.
+If the code changes while an approval is open, replay keeps the results of
+completed reads and writes. A new data call fails. Check completed effects
+before retrying. Renaming the preamble invalidates an open write approval.
 Deleting a missing key succeeds. A changed key fails with
 `PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
 

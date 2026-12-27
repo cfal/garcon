@@ -360,50 +360,20 @@ fn stored_script_rows_decode_legacy_and_current_shapes() {
 
 #[test]
 fn stored_watch_reads_legacy_names_while_current_watch_uses_incomplete() {
-    use crate::script::ScriptObject;
-    let with_flag = |legacy: bool| {
-        let mut fields = ScriptObject::from([
-            (
-                "chat_id".into(),
-                ScriptValue::String("1796000000000001".into()),
-            ),
-            ("turn_id".into(), ScriptValue::String("turn-1".into())),
-            ("status".into(), ScriptValue::String("completed".into())),
-            (
-                if legacy { "best_effort" } else { "incomplete" }.into(),
-                ScriptValue::Bool(false),
-            ),
-        ]);
-        if legacy {
-            fields.insert(
-                "archive_status".into(),
-                ScriptValue::String("archived".into()),
-            );
-        }
-        let object = ScriptObject::from([
-            (
-                "watch_id".into(),
-                ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
-            ),
-            (
-                "turns".into(),
-                ScriptValue::Array(vec![ScriptValue::Object(fields)]),
-            ),
-        ]);
-        success(ScriptReturn::Value(ScriptValue::Object(object)))
-            .to_control_input()
-            .unwrap()
-    };
-    let current = with_flag(false);
+    let current = r#"<garcon-script-result>
+{"requestViewId":"41a9eae5-d032-4acd-97d9-411408afc8ae","requestOrdinal":72,"status":"ok","effects":[],"chatDataStatus":"unchanged","value":{"watch_id":"33333333-3333-4333-8333-333333333333","turns":[{"chat_id":"1796000000000001","turn_id":"turn-1","status":"completed","incomplete":false}]}}
+</garcon-script-result>"#;
     assert_eq!(
-        parse_script_watch_control(&current).map(|control| (control.status, control.count)),
+        parse_script_watch_control(current).map(|control| (control.status, control.count)),
         Some((ScriptResultStatus::Ok, 1))
     );
-    assert!(history::stored_watch(&current).is_some());
-    let legacy = with_flag(true);
-    assert!(parse_script_watch_control(&legacy).is_none());
+    assert!(history::stored_watch(current).is_some());
+    let legacy = r#"<garcon-script-result>
+{"requestViewId":"41a9eae5-d032-4acd-97d9-411408afc8ae","requestOrdinal":72,"status":"ok","effects":[],"persistStatus":"unchanged","value":{"watch_id":"33333333-3333-4333-8333-333333333333","turns":[{"chat_id":"1796000000000001","turn_id":"turn-1","status":"completed","best_effort":false,"archive_status":"archived"}]}}
+</garcon-script-result>"#;
+    assert!(parse_script_watch_control(legacy).is_none());
     assert_eq!(
-        history::stored_watch(&legacy).map(|control| (control.status, control.count)),
+        history::stored_watch(legacy).map(|control| (control.status, control.count)),
         Some((ScriptResultStatus::Ok, 1))
     );
 }

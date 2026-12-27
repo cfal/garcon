@@ -319,7 +319,7 @@ impl PreambleStore {
                 .ok_or_else(|| format!("Preamble {} was deleted.", library.id))?;
             let changed = || {
                 format!(
-                    "Preamble {:?} has changed. Run the block again.",
+                    "Preamble {:?} has changed. Check completed effects before retrying.",
                     entry.definition.title
                 )
             };

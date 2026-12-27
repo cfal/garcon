@@ -773,6 +773,14 @@ fn reads_and_inline_exports_ignore_temporary_chat_data() {
             "{reply:?}"
         );
     }
+    for call in ["export_chat(to_file=1)", "export_handoff(to_file='yes')"] {
+        let mut script = request(&format!("chat_data['temp'] = None; {call}"));
+        script.profile = ScriptProfile::Interactive {
+            args: None,
+            chat_data: Some(Default::default()),
+        };
+        assert_failed(&script, ScriptErrorCode::InvalidArgument);
+    }
     for call in ["export_chat(to_file=True)", "export_handoff(to_file=True)"] {
         let mut script = request(&format!("chat_data['temp'] = None; {call}"));
         script.profile = ScriptProfile::Interactive {
