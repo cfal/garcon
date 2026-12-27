@@ -157,6 +157,7 @@ pub fn create_schema(db: &Connection) -> SearchSchemaResult<()> {
     for &(_, _, statement) in SEARCH_SCHEMA_OBJECTS {
         db.execute_batch(statement)?;
     }
+    db.execute_batch(ROLE_INDEX)?;
     let mut configure =
         db.prepare("INSERT INTO search_chunks_fts(search_chunks_fts, rank) VALUES (?, ?)")?;
     configure.execute(params!["secure-delete", 1])?;

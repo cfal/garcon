@@ -613,9 +613,6 @@ impl TranscriptSearchResyncScope {
             status.catalog_current = true;
             status.last_error = None;
         }
-        if let Some(worker) = service.indexer.worker() {
-            worker.start_maintenance();
-        }
         service.note_durable();
         Ok(())
     }

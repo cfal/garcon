@@ -222,7 +222,7 @@ pub(crate) fn search_diagnostics(result: &CliChatSearchResult<'_>) -> Vec<String
         }
     }
     if index.results_truncated {
-        diagnostics.push("search coverage: index row sampling truncated this query; matches and total may be incomplete; narrow the metadata filter or include nearby words in a quoted phrase".into());
+        diagnostics.push("search coverage: only the newest matches were checked or only some snippets are missing; a missing hit proves nothing and the total is a lower bound; use a rarer word or search single chats".into());
     }
     if result.page.has_more {
         let next = result
@@ -277,7 +277,7 @@ pub(crate) async fn run_chat_search(
                 (format!("transcript search is disabled; run `{}`", parts.join(" ")), CliExitCode::InvalidArguments)
             }
             Some("SEARCH_TIMEOUT") => (
-                "transcript search timed out before coverage could be reported; rerun the search, include nearby words in a quoted phrase, or change the metadata filter".into(),
+                "transcript search timed out before coverage could be reported; rerun the search, use a rarer word or phrase, or search single chats".into(),
                 CliExitCode::ConnectionFailure,
             ),
             Some("VALIDATION_FAILED") if http.response_error.as_deref().is_some_and(|message| message.starts_with("invalid chat filter token:") || message.starts_with("chat filter selected ")) => {

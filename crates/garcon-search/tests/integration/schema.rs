@@ -81,6 +81,15 @@ fn write_with_rust(path: &Path) {
     let opened = open_search_database(path).unwrap();
     assert!(opened.recreated);
     let db = opened.db;
+    assert_eq!(
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='search_chunks_role')",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap(),
+        1
+    );
     for action in actions {
         match action {
             Action::Build {
@@ -971,7 +980,6 @@ fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
             });
         }
     }
-    db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
     for marker in ["absentmarker", "raremarker", "rangemarker"] {
         let result = search_transcript_index_v1(
             &db,
@@ -1044,6 +1052,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let search = |markers: &[&str]| {
         search_transcript_index_v1(&db, search_options(&marker_query(markers), &allowed)).unwrap()
     };
+    db.execute_batch("DROP INDEX search_chunks_role").unwrap();
     for indexed in [false, true] {
         if indexed {
             db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();

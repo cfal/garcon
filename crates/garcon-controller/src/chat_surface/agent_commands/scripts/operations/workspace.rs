@@ -894,7 +894,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         ),
         Some(ErrorCode::SEARCH_TIMEOUT) => (
             ErrorCode::SEARCH_TIMEOUT.as_str(),
-            "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
+            "Transcript search timed out before coverage could be reported; rerun the search, use a rarer word or phrase, or search single chats.",
         ),
         Some(ErrorCode::SEARCH_INDEX_BUSY) => (
             ErrorCode::SEARCH_INDEX_BUSY.as_str(),

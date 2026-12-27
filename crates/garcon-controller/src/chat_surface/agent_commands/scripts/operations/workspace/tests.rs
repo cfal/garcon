@@ -81,7 +81,7 @@ fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
         ),
         (
             ErrorCode::SEARCH_TIMEOUT,
-            "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
+            "Transcript search timed out before coverage could be reported; rerun the search, use a rarer word or phrase, or search single chats.",
         ),
         (
             ErrorCode::SEARCH_INDEX_BUSY,

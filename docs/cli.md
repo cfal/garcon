@@ -920,13 +920,13 @@ garcon-cli --runtime controller search '"version bump"' \
 
 `--snippets` accepts 1–20 results per chat (default 3). `--role` selects
 `user`, `assistant`, `tool` or `system` before sampling matching messages.
-After the initial synchronization, the indexer adds a covering index from
-the stored rows. Searches remain available during this
-step, though author filtering can be slower and new writes wait. An interrupted
-build restarts on the next open. When author filtering falls back to scanning
-individual matches, it reports resultsTruncated after 12,000 candidates per term. Older versions that require the previous
-schema automatically discard the derived search database and reindex the
-transcripts on downgrade.
+New search databases include the covering author index from creation. An
+existing database without it opens normally and author filtering uses the
+individual-match fallback until the derived index is rebuilt; no background
+build delays new writes. The fallback reports resultsTruncated after 12,000
+candidates per term. Older versions that require the previous schema
+automatically discard the derived search database and reindex the transcripts
+on downgrade.
 
 Transcript search is disabled by default and is enabled or disabled explicitly
 with `transcript-search enable|disable`. While search is enabled,
@@ -985,9 +985,13 @@ unsupported chats mean the result cannot establish absence. Failed coverage
 includes up to 20 typed chat details with the affected chat ID, failure stage,
 error code, indexed frontier where available, and recovery classification; an
 omitted count preserves the total when more failures exist. Likewise,
-`resultsTruncated` means index row sampling can make matches and `page.total`
-incomplete; narrow the metadata filter or include nearby words in a quoted phrase
-before drawing a negative conclusion. Literal verification uses the same bounded FTS candidate
+`resultsTruncated` has two separate causes: a row limit or the shared
+3.5-second scan budget stopped a term, or the 4.5-second deadline ended while
+snippets were collected. A missing hit proves nothing and `page.total` is a
+lower bound. Snippets can be missing even when every term finished. Every
+returned chat still
+matches all terms. Use a rarer word or search single chats before drawing a
+negative conclusion. Literal verification uses the same bounded FTS candidate
 sample, so punctuation-only differences do not bypass the sampling ceiling.
 Tool inputs and results are indexed with size bounds, so a
 missing path match is not proof that the path was never used.

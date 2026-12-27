@@ -422,8 +422,20 @@ these rows after matching. For fewer hits or more than 250,000 chunks,
 it skips staging and searches the original ranges.
 FTS ranking still uses global statistics. Each structured query clause
 materializes at most 10,000 newest matching derived rows and sets
-`resultsTruncated` when a successor exists, making broad-prefix cost bounded
-and its sampled-result semantics visible instead of widening the deadline.
+`resultsTruncated` when a successor exists. The 3.5-second scan budget starts
+before reader acquisition. Staging gets at most one third of the time left and
+falls back to the ordinary ranges when interrupted. Once its probe succeeds,
+the staging write runs with only cancellation able to interrupt it, so a budget
+interrupt cannot roll back the read snapshot. Each clause is scanned once. Its
+deadline is the time left minus a reserve for every later clause, capped at
+350 ms per clause, the total budget divided by twice the clause count, and the
+remaining time divided by the clauses still to scan. No clause is scanned twice.
+Literal verification runs in the same row loop and share. Snippet hydration has
+a separate 4.5-second ceiling and omits only unfinished snippets, never the
+rest of the selected chats. Caller cancellation and worker retirement still
+fail the request rather than converting it to a partial result. The bounded
+recent sample makes its result semantics visible instead of widening the
+five-second controller deadline.
 
 Revision 24 makes ordinary export artifacts transcript-first. Both renderers
 retain durable ordinals and the role or typed entry shape, but omit repeated
@@ -2393,9 +2405,19 @@ model context, carryover, or export.
   total and the indexed, pending, failed, and unindexed populations so partial
   coverage cannot appear complete. Each compiled query clause materializes at
   most the 10,000 newest matching FTS rows plus one successor probe. A
-  successor sets `resultsTruncated`; ranking, clause intersection, result
-  counts, and snippets then describe that bounded recent sample rather than an
-  unbounded complete match set. Garcon Script requests, outcomes and updates
+  successor sets `resultsTruncated`. All clauses also share 3.5 seconds from
+  before reader acquisition. Staging is capped at one third of the remaining
+  time and falls back when interrupted. Successful staging probes finish their
+  writes with only cancellation able to interrupt them, preserving the read
+  snapshot. Every clause gets one deadline: the time left minus a reserve for
+  every later clause, capped at 350 ms per clause, the total budget divided by
+  twice the clause count, and the remaining time divided by the clauses still
+  to scan. No clause is scanned twice. Literal verification
+  stays inside those scans. Ranking, clause intersection, and result counts therefore
+  describe a bounded recent sample rather than an unbounded complete match
+  set, and every returned chat still intersects every retained clause sample.
+  Snippet hydration stops at 4.5 seconds but retains every selected chat and
+  omits only unfinished snippets. Garcon Script requests, outcomes and updates
   never enter the index.
 - **Preview** selects the latest conversational row; notices, provider errors,
   and lifecycle state are separate UI signals, never preview text. Garcon
@@ -3424,6 +3446,8 @@ relevant-entry definition under the 10.2 obligation.
 | Native session used externally while Garcon is idle | Expected, not a violation; a later active newest-history load may warn, and manual reload adopts it. |
 | Chat deletion | Tombstone first; the ledger connection closes before the chat directory is removed. |
 | HTTP client abort or five-second search deadline during synchronous reader work | Caller cancellation aborts the request. A deadline returns `SEARCH_TIMEOUT`. Both close the reply channel, so the SQLite progress handler interrupts the query. The peer stays available and the reader returns to the pool when it finishes handling the request. |
+| The shared 3.5-second clause-scan budget expires | The SQLite progress handler interrupts the current scan unless cancellation or retirement already requested the interrupt. Staging falls back to ordinary ranges. Each clause has one deadline that preserves a reserve for every later clause, so no clause is scanned twice. The reader returns `resultsTruncated: true` and leaves the connection usable. Literal verification is inside the same budget. |
+| Snippet hydration reaches 4.5 seconds from request start | The reader returns `resultsTruncated: true`, retains every chat selected for the page, and omits only the snippets that have not finished. Totals and continuation offsets still describe those chats. |
 | A compiled search clause has more than 10,000 matching rows | The reader consumes only the 10,000 newest rows plus the successor probe and returns `resultsTruncated: true`; the UI discloses that recent-match sampling occurred. |
 
 ## 16. Consciously Accepted Losses and Limitations
@@ -3495,11 +3519,14 @@ Every deliberate gap, in one place, so it is not "fixed" later:
     rows are absent from the ledger. A durable warning keeps that loss visible
     while allowing the chat and its current binding to remain usable.
 18. A query clause matching more than 10,000 derived rows is evaluated over
-    only its newest 10,000 matches. Multi-clause intersection, ranking, counts,
-    and snippets can therefore omit older qualifying chats or rows. The
-    response and UI disclose this with `resultsTruncated`; exact queries below
-    the cap remain complete. This bounded degradation is preferred to an
-    unbounded synchronous reader monopolizing the fixed pool.
+    only its newest 10,000 matches. The shared 3.5-second deadline can cut a
+    clause scan earlier; each clause's deadline preserves a reserve for every
+    later clause and no clause is scanned twice. Multi-clause intersection, ranking, counts, and
+    snippets can therefore omit older qualifying chats or rows. The response
+    and UI disclose this with `resultsTruncated`; queries that finish within
+    the deadline and below the cap remain complete. This bounded degradation
+    is preferred to an unbounded synchronous reader monopolizing the fixed
+    pool.
 19. After a chat-ID disclosure control turn is scheduled, a request marker in
     provider content with no active-run attribution is suppressed until view
     replacement or deletion. Core cannot distinguish that row from late output

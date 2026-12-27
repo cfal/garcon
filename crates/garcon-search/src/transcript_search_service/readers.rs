@@ -275,7 +275,7 @@ impl TranscriptSearchService {
         if request.execution_signal.is_cancelled() {
             return Err(SearchServiceError::Timeout);
         }
-        let started = Instant::now();
+        let started = request.search.started;
         let mut lease = self
             .acquire(request.admission_signal, request.execution_signal)
             .await?;
@@ -295,7 +295,9 @@ impl TranscriptSearchService {
         if matches!(response, Err(WorkerError::Aborted)) {
             return Err(SearchServiceError::Aborted);
         }
-        if matches!(response, Err(WorkerError::Timeout(_))) {
+        let timed_out = matches!(&response, Err(WorkerError::Timeout(_)))
+            || matches!(&response, Err(WorkerError::Failure(failure)) if failure.code == "SEARCH_TIMEOUT");
+        if timed_out {
             drop(lease);
             self.state.borrow_mut().latency.record_timed_out();
             self.warn_timeout(&request, admission, framing, executing.elapsed());
