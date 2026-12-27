@@ -313,6 +313,7 @@
 						{preamble}
 						{index}
 						total={preambles.preambles.length}
+						textError={preambles.snapshot?.textErrors?.[preamble.id]}
 						scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
 						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}

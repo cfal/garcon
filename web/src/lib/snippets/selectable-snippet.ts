@@ -43,7 +43,7 @@ export function snippetToSelectable(
 export function preambleToSelectable(
 	preamble: Preamble,
 ): Extract<SelectableSnippet, { source: 'preamble' }> | null {
-	if (preamble.snippetShortName === undefined) return null;
+	if (!preamble.content || preamble.snippetShortName === undefined) return null;
 	return {
 		source: 'preamble',
 		key: `preamble:${preamble.id}`,

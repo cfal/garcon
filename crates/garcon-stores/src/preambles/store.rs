@@ -40,11 +40,14 @@ use super::{
 };
 use crate::error::StoreError;
 
-const FILE_VERSION: u8 = 2;
+mod files;
+const FILE_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PreamblesFile {
+    #[serde(skip)]
+    broken: std::collections::HashMap<String, files::Broken>,
     version: u8,
     revision: u64,
     preambles: Vec<Preamble>,
@@ -54,6 +57,7 @@ struct PreamblesFile {
 impl Default for PreamblesFile {
     fn default() -> Self {
         Self {
+            broken: Default::default(),
             version: FILE_VERSION,
             revision: 0,
             preambles: Vec::new(),
@@ -64,7 +68,7 @@ impl Default for PreamblesFile {
 
 impl PreamblesFile {
     fn byte_payload(&self) -> Result<Vec<u8>> {
-        Ok(serialize_pretty_json_bytes(self)?)
+        files::encode(self)
     }
 
     fn lifetime_id_count(&self) -> usize {
@@ -117,13 +121,13 @@ impl PreamblesFile {
     }
 }
 
-fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
+fn parse_file(value: &Value) -> Result<PreamblesFile> {
     let raw = value
         .as_object()
         .ok_or("preambles.json must contain an object")?;
     let version = raw.get("version");
     let migrated = version.and_then(json::as_number) == Some(1.0);
-    if !migrated && version.and_then(json::as_number) != Some(f64::from(FILE_VERSION)) {
+    if !matches!(version.and_then(json::as_number), Some(1.0 | 2.0 | 3.0)) {
         let version = js_string(version.map_or(ErrorInput::Undefined, ErrorInput::Json));
         return Err(format!("Unsupported preambles.json version: {version}").into());
     }
@@ -147,6 +151,7 @@ fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
     let file = PreamblesFile {
+        broken: Default::default(),
         version: FILE_VERSION,
         revision,
         preambles,
@@ -155,7 +160,7 @@ fn parse_file(value: &Value) -> Result<(PreamblesFile, bool)> {
     if file.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
         return Err("preambles.json exceeds the preamble ID lifetime limit".into());
     }
-    Ok((file, migrated))
+    Ok(file)
 }
 
 fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
@@ -248,6 +253,16 @@ impl CatalogPolicy for PreamblePolicy {
         state.byte_payload()
     }
 
+    async fn write(
+        writer: &dyn AtomicBytesWriter,
+        path: &Path,
+        payload: &[u8],
+        before: &PreamblesFile,
+        after: &PreamblesFile,
+    ) -> std::result::Result<(), garcon_base::json_file_store::AtomicWriteFailure> {
+        files::commit(writer, path, payload, before, after).await
+    }
+
     fn byte_limit() -> Option<(usize, fn() -> StoreError)> {
         Some((PREAMBLES_FILE_MAX_BYTES, || {
             PreambleDomainError::new(
@@ -300,6 +315,7 @@ pub struct BundledPreambleInstallResult {
 
 pub struct PreambleStore {
     data: data::DataStore,
+    occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
 }
@@ -320,36 +336,34 @@ impl PreambleStore {
         let path = workspace_dir.as_ref().join("preambles.json");
         let file = match fs::read(&path).await {
             Ok(raw) => {
-                let raw = String::from_utf8_lossy(&raw);
+                let raw = std::str::from_utf8(&raw).map_err(|_| "preambles.json is not UTF-8")?;
                 if raw.len() > PREAMBLES_FILE_MAX_BYTES {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
-                let value = parse_stored_json(&raw, "preambles.json")?;
-                let (file, migrated) = parse_file(&value)?;
+                let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
+                let file = if json::as_number(&value["version"]) == Some(3.0) {
+                    files::restore(&path, &mut value, writer.as_ref()).await?
+                } else {
+                    parse_file(&value)?
+                };
                 if composition_violation(&file.preambles)?.is_some() {
                     return Err(
                         "preambles.json contains an invalid combined preamble composition".into(),
                     );
                 }
-                if migrated {
-                    let payload = file.byte_payload()?;
-                    if payload.len() > PREAMBLES_FILE_MAX_BYTES {
-                        return Err(
-                            "Migrated preambles.json would exceed the maximum file size".into()
-                        );
-                    }
-                    writer
-                        .write_bytes(&path, &payload)
-                        .await
-                        .map_err(map_catalog_write_error::<PreamblePolicy>)?;
+                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"]) {
+                    files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
+                        .await?;
                 }
                 file
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
             Err(error) => return Err(error.into()),
         };
+        let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
-            data: data::DataStore::new(workspace_dir.as_ref()),
+            data: data::DataStore::new(&path),
+            occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
         }))
@@ -410,6 +424,16 @@ impl PreambleStore {
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
+            text_errors: file
+                .broken
+                .iter()
+                .filter_map(|(id, issue)| {
+                    issue
+                        .text_error
+                        .as_ref()
+                        .map(|message| (id.clone(), message.clone()))
+                })
+                .collect(),
             revision: file.revision,
             preambles: file.preambles.clone(),
         })
@@ -464,7 +488,10 @@ impl PreambleStore {
                 .map(|preamble| preamble.id.as_str())
                 .chain(file.retired_preamble_ids.iter().map(String::as_str))
                 .collect();
-            normalized.retain(|preamble| !known.contains(preamble.id.as_str()));
+            normalized.retain(|preamble| {
+                !known.contains(preamble.id.as_str())
+                    && !self.occupied_folders.contains(&preamble.id)
+            });
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
             (file.revision, normalized.len(), normalized.len().min(slots))
@@ -553,6 +580,7 @@ impl PreambleStore {
             validate_short_name()?;
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.definition = definition;
+            file.broken.remove(&id);
             Ok(())
         })
         .await
@@ -580,12 +608,12 @@ impl PreambleStore {
                                     .iter()
                                     .position(|entry| entry.id == target)
                                     .ok_or_else(not_found)?;
+                                file.broken.remove(&target);
                                 file.retired_preamble_ids
                                     .push(file.preambles.remove(index).id);
                                 Ok(())
                             })
-                            .await?;
-                        store.data.remove(&id).await
+                            .await
                     })
                     .await
             })

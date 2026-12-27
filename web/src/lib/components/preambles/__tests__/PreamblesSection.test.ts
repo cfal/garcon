@@ -103,6 +103,20 @@ describe('PreamblesSection', () => {
 		expect(screen.getByText('2 project paths')).toBeTruthy();
 	});
 
+	it('shows a missing text file beside the healthy rows', () => {
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 2,
+				preambles: [globalPreamble('broken', 'Broken', ''), globalPreamble('ok', 'Healthy', 'Hello')],
+				textErrors: { broken: 'Missing content.txt' },
+			},
+		});
+		expect(screen.getByText('Missing content.txt')).toBeTruthy();
+		expect(screen.getByText('Healthy')).toBeTruthy();
+		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
+		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
+	});
+
 	it('names the reason on the row of a script that no longer works', () => {
 		const outdated = { ...globalPreamble('old', 'Old team', ''), script: 'removed_call()' };
 		render(PreamblesSectionTestHost, {

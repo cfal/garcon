@@ -32,44 +32,25 @@ const TOTAL_LIMIT: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 2 * 1024 * 1024;
 
 pub(super) struct DataStore {
-    root: PathBuf,
+    catalog_path: PathBuf,
     pub(super) locks: KeyedLock,
     pub(super) writes: DetachedWrites,
 }
 
 impl DataStore {
-    pub(super) fn new(root: &Path) -> Self {
+    pub(super) fn new(path: &Path) -> Self {
         Self {
-            root: root.join("preambles"),
+            catalog_path: path.to_owned(),
             locks: KeyedLock::new(),
             writes: DetachedWrites::new(),
         }
     }
 
     async fn path(&self, id: &str) -> Result<PathBuf> {
-        let directory = self.root.join(id);
-        for path in [&self.root, &directory] {
-            match fs::symlink_metadata(path).await {
-                Ok(meta) if meta.is_dir() => (),
-                Err(error) if error.kind() == ErrorKind::NotFound => break,
-                _ => return Err(invalid("The preamble folder is unavailable.").into()),
-            }
-        }
+        let directory = super::files::folder(&self.catalog_path, id, false)
+            .await?
+            .ok_or_else(|| invalid("The preamble folder is unavailable."))?;
         Ok(directory.join("data.json"))
-    }
-
-    pub(super) async fn remove(&self, id: &str) -> Result<()> {
-        let path = self.path(id).await?;
-        match fs::remove_file(&path).await {
-            Ok(()) => (),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        }
-        match fs::remove_dir(self.root.join(id)).await {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => Ok(()),
-            Err(error) => Err(error.into()),
-        }
     }
 }
 

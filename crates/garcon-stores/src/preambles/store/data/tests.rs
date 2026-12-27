@@ -86,7 +86,7 @@ async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
             let late = write("b", "two", chat);
             store.remove(ID.into(), 1, retain()).await.unwrap();
             assert!(store.preamble_data(ID.into(), late).await.is_err());
-            assert!(!path.exists());
+            assert!(!path.parent().unwrap().exists());
         })
         .await;
 }
@@ -113,4 +113,16 @@ fn key_value_and_total_limits_count_encoded_bytes() {
     assert_eq!(file.validate().unwrap(), TOTAL_LIMIT);
     file.apply(write("c", "x", "1700000000000001")).unwrap();
     assert!(file.validate().is_err());
+}
+
+#[tokio::test]
+async fn orphaned_data_reserves_the_folder_for_its_original_preamble() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("preambles").join(ID);
+    fs::create_dir_all(&dir).await.unwrap();
+    let data = dir.join("data.json");
+    fs::write(&data, b"unknown").await.unwrap();
+    let store = PreambleStore::open(root.path()).await.unwrap();
+    assert!(store.occupied_folders.contains(ID));
+    assert_eq!(fs::read(data).await.unwrap(), b"unknown");
 }

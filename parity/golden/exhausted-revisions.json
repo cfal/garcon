@@ -6920,6 +6920,8 @@
           "workspace/agent-data/shell": "0700",
           "workspace/agent-data/shell/sessions-v1": "0700",
           "workspace/chat-canvases": "0700",
+          "workspace/preambles": "0700",
+          "workspace/preambles/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": "0700",
           "workspace/shares": "0700",
           "workspace/transcript-ledgers": "0700"
         },
@@ -7065,8 +7067,44 @@
             }
           },
           "workspace/preambles.json": {
-            "kind": "json",
             "mode": "0600",
+            "kind": "json",
+            "value": {
+              "preambles": [
+                {
+                  "agentIds": [],
+                  "createdAt": "2020-01-01T00:00:00.000Z",
+                  "enabled": true,
+                  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "kind": "text",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "29663336d01c0386a47bea084f5280ee894841df7f1437d5e508958e95992a6e",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "Original preamble",
+                  "updatedAt": "2020-01-01T00:00:00.000Z"
+                }
+              ],
+              "retiredPreambleIds": [
+                "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
+                "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+                "3462ad70-c497-4009-b11a-79474dfb292a",
+                "d5597052-6f66-4564-b9fa-bd8660725c47",
+                "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
+                "5eb1abe3-188b-407f-aa9d-4ca4ed065c66",
+                "5bdf6aa6-6abe-4e97-8e40-be733a45c340"
+              ],
+              "revision": 9007199254740991,
+              "version": 3
+            }
+          },
+          "workspace/preambles.v2.json": {
+            "mode": "0600",
+            "kind": "json",
             "value": {
               "preambles": [
                 {
@@ -7098,6 +7136,11 @@
               "revision": 9007199254740991,
               "version": 2
             }
+          },
+          "workspace/preambles/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/content.txt": {
+            "mode": "0600",
+            "kind": "text",
+            "value": "Original preamble text"
           },
           "workspace/project-settings.json": {
             "kind": "json",

@@ -234,3 +234,20 @@ Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
 POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
 Null matches only unreadable data. Successful writes return the full read
 response. Read again after `PREAMBLE_DATA_CHANGED` before editing.
+
+## Preamble files
+
+Back up both `preambles.json` and the `preambles/` folder in the controller
+workspace while Garcon is stopped. Version 3 of the catalog records settings,
+order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
+containing either `content.txt` or `script.py` in UTF-8. Script settings live
+in `data.json` in the same folder. Leave any `.new`
+files in place so Garcon can finish an interrupted save on restart.
+
+On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
+the permissions of the workspace folder. Restrict access to that folder.
+
+Edit body files only while Garcon is stopped. On restart, valid edits update
+the hash and advance the catalog revision. If a file is missing or invalid,
+the row shows the problem and the preamble stays off. Its name remains
+reserved. Save a replacement in that row to repair it without changing its ID.
