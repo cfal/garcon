@@ -9,6 +9,16 @@ use std::collections::BTreeMap;
 #[cfg(any(target_os = "ios", test))]
 use url::Url;
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn parse_background_color(value: &str) -> Option<[u8; 3]> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, red, green, blue] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([red, green, blue])
+}
+
 pub(crate) const CHOOSER_UPDATE_EVENT: &str = "garcon-chooser-update";
 
 #[cfg(any(target_os = "ios", test))]
@@ -425,6 +435,19 @@ impl Switcher {
     }
 
     #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn is_trusted_active_message(
+        &self,
+        main_frame: bool,
+        source: &Url,
+        dev_url: Option<&Url>,
+    ) -> bool {
+        main_frame
+            && !crate::platform::is_reserved_launcher_origin(source, dev_url)
+            && self.provisional_url.as_ref() != Some(source)
+            && self.active_committed_deployment().is_some_and(|(_, deployment, _)| deployment.allows(source))
+    }
+
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn keyboard_message(
         &mut self,
         main_frame: bool,
@@ -432,7 +455,7 @@ impl Switcher {
         source: &Url,
         dev_url: Option<&Url>,
     ) -> KeyboardMessageOutcome {
-        if !main_frame {
+        if !self.is_trusted_active_message(main_frame, source, dev_url) {
             return KeyboardMessageOutcome::default();
         }
         let active = match payload {
@@ -440,15 +463,6 @@ impl Switcher {
             "off" => false,
             _ => return KeyboardMessageOutcome::default(),
         };
-        let Some((_, deployment, _)) = self.active_committed_deployment() else {
-            return KeyboardMessageOutcome::default();
-        };
-        if crate::platform::is_reserved_launcher_origin(source, dev_url)
-            || !deployment.allows(source)
-            || self.provisional_url.as_ref() == Some(source)
-        {
-            return KeyboardMessageOutcome::default();
-        }
         self.steer_shortcut_generation += 1;
         self.desired_steer_shortcut = active;
         let update = self.active_capture().and_then(|capture| {
@@ -1312,6 +1326,14 @@ mod tests {
     }
 
     #[test]
+    fn ios_background_colors_are_exact_rgb_hex() {
+        assert_eq!(super::parse_background_color("#00aBff"), Some([0, 171, 255]));
+        for invalid in ["abc123", "#123", "#12345678", "#+12345", "#zzzzzz", "#é1234"] {
+            assert_eq!(super::parse_background_color(invalid), None);
+        }
+    }
+
+    #[test]
     fn ios_uncommitted_frames_and_external_requests_are_rejected() {
         let (mut host, directory) = fixture("ios-uncommitted-admission");
         let deployment = Deployment::parse("https://a.test/mount/").unwrap();
@@ -1319,6 +1341,7 @@ mod tests {
         let external = Url::parse("https://outside.test/guide").unwrap();
         host.begin(host.generation, deployment, None).unwrap();
         let pending_capture = host.active_capture().unwrap();
+        assert!(!host.is_trusted_active_message(true, &source, None));
         assert!(!host.keyboard_message(true, "on", &source, None).accepted);
         assert!(
             host.external_destination(pending_capture, &external)
@@ -1326,11 +1349,14 @@ mod tests {
         );
         host.handle_committed_page_load(&source, None);
         let capture = host.active_capture().unwrap();
+        assert!(host.is_trusted_active_message(true, &source, None));
+        assert!(!host.is_trusted_active_message(false, &source, None));
         assert!(!host.keyboard_message(false, "on", &source, None).accepted);
         for rejected in [
             Url::parse("https://outside.test/").unwrap(),
             Url::parse("https://tauri.localhost/help").unwrap(),
         ] {
+            assert!(!host.is_trusted_active_message(true, &rejected, None));
             assert!(!host.keyboard_message(true, "on", &rejected, None).accepted);
         }
         let outcome = host.keyboard_message(true, "on", &source, None);

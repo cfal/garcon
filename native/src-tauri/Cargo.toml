@@ -39,8 +39,8 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_20"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL", "NSNotification", "NSOperation"] }
-objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIApplication", "UIAlertController", "UIColor", "UIDevice", "UIInterface", "UIResponder", "UITraitCollection", "UIView", "UIViewController", "UICommand", "UIKeyCommand", "UIMenuElement", "UIBarButtonItemGroup", "UIWindow"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL", "NSNotification", "NSOperation", "NSSet", "NSValue", "NSGeometry", "NSObjCRuntime", "objc2-core-foundation"] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIApplication", "UIAlertController", "UIColor", "UIDevice", "UIInterface", "UIResponder", "UITraitCollection", "UIView", "UIViewController", "UICommand", "UIKeyCommand", "UIMenuElement", "UIBarButtonItemGroup", "UIWindow", "UIKeyboardLayoutGuide", "UITrackingLayoutGuide", "UILayoutGuide", "NSLayoutConstraint", "NSLayoutAnchor", "UIEvent", "UIPressesEvent", "UIPress", "UIKey", "UIKeyConstants", "UITouch", "UIMenuBuilder", "UIMenuSystem", "UIMenu", "UIScrollView", "UIGeometry"] }
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std", "WKScriptMessageHandler", "WKUserContentController", "WKWebViewConfiguration", "WKScriptMessage", "WKFrameInfo"] }
 
 [package.metadata.cargo-machete]

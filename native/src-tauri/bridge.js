@@ -28,7 +28,65 @@
   };
   if (singleWebview) {
     let steerShortcutActive = false;
+    let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: false, softwareHeight: 0 });
+    const keyboardEnvListeners = new Set();
+    let lastRects;
+    let lastColor;
+    window.addEventListener('garcon-native-keyboard-env', ({ detail }) => {
+      if (typeof detail?.hardwareConnected !== 'boolean' || !Number.isFinite(detail.softwareHeight) || detail.softwareHeight < 0) return;
+      keyboardEnvSnapshot = Object.freeze({
+        hardwareConnected: detail.hardwareConnected,
+        softwareHeight: Math.min(0xffffffff, Math.round(detail.softwareHeight)),
+      });
+      for (const listener of keyboardEnvListeners) listener(keyboardEnvSnapshot);
+    });
+    window.addEventListener('garcon-native-contextmenu', ({ detail }) => {
+      if (!Number.isFinite(detail?.x) || !Number.isFinite(detail.y)) return;
+      const target = document.elementFromPoint?.(detail.x, detail.y) ?? document.body ?? document.documentElement;
+      target?.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, composed: true, view: window, button: 2, buttons: 2,
+        clientX: detail.x, clientY: detail.y, screenX: detail.x, screenY: detail.y,
+        ctrlKey: Boolean(detail.ctrlKey), altKey: Boolean(detail.altKey),
+        shiftKey: Boolean(detail.shiftKey), metaKey: Boolean(detail.metaKey),
+      }));
+    });
+    window.webkit?.messageHandlers?.garconKeyboard?.postMessage('environment');
+    host.appearance = Object.freeze({
+      setBackgroundColor(hex) {
+        if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+        const normalized = hex.toLowerCase();
+        if (lastColor === normalized) return;
+        lastColor = normalized;
+        window.webkit?.messageHandlers?.garconAppearance?.postMessage(normalized);
+      },
+    });
     host.keyboard = Object.freeze({
+      environment() { return keyboardEnvSnapshot; },
+      subscribeEnvironment(listener) {
+        listener(keyboardEnvSnapshot);
+        keyboardEnvListeners.add(listener);
+        return () => keyboardEnvListeners.delete(listener);
+      },
+      setPointerPolicy(rects) {
+        if (!Array.isArray(rects)) return;
+        const compact = [];
+        for (const rect of rects) {
+          if (!rect) continue;
+          const { x, y, width, height } = rect;
+          if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) continue;
+          compact.push([x, y, width, height]);
+          if (compact.length === 64) break;
+        }
+        const message = JSON.stringify({ type: 'rects', rects: compact });
+        if (lastRects === message) return;
+        lastRects = message;
+        window.webkit?.messageHandlers?.garconPointerPolicy?.postMessage(message);
+      },
+      suppressContextMenu(durationMs = 1000) {
+        if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+        durationMs = Math.max(1, Math.min(1000, Math.round(durationMs)));
+        window.webkit?.messageHandlers?.garconPointerPolicy?.postMessage(JSON.stringify({ type: 'suppressMenu', durationMs }));
+      },
       setSteerShortcutActive(active) {
         if (typeof active !== 'boolean') throw new TypeError('Expected keyboard shortcut state');
         if (active === steerShortcutActive) return;

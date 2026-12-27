@@ -60,6 +60,10 @@ test('privacy manifest declares no tracking or collection and only file timestam
 }));
 
 test('iPad metadata permits multitasking and all interface orientations', withPlist('Info.plist', dict => {
+  const scene = following(dict, 'UIApplicationSceneManifest', 'dict');
+  expect(scene.children.length).toBe(2);
+  following(scene, 'UIApplicationSupportsMultipleScenes', 'false');
+  following(dict, 'UIApplicationSupportsIndirectInputEvents', 'true');
   following(dict, 'UIRequiresFullScreen', 'false');
   const orientations = following(dict, 'UISupportedInterfaceOrientations~ipad', 'array');
   expect([...orientations.children].map(entry => entry.textContent)).toEqual([
@@ -137,7 +141,14 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toMatch(/SingleWebviewNavigation::Allow[\s\S]*update_steer_shortcut/);
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
-  expect(ios).toContain('UIKeyboardDidShowNotification');
+  expect(ios).not.toContain('UIKeyboardDidShowNotification');
+  expect(read('../src-tauri/build.rs')).toContain('framework=GameController');
+  for (const api of ['UIKeyboardWillHideNotification', 'keyboardLayoutGuide()', 'setUsesBottomSafeArea(false)',
+    'setFollowsUndockedKeyboard(false)', 'setBounces(true)', 'sendEvent:', 'buildMenuWithBuilder:',
+    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:', 'GCKeyboardDidConnectNotification',
+    'GCKeyboardDidDisconnectNotification', 'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
+    expect(ios).toContain(api);
+  }
   expect(ios).toContain('addObserverForName_object_queue_usingBlock');
   expect(ios).toContain('handle_page_load');
   expect(ios).toContain('addScriptMessageHandler_name');

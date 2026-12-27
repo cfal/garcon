@@ -25,8 +25,11 @@ export function plist(path: string) {
 }
 
 export function validateDevice(info: Record<string, unknown>, architectures: string, build: string) {
+  const scene = info.UIApplicationSceneManifest as Record<string, unknown> | undefined;
   const family = info.UIDeviceFamily;
   if (info.CFBundleIdentifier !== bundle || info.CFBundleShortVersionString !== version
+    || scene?.UIApplicationSupportsMultipleScenes !== false || Object.keys(scene).length !== 1
+    || info.UIApplicationSupportsIndirectInputEvents !== true
     || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
     || info.ITSAppUsesNonExemptEncryption !== false
     || !Array.isArray(family) || !family.includes(1) || !family.includes(2)

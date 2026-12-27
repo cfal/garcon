@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { runInNewContext } from 'node:vm';
 
 const bridge = await Bun.file(new URL('../src-tauri/bridge.js', import.meta.url)).text();
@@ -12,7 +13,13 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   const window = new EventTarget();
   const location = new URL(origin);
   window.top = childFrame ? {} : window;
-  window.webkit = { messageHandlers: { garconKeyboard: { postMessage: value => messages.push(value) } } };
+  const policies = [];
+  const colors = [];
+  window.webkit = { messageHandlers: {
+    garconKeyboard: { postMessage: value => messages.push(value) },
+    garconPointerPolicy: { postMessage: value => policies.push(JSON.parse(value)) },
+    garconAppearance: { postMessage: value => colors.push(value) },
+  } };
   window.location = {
     assign: url => destinations.push(url),
     origin: location.origin,
@@ -22,7 +29,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   };
   runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)});`, { window });
   return {
-    window, destinations, messages,
+    window, destinations, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
   };
 }
@@ -34,6 +41,7 @@ test('desktop bridge exposes only fixed chooser and titlebar requests on the top
   expect(Object.isFrozen(host.titlebar)).toBe(true);
   expect(Object.isFrozen(host.lifecycle)).toBe(true);
   expect('keyboard' in host).toBe(false);
+  expect('appearance' in host).toBe(false);
   host.requestServerChooser();
   host.titlebar.requestHidden(true);
   host.titlebar.requestHidden(false);
@@ -70,7 +78,7 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
   keyboard.setSteerShortcutActive(false);
   keyboard.setSteerShortcutActive(false);
   keyboard.setSteerShortcutActive(true);
-  expect(messages).toEqual(['on', 'off', 'on']);
+  expect(messages).toEqual(['environment', 'on', 'off', 'on']);
   expect(destinations).toEqual([]);
   expect(() => keyboard.setSteerShortcutActive('yes')).toThrow('Expected keyboard shortcut state');
 });
@@ -154,4 +162,82 @@ test('titlebar subscriptions report host state, failures and cleanup without opt
   const current = [];
   titlebar.subscribe(value => current.push(value))();
   expect(current).toEqual([{ hidden: true, failed: false }]);
+});
+
+test('iOS keyboard environment publishes frozen validated snapshots until unsubscribed', () => {
+  const { window } = fixture(false, false, { singleWebview: true });
+  const { keyboard } = window.__GARCON_NATIVE__;
+  const emit = detail => window.dispatchEvent(Object.assign(new Event('garcon-native-keyboard-env'), { detail }));
+  const seen = [];
+  const unsubscribe = keyboard.subscribeEnvironment(snapshot => seen.push(snapshot));
+  expect(seen).toEqual([{ hardwareConnected: false, softwareHeight: 0 }]);
+  expect(seen[0]).toBe(keyboard.environment());
+  expect(Object.isFrozen(seen[0])).toBe(true);
+  emit(null);
+  emit({ hardwareConnected: 1, softwareHeight: 300 });
+  for (const softwareHeight of [-1, NaN, Infinity, '4']) emit({ hardwareConnected: true, softwareHeight });
+  emit({ hardwareConnected: true, softwareHeight: 301.6 });
+  expect(seen.length).toBe(2);
+  expect(seen[1]).toEqual({ hardwareConnected: true, softwareHeight: 302 });
+  expect(Object.isFrozen(seen[1])).toBe(true);
+  unsubscribe();
+  emit({ hardwareConnected: false, softwareHeight: 1e20 });
+  expect(seen.length).toBe(2);
+  expect(keyboard.environment()).toEqual({ hardwareConnected: false, softwareHeight: 0xffffffff });
+});
+
+test('iOS pointer policy filters and caps rectangles and bounds menu suppression', () => {
+  const { window, policies } = fixture(false, false, { singleWebview: true });
+  const { keyboard } = window.__GARCON_NATIVE__;
+  const rect = { x: -1, y: 2, width: 3, height: 4 };
+  keyboard.setPointerPolicy(null);
+  keyboard.setPointerPolicy([null, { ...rect, width: 0 }, { ...rect, height: -1 }, { ...rect, x: Infinity }, rect]);
+  keyboard.setPointerPolicy([rect]);
+  expect(policies).toEqual([{ type: 'rects', rects: [[-1, 2, 3, 4]] }]);
+  keyboard.setPointerPolicy(Array(70).fill(rect));
+  expect(policies[1].rects).toHaveLength(64);
+  keyboard.setPointerPolicy([]);
+  expect(policies[2]).toEqual({ type: 'rects', rects: [] });
+  for (const duration of [NaN, Infinity, 0, -1, '500', 0.2, 99.7, 2000]) keyboard.suppressContextMenu(duration);
+  keyboard.suppressContextMenu();
+  expect(policies.slice(3)).toEqual([1, 100, 1000, 1000].map(durationMs => ({ type: 'suppressMenu', durationMs })));
+});
+
+test('iOS appearance accepts only six hex digits and deduplicates normalized colors', () => {
+  const { window, colors } = fixture(false, false, { singleWebview: true });
+  const { appearance } = window.__GARCON_NATIVE__;
+  expect(Object.isFrozen(appearance)).toBe(true);
+  for (const value of [null, 123, '#fff', '#001122ff', 'abcdef', '#ggff00', '#ABCdef', '#abcdef', '#000000']) {
+    appearance.setBackgroundColor(value);
+  }
+  expect(colors).toEqual(['#abcdef', '#000000']);
+});
+
+test('native secondary clicks dispatch a DOM context menu at the hit target with body fallback', async () => {
+  const window = new Window({ url: 'https://selected.test/' });
+  try {
+    const { document, MouseEvent } = window;
+    const target = document.createElement('button');
+    document.body.append(target);
+    document.elementFromPoint = (x, y) => x === 12 && y === 34 ? target : null;
+    const events = [];
+    document.addEventListener('contextmenu', event => events.push(event));
+    runInNewContext(`${bridge}(false, true, null);`, { window, document, MouseEvent });
+    const click = detail => window.dispatchEvent(new window.CustomEvent('garcon-native-contextmenu', { detail }));
+    click({ x: NaN, y: 34 });
+    click({ x: 12, y: Infinity });
+    click({ x: 12, y: 34, ctrlKey: true, shiftKey: true });
+    click({ x: 0, y: 0, altKey: true, metaKey: true });
+    expect(events.length).toBe(2);
+    expect(events[0]).toBeInstanceOf(MouseEvent);
+    expect(events[0].target).toBe(target);
+    expect(events[0].view).toBe(window);
+    expect(events[0]).toMatchObject({
+      bubbles: true, composed: true, cancelable: true, button: 2, buttons: 2,
+      clientX: 12, clientY: 34, screenX: 12, screenY: 34,
+      ctrlKey: true, shiftKey: true, altKey: false, metaKey: false,
+    });
+    expect(events[1].target).toBe(document.body);
+    expect(events[1]).toMatchObject({ altKey: true, metaKey: true });
+  } finally { await window.happyDOM.close(); }
 });
