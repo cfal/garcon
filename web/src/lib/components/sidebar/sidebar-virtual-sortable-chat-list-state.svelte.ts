@@ -403,39 +403,71 @@ export class SidebarVirtualSortableChatListState {
 			const element = this.props.viewportRef;
 			if (!element) return;
 			const cleanup = this.#virtual.viewport(element);
+			const controller = new AbortController();
+			const { signal } = controller;
+			const activeTouchIds = new Set<number>();
+			const targets = new Set<EventTarget>();
 			let timer: ReturnType<typeof setTimeout> | undefined;
-			let touchActive = false;
+			let scrolling = false;
 			const settle = () => {
 				clearTimeout(timer);
-				if (!touchActive) this.#virtual.setScrollActivity('idle');
+				if (activeTouchIds.size || !scrolling) return;
+				scrolling = false;
+				this.#virtual.setScrollActivity('idle');
 			};
-			const touchStart = () => { touchActive = true; };
-			const touchEnd = (event: TouchEvent) => {
-				touchActive = event.touches.length > 0;
-				if (!touchActive) {
-					clearTimeout(timer);
-					timer = setTimeout(settle, 150);
-				}
-			};
-			const scroll = () => {
-				if (this.isReordering) return;
-				this.#virtual.setScrollActivity('coasting');
+			const schedule = () => {
 				clearTimeout(timer);
 				timer = setTimeout(settle, 150);
 			};
-			element.addEventListener('touchstart', touchStart, { passive: true });
-			element.addEventListener('touchend', touchEnd, { passive: true });
-			element.addEventListener('touchcancel', touchEnd, { passive: true });
-			element.addEventListener('scroll', scroll, { passive: true });
-			element.addEventListener('scrollend', settle);
-			return () => {
-				touchActive = false;
-				element.removeEventListener('touchstart', touchStart);
-				element.removeEventListener('touchend', touchEnd);
-				element.removeEventListener('touchcancel', touchEnd);
-				element.removeEventListener('scroll', scroll);
-				element.removeEventListener('scrollend', settle);
+			const clearTouches = () => {
+				activeTouchIds.clear();
+				for (const target of targets) {
+					target.removeEventListener('touchend', touchEnd);
+					target.removeEventListener('touchcancel', touchEnd);
+				}
+				targets.clear();
+			};
+			const touchEnd = (event: Event) => {
+				if (!activeTouchIds.size) return;
+				for (const touch of Array.from((event as TouchEvent).changedTouches)) {
+					activeTouchIds.delete(touch.identifier);
+				}
+				if (activeTouchIds.size) return;
+				clearTouches();
+				if (scrolling) schedule();
+			};
+			const capture = { passive: true, capture: true, signal };
+			const watchRelease = (target: EventTarget, capture = false) => {
+				target.addEventListener('touchend', touchEnd, { passive: true, capture, signal });
+				target.addEventListener('touchcancel', touchEnd, { passive: true, capture, signal });
+			};
+			watchRelease(window, true);
+			element.addEventListener('touchstart', event => {
+				for (const touch of Array.from(event.changedTouches)) activeTouchIds.add(touch.identifier);
+				const target = event.target;
+				if ((target instanceof Node || target instanceof EventTarget) && !targets.has(target)) {
+					targets.add(target);
+					watchRelease(target);
+				}
+			}, capture);
+			const reset = () => {
+				clearTouches();
 				settle();
+			};
+			window.addEventListener('blur', reset, { signal });
+			document.addEventListener('visibilitychange', () => {
+				if (document.hidden) reset();
+			}, { signal });
+			element.addEventListener('scroll', () => {
+				if (this.isReordering) return;
+				scrolling = true;
+				this.#virtual.setScrollActivity('coasting');
+				schedule();
+			}, { passive: true, signal });
+			element.addEventListener('scrollend', settle, { signal });
+			return () => {
+				controller.abort();
+				reset();
 				cleanup?.();
 			};
 		});

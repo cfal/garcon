@@ -94,7 +94,7 @@ describe('bindIosContextMenuSuppression', () => {
 			pointerDown(overlay, 2);
 			expect(suppressContextMenu).toHaveBeenCalledOnce();
 			dispose();
-			expect(setPointerPolicy).toHaveBeenLastCalledWith([]);
+			expect(setPointerPolicy).toHaveBeenLastCalledWith(null);
 		} finally {
 			delete window.__GARCON_NATIVE__;
 		}
@@ -784,36 +784,56 @@ describe('native passthrough geometry', () => {
 		}
 	});
 
-	it('refreshes after mutations and input, waits for scroll settlement and cancels pending work', async () => {
+	it('coalesces mutations and lets input preempt pending background work', async () => {
 		const input = attach('<input>');
 		const policy = nativePolicy();
 		policy.flush();
 		input.className = 'expanded';
 		await vi.waitFor(() => expect(policy.request).toHaveBeenCalledTimes(2));
 		policy.flush();
-		input.dispatchEvent(new Event('input'));
-		expect(policy.request).toHaveBeenCalledTimes(3);
-		policy.flush();
-		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-		window.dispatchEvent(new Event('scroll'));
-		vi.advanceTimersByTime(100);
 		window.dispatchEvent(new Event('scroll'));
 		input.dispatchEvent(new Event('input'));
-		vi.advanceTimersByTime(119);
 		expect(policy.request).toHaveBeenCalledTimes(3);
-		vi.advanceTimersByTime(1);
-		expect(policy.request).toHaveBeenCalledTimes(4);
 		policy.flush();
 		window.dispatchEvent(new Event('scroll'));
 		window.dispatchEvent(new Event('scrollend'));
-		expect(policy.request).toHaveBeenCalledTimes(5);
+		expect(policy.request).toHaveBeenCalledTimes(4);
 		policy.dispose();
-		window.dispatchEvent(new Event('scroll'));
-		input.dispatchEvent(new Event('input'));
+		expect(policy.flush()).toBeNull();
+	});
+
+	it('refreshes during streaming scroll and prioritizes new targets in another pane', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const stream = attach('<div></div>');
+		const policy = nativePolicy();
+		policy.flush();
+		const scroll = () => stream.dispatchEvent(new Event('scroll'));
+		for (let i = 0; i < 3; i++) {
+			scroll();
+			vi.advanceTimersByTime(100);
+		}
+		expect(policy.request).toHaveBeenCalledTimes(2);
+		policy.flush();
+		const canvas = attach('<canvas data-owns-pointer-focus></canvas>');
+		const input = attach('<input>');
+		vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 40, 40));
+		vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 0, 20, 20));
+		vi.spyOn(document, 'elementFromPoint').mockImplementation(x => x < 40 ? canvas : input);
+		for (const [target, event] of [[canvas, 'pointerover'], [input, 'focusin']] as const) {
+			scroll();
+			vi.advanceTimersByTime(100);
+			target.dispatchEvent(new Event(event, { bubbles: true }));
+			scroll();
+			expect(policy.flush()).toHaveLength(2);
+		}
+		expect(policy.request).toHaveBeenCalledTimes(4);
+		scroll();
+		policy.dispose();
+		scroll();
 		input.hidden = true;
-		await vi.advanceTimersByTimeAsync(200);
-		expect(policy.request).toHaveBeenCalledTimes(5);
-		expect(policy.flush()).toEqual([]);
-		expect(policy.setPointerPolicy).toHaveBeenCalledTimes(5);
+		input.dispatchEvent(new Event('input'));
+		await vi.advanceTimersByTimeAsync(500);
+		expect(policy.request).toHaveBeenCalledTimes(4);
+		expect(policy.flush()).toBeNull();
 	});
 });

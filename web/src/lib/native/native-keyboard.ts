@@ -9,7 +9,7 @@ export interface NativeAppearance {
 export interface NativeKeyboard {
 	environment?(): NativeKeyboardEnvironment;
 	subscribeEnvironment?(listener: (env: NativeKeyboardEnvironment) => void): () => void;
-	setPointerPolicy?(rects: readonly NativePointerRect[]): void;
+	setPointerPolicy?(rects: readonly NativePointerRect[] | null): void;
 	suppressContextMenu?(durationMs?: number): void;
 	setSteerShortcutActive(active: boolean): void;
 }
@@ -97,7 +97,7 @@ export function subscribeNativeKeyboardEnvironment(
 	return keyboardFor(target)?.subscribeEnvironment?.(listener) ?? (() => {});
 }
 
-export function setNativePointerPolicy(rects: readonly NativePointerRect[], target?: Window): void {
+export function setNativePointerPolicy(rects: readonly NativePointerRect[] | null, target?: Window): void {
 	getNativeKeyboard(target)?.setPointerPolicy?.(rects);
 }
 

@@ -43,9 +43,11 @@ it('guards optional methods and forwards native environment, geometry, menu and 
 	expect(keyboard.subscribeEnvironment).toHaveBeenCalledWith(listener);
 	expect(dispose).toHaveBeenCalledOnce();
 	setNativePointerPolicy([]);
+	setNativePointerPolicy(null);
 	suppressNativeContextMenu(300);
 	setNativeBackgroundColor('#ffffff');
 	expect(keyboard.setPointerPolicy).toHaveBeenCalledWith([]);
+	expect(keyboard.setPointerPolicy).toHaveBeenLastCalledWith(null);
 	expect(keyboard.suppressContextMenu).toHaveBeenCalledWith(300);
 	expect(appearance.setBackgroundColor).toHaveBeenCalledWith('#ffffff');
 });

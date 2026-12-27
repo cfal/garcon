@@ -21,7 +21,7 @@ interface NativeComposerInteractionOptions {
 
 export class NativeComposerInteraction {
 	hardwareKeyboardConnected = $state(getNativeKeyboardEnvironment()?.hardwareConnected ?? false);
-	#pending: { source: 'native' | 'dom'; at: number; chatId: string | null } | null = null;
+	#pending: { source: 'native' | 'dom'; at: number; chatId: string | null }[] = [];
 	focused = $state(false);
 	composing = $state(false);
 	#input: HTMLElement | undefined;
@@ -77,19 +77,17 @@ export class NativeComposerInteraction {
 		setNativeSteerShortcutActive(this.steerAllowed());
 	}
 
-	consumeDomCtrlEnter(): boolean {
-		return hasNativeKeyboardHost() && this.#consumePair('dom');
-	}
-
-	#consumePair(source: 'native' | 'dom'): boolean {
+	consumePair(source: 'native' | 'dom'): boolean {
+		if (!hasNativeKeyboardHost()) return false;
 		const at = performance.now();
 		const chatId = this.options.chatId();
-		const pending = this.#pending;
-		if (pending && pending.source !== source && pending.chatId === chatId && at - pending.at < 50) {
-			this.#pending = null;
+		this.#pending = this.#pending.filter(entry => at - entry.at < 50);
+		const index = this.#pending.findIndex(entry => entry.source !== source && entry.chatId === chatId);
+		if (index >= 0) {
+			this.#pending.splice(index, 1);
 			return true;
 		}
-		this.#pending = { source, at, chatId };
+		this.#pending.push({ source, at, chatId });
 		return false;
 	}
 
@@ -98,7 +96,7 @@ export class NativeComposerInteraction {
 			this.hardwareKeyboardConnected = env.hardwareConnected;
 		});
 		const shortcut = subscribeNativeKeyboard(target, () => {
-			if (this.steerAllowed() && !this.#consumePair('native')) this.options.onSteerOrSubmit();
+			if (this.steerAllowed()) this.options.onSteerOrSubmit();
 		});
 		return () => {
 			environment();

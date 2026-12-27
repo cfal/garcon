@@ -537,20 +537,34 @@ describe('SidebarVirtualSortableChatList', () => {
 			).toBe('240px');
 		},
 	);
-	it('defers corrections until sidebar scrolling settles', async () => {
+	it.each(['held', 'detached', 'other pane', 'blur'])('settles sidebar scrolling with a %s touch', async scenario => {
 		vi.useFakeTimers();
 		const activity = vi.spyOn(SidebarVirtualChatListController.prototype, 'setScrollActivity');
 		render(SidebarVirtualSortableChatListHost, {
 			rows: buildSidebarRowModel(projectionInput([chat('peer')])).rows, viewportHeight: 120,
 		});
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
-		await fireEvent.touchStart(viewport);
+		const row = viewport.appendChild(document.createElement('div'));
+		const finger = touchAt(1, 10, 20);
+		const other = touchAt(2, 500, 20);
+		await fireEvent.touchStart(row, { changedTouches: [finger], touches: [finger] });
 		await fireEvent.scroll(viewport);
 		await vi.advanceTimersByTimeAsync(200);
 		viewport.dispatchEvent(new Event('scrollend'));
 		expect(activity).toHaveBeenLastCalledWith('coasting');
-		await fireEvent.touchEnd(viewport, { touches: [] });
+		if (scenario === 'detached') row.remove();
+		if (scenario === 'other pane') {
+			await fireEvent.touchStart(document.body, { changedTouches: [other], touches: [finger, other] });
+		}
+		if (scenario === 'blur') window.dispatchEvent(new Event('blur'));
+		else await fireEvent.touchEnd(row, {
+			changedTouches: [finger], touches: scenario === 'other pane' ? [other] : [],
+		});
 		await vi.advanceTimersByTimeAsync(150);
+		expect(activity).toHaveBeenLastCalledWith('idle');
+		if (scenario === 'other pane') {
+			await fireEvent.touchEnd(document.body, { changedTouches: [other], touches: [] });
+		}
 		expect(activity).toHaveBeenLastCalledWith('idle');
 		activity.mockRestore();
 	});

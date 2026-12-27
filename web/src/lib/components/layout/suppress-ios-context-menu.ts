@@ -188,9 +188,11 @@ function bindPointerPolicy() {
 	let frame: number | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const schedule = () => {
-		if (frame !== undefined || timer !== undefined || signal.aborted) return;
+		if (frame !== undefined || signal.aborted) return;
 		frame = requestAnimationFrame(() => {
 			frame = undefined;
+			clearTimeout(timer);
+			timer = undefined;
 			publishPointerPolicy();
 		});
 	};
@@ -207,15 +209,13 @@ function bindPointerPolicy() {
 		if (targetElement(event.target)?.closest(PASSTHROUGH_SELECTOR) ||
 			targetElement(event.relatedTarget)?.closest(PASSTHROUGH_SELECTOR)) schedule();
 	}, capture);
-	window.addEventListener('scroll', () => {
-		if (frame !== undefined) cancelAnimationFrame(frame);
-		frame = undefined;
-		clearTimeout(timer);
-		timer = setTimeout(settle, 120);
-	}, capture);
+	const throttle = () => {
+		if (frame === undefined && timer === undefined) timer = setTimeout(settle, 250);
+	};
+	window.addEventListener('scroll', throttle, capture);
 	window.addEventListener('scrollend', settle, capture);
 	window.addEventListener('resize', schedule, { signal });
-	const observer = new MutationObserver(schedule);
+	const observer = new MutationObserver(throttle);
 	observer.observe(document.body, {
 		childList: true, subtree: true, attributes: true,
 		attributeFilter: ['hidden', 'inert', 'open', 'class', 'style', 'contenteditable'],
@@ -226,7 +226,7 @@ function bindPointerPolicy() {
 		observer.disconnect();
 		clearTimeout(timer);
 		if (frame !== undefined) cancelAnimationFrame(frame);
-		setNativePointerPolicy([]);
+		setNativePointerPolicy(null);
 	};
 }
 

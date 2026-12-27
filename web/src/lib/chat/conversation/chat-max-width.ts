@@ -35,10 +35,10 @@ export const CHAT_MAX_WIDTH_DOCK_SHELL_CLASS: Record<ChatMaxWidth, string> = {
 };
 
 export const CHAT_MAX_WIDTH_COMPOSER_SPACING_CLASS: Record<ChatMaxWidth, string> = {
-	none: 'pb-2 min-[769px]:pb-[max(calc(var(--spacing)*2),env(safe-area-inset-bottom,0px))]',
-	large: 'pb-2 min-[769px]:pb-[max(calc(var(--spacing)*2),env(safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),env(safe-area-inset-bottom,0px))]',
-	medium: 'pb-2 min-[769px]:pb-[max(calc(var(--spacing)*2),env(safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),env(safe-area-inset-bottom,0px))]',
-	small: 'pb-2 min-[769px]:pb-[max(calc(var(--spacing)*2),env(safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),env(safe-area-inset-bottom,0px))]',
+	none: 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))]',
+	large: 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),var(--desktop-safe-area-inset-bottom,0px))]',
+	medium: 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),var(--desktop-safe-area-inset-bottom,0px))]',
+	small: 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))] lg:pb-[max(calc(var(--spacing)*4),var(--desktop-safe-area-inset-bottom,0px))]',
 };
 
 export const CHAT_MAX_WIDTH_DOCK_FRAME_CLASS: Record<ChatMaxWidth, string> = {
