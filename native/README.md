@@ -542,8 +542,9 @@ physical device verification.
 
 Only iPad installs Tauri's input-accessory suppression. The host directly clears
 the public `UIResponder.inputAssistantItem` leading and trailing groups at
-setup, on all three public keyboard lifecycle notifications, on every committed
-page load, and for each validated `garconKeyboard` message. Observer tokens and
+setup, on committed page loads, after content process termination and when
+the keyboard is about to appear. It checks the groups once more on the next
+main-thread turn after the keyboard presentation notification. Observer tokens and
 the script handler are retained on the main thread. iPhone retains its default
 accessory view, including the keyboard **Done** button. There is no
 `inputAssistantItem` override, class-name check, or private `WKContentView`

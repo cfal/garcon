@@ -44,6 +44,7 @@ use std::{
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
+#[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {
     static GCKeyboardDidConnectNotification: &'static NSNotificationName;
     static GCKeyboardDidDisconnectNotification: &'static NSNotificationName;
@@ -479,12 +480,18 @@ fn install_keyboard_observers(app: &AppHandle) {
                 unsafe {
                     let notification = notification.as_ref();
                     let name = notification.name();
-                    if &*name == UIKeyboardWillShowNotification {
+                    let showing = &*name == UIKeyboardWillShowNotification;
+                    if showing || &*name == UIKeyboardWillChangeFrameNotification {
                         publish_environment(&app, software_height(Some(notification)), false);
-                        refresh_assistant();
-                        defer_main(&app, |_| refresh_assistant());
-                    } else if &*name == UIKeyboardWillChangeFrameNotification {
-                        publish_environment(&app, software_height(Some(notification)), false);
+                        if showing {
+                            refresh_assistant();
+                        }
+                        defer_main(&app, move |app| {
+                            publish_environment(&app, settled_software_height(), false);
+                            if showing {
+                                refresh_assistant();
+                            }
+                        });
                     } else if &*name == UIKeyboardWillHideNotification {
                         publish_environment(&app, Some(0), false);
                     } else if &*name == UIApplicationWillResignActiveNotification {
@@ -1051,7 +1058,7 @@ fn open_external_url(url: &Url, mtm: MainThreadMarker) -> Result<(), String> {
 #[serde(tag = "type", rename_all = "camelCase")]
 enum PointerPolicy {
     Rects {
-        rects: Vec<[f64; 4]>,
+        rects: Option<Vec<[f64; 4]>>,
     },
     SuppressMenu {
         #[serde(rename = "durationMs")]
@@ -1062,15 +1069,15 @@ enum PointerPolicy {
 fn update_pointer_policy(payload: &str) {
     match serde_json::from_str(payload) {
         Ok(PointerPolicy::Rects { rects }) => {
-            POINTER_PASSTHROUGH_RECTS.set(Some(
+            POINTER_PASSTHROUGH_RECTS.set(rects.map(|rects| {
                 rects
                     .into_iter()
                     .filter(|rect| {
                         rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0
                     })
                     .take(64)
-                    .collect(),
-            ));
+                    .collect()
+            }));
         }
         Ok(PointerPolicy::SuppressMenu { duration_ms }) => {
             let duration = Duration::from_millis(duration_ms.clamp(1, 1000));
@@ -1240,23 +1247,24 @@ fn consume_return(window: &UIWindow, event: &UIPressesEvent) -> bool {
                     && key.modifierFlags() & mask == UIKeyModifierFlags::Control
                 {
                     candidate = Some(address);
+                } else {
+                    mixed = true;
                 }
             }
-            UIKeyboardHIDUsage::KeyboardLeftControl | UIKeyboardHIDUsage::KeyboardRightControl
-                if phase == UIPressPhase::Began => {}
             _ => mixed = true,
         }
     }
-    if swallowed != 0 {
-        return match tracked_phase {
-            Some(UIPressPhase::Ended | UIPressPhase::Cancelled) => {
+    if let Some(phase) = tracked_phase {
+        return match phase {
+            UIPressPhase::Ended | UIPressPhase::Cancelled => {
                 SWALLOWED_STEER_PRESS.set(0);
                 !mixed
             }
-            Some(UIPressPhase::Changed | UIPressPhase::Began) => !mixed,
+            UIPressPhase::Changed | UIPressPhase::Began => !mixed,
             _ => false,
         };
     }
+    SWALLOWED_STEER_PRESS.set(0);
     if let Some(address) = candidate
         && !mixed
         && STEER_ACTIVE.get()
@@ -1285,11 +1293,17 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
                 if matches!(touch.phase(), UITouchPhase::Ended | UITouchPhase::Cancelled) {
                     SWALLOWED_SECONDARY_TOUCH.set(0);
                 }
-            } else if touch.phase() == UITouchPhase::Began {
+            } else if touches.count() > 1 && touch.phase() == UITouchPhase::Began {
                 SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
             }
         }
-        return matched && touches.count() == 1;
+        if matched {
+            return touches.count() == 1;
+        }
+        SWALLOWED_SECONDARY_TOUCH.set(0);
+        if touches.count() != 1 {
+            return false;
+        }
     }
     let Some(touch) = touches.anyObject() else {
         return false;

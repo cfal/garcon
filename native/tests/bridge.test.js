@@ -190,7 +190,7 @@ test('iOS pointer policy filters and caps rectangles and bounds menu suppression
   const { window, policies } = fixture(false, false, { singleWebview: true });
   const { keyboard } = window.__GARCON_NATIVE__;
   const rect = { x: -1, y: 2, width: 3, height: 4 };
-  keyboard.setPointerPolicy(null);
+  keyboard.setPointerPolicy(undefined);
   keyboard.setPointerPolicy([null, { ...rect, width: 0 }, { ...rect, height: -1 }, { ...rect, x: Infinity }, rect]);
   keyboard.setPointerPolicy([rect]);
   expect(policies).toEqual([{ type: 'rects', rects: [[-1, 2, 3, 4]] }]);
@@ -201,6 +201,21 @@ test('iOS pointer policy filters and caps rectangles and bounds menu suppression
   for (const duration of [NaN, Infinity, 0, -1, '500', 0.2, 99.7, 2000]) keyboard.suppressContextMenu(duration);
   keyboard.suppressContextMenu();
   expect(policies.slice(3)).toEqual([1, 100, 1000, 1000].map(durationMs => ({ type: 'suppressMenu', durationMs })));
+});
+
+test('iOS pointer policy resets once and allows the previous regions to be published again', () => {
+  const { window, policies } = fixture(false, false, { singleWebview: true });
+  const { keyboard } = window.__GARCON_NATIVE__;
+  const regions = [{ x: 1, y: 2, width: 3, height: 4 }];
+  keyboard.setPointerPolicy(regions);
+  keyboard.setPointerPolicy(null);
+  keyboard.setPointerPolicy(null);
+  keyboard.setPointerPolicy(regions);
+  expect(policies).toEqual([
+    { type: 'rects', rects: [[1, 2, 3, 4]] },
+    { type: 'rects', rects: null },
+    { type: 'rects', rects: [[1, 2, 3, 4]] },
+  ]);
 });
 
 test('iOS appearance accepts only six hex digits and deduplicates normalized colors', () => {

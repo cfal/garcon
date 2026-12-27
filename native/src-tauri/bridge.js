@@ -68,16 +68,16 @@
         return () => keyboardEnvListeners.delete(listener);
       },
       setPointerPolicy(rects) {
-        if (!Array.isArray(rects)) return;
+        if (rects !== null && !Array.isArray(rects)) return;
         const compact = [];
-        for (const rect of rects) {
+        for (const rect of rects ?? []) {
           if (!rect) continue;
           const { x, y, width, height } = rect;
           if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) continue;
           compact.push([x, y, width, height]);
           if (compact.length === 64) break;
         }
-        const message = JSON.stringify({ type: 'rects', rects: compact });
+        const message = JSON.stringify({ type: 'rects', rects: rects === null ? null : compact });
         if (lastRects === message) return;
         lastRects = message;
         window.webkit?.messageHandlers?.garconPointerPolicy?.postMessage(message);

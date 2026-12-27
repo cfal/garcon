@@ -143,6 +143,8 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).not.toContain('UIKeyboardDidShowNotification');
   expect(config.bundle.iOS.frameworks).toContain('GameController');
+  expect(ios).toContain('#[link(name = "GameController", kind = "framework")]');
+  expect(lib).toMatch(/RunEvent::ExitRequested\s*\{\s*code: None, api, \.\.\s*\} => api\.prevent_exit\(\)/);
   expect(lib).toContain('RunEvent::SceneRequested');
   expect(lib).toContain('ios_webview::handle_window_destroyed(&handle)');
   expect(ios).toContain("static GCKeyboardDidConnectNotification: &'static NSNotificationName");

@@ -58,10 +58,17 @@ pub fn run() {
             #[cfg(not(target_os = "ios"))]
             let _ = (app, event);
             #[cfg(target_os = "ios")]
-            if let tauri::RunEvent::SceneRequested { .. } = event
-                && app.get_webview_window("main").is_none()
-            {
-                let _ = create_main_window(app, platform::connection_mode(std::env::consts::OS));
+            match event {
+                tauri::RunEvent::ExitRequested {
+                    code: None, api, ..
+                } => api.prevent_exit(),
+                tauri::RunEvent::SceneRequested { .. }
+                    if app.get_webview_window("main").is_none() =>
+                {
+                    let _ =
+                        create_main_window(app, platform::connection_mode(std::env::consts::OS));
+                }
+                _ => {}
             }
         });
 }
