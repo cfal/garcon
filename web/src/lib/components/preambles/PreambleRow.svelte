@@ -6,6 +6,7 @@
 	import type { Preamble } from '$shared/preambles';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import Database from '@lucide/svelte/icons/database';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import * as m from '$lib/paraglide/messages.js';
@@ -18,6 +19,7 @@
 		disabled?: boolean;
 		reorderDisabled?: boolean;
 		onEdit: () => void;
+		onOpenStorage: () => void;
 		onRemove: () => void;
 		onMoveUp: () => void;
 		onMoveDown: () => void;
@@ -32,6 +34,7 @@
 		disabled = false,
 		reorderDisabled = false,
 		onEdit,
+		onOpenStorage,
 		onRemove,
 		onMoveUp,
 		onMoveDown,
@@ -137,7 +140,10 @@
 		</div>
 		<div class="grid shrink-0 grid-cols-2 gap-1 sm:flex sm:items-center">
 			<Switch
-				class="col-span-2 mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1"
+				class={[
+					'mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1',
+					preamble.script === undefined ? 'col-span-2' : 'self-center',
+				]}
 				checked={preamble.enabled}
 				disabled={disabled || Boolean(scriptError)}
 				onCheckedChange={onEnabledChange}
@@ -145,6 +151,18 @@
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
 					: m.preambles_include_by_default_toggle({ title: preamble.title })}
 			/>
+			{#if preamble.script !== undefined}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					onclick={onOpenStorage}
+					{disabled}
+					title={m.preamble_storage_open_named({ title: preamble.title })}
+					aria-label={m.preamble_storage_open_named({ title: preamble.title })}
+				>
+					<Database class="h-4 w-4" />
+				</Button>
+			{/if}
 			<Button
 				variant="ghost"
 				size="icon-sm"

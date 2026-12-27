@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import DirectoryBrowser from '$lib/components/project-paths/DirectoryBrowser.svelte';
 	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
 	import PromptEditorDialog from '$lib/components/prompt-editor/PromptEditorDialog.svelte';
@@ -22,6 +23,7 @@
 		type Preamble,
 		type PreambleDefinitionInput,
 	} from '$shared/preambles';
+	import Database from '@lucide/svelte/icons/database';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -29,6 +31,7 @@
 	import { previewScriptPreamble } from '$lib/api/preambles.js';
 	import { PreambleFormState } from './preamble-form-state.svelte.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
+	import PreambleStorageDialog from './PreambleStorageDialog.svelte';
 
 	interface Props {
 		open: boolean;
@@ -36,10 +39,11 @@
 		isStale: boolean;
 		disabled?: boolean;
 		onSave: (definition: PreambleDefinitionInput) => Promise<void>;
+		onOpenChat: (chatId: string) => void;
 		onClose: () => void;
 	}
 
-	let { open, preamble, isStale, disabled = false, onSave, onClose }: Props = $props();
+	let { open, preamble, isStale, disabled = false, onSave, onOpenChat, onClose }: Props = $props();
 	const appShell = getAppShell();
 	const localSettings = getLocalSettings();
 	const modelCatalog = getModelCatalog();
@@ -53,6 +57,8 @@
 	let pickerFocusReturnTarget: HTMLElement | null = null;
 	let contentTextarea = $state<HTMLTextAreaElement | null>(null);
 	const contentEditor = new PromptEditorDialogState();
+	let storageOpen = $state(false);
+	let chatToOpen = $state<string | null>(null);
 
 	let editorGeneration = $state(0);
 	let fileRequest = 0;
@@ -98,7 +104,8 @@
 		if (!open) return;
 		pythonDraft = '';
 		markdownEnabled = true;
-		form.reset(preamble);
+		const opened = preamble;
+		untrack(() => form.reset(opened));
 		pickerKey = null;
 		pickerFocusReturnTarget = null;
 		contentEditor.close();
@@ -131,6 +138,11 @@
 		pickerFocusReturnTarget = null;
 		contentEditor.close();
 		onClose();
+	}
+
+	function leaveForChat(chatId: string): void {
+		if (form.hasChanges) chatToOpen = chatId;
+		else onOpenChat(chatId);
 	}
 
 	function openPathPicker(key: string): void {
@@ -385,6 +397,12 @@
 				onTagMatchModeChange={(mode) => (form.tagFilterMode = mode)}
 			/>
 
+			{#if preamble && preamble.script !== undefined}
+				<Button variant="secondary" onclick={() => (storageOpen = true)}>
+					<Database class="mr-2 h-4 w-4" />
+					{m.preamble_storage_open()}
+				</Button>
+			{/if}
 			{#if form.script !== undefined}
 				<label class="grid gap-1 text-sm">
 					{m.preambles_script_import()}
@@ -458,6 +476,28 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+
+{#if open && preamble && storageOpen}
+	<PreambleStorageDialog
+		{preamble}
+		onOpenChat={leaveForChat}
+		onClose={() => (storageOpen = false)}
+	/>
+{/if}
+{#if chatToOpen}
+	{@const chatId = chatToOpen}
+	<ConfirmDialog
+		open
+		compact
+		title={m.preambles_discard_title()}
+		description={m.preambles_discard_description()}
+		cancelLabel={m.preambles_cancel()}
+		cancelVariant="secondary"
+		confirmLabel={m.preambles_discard_and_open_chat()}
+		onConfirm={() => onOpenChat(chatId)}
+		onCancel={() => (chatToOpen = null)}
+	/>
+{/if}
 
 {#if open && contentEditor.open}
 	<PromptEditorDialog

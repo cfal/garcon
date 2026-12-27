@@ -193,6 +193,22 @@ Use disposable chats and review the script results after each block.
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
 
+## View and change stored data
+
+Open **Preambles** and choose the database button in the row of a script, or
+**Stored data** in its edit dialog. The list shows each key with a preview, its
+size, its last change and a link to the chat that made it, if that chat still
+exists. All keys and values of a preamble share 64 KiB.
+
+Text opens as text. Every other value opens as JSON, and the controller checks
+it when you save. To turn a text into another type, delete the key and add it
+again as JSON.
+
+If a chat changed the key while you were editing, nothing is saved. The dialog
+shows the value that is stored now next to yours, and you choose which one to
+keep. If the file cannot be read, the dialog shows the error and offers only
+to clear everything.
+
 ## Preamble data API
 
 Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
