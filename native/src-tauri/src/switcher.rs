@@ -1880,13 +1880,18 @@ mod tests {
         let reload = host.start_reload(a1.clone()).unwrap();
         assert!(host.reconcile_load_state(Some(false)).is_none());
         assert!(host.reload_pending.is_some());
+        assert!(!host.mark_reload_dispatched(reload.generation + 1, reload.document_generation));
+        assert!(!host.mark_reload_dispatched(reload.generation, reload.document_generation + 1));
+        assert!(host.reconcile_load_state(Some(false)).is_none());
         assert!(host.mark_reload_dispatched(reload.generation, reload.document_generation));
         assert!(host.reconcile_load_state(None).is_none());
         assert!(host.reload_pending.is_some());
         assert!(host.reconcile_load_state(Some(true)).is_none());
         assert!(host.reload_pending.is_some());
+        let before_retire = host.generation;
         let update = host.reconcile_load_state(Some(false)).unwrap();
         assert!(update.active);
+        assert_eq!(host.generation, before_retire + 1);
         assert!(host.reload_pending.is_none());
         assert!(host.shortcut_update_is_current(update));
         host.note_in_mount_navigation(Some(&a1), &login);
@@ -1906,6 +1911,7 @@ mod tests {
         let (mut host, directory) = fixture("ios-in-flight-redirects");
         let a = Url::parse("https://a.test/mount/").unwrap();
         let a1 = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        let a2 = Url::parse("https://a.test/mount/chat/A2").unwrap();
         let b = Url::parse("https://a.test/mount/chat/B").unwrap();
         let c = Url::parse("https://a.test/mount/chat/C").unwrap();
         open(&mut host, a.as_str(), None);
@@ -1919,6 +1925,11 @@ mod tests {
             assert!(!host.keyboard_message(true, "on", &c, None).accepted);
             assert_eq!(host.reload_target(Some(&c)), Some(a1.clone()));
         }
+        host.reconcile_load_state(Some(false));
+        assert!(!host.navigation_pending);
+        host.note_in_mount_navigation(Some(&a2), &b);
+        assert_eq!(host.document_url, Some(a2.clone()));
+        assert_eq!(host.reload_target(Some(&b)), Some(a2.clone()));
         host.reconcile_load_state(Some(false));
         host.note_in_mount_navigation(Some(&a1), &a1);
         assert!(host.navigation_pending);

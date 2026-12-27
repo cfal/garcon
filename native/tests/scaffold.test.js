@@ -90,10 +90,11 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('host.attempt.is_some()');
   expect(ios).toContain('webview_is_loading');
   expect(ios).toContain('isLoading');
-  expect([...ios.matchAll(/reconcile_load_state\(loading\)/g)].length).toBeGreaterThanOrEqual(3);
+  expect([...ios.matchAll(/reconcile_load_state\(loading\)/g)].length).toBeGreaterThanOrEqual(4);
   expect(ios).toMatch(/fn navigate_to_active[\s\S]*mark_reload_dispatched/);
   expect(ios).toContain('note_in_mount_navigation');
-  expect(ios).toMatch(/fn arm_reload_timeout[\s\S]*stop_loading\(&window\)/);
+  expect(ios).toMatch(/fn arm_reload_timeout[\s\S]*reconcile_load_state\(loading\)[\s\S]*stop_loading\(&window\)/);
+  expect(ios).toMatch(/SingleWebviewNavigation::Allow[\s\S]*update_steer_shortcut/);
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidShowNotification');

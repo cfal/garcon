@@ -643,14 +643,22 @@ fn arm_reload_timeout(app: &AppHandle, generation: u64, document_generation: u64
         tokio::time::sleep(Duration::from_secs(10)).await;
         let task_handle = handle.clone();
         let _ = handle.run_on_main_thread(move || {
-            let desired = task_handle
-                .state::<Host>()
-                .lock()
-                .ok()
-                .and_then(|mut host| host.cancel_reload(generation, document_generation));
-            if let Some(desired) = desired
-                && let Some(window) = task_handle.get_webview_window("main")
-            {
+            let Some(window) = task_handle.get_webview_window("main") else {
+                return;
+            };
+            let loading = webview_is_loading(&window);
+            let host_state = task_handle.state::<Host>();
+            let Ok(mut host) = host_state.lock() else {
+                return;
+            };
+            if let Some(update) = host.reconcile_load_state(loading) {
+                drop(host);
+                update_steer_shortcut(&task_handle, update);
+                return;
+            }
+            let desired = host.cancel_reload(generation, document_generation);
+            drop(host);
+            if let Some(desired) = desired {
                 stop_loading(&window);
                 set_steer_shortcut_active(&window, desired);
             }
