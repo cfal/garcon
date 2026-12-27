@@ -548,30 +548,21 @@ fn cut_hydration_keeps_the_page_and_omits_only_snippets() {
 }
 
 #[test]
-fn past_start_preserves_a_fair_share_for_each_term() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("index.sqlite");
-    let db = open_search_database(&path).unwrap().db;
-    add_chat_with_id(
-        &db,
-        "chat-001",
-        &["rare alpha beta", "rare alpha beta gamma"],
-        1_000_000,
-    );
-    add_chat_with_id(&db, "outside", &vec!["alpha beta"; 300], 1_000);
-    let query = compile_chat_search_query("\"rare\" \"gamma\"", None);
-    let budget = SearchScanBudget::new(
-        Instant::now() - Duration::from_millis(3_200),
-        SEARCH_QUERY_SCAN_BUDGET,
-        || false,
-    );
-    let result = search_transcript_index_with(
-        &open_search_read_database(&path).unwrap(),
-        options(&query, &term_scope()),
-        &mut ChunkBodyDecoder::default(),
-        &budget,
-    )
-    .unwrap();
-    assert_eq!(result.results.len(), 1);
-    assert!(!result.index.results_truncated);
+fn each_term_leaves_later_terms_a_reserve_and_keeps_a_share_when_little_time_is_left() {
+    let deadline = |budget: &SearchScanBudget| {
+        Duration::from_nanos(budget.deadline.load(AtomicOrdering::Relaxed))
+    };
+    let total = Duration::from_secs(35);
+    let budget = SearchScanBudget::new(Instant::now(), total, || false);
+    budget.start_term(3, 3);
+    assert!(deadline(&budget) < total - Duration::from_millis(500));
+    budget.start_term(1, 3);
+    assert!(deadline(&budget) >= total);
+
+    let started = Instant::now() - Duration::from_secs(32);
+    let budget = SearchScanBudget::new(started, total, || false);
+    let before = started.elapsed();
+    budget.start_term(20, 20);
+    assert!(deadline(&budget) > before + Duration::from_millis(50));
+    assert!(deadline(&budget) < total);
 }
