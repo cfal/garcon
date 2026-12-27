@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { checkOptions, checkSigning, checkSymbols } from '../scripts/verify-ios-release.ts';
 import { checkCheckout, root, sole, validateCompiledIcons, validateDevice, validatePrivacyManifest } from '../scripts/ios-device.ts';
@@ -17,7 +17,7 @@ const secretCheck = `for key in ${secretKeys.join(' ')}; do
 done`;
 
 function withTempDir(run) {
-  const cwd = mkdtempSync(resolve(tmpdir(), 'garcon-ios-'));
+  const cwd = realpathSync(mkdtempSync(resolve(tmpdir(), 'garcon-ios-')));
   try {
     return run(cwd);
   } finally {
@@ -417,7 +417,7 @@ else
 fi`);
     writeStub(bin, 'rustc', "printf 'rustc 1.99.1 (synthetic)\\n'");
     writeStub(bin, 'xcodebuild', "printf 'Xcode 27.2\\n'");
-    writeStub(bin, 'nm', `[[ "$#" == 2 && "$1" == -u && "$2" == "$ARCHIVE_APP/Garcon" ]]
+    writeStub(bin, 'nm', `if [[ "$#" != 2 || "$1" != -u || "$2" != "$ARCHIVE_APP/Garcon" ]]; then exit 1; fi
 if [[ "\${FAIL_NM:-false}" == true ]]; then exit 1; fi
 printf '_stat\\n_fstat\\n'`);
     if (patch.missingArchive) rmSync(resolve(cwd, 'native/src-tauri/gen/apple/build'), { recursive: true });
