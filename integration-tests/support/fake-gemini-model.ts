@@ -37,6 +37,7 @@ export type GeminiTurn = GeminiReply | ((request: RecordedGeminiRequest) => Gemi
 export interface GeminiStreamOptions {
   readonly frameIntervalMs?: number;
   readonly omitUsage?: boolean;
+  readonly pauseAfterFirstFrame?: Promise<void>;
 }
 
 interface ScriptedGeminiTurn {
@@ -98,7 +99,10 @@ function wirePart(part: GeminiPart): Record<string, unknown> {
   return { functionCall: { id: part.id, name: part.name, args: part.args } };
 }
 
-function sseResponse(parts: readonly GeminiPart[], { frameIntervalMs = 0, omitUsage }: GeminiStreamOptions = {}): Response {
+function sseResponse(
+  parts: readonly GeminiPart[],
+  { frameIntervalMs = 0, omitUsage, pauseAfterFirstFrame }: GeminiStreamOptions = {},
+): Response {
   const usageMetadata = { promptTokenCount: 42, candidatesTokenCount: 7, totalTokenCount: 49 };
   const frames = parts.map((part, index) => ({
     candidates: [{
@@ -112,7 +116,8 @@ function sseResponse(parts: readonly GeminiPart[], { frameIntervalMs = 0, omitUs
   return new Response(new ReadableStream<Uint8Array>({
     async start(controller) {
       for (const [index, frame] of frames.entries()) {
-        if (index > 0 && frameIntervalMs > 0) await Bun.sleep(frameIntervalMs);
+        if (index === 1 && pauseAfterFirstFrame) await pauseAfterFirstFrame;
+        else if (index > 0 && frameIntervalMs > 0) await Bun.sleep(frameIntervalMs);
         if (cancelled) return;
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\r\n\r\n`));
       }

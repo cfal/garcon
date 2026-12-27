@@ -96,6 +96,9 @@ impl AcpAgentRuntime {
 
             release_pending(&session, &turn);
             if execution_started.get() {
+                if success && !admission_closed {
+                    runtime.resolve_provisional_final_response(&session, &turn);
+                }
                 if !success && can_route_source(&session, &turn) {
                     runtime.0.converter.take_turn_failure(&session.borrow().id);
                 }
@@ -406,9 +409,24 @@ impl AcpAgentRuntime {
         if !can_route_source(session, turn) {
             return;
         }
-        let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
         let context = self.session_update_context(session);
-        let rows = if boundary.succeeded && !turn.borrow().aborted && !cancelled {
+        let (failure, succeeded, provisional) = match boundary {
+            AcpPromptBoundary::Terminal { failure, succeeded } => (failure, succeeded, false),
+            AcpPromptBoundary::Provisional => (None, false, true),
+            AcpPromptBoundary::Superseded => {
+                self.0.converter.compare_prompt_boundary(&context);
+                return;
+            }
+        };
+        let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
+        let can_finish = !turn.borrow().aborted && !cancelled;
+        if provisional && can_finish && self.0.converter.defer_prompt_boundary(&context) {
+            turn.borrow_mut().final_response_text = None;
+            return;
+        }
+        let held = self.0.converter.take_provisional_answer(&context);
+        self.publish_messages(turn, held);
+        let rows = if succeeded && can_finish {
             self.0.converter.finish_prompt(&context)
         } else {
             self.0
@@ -418,22 +436,14 @@ impl AcpAgentRuntime {
                 .map(NativeSourced::new)
                 .collect()
         };
-        let mut answers = Vec::new();
-        for row in &rows {
-            match &row.value {
-                ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_) => answers.clear(),
-                ChatMessage::Assistant(answer) => answers.push(answer.content.as_str()),
-                _ => {}
-            }
-        }
-        let final_response_text = (!answers.is_empty()).then(|| answers.join("\n\n"));
+        let final_response_text = final_response_text(rows.iter().map(|row| &row.value));
         self.publish_sourced_messages(turn, rows);
         let aborted = {
             let mut turn = turn.borrow_mut();
             turn.final_response_text = final_response_text;
             turn.aborted
         };
-        if let Some(failure) = boundary.failure.filter(|failure| !failure.is_empty())
+        if let Some(failure) = failure.filter(|failure| !failure.is_empty())
             && !aborted
             && !cancelled
         {
@@ -594,6 +604,18 @@ impl AcpAgentRuntime {
     fn timestamp(&self) -> String {
         to_iso_string(self.0.clock.now_ms()).expect("the timestamp is in the Date range")
     }
+}
+
+fn final_response_text<'a>(rows: impl IntoIterator<Item = &'a ChatMessage>) -> Option<String> {
+    let mut answers = Vec::new();
+    for row in rows {
+        match row {
+            ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_) => answers.clear(),
+            ChatMessage::Assistant(answer) => answers.push(answer.content.as_str()),
+            _ => {}
+        }
+    }
+    (!answers.is_empty()).then(|| answers.join("\n\n"))
 }
 
 fn session_client(session: &SessionRef) -> (String, Rc<AcpClient>) {

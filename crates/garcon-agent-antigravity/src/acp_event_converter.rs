@@ -32,6 +32,14 @@ struct DeferredCall {
     preceding: Vec<ChatMessage>,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum SegmentBoundary {
+    #[default]
+    None,
+    CompareIds,
+    Provisional,
+}
+
 enum QuestionClaim {
     Waiting { named: bool, approvals: usize },
     Asked(String),
@@ -40,6 +48,7 @@ enum QuestionClaim {
 
 struct SessionState {
     assistant_text: String,
+    segment_boundary: SegmentBoundary,
     assistant_message_id: Option<String>,
     answer_started: bool,
     thinking_text: String,
@@ -57,6 +66,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             assistant_text: String::new(),
+            segment_boundary: SegmentBoundary::None,
             assistant_message_id: None,
             answer_started: false,
             thinking_text: String::new(),
@@ -185,6 +195,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let mut sessions = self.sessions.borrow_mut();
         let session = sessions.entry(id.to_owned()).or_default();
         session.assistant_text.clear();
+        session.segment_boundary = SegmentBoundary::None;
         session.assistant_message_id = None;
         session.answer_started = false;
         session.thinking_text.clear();
@@ -283,6 +294,38 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             .unwrap_or_default()
     }
 
+    fn compare_prompt_boundary(&self, context: &AcpSessionUpdateContext) {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&context.session_id) else {
+            return;
+        };
+        if session.segment_boundary == SegmentBoundary::None && !session.assistant_text.is_empty() {
+            session.segment_boundary = SegmentBoundary::CompareIds;
+        }
+    }
+
+    fn defer_prompt_boundary(&self, context: &AcpSessionUpdateContext) -> bool {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions.get_mut(&context.session_id) else {
+            return false;
+        };
+        if !session.assistant_text.is_empty() && session.assistant_message_id.is_some() {
+            session.segment_boundary = SegmentBoundary::Provisional;
+        }
+        session.segment_boundary == SegmentBoundary::Provisional
+    }
+
+    fn take_provisional_answer(&self, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
+        let mut sessions = self.sessions.borrow_mut();
+        let Some(session) = sessions
+            .get_mut(&context.session_id)
+            .filter(|session| session.segment_boundary == SegmentBoundary::Provisional)
+        else {
+            return Vec::new();
+        };
+        flush_segment(session, &context.timestamp)
+    }
+
     fn from_session_update(
         &self,
         notification: &Map<String, Value>,
@@ -308,6 +351,7 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
             Some("agent_message" | "agent_message_chunk") => {
                 let raw = content();
                 if !raw.is_empty() {
+                    messages.extend(compare_segment_update(session, update, timestamp));
                     session.assistant_message_id = update
                         .get("messageId")
                         .and_then(Value::as_str)
@@ -317,7 +361,13 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
                 let text = session.failure.offer(&raw);
                 messages.extend(append_answer(session, &text, timestamp));
             }
-            Some("agent_thought_chunk") => session.thinking_text.push_str(&content()),
+            Some("agent_thought_chunk") => {
+                let raw = content();
+                if !raw.is_empty() {
+                    messages.extend(compare_segment_update(session, update, timestamp));
+                }
+                session.thinking_text.push_str(&raw);
+            }
             Some("tool_call" | "tool_call_update") => {
                 messages.extend(tool_call_update(session, update, timestamp))
             }
@@ -407,6 +457,43 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
     fn take_turn_failure(&self, id: &str) -> Option<String> {
         self.sessions.borrow_mut().get_mut(id)?.failure.take()
     }
+}
+
+fn compare_segment_update(
+    session: &mut SessionState,
+    update: &Map<String, Value>,
+    timestamp: &str,
+) -> Vec<ChatMessage> {
+    if session.segment_boundary == SegmentBoundary::None {
+        return Vec::new();
+    }
+    let next_id = update
+        .get("messageId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    let previous_id = session.assistant_message_id.as_deref();
+    let changed =
+        matches!((previous_id, next_id), (Some(previous), Some(next)) if previous != next);
+    let missing = session.segment_boundary == SegmentBoundary::Provisional && next_id.is_none();
+    if changed || missing {
+        return flush_segment(session, timestamp);
+    }
+    if session.segment_boundary == SegmentBoundary::Provisional
+        && previous_id.is_some()
+        && previous_id == next_id
+    {
+        session.segment_boundary = SegmentBoundary::CompareIds;
+    }
+    Vec::new()
+}
+
+fn flush_segment(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
+    if session.segment_boundary == SegmentBoundary::None {
+        return Vec::new();
+    }
+    let mut rows = emit_deferred(session, timestamp, None);
+    rows.extend(flush(session, timestamp));
+    rows
 }
 
 fn tool_call_update(
@@ -549,6 +636,7 @@ fn flush_thinking(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessag
 }
 
 fn flush(session: &mut SessionState, timestamp: &str) -> Vec<ChatMessage> {
+    session.segment_boundary = SegmentBoundary::None;
     let mut messages = flush_thinking(session, timestamp);
     let content = mem::take(&mut session.assistant_text);
     session.assistant_message_id = None;

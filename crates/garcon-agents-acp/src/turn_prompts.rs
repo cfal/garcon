@@ -34,9 +34,13 @@ type Drained = Shared<LocalBoxFuture<'static, DrainResult>>;
 type SteerSlot = Shared<LocalBoxFuture<'static, ()>>;
 type BoundaryCallback = Rc<dyn Fn(AcpPromptBoundary<'_>) -> ExecutorResult<()>>;
 
-pub struct AcpPromptBoundary<'a> {
-    pub failure: Option<&'a str>,
-    pub succeeded: bool,
+pub enum AcpPromptBoundary<'a> {
+    Terminal {
+        failure: Option<&'a str>,
+        succeeded: bool,
+    },
+    Provisional,
+    Superseded,
 }
 
 pub struct AcpTurnPromptEvents {
@@ -505,7 +509,7 @@ impl AcpTurnPrompts {
             return Ok(());
         }
         self.0.state.borrow_mut().failure = Some(failure.clone());
-        (self.0.events.on_boundary)(AcpPromptBoundary {
+        (self.0.events.on_boundary)(AcpPromptBoundary::Terminal {
             failure: Some(&failure),
             succeeded: false,
         })
@@ -576,7 +580,7 @@ impl AcpTurnPrompts {
                     return Ok(unconfirmed(UNCONFIRMED));
                 }
                 let succeeded = self.0.state.borrow().completed_prompt(reply);
-                (self.0.events.on_boundary)(AcpPromptBoundary {
+                (self.0.events.on_boundary)(AcpPromptBoundary::Terminal {
                     failure: None,
                     succeeded,
                 })?;
@@ -659,7 +663,9 @@ impl AcpTurnPrompts {
             }
             _ => AcpPredecessorOutcome::Inconclusive,
         };
-        if predecessor != AcpPredecessorOutcome::Superseded {
+        if predecessor == AcpPredecessorOutcome::Superseded {
+            (self.0.events.on_boundary)(AcpPromptBoundary::Superseded)?;
+        } else {
             let state = self.0.state.borrow();
             let publishes_boundary = successor.is_none() || !state.open.is_empty() || has_error;
             let boundary_error = if state.failure.is_none() {
@@ -670,10 +676,16 @@ impl AcpTurnPrompts {
             let succeeded = !has_error && state.completed_prompt(reply);
             drop(state);
             if publishes_boundary {
-                (self.0.events.on_boundary)(AcpPromptBoundary {
-                    failure: boundary_error,
-                    succeeded,
-                })?;
+                let boundary =
+                    if predecessor == AcpPredecessorOutcome::Completed && successor.is_some() {
+                        AcpPromptBoundary::Provisional
+                    } else {
+                        AcpPromptBoundary::Terminal {
+                            failure: boundary_error,
+                            succeeded,
+                        }
+                    };
+                (self.0.events.on_boundary)(boundary)?;
             }
         }
         let mut state = self.0.state.borrow_mut();

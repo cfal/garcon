@@ -2,12 +2,20 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatExecutionControlUpdatedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
 import { antigravityLedgerProbeOptions, antigravityObservation, watchAntigravityLedger } from '../../support/antigravity-ledger-probe.js';
-import { antigravityPermissionRaceEnvironment, antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
+import {
+  antigravityPermissionRaceEnvironment,
+  antigravitySteerBoundaryProbeEnvironment,
+  antigravitySteerProbeEnvironment,
+  readSteerProbeEvidence,
+  waitForSteerProbeMarker,
+  writeAntigravitySteerProbe,
+} from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
-import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
+import { geminiFunctionCall, geminiText, geminiThought } from '../../support/fake-gemini-model.js';
 import { forkAtMessageWhenPersisted } from '../../support/fork-test-support.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
@@ -215,7 +223,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           expect(userContents(child.messages)).toEqual(['Answer first.', steer]);
           expect(assistantContents(child.messages)).toEqual(['Original answer.']);
         } else {
-          expect(answers.join('')).toBe('Original answer.' + reply);
+          expect(answers).toEqual(['Original answer.', reply]);
         }
       }
       expect(userContents(transcript)).toEqual(['Answer first.', steer]);
@@ -231,6 +239,110 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         await writeAntigravitySteerProbe(dirs.home);
       },
     }).finally(() => { held.release(); model.reset(); });
+  }, 120_000);
+
+  test('keeps a mid-answer sentence intact across a usage-bearing predecessor steer boundary', async () => {
+    if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
+    const { model, serverEnvironment, prepareWorkspace } = environment;
+    const prompt = marker('BOUNDARY_PROMPT');
+    const steer = marker('BOUNDARY_STEER');
+    const sentenceTag = marker('BOUNDARY_SENTENCE');
+    const opening = `**${sentenceTag} keeps its whole Markdown`;
+    const closing = ' shape intact**';
+    const fullSentence = opening + closing;
+    const steerReply = marker('BOUNDARY_REPLY');
+    const expectedRows = [fullSentence, `\n\n${steerReply}`];
+    const gate = Promise.withResolvers<void>();
+
+    await withIntegrationFixture('antigravity-scripted-steer-boundary', async (fixture) => {
+      const { client, executionDirs } = fixture;
+      const notesPath = join(executionDirs.project, 'notes.txt');
+      await writeFile(notesPath, 'synthetic boundary notes\n');
+      model.scriptTurn([geminiFunctionCall('boundary-read', 'read_file', { Path: notesPath })]);
+      model.scriptTurn(
+        [geminiText(opening), geminiThought('Checking the wording.'), geminiText(closing)],
+        { pauseAfterFirstFrame: gate.promise },
+      );
+      model.scriptTurn([geminiText(steerReply)]);
+
+      const requestCursor = model.markRequests();
+      const chatId = fixture.newChatId();
+      const turnCursor = client.markEvents();
+      await waitForScriptedFixtureSettings(client);
+      try {
+        const started = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
+          chatId,
+          projectPath: executionDirs.project,
+          command: prompt,
+          permissionMode: 'acceptEdits',
+        }));
+
+        await waitForSteerProbeMarker(executionDirs.home, 'steer-opening-chunk', LIVE_TURN_TIMEOUT_MS);
+        const beforeSteer = await client.getMessages(chatId);
+        await client.subscribe(chatId, beforeSteer.transcriptViewId, beforeSteer.lastOrdinal);
+        const wsCursor = client.markEvents();
+
+        const ack = await client.steer({
+          chatId,
+          transcriptViewId: beforeSteer.transcriptViewId,
+          clientRequestId: crypto.randomUUID(),
+          clientMessageId: crypto.randomUUID(),
+          content: steer,
+        });
+        expect(ack).toMatchObject({
+          status: 'accepted', turnId: started.turnId, steerAcknowledgement: 'submitted',
+        });
+        expect(model.requestsSince(requestCursor)).toHaveLength(2);
+
+        const heldSnapshot = await client.getMessages(chatId);
+        expect(userContents(heldSnapshot.messages)).toEqual([prompt, steer]);
+        expect(assistantContents(heldSnapshot.messages)).toEqual([]);
+        await withTimeout(client.ping(), LIVE_TURN_TIMEOUT_MS, () => 'WebSocket ping did not settle while held');
+        expect(wsAssistantContents(client.eventsSince(wsCursor), chatId)).toEqual([]);
+
+        gate.resolve();
+        expectFinished((await client.waitForTurnTerminal(chatId, started.turnId, {
+          afterIndex: turnCursor,
+          timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+
+        const { messages: transcript } = await client.getMessages(chatId);
+        expect(userContents(transcript)).toEqual([prompt, steer]);
+        expect(assistantContents(transcript)).toEqual(expectedRows);
+        expect(wsAssistantContents(client.eventsSince(wsCursor), chatId)).toEqual(expectedRows);
+
+        const requests = model.requestsSince(requestCursor);
+        expect(requests).toHaveLength(3);
+        const successorUsers = requests[2]?.userTexts.join('\n') ?? '';
+        expect(successorUsers.split(steer)).toHaveLength(2);
+
+        const evidence = await readSteerProbeEvidence(executionDirs.home);
+        const [firstChunk, predecessorEnd, secondChunk, nextChunk] = evidence;
+        if (firstChunk?.kind !== 'chunk' || secondChunk?.kind !== 'chunk' || nextChunk?.kind !== 'chunk') {
+          throw new Error('Expected sentence chunks around the predecessor reply followed by a new answer chunk.');
+        }
+        expect(firstChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: opening });
+        expect(predecessorEnd).toMatchObject({
+          kind: 'prompt-end', stopReason: 'end_turn', usage: { totalTokens: 49 },
+        });
+        expect(secondChunk).toEqual({ kind: 'chunk', messageId: firstChunk.messageId, text: closing });
+        expect(nextChunk).toEqual({ kind: 'chunk', messageId: expect.any(String), text: `\n\n${steerReply}` });
+        expect(nextChunk.messageId).not.toBe(firstChunk.messageId);
+        model.assertSettled();
+      } finally {
+        gate.resolve();
+      }
+    }, {
+      serverEnvironment: {
+        ...serverEnvironment,
+        ...antigravitySteerBoundaryProbeEnvironment(ANTIGRAVITY_BINARY, sentenceTag),
+      },
+      resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
+      async prepareWorkspace(dirs) {
+        await prepareWorkspace(dirs);
+        await writeAntigravitySteerProbe(dirs.home);
+      },
+    }).finally(() => model.reset());
   }, 120_000);
 
   test('requires handoff to keep a committed steer refused during a permission race', async () => {
@@ -371,6 +483,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     }, antigravityLedgerProbeOptions(environment)).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 });
+
+function wsAssistantContents(events: readonly PrimaryWsServerMessage[], chatId: string): string[] {
+  return events.flatMap((event) => (
+    event.type === 'chat-messages' && event.chatId === chatId ? assistantContents(event.messages) : []
+  ));
+}
 
 function marker(label: string): string {
   return `SCRIPTED_ANTIGRAVITY_STEER_${label}_${crypto.randomUUID().replaceAll('-', '')}`;

@@ -86,6 +86,13 @@ pub trait AcpEventConverter {
     fn take_ended_custom_requests(&self, _session_id: &str) -> Vec<String> {
         Vec::new()
     }
+    fn compare_prompt_boundary(&self, _context: &AcpSessionUpdateContext) {}
+    fn defer_prompt_boundary(&self, _context: &AcpSessionUpdateContext) -> bool {
+        false
+    }
+    fn take_provisional_answer(&self, _context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
+        Vec::new()
+    }
     fn flush_pending(
         &self,
         _context: &AcpSessionUpdateContext,

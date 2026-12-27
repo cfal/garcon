@@ -25,6 +25,20 @@ impl AcpAgentRuntime {
         self.publish_messages(turn, rows);
     }
 
+    pub(super) fn resolve_provisional_final_response(&self, session: &SessionRef, turn: &TurnRef) {
+        if !can_route_source(session, turn) {
+            return;
+        }
+        let context = self.session_update_context(session);
+        let rows = self.0.converter.take_provisional_answer(&context);
+        if rows.is_empty() {
+            return;
+        }
+        let response = final_response_text(rows.iter());
+        self.publish_messages(turn, rows);
+        turn.borrow_mut().final_response_text = response;
+    }
+
     pub(super) fn publish_messages(
         &self,
         turn: &TurnRef,
