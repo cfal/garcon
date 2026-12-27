@@ -1,29 +1,36 @@
 import { expect, test } from 'bun:test';
 import type { Locator, Page } from 'playwright';
-import type { PreambleDataEntry, PreambleDataResponse, PreambleDataValue } from '../../../contract/preamble-data.js';
+import type { PreambleDataResponse, PreambleDataValue } from '../../../contract/preamble-data.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
+import { withTimeout } from '../../support/deferred.js';
+import { completeScript, prepareScriptWorkspace, workflowDecision } from '../../support/garcon-script.js';
+import type { IntegrationFixture } from '../../support/integration-fixture.js';
 
-const script = `def hello():
-    return "Hello"
+const script = `def remember(value):
+    set_preamble_data("origin", value)
+    return get_preamble_data("origin")
 
-preamble(name="Team", groups={"default": {"guidance": "Call hello().", "exports": [hello]}})
+preamble(name="Team", groups={"default": {"guidance": "Call remember(value).", "exports": [remember]}})
 `;
+const dataRoute = '/api/v1/preambles/data';
+const models: PreambleDataValue = { type: 'json', text: '{"review":"small","write":"medium"}' };
 
 const viewports = [
   { name: 'desktop', width: 1_440, height: 900, touch: false },
   { name: 'phone', width: 320, height: 568, touch: true },
 ] as const;
 
-async function createPreambles({ integration: { client } }: ChromiumFixture): Promise<void> {
+async function createPreambles({ integration: { client } }: ChromiumFixture): Promise<string> {
   const { revision } = await client.get<PreamblesSnapshot>('/api/v1/preambles');
   const definition = { enabled: false, content: '', scope: { type: 'global' } };
   const first = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
     expectedRevision: revision, preamble: { ...definition, title: 'Notes', content: 'Synthetic notes.' },
   });
-  await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+  const { snapshot } = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
     expectedRevision: first.snapshot.revision, preamble: { ...definition, title: 'Team', script },
   });
+  return snapshot.preambles.find(({ title }) => title === 'Team')!.id;
 }
 
 async function openPreambles(page: Page, baseUrl: string, phone: boolean): Promise<Locator> {
@@ -54,39 +61,27 @@ async function isInsideScrollBody(target: Locator): Promise<boolean> {
   });
 }
 
-async function fakeStore(page: Page, chatId: string) {
-  let revision = 1;
-  const at = '2029-01-01T00:00:00.000Z';
-  const entries = new Map<string, PreambleDataEntry>([
-    ['origin', { key: 'origin', value: { type: 'text', text: 'Synthetic value' }, bytes: 17, updatedAt: at, chatId }],
-  ]);
-  const set = async (key: string, value: PreambleDataValue) => {
-    entries.set(key, { key, value, bytes: value.text.length, updatedAt: at, chatId: null });
-    revision += 1;
-  };
-  await page.route('**/api/v1/preambles/data**', async (route) => {
-    const request = route.request();
-    const body = request.postDataJSON();
-    const stored = entries.get(body.key)?.value ?? null;
-    if ('expected' in body && JSON.stringify(stored) !== JSON.stringify(body.expected)) {
-      await route.fulfill({
-        status: 409,
-        json: { success: false, error: 'Changed', errorCode: 'PREAMBLE_DATA_CHANGED', retryable: false },
-      });
-      return;
-    }
-    if (request.method() === 'PUT') await set(body.key, body.value);
-    if (request.method() === 'DELETE') entries.delete(body.key);
-    if (request.url().endsWith('/clear')) entries.clear();
-    const list = [...entries.values()];
-    await route.fulfill({
-      json: {
-        state: 'ready', revision, entries: list,
-        totalBytes: list.reduce((sum, entry) => sum + entry.bytes, 0),
-      } satisfies PreambleDataResponse,
-    });
+async function writeEntries(fixture: IntegrationFixture, id: string) {
+  const { client, fakeProviders: { openAi }, directAgents } = fixture;
+  const chatId = fixture.newChatId();
+  const content = 'Synthetic chat';
+  const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
+  const turn = await client.startDirectChat({
+    chatId, content, projectPath: fixture.dirs.project, agent: directAgents.openAi, orderedPreambleIds: [id],
   });
-  return { set };
+  await withTimeout(request.received, 15_000, () => 'Missing script prompt');
+  const result = await completeScript(
+    fixture, chatId, turn.turnId, request, 'return remember("Written by a chat")', workflowDecision(client, chatId),
+  );
+  expect(result).toMatchObject({ status: 'ok' });
+  const set = (key: string, value: PreambleDataValue, expected: PreambleDataValue | null = null) =>
+    client.put(dataRoute, { id, key, value, expected });
+  await set('greeting', { type: 'text', text: 'Hello' });
+  await set('models', models);
+  await set('review:prompt', {
+    type: 'text', text: 'Review the synthetic change.\n\n' + 'Report each finding with its cause. '.repeat(40),
+  });
+  return { chatId, set };
 }
 
 for (const viewport of viewports) {
@@ -94,18 +89,13 @@ for (const viewport of viewports) {
     await withChromiumFixture(`preamble-storage-${viewport.name}`, async (fixture, markPhase) => {
       const { page, integration } = fixture;
       const { client } = integration;
-      await createPreambles(fixture);
-      const chatId = integration.newChatId();
-      await client.startDirectChat({
-        chatId, content: 'Synthetic chat', projectPath: integration.dirs.project,
-        agent: integration.directAgents.openAi,
-      });
+      const id = await createPreambles(fixture);
+      const { chatId, set } = await writeEntries(integration, id);
       if (viewport.touch) {
         const cdp = await fixture.context.newCDPSession(page);
         await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
       }
       await page.setViewportSize(viewport);
-      const store = await fakeStore(page, chatId);
 
       markPhase('opening the stored data from both places');
       const manager = await openPreambles(page, integration.garcon.baseUrl, viewport.touch);
@@ -136,24 +126,27 @@ for (const viewport of viewports) {
       await storage.getByText('9007199254740993', { exact: true }).waitFor();
 
       markPhase('editing a key that changed meanwhile');
-      await storage.getByRole('button', { name: 'Edit limit' }).click();
-      await value.fill('5');
-      await store.set('limit', { type: 'json', text: '4' });
+      await storage.getByRole('button', { name: 'Edit models' }).click();
+      await value.fill('{"review":"mine"}');
+      await set('models', { type: 'json', text: '{"review":"theirs"}' }, models);
       const current = storage.getByRole('textbox', { name: 'Value stored now' });
       await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 409 .*/], async () => {
         await storage.getByRole('button', { name: 'Save', exact: true }).click();
         await storage.getByRole('button', { name: 'Save my value' }).and(storage.locator(':enabled')).waitFor();
       });
       expect(await isInsideScrollBody(current)).toBeTrue();
-      expect(await current.inputValue()).toBe('4');
-      expect(await storage.getByRole('textbox', { name: 'Your value' }).inputValue()).toBe('5');
+      expect(JSON.parse(await current.inputValue())).toEqual({ review: 'theirs' });
+      expect(await storage.getByRole('textbox', { name: 'Your value' }).inputValue()).toBe('{"review":"mine"}');
       await expectFits(storage, viewport.width);
       await storage.getByRole('button', { name: 'Save my value' }).click();
-      const edit = storage.getByRole('button', { name: 'Edit limit' });
-      await edit.waitFor();
-      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit limit');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit models');
+      const saved = await client.post<PreambleDataResponse>(dataRoute, { id });
+      if (saved.state !== 'ready') throw new Error(saved.error);
+      expect(saved.entries.find(({ key }) => key === 'limit')?.value).toEqual({ type: 'json', text: '9007199254740993' });
+      expect(JSON.parse(saved.entries.find(({ key }) => key === 'models')!.value.text)).toEqual({ review: 'mine' });
 
       markPhase('deleting a key');
+      const edit = storage.getByRole('button', { name: 'Edit limit' });
       await storage.getByRole('button', { name: 'Delete limit' }).click();
       await page.getByRole('dialog', { name: 'Delete Key' }).getByRole('button', { name: 'Delete key' }).click();
       await edit.waitFor({ state: 'detached' });
@@ -170,6 +163,6 @@ for (const viewport of viewports) {
       await page.getByRole('dialog', { name: 'Clear Stored Data' })
         .getByRole('button', { name: 'Clear everything' }).click();
       await storage.getByText('This preamble has no stored data.').waitFor();
-    });
+    }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'allow' }) });
   });
 }
