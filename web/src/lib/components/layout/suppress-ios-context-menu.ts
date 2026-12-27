@@ -89,34 +89,94 @@ function hasSelectionToClearOnPointerDown(
 	return selection.rangeCount > 0 && isSelectionInsideEditable(selection);
 }
 
+const PRIMARY_SELECTOR = [ACTIVE_EDITABLE_SELECTOR, 'select', '.xterm', POINTER_FOCUS_OWNER_SELECTOR].join(', ');
+const MEDIA_SELECTOR = 'a[href], img';
+const PASSTHROUGH_SELECTOR = [PRIMARY_SELECTOR, MEDIA_SELECTOR].join(', ');
+const RECT_LIMIT = 64;
+
+function exposed(rect: NativePointerRect, visible: (hit: Element) => boolean): boolean {
+	if (typeof document.elementFromPoint !== 'function') return true;
+	const probe = (x: number, y: number) => {
+		const hit = document.elementFromPoint(x, y);
+		return hit !== null && visible(hit);
+	};
+	const { x, y, width, height } = rect;
+	if (probe(x + width / 2, y + height / 2)) return true;
+	if (width < 24 || height < 24) return false;
+	const right = x + width - 4;
+	const bottom = y + height - 4;
+	return probe(x + 4, y + 4) || probe(right, y + 4) || probe(x + 4, bottom) || probe(right, bottom);
+}
+
 function publishPointerPolicy(): void {
 	const rects: NativePointerRect[] = [];
-	const add = (rect: DOMRect, visible: (hit: Element) => boolean) => {
-		const x = Math.max(0, rect.left);
-		const y = Math.max(0, rect.top);
-		const width = Math.min(window.innerWidth, rect.right) - x;
-		const height = Math.min(window.innerHeight, rect.bottom) - y;
-		if (!(width > 0 && height > 0)) return;
-		const hit = document.elementFromPoint?.(x + width / 2, y + height / 2);
-		if (hit && !visible(hit)) return;
-		rects.push({ x, y, width, height });
-	};
-	const surfaces = document.querySelectorAll(ACTIVE_EDITABLE_SELECTOR + ', select, .xterm');
-	for (const element of surfaces) {
-		if (rects.length >= 64) break;
-		if (element.matches('input[type="hidden"]') || element.closest('[hidden]')) continue;
+	const viewport = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+	const clips = new Map<Element, typeof viewport>();
+	function clipFor(element: Element | null): typeof viewport {
+		if (!element) return viewport;
+		const cached = clips.get(element);
+		if (cached) return cached;
+		const parent = clipFor(element.parentElement);
 		const style = getComputedStyle(element);
-		if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
-		add(element.getBoundingClientRect(), hit => element.contains(hit));
+		const clipX = (style.overflowX || style.overflow || 'visible') !== 'visible';
+		const clipY = (style.overflowY || style.overflow || 'visible') !== 'visible';
+		let clip = parent;
+		if (clipX || clipY) {
+			const bounds = element.getBoundingClientRect();
+			clip = {
+				left: clipX ? Math.max(parent.left, bounds.left) : parent.left,
+				right: clipX ? Math.min(parent.right, bounds.right) : parent.right,
+				top: clipY ? Math.max(parent.top, bounds.top) : parent.top,
+				bottom: clipY ? Math.min(parent.bottom, bounds.bottom) : parent.bottom,
+			};
+		}
+		clips.set(element, clip);
+		return clip;
+	}
+
+	function add(rect: DOMRect, clip: typeof viewport, visible: (hit: Element) => boolean) {
+		const x = Math.max(clip.left, rect.left);
+		const y = Math.max(clip.top, rect.top);
+		const width = Math.min(clip.right, rect.right) - x;
+		const height = Math.min(clip.bottom, rect.bottom) - y;
+		if (!(width > 0 && height > 0)) return;
+		const candidate = { x, y, width, height };
+		if (exposed(candidate, visible)) rects.push(candidate);
+	}
+
+	function surface(element: Element) {
+		if (element.matches('input[type="hidden"]') || element.closest('[hidden], [inert]')) return;
+		const style = getComputedStyle(element);
+		if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return;
+		const bounds = element.matches('a[href]') ? element.getClientRects() : [element.getBoundingClientRect()];
+		for (const rect of bounds) {
+			if (rects.length >= RECT_LIMIT) break;
+			add(rect, clipFor(element.parentElement), hit => element.contains(hit));
+		}
+	}
+
+	const focused = document.activeElement?.closest(PRIMARY_SELECTOR);
+	if (focused) surface(focused);
+	for (const element of document.querySelectorAll(PRIMARY_SELECTOR)) {
+		if (rects.length >= RECT_LIMIT) break;
+		if (element !== focused) surface(element);
 	}
 	const selection = window.getSelection();
 	if (selection && !selection.isCollapsed) {
-		for (let i = 0; i < selection.rangeCount && rects.length < 64; i++) {
+		for (let i = 0; i < selection.rangeCount && rects.length < RECT_LIMIT; i++) {
 			const range = selection.getRangeAt(i);
+			const owner = targetElement(range.commonAncestorContainer);
+			if (!owner || owner.closest('[hidden], [inert]')) continue;
 			for (const rect of range.getClientRects()) {
-				if (rects.length >= 64) break;
-				add(rect, hit => range.intersectsNode(hit));
+				if (rects.length >= RECT_LIMIT) break;
+				add(rect, clipFor(owner), hit => range.intersectsNode(hit));
 			}
+		}
+	}
+	if (rects.length < RECT_LIMIT) {
+		for (const element of document.querySelectorAll(MEDIA_SELECTOR)) {
+			if (rects.length >= RECT_LIMIT) break;
+			if (!element.matches(PRIMARY_SELECTOR)) surface(element);
 		}
 	}
 	setNativePointerPolicy(rects);
@@ -126,21 +186,45 @@ function bindPointerPolicy() {
 	const controller = new AbortController();
 	const { signal } = controller;
 	let frame: number | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	const schedule = () => {
-		if (frame !== undefined) return;
+		if (frame !== undefined || timer !== undefined || signal.aborted) return;
 		frame = requestAnimationFrame(() => {
 			frame = undefined;
 			publishPointerPolicy();
 		});
 	};
-	for (const event of ['focusin', 'focusout', 'selectionchange']) {
-		document.addEventListener(event, schedule, { signal });
+	const settle = () => {
+		clearTimeout(timer);
+		timer = undefined;
+		schedule();
+	};
+	const capture = { capture: true, passive: true, signal };
+	for (const event of ['focusin', 'focusout', 'selectionchange', 'input', 'pointerup']) {
+		document.addEventListener(event, schedule, capture);
 	}
-	window.addEventListener('scroll', schedule, { capture: true, passive: true, signal });
+	document.addEventListener('pointerover', event => {
+		if (targetElement(event.target)?.closest(PASSTHROUGH_SELECTOR) ||
+			targetElement(event.relatedTarget)?.closest(PASSTHROUGH_SELECTOR)) schedule();
+	}, capture);
+	window.addEventListener('scroll', () => {
+		if (frame !== undefined) cancelAnimationFrame(frame);
+		frame = undefined;
+		clearTimeout(timer);
+		timer = setTimeout(settle, 120);
+	}, capture);
+	window.addEventListener('scrollend', settle, capture);
 	window.addEventListener('resize', schedule, { signal });
+	const observer = new MutationObserver(schedule);
+	observer.observe(document.body, {
+		childList: true, subtree: true, attributes: true,
+		attributeFilter: ['hidden', 'inert', 'open', 'class', 'style', 'contenteditable'],
+	});
 	schedule();
 	return () => {
 		controller.abort();
+		observer.disconnect();
+		clearTimeout(timer);
 		if (frame !== undefined) cancelAnimationFrame(frame);
 		setNativePointerPolicy([]);
 	};
@@ -155,8 +239,11 @@ export function bindIosContextMenuSuppression(override?: boolean): (() => void) 
 	function handlePointerDown(event: PointerEvent): void {
 		if (!isSecondaryPointerDown(event)) return;
 		const target = targetElement(event.target);
+		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) {
+			if (native) suppressNativeContextMenu();
+			return;
+		}
 		if (target?.closest(NATIVE_CONTEXT_MENU_SELECTOR)) return;
-		if (target?.closest(POINTER_FOCUS_OWNER_SELECTOR)) return;
 		if (isComboboxOptionForFocusedInput(target)) return;
 		if (native && !hasSelectionAtTarget(event.target)) suppressNativeContextMenu();
 

@@ -24,9 +24,10 @@ describe('ScrollArea lifecycle', () => {
 		const supports = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports').mockReturnValue(true);
 		const events = vi.spyOn(document, 'addEventListener');
 		try {
-			const { container } = render(ScrollArea);
+			const { container } = render(ScrollArea, { dir: 'rtl' });
 			await waitFor(() => expect(container.querySelector('[data-slot="scroll-area-viewport"]')?.classList.contains('overscroll-y-contain')).toBe(true));
-			expect(container.querySelector('[data-scroll-area-viewport]')).toBeTruthy();
+			expect(container.querySelector('[data-scroll-area-viewport]')).toBeNull();
+			expect(container.querySelector('[data-slot="scroll-area"]')?.getAttribute('dir')).toBe('rtl');
 			expect(container.querySelector('[data-scroll-area-root]')).toBeNull();
 			expect(events.mock.calls.filter(([name, , options]) =>
 				name === 'wheel' && !(typeof options === 'object' && options?.passive))).toEqual([]);

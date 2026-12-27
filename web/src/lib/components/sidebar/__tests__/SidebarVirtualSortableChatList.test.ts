@@ -370,7 +370,7 @@ beforeEach(() => {
 		const list = this.querySelector<HTMLElement>('[data-sidebar-virtual-list]');
 		return Math.max(
 			Number.parseFloat(this.style.height),
-			Number.parseFloat(list?.style.height ?? '0') || 0,
+			Number.parseFloat(list?.style.height.replace('calc(', '') ?? '0') || 0,
 		);
 	});
 	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
@@ -544,8 +544,12 @@ describe('SidebarVirtualSortableChatList', () => {
 			rows: buildSidebarRowModel(projectionInput([chat('peer')])).rows, viewportHeight: 120,
 		});
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
+		await fireEvent.touchStart(viewport);
 		await fireEvent.scroll(viewport);
+		await vi.advanceTimersByTimeAsync(200);
+		viewport.dispatchEvent(new Event('scrollend'));
 		expect(activity).toHaveBeenLastCalledWith('coasting');
+		await fireEvent.touchEnd(viewport, { touches: [] });
 		await vi.advanceTimersByTimeAsync(150);
 		expect(activity).toHaveBeenLastCalledWith('idle');
 		activity.mockRestore();
@@ -572,15 +576,15 @@ describe('SidebarVirtualSortableChatList', () => {
 		viewport.scrollTop = 40;
 		await fireEvent.scroll(viewport);
 		const { drag } = await startNativeDrag(source);
-		expect(list.style.height).toBe('160px');
+		expect(list.style.height).toBe('calc(160px + env(safe-area-inset-bottom, 0px))');
 		expect(viewport.querySelector<HTMLElement>('[data-sidebar-virtual-sizer]')?.style.height).toBe(
 			'80px',
 		);
 		viewport.scrollTop = 10;
 		await fireEvent.scroll(viewport);
-		expect(list.style.height).toBe('130px');
+		expect(list.style.height).toBe('calc(130px + env(safe-area-inset-bottom, 0px))');
 		await drag('dragend', source, 20);
-		expect(list.style.height).toBe('176px');
+		expect(list.style.height).toBe('calc(176px + env(safe-area-inset-bottom, 0px))');
 	});
 	it('selects a lone mobile row at the long press threshold', async () => {
 		vi.useFakeTimers();
@@ -671,12 +675,12 @@ describe('SidebarVirtualSortableChatList', () => {
 		const slot = () => viewport.querySelector<HTMLElement>('[data-sidebar-drop-slot="target"]');
 		const { drag } = await startNativeDrag(source);
 		await drag('dragover', viewport, 60);
-		expect(list.style.height).toBe('240px');
+		expect(list.style.height).toBe('calc(240px + env(safe-area-inset-bottom, 0px))');
 		expect(slot()?.style.top).toBe('120px');
 		await view.rerender({
 			rows: buildSidebarRowModel(projectionInput([chat('added'), ...chats])).rows,
 		});
-		expect(list.style.height).toBe('280px');
+		expect(list.style.height).toBe('calc(280px + env(safe-area-inset-bottom, 0px))');
 		vi.advanceTimersByTime(32);
 		await tick();
 		expect(viewport.scrollTop).toBe(120);
@@ -794,7 +798,7 @@ describe('SidebarVirtualSortableChatList', () => {
 		const source = viewport.querySelector<HTMLElement>('[data-sidebar-virtual-row="parent"]')!;
 		const { drag } = await startNativeDrag(source);
 		expect(viewport.querySelector<HTMLElement>('[data-sidebar-virtual-list]')?.style.height).toBe(
-			'96px',
+			'calc(96px + env(safe-area-inset-bottom, 0px))',
 		);
 		await drag('dragover', viewport, 420);
 		await drag('drop', viewport, 420);
@@ -2694,7 +2698,7 @@ describe('SidebarVirtualSortableChatList', () => {
 				list().querySelector<HTMLElement>('[data-sidebar-virtual-sizer]')!.style.height,
 			);
 
-		expect(list().style.height).toBe(`${sizerHeight() + 16}px`);
+		expect(list().style.height).toBe(`calc(${sizerHeight() + 16}px + env(safe-area-inset-bottom, 0px))`);
 		await view.rerender({ isMobile: true });
 		expect(list().style.height).toBe(`${sizerHeight() + 112}px`);
 	});

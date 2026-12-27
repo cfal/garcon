@@ -34,11 +34,10 @@
 </script>
 
 {#if isIosWebKit()}
-	<div bind:this={ref} data-slot="scroll-area" class={cn('relative overflow-hidden', className)} {...restProps}>
+	<div bind:this={ref} {dir} data-slot="scroll-area" class={cn('relative overflow-hidden', className)} {...restProps}>
 		<div
 			{...viewportAttributes}
 			bind:this={viewportRef}
-			data-scroll-area-viewport
 			data-slot="scroll-area-viewport"
 			class={cn(viewportClass, containment, orientation === 'both' ? 'overflow-auto'
 				: orientation === 'horizontal' ? 'overflow-x-auto overflow-y-hidden' : 'overflow-y-auto overflow-x-hidden')}

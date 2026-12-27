@@ -242,6 +242,19 @@
 			CHAT_MAX_WIDTH_FEED_VIEWPORT_CLASS[localSettings.chatMaxWidth],
 		),
 	);
+	const viewportAttributes = $derived({
+		onscroll,
+		tabindex: -1,
+		role: 'region',
+		'aria-busy': chatState.isLoadingMessages || isPreparingInitialScroll ||
+			chatState.pageStates.earlier.status === 'loading' || chatState.pageStates.later.status === 'loading',
+		'aria-live': 'off',
+		'aria-label': m.chat_messages_region(),
+		'data-chat-scroll-viewport': '',
+		'data-chat-pinned-to-bottom': pinnedToBottom,
+		'data-chat-user-scrolled-up': chatState.isUserScrolledUp,
+		class: feedViewportClass,
+	} as const);
 	const feedContentClass = $derived(
 		cn(
 			CHAT_FEED_CONTENT_BASE_CLASS,
@@ -654,19 +667,7 @@
 		{@render loadingIndicator()}
 		<div
 			bind:this={scrollContainer}
-			{onscroll}
-			tabindex={-1}
-			role="region"
-			aria-busy={chatState.isLoadingMessages ||
-				isPreparingInitialScroll ||
-				chatState.pageStates.earlier.status === 'loading' ||
-				chatState.pageStates.later.status === 'loading'}
-			aria-live="off"
-			aria-label={m.chat_messages_region()}
-			data-chat-scroll-viewport
-			data-chat-pinned-to-bottom={pinnedToBottom}
-			data-chat-user-scrolled-up={chatState.isUserScrolledUp}
-			class={feedViewportClass}
+			{...viewportAttributes}
 			{@attach virtualController.viewport}
 		>
 			{@render viewportContent()}
@@ -682,19 +683,7 @@
 		{@render loadingIndicator()}
 		<ScrollAreaPrimitive.Viewport
 			bind:ref={scrollContainer}
-			{onscroll}
-			tabindex={-1}
-			role="region"
-			aria-busy={chatState.isLoadingMessages ||
-				isPreparingInitialScroll ||
-				chatState.pageStates.earlier.status === 'loading' ||
-				chatState.pageStates.later.status === 'loading'}
-			aria-live="off"
-			aria-label={m.chat_messages_region()}
-			data-chat-scroll-viewport
-			data-chat-pinned-to-bottom={pinnedToBottom}
-			data-chat-user-scrolled-up={chatState.isUserScrolledUp}
-			class={feedViewportClass}
+			{...viewportAttributes}
 			{@attach virtualController.viewport}
 		>
 			{@render viewportContent()}

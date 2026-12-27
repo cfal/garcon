@@ -21,7 +21,7 @@ interface NativeComposerInteractionOptions {
 
 export class NativeComposerInteraction {
 	hardwareKeyboardConnected = $state(getNativeKeyboardEnvironment()?.hardwareConnected ?? false);
-	#lastShortcut = -Infinity;
+	#pending: { source: 'native' | 'dom'; at: number; chatId: string | null } | null = null;
 	focused = $state(false);
 	composing = $state(false);
 	#input: HTMLElement | undefined;
@@ -77,12 +77,20 @@ export class NativeComposerInteraction {
 		setNativeSteerShortcutActive(this.steerAllowed());
 	}
 
-	acceptCtrlEnter(): boolean {
-		if (!hasNativeKeyboardHost()) return true;
-		const now = performance.now();
-		if (now - this.#lastShortcut < 50) return false;
-		this.#lastShortcut = now;
-		return true;
+	consumeDomCtrlEnter(): boolean {
+		return hasNativeKeyboardHost() && this.#consumePair('dom');
+	}
+
+	#consumePair(source: 'native' | 'dom'): boolean {
+		const at = performance.now();
+		const chatId = this.options.chatId();
+		const pending = this.#pending;
+		if (pending && pending.source !== source && pending.chatId === chatId && at - pending.at < 50) {
+			this.#pending = null;
+			return true;
+		}
+		this.#pending = { source, at, chatId };
+		return false;
 	}
 
 	subscribe(target: Window): () => void {
@@ -90,7 +98,7 @@ export class NativeComposerInteraction {
 			this.hardwareKeyboardConnected = env.hardwareConnected;
 		});
 		const shortcut = subscribeNativeKeyboard(target, () => {
-			if (this.steerAllowed()) this.options.onSteerOrSubmit();
+			if (this.steerAllowed() && !this.#consumePair('native')) this.options.onSteerOrSubmit();
 		});
 		return () => {
 			environment();

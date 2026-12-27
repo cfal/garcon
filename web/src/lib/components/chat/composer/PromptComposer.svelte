@@ -578,6 +578,8 @@
 		if (action === 'newline') return;
 
 		event.preventDefault();
+		if (canSubmit && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+			nativeInteraction.consumeDomCtrlEnter()) return;
 		handleFormSubmit(action);
 	}
 
@@ -587,7 +589,7 @@
 	}
 
 	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
-		if (!canSubmit || (action === 'steer-preferred' && !nativeInteraction.acceptCtrlEnter())) return;
+		if (!canSubmit) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(

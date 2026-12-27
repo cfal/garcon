@@ -404,9 +404,18 @@ export class SidebarVirtualSortableChatListState {
 			if (!element) return;
 			const cleanup = this.#virtual.viewport(element);
 			let timer: ReturnType<typeof setTimeout> | undefined;
+			let touchActive = false;
 			const settle = () => {
 				clearTimeout(timer);
-				this.#virtual.setScrollActivity('idle');
+				if (!touchActive) this.#virtual.setScrollActivity('idle');
+			};
+			const touchStart = () => { touchActive = true; };
+			const touchEnd = (event: TouchEvent) => {
+				touchActive = event.touches.length > 0;
+				if (!touchActive) {
+					clearTimeout(timer);
+					timer = setTimeout(settle, 150);
+				}
 			};
 			const scroll = () => {
 				if (this.isReordering) return;
@@ -414,9 +423,16 @@ export class SidebarVirtualSortableChatListState {
 				clearTimeout(timer);
 				timer = setTimeout(settle, 150);
 			};
+			element.addEventListener('touchstart', touchStart, { passive: true });
+			element.addEventListener('touchend', touchEnd, { passive: true });
+			element.addEventListener('touchcancel', touchEnd, { passive: true });
 			element.addEventListener('scroll', scroll, { passive: true });
 			element.addEventListener('scrollend', settle);
 			return () => {
+				touchActive = false;
+				element.removeEventListener('touchstart', touchStart);
+				element.removeEventListener('touchend', touchEnd);
+				element.removeEventListener('touchcancel', touchEnd);
 				element.removeEventListener('scroll', scroll);
 				element.removeEventListener('scrollend', settle);
 				settle();
