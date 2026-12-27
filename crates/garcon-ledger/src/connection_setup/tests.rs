@@ -23,6 +23,58 @@ impl OpenObserver for Reports {
 }
 
 #[test]
+fn fresh_file_defers_header_until_wal() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let directory = ensure_ledger_chat_directory(&root_path, "fresh").unwrap();
+    let path = Path::new(&directory).join(crate::directories::V4_LEDGER_FILENAME);
+    let mut db = Connection::open(&path).unwrap();
+    prepare_empty_ledger(&mut db).unwrap();
+    assert!(db.is_autocommit());
+    assert_eq!(path.metadata().unwrap().len(), 0);
+    db.close().unwrap();
+    let retry = open_connection(
+        &root_path,
+        "fresh",
+        LedgerSynchronous::Full,
+        &HashSet::new(),
+    )
+    .unwrap();
+    assert!(ledger_v4::reclaims_free_pages(&retry.db).unwrap());
+}
+
+#[test]
+fn fresh_ledger_reopens_with_incremental_pointer_map() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    let entry = open_connection(
+        &root_path,
+        "fresh",
+        LedgerSynchronous::Normal,
+        &HashSet::new(),
+    )
+    .unwrap();
+    let path = Path::new(&entry.directory).join(crate::directories::V4_LEDGER_FILENAME);
+    entry.db.close().unwrap();
+    let db = Connection::open(path).unwrap();
+    let number = |sql| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(number("PRAGMA auto_vacuum"), 2);
+    assert_eq!(number("PRAGMA page_size"), 4096);
+    assert_eq!(
+        number("SELECT min(rootpage) FROM sqlite_schema WHERE rootpage > 0"),
+        3
+    );
+    db.execute_batch("CREATE TABLE scratch(data); INSERT INTO scratch VALUES(zeroblob(65536)); DROP TABLE scratch").unwrap();
+    let pages = number("PRAGMA page_count");
+    db.execute_batch("PRAGMA incremental_vacuum(1)").unwrap();
+    assert_eq!(number("PRAGMA page_count"), pages - 1);
+    let integrity: String = db
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+}
+
+#[test]
 fn cold_open_reports_the_phases_of_a_held_wal_pragma() {
     let root = tempfile::tempdir().unwrap();
     let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
