@@ -93,6 +93,8 @@ Waiting messages are paused.
 
 Ask the assistant to call `list_workflows()`, then start the chosen ID with `start_child_workflow(workflow=workflow_id, inputs=...)`. It can also supply a complete workflow with `source=`. Review any approval request for commands, locations and permission modes. A chat can start a run independently of its own turn. Use `list_child_workflows()` and `get_child_workflow(run_id)` to follow it, or `stop_child_workflow(run_id)` to stop it.
 
+A workflow sends its starting chat a report when it finishes. It also sends one notice when a failed step, unknown outcome or launch limit stops progress. Questions wait silently. The assistant can read open questions and failed steps with `get_child_workflow`, answer with `answer_child_workflow` and retry an eligible chat or command step twice with `retry_child_workflow`. The run view shows who answered. Review unknown outcomes, raise launch limits and approve bypass or new destinations there.
+
 ## Write a block
 
 Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.

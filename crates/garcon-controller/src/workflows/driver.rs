@@ -1,5 +1,6 @@
 mod attempt;
 mod command;
+pub(super) use command::canonical_input;
 pub(crate) mod dispatch;
 mod evaluation;
 mod observe;
@@ -413,7 +414,7 @@ impl WorkflowDriver {
             operations: Vec::new(),
             subscriptions: Vec::new(),
             deliveries: Vec::new(),
-            terminal: Some(RunTerminal::Blocked {
+            terminal: Some(RunTerminal::Failed {
                 diagnostic: WorkflowDiagnostic {
                     message: bounded(&diagnostic.message),
                     ..diagnostic

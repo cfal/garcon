@@ -28,11 +28,11 @@ workflow(name="Approval", run=run)
         harness.driver.recover(&opened).await;
         let run = harness
             .until_run("declaration drift refusal", |run| {
-                run.summary.status == RunStatus::Blocked
+                run.summary.status == RunStatus::Failed
             })
             .await;
-        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
-            panic!("expected a blocked run");
+        let Some(RunTerminal::Failed { diagnostic }) = run.terminal else {
+            panic!("expected a failed run");
         };
         assert!(diagnostic.message.contains("approved program"));
         assert!(harness.operations().await.is_empty());

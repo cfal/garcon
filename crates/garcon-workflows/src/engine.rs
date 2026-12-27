@@ -1621,6 +1621,7 @@ impl Engine {
                 };
                 let next_attempt = Self::next_attempt(&op);
                 let trace = WorkflowTraceOperation {
+                    answered_by: None,
                     id: op.id,
                     kind: op.request.kind,
                     branch_path: op.key.branch_path.clone(),

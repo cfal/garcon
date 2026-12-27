@@ -101,6 +101,10 @@ impl ScriptCall {
                     .all(|v| valid_text(v, 256) && !v.chars().any(char::is_control))
             }
             Self::GetChildWorkflow { limit_bytes, .. } => (1..=65536).contains(limit_bytes),
+            Self::AnswerChildWorkflow { question_id, .. } => !question_id.is_empty(),
+            Self::RetryChildWorkflow {
+                step_id, attempt, ..
+            } => !step_id.is_empty() && *attempt > 0,
             Self::StopChildWorkflow { .. } => true,
             Self::ListWorkflows { limit, offset }
             | Self::ListChildWorkflows { limit, offset }

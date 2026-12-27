@@ -450,6 +450,8 @@ The `workflows` rule controls all three writes. Ask shows the source, changes or
 
 ## Child workflows
 
+Workflow steps take records for `model=` and `project=`. Use a typed input or a constructor such as `model=create_model_spec(executor_id="local", agent_id="claude", model="haiku")` or `project=create_project_spec(executor_id="local", project_path="/work")`. Put `reasoning_effort` on the model and `project_path` on the project. Garcon checks literal settings before the run starts and computed values when the step runs.
+
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.
 
 Use `list_workflows(limit=50, offset=0)` to find saved names, IDs, revisions and input types. An unreadable workflow has an `error` field. When supplying `agent_id` or `provider_id`, include `model`. Give `start_child_workflow` either a saved ID or exact name as `workflow=`, or a complete Python workflow as `source=`. An ambiguous name needs an ID. Inline source stays with this run. It does not create a saved workflow.
@@ -471,7 +473,11 @@ return start_child_workflow(source=source, inputs={"branch": "main"}, max_launch
 
 The receipt contains `run_id`. Use `list_child_workflows(limit=50, offset=0)` for this chat’s runs, including archived ones. Both lists return `items`, `total` and a `next_offset` when more remain. Pass that value as `offset`. Use `stop_child_workflow(run_id)` to stop one. Stopping the calling chat leaves the run active.
 
-When a run ends, its report arrives automatically in the starting chat. Do not poll for completion.
+When a run ends, its report arrives automatically in the starting chat. Do not poll for completion. A failed step, unknown outcome or launch limit sends one notice when nothing else is running. A question waits silently.
+
+`get_child_workflow(run_id)` lists up to 16 open `questions` with `question_id`, `text` and `choices`. Each choice has an `id` and a `fields` map of names to types. For a question with fields only, omit the choice. Call `answer_child_workflow(run_id, question_id, choice="yes", fields={"branch": "main"})` with the chosen ID and required fields. The first answer wins. A person must approve bypass or choose a new model or project.
+
+The same call lists up to 16 `steps` needing attention with `step_id`, `status`, `attempt`, source `line`, `error` and `can_retry`. Only retry when `can_retry` is true. If a command failed before its destination was recorded, ask a person to review it in the run view. Call `retry_child_workflow(run_id, step_id, attempt)` with the current attempt. A chat can retry a step twice. Each command retry needs its own approval unless the starting chat has Bypass Permissions on the same executor. The card shows the command input, including any results from earlier steps. If the details are too large to show in full, ask a person to act in the run view. Each retry may repeat side effects. A person must review an unknown outcome or raise a launch limit in the run view. Answer and retry return `run_id`.
 
 `get_child_workflow(run_id, offset=0, limit_bytes=32768)` returns the status, launch counts and up to 100 `chat_ids` with `total_chats`. While the chat retains ownership, its executor and script access, this includes pending questions, an error or a result. Otherwise the call returns only the name and status. If the JSON result comes as `text`, concatenate the pages in order, passing each `next_offset` as `offset` until absent. Do not pass run IDs to chat functions.
 

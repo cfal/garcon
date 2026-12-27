@@ -414,7 +414,7 @@ impl WorkflowStore {
             let protected = db
                 .prepare_cached(
                     "SELECT 1 FROM workflow_runs
-                 WHERE id=? AND (status IN ('active','blocked') OR unresolved)",
+                 WHERE id=? AND (status='active' OR unresolved)",
                 )?
                 .exists([id])?;
             if protected || runs::pending_stop(db, id, runs::run_state(db, id)?.status)? {

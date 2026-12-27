@@ -633,7 +633,7 @@ workflow(name="Resume", run=run)
 }
 
 #[test]
-fn block_keeps_the_started_turn_watched_until_stop_is_confirmed() -> TestResult {
+fn failure_keeps_the_started_turn_watched_until_stop_is_confirmed() -> TestResult {
     use garcon_contract::workflows::WorkflowTurnStatus;
     use garcon_stores::workflows::records::ArchiveRequest;
 
@@ -655,10 +655,13 @@ workflow(name="Block after receipt", run=run)
         let turn = h.managed.dispatched(0).turn;
         h.admission.refuse();
         assert!(release.send(()).is_ok());
-        h.until_run("blocked", |r| r.summary.status == RunStatus::Blocked)
+        h.until_run("failed", |r| r.summary.status == RunStatus::Failed)
             .await;
+        assert!(!h.run().await.outstanding.can_archive);
+        assert!(h.managed.stops().is_empty());
         let claimed = h.stop().await;
         h.driver.cancel_run(RUN, claimed).await;
+        assert_eq!(h.managed.stops(), std::slice::from_ref(&turn));
         assert!(!h.run().await.outstanding.can_archive);
         h.managed.emit(
             &turn,

@@ -103,6 +103,9 @@
 				{model.origin === 'simulation' ? m.workflow_origin_simulation() : m.workflow_origin_live()}
 				· {operationKindLabel(node.kind)} · {operationStatusLabel(node.status, node.awaiting)}
 			</p>
+			{#if node.operation.answeredBy}
+				<p class="break-all" data-workflow-answered-by>Answered by {node.operation.answeredBy}</p>
+			{/if}
 			{#if node.operation.turn || node.operation.receipt}
 				{@const evidence = node.operation.turn ?? node.operation.receipt}
 				<p class="break-all">{evidence?.kind} · {evidence?.delivery} · {node.operation.turn?.status ?? m.workflow_receipt()} · {evidence?.turnId}</p>

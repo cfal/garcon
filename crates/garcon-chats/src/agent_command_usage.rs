@@ -138,7 +138,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
-            ScriptCall::StartChildWorkflow(_) => Self::Start,
+            ScriptCall::StartChildWorkflow(_) | ScriptCall::RetryChildWorkflow { .. } => {
+                Self::Start
+            }
             ScriptCall::StopChildWorkflow { .. } => Self::Stop,
             ScriptCall::GetChildWorkflow { .. }
             | ScriptCall::ListChildWorkflows { .. }
@@ -172,7 +174,9 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::DeleteSchedule(_) => Self::ManageSchedules,
             ScriptCall::ExportChat(_) | ScriptCall::ExportHandoff(_) => Self::ExportChat,
             ScriptCall::ForkChat(_) => Self::ForkChat,
-            ScriptCall::AnswerPermission(_) | ScriptCall::AnswerQuestion(_) => Self::AnswerRequests,
+            ScriptCall::AnswerPermission(_)
+            | ScriptCall::AnswerQuestion(_)
+            | ScriptCall::AnswerChildWorkflow { .. } => Self::AnswerRequests,
             ScriptCall::TicketRead { .. } => Self::ReadTickets,
             ScriptCall::TicketWrite { .. } => Self::WriteTickets,
         }

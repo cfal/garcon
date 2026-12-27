@@ -431,6 +431,17 @@ pub enum ScriptCall {
         offset: u32,
         limit_bytes: u32,
     },
+    AnswerChildWorkflow {
+        run_id: crate::chat_id::ChatId,
+        question_id: String,
+        choice: String,
+        fields: ScriptObject,
+    },
+    RetryChildWorkflow {
+        run_id: crate::chat_id::ChatId,
+        step_id: String,
+        attempt: u32,
+    },
     StopChildWorkflow {
         run_id: crate::chat_id::ChatId,
     },
@@ -614,6 +625,8 @@ pub enum ScriptCallResult {
     StartChildWorkflow(WorkflowReceipt),
     ListChildWorkflows(WorkflowPage<WorkflowSummary>),
     GetChildWorkflow(Box<ScriptWorkflowRun>),
+    AnswerChildWorkflow(WorkflowReceipt),
+    RetryChildWorkflow(WorkflowReceipt),
     StopChildWorkflow(WorkflowReceipt),
     ListChildren(ScriptChatListPage),
     ListChats(ScriptChatListPage),

@@ -231,7 +231,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
     insert_simple(
         &db,
         "blocked-mid",
-        "blocked",
+        "active",
         "2026-01-01T00:00:05.000Z",
         false,
     );
@@ -612,4 +612,20 @@ fn sidebar_queries_use_the_expected_indexes() {
         "{decision}"
     );
     assert!(decision.contains("(run_id=? AND status=?)"), "{decision}");
+}
+
+#[test]
+fn report_and_launch_queries_use_the_partial_run_indexes() {
+    let db = database();
+    let reports = plan(&db, super::super::service::PENDING_REPORTS, []);
+    assert!(
+        reports.contains("workflow_runs_reports") && reports.contains("workflow_runs_live"),
+        "{reports}"
+    );
+    assert!(
+        !reports.lines().any(|l| l.ends_with("SCAN workflow_runs")),
+        "{reports}"
+    );
+    let active = plan(&db, super::super::runs::COUNT_ACTIVE, []);
+    assert!(active.contains("workflow_runs_live"), "{active}");
 }

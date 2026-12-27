@@ -390,9 +390,11 @@ fn recover_claimed_attempts(
              WHERE run_id = ? AND operation_id = ? AND number = ?",
             rusqlite::params![now, RESTART_REASON, run_id, operation_id, number],
         )?;
-        db.execute(
-            "UPDATE workflow_operations SET status = 'unknown' WHERE run_id = ? AND id = ?",
-            [&run_id, &operation_id],
+        super::journal::set_operation_status(
+            db,
+            &run_id,
+            &operation_id,
+            garcon_contract::workflows::WorkflowOperationStatus::Unknown,
         )?;
         append_event(
             db,

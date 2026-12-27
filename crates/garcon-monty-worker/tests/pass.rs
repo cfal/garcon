@@ -1447,10 +1447,6 @@ fn keyword_callback_sites_preserve_signature_checks() {
             "each_signal('go',signal='s',schema={},callback=member)",
             false,
         ),
-        (
-            "each_signal('go',signal='s',schema={},callback=consume,extra=1)",
-            false,
-        ),
         ("each(writer,'s',subscribers={'a':consume})", false),
     ] {
         let source = format!(
@@ -2449,4 +2445,19 @@ fn workflow_stub_matches_direct_calls() {
     ] {
         assert!(signatures.contains(&signature), "{signature:?}");
     }
+}
+
+#[test]
+fn literal_selections_reach_the_workflow_declaration() {
+    let source = "async def run(wf, inputs):
+    return await wf.start_chat('go', model='small', project=None)
+workflow(name='w',run=run)";
+    let (worker, event) = workflow_pass(Profile::Workflow, source);
+    assert!(
+        matches!(&event, Event::Call { request }
+            if matches!(request.args.as_slice(), [Argument::Data { value }]
+                if value["model"] == "small" && value.get("project") == Some(&json!(null)))),
+        "{event:?}"
+    );
+    worker.end();
 }

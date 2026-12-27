@@ -224,8 +224,8 @@
 					disabled={session.loading}
 					onclick={() => void session.refresh()}><RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /></button
 				>
-				{#if session.active}
-					{#if detail && detail.budget.maxLaunches !== UNLIMITED_LAUNCHES}
+				{#if session.active || (run?.status === 'failed' && !run.archived && detail && !detail.outstanding.canArchive)}
+					{#if session.active && detail && detail.budget.maxLaunches !== UNLIMITED_LAUNCHES}
 						<button type="button" class="workflow-button" disabled={session.actionsLocked} onclick={() => (dialog = { kind: 'budget' })}>
 							{m.workflow_budget_extend()}
 						</button>

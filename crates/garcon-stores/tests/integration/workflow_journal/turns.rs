@@ -1912,3 +1912,22 @@ fn a_damaged_run_file_leaves_the_other_workflows_open_after_a_restart() {
     assert!(definitions.is_ok());
     reopened.close();
 }
+
+#[test]
+fn mismatch_detaches_a_nonblocking_steer() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(2);
+    let mut op = operation(&[], 0, "guide", WorkflowOperationKind::ResumeAgent);
+    op.data.insert("blocking".into(), json!(false));
+    h.commit(vec![op.clone()]);
+    accepted(&h, &op, "a", Delivery::Steered);
+    op.intent_digest = "different".into();
+    assert!(matches!(h.commit(vec![op]), CommitOutcome::Mismatch { .. }));
+    assert!(
+        h.block(h.journal.pending_turns(RUN.into()))
+            .unwrap()
+            .is_empty()
+    );
+    h.close();
+}

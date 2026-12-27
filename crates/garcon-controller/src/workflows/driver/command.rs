@@ -107,7 +107,7 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
     }
 }
 
-fn canonical_input(value: &serde_json::Value) -> String {
+pub(in crate::workflows) fn canonical_input(value: &serde_json::Value) -> String {
     let mut input = value.clone();
     input.sort_all_objects();
     input.to_string()

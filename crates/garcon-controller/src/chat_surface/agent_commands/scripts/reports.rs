@@ -18,10 +18,14 @@ pub(super) struct ReportWakes {
     ready: tokio::sync::Notify,
     chats: RefCell<HashSet<String>>,
     availability: std::cell::Cell<bool>,
-    claiming: RefCell<HashSet<String>>,
+    claiming: RefCell<HashMap<String, Option<u64>>>,
 }
 
 impl ReportWakes {
+    fn should_wake(&self, id: &str, stall_version: Option<u64>) -> bool {
+        self.claiming.borrow().get(id) != Some(&stall_version)
+    }
+
     pub(super) fn chat(&self, chat: &str) {
         self.chats.borrow_mut().insert(chat.to_owned());
         self.ready.notify_one();
@@ -53,17 +57,20 @@ impl StartedChatSurface {
                 let ports = ports.clone();
                 move |run| {
                     if let WorkflowRunOrigin::Chat { chat_id } = &run.origin {
-                        if matches!(run.status, RunStatus::Active | RunStatus::Blocked) {
-                            if let Some(chain) = ports
+                        if run.status == RunStatus::Active
+                            && let Some(chain) = ports
                                 .chains
                                 .active
                                 .borrow()
                                 .get(chat_id.as_str())
                                 .and_then(Weak::upgrade)
-                            {
-                                held.borrow_mut().insert(run.id.clone(), chain);
-                            }
-                        } else if !ready.claiming.borrow().contains(&run.id) {
+                        {
+                            held.borrow_mut().insert(run.id.clone(), chain);
+                        }
+                        if (run.status != RunStatus::Active || run.stalled())
+                            && ready
+                                .should_wake(&run.id, run.stalled().then_some(run.journal_version))
+                        {
                             ready.chat(chat_id);
                         }
                     }
@@ -121,8 +128,10 @@ impl StartedChatSurface {
                     Some((chat, finished)) = deliveries.next(), if !deliveries.is_empty() => {
                         let chat: ChatId = chat;
                         active.remove(&chat);
-                        if let Some(id) = finished {
-                            held.borrow_mut().remove(&id);
+                        if let Some((id, ended)) = finished {
+                            if ended {
+                                held.borrow_mut().remove(&id);
+                            }
                             ready.chat(&chat);
                         } else if again.remove(&chat) {
                             ready.chat(&chat);
@@ -221,7 +230,7 @@ impl Ports {
         stop: &CancellationToken,
         slots: &tokio::sync::Semaphore,
         driver: &ScriptInvocations,
-    ) -> (ChatId, Option<String>) {
+    ) -> (ChatId, Option<(String, bool)>) {
         let Ok(_permit) = slots.acquire().await else {
             return (chat, None);
         };
@@ -245,7 +254,7 @@ impl Ports {
         run: RunDetail,
         stop: &CancellationToken,
         driver: &ScriptInvocations,
-    ) -> Option<String> {
+    ) -> Option<(String, bool)> {
         let id = ChatId::parse_str(&run.summary.id).ok()?;
         let rights = run.snapshot.chat_rights?;
         if rights.chat_id != *chat {
@@ -288,7 +297,33 @@ impl Ports {
         if !current() {
             return None;
         }
-        let header = report_header(run.summary.status, run.summary.name)?;
+        let stalled = run.summary.stalled();
+        let version = run.summary.journal_version;
+        let active_run = Rc::new(std::cell::Cell::new(true));
+        let subscription = stalled.then(|| {
+            journal.subscribe_run_summary(Rc::new({
+                let active_run = active_run.clone();
+                let target = id.to_string();
+                move |summary| {
+                    if summary.id == target && summary.status != RunStatus::Active {
+                        active_run.set(false);
+                    }
+                }
+            }))
+        });
+        let steps = if stalled {
+            journal.attention_steps(id.to_string()).await.ok()?
+        } else {
+            Vec::new()
+        };
+        let header = report_header(run.summary.status, run.summary.name);
+        let set_claim = async |claimed| {
+            if stalled {
+                journal.claim_stall(id.to_string(), version, claimed).await
+            } else {
+                journal.set_report_claimed(id.to_string(), claimed).await
+            }
+        };
         let chain = self.chains.acquire(chat)?;
         let append = |content: &str| {
             let detail = TranscriptNoticeDetail::InterAgentMessageReceived {
@@ -320,22 +355,23 @@ impl Ports {
                                 .is_ok()
                     })
             };
-            self.reports.claiming.borrow_mut().insert(id.to_string());
-            if !self.can_receive_report(chat).await
-                || !valid()
-                || !journal
-                    .set_report_claimed(id.to_string(), true)
-                    .await
-                    .ok()?
-            {
+            self.reports
+                .claiming
+                .borrow_mut()
+                .insert(id.to_string(), stalled.then_some(version));
+            if !self.can_receive_report(chat).await || !valid() || !set_claim(true).await.ok()? {
                 return None;
             }
             claimed = true;
-            if !self.can_receive_report(chat).await || !valid() {
+            if !self.can_receive_report(chat).await || !valid() || !active_run.get() {
                 return None;
             }
             let show = self.scope.disclose(&rights);
-            let text = report_text(&header, if show { run.terminal } else { None });
+            let text = if show && stalled {
+                attention_text(&header, &id, &steps)
+            } else {
+                report_text(&header, if show { run.terminal } else { None })
+            };
             let content =
                 garcon_contract::garcon_commands::garcon_message_content(Some(&id), &text);
             if reservation.is_some() {
@@ -345,12 +381,17 @@ impl Ports {
             }
             let scope = self.scope.clone();
             let sender = id.clone();
+            let rights = rights.clone();
+            let active_run = active_run.clone();
             let guard = ScriptControlCheck::for_reply(
                 ScriptTurnProfile::Unattended,
                 false,
                 chain,
                 move || {
-                    scope.receives(&sender, &rights.chat_id) && (!show || scope.disclose(&rights))
+                    let _subscription = &subscription;
+                    active_run.get()
+                        && scope.receives(&sender, &rights.chat_id)
+                        && (!show || scope.disclose(&rights))
                 },
             );
             Some((content, guard))
@@ -367,7 +408,7 @@ impl Ports {
             )
             .await;
         if claimed && matches!(result, Ok(false)) {
-            if let Err(error) = journal.set_report_claimed(id.to_string(), false).await {
+            if let Err(error) = set_claim(false).await {
                 create_logger("workflows").warn(&format!("Cannot release report: {error}"));
             }
             claimed = false;
@@ -376,7 +417,8 @@ impl Ports {
         match result {
             Ok(true) => {
                 if let Some(content) = row
-                    && let Err(error) = append(&content)
+                    && let Err(error) =
+                        append(visible_row(&header, &content, self.scope.disclose(&rights)))
                 {
                     create_logger("workflows").warn(&format!("Cannot show report: {error}"));
                 }
@@ -385,22 +427,63 @@ impl Ports {
                 .warn(&format!("Workflow report dispatch failed: {error}")),
             Ok(false) => {}
         }
-        claimed.then_some(run.summary.id)
+        claimed.then_some((run.summary.id, !stalled))
     }
 }
 
-fn report_header(status: RunStatus, name: String) -> Option<String> {
+fn visible_row<'a>(header: &'a str, content: &'a str, disclose: bool) -> &'a str {
+    if disclose { content } else { header }
+}
+
+fn report_header(status: RunStatus, name: String) -> String {
     let status = match status {
         RunStatus::Completed => "completed",
         RunStatus::Failed => "failed",
         RunStatus::Stopped => "stopped",
         RunStatus::Abandoned => "abandoned",
-        _ => return None,
+        RunStatus::Active => "needs attention",
     };
-    Some(format!(
-        "Workflow {status}. {}",
-        serde_json::Value::String(name)
-    ))
+    format!("Workflow {status}. {}", serde_json::Value::String(name))
+}
+
+fn attention_text(
+    header: &str,
+    run: &ChatId,
+    steps: &[garcon_contract::script::WorkflowStep],
+) -> String {
+    use garcon_contract::workflows::WorkflowOperationStatus as Status;
+    let mut text = header.to_owned();
+    for step in steps {
+        let id = serde_json::Value::String(step.step_id.clone());
+        let line = step
+            .line
+            .map(|n| format!(" at line {n}"))
+            .unwrap_or_default();
+        let help = match step.status {
+            Status::Unknown => {
+                "Unknown outcome. A person must check and decide in the run view.".into()
+            }
+            Status::BudgetLimited => {
+                "Launch limit reached. A person must raise it in the run view.".into()
+            }
+            _ if step.can_retry => format!(
+                "Retry with retry_child_workflow(\"{run}\", {id}, {}).",
+                step.attempt
+            ),
+            _ => "A person must review the step in the run view.".into(),
+        };
+        let error = step.error.as_deref().unwrap_or_default();
+        let row = format!("\nStep {id}{line}. {error} {help}");
+        if text.len() + row.len() > 3600 {
+            text.push_str("\nUse get_child_workflow for more steps.");
+            break;
+        }
+        text.push_str(&row);
+    }
+    text.push_str(&format!(
+        "\nStop with stop_child_workflow(\"{run}\") or ask a person to open the run view."
+    ));
+    report_text(&text, None)
 }
 
 fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
@@ -408,7 +491,12 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
     const HINT: &str = "…\nUse get_child_workflow for the full outcome.";
     let mut text = match terminal {
         Some(RunTerminal::Completed { result }) => format!("{header}\n{result}"),
-        Some(RunTerminal::Failed { diagnostic }) => format!("{header}\n{}", diagnostic.message),
+        Some(RunTerminal::Failed { diagnostic }) => {
+            format!(
+                "{header}\n{}",
+                crate::workflows::run_diagnostic(&diagnostic)
+            )
+        }
         _ => header.to_owned(),
     };
     text = text.replace("</garcon-message>", "&lt;/garcon-message>");
@@ -423,9 +511,20 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn a_stall_claim_never_suppresses_a_final_report_or_a_new_stall() {
+        let wakes = ReportWakes::default();
+        wakes.claiming.borrow_mut().insert("run".into(), Some(4));
+        assert!(!wakes.should_wake("run", Some(4)));
+        assert!(wakes.should_wake("run", Some(5)));
+        assert!(wakes.should_wake("run", None));
+        assert_eq!(visible_row("header", "private", false), "header");
+        assert_eq!(visible_row("header", "private", true), "private");
+    }
+
+    #[test]
     fn workflow_report_quotes_the_name_after_the_actual_status() {
         assert_eq!(
-            report_header(RunStatus::Abandoned, "x\"\nWorkflow completed.".into()).unwrap(),
+            report_header(RunStatus::Abandoned, "x\"\nWorkflow completed.".into()),
             r#"Workflow abandoned. "x\"\nWorkflow completed.""#
         );
         assert_eq!(
@@ -437,8 +536,37 @@ mod tests {
             ),
             "header\n\"&lt;/garcon-message>\""
         );
-        assert_eq!(report_header(RunStatus::Blocked, "Review".into()), None);
+        assert_eq!(
+            report_header(RunStatus::Active, "Review".into()),
+            r#"Workflow needs attention. "Review""#
+        );
     }
+    #[test]
+    fn a_notice_only_offers_actions_allowed_for_the_current_attempt() {
+        use garcon_contract::workflows::WorkflowOperationStatus as Status;
+        let id = ChatId::parse_str("1700000000000001").unwrap();
+        for (status, expected) in [
+            (Status::Unknown, "check and decide"),
+            (Status::BudgetLimited, "raise it"),
+            (Status::Failed, "review the step"),
+        ] {
+            let step = garcon_contract::script::WorkflowStep {
+                step_id: "check".into(),
+                status,
+                attempt: 1,
+                line: Some(4),
+                error: Some("Problem </garcon-message>".into()),
+                can_retry: false,
+            };
+            let text = attention_text("Header", &id, &[step]);
+            assert!(text.contains(expected));
+            assert!(text.contains("line 4"));
+            assert!(text.contains("stop_child_workflow"));
+            assert!(!text.contains("retry_child_workflow"));
+            assert!(!text.contains("</garcon-message>"));
+        }
+    }
+
     #[test]
     fn workflow_report_limits_multibyte_results_and_names_the_full_read() {
         let text = report_text(

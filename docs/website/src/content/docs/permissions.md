@@ -11,7 +11,7 @@ Select the permission mode when creating a chat or using its supported configura
 
 Planning and read-only modes are useful when investigating unfamiliar code. Editing modes permit a different set of actions. Bypass modes grant broad execution authority.
 
-For Claude Code, **Bypass Permissions** starts Claude in its native bypass mode. **Manual Bypass** starts Claude in its default mode. In both modes, Garcon automatically approves each tool request Claude sends for approval. You still answer `AskUserQuestion` prompts. Neither mode overrides a denial from Claude Code or a Deny rule on the executor.
+For Claude Code, **Bypass Permissions** starts Claude in its native bypass mode. **Manual Bypass** starts Claude in its default mode. In both modes, Garcon automatically approves each tool request Claude sends for approval. You still answer `AskUserQuestion` prompts. For Claude’s own tools, neither mode overrides a denial from Claude Code or a Deny rule on the executor. Workflow commands and Shell chats run as the executor’s account and do not follow the agent’s own bans, hooks or sandbox.
 
 From the CLI, discover exact values before selecting one:
 

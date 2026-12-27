@@ -311,7 +311,8 @@ export class WorkflowRunSession {
 			detail !== null &&
 			(detail.outstanding.claimedAttempts > 0 ||
 				this.unresolvedUnknownAttempts > 0 ||
-				(detail.run.status === 'stopped' && !detail.outstanding.canArchive));
+				((detail.run.status === 'stopped' || detail.run.status === 'failed') &&
+					!detail.outstanding.canArchive));
 		if (detail && !this.active && !this.traceStale && !settling) return;
 		void this.refresh();
 	}

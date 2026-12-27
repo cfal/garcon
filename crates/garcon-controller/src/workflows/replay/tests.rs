@@ -71,6 +71,7 @@ fn evaluated(op: &OperationRecord) -> EvaluatedOperation {
         checkpoint: None,
         delivery: None,
         trace: WorkflowTraceOperation {
+            answered_by: None,
             resolved_settings: None,
             turn: None,
             receipt: None,

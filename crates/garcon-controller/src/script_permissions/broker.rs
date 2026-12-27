@@ -90,7 +90,7 @@ impl ScriptOperation {
             .flatten()
     }
 
-    fn bounded(&self) -> bool {
+    pub(crate) fn bounded(&self) -> bool {
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.workflow.as_ref().is_none_or(|plan| {

@@ -266,6 +266,7 @@ function cause(value: unknown, path: string): WorkflowCause {
 
 function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<string>): WorkflowTraceOperation {
 	const source = record(value, path);
+	const answeredBy = optional(source.answeredBy, `${path}.answeredBy`, text);
 	const forkFrom = optional(source.forkFrom, `${path}.forkFrom`, text);
 	const ref = optional(source.source, `${path}.source`, sourceRef);
 	const result = source.result === undefined ? undefined : jsonValue(source.result, `${path}.result`);
@@ -298,6 +299,7 @@ function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<str
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),
+		...(answeredBy ? { answeredBy } : {}),
 		...(forkFrom ? { forkFrom } : {}),
 		...(ref ? { source: ref } : {}),
 	};

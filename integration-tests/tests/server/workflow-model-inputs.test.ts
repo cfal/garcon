@@ -279,7 +279,7 @@ workflow(name="Incompatible destinations", run=run)`);
         runId: run.runId, requestId: crypto.randomUUID(), operationId: waiting.pending[0]!.operationId,
         choice: '', fields: { reviewer, project: { kind: 'project', executorId: 'local', projectPath: fixture.dirs.project } },
       } satisfies WorkflowDecideRequest);
-      const refused = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'needs-attention');
+      const refused = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'failed');
       expect(refused.trace[0]?.status).toBe('completed');
       expect(refused.result).toBeUndefined();
       expect((await client.listChats()).sessions).toEqual([]);

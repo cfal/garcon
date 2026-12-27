@@ -172,11 +172,11 @@ fn a_snapshot_without_controller_consent_cannot_claim_a_scheduled_prompt() {
         harness.driver.wake(RUN);
         let run = harness
             .until_run("missing controller approval", |run| {
-                run.summary.status == RunStatus::Blocked
+                run.summary.status == RunStatus::Failed
             })
             .await;
-        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
-            panic!("expected a blocked run");
+        let Some(RunTerminal::Failed { diagnostic }) = run.terminal else {
+            panic!("expected a failed run");
         };
         assert_eq!(diagnostic.code, "workflow-controller-authorization");
         assert!(harness.workspace.calls.borrow().is_empty());

@@ -140,6 +140,7 @@ fn summary(status: RunStatus, attention: RunAttention) -> RunSummary {
         bundle_digest: "bundle-digest".into(),
         journal_version: 7,
         attention,
+        pending_dispatch: false,
         budget: BudgetUsage {
             launches_used: 2,
             launch_limit: 10,
@@ -262,11 +263,6 @@ fn run_status_folds_store_state_and_attention() {
             RunStatus::Abandoned,
             attention(1, 0, 0, 0, 0),
             WorkflowRunStatus::Abandoned,
-        ),
-        (
-            RunStatus::Blocked,
-            attention(0, 0, 0, 0, 0),
-            WorkflowRunStatus::NeedsAttention,
         ),
         (
             RunStatus::Active,
@@ -800,7 +796,7 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     assert_eq!(additions.action_ids, ["write", "fix", "probe", "check"]);
     assert!(additions.open_signals.is_empty());
     for status in [
-        RunStatus::Blocked,
+        RunStatus::Failed,
         RunStatus::Stopped,
         RunStatus::Abandoned,
         RunStatus::Completed,
@@ -840,7 +836,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     assert_eq!(view.diagnostic, None);
     for (terminal, expected) in [
         (
-            RunTerminal::Blocked {
+            RunTerminal::Failed {
                 diagnostic: diagnostic("journal-mismatch"),
             },
             diagnostic("journal-mismatch"),
@@ -852,7 +848,7 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
             diagnostic("runtime-error"),
         ),
     ] {
-        let mut ended = detail(summary(RunStatus::Blocked, RunAttention::default()));
+        let mut ended = detail(summary(RunStatus::Failed, RunAttention::default()));
         ended.terminal = Some(terminal);
         let view = empty_page(ended, &[]);
         assert_eq!(view.diagnostic, Some(expected));
@@ -1040,6 +1036,10 @@ fn completed_results_require_the_exact_event_sequence_and_operation() {
         pending_truncated: false,
         next_cursor: None,
     });
+    assert_eq!(
+        view.trace[4].answered_by.as_deref(),
+        Some("synthetic-approver")
+    );
     assert_eq!(
         view.trace
             .into_iter()

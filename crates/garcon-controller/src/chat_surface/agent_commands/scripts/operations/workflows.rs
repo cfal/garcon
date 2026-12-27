@@ -1,5 +1,5 @@
 use super::*;
-use crate::workflows::SavedChange;
+use crate::workflows::{SavedChange, WorkflowHelp};
 use garcon_contract::script::{
     ScriptCall as Call, ScriptCallResult as Answer, ScriptStartWorkflow, WorkflowReceipt,
 };
@@ -18,6 +18,7 @@ const CHANGED: &str = "The workflow or its inputs changed after the approval. St
 enum Write<'a> {
     Saved(SavedChange),
     Start(&'a ScriptStartWorkflow, String),
+    Help(&'a ChatId, WorkflowHelp),
     Stop(&'a ChatId),
 }
 
@@ -142,7 +143,18 @@ impl Operations {
                         .filter(|(_, parent)| *parent == run_id)
                         .map(|(id, _)| id.clone())
                         .collect();
-                    crate::workflows::child_details(page, ids, *offset, *limit_bytes)
+                    let steps = if page.detail.summary.status
+                        == garcon_stores::workflows::records::RunStatus::Active
+                    {
+                        service
+                            .journal
+                            .attention_steps(run_id.to_string())
+                            .await
+                            .map_err(|_| fail(UNAVAILABLE))?
+                    } else {
+                        Vec::new()
+                    };
+                    crate::workflows::child_details(page, ids, steps, *offset, *limit_bytes)
                 } else {
                     crate::workflows::child_summary(&page.detail, false)
                 }
@@ -175,6 +187,20 @@ impl Operations {
                     prepared.presentation,
                 )
             }
+            Call::AnswerChildWorkflow { run_id, .. } | Call::RetryChildWorkflow { run_id, .. } => {
+                linked(run_id)?;
+                let (help, presentation) = service
+                    .plan_help(run_id.as_str(), &request.call, |rights| {
+                        &rights.chat_id == chat && self.scope.disclose(rights)
+                    })
+                    .await
+                    .map_err(|message| fail(&message))?;
+                linked(run_id)?;
+                if matches!(help, WorkflowHelp::Retry { exact: true, .. }) {
+                    mode = ScriptApprovalMode::ExactTarget;
+                }
+                (Write::Help(run_id, help), presentation)
+            }
             Call::StopChildWorkflow { run_id } => {
                 linked(run_id)?;
                 let run = service
@@ -203,6 +229,7 @@ impl Operations {
                 }
             },
             Write::Start(_, identity) => serde_json::json!([request.call, identity, null]),
+            Write::Help(_, _) => serde_json::json!([request.call, presentation, null]),
             Write::Stop(_) => serde_json::json!([request.call, null, null]),
         });
         let operation = ScriptOperation {
@@ -213,6 +240,11 @@ impl Operations {
             session_scope_digest: None,
             presentation,
         };
+        if matches!(write, Write::Help(..)) && !operation.bounded() {
+            return Err(fail(
+                "The question, answer, prompt or input data is too large to show in full. Ask a person to act in the run view.",
+            ));
+        }
         let permit = self
             .ask_with_mode(request, &caller, &operation, mode)
             .await
@@ -313,6 +345,33 @@ impl Operations {
                     })
                 });
                 (Some(run_id), result.map_err(|_| None))
+            }
+            Write::Help(run_id, help) => {
+                let (current, presentation) = service
+                    .plan_help(run_id.as_str(), &request.call, |rights| {
+                        &rights.chat_id == chat && self.scope.disclose(rights)
+                    })
+                    .await
+                    .map_err(|message| fail(&message))?;
+                if current != help || presentation != operation.presentation {
+                    return Err(fail(CHANGED));
+                }
+                guard = recheck()?;
+                linked(run_id)?;
+                self.check_request(request)?;
+                let result = service
+                    .apply_help(run_id, help, receipt, request.signal)
+                    .await;
+                (
+                    Some(run_id.clone()),
+                    result.map_err(|e| match e.kind {
+                        WorkflowStoreErrorKind::Conflict
+                        | WorkflowStoreErrorKind::Invalid
+                        | WorkflowStoreErrorKind::NotFound
+                        | WorkflowStoreErrorKind::StaleVersion => Some(e.message),
+                        _ => None,
+                    }),
+                )
             }
             Write::Stop(run_id) => {
                 guard = recheck()?;

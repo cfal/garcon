@@ -211,6 +211,19 @@ impl DefinitionRetirement<'_> {
     }
 }
 
+pub(super) const PENDING_REPORTS: &str = "SELECT id FROM (
+    SELECT id, sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+    AND status IN ('completed','failed','stopped','abandoned')
+    UNION ALL
+    SELECT id, sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+    AND status IN ('active','blocked') AND (status='blocked' OR (
+        coalesce(json_extract(summary_json,'$.pendingDispatch'),0)=0
+        AND json_extract(summary_json,'$.attention.running')=0
+        AND (json_extract(summary_json,'$.attention.failed')>0
+          OR json_extract(summary_json,'$.attention.unknown')>0
+          OR json_extract(summary_json,'$.attention.budgetLimited')>0)))
+    ) ORDER BY sequence";
+
 impl WorkflowJournal {
     pub async fn open(
         workspace_dir: &Path,
@@ -566,10 +579,7 @@ impl WorkflowJournal {
 
     pub async fn pending_reports(&self) -> WorkflowResult<Vec<String>> {
         self.read(|db| {
-            let mut query = db.prepare_cached(
-                "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
-                 AND status IN ('completed','failed','stopped','abandoned') ORDER BY sequence",
-            )?;
+            let mut query = db.prepare_cached(PENDING_REPORTS)?;
             Ok(query
                 .query_map([], |row| row.get(0))?
                 .collect::<Result<_, _>>()?)
@@ -579,15 +589,22 @@ impl WorkflowJournal {
 
     pub async fn pending_report(&self, id: String) -> WorkflowResult<Option<RunDetail>> {
         let run_id = id.clone();
-        let detail = self.read_run(id.clone(), move |db| {
-            let pending: bool = db.query_row(
-                "SELECT origin_kind='chat' AND report_claimed=0
-                 AND status IN ('completed','failed','stopped','abandoned') FROM execution_state WHERE id=?",
-                [&run_id],
-                |row| row.get(0),
-            )?;
-            if pending { runs::run_detail(db, &run_id) } else { Ok(None) }
-        }).await?;
+        let detail = self
+            .read_run(id.clone(), move |db| {
+                let pending: bool = db.query_row(
+                    "SELECT origin_kind='chat' AND report_claimed=0
+                 FROM execution_state WHERE id=?",
+                    [&run_id],
+                    |row| row.get(0),
+                )?;
+                if !pending {
+                    return Ok(None);
+                }
+                Ok(runs::run_detail(db, &run_id)?.filter(|run| {
+                    run.summary.status != super::records::RunStatus::Active || run.summary.stalled()
+                }))
+            })
+            .await?;
         if detail.is_none() {
             self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
                 db.execute(
@@ -601,11 +618,46 @@ impl WorkflowJournal {
         Ok(detail)
     }
 
+    pub async fn claim_stall(
+        &self,
+        id: String,
+        version: u64,
+        claimed: bool,
+    ) -> WorkflowResult<bool> {
+        self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
+            let summary = runs::run_summary(db, &id)?;
+            if claimed && (!summary.stalled() || summary.journal_version != version) {
+                return Ok(false);
+            }
+            Ok(db.execute(
+                "UPDATE execution_state SET report_claimed=?1 WHERE id=?2 AND origin_kind='chat'
+                 AND report_claimed<>?1 AND status='active'",
+                rusqlite::params![claimed, id],
+            )? == 1)
+        })
+        .await
+    }
+
+    pub async fn check_chat_retry(&self, id: String, step: String) -> WorkflowResult<()> {
+        self.read_run(id.clone(), move |db| {
+            journal::check_chat_retry(db, &id, &step)
+        })
+        .await
+    }
+
+    pub async fn attention_steps(
+        &self,
+        id: String,
+    ) -> WorkflowResult<Vec<garcon_contract::script::WorkflowStep>> {
+        self.read_run(id.clone(), move |db| journal::attention_steps(db, &id))
+            .await
+    }
+
     pub async fn set_report_claimed(&self, id: String, claimed: bool) -> WorkflowResult<bool> {
         self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
             Ok(db.execute(
                 "UPDATE execution_state SET report_claimed=?1 WHERE id=?2 AND origin_kind='chat'
-                 AND report_claimed<>?1 AND status IN ('completed','failed','stopped','abandoned')",
+                 AND report_claimed<>?1 AND status IN ('completed','failed','blocked','stopped','abandoned')",
                 rusqlite::params![claimed, id],
             )? == 1)
         })
@@ -984,6 +1036,15 @@ impl WorkflowJournal {
     }
 
     pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
+        self.decide_with_signal(request, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn decide_with_signal(
+        &self,
+        request: DecideRequest,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<Decided>> {
         let leases = self.retain(Retained {
             executors: request
                 .selections
@@ -998,15 +1059,9 @@ impl WorkflowJournal {
             chats: Vec::new(),
         })?;
         let run_id = request.run_id.clone();
-        self.write_run(
-            run_id.clone(),
-            Class::Normal,
-            leases,
-            acknowledged(
-                move |_| run_id,
-                move |db, changes, now| journal::decide(db, changes, &request, now),
-            ),
-        )
+        self.write_help(run_id, leases, signal, move |db, changes, now| {
+            journal::decide(db, changes, &request, now)
+        })
         .await
     }
 
@@ -1034,8 +1089,48 @@ impl WorkflowJournal {
         &self,
         request: RetryRequest,
     ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
-        self.update_run(request.run_id.clone(), move |db, _, now| {
-            journal::retry(db, &request, now)
+        self.retry_with_signal(request, false, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn retry_approved_command(
+        &self,
+        request: RetryRequest,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        self.retry_with_signal(request, true, &CancellationToken::new())
+            .await
+    }
+
+    pub async fn retry_with_signal(
+        &self,
+        request: RetryRequest,
+        approved_command: bool,
+        signal: &CancellationToken,
+    ) -> WorkflowResult<Acknowledged<RetryAdmitted>> {
+        self.write_help(
+            request.run_id.clone(),
+            Vec::new(),
+            signal,
+            move |db, _, now| journal::retry(db, &request, approved_command, now),
+        )
+        .await
+    }
+
+    async fn write_help<T: Send + 'static>(
+        &self,
+        run_id: String,
+        leases: Vec<ReferenceLease>,
+        signal: &CancellationToken,
+        write: impl FnOnce(&Connection, &mut Changes, &str) -> FaultResult<T> + Send + 'static,
+    ) -> WorkflowResult<Acknowledged<T>> {
+        let admission = signal.clone();
+        let id = run_id.clone();
+        let apply = acknowledged(move |_| id, write);
+        self.call_with_signal(Class::Normal, leases, signal, move |store, now| {
+            store.write_run(&run_id, false, |db, changes| {
+                changes.require_trigger_admission(admission);
+                apply(db, changes, now)
+            })
         })
         .await
     }
@@ -1296,12 +1391,25 @@ impl WorkflowJournal {
         + Send
         + 'static,
     ) -> WorkflowResult<T> {
+        self.call_with_signal(class, leases, &CancellationToken::new(), job)
+            .await
+    }
+
+    async fn call_with_signal<T: Send + 'static>(
+        &self,
+        class: Class,
+        leases: Vec<ReferenceLease>,
+        signal: &CancellationToken,
+        job: impl FnOnce(&WorkflowStore, &str) -> (WorkflowResult<T>, Option<WorkflowCommit>)
+        + Send
+        + 'static,
+    ) -> WorkflowResult<T> {
         let now = timestamp(self.clock.as_ref())?;
         let permit = self
             .worker
-            .reserve(class, &CancellationToken::new())
+            .reserve(class, signal)
             .await
-            .map_err(|_| WorkflowStoreError::unavailable())?;
+            .map_err(refused_error)?;
         let reply = permit
             .submit(move |store| job(store, &now), None::<()>)
             .map_err(|_| WorkflowStoreError::unavailable())?;

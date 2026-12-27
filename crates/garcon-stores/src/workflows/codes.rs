@@ -8,7 +8,6 @@ pub(crate) fn run_status(status: RunStatus) -> &'static str {
         RunStatus::Active => "active",
         RunStatus::Completed => "completed",
         RunStatus::Failed => "failed",
-        RunStatus::Blocked => "blocked",
         RunStatus::Stopped => "stopped",
         RunStatus::Abandoned => "abandoned",
     }
@@ -51,6 +50,9 @@ fn parse<T: Copy>(
 }
 
 pub(crate) fn read_run_status(row: &Row<'_>, index: usize) -> rusqlite::Result<RunStatus> {
+    if row.get_ref(index)?.as_str().ok() == Some("blocked") {
+        return Ok(RunStatus::Failed);
+    }
     parse(
         row,
         index,
@@ -58,7 +60,6 @@ pub(crate) fn read_run_status(row: &Row<'_>, index: usize) -> rusqlite::Result<R
             RunStatus::Active,
             RunStatus::Completed,
             RunStatus::Failed,
-            RunStatus::Blocked,
             RunStatus::Stopped,
             RunStatus::Abandoned,
         ],
