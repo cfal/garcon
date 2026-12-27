@@ -1,6 +1,7 @@
 use crate::{
-    deployment::Deployment, external_links::destination, host::Host,
-    platform::SingleWebviewNavigation, switcher::Switcher,
+    host::Host,
+    platform::SingleWebviewNavigation,
+    switcher::{ShortcutUpdate, SingleWebviewCapture as ActiveCapture},
 };
 use block2::RcBlock;
 use objc2::{
@@ -44,13 +45,6 @@ thread_local! {
     static STEER_ACTIVE: Cell<bool> = const { Cell::new(false) };
     static KEYBOARD_HANDLER: RefCell<Option<Retained<GarconKeyboardHandler>>> = const { RefCell::new(None) };
     static KEYBOARD_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
-}
-
-#[derive(Clone, Copy)]
-struct ActiveCapture {
-    id: u64,
-    generation: u64,
-    document_generation: u64,
 }
 
 pub(crate) fn bridge_script(dev_url: Option<&Url>) -> String {
@@ -106,8 +100,12 @@ fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) {
         return;
     }
     let item = webview.inputAssistantItem();
-    item.setLeadingBarButtonGroups(&NSArray::new());
-    item.setTrailingBarButtonGroups(&NSArray::new());
+    if !item.leadingBarButtonGroups().is_empty() {
+        item.setLeadingBarButtonGroups(&NSArray::new());
+    }
+    if !item.trailingBarButtonGroups().is_empty() {
+        item.setTrailingBarButtonGroups(&NSArray::new());
+    }
 }
 
 fn clear_main_input_assistant(app: &AppHandle) {
@@ -193,47 +191,29 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     let Ok(source) = Url::parse(&source.to_string()) else {
         return;
     };
-    let active = match body
-        .downcast_ref::<NSString>()
-        .map(NSString::to_string)
-        .as_deref()
-    {
-        Some("on") => true,
-        Some("off") => false,
-        _ => return,
+    let Some(payload) = body.downcast_ref::<NSString>().map(NSString::to_string) else {
+        return;
     };
     let host = app.state::<Host>();
     let Ok(mut host) = host.lock() else {
         return;
     };
-    if host.attempt.is_some() || host.chooser_open || host.chooser_return_pending {
-        return;
-    }
-    let Some((id, deployment)) = host
-        .windows
-        .iter()
-        .next_back()
-        .map(|(id, window)| (*id, window.deployment.clone()))
-    else {
-        return;
-    };
-    if crate::platform::is_reserved_launcher_origin(&source, app.config().build.dev_url.as_ref())
-        || !deployment.allows(&source)
-    {
-        return;
-    }
-    host.steer_shortcut_generation += 1;
-    let revision = host.steer_shortcut_generation;
-    let capture = ActiveCapture {
-        id,
-        generation: host.generation,
-        document_generation: host.document_generation,
-    };
+    let outcome = host.keyboard_message(
+        main_frame,
+        &payload,
+        &source,
+        app.config().build.dev_url.as_ref(),
+    );
     drop(host);
+    if !outcome.accepted {
+        return;
+    }
     if idiom_is_ipad(mtm) {
         clear_main_input_assistant(app);
     }
-    update_steer_shortcut(app, capture, revision, active);
+    if let Some(update) = outcome.update {
+        update_steer_shortcut(app, update);
+    }
 }
 
 fn install_keyboard_observers(app: &AppHandle, mtm: MainThreadMarker) {
@@ -332,17 +312,28 @@ fn dispatch_steer_or_submit() {
     let Ok(host) = host.lock() else {
         return;
     };
-    if host.attempt.is_some() || host.chooser_open || host.chooser_return_pending {
+    if host.attempt.is_some()
+        || host.chooser_open
+        || host.chooser_return_pending
+        || host.reload_pending.is_some()
+    {
         return;
     }
     let Some(deployment) = host.active_deployment().cloned() else {
+        return;
+    };
+    let Some(committed) = host
+        .committed_url
+        .clone()
+        .filter(|url| deployment.allows(url))
+    else {
         return;
     };
     drop(host);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    if !window.url().is_ok_and(|url| deployment.allows(&url)) {
+    if !window.url().is_ok_and(|url| url == committed) {
         return;
     }
     let _ = window.eval(STEER_EVENT);
@@ -404,37 +395,32 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             let Some(generation) = host.stage_chooser_return() else {
                 return false;
             };
-            let Some(capture) = active_capture(&host) else {
+            let Some(capture) = host.active_capture() else {
                 return false;
             };
             let Some(launcher) = launcher_url(dev_url) else {
                 return false;
             };
-            let restore_shortcut = STEER_ACTIVE.with(Cell::get);
             drop(host);
-            navigate_to_launcher(app, capture, generation, launcher, restore_shortcut);
+            navigate_to_launcher(app, capture, generation, launcher);
             false
         }
         SingleWebviewNavigation::Reload => {
-            if host.chooser_return_pending {
-                let generation = host.generation;
-                host.cancel_chooser_return(generation);
-            }
-            host.generation += 1;
-            let Some(capture) = active_capture(&host) else {
+            let Some(capture) = host.start_reload() else {
                 return false;
             };
-            let Some(deployment) = host.active_deployment().cloned() else {
+            let Some(target) = host.committed_url.clone().or_else(|| {
+                host.active_deployment()
+                    .map(|deployment| deployment.url().clone())
+            }) else {
                 return false;
             };
-            let restore_shortcut = STEER_ACTIVE.with(Cell::get);
             drop(host);
-            let target = reload_target(app, &deployment);
-            navigate_to_active(app, capture, target, restore_shortcut);
+            navigate_to_active(app, capture, target);
             false
         }
         SingleWebviewNavigation::PromptExternal => {
-            let Some(capture) = active_capture(&host) else {
+            let Some(capture) = host.active_capture() else {
                 return false;
             };
             drop(host);
@@ -442,14 +428,6 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             false
         }
     }
-}
-
-fn active_capture(host: &Switcher) -> Option<ActiveCapture> {
-    host.windows.keys().next_back().map(|id| ActiveCapture {
-        id: *id,
-        generation: host.generation,
-        document_generation: host.document_generation,
-    })
 }
 
 fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
@@ -461,24 +439,12 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
     Url::parse("tauri://localhost/").ok()
 }
 
-fn reload_target(app: &AppHandle, deployment: &Deployment) -> Url {
-    app.get_webview_window("main")
-        .and_then(|window| window.url().ok())
-        .filter(|url| deployment.allows(url))
-        .unwrap_or_else(|| deployment.url().clone())
-}
-
-fn navigate_to_launcher(
-    app: &AppHandle,
-    capture: ActiveCapture,
-    generation: u64,
-    launcher: Url,
-    restore_shortcut: bool,
-) {
+fn navigate_to_launcher(app: &AppHandle, capture: ActiveCapture, generation: u64, launcher: Url) {
     defer_main(app, move |app| {
         let valid = app.state::<Host>().lock().is_ok_and(|host| {
             host.chooser_return_pending
                 && host.generation == generation
+                && host.document_generation == capture.document_generation
                 && host.windows.contains_key(&capture.id)
         });
         if !valid {
@@ -489,47 +455,30 @@ fn navigate_to_launcher(
         };
         set_steer_shortcut_active(&window, false);
         if window.navigate(launcher).is_ok() {
-            arm_chooser_return_timeout(&app, generation, restore_shortcut);
-        } else {
-            let _ = app
-                .state::<Host>()
-                .lock()
-                .is_ok_and(|mut host| host.cancel_chooser_return(generation));
-            if restore_shortcut {
-                set_steer_shortcut_active(&window, true);
-            }
+            arm_chooser_return_timeout(&app, generation, capture.document_generation);
+        } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
+            host.cancel_chooser_return(generation, capture.document_generation)
+        }) {
+            set_steer_shortcut_active(&window, desired);
         }
     });
 }
 
-fn arm_chooser_return_timeout(app: &AppHandle, generation: u64, restore_shortcut: bool) {
+fn arm_chooser_return_timeout(app: &AppHandle, generation: u64, document_generation: u64) {
     let handle = app.clone();
     drop(tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let task_handle = handle.clone();
         let _ = handle.run_on_main_thread(move || {
-            let deployment = task_handle
+            let desired = task_handle
                 .state::<Host>()
                 .lock()
                 .ok()
-                .and_then(|mut host| {
-                    if host.cancel_chooser_return(generation) {
-                        host.active_deployment().cloned()
-                    } else {
-                        None
-                    }
-                });
-            if !restore_shortcut {
-                return;
-            }
-            let Some(deployment) = deployment else {
-                return;
-            };
-            let Some(window) = task_handle.get_webview_window("main") else {
-                return;
-            };
-            if window.url().is_ok_and(|url| deployment.allows(&url)) {
-                set_steer_shortcut_active(&window, true);
+                .and_then(|mut host| host.cancel_chooser_return(generation, document_generation));
+            if let Some(desired) = desired
+                && let Some(window) = task_handle.get_webview_window("main")
+            {
+                set_steer_shortcut_active(&window, desired);
             }
         });
     }));
@@ -550,23 +499,43 @@ pub(crate) fn handle_page_load(
     let Ok(mut host) = host.lock() else {
         return;
     };
-    host.commit_document();
-    if host.chooser_return_pending && crate::platform::is_local_launcher_url(payload.url(), dev_url)
-    {
-        let generation = host.generation;
-        let _ = host.finalize_chooser_return(generation);
+    let outcome = host.handle_committed_page_load(payload.url(), dev_url);
+    drop(host);
+    if outcome.refresh_launcher {
+        emit_chooser_refresh(app);
     }
 }
 
-fn navigate_to_active(
-    app: &AppHandle,
-    capture: ActiveCapture,
-    target: Url,
-    restore_shortcut: bool,
-) {
+fn emit_chooser_refresh(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(format!(
+            "window.dispatchEvent(new Event('{}'));",
+            crate::switcher::CHOOSER_REFRESH_EVENT
+        ));
+    }
+}
+
+pub(crate) fn arm_connection_timeout(app: &AppHandle, id: u64, generation: u64) {
+    let handle = app.clone();
+    drop(tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let task_handle = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let cancelled = task_handle
+                .state::<Host>()
+                .lock()
+                .is_ok_and(|mut host| host.cancel_attempt_if_current(id, generation));
+            if cancelled {
+                emit_chooser_refresh(&task_handle);
+            }
+        });
+    }));
+}
+
+fn navigate_to_active(app: &AppHandle, capture: ActiveCapture, target: Url) {
     defer_main(app, move |app| {
         let valid = app.state::<Host>().lock().is_ok_and(|host| {
-            !host.chooser_return_pending
+            host.reload_pending.is_some()
                 && host.generation == capture.generation
                 && host.document_generation == capture.document_generation
                 && host
@@ -581,79 +550,55 @@ fn navigate_to_active(
             return;
         };
         set_steer_shortcut_active(&window, false);
-        if window.navigate(target).is_err() && restore_shortcut {
-            set_steer_shortcut_active(&window, true);
+        if window.navigate(target).is_ok() {
+            arm_reload_timeout(&app, capture.generation, capture.document_generation);
+        } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
+            host.cancel_reload(capture.generation, capture.document_generation)
+        }) {
+            set_steer_shortcut_active(&window, desired);
         }
     });
 }
 
-fn update_steer_shortcut(app: &AppHandle, capture: ActiveCapture, revision: u64, active: bool) {
-    defer_main(app, move |app| {
-        let current = app.state::<Host>().lock().is_ok_and(|host| {
-            host.generation == capture.generation
-                && host.document_generation == capture.document_generation
-                && host.steer_shortcut_generation == revision
-                && host.windows.contains_key(&capture.id)
+fn arm_reload_timeout(app: &AppHandle, generation: u64, document_generation: u64) {
+    let handle = app.clone();
+    drop(tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let task_handle = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let desired = task_handle
+                .state::<Host>()
+                .lock()
+                .ok()
+                .and_then(|mut host| host.cancel_reload(generation, document_generation));
+            if let Some(desired) = desired
+                && let Some(window) = task_handle.get_webview_window("main")
+            {
+                set_steer_shortcut_active(&window, desired);
+            }
         });
+    }));
+}
+
+fn update_steer_shortcut(app: &AppHandle, update: ShortcutUpdate) {
+    defer_main(app, move |app| {
+        let current = app
+            .state::<Host>()
+            .lock()
+            .is_ok_and(|host| host.shortcut_update_is_current(update));
         if !current {
             return;
         }
-        let Some(window) = app.get_webview_window("main") else {
-            return;
-        };
-        if active {
-            let eligible = {
-                let host = app.state::<Host>();
-                let Ok(host) = host.lock() else {
-                    return;
-                };
-                if host.attempt.is_some() || host.chooser_open || host.chooser_return_pending {
-                    return;
-                }
-                let Some(deployment) = host
-                    .windows
-                    .get(&capture.id)
-                    .map(|window| window.deployment.clone())
-                else {
-                    return;
-                };
-                drop(host);
-                window.url().is_ok_and(|url| deployment.allows(&url))
-            };
-            if !eligible {
-                return;
-            }
+        if let Some(window) = app.get_webview_window("main") {
+            set_steer_shortcut_active(&window, update.active);
         }
-        set_steer_shortcut_active(&window, active);
     });
 }
 
 fn external_target_is_current(app: &AppHandle, capture: ActiveCapture, target: &Url) -> bool {
-    let host = app.state::<Host>();
-    let Ok(host) = host.lock() else {
-        return false;
-    };
-    if host.chooser_return_pending
-        || host.generation != capture.generation
-        || host.document_generation != capture.document_generation
-    {
-        return false;
-    }
-    let Some(deployment) = host
-        .windows
-        .get(&capture.id)
-        .map(|window| window.deployment.clone())
-    else {
-        return false;
-    };
-    drop(host);
-    let Some(current) = app
-        .get_webview_window("main")
-        .and_then(|window| window.url().ok())
-    else {
-        return false;
-    };
-    destination(&deployment, current.as_str(), target.as_str()).is_some()
+    app.state::<Host>()
+        .lock()
+        .is_ok_and(|host| host.external_destination(capture, target).is_some())
 }
 
 fn present_external_prompt(app: &AppHandle, capture: ActiveCapture, target: Url) {

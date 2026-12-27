@@ -77,8 +77,13 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toContain('.on_page_load(move |window, payload|');
   expect(ios).toContain('clear_input_assistant');
   expect(ios).toContain('webview.inputAssistantItem()');
+  expect(ios).toContain('leadingBarButtonGroups().is_empty()');
+  expect(ios).toContain('trailingBarButtonGroups().is_empty()');
   expect(ios).toContain('setLeadingBarButtonGroups');
   expect(ios).toContain('setTrailingBarButtonGroups');
+  expect(ios).toContain('arm_connection_timeout');
+  expect(ios).toContain('arm_reload_timeout');
+  expect(ios).toContain('handle_committed_page_load');
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidShowNotification');

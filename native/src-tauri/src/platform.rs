@@ -64,9 +64,9 @@ pub(crate) fn single_webview_navigation(
         return SingleWebviewNavigation::Deny;
     };
     match url.as_str() {
-        crate::switcher::CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
-        crate::switcher::RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
-        crate::switcher::READY_REQUEST => return SingleWebviewNavigation::Ready,
+        CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
+        RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
+        READY_REQUEST => return SingleWebviewNavigation::Ready,
         _ => {}
     }
     if active.allows(url) {
@@ -240,18 +240,9 @@ mod tests {
     fn ios_sentinels_are_requests_only_while_a_deployment_is_active() {
         let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
         for (request, expected) in [
-            (
-                crate::switcher::CHOOSER_REQUEST,
-                SingleWebviewNavigation::ReturnToChooser,
-            ),
-            (
-                crate::switcher::RELOAD_REQUEST,
-                SingleWebviewNavigation::Reload,
-            ),
-            (
-                crate::switcher::READY_REQUEST,
-                SingleWebviewNavigation::Ready,
-            ),
+            (CHOOSER_REQUEST, SingleWebviewNavigation::ReturnToChooser),
+            (RELOAD_REQUEST, SingleWebviewNavigation::Reload),
+            (READY_REQUEST, SingleWebviewNavigation::Ready),
         ] {
             let url = Url::parse(request).unwrap();
             assert_eq!(

@@ -6,8 +6,47 @@ use crate::{
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
+#[cfg(any(target_os = "ios", test))]
+use url::Url;
 
-pub(crate) use crate::platform::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
+pub(crate) const CHOOSER_REFRESH_EVENT: &str = "garcon-chooser-open";
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SingleWebviewCapture {
+    pub id: u64,
+    pub generation: u64,
+    pub document_generation: u64,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ShortcutUpdate {
+    pub active: bool,
+    pub capture: SingleWebviewCapture,
+    pub shortcut_generation: u64,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeyboardMessageOutcome {
+    pub accepted: bool,
+    pub update: Option<ShortcutUpdate>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CommittedPageLoadOutcome {
+    pub refresh_launcher: bool,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingReload {
+    id: u64,
+    generation: u64,
+    document_generation: u64,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +100,12 @@ pub(crate) struct Switcher {
     #[cfg(any(target_os = "ios", test))]
     pub chooser_return_pending: bool,
     #[cfg(any(target_os = "ios", test))]
+    pub committed_url: Option<Url>,
+    #[cfg(any(target_os = "ios", test))]
+    pub desired_steer_shortcut: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub reload_pending: Option<PendingReload>,
+    #[cfg(any(target_os = "ios", test))]
     pub document_generation: u64,
     #[cfg(target_os = "ios")]
     pub external_launch_gate: crate::external_links::LaunchGate,
@@ -83,6 +128,12 @@ impl Switcher {
             #[cfg(any(target_os = "ios", test))]
             chooser_return_pending: false,
             #[cfg(any(target_os = "ios", test))]
+            committed_url: None,
+            #[cfg(any(target_os = "ios", test))]
+            desired_steer_shortcut: false,
+            #[cfg(any(target_os = "ios", test))]
+            reload_pending: None,
+            #[cfg(any(target_os = "ios", test))]
             document_generation: 0,
             #[cfg(target_os = "ios")]
             external_launch_gate: crate::external_links::LaunchGate::default(),
@@ -102,6 +153,7 @@ impl Switcher {
     pub(crate) fn commit_document(&mut self) -> u64 {
         self.document_generation += 1;
         self.steer_shortcut_generation += 1;
+        self.desired_steer_shortcut = false;
         self.document_generation
     }
 
@@ -110,23 +162,30 @@ impl Switcher {
         if self.windows.is_empty() || self.chooser_return_pending {
             return None;
         }
+        if self.reload_pending.take().is_some() {
+            self.generation += 1;
+        }
         self.chooser_return_pending = true;
-        #[cfg(any(target_os = "ios", test))]
         self.commit_document();
         self.generation += 1;
         Some(self.generation)
     }
 
     #[cfg(any(target_os = "ios", test))]
-    pub(crate) fn cancel_chooser_return(&mut self, generation: u64) -> bool {
-        if !self.chooser_return_pending || self.generation != generation {
-            return false;
+    pub(crate) fn cancel_chooser_return(
+        &mut self,
+        generation: u64,
+        document_generation: u64,
+    ) -> Option<bool> {
+        if !self.chooser_return_pending
+            || self.generation != generation
+            || self.document_generation != document_generation
+        {
+            return None;
         }
         self.chooser_return_pending = false;
-        #[cfg(any(target_os = "ios", test))]
-        self.commit_document();
         self.generation += 1;
-        true
+        Some(self.desired_steer_shortcut)
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -137,15 +196,215 @@ impl Switcher {
         }
         self.windows.clear();
         self.attempt = None;
+        self.committed_url = None;
+        self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
         self.chooser_open = true;
         self.chooser_focused = false;
         self.chooser_return_pending = false;
-        #[cfg(any(target_os = "ios", test))]
         self.commit_document();
         self.generation += 1;
         Some(self.generation)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn active_capture(&self) -> Option<SingleWebviewCapture> {
+        self.windows
+            .keys()
+            .next_back()
+            .map(|id| SingleWebviewCapture {
+                id: *id,
+                generation: self.generation,
+                document_generation: self.document_generation,
+            })
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn active_committed_deployment(&self) -> Option<(u64, Deployment, Url)> {
+        if self.attempt.is_some() || self.chooser_open {
+            return None;
+        }
+        let (id, window) = self.windows.iter().next_back()?;
+        let committed = self
+            .committed_url
+            .as_ref()
+            .filter(|url| window.deployment.allows(url))?
+            .clone();
+        Some((*id, window.deployment.clone(), committed))
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn keyboard_message(
+        &mut self,
+        main_frame: bool,
+        payload: &str,
+        source: &Url,
+        dev_url: Option<&Url>,
+    ) -> KeyboardMessageOutcome {
+        if !main_frame {
+            return KeyboardMessageOutcome::default();
+        }
+        let active = match payload {
+            "on" => true,
+            "off" => false,
+            _ => return KeyboardMessageOutcome::default(),
+        };
+        let Some((_, deployment, _)) = self.active_committed_deployment() else {
+            return KeyboardMessageOutcome::default();
+        };
+        if crate::platform::is_reserved_launcher_origin(source, dev_url)
+            || !deployment.allows(source)
+        {
+            return KeyboardMessageOutcome::default();
+        }
+        self.steer_shortcut_generation += 1;
+        self.desired_steer_shortcut = active;
+        let update = self.active_capture().and_then(|capture| {
+            let shortcut_generation = self.steer_shortcut_generation;
+            (!self.chooser_return_pending && self.reload_pending.is_none()).then_some(
+                ShortcutUpdate {
+                    active,
+                    capture,
+                    shortcut_generation,
+                },
+            )
+        });
+        KeyboardMessageOutcome {
+            accepted: true,
+            update,
+        }
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn shortcut_update_is_current(&self, update: ShortcutUpdate) -> bool {
+        if self.chooser_return_pending || self.reload_pending.is_some() {
+            return false;
+        }
+        let Some((id, _, _)) = self.active_committed_deployment() else {
+            return false;
+        };
+        id == update.capture.id
+            && self.generation == update.capture.generation
+            && self.document_generation == update.capture.document_generation
+            && self.steer_shortcut_generation == update.shortcut_generation
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn external_destination(
+        &self,
+        capture: SingleWebviewCapture,
+        target: &Url,
+    ) -> Option<Url> {
+        if self.chooser_return_pending || self.reload_pending.is_some() {
+            return None;
+        }
+        let (id, deployment, committed) = self.active_committed_deployment()?;
+        if id != capture.id
+            || self.generation != capture.generation
+            || self.document_generation != capture.document_generation
+        {
+            return None;
+        }
+        crate::external_links::destination(&deployment, committed.as_str(), target.as_str())
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn start_reload(&mut self) -> Option<SingleWebviewCapture> {
+        self.active_committed_deployment()?;
+        if self.chooser_return_pending {
+            self.chooser_return_pending = false;
+            self.generation += 1;
+        }
+        self.generation += 1;
+        let capture = self.active_capture()?;
+        self.reload_pending = Some(PendingReload {
+            id: capture.id,
+            generation: capture.generation,
+            document_generation: capture.document_generation,
+        });
+        Some(capture)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn cancel_reload(
+        &mut self,
+        generation: u64,
+        document_generation: u64,
+    ) -> Option<bool> {
+        let pending = self.reload_pending?;
+        if pending.generation != generation || pending.document_generation != document_generation {
+            return None;
+        }
+        self.reload_pending = None;
+        self.generation += 1;
+        Some(self.desired_steer_shortcut)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn cancel_attempt_if_current(&mut self, id: u64, generation: u64) -> bool {
+        if self.generation != generation
+            || self.attempt.as_ref().is_none_or(|attempt| attempt.id != id)
+        {
+            return false;
+        }
+        self.cancel_attempt(id).is_ok()
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn handle_committed_page_load(
+        &mut self,
+        url: &Url,
+        dev_url: Option<&Url>,
+    ) -> CommittedPageLoadOutcome {
+        self.commit_document();
+        if crate::platform::is_local_launcher_url(url, dev_url) {
+            self.committed_url = None;
+            self.reload_pending = None;
+            if self.chooser_return_pending {
+                let generation = self.generation;
+                let refresh_launcher = self.finalize_chooser_return(generation).is_some();
+                return CommittedPageLoadOutcome { refresh_launcher };
+            }
+            if !self.windows.is_empty() || self.attempt.is_some() {
+                if let Some(id) = self.attempt.as_ref().map(|attempt| attempt.id) {
+                    let _ = self.cancel_attempt(id);
+                }
+                self.windows.clear();
+                self.committed_url = None;
+                self.chooser_source = None;
+                self.focused_window = None;
+                self.chooser_open = true;
+                self.chooser_return_pending = false;
+                self.generation += 1;
+                return CommittedPageLoadOutcome {
+                    refresh_launcher: true,
+                };
+            }
+            self.chooser_open = true;
+            return CommittedPageLoadOutcome::default();
+        }
+        let Some(deployment) = self.active_deployment().cloned() else {
+            return CommittedPageLoadOutcome::default();
+        };
+        if !deployment.allows(url) {
+            return CommittedPageLoadOutcome::default();
+        }
+        let attempt = self.attempt.as_ref().and_then(|attempt| {
+            (attempt.target.server.deployment.url() == deployment.url()).then_some(attempt.id)
+        });
+        if let Some(id) = attempt {
+            let _ = self.complete_attempt(id);
+        }
+        if self.chooser_return_pending {
+            self.chooser_return_pending = false;
+            self.generation += 1;
+        }
+        if self.reload_pending.take().is_some() {
+            self.generation += 1;
+        }
+        self.committed_url = Some(url.clone());
+        CommittedPageLoadOutcome::default()
     }
 
     pub(crate) fn choices(&self, mode: ConnectionMode) -> Result<ServerChoices, String> {
@@ -214,6 +473,11 @@ impl Switcher {
     fn start_attempt(&mut self, target: ConnectionTarget, source: Option<u64>) -> u64 {
         self.next_window_id += 1;
         let id = self.next_window_id;
+        #[cfg(any(target_os = "ios", test))]
+        {
+            self.committed_url = None;
+            self.reload_pending = None;
+        }
         self.windows.insert(id, target.server.clone());
         self.attempt = Some(ConnectionAttempt::new(id, target, source));
         #[cfg(any(target_os = "ios", test))]
@@ -238,6 +502,11 @@ impl Switcher {
         self.attempt(id)?;
         self.attempt = None;
         self.windows.remove(&id);
+        #[cfg(any(target_os = "ios", test))]
+        {
+            self.committed_url = None;
+            self.reload_pending = None;
+        }
         #[cfg(any(target_os = "ios", test))]
         self.commit_document();
         self.generation += 1;
@@ -360,7 +629,7 @@ mod tests {
                 name.map(str::to_string),
             )
             .unwrap();
-        host.complete_attempt(id).unwrap();
+        host.handle_committed_page_load(&Url::parse(url).unwrap(), None);
         id
     }
 
@@ -690,10 +959,11 @@ mod tests {
         assert!(host.chooser_return_pending);
         assert!(host.windows.contains_key(&id));
         assert_eq!(host.stage_chooser_return(), None);
-        assert!(host.cancel_chooser_return(staged));
+        let document = host.document_generation;
+        assert_eq!(host.cancel_chooser_return(staged, document), Some(false));
         assert!(!host.chooser_return_pending);
         assert!(host.windows.contains_key(&id));
-        assert!(!host.cancel_chooser_return(staged));
+        assert_eq!(host.cancel_chooser_return(staged, document), None);
         let retry = host.stage_chooser_return().unwrap();
         assert!(retry > staged);
         assert_eq!(host.finalize_chooser_return(staged), None);
@@ -750,6 +1020,190 @@ mod tests {
         assert_eq!(host.steer_shortcut_generation, shortcut + 1);
         assert_ne!(host.document_generation, document);
         assert_ne!(host.steer_shortcut_generation, shortcut);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_uncommitted_frames_and_external_requests_are_rejected() {
+        let (mut host, directory) = fixture("ios-uncommitted-admission");
+        let deployment = Deployment::parse("https://a.test/mount/").unwrap();
+        let source = deployment.url().clone();
+        let external = Url::parse("https://outside.test/guide").unwrap();
+        host.begin(host.generation, deployment, None).unwrap();
+        let pending_capture = host.active_capture().unwrap();
+        assert!(!host.keyboard_message(true, "on", &source, None).accepted);
+        assert!(
+            host.external_destination(pending_capture, &external)
+                .is_none()
+        );
+        host.handle_committed_page_load(&source, None);
+        let capture = host.active_capture().unwrap();
+        assert!(!host.keyboard_message(false, "on", &source, None).accepted);
+        for rejected in [
+            Url::parse("https://outside.test/").unwrap(),
+            Url::parse("https://tauri.localhost/help").unwrap(),
+        ] {
+            assert!(!host.keyboard_message(true, "on", &rejected, None).accepted);
+        }
+        let outcome = host.keyboard_message(true, "on", &source, None);
+        assert!(outcome.accepted);
+        let update = outcome.update.unwrap();
+        assert!(host.shortcut_update_is_current(update));
+        assert_eq!(
+            host.external_destination(capture, &external),
+            Some(external.clone())
+        );
+        host.handle_committed_page_load(&source.join("chat/1").unwrap(), None);
+        assert!(!host.desired_steer_shortcut);
+        assert!(!host.shortcut_update_is_current(update));
+        assert!(host.external_destination(capture, &external).is_none());
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_pending_transitions_keep_latest_desired_shortcut() {
+        let (mut host, directory) = fixture("ios-pending-shortcut");
+        let source = Url::parse("https://a.test/mount/").unwrap();
+        open(&mut host, source.as_str(), None);
+        let generation = host.stage_chooser_return().unwrap();
+        let document = host.document_generation;
+        for (payload, desired) in [("on", true), ("off", false), ("on", true)] {
+            let outcome = host.keyboard_message(true, payload, &source, None);
+            assert!(outcome.accepted);
+            assert_eq!(outcome.update, None);
+            assert_eq!(host.desired_steer_shortcut, desired);
+        }
+        assert_eq!(host.cancel_chooser_return(generation, document + 1), None);
+        assert!(host.chooser_return_pending);
+        assert_eq!(host.cancel_chooser_return(generation, document), Some(true));
+        let reload = host.start_reload().unwrap();
+        for (payload, desired) in [("off", false), ("on", true), ("off", false)] {
+            assert!(host.keyboard_message(true, payload, &source, None).accepted);
+            assert_eq!(host.desired_steer_shortcut, desired);
+        }
+        assert_eq!(
+            host.cancel_reload(reload.generation, reload.document_generation),
+            Some(false)
+        );
+        let reload = host.start_reload().unwrap();
+        assert!(host.keyboard_message(true, "on", &source, None).accepted);
+        assert!(host.desired_steer_shortcut);
+        host.handle_committed_page_load(&source.join("chat/next").unwrap(), None);
+        assert!(host.reload_pending.is_none());
+        assert!(!host.desired_steer_shortcut);
+        assert_eq!(
+            host.cancel_reload(reload.generation, reload.document_generation),
+            None
+        );
+        assert_eq!(
+            host.committed_url.as_ref().map(Url::as_str),
+            Some("https://a.test/mount/chat/next")
+        );
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_attempt_timeout_rolls_back_and_retry_commits() {
+        let (mut host, directory) = fixture("ios-attempt-timeout");
+        let deployment = Deployment::parse("https://a.test/mount/").unwrap();
+        let source = deployment.url().clone();
+        let id = host.begin(host.generation, deployment, None).unwrap();
+        let generation = host.generation;
+        assert!(host.committed_url.is_none());
+        assert!(!host.cancel_attempt_if_current(id, generation + 1));
+        assert!(host.cancel_attempt_if_current(id, generation));
+        assert!(host.attempt.is_none());
+        assert!(host.windows.is_empty());
+        assert!(host.chooser_open);
+        assert!(host.committed_url.is_none());
+        let retry = host
+            .begin(
+                host.generation,
+                Deployment::parse(source.as_str()).unwrap(),
+                None,
+            )
+            .unwrap();
+        assert_ne!(retry, id);
+        host.handle_committed_page_load(&source, None);
+        assert!(host.attempt.is_none());
+        assert_eq!(host.committed_url, Some(source));
+        assert!(!host.chooser_open);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_late_launcher_commit_reconciles_timeout_and_remote_retry() {
+        let (mut host, directory) = fixture("ios-late-launcher");
+        let source = Url::parse("https://a.test/mount/").unwrap();
+        open(&mut host, source.as_str(), None);
+        let generation = host.stage_chooser_return().unwrap();
+        let document = host.document_generation;
+        assert_eq!(
+            host.cancel_chooser_return(generation, document),
+            Some(false)
+        );
+        assert!(!host.windows.is_empty());
+        let outcome =
+            host.handle_committed_page_load(&Url::parse("tauri://localhost/").unwrap(), None);
+        assert!(outcome.refresh_launcher);
+        assert!(host.windows.is_empty());
+        assert!(host.attempt.is_none());
+        assert!(host.chooser_open);
+        assert!(host.committed_url.is_none());
+        host.begin(
+            host.generation,
+            Deployment::parse(source.as_str()).unwrap(),
+            None,
+        )
+        .unwrap();
+        host.handle_committed_page_load(&source, None);
+        assert!(host.attempt.is_none());
+        assert_eq!(host.committed_url, Some(source.clone()));
+        assert!(!host.chooser_open);
+        let generation = host.stage_chooser_return().unwrap();
+        let document = host.document_generation;
+        assert_eq!(
+            host.cancel_chooser_return(generation, document),
+            Some(false)
+        );
+        host.handle_committed_page_load(&source.join("chat/superseding").unwrap(), None);
+        assert!(!host.chooser_return_pending);
+        assert_eq!(
+            host.committed_url.as_ref().map(Url::as_str),
+            Some("https://a.test/mount/chat/superseding")
+        );
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_late_launcher_cancels_uncommitted_attempt_and_enables_retry() {
+        let (mut host, directory) = fixture("ios-late-launcher-attempt");
+        host.begin(
+            host.generation,
+            Deployment::parse("https://a.test/mount/").unwrap(),
+            None,
+        )
+        .unwrap();
+        let outcome =
+            host.handle_committed_page_load(&Url::parse("tauri://localhost/").unwrap(), None);
+        assert!(outcome.refresh_launcher);
+        assert!(host.attempt.is_none());
+        assert!(host.windows.is_empty());
+        assert!(host.chooser_open);
+        assert!(host.committed_url.is_none());
+        assert!(
+            host.begin(
+                host.generation,
+                Deployment::parse("https://a.test/mount/").unwrap(),
+                None,
+            )
+            .is_ok()
+        );
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }

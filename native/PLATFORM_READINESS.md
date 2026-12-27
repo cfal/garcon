@@ -125,19 +125,29 @@ Every committed document removes the command and fences stale messages. The key
 action alone uses the public Objective-C `class_addMethod` runtime API.
 `UIMenuBuilder` and `canPerformAction` are deliberately not overridden.
 
-Chooser return remains staged until a matching local launcher route commits.
-Navigation failure cancels immediately, and a generation-fenced five-second
-timeout cancels a missing commit while preserving the active deployment for
-retry. Initial navigation failure cancels the connection attempt and refreshes
-the chooser. Reserved launcher origins are rejected before persistence, without
-changing recents or generations. Reload uses the current allowed URL with the
-deployment base as fallback. All navigation-triggered UI work is spawned onto a
-later main-loop turn before calling the main-thread runtime, avoiding synchronous
-WebKit policy-callback re-entrancy. Native shortcut activation is removed for
-chooser return, reload, and every committed document.
+A first connection remains pending after navigation dispatch. Only an
+in-deployment page-load commit completes the attempt and records the
+authoritative committed URL. A synchronous error cancels immediately; a
+ten-second no-commit timer cancels the still-pending attempt and refreshes the
+chooser for a valid retry. Reserved launcher origins are rejected before
+persistence, without changing recents or generations.
 
-External candidates require a committed in-deployment source URL and pass the
-shared canonical cross-origin/auth/length/path validator. A public
+Chooser return remains staged until a matching local launcher route commits.
+Navigation failure cancels immediately, and a five-second timeout fenced by both
+deployment and document generations cancels a missing commit while preserving
+the active deployment for retry. Rollback uses the latest desired shortcut state,
+not a dispatch snapshot. An intervening in-mount commit supersedes the stage. A
+late launcher commit still reconciles to a functional chooser and clears stale
+attempts/windows. Reload uses the committed current URL with the deployment base
+as fallback and equivalent revision-fenced no-commit recovery. All
+navigation-triggered UI work is spawned onto a later main-loop turn before
+calling the main-thread runtime, avoiding synchronous WebKit policy-callback
+re-entrancy. Native shortcut activation is removed for chooser return, reload,
+and every committed document.
+
+External candidates require proof of a committed in-deployment source URL;
+provisional `WKWebView.URL` values are insufficient. Candidates pass the shared
+canonical cross-origin/auth/length/path validator. A public
 `UIAlertController` with **Cancel** and **Open** requests confirmation, and an
 existing presentation suppresses duplicates. Only **Open** revalidates identity,
 deployment and document generations, source, destination, and the one-second
@@ -172,13 +182,15 @@ following in both source and formatted composer modes:
 - Split View, Stage Manager, all orientations, software/hardware keyboard
   transitions, and window resizing preserve composer layout and focus.
 
-Failed loads retain the single WebView. Chooser return finalizes only on a
-matching launcher commit; navigation failure or a five-second generation-fenced
-timeout cancels the stage and preserves the active deployment for retry. Initial
-navigation failure cancels the attempt and refreshes the chooser. Cancel/Escape
-cannot hide that window. Exiting and reopening the app remains the recovery path
-when the WebView itself is unusable. Physical failed-load, retry, and
-background/resume behavior remains unverified.
+Failed first loads remain pending attempts until commit. Navigation errors and
+the ten-second no-commit timer cancel and refresh the chooser, while an
+in-deployment commit completes the attempt. Chooser return finalizes only on a
+matching launcher commit; navigation failure or a five-second timeout fenced by
+both deployment and document generations cancels the stage and preserves the
+active deployment for retry. Late launcher commits still reconcile to a
+functional chooser. Cancel/Escape cannot hide that window. Exiting and reopening
+the app remains the recovery path when the WebView itself is unusable. Physical
+failed-load, retry, and background/resume behavior remains unverified.
 
 The macOS CI simulator build and launch gate must also compile and launch these
 paths. Signing, a device archive, TestFlight, physical-device testing, App Store

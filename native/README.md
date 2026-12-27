@@ -341,18 +341,25 @@ hotkeys, right-click interception or network preflight is installed.
 
 ## iOS Loading And Recovery
 
-A failed iOS load remains in the same WebView. **Open server** starts a staged
-launcher return and finalizes only when a local launcher route commits. A
-navigation error cancels immediately; a generation-fenced five-second timeout
-cancels if no matching commit arrives. Both paths retain the active deployment
-for retry. Initial navigation failure also cancels the connection attempt and
-refreshes the chooser so an immediate retry has a valid generation. **Reload**
-uses the current allowed URL when available and otherwise the deployment base
-URL. Native shortcut activation is removed during either transition and restored
-after a failed reload when it was previously active.
-Cancel and Escape cannot hide the only iOS window. Exiting and reopening the app
-remains the recovery path when the WebView itself is unusable. Physical failed
-load, retry, and background/resume behavior still requires device verification.
+A first iOS connection remains a pending attempt after `window.navigate`
+dispatches. Only an in-deployment `PageLoadEvent::Started` completes it and
+records the authoritative committed URL. A synchronous navigation error cancels
+immediately; otherwise a ten-second no-commit timer cancels the still-pending
+attempt and refreshes the chooser so the next Connect or Retry has a valid
+generation. External prompts and keyboard activation require that committed
+deployment, never a provisional `WKWebView.URL`.
+
+**Open server** starts a staged launcher return and finalizes only when a local
+launcher route commits. Its five-second timeout is fenced by both deployment and
+document generations, restores the current desired shortcut state, and leaves
+the active deployment available for retry. An intervening in-mount commit cancels
+the stage instead. If the launcher commits after that timeout, the host still
+reconciles to a functional chooser and clears any uncommitted attempt or stale
+active window. **Reload** uses the committed current URL with the deployment base
+as fallback and has equivalent no-commit recovery. Cancel and Escape cannot hide
+the only iOS window. Exiting and reopening the app remains the recovery path when
+the WebView itself is unusable. Physical failed-load, retry, and background/resume
+behavior still requires device verification.
 
 ## Chooser Contract
 
@@ -381,13 +388,15 @@ a subframe may request a reload of its own containing window or advisory readine
 No saved data or navigation authority is returned.
 On iOS, the chooser request stages a launcher return while retaining the active
 in-memory deployment. A failed navigation cancels that stage and permits retry;
-only a matching local launcher commit finalizes the return. A five-second
-generation-fenced timeout handles a missing commit. Finalization clears only
-active state, preserves the saved server selection, and advances the generation. Reload captures the
-current allowed native URL, falling back to the deployment base URL when needed,
-and revisits it only if identity and generation remain current. Readiness
-remains an advisory no-op for this single-WebView flow. The iOS adapter omits
-`titlebar`.
+only a matching local launcher commit finalizes the return. A five-second timeout
+fenced by deployment and document generations handles a missing commit and
+restores the latest desired shortcut state. An in-mount commit supersedes the
+stage, while a late launcher commit still reconciles the host to the chooser.
+Finalization clears only active state, preserves the saved server selection, and
+advances the generation. Reload captures the committed current URL, falling back
+to the deployment base URL when needed, and revisits it only if identity and both
+revisions remain current. Readiness remains an advisory no-op for this
+single-WebView flow. The iOS adapter omits `titlebar`.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
@@ -515,8 +524,10 @@ behavior, but is added to the hosting `UIViewController` only while a public
 `WKScriptMessageHandler` reports an eligible focused composer. The iOS bridge
 posts strict `"on"`/`"off"` strings through `webkit.messageHandlers`, never
 navigation sentinels. The host requires a main-frame message, an in-deployment
-frame URL, and matching deployment, document, and shortcut revisions. Every
-committed document removes the command and fences stale messages. Blur, dialogs,
+frame URL, and matching deployment, document, and shortcut revisions. Pending
+chooser return and reload retain the latest desired shortcut per document;
+rollback uses that state rather than a snapshot from dispatch. Every committed
+document removes the command, resets desired state, and fences stale messages. Blur, dialogs,
 terminal focus, completion menus, read-only state, IME composition, disabled
 steering, reload, and chooser return remove it again. The web predicate covers
 both plain and ProseMirror inputs and preserves composition through formatted

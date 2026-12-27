@@ -1,5 +1,7 @@
 #[cfg(desktop)]
-use crate::switcher::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST, window_label};
+use crate::platform::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
+#[cfg(desktop)]
+use crate::switcher::window_label;
 use crate::{
     deployment::Deployment,
     platform::{ConnectionMode, connection_mode},
@@ -129,10 +131,17 @@ pub(crate) async fn connect_server(
             .navigate(deployment.url().clone())
             .map_err(|_| "Unable to open the server.".to_string());
         if result.is_ok() {
-            locked(app.state::<Host>().inner())?.complete_attempt(id)?;
+            #[cfg(target_os = "ios")]
+            {
+                let generation = locked(app.state::<Host>().inner())?.generation;
+                crate::ios_webview::arm_connection_timeout(&app, id, generation);
+            }
         } else {
             locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
-            let _ = window.eval("window.dispatchEvent(new Event('garcon-chooser-open'))");
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new Event('{}'));",
+                crate::switcher::CHOOSER_REFRESH_EVENT
+            ));
         }
         return result;
     }
