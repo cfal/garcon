@@ -211,21 +211,35 @@ impl Switcher {
         {
             return None;
         }
+        Some(self.reset_single_webview_to_launcher().0)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn reset_single_webview_to_launcher(&mut self) -> (u64, u64) {
         self.windows.clear();
         self.attempt = None;
-        self.committed_url = None;
-        self.document_url = None;
-        self.provisional_url = None;
-        self.navigation_pending = false;
-        self.reload_pending = None;
         self.chooser_source = None;
         self.focused_window = None;
         self.chooser_open = true;
         self.chooser_focused = false;
         self.chooser_return_pending = false;
+        self.committed_url = None;
+        self.document_url = None;
+        self.provisional_url = None;
+        self.navigation_pending = false;
+        self.reload_pending = None;
         self.commit_document();
         self.generation += 1;
-        Some(self.generation)
+        (self.generation, self.document_generation)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn termination_recovery_is_current(
+        &self,
+        generation: u64,
+        document_generation: u64,
+    ) -> bool {
+        self.generation == generation && self.document_generation == document_generation
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -1969,6 +1983,108 @@ mod tests {
         assert_eq!(host.generation, generation);
         assert!(host.windows.contains_key(&id));
         assert!(!host.chooser_open);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_process_termination_resets_active_and_reload_state() {
+        let (mut host, directory) = fixture("ios-process-active");
+        let url = Url::parse("https://a.test/mount/chat/A1").unwrap();
+        open(&mut host, url.as_str(), None);
+        assert!(host.keyboard_message(true, "on", &url, None).accepted);
+        host.start_reload(url.clone()).unwrap();
+        let generation = host.generation;
+        let document = host.document_generation;
+        let recovery = host.reset_single_webview_to_launcher();
+        assert!(host.windows.is_empty());
+        assert!(host.attempt.is_none());
+        assert!(host.chooser_open);
+        assert!(!host.chooser_return_pending);
+        assert!(host.committed_url.is_none());
+        assert!(host.document_url.is_none());
+        assert!(host.provisional_url.is_none());
+        assert!(!host.navigation_pending);
+        assert!(host.reload_pending.is_none());
+        assert!(!host.desired_steer_shortcut);
+        assert_eq!(host.generation, generation + 1);
+        assert_eq!(host.document_generation, document + 1);
+        assert_eq!(recovery, (host.generation, host.document_generation));
+        assert!(host.termination_recovery_is_current(recovery.0, recovery.1));
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_process_termination_resets_pending_attempt() {
+        let (mut host, directory) = fixture("ios-process-pending");
+        let id = host
+            .begin(
+                host.generation,
+                Deployment::parse("https://a.test/mount/").unwrap(),
+                None,
+            )
+            .unwrap();
+        assert!(host.attempt.is_some());
+        host.reset_single_webview_to_launcher();
+        assert!(!host.windows.contains_key(&id));
+        assert!(host.attempt.is_none());
+        assert!(host.chooser_open);
+        assert!(host.reload_pending.is_none());
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_process_termination_reloads_an_already_local_launcher() {
+        let (mut host, directory) = fixture("ios-process-local");
+        let launcher = Url::parse("tauri://localhost/").unwrap();
+        host.handle_committed_page_load(&launcher, None);
+        let generation = host.generation;
+        assert!(host.windows.is_empty());
+        host.reset_single_webview_to_launcher();
+        assert_eq!(host.generation, generation + 1);
+        assert!(host.chooser_open);
+        assert!(host.windows.is_empty());
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_document_commit_fences_stale_termination_recovery() {
+        let (mut host, directory) = fixture("ios-process-document-fence");
+        open(&mut host, "https://a.test/mount/", None);
+        let recovery = host.reset_single_webview_to_launcher();
+        assert!(host.termination_recovery_is_current(recovery.0, recovery.1));
+        host.commit_document();
+        assert!(!host.termination_recovery_is_current(recovery.0, recovery.1));
+        assert_eq!(host.generation, recovery.0);
+        assert_eq!(host.document_generation, recovery.1 + 1);
+        drop(host);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ios_launcher_navigation_allows_none_current_url_after_recovery() {
+        let (mut host, directory) = fixture("ios-process-launcher-none-current");
+        open(&mut host, "https://a.test/mount/", None);
+        host.reset_single_webview_to_launcher();
+        let launcher = Url::parse("tauri://localhost/").unwrap();
+        assert_eq!(
+            crate::platform::single_webview_navigation(
+                host.active_deployment(),
+                host.chooser_return_pending,
+                host.attempt.is_some(),
+                &launcher,
+                None,
+            ),
+            crate::platform::SingleWebviewNavigation::Allow
+        );
+        let document = host.document_generation;
+        host.note_in_mount_navigation(None, &launcher);
+        assert!(host.active_deployment().is_none());
+        assert!(host.committed_url.is_none());
+        assert_eq!(host.document_generation, document);
         drop(host);
         std::fs::remove_dir_all(directory).unwrap();
     }

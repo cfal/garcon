@@ -1,3 +1,4 @@
+import { mountPathValidationRecovery } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 import { tick, untrack } from 'svelte';
 import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
@@ -35,6 +36,7 @@ import * as m from '$lib/paraglide/messages.js';
 import { NewChatComposerState } from './new-chat-composer-state.svelte.js';
 
 export interface NewChatFormControllerOptions {
+	readonly getWsLastConnectedAt?: () => number | null;
 	readonly localSettings: Pick<
 		LocalSettingsStore,
 		| 'allowDirectChats'
@@ -116,9 +118,14 @@ export class NewChatFormController {
 				form.validateChangedPath();
 			});
 		});
-		return executors.onChanged(() => {
+		const stopRecovery = mountPathValidationRecovery(() => form, this.#options.getWsLastConnectedAt);
+		const unsubscribe = executors.onChanged(() => {
 			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
 		});
+		return () => {
+			stopRecovery();
+			unsubscribe();
+		};
 	}
 
 	dispose(): void {

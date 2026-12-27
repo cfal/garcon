@@ -16,14 +16,40 @@ pub async fn initialize_preamble_store(
     for preamble in store.snapshot().preambles {
         if let Some(error) = preamble.definition.script_error() {
             create_logger("preambles").warn(&format!(
-                "The script of preamble \"{}\" does not work with this version of Garcon and stays off until it is edited: {error}",
+                "The script of preamble \"{}\" is unavailable. {error}",
                 preamble.definition.title
             ));
         }
     }
-    let installation = store
-        .install_bundled(&bundled::definitions()?, clock.now_ms(), retain)
-        .await?;
+    if store.read_only_reason().is_some() {
+        return Ok(store);
+    }
+    let bundles = match bundled::definitions() {
+        Ok(bundles) => bundles,
+        Err(error) => {
+            create_logger("preambles").warn(&error.to_string());
+            return Ok(store);
+        }
+    };
+    let now = clock.now_ms();
+    let installation = match store.install_bundled(&bundles, now, retain.clone()).await {
+        Ok(result) => result,
+        Err(error) => {
+            create_logger("preambles").warn(&format!(
+                "Could not install bundled preambles together: {error}"
+            ));
+            for bundle in &bundles {
+                if let Err(error) = store
+                    .install_bundled(std::slice::from_ref(bundle), now, retain.clone())
+                    .await
+                {
+                    create_logger("preambles")
+                        .warn(&format!("Skipped bundled preamble {}: {error}", bundle.id));
+                }
+            }
+            return Ok(store);
+        }
+    };
     if installation.deferred > 0 {
         create_logger("preambles").warn(&format!(
             "{} bundled preamble(s) could not be installed in the current catalog",

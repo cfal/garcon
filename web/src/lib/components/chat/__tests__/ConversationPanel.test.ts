@@ -1132,8 +1132,7 @@ describe('ConversationPanel', () => {
 			const composerNotice: ComposerAvailabilityNoticePresentation = {
 				chatId: 'chat-1',
 				notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-				onRetryProject: vi.fn(),
-				onRetryCatalog: vi.fn(),
+				onRetry: vi.fn(),
 			};
 			const props = {
 				surfaceId: panel.surfaceId,
@@ -1161,7 +1160,7 @@ describe('ConversationPanel', () => {
 			expect(dock.nextElementSibling).toBe(spacer);
 			expect(spacer.getAttribute('style')).toContain('height: 96px');
 			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-			expect(composerNotice.onRetryCatalog).toHaveBeenCalledOnce();
+			expect(composerNotice.onRetry).toHaveBeenCalledOnce();
 
 			await rendered.rerender({ ...props, ownsComposer: false });
 			expect(rendered.container.querySelector('[data-conversation-panel-notice]')).toBeNull();

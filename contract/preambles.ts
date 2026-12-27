@@ -536,7 +536,7 @@ function normalizePreambleDefinitionInput(value: unknown, unavailable: boolean):
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
     || (unavailable
-      ? raw.enabled || raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
       : raw.script === undefined
         ? raw.content.trim().length === 0
         : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
@@ -640,7 +640,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
     if (!row || typeof row.id !== 'string') return null;
     const brokenText = Object.hasOwn(textErrors, row.id);
     if (brokenText && row.script !== undefined) return null;
-    const preamble = normalizePreamble(item, brokenText || (row.script === '' && Object.hasOwn(errors, row.id)));
+    const preamble = normalizePreamble(item, (brokenText && row.content === '') || (row.script === '' && Object.hasOwn(errors, row.id)));
     if (
       !preamble
       || ids.has(preamble.id)

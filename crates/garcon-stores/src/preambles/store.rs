@@ -52,6 +52,10 @@ struct PreamblesFile {
     revision: u64,
     preambles: Vec<Preamble>,
     retired_preamble_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_retired_count: Option<usize>,
+    #[serde(skip)]
+    read_only: Option<String>,
 }
 
 impl Default for PreamblesFile {
@@ -62,11 +66,19 @@ impl Default for PreamblesFile {
             revision: 0,
             preambles: Vec::new(),
             retired_preamble_ids: Vec::new(),
+            legacy_retired_count: None,
+            read_only: None,
         }
     }
 }
 
 impl PreamblesFile {
+    fn freeze(&mut self, reason: String) {
+        use garcon_base::log::{Logger, create_logger};
+        create_logger("preambles").warn(&reason);
+        self.read_only = Some(reason);
+    }
+
     fn byte_payload(&self) -> Result<Vec<u8>> {
         files::encode(self)
     }
@@ -134,6 +146,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     if raw.keys().any(|key| match key.as_str() {
         "version" | "revision" | "preambles" => false,
         "retiredPreambleIds" => migrated,
+        "legacyRetiredCount" => version.and_then(json::as_number) != Some(3.0),
         _ => true,
     }) {
         return Err("preambles.json is invalid".into());
@@ -150,7 +163,22 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     } else {
         parse_retired(&value["retiredPreambleIds"], &preambles)?
     };
+    let legacy_retired_count = if version.and_then(json::as_number) == Some(2.0) {
+        (!retired_preamble_ids.is_empty()).then_some(retired_preamble_ids.len())
+    } else {
+        raw.get("legacyRetiredCount")
+            .map(|v| {
+                json::as_number(v)
+                    .and_then(JsSafeU64::from_f64)
+                    .and_then(|n| usize::try_from(n.get()).ok())
+                    .filter(|&n| n <= retired_preamble_ids.len())
+                    .ok_or("Invalid legacy retired count")
+            })
+            .transpose()?
+    };
     let file = PreamblesFile {
+        legacy_retired_count,
+        read_only: None,
         broken: Default::default(),
         version: FILE_VERSION,
         revision,
@@ -346,7 +374,7 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                let file = if json::as_number(&value["version"]) == Some(3.0) {
+                let mut file = if json::as_number(&value["version"]) == Some(3.0) {
                     files::restore(&path, &mut value, writer.as_ref()).await?
                 } else {
                     parse_file(&value)?
@@ -356,9 +384,15 @@ impl PreambleStore {
                         "preambles.json contains an invalid combined preamble composition".into(),
                     );
                 }
-                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"]) {
-                    files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
-                        .await?;
+                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"])
+                    && let Err(error) =
+                        files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
+                            .await
+                {
+                    if matches!(error, StoreError::Message(_)) {
+                        return Err(error);
+                    }
+                    file.freeze(format!("Cannot convert {}. {error}", path.display()));
                 }
                 file
             }
@@ -426,6 +460,10 @@ impl PreambleStore {
         })
     }
 
+    pub(super) fn read_only_reason(&self) -> Option<String> {
+        self.catalog.with_state(|file| file.read_only.clone())
+    }
+
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
             restorable_preambles: super::bundled::restorable(
@@ -443,7 +481,15 @@ impl PreambleStore {
                 })
                 .collect(),
             revision: file.revision,
-            preambles: super::bundled::resolve_entries(&file.preambles),
+            preambles: super::bundled::resolve_entries(&file.preambles)
+                .into_iter()
+                .map(|mut entry| {
+                    if let Some(issue) = file.broken.get(&entry.id) {
+                        entry.definition.content.clone_from(&issue.preserved);
+                    }
+                    entry
+                })
+                .collect(),
         })
     }
 
@@ -773,6 +819,14 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
+        if let Some(reason) = self.read_only_reason() {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+                reason,
+                503,
+            )
+            .into());
+        }
         let store = Rc::clone(self);
         self.catalog
             .mutate_with_retention(

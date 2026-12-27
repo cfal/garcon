@@ -270,9 +270,9 @@ impl ScriptSource {
         self.0.library.as_ref().map_err(String::as_str)
     }
 
-    pub fn unavailable(reason: String) -> Self {
+    pub fn unavailable(source: &str, reason: String) -> Self {
         Self(Arc::new(ParsedScript {
-            source: "".into(),
+            source: source.into(),
             library: Err(reason),
         }))
     }
@@ -860,27 +860,29 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     let mut snippet_names = HashSet::new();
     for item in items {
         let preamble = if let Some(message) = catalog.text_errors.get(item["id"].as_str()?) {
-            if message.trim().is_empty()
-                || item["enabled"] != false
-                || item["content"] != ""
-                || item.get("script").is_some()
-            {
+            if message.trim().is_empty() || item.get("script").is_some() {
+                return None;
+            }
+            if item["content"] == "" {
+                let mut row = item.clone();
+                row["content"] = "unavailable".into();
+                let mut preamble = normalize_stored_preamble(&row)?;
+                preamble.definition.content.clear();
+                preamble
+            } else {
+                normalize_stored_preamble(item)?
+            }
+        } else if let Some(reason) = catalog.script_errors.get(item["id"].as_str()?) {
+            let source = item["script"].as_str()?;
+            if reason.trim().is_empty() {
                 return None;
             }
             let mut row = item.clone();
-            row["content"] = "unavailable".into();
-            let mut preamble = normalize_stored_preamble(&row)?;
-            preamble.definition.content.clear();
-            preamble
-        } else if item["script"] == "" {
-            let reason = catalog.script_errors.get(item["id"].as_str()?)?;
-            if item["enabled"] != false || reason.trim().is_empty() {
-                return None;
+            if source.is_empty() {
+                row["script"] = "unavailable".into();
             }
-            let mut row = item.clone();
-            row["script"] = "unavailable".into();
             let mut preamble = normalize_stored_preamble(&row)?;
-            preamble.definition.script = Some(ScriptSource::unavailable(reason.clone()));
+            preamble.definition.script = Some(ScriptSource::unavailable(source, reason.clone()));
             preamble
         } else {
             normalize_stored_preamble(item)?
@@ -1053,6 +1055,11 @@ mod tests {
         let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
         assert_eq!(snapshot.revision, 2);
         assert_eq!(snapshot.preambles[0].definition.title, "Synthetic");
+        catalog["textErrors"] = json!({(snapshot.preambles[0].id.clone()): "Combined limit"});
+        assert_eq!(
+            normalize_preambles_snapshot(&catalog).unwrap().preambles,
+            snapshot.preambles
+        );
         for (key, value) in [
             ("revision", json!(2.5)),
             ("extra", Value::Null),

@@ -216,9 +216,11 @@ describe('preamble contracts', () => {
   });
 
   it('accepts empty text only for an unavailable entry', () => {
-    const entry = preamble(TEST_ID_ONE, { content: '', enabled: false });
+    const entry = preamble(TEST_ID_ONE, { content: '', enabled: true });
     const snapshot = { revision: 3, preambles: [entry], textErrors: { [TEST_ID_ONE]: 'Missing content.txt' } };
     expect(normalizePreamblesSnapshot(snapshot)).toEqual(snapshot);
+    const preserved = { ...snapshot, preambles: [{ ...entry, content: 'Available for repair' }] };
+    expect(normalizePreamblesSnapshot(preserved)).toEqual(preserved);
     for (const textErrors of [undefined, {}, null, { [TEST_ID_ONE]: ' ' }]) {
       expect(normalizePreamblesSnapshot({ ...snapshot, textErrors })).toBeNull();
     }

@@ -384,7 +384,8 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 it('refreshes on connection and reconciles executor snapshots without refreshing unchanged lists', async () => {
 	const socket = openPushFixture();
 	const permissions = vi.spyOn(BrowserNotificationsRouter.prototype, 'releasePermissions');
-	const providers = vi.spyOn(ApiProvidersStore.prototype, 'invalidate');
+	const providers = vi.spyOn(ApiProvidersStore.prototype, 'reconcileOnReconnect');
+	const stale = vi.spyOn(ModelCatalogStore.prototype, 'markAllReconnectStale');
 	const remote = vi.spyOn(RemoteSettingsStore.prototype, 'refreshLatest');
 	const reconcile = vi.spyOn(ModelCatalogStore.prototype, 'reconcileExecutors');
 	const refresh = vi.spyOn(ChatSessionsStore.prototype, 'quietRefreshChats');
@@ -394,6 +395,7 @@ it('refreshes on connection and reconciles executor snapshots without refreshing
 		socket.open();
 		flushSync();
 		expect(providers).toHaveBeenCalledOnce();
+		expect(stale).toHaveBeenCalledOnce();
 		expect(remote).toHaveBeenCalledOnce();
 		const local = new ExecutorsStore().executors;
 		const send = (executors: typeof local) => {

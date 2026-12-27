@@ -7070,6 +7070,7 @@
             "mode": "0600",
             "kind": "json",
             "value": {
+              "legacyRetiredCount": 7,
               "preambles": [
                 {
                   "agentIds": [],

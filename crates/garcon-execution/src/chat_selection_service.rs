@@ -37,7 +37,7 @@ use garcon_ledger::{
 use garcon_stores::preambles::{
     selection::{
         assert_preamble_selection_composition, project_preamble_selection,
-        resolve_preamble_selection, validate_script_selection,
+        resolve_preamble_selection, validate_selection_update,
     },
     store::PreambleStore,
 };
@@ -305,8 +305,9 @@ impl ChatPreambleSelectionService {
             revision: input.expected_revision + 1,
             ordered_preamble_ids: input.ordered_preamble_ids,
         };
-        validate_script_selection(
+        validate_selection_update(
             &selection,
+            &session.preamble_selection.ordered_preamble_ids,
             &catalog,
             &session.project_path,
             session.executor_id.as_deref(),

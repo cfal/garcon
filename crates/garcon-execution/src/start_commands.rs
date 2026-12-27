@@ -505,6 +505,12 @@ impl StartCommands {
                 ordered_preamble_ids: vec![],
             }
         } else {
+            let ids = input.ordered_preamble_ids.as_deref();
+            let retained = if input.origin == ChatStartOrigin::Scheduled {
+                ids.unwrap_or_default()
+            } else {
+                &[]
+            };
             self.preambles.new_chat(
                 &NewChatPreambleContext {
                     executor_id: executor,
@@ -513,7 +519,8 @@ impl StartCommands {
                     tags: &input.tags,
                 },
                 &input.chat_id,
-                input.ordered_preamble_ids.as_deref(),
+                ids,
+                retained,
             )?
         };
         let command = if literal {

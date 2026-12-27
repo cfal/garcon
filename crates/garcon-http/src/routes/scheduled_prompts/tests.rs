@@ -229,6 +229,7 @@ impl ScheduledPromptValidation for ExistingChat {
         _: &str,
         _: &NewChatScheduledPromptTarget,
         _: &[String],
+        _: &[String],
     ) -> ExecutorResult<()> {
         Ok(())
     }

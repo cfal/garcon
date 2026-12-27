@@ -1,3 +1,4 @@
+import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
 import {
 	deleteApiProvider,
 	getApiProviderManagement,
@@ -11,6 +12,7 @@ export class ApiProvidersStore {
 	mutating = $state(false);
 	invalidation = $state(0);
 	#consumers = 0;
+	#controller: AbortController | null = null;
 	#request: Promise<void> | null = null;
 
 	constructor(
@@ -52,34 +54,44 @@ export class ApiProvidersStore {
 	}
 
 	invalidate(): void {
-		this.invalidation++;
-		this.#request = null;
 		this.invalidateCatalogs();
+		this.reconcileOnReconnect();
+	}
+
+	reconcileOnReconnect(): void {
+		this.invalidation++;
+		this.#controller?.abort();
+		this.#controller = null;
+		this.#request = null;
+		this.loading = false;
 		if (this.#consumers) void this.refresh();
 	}
 
 	refresh(): Promise<void> {
 		if (this.#request) return this.#request;
-		const version = this.invalidation;
+		this.#controller = new AbortController();
+		const { signal } = this.#controller;
 		this.loading = true;
-		this.#request = this.api
-			.read()
+		const request = this.api
+			.read({ signal })
 			.then((snapshot) => {
-				if (version !== this.invalidation) return;
+				if (signal.aborted) return;
 				this.snapshot = snapshot;
 				this.error = null;
 			})
 			.catch((error: unknown) => {
-				if (version === this.invalidation)
-					this.error = error instanceof Error ? error.message : String(error);
+				if (!signal.aborted)
+					this.error = formatRequestErrorMessage(error);
 			})
 			.finally(() => {
-				if (version === this.invalidation) {
+				if (this.#request === request) {
+					this.#controller = null;
 					this.loading = false;
 					this.#request = null;
 				}
 			});
-		return this.#request;
+		this.#request = request;
+		return request;
 	}
 
 	async deleteProfile(providerId: string): Promise<void> {
@@ -93,7 +105,7 @@ export class ApiProvidersStore {
 		try {
 			await operation();
 		} catch (error) {
-			this.error = error instanceof Error ? error.message : String(error);
+			this.error = formatRequestErrorMessage(error);
 		} finally {
 			const error = this.error;
 			this.invalidate();

@@ -462,6 +462,7 @@ impl ScheduledPromptValidation for Validation {
         _: &str,
         _: &NewChatScheduledPromptTarget,
         _: &[String],
+        _: &[String],
     ) -> ExecutorResult<()> {
         self.preamble_calls.set(self.preamble_calls.get() + 1);
         if self.reject_preambles.get() {

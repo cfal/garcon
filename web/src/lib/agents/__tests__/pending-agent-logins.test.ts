@@ -49,7 +49,7 @@ describe('executor-owned pending logins', () => {
 			expect(fetchModelCatalogResponse).toHaveBeenCalledOnce();
 			await worker.refreshIfStale();
 			expect(fetchModelCatalogResponse).toHaveBeenCalledTimes(2);
-			expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity']);
+			expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity'], expect.any(AbortSignal));
 			expect(worker.isStale()).toBe(false);
 		}
 	});
@@ -96,7 +96,7 @@ describe('executor-owned pending logins', () => {
 		expect(worker.isValidated).toBe(false);
 		const retry = worker.refreshIfStale();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null);
+		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, undefined, undefined, expect.any(AbortSignal));
 		if (scenario === 'owner retired') catalog.setOwner(null);
 		if (scenario === 'worker replaced') catalog.reconcileExecutors([{ ...remoteExecutor, instanceId: 'replacement' }]);
 		const ordinary = snapshot('default', scenario === 'different response instance' ? 'replacement' : remoteExecutor.instanceId!);
@@ -122,7 +122,7 @@ describe('executor-owned pending logins', () => {
 		expect(hydrated.isStale()).toBe(true);
 		await vi.advanceTimersByTimeAsync(60_000);
 		await worker.refreshIfStale();
-		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity']);
+		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity'], expect.any(AbortSignal));
 		expect(worker.getModels('antigravity')).toMatchObject([{ value: 'discovered' }]);
 		expect(worker.isStale()).toBe(false);
 	});
@@ -145,7 +145,7 @@ describe('executor-owned pending logins', () => {
 		catalog.reconcileExecutors([localExecutor, remoteExecutor]);
 		terminal.resolve(succeeded);
 		await vi.advanceTimersByTimeAsync(1500);
-		expect(fetchModelCatalogResponse).toHaveBeenCalledExactlyOnceWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity']);
+		expect(fetchModelCatalogResponse).toHaveBeenCalledExactlyOnceWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity'], expect.any(AbortSignal));
 		expect(worker.isValidated).toBe(true);
 	});
 
@@ -197,7 +197,7 @@ describe('executor-owned pending logins', () => {
 		expect(worker.isStale()).toBe(true);
 		await worker.refreshIfStale();
 		expect(fetchModelCatalogResponse).toHaveBeenCalledTimes(2);
-		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity']);
+		expect(fetchModelCatalogResponse).toHaveBeenLastCalledWith(remoteExecutor.id, null, remoteExecutor.instanceId, ['antigravity'], expect.any(AbortSignal));
 		expect(worker.getModels('antigravity')).toMatchObject([{ value: 'fresh' }]);
 	});
 

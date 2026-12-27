@@ -733,3 +733,40 @@ fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
         assert_eq!(resolved.unavailable, projection.unavailable);
     }
 }
+
+#[test]
+fn unavailable_text_can_stay_selected_but_cannot_be_added() {
+    let mut catalog = snapshot([preamble(A, "Broken", "", Value::Null)]);
+    catalog.preambles[0].definition.content = "Preserved for editing".into();
+    catalog
+        .text_errors
+        .insert(A.into(), "Combined limit".into());
+    assert!(default_ordered_preamble_ids(&catalog, &for_chat("example", &[])).is_empty());
+    let saved = selection(&[A]);
+    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+    assert!(resolved.eligible.is_empty());
+    assert_eq!(
+        resolved.unavailable[0].reason,
+        PreambleSelectionUnavailableReason::Missing
+    );
+    assert_eq!(resolved.unavailable.len(), 1);
+    assert!(validate_script_selection(&saved, &catalog, "/repo", None).is_err());
+    assert!(
+        validate_selection_update(&saved, &saved.ordered_preamble_ids, &catalog, "/repo", None)
+            .is_ok()
+    );
+    assert!(
+        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        resolve_new_chat_preamble_selection(
+            &catalog,
+            &for_chat("example", &[]),
+            CHAT,
+            Some(&saved.ordered_preamble_ids)
+        )
+        .is_err()
+    );
+}

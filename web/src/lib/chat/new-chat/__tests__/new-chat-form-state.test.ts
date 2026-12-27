@@ -319,7 +319,7 @@ describe('NewChatFormState', () => {
 			expect(formState.firstMessage).toBe('Retained message');
 			expect(formState.agentId).toBe('codex');
 			expect(formState.modelValue).toBe('gpt-5.4');
-			expect(chatsApi.validateStart).toHaveBeenCalledWith('/workspace/project', { executorId });
+			expect(chatsApi.validateStart).toHaveBeenCalledWith('/workspace/project', { signal: expect.any(AbortSignal), executorId });
 		},
 	);
 
@@ -799,6 +799,7 @@ describe('NewChatFormState', () => {
 		const pins = new NewChatPinnedPathsController(() => formState, executors, mockRemoteSettings);
 		expect(pins.select('local', '/workspace/pinned')).toBe(true);
 		expect(chatsApi.validateStart).toHaveBeenCalledExactlyOnceWith('/workspace/pinned', {
+			signal: expect.any(AbortSignal),
 			executorId: 'local',
 		});
 		formState.validateChangedPath();
@@ -815,6 +816,7 @@ describe('NewChatFormState', () => {
 		expect(chatsApi.validateStart).not.toHaveBeenCalled();
 		formState.selectProjectPath('/workspace/selected');
 		expect(chatsApi.validateStart).toHaveBeenCalledExactlyOnceWith('/workspace/selected', {
+			signal: expect.any(AbortSignal),
 			executorId: 'local',
 		});
 		formState.validateChangedPath();
@@ -837,6 +839,7 @@ describe('NewChatFormState', () => {
 		expect(chatsApi.validateStart).toHaveBeenCalledTimes(1);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(chatsApi.validateStart).toHaveBeenLastCalledWith('/workspace/typed', {
+			signal: expect.any(AbortSignal),
 			executorId: 'local',
 		});
 	});
@@ -918,7 +921,7 @@ describe('NewChatFormState', () => {
 		await Promise.resolve();
 		expect(formState.validationStatus).toBe('checking');
 		await vi.advanceTimersByTimeAsync(300);
-		expect(chatsApi.validateStart).toHaveBeenLastCalledWith('/same', { executorId });
+		expect(chatsApi.validateStart).toHaveBeenLastCalledWith('/same', { signal: expect.any(AbortSignal), executorId });
 		expect(formState.validationStatus).toBe('invalid');
 		expect(formState.gitRepoStatus).toBe('non-git');
 		formState.dispose();
@@ -1953,6 +1956,66 @@ describe('NewChatFormState', () => {
 		expect(formState.thinkingMode).toBe('medium');
 	});
 
+	it('blocks launch on transport failure and replaces a hung path retry', async () => {
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const validate = vi.mocked(chatsApi.validateStart)
+			.mockRejectedValueOnce(new DOMException('raw', 'NetworkError'))
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce({ valid: true, isGitRepo: true });
+		formState.settingsLoaded = true;
+		formState.firstMessage = 'Start';
+		formState.selectProjectPath('/workspace/project');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(formState.validationStatus).toBe('error');
+		expect(formState.validationError).toBe('The connection was interrupted. Please try again.');
+		expect(formState.gitRepoStatus).toBe('unknown');
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+		expect(formState.error).toBe(formState.validationError);
+		formState.retryPathValidation();
+		expect(formState.validationError).toBe('The connection was interrupted. Please try again.');
+		const signal = validate.mock.calls.at(-1)?.[1]?.signal;
+		expect(signal?.aborted).toBe(false);
+		formState.retryPathValidation();
+		expect(signal?.aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(formState.validationError).toBeNull();
+		pending.resolve({ valid: false });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(formState.validationStatus).toBe('valid');
+		expect(formState.gitRepoStatus).toBe('git');
+		expect(formState.buildConfig()).not.toBeNull();
+	});
+
+	it('drops a retained validation error when the path changes during retry', async () => {
+		vi.mocked(chatsApi.validateStart).mockRejectedValueOnce(new Error('Interrupted'))
+			.mockReturnValueOnce(new Promise(() => {}));
+		formState.selectProjectPath('/workspace/a');
+		await vi.advanceTimersByTimeAsync(0);
+		formState.retryPathValidation();
+		expect(formState.validationError).toBe('Interrupted');
+		formState.projectPath = '/workspace/b';
+		formState.validateChangedPath();
+		expect(formState.validationError).toBeNull();
+	});
+
+	it('rechecks an unchanged failed target and aborts on clear and disposal', async () => {
+		const validate = vi.mocked(chatsApi.validateStart)
+			.mockRejectedValueOnce(new Error('Unavailable'))
+			.mockReturnValue(new Promise(() => {}));
+		formState.selectProjectPath('/workspace/project');
+		await vi.advanceTimersByTimeAsync(0);
+		formState.validateChangedPath();
+		await vi.advanceTimersByTimeAsync(300);
+		expect(validate).toHaveBeenCalledTimes(2);
+		formState.projectPath = '';
+		formState.validateChangedPath();
+		expect(validate.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+		formState.selectProjectPath('/workspace/next');
+		formState.dispose();
+		expect(validate.mock.calls[2]?.[1]?.signal?.aborted).toBe(true);
+	});
+
 	it('debounces directory validation', async () => {
 		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
 
@@ -1964,7 +2027,7 @@ describe('NewChatFormState', () => {
 		vi.advanceTimersByTime(500);
 		await vi.runAllTimersAsync();
 
-		expect(chatsApi.validateStart).toHaveBeenCalledWith('/fake/path', { executorId: 'local' });
+		expect(chatsApi.validateStart).toHaveBeenCalledWith('/fake/path', { signal: expect.any(AbortSignal), executorId: 'local' });
 		expect(formState.validationStatus).toBe('valid');
 	});
 
@@ -2043,6 +2106,7 @@ describe('NewChatFormState', () => {
 		formState.validatePath();
 		await vi.advanceTimersByTimeAsync(300);
 		expect(chatsApi.validateStart).toHaveBeenLastCalledWith('/workspace/project ', {
+			signal: expect.any(AbortSignal),
 			executorId: 'local',
 		});
 		expect(formState.buildConfig()?.projectPath).toBe('/workspace/project ');
@@ -2156,6 +2220,19 @@ describe('NewChatFormState preamble selection', () => {
 			},
 		};
 	}
+
+	it('clears stale preambles and skips preview requests after a validation failure', async () => {
+		const formState = createFormState();
+		formState.projectPath = '/repo';
+		formState.validationStatus = 'error';
+		formState.preambles.preview = previewResponse([ID_A]).projection;
+		formState.preambles.pathValidationStarted();
+		expect(formState.preambles.preview).toBeNull();
+		formState.preambles.preview = previewResponse([ID_A]).projection;
+		await formState.preambles.refreshPreview();
+		expect(formState.preambles.preview).toBeNull();
+		expect(preamblesApi.preambleSelectionPreview).not.toHaveBeenCalled();
+	});
 
 	it('clears the preview immediately when the path becomes empty or invalid', async () => {
 		const formState = createFormState();

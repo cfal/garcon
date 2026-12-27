@@ -1,4 +1,4 @@
-import { apiFetch, parseApiResponse, ApiError, type ApiFetchOptions } from './client.js';
+import { apiFetch, parseApiResponse, readResponseText, ApiError, type ApiFetchOptions } from './client.js';
 import {
 	assertGitResponseScope,
 	gitProjectFields,
@@ -46,7 +46,7 @@ export async function requestGitReviewDocumentFileBodies(
 		body: JSON.stringify({ ...gitProjectFields(target), document, files, purpose }),
 	});
 	const response = rawResponse.ok
-		? decode(await rawResponse.text())
+		? decode(await readResponseText(rawResponse))
 		: await parseApiResponse<GitReviewDocumentFileBodiesResponse & GitExecutorScope>(rawResponse);
 	assertGitResponseScope(response, target.executorId);
 	if (response.instanceId !== document.instanceId || response.documentId !== document.documentId) {

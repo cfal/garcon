@@ -228,7 +228,7 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
             assert_eq!(store.snapshot(), snapshot(8, expected.clone()));
             assert_eq!(
                 catalog.disk().await,
-                json!({"version":3,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
+                json!({"version":3,"legacyRetiredCount":1,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
             );
         })
         .await;
@@ -481,7 +481,7 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         assert_eq!(fs::read(catalog.0.path().join("preambles.v2.json")).await.unwrap(), original);
         full.remove(active.clone(), 1, no_references()).await.unwrap();
         retired.push(active);
-        assert_eq!(catalog.disk().await, json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
+        assert_eq!(catalog.disk().await, json!({"version":3,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
     }).await;
 }

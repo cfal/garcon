@@ -54,7 +54,7 @@ use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
     preambles::{
-        matching::NewChatPreambleContext, selection::resolve_new_chat_preamble_selection,
+        matching::NewChatPreambleContext, selection::resolve_chat_preamble_selection,
         store::PreambleStore,
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
@@ -443,8 +443,9 @@ impl ScheduledPromptValidation for Validation {
         canonical_project_path: &str,
         target: &NewChatScheduledPromptTarget,
         ordered_ids: &[PreambleId],
+        retained: &[PreambleId],
     ) -> ExecutorResult<()> {
-        resolve_new_chat_preamble_selection(
+        resolve_chat_preamble_selection(
             &self.preambles.snapshot(),
             &NewChatPreambleContext {
                 executor_id: target.executor_id.as_deref(),
@@ -454,6 +455,7 @@ impl ScheduledPromptValidation for Validation {
             },
             TEMPLATE_VALIDATION_VALUES.chat_id,
             Some(ordered_ids),
+            retained,
         )?;
         Ok(())
     }
