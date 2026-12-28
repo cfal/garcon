@@ -29,6 +29,7 @@ use objc2_ui_kit::{
     UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
     UIWindow,
 };
+use objc2_ui_kit::{UIScene, UISceneSessionActivationRequest};
 use objc2_web_kit::{
     WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
 };
@@ -42,6 +43,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use std::{collections::HashMap, rc::Rc};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
@@ -63,21 +65,29 @@ static STEER_METHOD: OnceLock<()> = OnceLock::new();
 static WINDOW_METHOD: OnceLock<()> = OnceLock::new();
 static MENU_SUPERCLASS: OnceLock<&'static AnyClass> = OnceLock::new();
 
+struct IosWindowState {
+    label: String,
+    epoch: u64,
+    view: Retained<UIView>,
+    controller_ptr: usize,
+    controller: Retained<UIViewController>,
+    remote_document: Cell<bool>,
+    keyboard_env: Cell<(bool, u32)>,
+    pointer_passthrough_rects: RefCell<Option<Vec<[f64; 4]>>>,
+    suppress_context_menu_until: Cell<Option<Instant>>,
+    swallowed_steer_press: Cell<usize>,
+    swallowed_secondary_touch: Cell<usize>,
+    steer_command: RefCell<Option<Retained<UIKeyCommand>>>,
+    steer_active: Cell<bool>,
+    restore_pending: Cell<bool>,
+}
+
 thread_local! {
-    static MAIN_VIEW: RefCell<Option<Retained<UIView>>> = const { RefCell::new(None) };
-    static REMOTE_DOCUMENT: Cell<bool> = const { Cell::new(false) };
-    static KEYBOARD_ENV: Cell<(bool, u32)> = const { Cell::new((false, 0)) };
-    static POINTER_PASSTHROUGH_RECTS: RefCell<Option<Vec<[f64; 4]>>> = const { RefCell::new(None) };
-    static SUPPRESS_CONTEXT_MENU_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
-    static SWALLOWED_STEER_PRESS: Cell<usize> = const { Cell::new(0) };
-    static SWALLOWED_SECONDARY_TOUCH: Cell<usize> = const { Cell::new(0) };
-    static STEER_COMMAND: RefCell<Option<Retained<UIKeyCommand>>> = const { RefCell::new(None) };
-    static STEER_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static KEYBOARD_HANDLER: RefCell<Option<Retained<GarconKeyboardHandler>>> = const { RefCell::new(None) };
+ static WINDOWS:RefCell<HashMap<String,Rc<IosWindowState>>>=RefCell::new(HashMap::new());
     static KEYBOARD_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn bridge_script(dev_url: Option<&Url>) -> String {
+pub(crate) fn bridge_script(dev_url: Option<&Url>, can_close_window: bool) -> String {
     let dev_origin = if tauri::is_dev() {
         dev_url.map(|url| url.origin().ascii_serialization())
     } else {
@@ -85,7 +95,7 @@ pub(crate) fn bridge_script(dev_url: Option<&Url>) -> String {
     };
     let dev_origin = serde_json::to_string(&dev_origin).unwrap_or_else(|_| "null".into());
     format!(
-        "{}(false, true, {dev_origin});",
+        "{}(false, true, {dev_origin}, {can_close_window});",
         include_str!("../bridge.js")
     )
 }
@@ -99,6 +109,7 @@ fn idiom_is_ipad(mtm: MainThreadMarker) -> bool {
 }
 
 pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
+    let label = window.label().to_owned();
     let app = window.app_handle().clone();
     window.with_webview(move |platform| {
         let Some(mtm) = MainThreadMarker::new() else {
@@ -111,7 +122,33 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             return;
         };
         let _ = STEER_APP.set(app.clone());
-        MAIN_VIEW.set(Some(webview.clone()));
+        // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
+        let Some(controller) = (unsafe {
+            Retained::<UIViewController>::retain(
+                platform.view_controller().cast::<UIViewController>(),
+            )
+        }) else {
+            return;
+        };
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let context = Rc::new(IosWindowState {
+            label: label.clone(),
+            epoch: NEXT.fetch_add(1, Ordering::Relaxed),
+            view: webview.clone(),
+            controller: controller.clone(),
+            controller_ptr: Retained::as_ptr(&controller) as usize,
+            remote_document: Cell::default(),
+            keyboard_env: Cell::default(),
+            pointer_passthrough_rects: RefCell::default(),
+            suppress_context_menu_until: Cell::default(),
+            swallowed_steer_press: Cell::default(),
+            swallowed_secondary_touch: Cell::default(),
+            steer_command: RefCell::default(),
+            steer_active: Cell::default(),
+            restore_pending: Cell::new(true),
+        });
+        WINDOWS.with_borrow_mut(|windows| windows.insert(label, context.clone()));
+        let ctx = &*context;
         scroll_view(&webview).setBounces(true);
         if let Some(parent) = webview.superview() {
             webview.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -135,21 +172,24 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
             NSLayoutConstraint::activateConstraints(&constraints, mtm);
         }
         install_menu_method(&webview);
-        install_window_method();
-        defer_main(&app, |_| install_window_method());
+        install_window_method(ctx);
+        defer_main(ctx, &app, |ctx, _| install_window_method(ctx));
         clear_input_assistant(&webview, mtm);
         install_launcher_background(&webview);
-        install_keyboard_message_handler(&webview, &app, mtm);
+        install_keyboard_message_handler(ctx, &webview, &app, mtm);
         install_keyboard_observers(&app);
-        // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
-        let Some(controller) = (unsafe {
-            Retained::<UIViewController>::retain(
-                platform.view_controller().cast::<UIViewController>(),
-            )
-        }) else {
-            return;
-        };
-        install_key_command(&controller, mtm);
+        install_key_command(ctx, &controller, mtm);
+        if let Some(id) = attach_scene(ctx, &app)
+            && ctx.lock(&app).is_ok_and(|host| {
+                host.root
+                    .selection
+                    .as_ref()
+                    .is_ok_and(|selection| selection.saved_scene(&id).is_some())
+            })
+        {
+            ctx.view.setHidden(true);
+        }
+        notify_choosers(&app);
     })
 }
 
@@ -194,10 +234,6 @@ fn current_webview_url(view: &UIView) -> Option<Url> {
         .and_then(|value| Url::parse(&value.to_string()).ok())
 }
 
-fn main_view() -> Option<Retained<UIView>> {
-    MAIN_VIEW.with_borrow(Clone::clone)
-}
-
 fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) {
     if !idiom_is_ipad(mtm) {
         return;
@@ -211,24 +247,22 @@ fn clear_input_assistant(webview: &UIView, mtm: MainThreadMarker) {
     }
 }
 
-fn refresh_assistant() {
-    if let Some(view) = main_view() {
-        clear_input_assistant(&view, view.mtm());
-    }
+fn refresh_assistant(ctx: &IosWindowState) {
+    clear_input_assistant(&ctx.view, ctx.view.mtm());
 }
 
-fn reset_input() {
-    SWALLOWED_STEER_PRESS.set(0);
-    SWALLOWED_SECONDARY_TOUCH.set(0);
+fn reset_input(ctx: &IosWindowState) {
+    ctx.swallowed_steer_press.set(0);
+    ctx.swallowed_secondary_touch.set(0);
 }
 
-fn reset_document(local: bool) {
-    REMOTE_DOCUMENT.set(false);
-    reset_input();
-    POINTER_PASSTHROUGH_RECTS.set(None);
-    SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
-    if local && let Some(view) = main_view() {
-        install_launcher_background(&view);
+fn reset_document(ctx: &IosWindowState, local: bool) {
+    ctx.remote_document.set(false);
+    reset_input(ctx);
+    ctx.pointer_passthrough_rects.replace(None);
+    ctx.suppress_context_menu_until.set(None);
+    if local {
+        install_launcher_background(&ctx.view);
     }
 }
 
@@ -275,6 +309,8 @@ fn webview_is_loading(window: &WebviewWindow) -> Option<bool> {
 }
 
 pub(crate) struct GarconKeyboardHandlerIvars {
+    label: String,
+    epoch: u64,
     app: AppHandle,
 }
 
@@ -289,28 +325,39 @@ define_class!(
     unsafe impl WKScriptMessageHandler for GarconKeyboardHandler {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn did_receive(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
-            handle_keyboard_message(&self.ivars().app, message);
+            if let Some(ctx) =
+                lookup(&self.ivars().label).filter(|ctx| ctx.epoch == self.ivars().epoch)
+            {
+                handle_keyboard_message(&ctx, &self.ivars().app, message);
+            }
         }
     }
 );
 
 impl GarconKeyboardHandler {
-    fn new(app: AppHandle, mtm: MainThreadMarker) -> Retained<Self> {
-        let handler = mtm
-            .alloc::<Self>()
-            .set_ivars(GarconKeyboardHandlerIvars { app });
+    fn new(ctx: &IosWindowState, app: AppHandle, mtm: MainThreadMarker) -> Retained<Self> {
+        let handler = mtm.alloc::<Self>().set_ivars(GarconKeyboardHandlerIvars {
+            app,
+            label: ctx.label.clone(),
+            epoch: ctx.epoch,
+        });
         // SAFETY: The main-thread NSObject subclass is initialized through its superclass.
         unsafe { objc2::msg_send![super(handler), init] }
     }
 }
 
-fn install_keyboard_message_handler(webview: &UIView, app: &AppHandle, mtm: MainThreadMarker) {
+fn install_keyboard_message_handler(
+    ctx: &IosWindowState,
+    webview: &UIView,
+    app: &AppHandle,
+    mtm: MainThreadMarker,
+) {
     // SAFETY: On the main thread, the receiver is a WKWebView returning its configuration.
     let configuration: Retained<WKWebViewConfiguration> =
         unsafe { objc2::msg_send![webview, configuration] };
     // SAFETY: The configuration returns its live user content controller on the main thread.
     let controller = unsafe { configuration.userContentController() };
-    let handler = GarconKeyboardHandler::new(app.clone(), mtm);
+    let handler = GarconKeyboardHandler::new(ctx, app.clone(), mtm);
     for handler_name in [
         KEYBOARD_MESSAGE_HANDLER,
         APPEARANCE_MESSAGE_HANDLER,
@@ -323,12 +370,8 @@ fn install_keyboard_message_handler(webview: &UIView, app: &AppHandle, mtm: Main
             controller.addScriptMessageHandler_name(ProtocolObject::from_ref(&*handler), &name);
         }
     }
-    KEYBOARD_HANDLER.with(|current| {
-        *current.borrow_mut() = Some(handler);
-    });
 }
-
-fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
+fn handle_keyboard_message(ctx: &IosWindowState, app: &AppHandle, message: &WKScriptMessage) {
     if MainThreadMarker::new().is_none() {
         return;
     }
@@ -348,12 +391,16 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     let Some(payload) = body.downcast_ref::<NSString>().map(NSString::to_string) else {
         return;
     };
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(&ctx.label) else {
         return;
     };
     let name = name.to_string();
     if name != KEYBOARD_MESSAGE_HANDLER || payload == "environment" {
-        let trusted = app.state::<Host>().lock().is_ok_and(|host| {
+        let loading = webview_is_loading(&window);
+        let trusted = ctx.lock(app).is_ok_and(|mut host| {
+            if let Some(update) = host.reconcile_load_state(loading) {
+                update_steer_shortcut(ctx, app, update);
+            }
             host.is_trusted_active_message(main_frame, &source, app.config().build.dev_url.as_ref())
         });
         if !trusted {
@@ -361,26 +408,23 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
         }
         match name.as_str() {
             APPEARANCE_MESSAGE_HANDLER => {
-                if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload)
-                    && let Some(view) = main_view()
-                {
+                if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload) {
                     let color = opaque_color(
                         f64::from(r) / 255.0,
                         f64::from(g) / 255.0,
                         f64::from(b) / 255.0,
                     );
-                    apply_background(&view, &color);
+                    apply_background(&ctx.view, &color);
                 }
             }
-            POINTER_POLICY_MESSAGE_HANDLER => update_pointer_policy(&payload),
-            KEYBOARD_MESSAGE_HANDLER => publish_environment(app, None, true),
+            POINTER_POLICY_MESSAGE_HANDLER => update_pointer_policy(ctx, &payload),
+            KEYBOARD_MESSAGE_HANDLER => publish_environment(ctx, app, None, true),
             _ => {}
         }
         return;
     }
     let loading = webview_is_loading(&window);
-    let host = app.state::<Host>();
-    let Ok(mut host) = host.lock() else {
+    let Ok(mut host) = ctx.lock(app) else {
         return;
     };
     let reconcile_update = host.reconcile_load_state(loading);
@@ -392,16 +436,16 @@ fn handle_keyboard_message(app: &AppHandle, message: &WKScriptMessage) {
     );
     drop(host);
     if let Some(update) = outcome.update.or(reconcile_update) {
-        update_steer_shortcut(app, update);
+        update_steer_shortcut(ctx, app, update);
     }
 }
 
-fn settled_software_height() -> Option<u32> {
-    software_height(None)
+fn settled_software_height(ctx: &IosWindowState) -> Option<u32> {
+    software_height(ctx, None)
 }
 
-fn software_height(notification: Option<&NSNotification>) -> Option<u32> {
-    let parent = main_view()?.superview()?;
+fn software_height(ctx: &IosWindowState, notification: Option<&NSNotification>) -> Option<u32> {
+    let parent = ctx.view.superview()?;
     let rect = if let Some(notification) = notification {
         let window = parent.window()?;
         // SAFETY: UIKit supplies a CGRect boxed in NSValue for the keyboard end-frame key.
@@ -432,20 +476,20 @@ fn software_height(notification: Option<&NSNotification>) -> Option<u32> {
     )
 }
 
-fn publish_environment(app: &AppHandle, height: Option<u32>, force: bool) {
+fn publish_environment(ctx: &IosWindowState, app: &AppHandle, height: Option<u32>, force: bool) {
     let hardware = AnyClass::get(c"GCKeyboard").is_some_and(|cls| {
         // SAFETY: The linked GameController framework exposes this nullable GCKeyboard class property.
         let keyboard: Option<Retained<AnyObject>> =
             unsafe { objc2::msg_send![cls, coalescedKeyboard] };
         keyboard.is_some()
     });
-    let previous = KEYBOARD_ENV.get();
+    let previous = ctx.keyboard_env.get();
     let software = height.unwrap_or(previous.1);
     let current = (hardware, software);
-    KEYBOARD_ENV.set(current);
-    if REMOTE_DOCUMENT.get()
+    ctx.keyboard_env.set(current);
+    if ctx.remote_document.get()
         && (force || current != previous)
-        && let Some(window) = app.get_webview_window("main")
+        && let Some(window) = app.get_webview_window(&ctx.label)
     {
         let detail = serde_json::json!({"hardwareConnected": hardware, "softwareHeight": software});
         let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('garcon-native-keyboard-env', {{detail:{detail}}}))"));
@@ -483,26 +527,41 @@ fn install_keyboard_observers(app: &AppHandle) {
                 unsafe {
                     let notification = notification.as_ref();
                     let name = notification.name();
-                    let showing = &*name == UIKeyboardWillShowNotification;
-                    if showing || &*name == UIKeyboardWillChangeFrameNotification {
-                        publish_environment(&app, software_height(Some(notification)), false);
-                        if showing {
-                            refresh_assistant();
-                            defer_main(&app, |_| refresh_assistant());
+                    for context in contexts() {
+                        let ctx = &*context;
+                        let showing = &*name == UIKeyboardWillShowNotification;
+                        if showing
+                            || &*name == UIKeyboardWillChangeFrameNotification
+                            || &*name == UIKeyboardDidChangeFrameNotification
+                            || &*name == GCKeyboardDidConnectNotification
+                        {
+                            refresh_assistant(ctx);
                         }
-                    } else if &*name == UIKeyboardWillHideNotification
-                        || &*name == UIKeyboardDidHideNotification
-                    {
-                        publish_environment(&app, Some(0), false);
-                    } else if &*name == UIApplicationWillResignActiveNotification {
-                        reset_input();
-                        SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
-                    } else if &*name == UIKeyboardDidChangeFrameNotification
-                        || &*name == UIApplicationDidBecomeActiveNotification
-                    {
-                        publish_environment(&app, settled_software_height(), false);
-                    } else {
-                        publish_environment(&app, None, false);
+                        if showing || &*name == UIKeyboardWillChangeFrameNotification {
+                            publish_environment(
+                                ctx,
+                                &app,
+                                software_height(ctx, Some(notification)),
+                                false,
+                            );
+                            if showing {
+                                defer_main(ctx, &app, |ctx, _| refresh_assistant(ctx));
+                            }
+                        } else if &*name == UIKeyboardWillHideNotification
+                            || &*name == UIKeyboardDidHideNotification
+                        {
+                            publish_environment(ctx, &app, Some(0), false);
+                        } else if &*name == UIApplicationWillResignActiveNotification {
+                            snapshot(&app, &ctx.label);
+                            reset_input(ctx);
+                            ctx.suppress_context_menu_until.set(None);
+                        } else if &*name == UIKeyboardDidChangeFrameNotification
+                            || &*name == UIApplicationDidBecomeActiveNotification
+                        {
+                            publish_environment(ctx, &app, settled_software_height(ctx), false);
+                        } else {
+                            publish_environment(ctx, &app, None, false);
+                        }
                     }
                 }
             });
@@ -520,7 +579,7 @@ fn install_keyboard_observers(app: &AppHandle) {
     });
 }
 
-fn install_key_command(controller: &UIViewController, mtm: MainThreadMarker) {
+fn install_key_command(ctx: &IosWindowState, controller: &UIViewController, mtm: MainThreadMarker) {
     let selector = Sel::register(STEER_SELECTOR);
     if STEER_METHOD.get().is_none() {
         // SAFETY: On the main thread, the class is live and the IMP signature matches v@:@.
@@ -550,120 +609,155 @@ fn install_key_command(controller: &UIViewController, mtm: MainThreadMarker) {
         )
     };
     command.setWantsPriorityOverSystemBehavior(true);
-    STEER_COMMAND.with(|current| {
-        *current.borrow_mut() = Some(command);
-    });
-    STEER_ACTIVE.with(|active| active.set(false));
+    *ctx.steer_command.borrow_mut() = Some(command);
 }
-
 unsafe extern "C-unwind" fn handle_steer_or_submit(
     _receiver: &AnyObject,
     _selector: Sel,
     _sender: Option<&AnyObject>,
 ) {
-    dispatch_steer_or_submit();
+    if let Some(context) = contexts()
+        .into_iter()
+        .find(|c| c.controller_ptr == _receiver as *const AnyObject as usize)
+    {
+        let ctx = &*context;
+        dispatch_steer_or_submit(ctx);
+    }
 }
 
-fn dispatch_steer_or_submit() -> bool {
-    if !STEER_ACTIVE.with(Cell::get) {
+fn dispatch_steer_or_submit(ctx: &IosWindowState) -> bool {
+    if !ctx.steer_active.get() {
         return false;
     }
     let Some(app) = STEER_APP.get() else {
         return false;
     };
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(&ctx.label) else {
         return false;
     };
-    let current = main_view().and_then(|view| current_webview_url(&view));
+    let current = current_webview_url(&ctx.view);
     let loading = webview_is_loading(&window);
-    let host = app.state::<Host>();
-    let Ok(mut host) = host.lock() else {
+    let Ok(mut host) = ctx.lock(app) else {
         return false;
     };
     let reconcile_update = host.reconcile_load_state(loading);
     let can_dispatch = host.can_dispatch_steer_shortcut(current.as_ref());
     drop(host);
     if let Some(update) = reconcile_update {
-        update_steer_shortcut(app, update);
+        update_steer_shortcut(ctx, app, update);
     }
     can_dispatch && window.eval(STEER_EVENT).is_ok()
 }
 
-fn set_steer_shortcut_active(window: &WebviewWindow, active: bool) {
-    if STEER_ACTIVE.with(Cell::get) == active {
+fn set_steer_shortcut_active(ctx: &IosWindowState, window: &WebviewWindow, active: bool) {
+    if ctx.steer_active.get() == active {
         return;
     }
-    let _ = window.with_webview(move |platform| {
-        let Some(_mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        // SAFETY: On the main thread, Tauri returns its live hosting UIViewController.
-        let Some(controller) = (unsafe {
-            Retained::<UIViewController>::retain(
-                platform.view_controller().cast::<UIViewController>(),
-            )
-        }) else {
-            return;
-        };
-        STEER_COMMAND.with(|current| {
-            let current = current.borrow();
-            let Some(command) = current.as_ref() else {
-                return;
-            };
-            if active {
-                controller.addKeyCommand(command);
-            } else {
-                controller.removeKeyCommand(command);
-            }
-            STEER_ACTIVE.with(|value| value.set(active));
-        });
-    });
+    let Some(command) = ctx.steer_command.borrow().clone() else {
+        return;
+    };
+    debug_assert_eq!(window.label(), ctx.label);
+    let controller = &ctx.controller;
+    if active {
+        controller.addKeyCommand(&command);
+    } else {
+        controller.removeKeyCommand(&command);
+    }
+    ctx.steer_active.set(active);
 }
 
-fn defer_main(app: &AppHandle, task: impl FnOnce(AppHandle) + Send + 'static) {
+fn defer_main(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    task: impl FnOnce(&IosWindowState, AppHandle) + Send + 'static,
+) {
+    schedule(ctx, app, Duration::ZERO, task);
+}
+fn schedule(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    delay: Duration,
+    task: impl FnOnce(&IosWindowState, AppHandle) + Send + 'static,
+) {
     let handle = app.clone();
-    let task_handle = handle.clone();
+    let label = ctx.label.clone();
+    let epoch = ctx.epoch;
     drop(tauri::async_runtime::spawn(async move {
-        let _ = handle.run_on_main_thread(move || task(task_handle));
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if let Some(ctx) = lookup(&label).filter(|ctx| ctx.epoch == epoch) {
+                task(&ctx, app);
+            }
+        });
     }));
 }
-
-pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url>) -> bool {
-    let window = app.get_webview_window("main");
+pub(crate) fn handle_navigation(
+    app: &AppHandle,
+    label: &str,
+    url: &Url,
+    dev_url: Option<&Url>,
+) -> bool {
+    let Some(context) = lookup(label) else {
+        return crate::platform::is_local_launcher_url(url, dev_url);
+    };
+    let ctx = &*context;
+    let window = app.get_webview_window(&ctx.label);
     let current = if crate::platform::is_local_launcher_url(url, dev_url) {
         None
     } else {
-        window.as_ref().and_then(|window| window.url().ok())
+        current_webview_url(&ctx.view)
     };
     let loading = window.as_ref().and_then(webview_is_loading);
-    let host = app.state::<Host>();
-    let Ok(mut host) = host.lock() else {
+    let Ok(mut host) = ctx.lock(app) else {
         return false;
     };
     let reconcile_update = host.reconcile_load_state(loading);
-    match crate::platform::single_webview_navigation(
+    let action = crate::platform::single_webview_navigation(
         host.active_deployment(),
         host.chooser_return_pending,
         host.attempt.is_some(),
         url,
         dev_url,
-    ) {
+    );
+    match action {
         SingleWebviewNavigation::Allow => {
             host.note_in_mount_navigation(current.as_ref(), url);
             drop(host);
             if let Some(update) = reconcile_update {
-                update_steer_shortcut(app, update);
+                update_steer_shortcut(ctx, app, update);
             }
             true
         }
         SingleWebviewNavigation::Deny | SingleWebviewNavigation::Ready => {
             drop(host);
             if let Some(update) = reconcile_update {
-                update_steer_shortcut(app, update);
+                update_steer_shortcut(ctx, app, update);
             }
             false
         }
-        SingleWebviewNavigation::ReturnToChooser => {
+        SingleWebviewNavigation::ReturnToChooser | SingleWebviewNavigation::CloseWindow => {
+            if action == SingleWebviewNavigation::ReturnToChooser && supports_multiple_scenes() {
+                drop(host);
+                defer_main(ctx, app, |_, app| {
+                    let _ = crate::create_ios_window(&app, None);
+                });
+                return false;
+            }
+            if host.committed_url.is_none() || host.chooser_return_pending {
+                return false;
+            }
+            if host.root.forget_ios_scene(label).is_err() {
+                return false;
+            }
+            if supports_multiple_scenes() && host.root.ios_window_count() > 1 {
+                drop(host);
+                ctx.remote_document.set(false);
+                defer_main(ctx, app, |ctx, _| destroy_scene(ctx));
+                return false;
+            }
             let Some(generation) = host.stage_chooser_return() else {
                 return false;
             };
@@ -674,7 +768,7 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
                 return false;
             };
             drop(host);
-            navigate_to_launcher(app, capture, generation, launcher);
+            navigate_to_launcher(ctx, app, capture, generation, launcher);
             false
         }
         SingleWebviewNavigation::Reload => {
@@ -685,7 +779,7 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
                 return false;
             };
             drop(host);
-            navigate_to_active(app, capture, target);
+            navigate_to_active(ctx, app, capture, target);
             false
         }
         SingleWebviewNavigation::PromptExternal => {
@@ -694,9 +788,9 @@ pub(crate) fn handle_navigation(app: &AppHandle, url: &Url, dev_url: Option<&Url
             };
             drop(host);
             if let Some(update) = reconcile_update {
-                update_steer_shortcut(app, update);
+                update_steer_shortcut(ctx, app, update);
             }
-            present_external_prompt(app, capture, url.clone());
+            present_external_prompt(ctx, app, capture, url.clone());
             false
         }
     }
@@ -711,56 +805,75 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
     Url::parse("tauri://localhost/").ok()
 }
 
-pub(crate) fn handle_window_destroyed(app: &AppHandle) {
-    MAIN_VIEW.set(None);
-    reset_document(false);
-    STEER_ACTIVE.set(false);
-    STEER_COMMAND.set(None);
-    KEYBOARD_HANDLER.set(None);
-    KEYBOARD_ENV.set((false, 0));
+pub(crate) fn handle_window_destroyed(app: &AppHandle, label: &str) {
+    WINDOWS.with_borrow_mut(|windows| windows.remove(label));
     if let Ok(mut host) = app.state::<Host>().lock() {
-        host.reset_single_webview_to_launcher();
+        host.unregister_ios_window(label);
     }
+    notify_choosers(app);
 }
-
 pub(crate) fn handle_content_process_terminate(webview: &tauri::Webview) {
-    if webview.label() != "main" {
+    let Some(context) = lookup(webview.label()) else {
         return;
-    }
+    };
+    let ctx = &*context;
     let app = webview.app_handle();
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(&ctx.label) else {
         return;
     };
-    let host_state = app.state::<Host>();
-    let Ok(mut host) = host_state.lock() else {
+    let Some(outcome) =
+        app.state::<Host>().lock().ok().and_then(|mut host| {
+            host.handle_ios_content_process_terminate(&ctx.label, Instant::now())
+        })
+    else {
         return;
     };
-    let (generation, document_generation) = host.reset_single_webview_to_launcher();
-    drop(host);
-    reset_document(true);
-    if let Some(view) = main_view() {
-        clear_input_assistant(&view, view.mtm());
-    }
-    set_steer_shortcut_active(&window, false);
+    ctx.restore_pending.set(false);
+    ctx.view.setHidden(false);
+    reset_document(
+        ctx,
+        matches!(
+            &outcome,
+            crate::switcher::Termination::ReturnToLauncher { .. }
+        ),
+    );
+    clear_input_assistant(&ctx.view, ctx.view.mtm());
+    set_steer_shortcut_active(ctx, &window, false);
+    let (generation, document_generation) = match outcome {
+        crate::switcher::Termination::ReloadActive { capture, target } => {
+            navigate_to_active(ctx, app, capture, target);
+            return;
+        }
+        crate::switcher::Termination::ReturnToLauncher {
+            generation,
+            document_generation,
+        } => (generation, document_generation),
+    };
     let Some(launcher) = launcher_url(app.config().build.dev_url.as_ref()) else {
         return;
     };
-    defer_main(app, move |app| {
-        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+    defer_main(ctx, app, move |ctx, app| {
+        let valid = ctx.lock(&app).is_ok_and(|host| {
             host.termination_recovery_is_current(generation, document_generation)
         });
         if !valid {
             return;
         }
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = app.get_webview_window(&ctx.label) {
             let _ = window.navigate(launcher);
         }
     });
 }
 
-fn navigate_to_launcher(app: &AppHandle, capture: ActiveCapture, generation: u64, launcher: Url) {
-    defer_main(app, move |app| {
-        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+fn navigate_to_launcher(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    capture: ActiveCapture,
+    generation: u64,
+    launcher: Url,
+) {
+    defer_main(ctx, app, move |ctx, app| {
+        let valid = ctx.lock(&app).is_ok_and(|host| {
             host.chooser_return_pending
                 && host.generation == generation
                 && host.document_generation == capture.document_generation
@@ -769,46 +882,45 @@ fn navigate_to_launcher(app: &AppHandle, capture: ActiveCapture, generation: u64
         if !valid {
             return;
         }
-        let Some(window) = app.get_webview_window("main") else {
+        let Some(window) = app.get_webview_window(&ctx.label) else {
             return;
         };
-        set_steer_shortcut_active(&window, false);
-        REMOTE_DOCUMENT.set(false);
-        reset_input();
+        set_steer_shortcut_active(ctx, &window, false);
+        ctx.remote_document.set(false);
+        reset_input(ctx);
         if window.navigate(launcher).is_ok() {
-            arm_chooser_return_timeout(&app, generation, capture.document_generation);
-        } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
+            arm_chooser_return_timeout(ctx, &app, generation, capture.document_generation);
+        } else if let Some(desired) = ctx.lock(&app).ok().and_then(|mut host| {
             host.cancel_chooser_return(generation, capture.document_generation)
         }) {
-            resume_remote_input(&window, desired);
+            resume_remote_input(ctx, &window, desired);
         }
     });
 }
 
-fn resume_remote_input(window: &WebviewWindow, desired: bool) {
-    REMOTE_DOCUMENT.set(true);
-    publish_environment(window.app_handle(), None, true);
-    set_steer_shortcut_active(window, desired);
+fn resume_remote_input(ctx: &IosWindowState, window: &WebviewWindow, desired: bool) {
+    ctx.remote_document.set(true);
+    publish_environment(ctx, window.app_handle(), None, true);
+    set_steer_shortcut_active(ctx, window, desired);
 }
 
-fn arm_chooser_return_timeout(app: &AppHandle, generation: u64, document_generation: u64) {
-    let handle = app.clone();
-    drop(tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        let task_handle = handle.clone();
-        let _ = handle.run_on_main_thread(move || {
-            let desired = task_handle
-                .state::<Host>()
-                .lock()
-                .ok()
-                .and_then(|mut host| host.cancel_chooser_return(generation, document_generation));
-            if let Some(desired) = desired
-                && let Some(window) = task_handle.get_webview_window("main")
-            {
-                resume_remote_input(&window, desired);
-            }
-        });
-    }));
+fn arm_chooser_return_timeout(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    generation: u64,
+    document_generation: u64,
+) {
+    schedule(ctx, app, Duration::from_secs(5), move |ctx, task_handle| {
+        let desired = ctx
+            .lock(&task_handle)
+            .ok()
+            .and_then(|mut host| host.cancel_chooser_return(generation, document_generation));
+        if let Some(desired) = desired
+            && let Some(window) = task_handle.get_webview_window(&ctx.label)
+        {
+            resume_remote_input(ctx, &window, desired);
+        }
+    });
 }
 
 pub(crate) fn handle_page_load(
@@ -817,50 +929,61 @@ pub(crate) fn handle_page_load(
     payload: &tauri::webview::PageLoadPayload,
     dev_url: Option<&Url>,
 ) {
-    install_window_method();
+    let Some(context) = lookup(window.label()) else {
+        return;
+    };
+    let ctx = &*context;
+    install_window_method(ctx);
     let local_launcher = crate::platform::is_local_launcher_url(payload.url(), dev_url);
     if payload.event() == tauri::webview::PageLoadEvent::Finished {
-        if !local_launcher {
-            publish_environment(app, None, true);
+        if local_launcher {
+            defer_main(ctx, app, |ctx, app| restore(ctx, &app));
+        } else {
+            if let Ok(mut host) = ctx.lock(app)
+                && host.is_trusted_active_message(true, payload.url(), dev_url)
+            {
+                host.termination_history = None;
+            }
+            publish_environment(ctx, app, None, true);
         }
         return;
     }
-    set_steer_shortcut_active(window, false);
-    reset_document(local_launcher);
-    if let Some(view) = main_view() {
-        clear_input_assistant(&view, view.mtm());
-    }
-    let host = app.state::<Host>();
-    let Ok(mut host) = host.lock() else {
+    set_steer_shortcut_active(ctx, window, false);
+    reset_document(ctx, local_launcher);
+    refresh_assistant(ctx);
+    let Ok(mut host) = ctx.lock(app) else {
         return;
     };
     let outcome = host.handle_committed_page_load(payload.url(), dev_url);
     let remote = !local_launcher && host.is_trusted_active_message(true, payload.url(), dev_url);
     drop(host);
-    REMOTE_DOCUMENT.set(remote);
+    ctx.remote_document.set(remote);
     if remote {
-        publish_environment(app, None, true);
+        ctx.view.setHidden(false);
+        ctx.restore_pending.set(false);
+        persist(ctx, app, Some(payload.url()));
+        publish_environment(ctx, app, None, true);
     }
     if outcome.return_to_launcher
         && let Some(launcher) = launcher_url(dev_url)
     {
-        navigate_back_to_launcher(app, launcher);
+        navigate_back_to_launcher(ctx, app, launcher);
     }
     if (outcome.refresh_launcher && !outcome.return_to_launcher) || local_launcher {
-        emit_chooser_update(app);
+        emit_chooser_update(ctx, app);
     }
 }
 
-fn navigate_back_to_launcher(app: &AppHandle, launcher: Url) {
-    defer_main(app, move |app| {
-        if let Some(window) = app.get_webview_window("main") {
+fn navigate_back_to_launcher(ctx: &IosWindowState, app: &AppHandle, launcher: Url) {
+    defer_main(ctx, app, move |ctx, app| {
+        if let Some(window) = app.get_webview_window(&ctx.label) {
             let _ = window.navigate(launcher);
         }
     });
 }
 
-fn emit_chooser_update(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+fn emit_chooser_update(ctx: &IosWindowState, app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(&ctx.label) {
         let _ = window.eval(format!(
             "window.dispatchEvent(new Event('{}'));",
             crate::switcher::CHOOSER_UPDATE_EVENT
@@ -868,29 +991,38 @@ fn emit_chooser_update(app: &AppHandle) {
     }
 }
 
-pub(crate) fn arm_connection_timeout(app: &AppHandle, id: u64, generation: u64) {
-    let handle = app.clone();
-    drop(tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        let task_handle = handle.clone();
-        let _ = handle.run_on_main_thread(move || {
-            let timed_out = task_handle
-                .state::<Host>()
-                .lock()
+pub(crate) fn arm_connection_timeout(app: &AppHandle, label: &str, id: u64, generation: u64) {
+    if MainThreadMarker::new().is_none() {
+        let label = label.to_owned();
+        let handle = app.clone();
+        let _ =
+            app.run_on_main_thread(move || arm_connection_timeout(&handle, &label, id, generation));
+        return;
+    }
+    let Some(context) = lookup(label) else { return };
+    let ctx = &*context;
+    schedule(
+        ctx,
+        app,
+        Duration::from_secs(10),
+        move |ctx, task_handle| {
+            let timed_out = ctx
+                .lock(&task_handle)
                 .is_ok_and(|mut host| host.timeout_single_webview_attempt(id, generation));
             if timed_out {
-                if let Some(window) = task_handle.get_webview_window("main") {
+                ctx.view.setHidden(false);
+                if let Some(window) = task_handle.get_webview_window(&ctx.label) {
                     stop_loading(&window);
                 }
-                emit_chooser_update(&task_handle);
+                emit_chooser_update(ctx, &task_handle);
             }
-        });
-    }));
+        },
+    );
 }
 
-fn navigate_to_active(app: &AppHandle, capture: ActiveCapture, target: Url) {
-    defer_main(app, move |app| {
-        let valid = app.state::<Host>().lock().is_ok_and(|host| {
+fn navigate_to_active(ctx: &IosWindowState, app: &AppHandle, capture: ActiveCapture, target: Url) {
+    defer_main(ctx, app, move |ctx, app| {
+        let valid = ctx.lock(&app).is_ok_and(|host| {
             host.reload_pending.is_some()
                 && host.generation == capture.generation
                 && host.document_generation == capture.document_generation
@@ -902,87 +1034,101 @@ fn navigate_to_active(app: &AppHandle, capture: ActiveCapture, target: Url) {
         if !valid {
             return;
         }
-        let Some(window) = app.get_webview_window("main") else {
+        let Some(window) = app.get_webview_window(&ctx.label) else {
             return;
         };
-        set_steer_shortcut_active(&window, false);
+        set_steer_shortcut_active(ctx, &window, false);
         if window.navigate(target).is_ok() {
-            let dispatched = app.state::<Host>().lock().is_ok_and(|mut host| {
+            let dispatched = ctx.lock(&app).is_ok_and(|mut host| {
                 host.mark_reload_dispatched(capture.generation, capture.document_generation)
             });
             if dispatched {
-                arm_reload_timeout(&app, capture.generation, capture.document_generation);
+                arm_reload_timeout(ctx, &app, capture.generation, capture.document_generation);
             }
-        } else if let Some(desired) = app.state::<Host>().lock().ok().and_then(|mut host| {
+        } else if let Some(desired) = ctx.lock(&app).ok().and_then(|mut host| {
             host.cancel_reload(capture.generation, capture.document_generation)
         }) {
-            set_steer_shortcut_active(&window, desired);
+            set_steer_shortcut_active(ctx, &window, desired);
         }
     });
 }
 
-fn arm_reload_timeout(app: &AppHandle, generation: u64, document_generation: u64) {
-    let handle = app.clone();
-    drop(tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        let task_handle = handle.clone();
-        let _ = handle.run_on_main_thread(move || {
-            let Some(window) = task_handle.get_webview_window("main") else {
+fn arm_reload_timeout(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    generation: u64,
+    document_generation: u64,
+) {
+    schedule(
+        ctx,
+        app,
+        Duration::from_secs(10),
+        move |ctx, task_handle| {
+            let Some(window) = task_handle.get_webview_window(&ctx.label) else {
                 return;
             };
             let loading = webview_is_loading(&window);
-            let host_state = task_handle.state::<Host>();
-            let Ok(mut host) = host_state.lock() else {
+            let Ok(mut host) = ctx.lock(&task_handle) else {
                 return;
             };
             if let Some(update) = host.reconcile_load_state(loading) {
                 drop(host);
-                update_steer_shortcut(&task_handle, update);
+                update_steer_shortcut(ctx, &task_handle, update);
                 return;
             }
             let desired = host.cancel_reload(generation, document_generation);
             drop(host);
             if let Some(desired) = desired {
                 stop_loading(&window);
-                set_steer_shortcut_active(&window, desired);
+                set_steer_shortcut_active(ctx, &window, desired);
             }
-        });
-    }));
+        },
+    );
 }
 
-fn update_steer_shortcut(app: &AppHandle, update: ShortcutUpdate) {
-    defer_main(app, move |app| {
-        let current = app
-            .state::<Host>()
-            .lock()
+fn update_steer_shortcut(ctx: &IosWindowState, app: &AppHandle, update: ShortcutUpdate) {
+    defer_main(ctx, app, move |ctx, app| {
+        let current = ctx
+            .lock(&app)
             .is_ok_and(|host| host.shortcut_update_is_current(update));
         if !current {
             return;
         }
-        if let Some(window) = app.get_webview_window("main") {
-            set_steer_shortcut_active(&window, update.active);
+        if let Some(window) = app.get_webview_window(&ctx.label) {
+            set_steer_shortcut_active(ctx, &window, update.active);
         }
     });
 }
 
-fn external_target_is_current(app: &AppHandle, capture: ActiveCapture, target: &Url) -> bool {
-    app.state::<Host>()
-        .lock()
+fn external_target_is_current(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    capture: ActiveCapture,
+    target: &Url,
+) -> bool {
+    ctx.lock(app)
         .is_ok_and(|host| host.external_destination(capture, target).is_some())
 }
 
-fn present_external_prompt(app: &AppHandle, capture: ActiveCapture, target: Url) {
-    if !external_target_is_current(app, capture, &target) {
+fn present_external_prompt(
+    ctx: &IosWindowState,
+    app: &AppHandle,
+    capture: ActiveCapture,
+    target: Url,
+) {
+    if !external_target_is_current(ctx, app, capture, &target) {
         return;
     }
-    defer_main(app, move |app| {
-        if !external_target_is_current(&app, capture, &target) {
+    defer_main(ctx, app, move |ctx, app| {
+        if !external_target_is_current(ctx, &app, capture, &target) {
             return;
         }
-        let Some(window) = app.get_webview_window("main") else {
+        let Some(window) = app.get_webview_window(&ctx.label) else {
             return;
         };
         let handle = app.clone();
+        let label = ctx.label.clone();
+        let epoch = ctx.epoch;
         let _ = window.with_webview(move |platform| {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
@@ -1016,7 +1162,10 @@ fn present_external_prompt(app: &AppHandle, capture: ActiveCapture, target: Url)
                 let Some(mtm) = MainThreadMarker::new() else {
                     return;
                 };
-                let admitted = open_handle.state::<Host>().lock().is_ok_and(|mut host| {
+                let Some(ctx) = lookup(&label).filter(|ctx| ctx.epoch == epoch) else {
+                    return;
+                };
+                let admitted = ctx.lock(&open_handle).is_ok_and(|mut host| {
                     host.external_destination(capture, &open_target).is_some()
                         && host.external_launch_gate.admit(Instant::now())
                 });
@@ -1068,10 +1217,10 @@ enum PointerPolicy {
     },
 }
 
-fn update_pointer_policy(payload: &str) {
+fn update_pointer_policy(ctx: &IosWindowState, payload: &str) {
     match serde_json::from_str(payload) {
         Ok(PointerPolicy::Rects { rects }) => {
-            POINTER_PASSTHROUGH_RECTS.set(rects.map(|rects| {
+            ctx.pointer_passthrough_rects.replace(rects.map(|rects| {
                 rects
                     .into_iter()
                     .filter(|rect| {
@@ -1083,7 +1232,8 @@ fn update_pointer_policy(payload: &str) {
         }
         Ok(PointerPolicy::SuppressMenu { duration_ms }) => {
             let duration = Duration::from_millis(duration_ms.clamp(1, 1000));
-            SUPPRESS_CONTEXT_MENU_UNTIL.set(Some(Instant::now() + duration));
+            ctx.suppress_context_menu_until
+                .set(Some(Instant::now() + duration));
         }
         Err(_) => {}
     }
@@ -1127,7 +1277,15 @@ unsafe extern "C-unwind" fn build_menu(
     unsafe {
         let _: () = objc2::msg_send![super(this, parent), buildMenuWithBuilder: builder];
     }
-    if SUPPRESS_CONTEXT_MENU_UNTIL
+    let Some(context) = contexts()
+        .into_iter()
+        .find(|ctx| std::ptr::eq(&*ctx.view, this))
+    else {
+        return;
+    };
+    let ctx = &*context;
+    if ctx
+        .suppress_context_menu_until
         .get()
         .is_some_and(|until| Instant::now() <= until)
         && std::ptr::eq(
@@ -1135,7 +1293,7 @@ unsafe extern "C-unwind" fn build_menu(
             &*UIMenuSystem::contextSystem(this.mtm()),
         )
     {
-        SUPPRESS_CONTEXT_MENU_UNTIL.take();
+        ctx.suppress_context_menu_until.take();
         // SAFETY: UIKit exports these immutable menu identifiers for the process lifetime.
         let identifiers = unsafe {
             [
@@ -1161,8 +1319,8 @@ unsafe extern "C-unwind" fn build_menu(
     }
 }
 
-fn install_window_method() {
-    let Some(window) = main_view().and_then(|view| view.window()) else {
+fn install_window_method(ctx: &IosWindowState) {
+    let Some(window) = ctx.view.window() else {
         return;
     };
     let class = window.class();
@@ -1190,14 +1348,17 @@ unsafe extern "C-unwind" fn send_event(this: &UIWindow, _: Sel, event: &UIEvent)
     let object: &AnyObject = event;
     let presses = object.downcast_ref::<UIPressesEvent>();
     if (presses.is_some() || event.r#type() == UIEventType::Touches)
-        && let Some(view) = main_view()
-        && view
-            .window()
-            .is_some_and(|window| std::ptr::eq(&*window, this))
+        && let Some(context) = contexts().into_iter().find(|ctx| {
+            ctx.view
+                .window()
+                .is_some_and(|window| std::ptr::eq(&*window, this))
+        })
     {
+        let ctx = &*context;
+        let view = &ctx.view;
         let consumed = match presses {
-            Some(presses) => consume_return(this, presses),
-            None => consume_secondary(this, &view, event),
+            Some(presses) => consume_return(ctx, this, presses),
+            None => consume_secondary(ctx, this, view, event),
         };
         if consumed {
             return;
@@ -1215,9 +1376,9 @@ fn unobstructed(window: &UIWindow) -> bool {
         .is_some_and(|controller| controller.presentedViewController().is_none())
 }
 
-fn consume_return(window: &UIWindow, event: &UIPressesEvent) -> bool {
+fn consume_return(ctx: &IosWindowState, window: &UIWindow, event: &UIPressesEvent) -> bool {
     let presses = event.allPresses().allObjects();
-    let swallowed = SWALLOWED_STEER_PRESS.get();
+    let swallowed = ctx.swallowed_steer_press.get();
     let mut tracked_phase = None;
     let mut candidate = None;
     let mut mixed = false;
@@ -1259,30 +1420,35 @@ fn consume_return(window: &UIWindow, event: &UIPressesEvent) -> bool {
     if let Some(phase) = tracked_phase {
         return match phase {
             UIPressPhase::Ended | UIPressPhase::Cancelled => {
-                SWALLOWED_STEER_PRESS.set(0);
+                ctx.swallowed_steer_press.set(0);
                 !mixed
             }
             UIPressPhase::Changed | UIPressPhase::Began => !mixed,
             _ => false,
         };
     }
-    SWALLOWED_STEER_PRESS.set(0);
+    ctx.swallowed_steer_press.set(0);
     if let Some(address) = candidate
         && !mixed
-        && STEER_ACTIVE.get()
+        && ctx.steer_active.get()
         && unobstructed(window)
-        && dispatch_steer_or_submit()
+        && dispatch_steer_or_submit(ctx)
     {
-        SWALLOWED_STEER_PRESS.set(address);
+        ctx.swallowed_steer_press.set(address);
         return true;
     }
     false
 }
 
-fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool {
-    let swallowed = SWALLOWED_SECONDARY_TOUCH.get();
+fn consume_secondary(
+    ctx: &IosWindowState,
+    window: &UIWindow,
+    view: &UIView,
+    event: &UIEvent,
+) -> bool {
+    let swallowed = ctx.swallowed_secondary_touch.get();
     let Some(touches) = event.allTouches().filter(|touches| touches.count() != 0) else {
-        SWALLOWED_SECONDARY_TOUCH.set(0);
+        ctx.swallowed_secondary_touch.set(0);
         return false;
     };
     if swallowed != 0 || touches.count() != 1 {
@@ -1297,18 +1463,18 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
             } else {
                 all_other_stationary &= phase == UITouchPhase::Stationary;
                 if touches.count() > 1 && phase == UITouchPhase::Began {
-                    SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
+                    ctx.suppress_context_menu_until.set(None);
                 }
             }
         }
         if let Some(phase) = matched_phase {
             if matches!(phase, UITouchPhase::Ended | UITouchPhase::Cancelled) {
-                SWALLOWED_SECONDARY_TOUCH.set(0);
+                ctx.swallowed_secondary_touch.set(0);
                 return all_other_stationary;
             }
             return touches.count() == 1;
         }
-        SWALLOWED_SECONDARY_TOUCH.set(0);
+        ctx.swallowed_secondary_touch.set(0);
         if touches.count() != 1 {
             return false;
         }
@@ -1320,29 +1486,36 @@ fn consume_secondary(window: &UIWindow, view: &UIView, event: &UIEvent) -> bool 
         return false;
     }
     if touch.r#type() == UITouchType::IndirectPointer
-        && dispatch_secondary(window, view, event, &touch)
+        && dispatch_secondary(ctx, window, view, event, &touch)
     {
-        SWALLOWED_SECONDARY_TOUCH.set(Retained::as_ptr(&touch) as usize);
+        ctx.swallowed_secondary_touch
+            .set(Retained::as_ptr(&touch) as usize);
         return true;
     }
-    SUPPRESS_CONTEXT_MENU_UNTIL.set(None);
+    ctx.suppress_context_menu_until.set(None);
     false
 }
 
-fn dispatch_secondary(window: &UIWindow, view: &UIView, event: &UIEvent, touch: &UITouch) -> bool {
+fn dispatch_secondary(
+    ctx: &IosWindowState,
+    window: &UIWindow,
+    view: &UIView,
+    event: &UIEvent,
+    touch: &UITouch,
+) -> bool {
     let flags = event.modifierFlags();
     let control = flags.contains(UIKeyModifierFlags::Control);
     let alternate = flags.contains(UIKeyModifierFlags::Alternate);
     let command = flags.contains(UIKeyModifierFlags::Command);
     let secondary = event.buttonMask() == UIEventButtonMask::Secondary
         || (event.buttonMask() == UIEventButtonMask::Primary && control && !alternate && !command);
-    if !secondary || !REMOTE_DOCUMENT.get() || !unobstructed(window) {
+    if !secondary || !ctx.remote_document.get() || !unobstructed(window) {
         return false;
     }
     let Some(app) = STEER_APP.get() else {
         return false;
     };
-    let Some(remote) = app.get_webview_window("main") else {
+    let Some(remote) = app.get_webview_window(&ctx.label) else {
         return false;
     };
     let Some(source) = current_webview_url(view) else {
@@ -1352,7 +1525,7 @@ fn dispatch_secondary(window: &UIWindow, view: &UIView, event: &UIEvent, touch: 
     if !(-0.01..=0.01).contains(&(scroll.zoomScale() - scroll.minimumZoomScale())) {
         return false;
     }
-    if !app.state::<Host>().lock().is_ok_and(|host| {
+    if !ctx.lock(app).is_ok_and(|host| {
         !host.chooser_return_pending
             && host.reload_pending.is_none()
             && host.is_trusted_active_message(true, &source, app.config().build.dev_url.as_ref())
@@ -1364,13 +1537,16 @@ fn dispatch_secondary(window: &UIWindow, view: &UIView, event: &UIEvent, touch: 
     let bounds = view.bounds();
     if !(bounds.min().x..bounds.max().x).contains(&x)
         || !(bounds.min().y..bounds.max().y).contains(&y)
-        || POINTER_PASSTHROUGH_RECTS.with_borrow(|policy| {
-            policy.as_ref().is_none_or(|rects| {
-                rects.iter().any(|&[left, top, w, h]| {
-                    (left..left + w).contains(&x) && (top..top + h).contains(&y)
+        || {
+            ctx.pointer_passthrough_rects
+                .borrow()
+                .as_ref()
+                .is_none_or(|rects| {
+                    rects.iter().any(|&[left, top, w, h]| {
+                        (left..left + w).contains(&x) && (top..top + h).contains(&y)
+                    })
                 })
-            })
-        })
+        }
     {
         return false;
     }
@@ -1382,4 +1558,162 @@ fn dispatch_secondary(window: &UIWindow, view: &UIView, event: &UIEvent, touch: 
         "window.dispatchEvent(new CustomEvent('garcon-native-contextmenu', {{detail:{detail}}}))"
     );
     remote.eval(script).is_ok()
+}
+
+struct WindowGuard<'a> {
+    root: std::sync::MutexGuard<'a, crate::switcher::Switcher>,
+    label: &'a str,
+}
+impl std::ops::Deref for WindowGuard<'_> {
+    type Target = crate::switcher::WindowState;
+    fn deref(&self) -> &Self::Target {
+        &self.root.ios_windows[self.label]
+    }
+}
+impl std::ops::DerefMut for WindowGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.root
+            .ios_windows
+            .get_mut(self.label)
+            .expect("Registered window held under lock")
+    }
+}
+impl IosWindowState {
+    fn lock<'a>(&'a self, app: &'a AppHandle) -> Result<WindowGuard<'a>, ()> {
+        let root = app.state::<Host>().inner().lock().map_err(|_| ())?;
+        if !root.ios_windows.contains_key(&self.label) {
+            return Err(());
+        }
+        Ok(WindowGuard {
+            root,
+            label: &self.label,
+        })
+    }
+}
+
+fn lookup(label: &str) -> Option<Rc<IosWindowState>> {
+    WINDOWS.with_borrow(|windows| windows.get(label).cloned())
+}
+fn contexts() -> Vec<Rc<IosWindowState>> {
+    WINDOWS.with_borrow(|windows| windows.values().cloned().collect())
+}
+pub(crate) fn supports_multiple_scenes() -> bool {
+    static MULTIPLE: OnceLock<bool> = OnceLock::new();
+    MULTIPLE.get().copied().unwrap_or_else(|| {
+        MainThreadMarker::new().is_some_and(|mtm| *MULTIPLE.get_or_init(|| idiom_is_ipad(mtm)))
+    })
+}
+pub(crate) fn scene_persistent_id(scene: &UIScene) -> String {
+    scene.session().persistentIdentifier().to_string()
+}
+fn window_scene_id(view: &UIView) -> Option<String> {
+    Some(scene_persistent_id(&view.window()?.windowScene()?))
+}
+fn focus_window_scene(label: &str) -> bool {
+    let Some(ctx) = lookup(label) else {
+        return false;
+    };
+    let Some(scene) = ctx.view.window().and_then(|window| window.windowScene()) else {
+        return false;
+    };
+    let request = UISceneSessionActivationRequest::requestWithSession(&scene.session());
+    UIApplication::sharedApplication(ctx.view.mtm())
+        .activateSceneSessionForRequest_errorHandler(&request, None);
+    true
+}
+fn destroy_scene(ctx: &IosWindowState) {
+    if let Some(scene) = ctx.view.window().and_then(|window| window.windowScene()) {
+        UIApplication::sharedApplication(ctx.view.mtm())
+            .requestSceneSessionDestruction_options_errorHandler(&scene.session(), None, None);
+    }
+}
+pub(crate) fn request_close_chooser_window(app: &AppHandle, label: &str) -> Result<(), String> {
+    let label = label.to_owned();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let Some(ctx) = lookup(&label) else { return };
+        let target = {
+            let Ok(host) = ctx.lock(&handle) else { return };
+            if !host.chooser_open
+                || host.active_deployment().is_some()
+                || host.root.ios_window_count() < 2
+            {
+                return;
+            }
+            host.root
+                .ios_windows
+                .iter()
+                .filter(|(id, _)| *id != &label)
+                .find_map(|(_, w)| {
+                    host.root
+                        .find_ios_window_for_deployment(w.committed_url.as_ref()?)
+                        .map(|(id, _)| id)
+                })
+        };
+        if let Some(id) = target {
+            focus_window_scene(&id);
+        }
+        destroy_scene(&ctx);
+    })
+    .map_err(|_| "Unable to close chooser.".to_string())
+}
+pub(crate) fn notify_choosers(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for ctx in contexts() {
+            if ctx.lock(&handle).is_ok_and(|host| host.chooser_open) {
+                emit_chooser_update(&ctx, &handle);
+            }
+        }
+    });
+}
+fn attach_scene(ctx: &IosWindowState, app: &AppHandle) -> Option<String> {
+    let id = window_scene_id(&ctx.view);
+    let mut host = ctx.lock(app).ok()?;
+    if host.scene_id.is_none() {
+        host.scene_id = id;
+    }
+    host.scene_id.clone()
+}
+fn persist(ctx: &IosWindowState, app: &AppHandle, url: Option<&Url>) {
+    if attach_scene(ctx, app).is_some()
+        && let Ok(mut host) = app.state::<Host>().lock()
+    {
+        host.persist_ios_scene_url(&ctx.label, url);
+    }
+}
+pub(crate) fn snapshot(app: &AppHandle, label: &str) {
+    if let Some(ctx) = lookup(label)
+        && ctx.remote_document.get()
+    {
+        let url = current_webview_url(&ctx.view);
+        persist(&ctx, app, url.as_ref());
+    }
+}
+fn restore(ctx: &IosWindowState, app: &AppHandle) {
+    let Some(id) = attach_scene(ctx, app) else {
+        return;
+    };
+    if !ctx.restore_pending.replace(false) {
+        return;
+    }
+    let Some(window) = app.get_webview_window(&ctx.label) else {
+        return;
+    };
+    let attempt = app.state::<Host>().lock().ok().and_then(|mut host| {
+        host.begin_ios_restore(&ctx.label, &id, app.config().build.dev_url.as_ref())
+    });
+    if let Some((attempt, target, generation)) = attempt {
+        if window.navigate(target).is_ok() {
+            arm_connection_timeout(app, &ctx.label, attempt, generation);
+        } else {
+            ctx.view.setHidden(false);
+            if let Ok(mut host) = ctx.lock(app) {
+                host.timeout_single_webview_attempt(attempt, generation);
+            }
+        }
+        emit_chooser_update(ctx, app);
+    } else {
+        ctx.view.setHidden(false);
+    }
 }

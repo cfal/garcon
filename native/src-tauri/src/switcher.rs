@@ -100,8 +100,33 @@ pub(crate) fn window_id(label: &str) -> Option<u64> {
     label.strip_prefix("server-")?.parse().ok()
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) type IosWebviewState = WindowState;
+
 pub(crate) struct Switcher {
     pub selection: Result<ServerSelection, String>,
+    desktop: WindowState,
+    #[cfg(any(target_os = "ios", test))]
+    pub ios_windows: BTreeMap<String, IosWebviewState>,
+}
+
+impl std::ops::Deref for Switcher {
+    type Target = WindowState;
+    fn deref(&self) -> &WindowState {
+        &self.desktop
+    }
+}
+impl std::ops::DerefMut for Switcher {
+    fn deref_mut(&mut self) -> &mut WindowState {
+        &mut self.desktop
+    }
+}
+
+pub(crate) struct WindowState {
+    #[cfg(any(target_os = "ios", test))]
+    pub scene_id: Option<String>,
+    #[cfg(any(target_os = "ios", test))]
+    pub termination_history: Option<std::time::Instant>,
     pub generation: u64,
     next_window_id: u64,
     pub windows: BTreeMap<u64, ServerWindow>,
@@ -136,6 +161,31 @@ impl Switcher {
     pub(crate) fn new(selection: Result<ServerSelection, String>) -> Self {
         Self {
             selection,
+            desktop: WindowState::new(),
+            #[cfg(any(target_os = "ios", test))]
+            ios_windows: BTreeMap::new(),
+        }
+    }
+    pub(crate) fn for_window(&mut self, label: &str) -> Result<&mut WindowState, String> {
+        #[cfg(target_os = "ios")]
+        return self
+            .ios_windows
+            .get_mut(label)
+            .ok_or_else(|| "Window closed.".into());
+        #[cfg(not(target_os = "ios"))]
+        {
+            let _ = label;
+            Ok(&mut self.desktop)
+        }
+    }
+}
+impl WindowState {
+    fn new() -> Self {
+        Self {
+            #[cfg(any(target_os = "ios", test))]
+            scene_id: None,
+            #[cfg(any(target_os = "ios", test))]
+            termination_history: None,
             generation: 0,
             next_window_id: 0,
             windows: BTreeMap::new(),
@@ -704,8 +754,11 @@ impl Switcher {
         CommittedPageLoadOutcome::default()
     }
 
-    pub(crate) fn choices(&self, mode: ConnectionMode) -> Result<ServerChoices, String> {
-        let selection = self.selection.as_ref().map_err(Clone::clone)?;
+    fn choices_for(
+        &self,
+        selection: &ServerSelection,
+        mode: ConnectionMode,
+    ) -> Result<ServerChoices, String> {
         let current = self.chooser_source.and_then(|id| self.windows.get(&id));
         Ok(ServerChoices {
             generation: self.generation,
@@ -723,7 +776,12 @@ impl Switcher {
         }
         Ok(())
     }
-
+}
+impl Switcher {
+    pub(crate) fn choices(&self, mode: ConnectionMode) -> Result<ServerChoices, String> {
+        self.desktop
+            .choices_for(self.selection.as_ref().map_err(Clone::clone)?, mode)
+    }
     pub(crate) fn begin(
         &mut self,
         generation: u64,
@@ -747,7 +805,8 @@ impl Switcher {
             None,
         ))
     }
-
+}
+impl WindowState {
     pub(crate) fn begin_reload(
         &mut self,
         source: u64,
@@ -856,7 +915,8 @@ impl Switcher {
         self.chooser_open = true;
         true
     }
-
+}
+impl Switcher {
     pub(crate) fn cancel_chooser(
         &mut self,
         generation: u64,
@@ -872,7 +932,8 @@ impl Switcher {
         self.chooser_open = false;
         Ok(target)
     }
-
+}
+impl WindowState {
     pub(crate) fn cancel_target(&self) -> Option<u64> {
         [self.chooser_source, self.focused_window]
             .into_iter()
@@ -911,6 +972,186 @@ impl Switcher {
         false
     }
 }
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) enum Termination {
+    ReloadActive {
+        capture: SingleWebviewCapture,
+        target: Url,
+    },
+    ReturnToLauncher {
+        generation: u64,
+        document_generation: u64,
+    },
+}
+#[cfg(any(target_os = "ios", test))]
+impl Switcher {
+    pub(crate) fn register_ios_window(&mut self, label: &str, scene_id: Option<String>) {
+        let mut window = WindowState::new();
+        window.scene_id = scene_id;
+        self.ios_windows.insert(label.into(), window);
+    }
+    pub(crate) fn unregister_ios_window(&mut self, label: &str) {
+        self.ios_windows.remove(label);
+    }
+    pub(crate) fn ios_window_count(&self) -> usize {
+        self.ios_windows.len()
+    }
+    pub(crate) fn ios_choices(&self, label: &str, multiple: bool) -> Result<ServerChoices, String> {
+        let window = self.ios_windows.get(label).ok_or("Window closed.")?;
+        let mut choices = window.choices_for(
+            self.selection.as_ref().map_err(Clone::clone)?,
+            ConnectionMode::SingleWebview,
+        )?;
+        choices.can_cancel = multiple
+            && self.ios_window_count() > 1
+            && window.chooser_open
+            && window.active_deployment().is_none();
+        Ok(choices)
+    }
+    pub(crate) fn find_ios_window_for_deployment(
+        &self,
+        url: &Url,
+    ) -> Option<(String, Option<String>)> {
+        self.ios_windows.iter().find_map(|(label, w)| {
+            w.active_committed_deployment()?
+                .1
+                .allows(url)
+                .then(|| (label.clone(), w.scene_id.clone()))
+        })
+    }
+    pub(crate) fn begin_ios(
+        &mut self,
+        label: &str,
+        generation: u64,
+        deployment: Deployment,
+        name: Option<String>,
+    ) -> Result<(u64, u64), String> {
+        let w = self.ios_windows.get_mut(label).ok_or("Window closed.")?;
+        w.check_generation(generation)?;
+        let name = self
+            .selection
+            .as_mut()
+            .map_err(|e| e.clone())?
+            .select_named(&deployment, name)?;
+        let url = deployment.url().clone();
+        let id = w.start_attempt(
+            ConnectionTarget {
+                server: ServerWindow {
+                    deployment,
+                    name,
+                    titlebar_hidden: false,
+                },
+                url,
+                placement: None,
+            },
+            None,
+        );
+        Ok((id, w.generation))
+    }
+    pub(crate) fn begin_ios_restore(
+        &mut self,
+        label: &str,
+        scene_id: &str,
+        dev_url: Option<&Url>,
+    ) -> Option<(u64, Url, u64)> {
+        let w = self.ios_windows.get_mut(label)?;
+        if w.scene_id.as_deref() != Some(scene_id)
+            || w.active_deployment().is_some()
+            || !w.chooser_open
+        {
+            return None;
+        }
+        let saved = self.selection.as_ref().ok()?.saved_scene(scene_id)?;
+        let deployment = Deployment::parse(&saved.deployment_url).ok()?;
+        if crate::platform::is_reserved_launcher_origin(deployment.url(), dev_url) {
+            return None;
+        }
+        let target = Url::parse(&saved.last_url)
+            .ok()
+            .filter(|url| deployment.allows(url))
+            .unwrap_or_else(|| deployment.url().clone());
+        let id = w.start_attempt(
+            ConnectionTarget {
+                server: ServerWindow {
+                    deployment,
+                    name: saved.name.clone(),
+                    titlebar_hidden: false,
+                },
+                url: target.clone(),
+                placement: None,
+            },
+            None,
+        );
+        Some((id, target, w.generation))
+    }
+    pub(crate) fn persist_ios_scene_url(&mut self, label: &str, url: Option<&Url>) {
+        let Some(w) = self.ios_windows.get(label) else {
+            return;
+        };
+        if w.chooser_return_pending {
+            return;
+        }
+        let Some((id, d, _)) = w.active_committed_deployment() else {
+            return;
+        };
+        let (Some(scene), Ok(selection)) = (&w.scene_id, &mut self.selection) else {
+            return;
+        };
+        let Some(target) =
+            url.filter(|url| d.allows(url) && w.provisional_url.as_ref() != Some(*url))
+        else {
+            return;
+        };
+
+        let name = w.windows[&id].name.clone();
+        if selection
+            .saved_scene(scene)
+            .is_some_and(|saved| saved.deployment_url == d.url().as_str() && saved.name == name)
+        {
+            let _ = selection.update_scene_url(scene, &d, target);
+        } else {
+            let _ = selection.save_scene(scene, &d, target, name);
+        }
+    }
+    pub(crate) fn forget_ios_scene(&mut self, label: &str) -> Result<(), String> {
+        if let Some(id) = self
+            .ios_windows
+            .get(label)
+            .and_then(|w| w.scene_id.as_deref())
+        {
+            self.selection
+                .as_mut()
+                .map_err(|e| e.clone())?
+                .remove_scene(id)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn handle_ios_content_process_terminate(
+        &mut self,
+        label: &str,
+        now: std::time::Instant,
+    ) -> Option<Termination> {
+        let w = self.ios_windows.get_mut(label)?;
+        let rapid = w
+            .termination_history
+            .replace(now)
+            .is_some_and(|last| now.saturating_duration_since(last).as_secs() < 15);
+        if !rapid
+            && !w.chooser_return_pending
+            && let Some(target) = w.reload_target(None)
+            && let Some(capture) = w.start_reload(target.clone())
+        {
+            return Some(Termination::ReloadActive { capture, target });
+        }
+        let (generation, document_generation) = w.reset_single_webview_to_launcher();
+        Some(Termination::ReturnToLauncher {
+            generation,
+            document_generation,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,6 +1175,95 @@ mod tests {
             .unwrap();
         host.handle_committed_page_load(&Url::parse(url).unwrap(), None);
         id
+    }
+
+    #[test]
+    fn ios_scene_restore_survives_disconnect_and_rejects_reserved_or_wrong_scenes() {
+        let (mut host, dir) = fixture("scene-restore");
+        host.register_ios_window("main", Some("one".into()));
+        let d = Deployment::parse("https://a.test/m/").unwrap();
+        let chat = d.url().join("chat/9").unwrap();
+        host.begin_ios("main", 0, d.clone(), Some("First".into()))
+            .unwrap();
+        host.ios_windows
+            .get_mut("main")
+            .unwrap()
+            .handle_committed_page_load(d.url(), None);
+        host.persist_ios_scene_url("main", Some(&chat));
+        assert_eq!(
+            host.find_ios_window_for_deployment(&chat),
+            Some(("main".into(), Some("one".into())))
+        );
+        host.unregister_ios_window("main");
+        host.register_ios_window("ios-2", Some("one".into()));
+        assert!(host.begin_ios_restore("ios-2", "other", None).is_none());
+        if tauri::is_dev() {
+            assert!(
+                host.begin_ios_restore("ios-2", "one", Some(d.url()))
+                    .is_none()
+            );
+        }
+        let (id, target, generation) = host.begin_ios_restore("ios-2", "one", None).unwrap();
+        assert_eq!(target, chat);
+        let w = host.ios_windows.get_mut("ios-2").unwrap();
+        assert!(w.timeout_single_webview_attempt(id, generation));
+        let next = w.retry_attempt(id).unwrap();
+        assert_eq!(w.attempt(next).unwrap().target.url, target);
+        w.cancel_attempt(next).unwrap();
+        host.forget_ios_scene("ios-2").unwrap();
+        assert!(host.begin_ios_restore("ios-2", "one", None).is_none());
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ios_crash_recovery_and_chooser_admission_are_isolated() {
+        let (mut host, dir) = fixture("scene-isolation");
+        host.register_ios_window("main", Some("a".into()));
+        assert!(!host.ios_choices("main", true).unwrap().can_cancel);
+        host.register_ios_window("ios-2", Some("b".into()));
+        assert!(host.ios_choices("main", true).unwrap().can_cancel);
+        assert!(!host.ios_choices("main", false).unwrap().can_cancel);
+        let d = Deployment::parse("https://a.test/m/").unwrap();
+        host.begin_ios("main", 0, d.clone(), None).unwrap();
+        assert!(!host.ios_choices("main", true).unwrap().can_cancel);
+        host.ios_windows
+            .get_mut("main")
+            .unwrap()
+            .handle_committed_page_load(d.url(), None);
+        host.begin_ios(
+            "ios-2",
+            0,
+            Deployment::parse("https://b.test/").unwrap(),
+            None,
+        )
+        .unwrap();
+        let now = std::time::Instant::now();
+        let Some(Termination::ReloadActive { capture, target }) =
+            host.handle_ios_content_process_terminate("main", now)
+        else {
+            panic!()
+        };
+        assert_eq!(target, *d.url());
+        assert_eq!(host.ios_windows["main"].generation, capture.generation);
+        let Some(Termination::ReturnToLauncher {
+            generation,
+            document_generation,
+        }) = host.handle_ios_content_process_terminate("main", now)
+        else {
+            panic!()
+        };
+        assert!(
+            host.ios_windows["main"]
+                .termination_recovery_is_current(generation, document_generation)
+        );
+        assert!(host.ios_windows["ios-2"].attempt.is_some());
+        assert!(matches!(
+            host.handle_ios_content_process_terminate("ios-2", now),
+            Some(Termination::ReturnToLauncher { .. })
+        ));
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -65,7 +65,21 @@ final class LauncherTests: XCTestCase {
         reload.tap()
         let back = app.buttons["Return from reload"]
         waitForEnabled(back, timeout: 15)
-        back.tap()
+        app.terminate()
+        app.launch()
+        let restoredFixture = app.buttons["Restored fixture"]
+        waitForEnabled(restoredFixture, timeout: 20)
+        restoredFixture.tap()
+        if isIPad {
+            waitForEnabled(submit, timeout: 15)
+            let dismiss = app.buttons["Cancel"]
+            waitForEnabled(dismiss, timeout: 15)
+            dismiss.tap()
+            XCTAssertTrue(dismiss.waitForNonExistence(timeout: 15))
+            let close = app.buttons["Close window"]
+            waitForEnabled(close, timeout: 15)
+            close.tap()
+        }
         waitForEnabled(submit, timeout: 15)
         app.terminate()
         app.launch()

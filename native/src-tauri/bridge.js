@@ -1,4 +1,4 @@
-((titlebarHidden, singleWebview = false, devOrigin = null) => {
+((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false) => {
   if (window.top !== window) return;
   const localLauncher = window.location.protocol === 'tauri:'
     ? window.location.hostname === 'localhost' && window.location.port === ''
@@ -26,6 +26,9 @@
       },
     }),
   };
+  if (canCloseWindow) {
+    host.closeWindow = () => { window.location.assign('garcon-host://close-window/'); };
+  }
   if (singleWebview) {
     let steerShortcutActive = false;
     let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: false, softwareHeight: 0 });

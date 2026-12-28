@@ -1,5 +1,5 @@
 #[cfg(desktop)]
-use crate::platform::{CHOOSER_REQUEST, READY_REQUEST, RELOAD_REQUEST};
+use crate::platform::{CHOOSER_REQUEST, CLOSE_WINDOW_REQUEST, READY_REQUEST, RELOAD_REQUEST};
 #[cfg(desktop)]
 use crate::switcher::window_label;
 use crate::{
@@ -31,8 +31,17 @@ fn dispatch_chooser_request(host: &Host, id: u64, dispatch: impl FnOnce(u64, boo
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
+fn registered_launcher(host: &Switcher, label: &str) -> bool {
+    (label == "main" || label.starts_with("ios-")) && host.ios_windows.contains_key(label)
+}
+
 fn launcher(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
+    #[cfg(target_os = "ios")]
+    let allowed = registered_launcher(&*locked(window.state::<Host>().inner())?, window.label());
+    #[cfg(not(target_os = "ios"))]
+    let allowed = window.label() == "main";
+    if !allowed {
         return Err("Only the host chooser can open servers.".into());
     }
     Ok(())
@@ -44,6 +53,12 @@ pub(crate) fn server_choices(
     host: tauri::State<'_, Host>,
 ) -> Result<ServerChoices, String> {
     launcher(&window)?;
+    #[cfg(target_os = "ios")]
+    return locked(host.inner())?.ios_choices(
+        window.label(),
+        crate::ios_webview::supports_multiple_scenes(),
+    );
+    #[cfg(not(target_os = "ios"))]
     locked(host.inner())?.choices(connection_mode(std::env::consts::OS))
 }
 
@@ -56,11 +71,16 @@ pub(crate) fn remove_recent(
 ) -> Result<(), String> {
     launcher(&window)?;
     let mut host = locked(host.inner())?;
-    host.check_generation(generation)?;
+    host.for_window(window.label())?
+        .check_generation(generation)?;
     host.selection
         .as_mut()
         .map_err(|error| error.clone())?
-        .remove_recent(&url)
+        .remove_recent(&url)?;
+    drop(host);
+    #[cfg(target_os = "ios")]
+    crate::ios_webview::notify_choosers(window.app_handle());
+    Ok(())
 }
 
 #[tauri::command]
@@ -72,6 +92,19 @@ pub(crate) fn cancel_chooser(
     launcher(&window)?;
     let mode = connection_mode(std::env::consts::OS);
     if mode == ConnectionMode::SingleWebview {
+        #[cfg(target_os = "ios")]
+        {
+            let choices = locked(host.inner())?.ios_choices(
+                window.label(),
+                crate::ios_webview::supports_multiple_scenes(),
+            )?;
+            if choices.generation == generation && choices.can_cancel {
+                return crate::ios_webview::request_close_chooser_window(
+                    window.app_handle(),
+                    window.label(),
+                );
+            }
+        }
         return Err("The single server window cannot be cancelled.".into());
     }
     let target = locked(host.inner())?.cancel_chooser(generation, mode)?;
@@ -87,6 +120,7 @@ pub(crate) fn cancel_chooser(
     Ok(())
 }
 
+#[cfg(any(test, not(target_os = "ios")))]
 fn begin_single_webview(
     host: &mut Switcher,
     generation: u64,
@@ -116,14 +150,27 @@ pub(crate) async fn connect_server(
     let deployment = Deployment::parse(&url)?;
     let (id, attempt_generation) = if mode == ConnectionMode::SingleWebview {
         let mut host = locked(app.state::<Host>().inner())?;
-        let id = begin_single_webview(
-            &mut host,
-            generation,
-            deployment.clone(),
-            name,
-            app.config().build.dev_url.as_ref(),
-        )?;
-        (id, host.generation)
+        #[cfg(target_os = "ios")]
+        {
+            if crate::platform::is_reserved_launcher_origin(
+                deployment.url(),
+                app.config().build.dev_url.as_ref(),
+            ) {
+                return Err("The selected URL is reserved for the Garcon launcher.".into());
+            }
+            host.begin_ios(window.label(), generation, deployment.clone(), name)?
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let id = begin_single_webview(
+                &mut host,
+                generation,
+                deployment.clone(),
+                name,
+                app.config().build.dev_url.as_ref(),
+            )?;
+            (id, host.generation)
+        }
     } else {
         (
             locked(app.state::<Host>().inner())?.begin(generation, deployment.clone(), name)?,
@@ -137,7 +184,12 @@ pub(crate) async fn connect_server(
         if result.is_ok() {
             #[cfg(target_os = "ios")]
             {
-                crate::ios_webview::arm_connection_timeout(&app, id, attempt_generation);
+                crate::ios_webview::arm_connection_timeout(
+                    &app,
+                    window.label(),
+                    id,
+                    attempt_generation,
+                );
             }
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
@@ -145,6 +197,7 @@ pub(crate) async fn connect_server(
             ));
         } else {
             let _ = locked(app.state::<Host>().inner())?
+                .for_window(window.label())?
                 .cancel_attempt_if_current(id, attempt_generation);
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
@@ -177,6 +230,7 @@ pub(crate) fn retry_connection(
     if mode == ConnectionMode::SingleWebview {
         let (id, target, generation) = {
             let mut host = locked(app.state::<Host>().inner())?;
+            let host = host.for_window(window.label())?;
             let id = host.retry_attempt(id)?;
             let target = host.attempt(id)?.target.url.clone();
             (id, target, host.generation)
@@ -186,11 +240,13 @@ pub(crate) fn retry_connection(
             .map_err(|_| "Unable to retry the server.".to_string());
         if result.is_ok() {
             #[cfg(target_os = "ios")]
-            crate::ios_webview::arm_connection_timeout(&app, id, generation);
+            crate::ios_webview::arm_connection_timeout(&app, window.label(), id, generation);
             #[cfg(not(target_os = "ios"))]
             let _ = generation;
         } else {
-            locked(app.state::<Host>().inner())?.cancel_attempt(id)?;
+            locked(app.state::<Host>().inner())?
+                .for_window(window.label())?
+                .cancel_attempt(id)?;
         }
         let _ = window.eval(format!(
             "window.dispatchEvent(new Event('{}'));",
@@ -216,7 +272,9 @@ pub(crate) fn cancel_connection(
     launcher(&window)?;
     let mode = connection_mode(std::env::consts::OS);
     if mode == ConnectionMode::SingleWebview {
-        let cancelled = locked(app.state::<Host>().inner())?.cancel_single_webview_attempt(id)?;
+        let cancelled = locked(app.state::<Host>().inner())?
+            .for_window(window.label())?
+            .cancel_single_webview_attempt(id)?;
         if cancelled {
             #[cfg(target_os = "ios")]
             crate::ios_webview::stop_loading(&window);
@@ -322,11 +380,17 @@ pub(crate) fn open_remote(app: &tauri::AppHandle, id: u64) -> Result<(), String>
     .decorations(!server.titlebar_hidden)
     .disable_drag_drop_handler()
     .initialization_script(format!(
-        "{}({});",
+        "{}({}, false, null, true);",
         include_str!("../bridge.js"),
         server.titlebar_hidden
     ))
     .on_navigation(move |destination| {
+        if destination.as_str() == CLOSE_WINDOW_REQUEST {
+            if let Some(window) = navigation_app.get_webview_window(&window_label(id)) {
+                let _ = window.close();
+            }
+            return false;
+        }
         if destination.as_str() == READY_REQUEST {
             crate::loading::ready(&navigation_app, id);
             return false;
@@ -562,6 +626,18 @@ pub(crate) fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 mod tests {
     use super::*;
     use crate::switcher::ServerWindow;
+
+    #[test]
+    fn ios_launcher_commands_require_a_live_registered_label() {
+        let mut host = Switcher::new(Err("No settings".into()));
+        for label in ["main", "ios-2", "server-2"] {
+            assert!(!registered_launcher(&host, label));
+            host.register_ios_window(label, None);
+            assert_eq!(registered_launcher(&host, label), label != "server-2");
+            host.unregister_ios_window(label);
+            assert!(!registered_launcher(&host, label));
+        }
+    }
 
     #[test]
     fn chooser_dispatch_releases_its_lock_before_synchronous_presentation() {

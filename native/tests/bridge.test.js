@@ -27,7 +27,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     hostname: location.hostname,
     port: location.port,
   };
-  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)});`, { window });
+  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview});`, { window });
   return {
     window, destinations, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
@@ -87,6 +87,7 @@ test('bridge handler name and navigation sentinels match the Rust host constants
   expect(iosHost).toContain('const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";');
   expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
   for (const [name, url] of [
+    ['CLOSE_WINDOW_REQUEST', 'garcon-host://close-window/'],
     ['CHOOSER_REQUEST', 'garcon-host://switch-server/'],
     ['RELOAD_REQUEST', 'garcon-host://reload-server/'],
     ['READY_REQUEST', 'garcon-host://page-ready/'],
@@ -255,4 +256,15 @@ test('native secondary clicks dispatch a DOM context menu at the hit target with
     expect(events[1].target).toBe(document.body);
     expect(events[1]).toMatchObject({ altKey: true, metaKey: true });
   } finally { await window.happyDOM.close(); }
+});
+
+test('close window is available to desktop and iPad remote pages only', () => {
+  for (const options of [{}, { singleWebview: true, canCloseWindow: true }]) {
+    const { window, destinations } = fixture(false, false, options);
+    expect(window.__GARCON_NATIVE__.version).toBe(1);
+    window.__GARCON_NATIVE__.closeWindow();
+    expect(destinations).toEqual(['garcon-host://close-window/']);
+  }
+  expect(fixture(false, false, { singleWebview: true }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
+  expect(fixture(false, false, { singleWebview: true, canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();
 });

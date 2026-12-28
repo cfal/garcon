@@ -62,7 +62,7 @@ test('privacy manifest declares no tracking or collection and only file timestam
 test('iPad metadata permits multitasking and all interface orientations', withPlist('Info.plist', dict => {
   const scene = following(dict, 'UIApplicationSceneManifest', 'dict');
   expect(scene.children.length).toBe(2);
-  following(scene, 'UIApplicationSupportsMultipleScenes', 'false');
+  following(scene, 'UIApplicationSupportsMultipleScenes', 'true');
   following(dict, 'UIApplicationSupportsIndirectInputEvents', 'true');
   following(dict, 'UIRequiresFullScreen', 'false');
   const orientations = following(dict, 'UISupportedInterfaceOrientations~ipad', 'array');
@@ -81,7 +81,7 @@ test('only the bundled launcher receives narrowly enumerated native permissions'
   expect(config.app.security.capabilities).toEqual(['launcher']);
   expect(capability.remote).toBeUndefined();
   expect(capability.local).toBe(true);
-  expect(capability.windows).toEqual(['main']);
+  expect(capability.windows).toEqual(['main', 'ios-*']);
   expect(capability.permissions).toEqual(['allow-server-choices', 'allow-connect-server', 'allow-cancel-chooser', 'allow-remove-recent', 'allow-retry-connection', 'allow-cancel-connection', 'allow-show-connection']);
   expect(read('../src-tauri/build.rs')).toContain('AppManifest::new().commands');
 });
@@ -106,16 +106,20 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toContain('.on_web_content_process_terminate(');
   expect(lib).toMatch(/#\[cfg\(desktop\)\]\s+let chooser = chooser\.inner_size\(520\.0, 720\.0\)/);
   expect(ios).toContain('handle_content_process_terminate');
-  expect(ios).toContain('reset_single_webview_to_launcher');
+  expect(ios).toContain('handle_ios_content_process_terminate');
+  expect(lib).toContain('requested_by_scene_identifier');
+  expect(ios).toContain('requestSceneSessionDestruction_options_errorHandler');
+  expect(ios).toContain('UISceneSessionActivationRequest::requestWithSession');
+  expect(ios).toContain('activateSceneSessionForRequest_errorHandler');
   expect(ios).toContain('colorWithDynamicProvider');
   expect(ios).toContain('244.0 / 255.0');
   expect(ios).toContain('20.0 / 255.0');
   expect(ios).toContain('parent.setBackgroundColor');
   expect(ios).not.toContain('contentInsetAdjustmentBehavior');
   const navigation = ios.split('fn handle_navigation')[1].split('fn launcher_url')[0];
-  expect(navigation).toMatch(/is_local_launcher_url\(url, dev_url\)[\s\S]*None[\s\S]*window\.url\(\)/);
+  expect(navigation).toMatch(/is_local_launcher_url\(url, dev_url\)[\s\S]*None[\s\S]*current_webview_url\(&ctx.view\)/);
   const termination = ios.split('fn handle_content_process_terminate')[1].split('fn navigate_to_launcher')[0];
-  expect(termination).toMatch(/reset_single_webview_to_launcher\(\)[\s\S]*set_steer_shortcut_active\(&window, false\)[\s\S]*defer_main/);
+  expect(termination).toMatch(/handle_ios_content_process_terminate[\s\S]*set_steer_shortcut_active\(ctx, &window, false\)[\s\S]*ReloadActive[\s\S]*defer_main/);
   expect(termination).toContain('termination_recovery_is_current');
   expect(termination).not.toContain('emit_chooser_update');
   expect(termination).not.toContain('.url()');
@@ -148,7 +152,7 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('#[link(name = "GameController", kind = "framework")]');
   expect(lib).toMatch(/RunEvent::ExitRequested\s*\{\s*code: None, api, \.\.\s*\} => api\.prevent_exit\(\)/);
   expect(lib).toContain('RunEvent::SceneRequested');
-  expect(lib).toContain('ios_webview::handle_window_destroyed(&handle)');
+  expect(lib).toContain('ios_webview::handle_window_destroyed(&handle, &label)');
   expect(ios).toContain("static GCKeyboardDidConnectNotification: &'static NSNotificationName");
   expect(ios).toContain('current_webview_url');
   expect(ios).toContain('minimumZoomScale()');
@@ -201,6 +205,10 @@ test('iOS simulator fixture exercises bridge denial and timeout recovery without
   expect(smoke).toContain("internals.invoke('server_choices')");
   expect(smoke).toContain('lifecycle.requestReload');
   expect(smoke).toContain('requestServerChooser');
+  expect(smoke).toContain('typeof host.closeWindow');
+  expect(tests).toContain('if isIPad');
+  expect(tests).toContain('Restored fixture');
+  expect(tests).toContain('Close window');
   expect(smoke).toContain('return new Promise(() => {})');
   expect(smoke).toContain('stalledRequests >= 2');
   expect(smoke).toContain("'-resultBundlePath', bundle");

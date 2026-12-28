@@ -2,6 +2,15 @@ use crate::deployment::Deployment;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedScene {
+    pub deployment_url: String,
+    pub last_url: String,
+    pub name: Option<String>,
+    updated_at: u64,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SavedSelection {
@@ -10,6 +19,10 @@ struct SavedSelection {
     recents: Option<Vec<String>>,
     #[serde(default)]
     names: BTreeMap<String, String>,
+    #[serde(default)]
+    scenes: BTreeMap<String, SavedScene>,
+    #[serde(default)]
+    scene_clock: u64,
 }
 
 #[derive(Serialize)]
@@ -132,6 +145,7 @@ impl ServerSelection {
             mounts,
             recents: Some(recents),
             names,
+            ..self.saved.clone()
         };
         self.persist(candidate)?;
         Ok(name)
@@ -150,9 +164,104 @@ impl ServerSelection {
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
+impl ServerSelection {
+    pub(crate) fn saved_scene(&self, id: &str) -> Option<&SavedScene> {
+        self.saved.scenes.get(id)
+    }
+    pub(crate) fn save_scene(
+        &mut self,
+        id: &str,
+        deployment: &Deployment,
+        url: &url::Url,
+        name: Option<String>,
+    ) -> Result<(), String> {
+        if id.is_empty() || !deployment.allows(url) {
+            return Err("Invalid scene destination.".into());
+        }
+        let mut candidate = self.saved.clone();
+        candidate.scene_clock = candidate
+            .scene_clock
+            .checked_add(1)
+            .ok_or("Scene clock exhausted.")?;
+        candidate.scenes.insert(
+            id.into(),
+            SavedScene {
+                deployment_url: deployment.url().to_string(),
+                last_url: url.to_string(),
+                name,
+                updated_at: candidate.scene_clock,
+            },
+        );
+        while candidate.scenes.len() > 32 {
+            if let Some(oldest) = candidate
+                .scenes
+                .iter()
+                .min_by_key(|(_, v)| v.updated_at)
+                .map(|(k, _)| k.clone())
+            {
+                candidate.scenes.remove(&oldest);
+            }
+        }
+        self.persist(candidate)
+    }
+    pub(crate) fn update_scene_url(
+        &mut self,
+        id: &str,
+        deployment: &Deployment,
+        url: &url::Url,
+    ) -> Result<(), String> {
+        let Some(saved) = self.saved_scene(id) else {
+            return Ok(());
+        };
+        if saved.deployment_url != deployment.url().as_str()
+            || !deployment.allows(url)
+            || saved.last_url == url.as_str()
+        {
+            return Ok(());
+        }
+        self.save_scene(id, deployment, url, saved.name.clone())
+    }
+    pub(crate) fn remove_scene(&mut self, id: &str) -> Result<(), String> {
+        let mut candidate = self.saved.clone();
+        if candidate.scenes.remove(id).is_none() {
+            return Ok(());
+        }
+        self.persist(candidate)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_routes_are_bounded_atomic_and_mount_scoped() {
+        let dir = std::env::temp_dir().join(format!("garcon-scenes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.json");
+        std::fs::write(&path, r#"{"mounts":{}}"#).unwrap();
+        let mut selection = ServerSelection::load(path.clone()).unwrap();
+        let d = Deployment::parse("https://a.test/m/").unwrap();
+        for i in 0..33 {
+            selection
+                .save_scene(&i.to_string(), &d, d.url(), None)
+                .unwrap();
+        }
+        assert!(selection.saved_scene("0").is_none());
+        let chat = d.url().join("chat").unwrap();
+        selection.update_scene_url("1", &d, &chat).unwrap();
+        let escaped = d.url().join("/outside").unwrap();
+        assert!(selection.save_scene("1", &d, &escaped, None).is_err());
+        selection.update_scene_url("1", &d, &escaped).unwrap();
+        drop(selection);
+        let mut selection = ServerSelection::load(path).unwrap();
+        assert_eq!(selection.saved_scene("1").unwrap().last_url, chat.as_str());
+        selection.remove_scene("1").unwrap();
+        assert!(selection.saved_scene("1").is_none());
+        drop(selection);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn persists_names_and_allows_clearing_them_without_forgetting_mounts() {

@@ -12,7 +12,7 @@ executor is local to that server, not the phone or desktop client.
 host disables server connections. Android's navigation callback does not cover
 POST forms or their method-preserving redirects. A tested native request guard
 is required before enabling remote pages. **iOS retains its confined
-single-WebView connection flow** and adds an in-session server switcher, reload,
+per-scene WebView connection flow** and adds an in-session server switcher, reload,
 and confirmation-gated external links through the associated app or default
 browser. Its iPad keyboard integration uses
 public UIKit APIs to suppress the input accessory and shortcut bars and to
@@ -255,16 +255,12 @@ Windows, macOS, or mobile interaction correctness.
   Failed connection attempts do not show success, and routine reconnects do not
   repeat the toast. This uses the existing web notification surface, not another
   privileged window. Ordinary browsers are unchanged.
-- iOS navigates the original launcher WebView to the selected deployment and
-  injects the same narrow chooser/lifecycle adapter without titlebar controls.
-  **Open server** stages a return to the local launcher while preserving the
-  active deployment until the launcher actually commits, so a failed dispatch or
-  a five-second commit timeout can be retried without losing the page. Successful
-  launcher commit clears only the active deployment, preserves saved recents,
-  and invalidates stale generations.
-  **Reload** keeps the current allowed URL and falls back to the deployment base
-  URL if the native URL is unavailable or out of scope. Neither action grants
-  remote Tauri IPC permissions. Cancel is unavailable for the single iOS window.
+- Each iOS scene owns a WebView. On iPad, **Open server** opens a new chooser
+  and **Cancel** returns to an existing scene. The version 1 bridge exposes
+  `closeWindow()` on iPad and desktop. Closing the last iPad server or switching
+  on iPhone returns to the chooser in place. Remote pages have no native IPC grants.
+  Scene identifiers retain up to 32 server bindings and in-mount routes across
+  background disconnects. Explicit close removes the binding and keeps recents.
   Android connections remain disabled independently.
 - Opening never closes or replaces another server window. Each window has its own
   deployment-bound navigation and external-link checks. Closing one window leaves
@@ -358,7 +354,7 @@ refreshes these states while preserving the visible form's edited URL and name.
 External prompts and keyboard activation require that committed deployment, never a provisional
 `WKWebView.URL`.
 
-**Open server** starts a staged launcher return and finalizes only when a local
+On iPhone, **Open server** starts a staged launcher return and finalizes only when a local
 launcher route commits. Staging preserves the current desired shortcut without
 inventing a document commit. Its five-second timeout is fenced by both deployment
 and document generations, restores the latest desired shortcut state, and leaves
@@ -415,7 +411,7 @@ a target URL or another window ID. Readiness can reveal only the current candida
 These requests share the WebView-level, not frame-authenticated, caller model;
 a subframe may request a reload of its own containing window or advisory readiness.
 No saved data or navigation authority is returned.
-On iOS, the chooser request stages a launcher return while retaining the active
+On iPhone, the chooser request stages a launcher return while retaining the active
 in-memory deployment. A failed navigation cancels that stage and permits retry;
 only a matching local launcher commit finalizes the return. A five-second timeout
 fenced by deployment and document generations handles a missing commit and
@@ -426,9 +422,9 @@ advances the generation. Reload targets the committed document's validated live
 same-document route and falls back to the last validated route or committed URL
 during a provisional full navigation or when unavailable, never an uncommitted
 provisional target. It revisits only if identity and both revisions remain current. Readiness remains an advisory no-op for this
-single-WebView flow. The iOS adapter omits `titlebar`.
+per-scene flow. The iOS adapter omits `titlebar`. The desktop and iPad adapters expose `closeWindow()` via `garcon-host://close-window/`. The sentinel targets only the owning window.
 The injected adapter is installed only in the top frame. All remote IPC remains
-denied by the local-only `main` capability. This avoids wildcard remote ACLs and
+denied by the local-only `main` and `ios-*` launcher capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
 
 The caller model was checked against the pinned Tauri 2.12.5 source:
@@ -542,8 +538,8 @@ physical device verification.
 
 Only iPad installs Tauri's input-accessory suppression. The host directly clears
 the public `UIResponder.inputAssistantItem` leading and trailing groups at
-setup, on committed page loads, after content process termination and when
-the keyboard is about to appear. It checks the groups once more on the next
+setup, on committed page loads, after content process termination, on hardware
+keyboard connection and before and after keyboard frame changes. It checks the groups once more on the next
 main-thread turn after the keyboard presentation notification. Observer tokens and
 the script handler are retained on the main thread. iPhone retains its default
 accessory view, including the keyboard **Done** button. There is no
