@@ -790,7 +790,21 @@ esac
                 tokio::task::yield_now().await;
                 release_b.send(test_status("new")).unwrap();
                 running_models.await.unwrap();
-                tokio::task::yield_now().await;
+                let mut attachment_polls = 0;
+                loop {
+                    let attached = listings
+                        .in_flight
+                        .borrow()
+                        .values()
+                        .next()
+                        .map(|probe| probe.handles());
+                    if attached == Some(3) {
+                        break;
+                    }
+                    attachment_polls += 1;
+                    assert!(attachment_polls < 100, "strict readers did not coalesce");
+                    tokio::task::yield_now().await;
+                }
                 release_models.send(()).unwrap();
                 assert_eq!(newer.await.unwrap().unwrap()[0].value, "b");
                 assert_eq!(older.await.unwrap().unwrap()[0].value, "b");
@@ -808,8 +822,7 @@ esac
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn repeated_status_generation_changes_fall_back_without_mutating_listing_cache() {
+    async fn assert_generation_fallback_uses_current_binary_without_cache_mutation(strict: bool) {
         use crate::config::FxConfig;
         use crate::status::RunFxStatus;
         use std::{fs, os::unix::fs::PermissionsExt};
@@ -866,14 +879,16 @@ esac
                 listings.cached.borrow_mut().publish(
                     &key_b,
                     Some(Listing {
-                        result: Ok(vec![model("b", "B", None)]),
+                        result: Ok(vec![model("cached-sentinel", "Cached Sentinel", None)]),
                         listed_at: Instant::now(),
                     }),
                 );
-                let models = listings
-                    .list_strict(&CancellationToken::new(), false)
-                    .await
-                    .unwrap();
+                let signal = CancellationToken::new();
+                let models = if strict {
+                    listings.list_strict(&signal, false).await.unwrap()
+                } else {
+                    listings.list(&signal).await.unwrap()
+                };
                 assert_eq!(models[0].value, "b");
                 assert_eq!(calls.get(), STATUS_GENERATION_ATTEMPTS);
                 assert_eq!(model_calls.get(), 1);
@@ -893,10 +908,22 @@ esac
                         .as_ref()
                         .unwrap()[0]
                         .value,
-                    "b"
+                    "cached-sentinel"
                 );
             })
             .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ordinary_generation_changes_fall_back_without_mutating_listing_cache() {
+        assert_generation_fallback_uses_current_binary_without_cache_mutation(false).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn strict_generation_changes_fall_back_without_mutating_listing_cache() {
+        assert_generation_fallback_uses_current_binary_without_cache_mutation(true).await;
     }
 
     #[cfg(unix)]

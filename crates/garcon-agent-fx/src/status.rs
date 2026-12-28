@@ -475,6 +475,7 @@ mod tests {
         use crate::config::{FX_BINARY_VARIABLE, FxConfig};
         use garcon_test_doubles::TestEnvironment;
         use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
 
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -482,29 +483,44 @@ mod tests {
                 let binary = directory.path().join("fx");
                 let calls = directory.path().join("fx.status-calls");
                 let auth = directory.path().join("fx.auth");
-                fs::write(
-                    &binary,
-                    r#"#!/bin/sh
-case "$1" in
-  --version) echo 0.0.20 ;;
-  status)
-    printf x >> "$0.status-calls"
-    printf '{"kind":"status","permission_mode":"ask","auth":"' > "$0.output"
-    cat "$0.auth" >> "$0.output"
-    printf '"}\n' >> "$0.output"
-    cat "$0.output"
-    ;;
-esac
-"#,
-                )
-                .unwrap();
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
                 fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
                 fs::write(&auth, "AI_GATEWAY_API_KEY").unwrap();
                 let environment = TestEnvironment::new([(
                     FX_BINARY_VARIABLE,
                     binary.to_string_lossy().into_owned(),
                 )]);
-                let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(environment))));
+                let (release_second, held_second) = oneshot::channel();
+                let held_second = Rc::new(RefCell::new(Some(held_second)));
+                let attempts = Rc::new(Cell::new(0));
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let calls = calls.clone();
+                    let auth = auth.clone();
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        fs::write(&calls, "x".repeat(attempt + 1)).unwrap();
+                        let auth = fs::read_to_string(&auth).unwrap();
+                        let held = if attempt == 1 {
+                            held_second.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            if let Some(held) = held {
+                                held.await?;
+                            }
+                            parse_fx_status(&format!(
+                                "{{\"kind\":\"status\",\"permission_mode\":\"ask\",\"auth\":\"{auth}\"}}"
+                            ))
+                        }
+                        .boxed_local()
+                    }
+                });
+                let probes = Rc::new(FxProbes::with_status_runner(
+                    FxConfig::new(Rc::new(environment)),
+                    runner,
+                ));
                 let (_, first, _) = probes.cached_status(None).await.unwrap();
                 assert_eq!(first.auth, "AI_GATEWAY_API_KEY");
                 assert_eq!(probes.cached_status(None).await.unwrap().1, first);
@@ -520,6 +536,7 @@ esac
                 assert_eq!(probes.cached_status(None).await.unwrap().1, first);
                 assert_eq!(probes.cached_status(None).await.unwrap().1, first);
                 let refresh = probes.status.borrow().values().next().cloned().unwrap();
+                release_second.send(()).unwrap();
                 assert_eq!(refresh.await.unwrap().auth, "fx login");
                 assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
                 assert_eq!(probes.cached_status(None).await.unwrap().1.auth, "fx login");

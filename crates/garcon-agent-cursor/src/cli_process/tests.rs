@@ -42,7 +42,7 @@ async fn wait_for_cursor_processes(binary: &std::path::Path) -> (i32, i32) {
 
 #[cfg(target_os = "linux")]
 async fn wait_for_cursor_exit(pid: i32) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
     loop {
         match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
@@ -103,9 +103,9 @@ wait
                 error.downcast_ref::<std::io::Error>().unwrap().kind(),
                 std::io::ErrorKind::TimedOut
             );
-            shutdown.stop().await.unwrap();
             wait_for_cursor_exit(leader).await;
             wait_for_cursor_exit(child).await;
+            shutdown.stop().await.unwrap();
         })
         .await;
 }

@@ -202,6 +202,42 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn held_warm_refresh_is_deduplicated_and_publishes_distinct_models() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                clock,
+                host: _host,
+            } = fixture(true, [Some(catalog())]);
+            let expected = discovery.get_models().await;
+            let (release, hold) = oneshot::channel();
+            client.release.replace(Some(hold));
+            clock.advance(21);
+            let mut first = Box::pin(discovery.get_models());
+            let std::task::Poll::Ready(first) = futures::poll!(first.as_mut()) else {
+                panic!("warm stale read waited for the held refresh");
+            };
+            assert_eq!(first, expected);
+            let mut second = Box::pin(discovery.get_models());
+            let std::task::Poll::Ready(second) = futures::poll!(second.as_mut()) else {
+                panic!("second warm stale read waited for the held refresh");
+            };
+            assert_eq!(second, expected);
+            assert_eq!(discovery.pending.borrow().len(), 1);
+            assert_eq!(client.requests.borrow().len(), 2);
+            release
+                .send(json!({"providers":[{"id":"fixture","models":{"b":{}}}]}))
+                .unwrap();
+            settle_refresh(&discovery).await;
+            assert_eq!(discovery.models()[0].value, "fixture/b");
+            assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn long_idle_failure_and_cooldown_reads_return_last_known_models() {
     LocalSet::new()
         .run_until(async {
