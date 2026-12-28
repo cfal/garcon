@@ -69,7 +69,7 @@ async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
                 .preamble_data(ID.into(), write("a", "one", chat))
                 .await
                 .unwrap();
-            let path = store.data.path(ID).await.unwrap();
+            let path = store.data_path(ID).await.unwrap();
             let before = fs::read(&path).await.unwrap();
             let gate = hold_rename(&path, 0);
             let (result, ()) = tokio::join!(
@@ -142,7 +142,7 @@ async fn corrupt_entries_require_an_explicit_reset_with_a_fresh_revision() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path()).await;
-            let path = store.data.path(ID).await.unwrap();
+            let path = store.data_path(ID).await.unwrap();
             let entry = r#"{"value":1,"updatedAt":"2026-01-01T00:00:00.000Z","chatId":null}"#;
             let raw =
                 format!(r#"{{"version":1,"revision":1,"entries":{{"x":{entry},"x":{entry}}}}}"#);

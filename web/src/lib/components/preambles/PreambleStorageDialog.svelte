@@ -60,12 +60,6 @@
 	}
 </script>
 
-{#snippet offline()}
-	{#if !ws.isConnected}
-		<p role="status" class="text-sm text-muted-foreground">{m.preamble_storage_offline()}</p>
-	{/if}
-{/snippet}
-
 <Dialog.Root open {requestClose}>
 	<Dialog.Content
 		bind:ref={content}
@@ -85,7 +79,9 @@
 			class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6"
 			aria-busy={storage.busy}
 		>
-			{@render offline()}
+			{#if !ws.isConnected}
+				<p role="status" class="text-sm text-muted-foreground">{m.preamble_storage_offline()}</p>
+			{/if}
 			{#if storage.draft}
 				<PreambleStorageEntryForm
 					draft={storage.draft}
