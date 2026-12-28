@@ -3,11 +3,12 @@ import { Window } from 'happy-dom';
 import { runInNewContext } from 'node:vm';
 
 const bridge = await Bun.file(new URL('../src-tauri/bridge.js', import.meta.url)).text();
-const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview.rs', import.meta.url)).text();
+const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview/mod.rs', import.meta.url)).text();
 const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.meta.url)).text();
 
 function fixture(hidden = false, childFrame = false, options = {}) {
   const { singleWebview = false, origin = 'https://selected.test/mount/', devOrigin = null } = options;
+  const windowMessages = [];
   const destinations = [];
   const messages = [];
   const window = new EventTarget();
@@ -16,6 +17,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   const policies = [];
   const colors = [];
   window.webkit = { messageHandlers: {
+    garconWindow: { postMessage: value => windowMessages.push(value) },
     garconKeyboard: { postMessage: value => messages.push(value) },
     garconPointerPolicy: { postMessage: value => policies.push(JSON.parse(value)) },
     garconAppearance: { postMessage: value => colors.push(value) },
@@ -27,9 +29,9 @@ function fixture(hidden = false, childFrame = false, options = {}) {
     hostname: location.hostname,
     port: location.port,
   };
-  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)});`, { window });
+  runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview});`, { window });
   return {
-    window, destinations, messages, policies, colors,
+    window, destinations, windowMessages, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
   };
 }
@@ -84,9 +86,13 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
 });
 
 test('bridge handler name and navigation sentinels match the Rust host constants', () => {
-  expect(iosHost).toContain('const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";');
+  for (const [key, name] of Object.entries({ KEYBOARD: 'garconKeyboard', APPEARANCE: 'garconAppearance', POINTER_POLICY: 'garconPointerPolicy', WINDOW: 'garconWindow' })) {
+    expect(iosHost).toContain('const ' + key + '_MESSAGE_HANDLER: &str = "' + name + '";');
+    expect(bridge).toContain(name);
+  }
   expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
   for (const [name, url] of [
+    ['CLOSE_WINDOW_REQUEST', 'garcon-host://close-window/'],
     ['CHOOSER_REQUEST', 'garcon-host://switch-server/'],
     ['RELOAD_REQUEST', 'garcon-host://reload-server/'],
     ['READY_REQUEST', 'garcon-host://page-ready/'],
@@ -255,4 +261,28 @@ test('native secondary clicks dispatch a DOM context menu at the hit target with
     expect(events[1].target).toBe(document.body);
     expect(events[1]).toMatchObject({ altKey: true, metaKey: true });
   } finally { await window.happyDOM.close(); }
+});
+
+test('close window is available to desktop and iPad remote pages only', () => {
+  for (const options of [{}, { singleWebview: true, canCloseWindow: true }]) {
+    const { window, destinations, windowMessages } = fixture(false, false, options);
+    expect(window.__GARCON_NATIVE__.version).toBe(1);
+    window.__GARCON_NATIVE__.closeWindow();
+    expect(destinations).toEqual(options.singleWebview ? [] : ['garcon-host://close-window/']);
+    expect(windowMessages).toEqual(options.singleWebview ? ['close'] : []);
+    expect(fixture(false, true, options).window.__GARCON_NATIVE__).toBeUndefined();
+  }
+  expect(fixture(false, false, { singleWebview: true }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
+  expect(fixture(false, false, { singleWebview: true, canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();
+});
+
+test('an unavailable iPad close handler can be retried', () => {
+  const { window, windowMessages } = fixture(false, false, { singleWebview: true, canCloseWindow: true });
+  const handlers = window.webkit.messageHandlers;
+  const handler = handlers.garconWindow;
+  delete handlers.garconWindow;
+  expect(() => window.__GARCON_NATIVE__.closeWindow()).toThrow('Window close is unavailable.');
+  handlers.garconWindow = handler;
+  window.__GARCON_NATIVE__.closeWindow();
+  expect(windowMessages).toEqual(['close']);
 });

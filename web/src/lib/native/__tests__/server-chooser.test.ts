@@ -24,6 +24,21 @@ describe('native server chooser capability', () => {
 		chooser!.requestServerChooser();
 		expect(requestServerChooser).toHaveBeenCalledWith();
 	});
+	it('binds window closure to the host and propagates failures', () => {
+		const host = {
+			version: 1 as const,
+			requestServerChooser: vi.fn(),
+			closeWindow() {
+				expect(this).toBe(host);
+				throw new Error('Close failed');
+			},
+		};
+		window.__GARCON_NATIVE__ = host;
+		const chooser = getNativeServerChooser()!;
+		expect(Object.keys(chooser)).toEqual(['requestServerChooser', 'closeWindow']);
+		expect(chooser.closeWindow).toThrow('Close failed');
+		expect(host.requestServerChooser).not.toHaveBeenCalled();
+	});
 	it('propagates failure without browser navigation fallback', () => {
 		window.__GARCON_NATIVE__ = {
 			version: 1,

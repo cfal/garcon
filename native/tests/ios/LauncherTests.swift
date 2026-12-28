@@ -31,6 +31,16 @@ final class LauncherTests: XCTestCase {
     }
 
     @MainActor
+    func expectTimeout() {
+        let failure = app.staticTexts["Connection not ready"]
+        let timeoutDetail = app.staticTexts["The server did not respond in time."]
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 25))
+        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
+        waitForEnabled(retry, timeout: 25)
+    }
+
+    @MainActor
     func testLauncher() {
         continueAfterFailure = false
         app.launch()
@@ -65,7 +75,23 @@ final class LauncherTests: XCTestCase {
         reload.tap()
         let back = app.buttons["Return from reload"]
         waitForEnabled(back, timeout: 15)
-        back.tap()
+        app.terminate()
+        app.launch()
+        let restoredFixture = app.buttons["Restored fixture"]
+        waitForEnabled(restoredFixture, timeout: 20)
+        restoredFixture.tap()
+        if isIPad {
+            waitForEnabled(submit, timeout: 15)
+            let dismiss = app.buttons["Cancel"]
+            waitForEnabled(dismiss, timeout: 15)
+            dismiss.tap()
+            XCTAssertTrue(dismiss.waitForNonExistence(timeout: 15))
+            let close = app.buttons["Close window"]
+            waitForEnabled(close, timeout: 15)
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: close)
+            XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 15), .completed)
+            close.tap()
+        }
         waitForEnabled(submit, timeout: 15)
         app.terminate()
         app.launch()
@@ -81,17 +107,10 @@ final class LauncherTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         waitForEnabled(submit, timeout: 15)
         submit.tap()
-        let failure = app.staticTexts["Connection not ready"]
-        let timeoutDetail = app.staticTexts["The server did not respond in time."]
-        let retry = app.buttons["Retry"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 25))
-        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
-        waitForEnabled(retry, timeout: 25)
-        retry.tap()
+        expectTimeout()
+        app.buttons["Retry"].tap()
         XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
-        XCTAssertTrue(failure.waitForExistence(timeout: 25))
-        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
-        waitForEnabled(retry, timeout: 25)
+        expectTimeout()
         let cancel = app.buttons["Cancel"]
         waitForEnabled(cancel, timeout: 15)
         cancel.tap()

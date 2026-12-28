@@ -90,3 +90,14 @@ it('keeps synchronous bridge failures retryable', async () => {
 		),
 	).toBe('false');
 });
+
+it('places the titlebar checkbox after Close window when supported', async () => {
+	installTitlebar();
+	window.__GARCON_NATIVE__!.closeWindow = vi.fn();
+	render(Host);
+	await fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+	const item = await screen.findByRole('menuitemcheckbox', { name: 'Hide titlebar' });
+	const close = screen.getByRole('menuitem', { name: 'Close window' });
+	expect(close.previousElementSibling).toBe(screen.getByRole('menuitem', { name: 'Open server' }));
+	expect(item.previousElementSibling).toBe(close);
+});

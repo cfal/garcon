@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import Host from './NativeServerChooserItemHost.svelte';
 
 afterEach(() => {
@@ -28,6 +28,7 @@ it('requests the chooser without navigating or logging out', async () => {
 	const reload = screen.getByRole('menuitem', { name: 'Reload' });
 	expect(reload.previousElementSibling).toBe(separator);
 	expect(open.previousElementSibling).toBe(reload);
+	expect(screen.queryByText('Close window')).toBeNull();
 	expect(separator.previousElementSibling).toBe(screen.getByRole('menuitem', { name: 'Settings' }));
 	expect(screen.queryByRole('menuitemcheckbox', { name: 'Hide titlebar' })).toBeNull();
 	await fireEvent.click(open);
@@ -77,5 +78,23 @@ it('uses managed native reload without a confirmation or ordinary browser reload
 	expect(requestReload).toHaveBeenCalledExactlyOnceWith();
 	expect(reload).not.toHaveBeenCalled();
 	expect(confirm).not.toHaveBeenCalled();
+	expect(requestServerChooser).not.toHaveBeenCalled();
+});
+
+it('places Close window after Open server and allows retry after a bridge failure', async () => {
+	const closeWindow = vi.fn().mockImplementationOnce(() => { throw new Error('Unavailable'); });
+	const requestServerChooser = vi.fn();
+	window.__GARCON_NATIVE__ = { version: 1, requestServerChooser, closeWindow };
+	render(Host);
+	await fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
+	const close = await screen.findByRole('menuitem', { name: 'Close window' });
+	expect(close.previousElementSibling).toBe(screen.getByRole('menuitem', { name: 'Open server' }));
+	await fireEvent.click(close);
+	expect(closeWindow).toHaveBeenCalledExactlyOnceWith();
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close window unavailable' }));
+	expect(closeWindow).toHaveBeenCalledTimes(2);
+	await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	expect(screen.queryByRole('menuitem', { name: 'Close window' })).toBeNull();
+	expect(screen.queryByRole('menuitem', { name: 'Close window unavailable' })).toBeNull();
 	expect(requestServerChooser).not.toHaveBeenCalled();
 });

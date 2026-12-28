@@ -1,4 +1,4 @@
-((titlebarHidden, singleWebview = false, devOrigin = null) => {
+((titlebarHidden, singleWebview = false, devOrigin = null, canCloseWindow = false) => {
   if (window.top !== window) return;
   const localLauncher = window.location.protocol === 'tauri:'
     ? window.location.hostname === 'localhost' && window.location.port === ''
@@ -26,6 +26,16 @@
       },
     }),
   };
+  if (canCloseWindow) {
+    host.closeWindow = () => {
+      if (singleWebview) {
+        const handler = window.webkit?.messageHandlers?.garconWindow;
+        if (!handler) throw new Error('Window close is unavailable.');
+        handler.postMessage('close');
+      }
+      else window.location.assign('garcon-host://close-window/');
+    };
+  }
   if (singleWebview) {
     let steerShortcutActive = false;
     let keyboardEnvSnapshot = Object.freeze({ hardwareConnected: false, softwareHeight: 0 });

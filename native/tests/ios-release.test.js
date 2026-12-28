@@ -35,7 +35,7 @@ function buildEnv(cwd, patch) {
 }
 
 function makeDeviceInfo() {
-  return { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false },
+  return { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true },
     UIApplicationSupportsIndirectInputEvents: true,
     CFBundleIdentifier: bundle, CFBundleShortVersionString: JSON.parse(read('package.json')).version,
     CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneOS'], MinimumOSVersion: '17.4',
@@ -472,8 +472,8 @@ test('device and privacy gates require App Store metadata and the declared times
   const valid = makeDeviceInfo();
   validateDevice(valid, 'arm64', 'platform IOS');
   for (const patch of [{ UIApplicationSceneManifest: undefined },
-    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true } },
-    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false, UISceneConfigurations: {} } },
+    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false } },
+    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true, UISceneConfigurations: {} } },
     { UIApplicationSupportsIndirectInputEvents: false }, { CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: 'old' },
     { MinimumOSVersion: '17.3' }, { UIDeviceFamily: [1] }, { DTSDKName: 'iphoneos26.9' },
     { DTSDKName: 'iphonesimulator27.2' }, { CFBundleSupportedPlatforms: ['iPhoneSimulator'] },

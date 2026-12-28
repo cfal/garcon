@@ -1,8 +1,13 @@
 use crate::deployment::Deployment;
 use url::Url;
 
+#[cfg(any(desktop, target_os = "ios", test))]
+pub(crate) const CLOSE_WINDOW_REQUEST: &str = "garcon-host://close-window/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +36,7 @@ pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
     }
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 pub(crate) fn main_navigation_allowed(
     mode: ConnectionMode,
     active: Option<&Deployment>,
@@ -66,6 +72,7 @@ pub(crate) fn single_webview_navigation(
         return SingleWebviewNavigation::Deny;
     };
     match url.as_str() {
+        CLOSE_WINDOW_REQUEST => return SingleWebviewNavigation::Deny,
         CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
         RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
         READY_REQUEST => return SingleWebviewNavigation::Ready,
@@ -242,6 +249,7 @@ mod tests {
     fn ios_sentinels_are_requests_only_while_a_deployment_is_active() {
         let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
         for (request, expected) in [
+            (CLOSE_WINDOW_REQUEST, SingleWebviewNavigation::Deny),
             (CHOOSER_REQUEST, SingleWebviewNavigation::ReturnToChooser),
             (RELOAD_REQUEST, SingleWebviewNavigation::Reload),
             (READY_REQUEST, SingleWebviewNavigation::Ready),
