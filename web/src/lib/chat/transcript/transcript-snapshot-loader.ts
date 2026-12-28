@@ -1,4 +1,7 @@
-import type { ChatTranscriptSnapshot } from './chat-transcript-cache.svelte.js';
+import type {
+	ChatTranscriptCache,
+	ChatTranscriptSnapshot,
+} from './chat-transcript-cache.svelte.js';
 import type { ChatMessage } from '$shared/chat-types';
 import type { ChatHistoryState, ResendCandidate, TranscriptMessage, TranscriptPage } from '$shared/chat-view';
 import type { ActiveTranscriptState, ActiveTranscriptStateOptions, MessageApplyResult } from './active-transcript-state.svelte.js';
@@ -38,6 +41,17 @@ interface TranscriptSnapshotLoaderOptions {
 	resetVisibleWindow(): void;
 	onApplied(kind: ConversationFeedMutationKind, responseMessageTypes?: readonly string[]): void;
 }
+
+interface SnapshotAttemptContext {
+	epoch: number;
+	snapshotRead: ReturnType<ChatTranscriptCache['trackSnapshotRead']>;
+	cachedCursorAtStart: ReturnType<ChatTranscriptCache['readAppliedCursor']>;
+	cachedViewAtStart?: string;
+}
+
+type SnapshotAttemptResult =
+	| { kind: 'retry' }
+	| { kind: 'complete'; messages: ChatMessage[] };
 
 export class TranscriptSnapshotLoader {
 	constructor(
@@ -195,68 +209,14 @@ export class TranscriptSnapshotLoader {
 			const cachedViewAtStart = cachedCursorAtStart?.transcriptViewId;
 			const epoch = this.host.beginSnapshotLoad(chatId);
 			lastEpoch = epoch;
-			const isCurrent = () => !options.signal?.aborted
-				&& this.options.isCurrentLoad(epoch)
-				&& snapshotRead.isCurrent()
-				&& (!this.host.activeChatId || this.host.activeChatId === chatId);
 			try {
-				const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
-				if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
-				const demand = await loadTranscriptPageDemand({
-					request: planTranscriptPage(this.host.combineMessages, {
-						chatId, direction: 'backward', purpose: options.purpose, minimumLimit: options.minimumLimit,
-					}),
-					knownHeads,
-					isCurrent,
-					signal: options.signal,
-					isDisjoint: (page) => transcriptSnapshotInstallMode(this.host, chatId, page) === 'preserve-window',
-				});
-				if (options.signal?.aborted) throw options.signal.reason;
-				if (demand.kind === 'invalidated' || !isCurrent()) {
-					this.host.abortSnapshotLoad(epoch);
-					return this.host.chatMessages;
-				}
-				const cachedView = this.host.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId;
-				const responseView = demand.kind === 'complete' ? demand.page.transcriptViewId : undefined;
-				if (cachedView && cachedView !== cachedViewAtStart && cachedView !== responseView) {
-					this.host.abortSnapshotLoad(epoch);
-					if (this.installCachedSnapshot(chatId) === 'applied') return this.host.chatMessages;
-					continue;
-				}
-				if (demand.kind === 'unavailable') {
-					if (!isCurrent()) return this.host.chatMessages;
-					this.options.onHistoryUnavailable(chatId, demand.response.historyState);
-					return [];
-				}
-				if (demand.kind === 'view-changed') {
-					this.host.abortSnapshotLoad(epoch);
-					continue;
-				}
-				if (demand.kind === 'cursor-ahead') {
-					await this.host.recoverTranscriptCursorAhead(chatId, demand.transcriptViewId ?? this.host.transcriptViewId);
-					if (options.signal?.aborted) throw options.signal.reason;
-					if (isCurrent()) {
-						this.host.abortSnapshotLoad(epoch);
-						continue;
-					}
-					return this.host.chatMessages;
-				}
-				const result = this.host.setFromPage(chatId, demand.page, epoch, undefined, demand);
-
-				if (result === 'applied' || result === 'stale') return this.host.chatMessages;
-
-				this.host.abortSnapshotLoad(epoch);
-			} catch (error) {
-				if (options.signal?.aborted || !isCurrent()) {
-					this.host.abortSnapshotLoad(epoch);
-					throw error;
-				}
-				this.host.failSnapshotLoad(
-					chatId,
+				const result = await this.#loadSnapshotAttempt(chatId, options, {
 					epoch,
-					formatRequestErrorMessage(error, 'Failed to load messages'),
-				);
-				throw error;
+					snapshotRead,
+					cachedCursorAtStart,
+					cachedViewAtStart,
+				});
+				if (result.kind === 'complete') return result.messages;
 			} finally {
 				snapshotRead.release();
 			}
@@ -267,6 +227,80 @@ export class TranscriptSnapshotLoader {
 			this.host.failSnapshotLoad(chatId, lastEpoch, error.message);
 		}
 		throw error;
+	}
+
+	async #loadSnapshotAttempt(
+		chatId: string,
+		options: ChatLoadMessagesOptions,
+		context: SnapshotAttemptContext,
+	): Promise<SnapshotAttemptResult> {
+		const { epoch, snapshotRead, cachedCursorAtStart, cachedViewAtStart } = context;
+		const isCurrent = () => !options.signal?.aborted
+			&& this.options.isCurrentLoad(epoch)
+			&& snapshotRead.isCurrent()
+			&& (!this.host.activeChatId || this.host.activeChatId === chatId);
+		try {
+			const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
+			if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
+			const demand = await loadTranscriptPageDemand({
+				request: planTranscriptPage(this.host.combineMessages, {
+					chatId, direction: 'backward', purpose: options.purpose, minimumLimit: options.minimumLimit,
+				}),
+				knownHeads,
+				isCurrent,
+				signal: options.signal,
+				isDisjoint: (page) => transcriptSnapshotInstallMode(this.host, chatId, page) === 'preserve-window',
+			});
+			if (options.signal?.aborted) throw options.signal.reason;
+			if (demand.kind === 'invalidated' || !isCurrent()) {
+				this.host.abortSnapshotLoad(epoch);
+				return { kind: 'complete', messages: this.host.chatMessages };
+			}
+			const cachedView = this.host.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId;
+			const responseView = demand.kind === 'complete' ? demand.page.transcriptViewId : undefined;
+			if (cachedView && cachedView !== cachedViewAtStart && cachedView !== responseView) {
+				this.host.abortSnapshotLoad(epoch);
+				if (this.installCachedSnapshot(chatId) === 'applied') {
+					return { kind: 'complete', messages: this.host.chatMessages };
+				}
+				return { kind: 'retry' };
+			}
+			if (demand.kind === 'unavailable') {
+				if (!isCurrent()) return { kind: 'complete', messages: this.host.chatMessages };
+				this.options.onHistoryUnavailable(chatId, demand.response.historyState);
+				return { kind: 'complete', messages: [] };
+			}
+			if (demand.kind === 'view-changed') {
+				this.host.abortSnapshotLoad(epoch);
+				return { kind: 'retry' };
+			}
+			if (demand.kind === 'cursor-ahead') {
+				await this.host.recoverTranscriptCursorAhead(chatId, demand.transcriptViewId ?? this.host.transcriptViewId);
+				if (options.signal?.aborted) throw options.signal.reason;
+				if (isCurrent()) {
+					this.host.abortSnapshotLoad(epoch);
+					return { kind: 'retry' };
+				}
+				return { kind: 'complete', messages: this.host.chatMessages };
+			}
+			const result = this.host.setFromPage(chatId, demand.page, epoch, undefined, demand);
+			if (result === 'applied' || result === 'stale') {
+				return { kind: 'complete', messages: this.host.chatMessages };
+			}
+			this.host.abortSnapshotLoad(epoch);
+			return { kind: 'retry' };
+		} catch (error) {
+			if (options.signal?.aborted || !isCurrent()) {
+				this.host.abortSnapshotLoad(epoch);
+				throw error;
+			}
+			this.host.failSnapshotLoad(
+				chatId,
+				epoch,
+				formatRequestErrorMessage(error, 'Failed to load messages'),
+			);
+			throw error;
+		}
 	}
 
 	#publishSnapshotCache(chatId: string, page: TranscriptPage): void {

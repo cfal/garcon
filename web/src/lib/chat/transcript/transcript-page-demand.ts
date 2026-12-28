@@ -121,8 +121,7 @@ async function readPage(request: PageRequest, options: Demand): Promise<
 		}
 		return { kind: 'complete', page };
 	} catch (error) {
-		if (options.signal?.aborted) throw error;
-		if (!options.isCurrent()) return { kind: 'invalidated' };
+		if (options.signal?.aborted || !options.isCurrent()) throw error;
 		if (error instanceof ApiError) {
 			if (error.errorCode === 'STALE_TRANSCRIPT_VIEW') return { kind: 'view-changed' };
 			if (anchored && error.errorCode === 'TRANSCRIPT_CURSOR_AHEAD') {

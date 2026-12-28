@@ -596,7 +596,7 @@ describe('ChatReconnectCoordinator', () => {
 		await flushUntil(() => deps.sendRequest.mock.calls.some(([request]) =>
 			'type' in request && request.type === 'chat-subscribe'));
 		deps.renderedTranscript.errorEpoch = 5;
-		replay.resolve(deltaResponse('chat-1'));
+		replay.resolve(deltaResponse('chat-1', 'generation-selected'));
 
 		await reconnect;
 

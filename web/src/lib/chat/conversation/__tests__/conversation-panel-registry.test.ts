@@ -1316,14 +1316,19 @@ describe('ConversationPanelRegistry', () => {
 		registry.invalidateChatSnapshot('chat-1');
 		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 2 });
 
-		expect(stronger).toBe(initial);
+		expect(stronger).not.toBe(initial);
 		expect(attempts[0]?.options.signal?.aborted).toBe(true);
 		await vi.waitFor(() => expect(attempts).toHaveLength(2));
-		expect(attempts[1]?.options.minimumLimit).toBe(2);
+		expect(attempts[1]?.options.minimumLimit).toBe(1);
 		expect(attempts[1]?.options.purpose).toBeUndefined();
 		attempts[1]?.succeed();
+		await expect(initial).resolves.toBe(true);
+		await vi.waitFor(() => expect(attempts).toHaveLength(3));
+		expect(attempts[2]?.options.minimumLimit).toBe(2);
+		expect(attempts[2]?.options.purpose).toBeUndefined();
+		attempts[2]?.succeed();
 
-		await expect(Promise.all([initial, stronger])).resolves.toEqual([true, true]);
+		await expect(stronger).resolves.toBe(true);
 		registry.destroy();
 		cache.flush();
 	});
@@ -1337,15 +1342,17 @@ describe('ConversationPanelRegistry', () => {
 		const initial = registry.loadChatSnapshot('chat-1', { minimumLimit: 1 });
 		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 2, purpose: 'activation' });
 
-		expect(stronger).toBe(initial);
+		expect(stronger).not.toBe(initial);
 		expect(attempts[0]?.options.signal?.aborted).toBe(false);
+		const earlierRejection = expect(initial).rejects.toThrow('earlier attempt failed');
 		attempts[0]?.fail(new Error('earlier attempt failed'));
+		await earlierRejection;
 		await vi.waitFor(() => expect(attempts).toHaveLength(2));
 		expect(attempts[1]?.options.minimumLimit).toBe(2);
 		expect(attempts[1]?.options.purpose).toBe('activation');
 		attempts[1]?.succeed();
 
-		await expect(Promise.all([initial, stronger])).resolves.toEqual([true, true]);
+		await expect(stronger).resolves.toBe(true);
 		registry.destroy();
 		cache.flush();
 	});

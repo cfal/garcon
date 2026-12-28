@@ -1982,6 +1982,7 @@ describe('ActiveTranscriptState', () => {
 		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 2), {
 			lastOrdinal: 4, pageOldestOrdinal: 1, pageNewestOrdinal: 2, nextBeforeOrdinal: null, hasMore: false,
 		});
+		chat.transcriptCache.replace('chat-1', 'generation-1', assistantEntries(1, 4), 4, null);
 		chat.isUserScrolledUp = true;
 		const epoch = chat.beginSnapshotLoad();
 		applyMessages(chat, 'chat-1', 'generation-1', [entry(5, assistant('later live'))]);
@@ -2008,7 +2009,7 @@ describe('ActiveTranscriptState', () => {
 
 		chat.transcriptCache.invalidateSnapshotReads('chat-1');
 		held.reject(new Error('stale plain read failed'));
-		await expect(load).resolves.toEqual([expect.objectContaining({ content: 'existing' })]);
+		await expect(load).rejects.toThrow('stale plain read failed');
 
 		expect(chat.loadStatus).toBe('loaded');
 		expect(chat.loadError).toBeNull();

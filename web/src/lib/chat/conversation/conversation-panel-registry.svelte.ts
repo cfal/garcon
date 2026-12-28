@@ -404,9 +404,17 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const loads = this.#snapshotLoads;
 		const pending = loads.get(chatId);
 		if (pending) {
-			const demandIncreased = this.#mergeSnapshotDemand(pending, options, minimumLimit);
-			if (options.force || demandIncreased) pending.refreshRequired = true;
+			const demandIncreased = minimumLimit > pending.minimumLimit
+				|| (options.purpose !== undefined && pending.purpose !== options.purpose);
+			if (!options.force && demandIncreased) {
+				return pending.promise.then(
+					() => this.loadChatSnapshot(chatId, options),
+					() => this.loadChatSnapshot(chatId, options),
+				);
+			}
 			if (options.force) {
+				this.#mergeSnapshotDemand(pending, options, minimumLimit);
+				pending.refreshRequired = true;
 				this.#clearSnapshotActivation(pending);
 				pending.controller.abort();
 			}
@@ -437,19 +445,15 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		pending: SnapshotLoad,
 		options: ChatSnapshotLoadOptions,
 		minimumLimit: number,
-	): boolean {
-		let increased = false;
+	): void {
 		if (minimumLimit > pending.minimumLimit) {
 			pending.minimumLimit = minimumLimit;
 			pending.options = { ...pending.options, minimumLimit };
-			increased = true;
 		}
 		if (options.purpose !== undefined && pending.purpose !== options.purpose) {
 			pending.purpose = options.purpose;
 			pending.options = { ...pending.options, purpose: options.purpose };
-			increased = true;
 		}
-		return increased;
 	}
 
 	#clearSnapshotActivation(pending: SnapshotLoad): void {
