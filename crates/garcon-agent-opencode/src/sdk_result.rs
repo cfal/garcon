@@ -130,6 +130,14 @@ pub fn has_open_code_result_error(result: &Value) -> bool {
     is_truthy(&result["error"])
 }
 
+pub(super) fn is_missing_fork_boundary(result: &Value) -> bool {
+    as_number(&result["response"]["status"]) == Some(404.0)
+        && (result["error"]["_tag"] == "MessageNotFoundError"
+            || open_code_result_error_message(result, "")
+                .to_lowercase()
+                .starts_with("message not found:"))
+}
+
 pub fn is_open_code_not_found_result(result: &Value) -> bool {
     if result["error"]["name"].as_str() == Some("NotFoundError") {
         return true;

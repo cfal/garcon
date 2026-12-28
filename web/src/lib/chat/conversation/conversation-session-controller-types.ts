@@ -116,6 +116,7 @@ type SessionConversationUiState = Pick<
 	| 'getExecutionControl'
 	| 'captureExecutionResponse'
 	| 'isExecutionControlSocketInstanceConfirmed'
+	| 'suppressSteerNotice'
 	| 'pendingPermissionsFor'
 	| 'updatePendingPermissionsForChat'
 	| 'beginPlanModeForChat'

@@ -74,27 +74,16 @@ async fn convert_every_stored_message_without_holding_the_event_loop_for_the_who
         let mut data = Vec::with_capacity(TURNS * 2);
         let words = "generic words ".repeat(10);
         for turn in 0..TURNS {
-            data.push(stored(
-                &format!("user-{turn}"),
-                "user",
-                1_783_123_200_000,
-                json!([{
-                    "id": format!("user-part-{turn}"), "type": "text",
-                    "text": format!("Synthetic request {turn} {words}"),
-                }]),
-            ));
-            data.push(stored(
-                &format!("assistant-{turn}"),
-                "assistant",
-                1_783_123_201_000,
-                json!([
-                    {"id": format!("text-part-{turn}"), "type": "text", "text": format!("Synthetic answer {turn}")},
-                    {"id": format!("tool-part-{turn}"), "type": "tool", "tool": "bash", "callID": format!("tool-{turn}"),
-                        "state": {"status": "completed", "input": {"command": "pwd"}, "output": "ok"}},
-                ]),
-            ));
+            data.push(json!({"id":format!("user-{turn}"),"type":"user","time":{"created":1_783_123_200_000i64},
+                "text":format!("Synthetic request {turn} {words}")}));
+            data.push(json!({"id":format!("assistant-{turn}"),"type":"assistant","time":{"created":1_783_123_201_000i64},
+                "content":[
+                    {"type":"text","text":format!("Synthetic answer {turn}")},
+                    {"id":format!("tool-{turn}"),"type":"tool","name":"shell",
+                     "state":{"status":"completed","input":{"command":"pwd"},"content":[{"type":"text","text":"ok"}]}}
+                ]}));
         }
-        let wire = serde_json::to_string(&data).unwrap();
+        let wire = format!("{{\"data\":{}}}",serde_json::to_string(&data).unwrap());
         drop(data);
         let (sdk, served) = serve_once("200 OK", Some("application/json"), &wire).await;
         drop(wire);

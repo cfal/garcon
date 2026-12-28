@@ -14,7 +14,6 @@ use super::{
         instance_lifecycle::{OpenCodeServer, OpenCodeServerTermination},
         runtime_types::{OpenCodeExecutionRequest, OpenCodeResumeRequest, OpenCodeStartRequest},
         sdk_client::{OpenCodeEnvelopes, OpenCodeSdkClient},
-        sse_events::{SseEvent, stream_global_events},
     },
     *,
 };
@@ -30,7 +29,6 @@ mod panic_containment;
 mod server_death;
 mod session_activation;
 mod steering;
-mod turn_permissions;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 type Call = (OpenCodeRequest, Map<String, Value>);
@@ -79,7 +77,6 @@ struct Client {
     abort_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     summarize_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
-    update_sdk: Cell<Option<OpenCodeSdkClient>>,
     event_sdk: Cell<Option<OpenCodeSdkClient>>,
     event_stream: Cell<Option<OpenCodeEnvelopes>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
@@ -100,6 +97,9 @@ impl OpenCodeClient for Client {
         parameters: Map<String, Value>,
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
+        if operation == OpenCodeRequest::Plugins {
+            return Ok(OpenCodeSdkResult::success(json!([{"id":"fixture"}]), 200));
+        }
         let scripted = self.scripted.borrow().clone();
         if let Some(scripted) = scripted {
             let (reply, receive) = oneshot::channel();
@@ -122,27 +122,16 @@ impl OpenCodeClient for Client {
         if let Some(on_request) = self.on_request.borrow().clone() {
             on_request(operation);
         }
-        if !matches!(
-            operation,
-            OpenCodeRequest::SessionGet
-                | OpenCodeRequest::ConfigGet
-                | OpenCodeRequest::AgentList
-                | OpenCodeRequest::SessionUpdate
-        ) {
-            let _ = self.requests.send(operation);
-        }
-        if operation == OpenCodeRequest::SessionUpdate
-            && let Some(sdk) = self.update_sdk.take()
-        {
-            return sdk.request(operation, parameters, signal).await;
-        }
+        let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
-            self.prompt_parameters.replace(Some(parameters.clone()));
+            self.prompt_parameters.replace(Some(parameters));
         }
         let pending = match operation {
             OpenCodeRequest::SessionPrompt => self.prompt_reply.take(),
             OpenCodeRequest::SessionPromptAsync => self.prompt_async_reply.take(),
-            OpenCodeRequest::SessionAbort => self.abort_reply.take(),
+            OpenCodeRequest::SessionAbort | OpenCodeRequest::SessionQuiesce => {
+                self.abort_reply.take()
+            }
             OpenCodeRequest::SessionSummarize => self.summarize_reply.take(),
             _ => None,
         };
@@ -179,27 +168,15 @@ impl OpenCodeClient for Client {
         if operation == OpenCodeRequest::SessionCreate
             && let Some(id) = self.sessions.borrow_mut().pop_front()
         {
-            return Ok(OpenCodeSdkResult::success(
-                json!({"id": id,"permission":parameters["permission"]}),
-                200,
-            ));
+            return Ok(OpenCodeSdkResult::success(json!({"id": id}), 200));
         }
         Ok(OpenCodeSdkResult::success(
             match operation {
-                OpenCodeRequest::SessionGet => {
-                    json!({"id":parameters["sessionID"], "permission":[]})
+                OpenCodeRequest::SessionCreate => json!({"id": "new-session"}),
+                OpenCodeRequest::PermissionReply => {
+                    return Ok(OpenCodeSdkResult::success(Value::Null, 204));
                 }
-                OpenCodeRequest::SessionUpdate => {
-                    json!({"id":parameters["sessionID"], "permission":parameters["permission"]})
-                }
-                OpenCodeRequest::ConfigGet => json!({}),
-                OpenCodeRequest::AgentList => test_agents(),
-                OpenCodeRequest::SessionCreate => {
-                    json!({"id": "new-session","permission":parameters["permission"]})
-                }
-                OpenCodeRequest::PermissionReply
-                | OpenCodeRequest::QuestionReply
-                | OpenCodeRequest::QuestionReject => json!({}),
+                OpenCodeRequest::QuestionReply | OpenCodeRequest::QuestionReject => json!({}),
                 _ => json!(true),
             },
             200,
@@ -272,7 +249,6 @@ impl InstanceFixture {
             abort_reply: Cell::new(None),
             summarize_reply: Cell::new(None),
             events: Cell::new(None),
-            update_sdk: Cell::new(None),
             event_sdk: Cell::new(None),
             event_stream: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
@@ -349,10 +325,6 @@ impl InstanceFixture {
     }
 }
 
-fn test_agents() -> Value {
-    json!([{"name":"build","mode":"primary","permission":[{"permission":"*","pattern":"*","action":"allow"}]}])
-}
-
 struct ScriptedEndpoint {
     instance: InstanceFixture,
     requests: mpsc::UnboundedReceiver<ObservedRequest>,
@@ -364,25 +336,6 @@ impl ScriptedEndpoint {
         let (scripted, requests) = mpsc::unbounded_channel();
         instance.client.scripted.replace(Some(scripted));
         Self { instance, requests }
-    }
-
-    async fn resumed_prompt(&mut self) -> ObservedRequest {
-        let get = self.request(OpenCodeRequest::SessionGet).await;
-        let id = get.parameters["sessionID"].clone();
-        get.success(json!({"id":id, "permission":[]}));
-        self.request(OpenCodeRequest::ConfigGet)
-            .await
-            .success(json!({}));
-        self.request(OpenCodeRequest::AgentList)
-            .await
-            .success(test_agents());
-        let update = self.request(OpenCodeRequest::SessionUpdate).await;
-        let session_id = update.parameters["sessionID"].clone();
-        let rules = update.parameters["permission"].clone();
-        update.success(json!({"id":session_id, "permission":rules}));
-        let prompt = self.request(OpenCodeRequest::SessionPrompt).await;
-        assert_eq!(prompt.parameters["sessionID"], session_id);
-        prompt
     }
 
     async fn request(&mut self, operation: OpenCodeRequest) -> ObservedRequest {
@@ -451,70 +404,34 @@ fn runtime_with_options(
 }
 
 #[tokio::test]
-async fn registers_confirmation_before_reading_the_buffered_delivery_event() {
-    let endpoint = InstanceFixture::new(true);
-    let runtime = runtime_with_options(
-        &[&endpoint],
-        OpenCodeRuntimeOptions {
-            new_id: Some(Rc::new(|| "buffered".to_owned())),
-            ..Default::default()
-        },
-    );
-    let (send, receive) = mpsc::unbounded_channel();
-    send.send(json!({"payload": {"type": "server.connected"}}))
-        .unwrap();
-    send.send(json!({"payload": {"type": "tui.toast.show", "properties": {
-        "message": "garcon-event-stream-readiness-buffered"
-    }}}))
-    .unwrap();
-    endpoint.client.events.set(Some(receive));
-
-    let (deliver, receive) = oneshot::channel::<SseEvent>();
-    let receive = Rc::new(Cell::new(Some(receive)));
-    let confirmation = Rc::new(Cell::new(None));
-    let signal = AbortSignal::new();
-    let mut events = stream_global_events(endpoint.client.as_ref(), &signal, {
-        let confirmation = confirmation.clone();
-        let client = endpoint.client.clone();
-        let receive = receive.clone();
-        let signal = signal.clone();
-        move || {
-            confirmation.set(Some(runtime.clone().confirm_event_delivery(
-                ConfirmEventDeliveryInput {
-                    client: client.clone(),
-                    directory: None,
-                    signal: signal.clone(),
-                    wait_for_event: Rc::new({
-                        let receive = receive.clone();
-                        move |matches, _| {
-                            let receive = receive.take().expect("registered once");
-                            async move {
-                                let event = receive.await?;
-                                assert!(matches(&event), "unexpected readiness echo");
-                                Ok(event)
-                            }
-                            .boxed_local()
-                        }
-                    }),
-                },
-            )));
-        }
-    })
-    .await
-    .unwrap();
-    let event = events
-        .next()
-        .now_or_never()
-        .expect("no scheduling hop")
-        .unwrap()
-        .unwrap();
-    assert!(
-        receive.take().is_none(),
-        "waiter was not registered synchronously"
-    );
-    deliver.send(event).unwrap();
-    confirmation.take().expect("confirmation").await.unwrap();
-    assert!(endpoint.client.calls.borrow().is_empty());
+async fn confirms_stream_identity_without_modifying_the_shared_service() {
+    let fixture = InstanceFixture::new(true);
+    let runtime = runtime(&[&fixture]);
+    let input = || ConfirmEventDeliveryInput {
+        client: fixture.client.clone(),
+        directory: None,
+        signal: AbortSignal::new(),
+        wait_for_event: Rc::new(|_, _| panic!("unexpected event round trip")),
+    };
+    LocalSet::new()
+        .run_until(async {
+            runtime.get_client().await.unwrap();
+            runtime
+                .clone()
+                .confirm_event_delivery(input())
+                .await
+                .unwrap();
+            runtime.close_instance();
+            assert!(
+                runtime
+                    .clone()
+                    .confirm_event_delivery(input())
+                    .await
+                    .is_err()
+            );
+            assert!(fixture.client.calls.borrow().is_empty());
+        })
+        .await;
 }
 
 fn request(publish: impl Fn(AgentRuntimeEvent) + 'static) -> OpenCodeStartRequest {
@@ -838,20 +755,18 @@ async fn one_shot_disables_tools_resolves_effort_and_deletes_its_session() {
                 (ThinkingMode::None, None),
                 (ThinkingMode::Xhigh, Some("xhigh")),
             ] {
-                instance.client.prompt.replace(Some(json!({"parts": [
-                    {"type":"reasoning","text":"not a reply"},
-                    {"type":"text","text":" hello "},
-                    {"type":"text","text":"world"},
-                ]})));
+                instance.client.prompt.replace(Some(json!({
+                    "info":{"id":"msg_assistant","role":"assistant","finish":"stop","time":{"completed":1000}},
+                    "parts": [
+                        {"type":"reasoning","text":"not a reply"},
+                        {"type":"text","text":" hello "},
+                        {"type":"text","text":"world"},
+                    ]
+                })));
                 let output = runtime
                     .run_single_query(super::single_query::OpenCodeSingleQueryRequest {
-                        prompt: "query".to_owned(),
-                        project_path: "/query".to_owned(),
-                        model: "provider/model".to_owned(),
-                        permission_mode: "default".to_owned(),
                         thinking_mode: mode,
-                        timeout_ms: None,
-                        signal: AbortSignal::new(),
+                        ..one_shot_request()
                     })
                     .await
                     .unwrap();
@@ -1028,78 +943,90 @@ async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
         .await;
 }
 
+fn one_shot_request() -> super::single_query::OpenCodeSingleQueryRequest {
+    super::single_query::OpenCodeSingleQueryRequest {
+        prompt: "query".to_owned(),
+        project_path: "/query".to_owned(),
+        model: "provider/model".to_owned(),
+        permission_mode: "default".to_owned(),
+        thinking_mode: garcon_contract::chat_modes::ThinkingMode::None,
+        timeout_ms: Some(110_000.0),
+        signal: AbortSignal::new(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_failed_permission_update_prevents_prompt_delivery() {
+async fn one_shot_prompt_stops_waiting_when_its_event_stream_is_lost() {
     LocalSet::new()
         .run_until(async {
-            let instance = InstanceFixture::new(true);
-            let runtime = runtime(&[&instance]);
-            instance.client.answer(
-                OpenCodeRequest::SessionUpdate,
-                Answer::Reject("permission update refused".to_owned()),
-            );
-            instance
-                .client
-                .prompt
-                .replace(Some(abort::response(&abort::completion(
-                    "reply", "input", None,
-                ))));
-            let result = runtime
-                .run_turn(OpenCodeResumeRequest {
-                    agent_session_id: "existing".to_owned(),
-                    start: request(|_| {}),
-                })
-                .await;
-            assert!(
-                result.is_err_and(|failure| failure
-                    .to_string()
-                    .contains("permission update refused"))
-            );
-            assert_eq!(
-                abort::called(&[&instance.client], OpenCodeRequest::SessionPrompt),
-                0
-            );
-            runtime.shutdown().await;
+            for disconnect in ["service", "stream", "shutdown"] {
+                let mut instance = InstanceFixture::new(true);
+                let runtime = runtime(&[&instance]);
+                let query = spawn_local({
+                    let runtime = runtime.clone();
+                    async move { runtime.run_single_query(one_shot_request()).await }
+                });
+                assert_eq!(
+                    instance.requests.recv().await,
+                    Some(OpenCodeRequest::SessionCreate)
+                );
+                assert_eq!(
+                    instance.requests.recv().await,
+                    Some(OpenCodeRequest::SessionPrompt)
+                );
+                match disconnect {
+                    "service" => {
+                        instance.exit(&runtime).await;
+                    }
+                    "stream" => {
+                        runtime.listener.close();
+                    }
+                    _ => runtime.shutdown().await,
+                }
+                let failure = tokio::time::timeout(std::time::Duration::from_secs(1), query)
+                    .await
+                    .unwrap_or_else(|_| panic!("one-shot prompt still waiting after {disconnect}"))
+                    .unwrap()
+                    .unwrap_err();
+                assert!(!failure.to_string().contains("timed out"), "{failure}");
+                runtime.shutdown().await;
+            }
         })
         .await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn resumed_prompts_install_permissions_only_when_unknown_or_changed() -> ExecutorResult<()> {
-    LocalSet::new()
-        .run_until(async {
-            let instance = InstanceFixture::new(true);
-            let runtime = runtime(&[&instance]);
-            for (index, mode, updates) in [
-                (1, PermissionMode::Default, 1),
-                (2, PermissionMode::Default, 1),
-                (3, PermissionMode::BypassPermissions, 2),
-                (4, PermissionMode::Default, 3),
-                (5, PermissionMode::Default, 3),
-            ] {
-                let mut start = request(|_| {});
-                start.execution.permission_mode = mode;
-                instance
-                    .client
-                    .prompt
-                    .replace(Some(abort::response(&abort::completion(
-                        &format!("reply-{index}"),
-                        &format!("input-{index}"),
-                        None,
-                    ))));
-                runtime
-                    .run_turn(OpenCodeResumeRequest {
-                        agent_session_id: "existing".to_owned(),
-                        start,
-                    })
-                    .await?;
-                assert_eq!(
-                    abort::called(&[&instance.client], OpenCodeRequest::SessionUpdate),
-                    updates
-                );
+async fn one_shot_rejects_empty_or_partial_text_on_failed_or_interrupted_execution() {
+    LocalSet::new().run_until(async {
+        let mut instance = InstanceFixture::new(true);
+        let runtime = runtime(&[&instance]);
+        for (failure, expected_error) in [
+            (
+                json!({"name":"ProviderError", "data":{"message":"synthetic provider failure"}}),
+                "synthetic provider failure",
+            ),
+            (json!({"name":"MessageAbortedError"}), "OpenCode interrupted the turn"),
+        ] {
+            let partial = json!([{"type":"text","text":"partial","messageID":"msg_assistant"}]);
+            for parts in [json!([]), partial] {
+                instance.client.prompt.replace(Some(json!({
+                    "info":{
+                        "id":"msg_assistant", "role":"assistant", "finish":"stop",
+                        "time":{"completed":1000}, "error":failure
+                    },
+                    "parts":parts
+                })));
+                let result = runtime.run_single_query(one_shot_request()).await;
+                assert_eq!(result.unwrap_err().to_string(), expected_error);
+                for expected in [
+                    OpenCodeRequest::SessionCreate,
+                    OpenCodeRequest::SessionPrompt,
+                    OpenCodeRequest::SessionDelete,
+                ] {
+                    assert_eq!(instance.requests.try_recv(), Ok(expected));
+                }
             }
-            runtime.shutdown().await;
-            Ok(())
-        })
-        .await
+        }
+        runtime.shutdown().await;
+    }).await;
 }

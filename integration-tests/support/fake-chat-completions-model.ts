@@ -9,7 +9,7 @@ interface ChatCompletionsBlockOptions {
 }
 
 export type ChatCompletionsBlock =
-  | { readonly kind: 'text'; readonly text: string; readonly usage?: ChatCompletionsUsage }
+  | { readonly kind: 'text' | 'reasoning'; readonly text: string; readonly usage?: ChatCompletionsUsage }
   | {
       readonly kind: 'tool_use';
       readonly id: string;
@@ -171,10 +171,10 @@ function turnChunks(
   })];
   let toolIndex = 0;
   for (const [blockIndex, block] of blocks.entries()) {
-    if (block.kind === 'text') {
+    if (block.kind !== 'tool_use') {
       chunks.push(chunk(model, request.id, {
         index: 0,
-        delta: { content: block.text },
+        delta: block.kind === 'reasoning' ? { reasoning_content: block.text } : { content: block.text },
         finish_reason: null,
       }));
       afterBlock?.(blockIndex, chunks.length);

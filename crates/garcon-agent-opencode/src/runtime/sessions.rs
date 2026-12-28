@@ -8,12 +8,13 @@ use garcon_interface::{
 use super::{
     super::{
         endpoint_coordinator::{OpenCodeFork, OpenCodeForkOptions},
+        permissions::map_permission_mode,
         runtime_types::OpenCodeSessionSettingsPatch,
         sdk_result::{
             create_open_code_request_scope, is_open_code_not_found_result,
             throw_open_code_result_error,
         },
-        turn_events::relocate_open_code_session,
+        turn_events::{OpenCodeTurnContext, relocate_open_code_session},
     },
     *,
 };
@@ -22,6 +23,15 @@ const RETAINED_SESSION_DELETION_LIMIT: usize = 256;
 
 pub(super) fn session_params(id: &str) -> Map<String, Value> {
     Map::from_iter([("sessionID".to_owned(), json!(id))])
+}
+
+pub(super) fn interrupt_params(id: &str, turn: &OpenCodeTurnContext) -> Map<String, Value> {
+    let mut params = session_params(id);
+    params.insert(
+        "promptPartID".into(),
+        json!(turn.borrow().provider_prompt_part_id),
+    );
+    params
 }
 
 impl OpenCodeRuntime {
@@ -171,6 +181,7 @@ impl OpenCodeRuntime {
         self: &Rc<Self>,
         source_id: &str,
         options: OpenCodeForkOptions,
+        permission_mode: Option<PermissionMode>,
     ) -> ExecutorResult<OpenCodeFork> {
         if self
             .session(garcon_js::trim(source_id))
@@ -197,9 +208,36 @@ impl OpenCodeRuntime {
             .fork_session(
                 source_id,
                 options,
-                |instance, request| async move {
-                    self.assert_instance_current(&instance)?;
-                    self.run_request(request).await
+                |instance, request| {
+                    let scope = &scope;
+                    let signal = &signal;
+                    async move {
+                        self.assert_instance_current(&instance)?;
+                        if scope.directory.is_some() {
+                            let source = self
+                                .scoped_request(
+                                    "OpenCode fork source lookup",
+                                    instance.client.clone(),
+                                    OpenCodeRequest::SessionGet,
+                                    session_params(garcon_js::trim(source_id)),
+                                    scope,
+                                    OpenCodeRequestControl {
+                                        signal: signal.clone(),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?;
+                            if let Some(signal) = signal {
+                                signal.throw_if_aborted()?;
+                            }
+                            self.assert_instance_current(&instance)?;
+                            if crate::sdk_result::has_open_code_result_error(&source) {
+                                return Ok(source);
+                            }
+                            crate::forking::check_directory(&source["data"], scope)?;
+                        }
+                        self.run_request(request).await
+                    }
                 },
                 |client, id, scope| async move {
                     self.delete_session_best_effort(id, scope, Some((client, None)))
@@ -208,15 +246,41 @@ impl OpenCodeRuntime {
                 },
             )
             .await?;
-        let admission = self
-            .assert_instance_current(fork.instance())
-            .and_then(|()| {
-                if let Some(signal) = &signal {
-                    signal.throw_if_aborted()?;
-                }
-                Ok(())
-            });
-        if let Err(failure) = admission {
+        let update: ExecutorResult<()> = async {
+            self.assert_instance_current(fork.instance())?;
+            if let Some(signal) = &signal {
+                signal.throw_if_aborted()?;
+            }
+            let Some(mode) = permission_mode else {
+                return Ok(());
+            };
+            let mut params = session_params(&fork.id);
+            params.insert(
+                "permission".to_owned(),
+                json!(map_permission_mode(mode.as_str())),
+            );
+            let result = self
+                .scoped_request(
+                    "OpenCode fork permission update",
+                    fork.instance().client.clone(),
+                    OpenCodeRequest::SessionUpdate,
+                    params,
+                    &scope,
+                    OpenCodeRequestControl {
+                        signal: signal.clone(),
+                        timeout: OpenCodeRequestTimeout::Unbounded,
+                    },
+                )
+                .await?;
+            if let Some(signal) = &signal {
+                signal.throw_if_aborted()?;
+            }
+            self.assert_instance_current(fork.instance())?;
+            throw_open_code_result_error(&result, "Failed to apply OpenCode fork permission mode")?;
+            Ok(())
+        }
+        .await;
+        if let Err(failure) = update {
             self.delete_session_best_effort(fork.id, scope, None).await;
             if let Some(signal) = &signal {
                 signal.throw_if_aborted()?;
@@ -283,9 +347,7 @@ impl OpenCodeRuntime {
                     return Ok(());
                 }
                 let instance = runtime.instance();
-                if let Some(instance) = instance
-                    && !runtime.state.borrow().permission_writes.contains_key(&id)
-                {
+                if let Some(instance) = instance {
                     let scope = {
                         let mut data = session.borrow_mut();
                         if data.status == SessionStatus::Running {
@@ -312,6 +374,14 @@ impl OpenCodeRuntime {
     }
 
     pub fn abort(self: &Rc<Self>, id: &str) -> LocalBoxFuture<'static, bool> {
+        self.abort_with_reason(id, None)
+    }
+
+    pub(super) fn abort_with_reason(
+        self: &Rc<Self>,
+        id: &str,
+        reason: Option<&'static str>,
+    ) -> LocalBoxFuture<'static, bool> {
         let Some(session) = self
             .session(id)
             .filter(|session| session.borrow().status == SessionStatus::Running)
@@ -364,7 +434,9 @@ impl OpenCodeRuntime {
             let recover = recover;
             let aborted = contain_future("opencode.session_abort", async {
                 test_fault::maybe_panic("opencode.session_abort");
-                runtime.abort_running_session(&id, &session, &turn).await
+                runtime
+                    .abort_running_session(&id, &session, &turn, reason)
+                    .await
             })
             .await;
             let result = match aborted {
@@ -409,6 +481,7 @@ impl OpenCodeRuntime {
         id: &str,
         session: &OpenCodeSession,
         turn: &super::super::turn_events::OpenCodeTurnContext,
+        reason: Option<&str>,
     ) -> bool {
         let runtime = self;
         {
@@ -426,7 +499,13 @@ impl OpenCodeRuntime {
             }
         }
         let result: ExecutorResult<()> = async {
-            let client = runtime.get_client().await?;
+            if !turn.borrow().delivery_admitted {
+                return Ok(());
+            }
+            let client = runtime.get_client_if_initialized().ok_or_else(closed)?;
+            if client.cancel_preparation(id, &turn.borrow().provider_prompt_part_id) {
+                return Ok(());
+            }
             let scope = OpenCodeRequestScope {
                 directory: session.borrow().directory.clone(),
             };
@@ -435,7 +514,7 @@ impl OpenCodeRuntime {
                     "OpenCode session abort",
                     client.clone(),
                     OpenCodeRequest::SessionAbort,
-                    session_params(id),
+                    interrupt_params(id, turn),
                     &scope,
                     OpenCodeRequestControl::default(),
                 )
@@ -451,6 +530,18 @@ impl OpenCodeRuntime {
             return false;
         }
         session.borrow_mut().aborting = Some(false);
+        if let Some(reason) = reason
+            && session.borrow().status == SessionStatus::Running
+        {
+            session.borrow_mut().deferred_terminal = None;
+            let message = if result.is_ok() {
+                format!("{reason} The turn was stopped.")
+            } else {
+                format!("{reason} Stop failed. Native work may still be running.")
+            };
+            runtime.fail_turn_for_provider_error(id, session, &message, None);
+            return result.is_ok();
+        }
         if let Err(failure) = result {
             let message = "OpenCode session abort failed";
             let fields = log_fields([
@@ -474,7 +565,11 @@ impl OpenCodeRuntime {
             data.last_activity_at = runtime.now();
         }
         runtime.steering.stage_pending_cleanup(session);
-        runtime.routes.retire_turn(turn);
+        if turn.borrow().provider_prompt_request_completed
+            || turn.borrow().provider_message_id.is_none()
+        {
+            runtime.routes.retire_turn(turn);
+        }
         runtime.decisions.cancel_for_session(id, "aborted");
         let operation = turn.borrow().operation.clone();
         runtime.publish_finished(id, &operation, None);
@@ -541,8 +636,20 @@ impl OpenCodeRuntime {
             && let Some(mode) = patch.permission_mode
         {
             session.borrow_mut().permission_mode = mode;
-            if let Some(route) = self.routes.route_for_turn(&session.borrow().turn) {
-                route.approval_mode.set(mode);
+            if let Some(route) = self.routes.route_for_turn(&session.borrow().turn)
+                && matches!(
+                    route.approval_mode.replace(mode),
+                    PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+                )
+                && !matches!(
+                    mode,
+                    PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+                )
+            {
+                route
+                    .automatic_approval
+                    .take()
+                    .abort(shared_error("AbortError", "OpenCode manual bypass ended"));
             }
         }
     }

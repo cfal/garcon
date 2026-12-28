@@ -123,13 +123,14 @@ pub(crate) fn read_sdk_events<T, E>(
     signal: AbortSignal,
 ) -> OpenCodeEnvelopes
 where
-    T: AsRef<[u8]>,
+    T: AsRef<[u8]> + Send + 'static,
     E: Into<Box<dyn Error>>,
 {
     read_sdk_events_with_limit(body, signal, MAX_SSE_FRAME_BYTES)
 }
 
 const MAX_SSE_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const INLINE_FRAME_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 #[error("OpenCode event stream frame exceeds {limit} bytes")]
@@ -143,7 +144,7 @@ pub(super) fn read_sdk_events_with_limit<T, E>(
     max_frame_bytes: usize,
 ) -> OpenCodeEnvelopes
 where
-    T: AsRef<[u8]>,
+    T: AsRef<[u8]> + Send + 'static,
     E: Into<Box<dyn Error>>,
 {
     let state = (Box::pin(body), signal, SdkEventFrames::default());
@@ -160,8 +161,17 @@ where
             let Some(chunk) = next else {
                 return Ok(None);
             };
-            if let Err(error) = frames.push(chunk.map_err(Into::into)?.as_ref(), max_frame_bytes) {
-                frames.ready.push_back(Err(error));
+            let chunk = chunk.map_err(Into::into)?;
+            if frames.strings.discarding
+                || frames.frame_bytes.saturating_add(chunk.as_ref().len()) > INLINE_FRAME_BYTES
+            {
+                frames = tokio::task::spawn_blocking(move || {
+                    frames.consume(chunk.as_ref(), max_frame_bytes);
+                    frames
+                })
+                .await?;
+            } else {
+                frames.consume(chunk.as_ref(), max_frame_bytes);
             }
         }
     })
@@ -169,8 +179,81 @@ where
 }
 
 #[derive(Default)]
+struct FrameStrings {
+    start: Option<usize>,
+    escaped: bool,
+    discarding: bool,
+    prefix_len: usize,
+    unicode_remaining: u8,
+}
+
+impl FrameStrings {
+    fn retain(&mut self, buffer: &mut Vec<u8>, byte: u8) -> bool {
+        if self.unicode_remaining > 0 {
+            if !byte.is_ascii_hexdigit() {
+                self.unicode_remaining = 0;
+                self.discarding = false;
+                return true;
+            }
+            self.unicode_remaining -= 1;
+            if self.unicode_remaining == 0 {
+                buffer.truncate(buffer.len() - br"\u000".len());
+                return false;
+            }
+        } else if self.escaped {
+            self.escaped = false;
+            if self.discarding {
+                match byte {
+                    b'u' => self.unicode_remaining = 4,
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
+                        buffer.pop();
+                        return false;
+                    }
+                    _ => self.discarding = false,
+                }
+            }
+        } else if byte == b'"' {
+            self.discarding = false;
+            self.prefix_len = 0;
+            if self.start.take().is_none() {
+                self.start = Some(buffer.len() + 1);
+            }
+        } else if let Some(start) = self.start {
+            if byte == b'\\' {
+                self.escaped = true;
+            } else if self.discarding {
+                return byte < b' ';
+            } else {
+                let value = &buffer[start..];
+                if byte == b','
+                    && self.prefix_len == 0
+                    && value.starts_with(b"data:")
+                    && value.ends_with(b";base64")
+                {
+                    self.prefix_len = value.len() + 1;
+                } else if value.len() + 1 == self.prefix_len + INLINE_FRAME_BYTES
+                    && is_base64(byte)
+                    && value[self.prefix_len..].iter().copied().all(is_base64)
+                {
+                    buffer.truncate(start);
+                    self.prefix_len = 0;
+                    self.discarding = true;
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+fn is_base64(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=')
+}
+
+#[derive(Default)]
 struct SdkEventFrames {
     buffer: Vec<u8>,
+    strings: FrameStrings,
     frame_bytes: usize,
     line_ending_bytes: usize,
     finished_first_frame: bool,
@@ -178,6 +261,12 @@ struct SdkEventFrames {
 }
 
 impl SdkEventFrames {
+    fn consume(&mut self, bytes: &[u8], limit: usize) {
+        if let Err(error) = self.push(bytes, limit) {
+            self.ready.push_back(Err(error));
+        }
+    }
+
     fn push(
         &mut self,
         mut bytes: &[u8],
@@ -189,28 +278,34 @@ impl SdkEventFrames {
                 .position(|byte| matches!(byte, b'\r' | b'\n'))
                 .unwrap_or(bytes.len());
             if len != 0 {
-                let next = self.frame_bytes + self.line_ending_bytes + len;
-                if next > max_frame_bytes {
-                    return Err(OpenCodeSseFrameTooLarge {
-                        limit: max_frame_bytes,
-                    });
-                }
-                self.frame_bytes = next;
-                let len_with_ending =
-                    self.buffer.len() + len + usize::from(self.line_ending_bytes != 0);
-                if len_with_ending > self.buffer.capacity() {
-                    let cap = self
-                        .buffer
-                        .capacity()
-                        .saturating_mul(2)
-                        .min(max_frame_bytes);
-                    self.buffer
-                        .reserve_exact(len_with_ending.max(cap) - self.buffer.len());
-                }
-                if std::mem::take(&mut self.line_ending_bytes) != 0 {
+                if self.line_ending_bytes != 0 {
+                    self.frame_bytes += std::mem::take(&mut self.line_ending_bytes);
                     self.buffer.push(b'\n');
                 }
-                self.buffer.extend_from_slice(&bytes[..len]);
+                for &byte in &bytes[..len] {
+                    let before = self.buffer.len();
+                    let retain = self.strings.retain(&mut self.buffer, byte);
+                    self.frame_bytes -= before - self.buffer.len();
+                    if !retain {
+                        continue;
+                    }
+                    if self.frame_bytes >= max_frame_bytes {
+                        return Err(OpenCodeSseFrameTooLarge {
+                            limit: max_frame_bytes,
+                        });
+                    }
+                    if self.buffer.len() == self.buffer.capacity() {
+                        let cap = self
+                            .buffer
+                            .capacity()
+                            .saturating_mul(2)
+                            .max(64)
+                            .min(max_frame_bytes);
+                        self.buffer.reserve_exact(cap - self.buffer.len());
+                    }
+                    self.buffer.push(byte);
+                    self.frame_bytes += 1;
+                }
                 bytes = &bytes[len..];
             }
             let Some(&byte) = bytes.first() else {
@@ -233,10 +328,15 @@ impl SdkEventFrames {
                     .strip_prefix(b"\xef\xbb\xbf")
                     .unwrap_or(&self.buffer)
             };
+            self.strings = FrameStrings::default();
             if let Some(event) = sdk_frame_data(frame) {
                 self.ready.push_back(Ok(event));
             }
-            self.buffer.clear();
+            if self.buffer.capacity() > INLINE_FRAME_BYTES {
+                self.buffer = Vec::new();
+            } else {
+                self.buffer.clear();
+            }
             self.frame_bytes = 0;
             self.line_ending_bytes = 0;
         }
@@ -251,17 +351,32 @@ fn sdk_frame_data(chunk: &[u8]) -> Option<Value> {
         .filter_map(|line| line.strip_prefix("data:").map(garcon_js::trim_start))
         .collect();
     if lines.is_empty() {
-        return None;
+        return (text == ": heartbeat")
+            .then(|| serde_json::json!({"type":"server.heartbeat","data":{}}));
     }
     let data = lines.join("\n");
-    Some(garcon_js::json::parse(&data).unwrap_or_else(|_| Value::String(data)))
+    let mut wire = garcon_js::json::parse(&data).unwrap_or_else(|_| Value::String(data));
+    if wire["type"] == "session.inbox.enqueued"
+        && let Some(files) = wire
+            .pointer_mut("/data/item/payload/files")
+            .and_then(Value::as_array_mut)
+    {
+        for file in files.iter_mut().filter_map(Value::as_object_mut) {
+            file.remove("data");
+        }
+    }
+    Some(wire)
 }
 
 pub fn open_code_assistant_terminal(event: &SseEvent) -> Option<OpenCodeAssistantTerminal> {
     if event.kind != "message.updated" {
         return None;
     }
-    let info = event.property("info").as_object()?;
+    assistant_terminal_from_info(event.property("info"))
+}
+
+pub(super) fn assistant_terminal_from_info(info: &Value) -> Option<OpenCodeAssistantTerminal> {
+    let info = info.as_object()?;
     let message_id = info
         .get("id")
         .and_then(Value::as_str)
@@ -479,6 +594,86 @@ fn open_code_error_message(error: &Map<String, Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_strings_in_tool_results_preserve_neighboring_events() -> ExecutorResult<()> {
+        let mut frames = SdkEventFrames::default();
+        frames.push(b"data: {\"id\":\"before\"}\n\ndata: {\"type\":\"session.tool.success\",\"data\":{\"uri\":\"data:application/pdf;bas", MAX_SSE_FRAME_BYTES)?;
+        frames.push(b"e64,", MAX_SSE_FRAME_BYTES)?;
+        let block = vec![b'A'; 65537];
+        let mut remaining = (20 * 1024 * 1024_usize).div_ceil(3) * 4;
+        while remaining > 0 {
+            let size = remaining.min(block.len());
+            frames.push(&block[..size], MAX_SSE_FRAME_BYTES)?;
+            remaining -= size;
+        }
+        frames.push(
+            b"\"},\"id\":\"tool\"}\n\ndata: {\"id\":\"after\"}\n\n",
+            MAX_SSE_FRAME_BYTES,
+        )?;
+        assert_eq!(
+            frames.ready.pop_front().ok_or("missing first")??["id"],
+            "before"
+        );
+        let tool = frames.ready.pop_front().ok_or("missing tool")??;
+        assert_eq!(tool["id"], "tool");
+        assert_eq!(tool["data"]["uri"], "");
+        assert_eq!(
+            frames.ready.pop_front().ok_or("missing last")??["id"],
+            "after"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn large_strings_in_plugin_metadata_keep_the_event() -> ExecutorResult<()> {
+        let mut frames = SdkEventFrames::default();
+        let data = format!("{} tail \"quoted\"", "A".repeat(INLINE_FRAME_BYTES + 1));
+        let wire = serde_json::json!({"type":"session.tool.success","data":{"metadata":{"data":data},"sessionID":"other"}});
+        frames.push(format!("data: {wire}\n\n").as_bytes(), MAX_SSE_FRAME_BYTES)?;
+        let event = frames.ready.pop_front().ok_or("missing metadata")??;
+        assert_eq!(event["data"]["metadata"]["data"], "");
+        assert_eq!(event["data"]["sessionID"], "other");
+        Ok(())
+    }
+
+    #[test]
+    fn large_strings_with_spaces_are_preserved() -> ExecutorResult<()> {
+        let mut frames = SdkEventFrames::default();
+        let text = "long text ".repeat(INLINE_FRAME_BYTES / 5);
+        let wire = serde_json::json!({"type":"session.tool.success","data":{"text":text}});
+        frames.push(format!("data: {wire}\n\n").as_bytes(), MAX_SSE_FRAME_BYTES)?;
+        assert_eq!(frames.ready.pop_front().ok_or("missing text")??, wire);
+        Ok(())
+    }
+
+    #[test]
+    fn escaped_quotes_and_broken_strings_across_attachment_chunks() -> ExecutorResult<()> {
+        for (escape, valid) in [(br#"""#.as_slice(), true), (b"q".as_slice(), false)] {
+            let mut frames = SdkEventFrames::default();
+            let prefix = br#"data: {"type":"session.inbox.enqueued","data":{"item":{"payload":{"files":[{"data":""#;
+            for chunk in [
+                prefix.as_slice(),
+                &vec![b'A'; INLINE_FRAME_BYTES + 32],
+                br#"\u0041\"#,
+                escape,
+                br#"","name":"a\"#,
+                escape,
+                br#"b"}]}},"inboxID":"input"}}"#,
+                b"\n\n",
+            ] {
+                frames.push(chunk, MAX_SSE_FRAME_BYTES)?;
+            }
+            let wire = frames.ready.pop_front().ok_or("missing frame")??;
+            if valid {
+                assert_eq!(wire["data"]["item"]["payload"]["files"][0]["name"], "a\"b");
+                assert_eq!(wire["data"]["inboxID"], "input");
+            } else {
+                assert!(!wire.is_object());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn caps_the_wire_frame_before_buffering_the_overflowing_chunk() {

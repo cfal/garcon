@@ -7,18 +7,18 @@ use garcon_agents_common::shared::tool_use_helpers::canonicalize_tool_name;
 
 fn canonical_name_for_permission(raw_name: &str) -> String {
     match canonicalize_tool_name(raw_name).as_str() {
-        "bash" | "shellcommand" | "execcommand" => "Bash".to_owned(),
+        "bash" | "shell" | "shellcommand" | "execcommand" => "Bash".to_owned(),
         "read" => "Read".to_owned(),
         "edit" => "Edit".to_owned(),
         "write" => "Write".to_owned(),
-        "applypatch" => "ApplyPatch".to_owned(),
+        "applypatch" | "patch" => "ApplyPatch".to_owned(),
         "grep" => "Grep".to_owned(),
         "glob" => "Glob".to_owned(),
         "websearch" => "WebSearch".to_owned(),
         "webfetch" => "WebFetch".to_owned(),
         "todowrite" => "TodoWrite".to_owned(),
         "todoread" => "TodoRead".to_owned(),
-        "task" => "Task".to_owned(),
+        "task" | "subagent" => "Task".to_owned(),
         "updateplan" => "UpdatePlan".to_owned(),
         "writestdin" => "WriteStdin".to_owned(),
         "enterplanmode" | "planenter" => "EnterPlanMode".to_owned(),

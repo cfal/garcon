@@ -214,10 +214,38 @@ pub async fn send_with_proxy(
     policy: &ProviderProxyPolicy,
     method: Method,
     url: &str,
-    mut headers: HeaderMap,
+    headers: HeaderMap,
     body: Option<Vec<u8>>,
 ) -> ExecutorResult<Response> {
     let client = provider_client_for(policy).await?;
+    send_request(&client, method, url, headers, body).await
+}
+
+pub async fn send_direct_without_redirects(
+    method: Method,
+    url: &str,
+    headers: HeaderMap,
+    body: Option<Vec<u8>>,
+) -> ExecutorResult<Response> {
+    static CLIENT: OnceCell<Client> = OnceCell::const_new();
+    let client = CLIENT
+        .get_or_try_init(|| {
+            build_client(
+                ProviderProxyPolicy::Direct,
+                reqwest::redirect::Policy::none(),
+            )
+        })
+        .await?;
+    send_request(client, method, url, headers, body).await
+}
+
+async fn send_request(
+    client: &Client,
+    method: Method,
+    url: &str,
+    mut headers: HeaderMap,
+    body: Option<Vec<u8>>,
+) -> ExecutorResult<Response> {
     headers.remove(USER_AGENT);
     let mut request = client.request(method, url).headers(headers);
     if let Some(body) = body {

@@ -28,7 +28,7 @@ async fn check_stream_body_failure(fault: BodyFault, expected: &str) {
             let (url, release, server) = serve_held_chunked_body(
                 "200 OK",
                 "text/event-stream",
-                "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n",
+                "data: {\"id\":\"evt_first\",\"type\":\"server.connected\",\"data\":{\"stream\":\"test\"}}\n\n",
                 fault,
             )
             .await;
@@ -531,7 +531,7 @@ async fn does_not_report_the_aborted_first_prompt_as_a_provider_failure() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_abort_refused_by_availability_settles_after_its_pending_entry_is_registered() {
+async fn turn_boundary_stop_uses_initialized_client_during_cooldown() {
     LocalSet::new()
         .run_until(async {
             let mut instance = InstanceFixture::new(true);
@@ -546,32 +546,11 @@ async fn an_abort_refused_by_availability_settles_after_its_pending_entry_is_reg
             next_prompt(&mut instance).await;
             runtime.mark_temporarily_unavailable("request timed out".to_owned(), None);
 
-            let mut stopping = runtime.abort(SESSION);
-            assert!(
-                futures::poll!(&mut stopping).is_pending(),
-                "the refusal continues after the client await"
-            );
-            assert_eq!(
-                runtime.state.borrow().pending_session_aborts.len(),
-                1,
-                "the pending abort is registered before it settles"
-            );
-
-            assert!(!stopping.await);
-            assert!(
-                runtime.state.borrow().pending_session_aborts.is_empty(),
-                "a settled abort does not stay registered"
-            );
-            assert_eq!(
-                runtime.session(SESSION).unwrap().borrow().aborting,
-                Some(false)
-            );
-            assert!(runtime.is_running(SESSION));
-            assert_eq!(
-                called(&[&instance.client], OpenCodeRequest::SessionAbort),
-                0
-            );
-            published.assert_no_terminal();
+            assert!(runtime.abort(SESSION).await);
+            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            assert!(runtime.state.borrow().pending_session_aborts.is_empty());
+            assert!(!runtime.is_running(SESSION));
+            published.assert_terminal("run-a", None);
             runtime.shutdown().await;
         })
         .await;
@@ -916,11 +895,11 @@ async fn fails_an_unexpectedly_aborted_manual_compaction() {
             "sessionID":SESSION, "part":{"id":"part-compaction","messageID":"user-compaction","type":"compaction"}
         }))).unwrap();
         flush_events(&turn.runtime, &turn.provider).await;
-        summarized.success(json!(true)).await;
         let mut info = completion("assistant-summary", "user-compaction", ABORTED);
         info["summary"] = json!(true);
         turn.provider.send(assistant_event(&info)).unwrap();
         flush_events(&turn.runtime, &turn.provider).await;
+        summarized.success(response(&info)).await;
         assert_eq!(compaction.await.unwrap().unwrap_err().to_string(), INTERRUPTED);
         compacted.assert_terminal("run-compact", Some(INTERRUPTED));
         compacted.assert_error_row("assistant-summary", INTERRUPTED);
@@ -1101,6 +1080,117 @@ async fn fails_a_context_overflow_that_reaches_idle_without_successful_compactio
             turn.published
                 .assert_terminal("run-a", Some("cannot compact"));
             turn.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_manual_summary_does_not_publish_success_before_execution_settles() {
+    LocalSet::new().run_until(async {
+        let mut turn = StoppingTurn::start().await;
+        complete_prompt(&turn.runtime, &turn.provider, turn.prompt, &completion("assistant-a", "user-a", None)).await;
+        let summarized = HeldReply::install(&turn.instance.client.summarize_reply);
+        let compacted = Published::default();
+        let compaction = spawn_local({
+            let runtime = turn.runtime.clone();
+            let execution = compacted.start("run-compact").execution;
+            async move { runtime.compact(SESSION, execution).await }
+        });
+        next_request(&mut turn.instance, OpenCodeRequest::SessionSummarize).await;
+        turn.provider.send(envelope("message.part.updated", "part-compaction", json!({
+            "sessionID":SESSION, "part":{"id":"part-compaction","messageID":"user-compaction","type":"compaction"}
+        }))).unwrap();
+        let mut info = completion("assistant-summary", "user-compaction", None);
+        info["summary"] = json!(true);
+        turn.provider.send(assistant_event(&info)).unwrap();
+        flush_events(&turn.runtime,&turn.provider).await;
+        compacted.assert_no_terminal();
+        summarized.send(Err(error("Error","execution failed after summary"))).await;
+        assert_eq!(compaction.await.unwrap().unwrap_err().to_string(), "execution failed after summary");
+        compacted.assert_terminal("run-compact",Some("execution failed after summary"));
+        turn.runtime.shutdown().await;
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_manual_compaction_waits_for_the_owned_abort_without_a_summary() {
+    LocalSet::new()
+        .run_until(async {
+            let mut turn = StoppingTurn::start().await;
+            complete_prompt(
+                &turn.runtime,
+                &turn.provider,
+                turn.prompt,
+                &completion("assistant-a", "user-a", None),
+            )
+            .await;
+            let summarized = HeldReply::install(&turn.instance.client.summarize_reply);
+            let compacted = Published::default();
+            let compaction = spawn_local({
+                let runtime = turn.runtime.clone();
+                let execution = compacted.start("run-compact").execution;
+                async move { runtime.compact(SESSION, execution).await }
+            });
+            next_request(&mut turn.instance, OpenCodeRequest::SessionSummarize).await;
+            let stopping = turn.runtime.abort(SESSION);
+            next_request(&mut turn.instance, OpenCodeRequest::SessionAbort).await;
+            summarized
+                .success(response(&completion(
+                    "user-compaction",
+                    "user-compaction",
+                    ABORTED,
+                )))
+                .await;
+            flush_events(&turn.runtime, &turn.provider).await;
+            compacted.assert_no_terminal();
+            turn.abort.success(json!(true)).await;
+            assert!(stopping.await);
+            assert_eq!(
+                compaction.await.unwrap().unwrap_err().to_string(),
+                "OpenCode session aborted"
+            );
+            compacted.assert_terminal("run-compact", None);
+            turn.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn turn_boundary_stop_timeout_does_not_suspend_other_sessions() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let runtime = runtime_with_options(
+                &[&instance],
+                OpenCodeRuntimeOptions {
+                    sse_heartbeat_timeout: Some(Duration::from_secs(30)),
+                    ..Default::default()
+                },
+            );
+            let abort = HeldReply::install(&instance.client.abort_reply);
+            let _prompt = HeldReply::install(&instance.client.prompt_reply);
+            let published = Published::default();
+            runtime
+                .start_session(published.start("run-a"))
+                .await
+                .unwrap();
+            next_request(&mut instance, OpenCodeRequest::SessionCreate).await;
+            next_prompt(&mut instance).await;
+            let mut stopping = runtime.abort(SESSION);
+            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            tokio::time::advance(Duration::from_secs(2)).await;
+            assert!(futures::poll!(&mut stopping).is_pending());
+            abort
+                .send(Err(Box::new(OpenCodeTimeoutError::new(
+                    "Stop",
+                    Duration::from_secs(1),
+                ))))
+                .await;
+            assert!(!stopping.await);
+            assert!(!runtime.is_temporarily_unavailable());
+            assert!(runtime.get_client().await.is_ok());
+            assert!(runtime.abort(SESSION).await);
+            runtime.shutdown().await;
         })
         .await;
 }

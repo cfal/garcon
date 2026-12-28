@@ -6,10 +6,7 @@ use syn::visit::Visit;
 
 use super::crates_root;
 
-const LEGAL_HEADERS: [&str; 2] = [
-    "garcon-agent-opencode/src/jsonc.rs",
-    "garcon-js/src/date_parse/parser.rs",
-];
+const LEGAL_HEADERS: [&str; 1] = ["garcon-js/src/date_parse/parser.rs"];
 
 const OUTSIDE_DEPENDENCY_NOTES: [(&str, &str); 0] = [];
 

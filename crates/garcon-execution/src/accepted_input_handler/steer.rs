@@ -1,4 +1,5 @@
 use super::*;
+use crate::queued_steer_delivery::pending_steer_outcome;
 
 impl AcceptedInputHandler {
     pub async fn steer(
@@ -13,6 +14,7 @@ impl AcceptedInputHandler {
                     &input.content,
                     input.question_reply.clone(),
                     input.user_message_presentation.clone(),
+                    || {},
                 )
                 .await?;
             settle_steer_outcome(&*input.settlement, &input.command, &outcome).await?;
@@ -140,6 +142,7 @@ impl AcceptedInputHandler {
                 return Err(Box::new(wrapped));
             }
         };
+        let mut recorded = false;
         let outcome = match self
             .deliver_steer(
                 &input.steer,
@@ -147,16 +150,22 @@ impl AcceptedInputHandler {
                 &reservation.entry.content,
                 None,
                 None,
+                || recorded = true,
             )
             .await
         {
             Ok(outcome) => outcome,
             Err(error) => {
-                let wrapped = if error
+                let unknown = error
                     .downcast_ref::<SteerDeliveryError>()
-                    .is_some_and(|error| error.outcome == SteerDeliveryFailureOutcome::Unknown)
-                {
-                    self.finish_unknown_queue_steer(settlement, &command, entry_id, error)
+                    .is_some_and(|error| error.outcome == SteerDeliveryFailureOutcome::Unknown);
+                let receipt = if unknown {
+                    PendingSteerOutcome::Unknown
+                } else {
+                    PendingSteerOutcome::NotSent
+                };
+                let wrapped = if recorded || unknown {
+                    self.consume_failed_queue_steer(settlement, &command, entry_id, error, receipt)
                         .await
                 } else {
                     self.release_rejected_queue_steer(settlement, &command, entry_id, error)
@@ -165,7 +174,15 @@ impl AcceptedInputHandler {
                 return Err(Box::new(wrapped));
             }
         };
-        let control = match self.controls.consume_steer(chat, entry_id).await {
+        let control = match self
+            .controls
+            .consume_steer(
+                chat,
+                entry_id,
+                pending_steer_outcome(outcome.acknowledgement),
+            )
+            .await
+        {
             Ok(control) => control,
             Err(error) => {
                 return Err(Box::new(
@@ -209,6 +226,7 @@ impl AcceptedInputHandler {
         content: &str,
         question_reply: Option<garcon_contract::async_user_questions::AsyncQuestionReply>,
         user_message_presentation: Option<UserMessagePresentation>,
+        mark_recorded: impl FnOnce(),
     ) -> ExecutionOperationResult<AcceptedSteerOutcome> {
         self.coordinator
             .steer(AcceptedSteerDelivery {
@@ -222,7 +240,8 @@ impl AcceptedInputHandler {
                     question_reply,
                 },
                 target: &input.target,
-                after_pending_registered: Box::new(|turn_id| {
+                after_pending_registered: Box::new(move |turn_id| {
+                    mark_recorded();
                     Box::pin(async move {
                         input
                             .settlement
@@ -249,25 +268,33 @@ impl AcceptedInputHandler {
             .await
     }
 
-    async fn finish_unknown_queue_steer(
+    async fn consume_failed_queue_steer(
         &self,
         settlement: &dyn CommandSettlementPort,
         command: &AcceptedExecutionCommand,
         entry_id: &str,
         error: Box<dyn Error>,
+        receipt: PendingSteerOutcome,
     ) -> QueueEntrySteerError {
         let chat = command.chat_id.as_str();
+        let delivery = match receipt {
+            PendingSteerOutcome::NotSent => SteerDeliveryOutcome::NotSent,
+            PendingSteerOutcome::Unknown => SteerDeliveryOutcome::Unknown,
+            PendingSteerOutcome::Submitted | PendingSteerOutcome::Confirmed => {
+                SteerDeliveryOutcome::Accepted
+            }
+        };
         let result: ExecutionOperationResult<_> = async {
-            let control = self.controls.consume_steer(chat, entry_id).await?;
+            let control = self.controls.consume_steer(chat, entry_id, receipt).await?;
             self.coordinator
                 .request_drain(chat, "unconfirmed queued steer consumed")?;
             Ok(control)
         }
         .await;
         let wrapped = match result {
-            Ok(control) => queue_steer_error(error, SteerDeliveryOutcome::Unknown, Some(&control)),
+            Ok(control) => queue_steer_error(error, delivery, Some(&control)),
             Err(consume_error) if is_missing_session(consume_error.as_ref()) => {
-                queue_steer_error(consume_error, SteerDeliveryOutcome::Unknown, None)
+                queue_steer_error(consume_error, delivery, None)
             }
             Err(_) => {
                 let control = match self.requeue_completion_uncertain(chat, entry_id).await {
@@ -277,16 +304,11 @@ impl AcceptedInputHandler {
                         None
                     }
                 };
-                queue_steer_error(error, SteerDeliveryOutcome::Unknown, control.as_ref())
+                queue_steer_error(error, delivery, control.as_ref())
             }
         };
-        self.settle_queue_steer_failure(
-            settlement,
-            command,
-            &wrapped,
-            SteerDeliveryOutcome::Unknown,
-        )
-        .await;
+        self.settle_queue_steer_failure(settlement, command, &wrapped, delivery)
+            .await;
         wrapped
     }
 

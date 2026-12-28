@@ -154,6 +154,18 @@ export class GarconScriptUpdateMessage {
   ) {}
 }
 
+export class OpenCodeWaitToolUseMessage {
+  readonly type = 'opencode-wait-tool-use' as const;
+
+  constructor(public timestamp: string, public toolId: string) {}
+}
+
+export class OpenCodeCancelToolUseMessage {
+  readonly type = 'opencode-cancel-tool-use' as const;
+
+  constructor(public timestamp: string, public toolId: string, public ids: string[]) {}
+}
+
 export class WaitToolUseMessage {
   readonly type = 'wait-tool-use' as const;
 
@@ -884,6 +896,8 @@ export type ToolUseChatMessage =
   | ClaudeMonitorToolUseMessage
   | BashToolUseMessage
   | ExecToolUseMessage
+  | OpenCodeWaitToolUseMessage
+  | OpenCodeCancelToolUseMessage
   | WaitToolUseMessage
   | ReadToolUseMessage
   | ListToolUseMessage
@@ -1089,6 +1103,13 @@ const TOOL_USE_MESSAGE_PARSERS = {
       code, language);
   },
 
+  'opencode-wait-tool-use': (data) => new OpenCodeWaitToolUseMessage(
+    str(data.timestamp), str(data.toolId)),
+  'opencode-cancel-tool-use': (data) => {
+    const ids = asStringArray(data.ids);
+    if (!ids || !Array.isArray(data.ids) || ids.length !== data.ids.length) return null;
+    return new OpenCodeCancelToolUseMessage(str(data.timestamp), str(data.toolId), ids);
+  },
   'wait-tool-use': (data) => {
     const executionId = asOptionalString(data.executionId);
     if (executionId === undefined) return null;

@@ -14,14 +14,14 @@ import {
 } from '../../support/integration-fixture.js';
 import {
   expectFinished,
+  reloadFromNativeHistory,
   LIVE_TURN_TIMEOUT_MS,
   waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
-  OPENCODE_TEST_MODEL_ID,
-  OPENCODE_TEST_PROVIDER,
+  nativeServiceHeaders,
   openCodeNativeSession,
   openCodePaths,
   readExecutionSupervisorStates,
@@ -86,15 +86,15 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
 
       const requests = await controller.requests();
       const paths = requests.map((request) => request.path);
-      expect(paths).toContain('/global/event');
-      expect(paths).not.toContain('/event');
-      const globalStreamIndex = requests.findIndex((request) => request.path === '/global/event');
-      const deliveryProbeIndex = requests.findIndex((request) =>
-        request.method === 'POST' && request.path === '/tui/show-toast'
+      expect(paths).toContain('/event');
+      expect(paths).not.toContain('/tui/show-toast');
+      const globalStreamIndex = requests.findIndex((request) => request.path === '/event');
+      const deliveryProbeIndex = requests.findIndex((request, i) =>
+        i > globalStreamIndex && request.method === 'GET' && request.path === '/info'
       );
       const promptIndex = requests.findIndex((request) => (
         request.method === 'POST'
-        && /\/session\/[^/]+\/message$/.test(request.path)
+        && /\/session\/[^/]+\/prompt$/.test(request.path)
       ));
       expect(deliveryProbeIndex).toBeGreaterThan(globalStreamIndex);
       expect(promptIndex).toBeGreaterThan(deliveryProbeIndex);
@@ -125,12 +125,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      const terminalWinner = terminalPromise.then(() => 'terminal' as const);
-      const reconnectWinner = controller.waitForGlobalConnectionCount(2)
-        .then(() => 'reconnect' as const);
-
       await controller.resetGlobalConnection(activeConnection);
-      expect(await Promise.race([terminalWinner, reconnectWinner])).toBe('terminal');
       const terminal = await terminalPromise;
       expect(terminal.type).toBe('agent-run-failed');
       const events = fixture.client.eventsSince(cursor);
@@ -140,7 +135,18 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         && event.turnId === turn.turnId);
       expect(terminalIndex).toBeGreaterThanOrEqual(0);
 
-      await controller.waitForGlobalConnectionCount(2);
+      expect(await controller.connections()).toHaveLength(1);
+      const native = await openCodeNativeSession(fixture, chatId);
+      held.release();
+      const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+      while (readOpenCodeSessionRows(native).messages.at(-1)?.data.outcome !== 'succeeded') {
+        if (Date.now() > deadline) throw new Error('Native turn did not settle after disconnect.');
+        await Bun.sleep(25);
+      }
+      expect(readOpenCodeSessionRows(native).parts.some((row) => row.data.text === heldReply)).toBe(true);
+      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(heldReply);
+      await reloadFromNativeHistory(fixture, chatId);
+      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).toContain(heldReply);
 
       testEnvironment.model.scriptTurn([chatCompletionsText(successorReply)]);
       const successorCursor = fixture.client.markEvents();
@@ -155,21 +161,17 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         marker: successorReply,
         afterIndex: successorCursor,
       });
-      held.release();
+      await controller.waitForGlobalConnectionCount(2);
       expect(fixture.client.eventsSince(cursor).slice(terminalIndex + 1).some((event) =>
         event.type === 'chat-messages'
         && event.chatId === chatId
         && event.turnId === turn.turnId
       )).toBe(false);
-      const native = await openCodeNativeSession(fixture, chatId);
-      const rows = readOpenCodeSessionRows(native);
-      expect(rows.parts.some((row) =>
-        row.data.type === 'text' && row.data.text === heldReply
-      )).toBe(false);
+
 
       const paths = (await controller.requests()).map((request) => request.path);
-      expect(paths).toContain('/global/event');
-      expect(paths).not.toContain('/event');
+      expect(paths).toContain('/event');
+      expect(paths).not.toContain('/tui/show-toast');
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -458,6 +460,49 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
     }, withScriptedOpenCode());
   }, 120_000);
 
+  test('refuses a busy native session without interrupting it and recovers once it settles', async () => {
+    const { model } = requireEnvironment();
+    const firstReply = marker('INITIAL_REPLY');
+    const outsideInput = marker('BUSY_NATIVE_INPUT');
+    const outsideReply = marker('BUSY_NATIVE_REPLY');
+    const recoveryInput = marker('AFTER_IDLE_INPUT');
+    const recoveryReply = marker('AFTER_IDLE_REPLY');
+    model.scriptTurn([chatCompletionsText(firstReply)]);
+    await withIntegrationFixture('opencode-busy-native', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const firstCursor = client.markEvents();
+      const first = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: marker('INITIAL_INPUT'),
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: firstReply, afterIndex: firstCursor });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const held = model.scriptHeldTurn([chatCompletionsText(outsideReply)]);
+      const waitForNative = await startNativeTurn(fixture, native.agentSessionId, outsideInput);
+      try {
+        const request = await held.requested;
+        const cursor = client.markEvents();
+        const blocked = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: marker('BLOCKED') }));
+        const failure = await client.waitForTurnTerminal(chatId, blocked.turnId, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        expect(failure).toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('active or pending native work') });
+        expect(request.abortedAt).toBeNull();
+      } finally {
+        held.release();
+      }
+      await waitForNative();
+      expect(readOpenCodeSessionRows(native).parts.some(row => row.data.text === outsideReply)).toBe(true);
+      model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const afterIndex = client.markEvents();
+      const next = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: recoveryInput }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: recoveryReply, afterIndex });
+      expect(model.requests().slice(1).map(({ lastUserText }) => lastUserText)).toEqual([outsideInput, recoveryInput]);
+      expect(JSON.stringify((await client.getMessages(chatId)).messages)).not.toContain(outsideReply);
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
   test('[TLV5-L07.05-OPENCODE-SCRIPTED-01] [TLV5-TEST.09-OPENCODE-SCRIPTED-01] drops real native content with no Garcon operation identity', async () => {
     const { model } = requireEnvironment();
     const ownedReply = marker('UNOWNED_BASE_REPLY');
@@ -481,40 +526,17 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       const page = await client.getMessages(chatId);
       const transport = OpenCodeTransportController.forFixture(fixture);
       const connection = await transport.activeGlobalConnectionId();
-      const supervisors = (await readExecutionSupervisorStates(fixture)).filter(({ status }) => status === 'running');
-      if (supervisors.length !== 1 || !supervisors[0]?.backendUrl) {
-        throw new Error('Expected one proxied, fixture-owned OpenCode backend.');
-      }
-
       const logCursor = fixture.executionLogs.length;
       const outsideCursor = client.markEvents();
-      const endpoint = new URL(`/session/${encodeURIComponent(native.agentSessionId)}/message`, supervisors[0].backendUrl);
-      endpoint.searchParams.set('directory', fixture.executionDirs.project);
       model.scriptTurn([chatCompletionsText(outsideReply)]);
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: { providerID: OPENCODE_TEST_PROVIDER, modelID: OPENCODE_TEST_MODEL_ID },
-          parts: [{ type: 'text', text: outsideInput }],
-        }),
-        signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
-      });
-      await response.arrayBuffer();
-      expect(response.status).toBe(200);
-      const { parts } = readOpenCodeSessionRows(native);
-      for (const content of [outsideInput, outsideReply]) {
-        const part = parts.find(({ data }) => data.type === 'text' && data.text === content);
-        if (!part) throw new Error('The native prompt did not persist both text parts.');
-        const warning = await waitForUnownedPartWarning(fixture, logCursor, {
-          eventType: 'message.part.updated',
-          sessionId: native.agentSessionId,
-          messageId: part.message_id,
-          partId: part.id,
-        });
-        expect(warning).not.toContain(outsideInput);
-        expect(warning).not.toContain(outsideReply);
-      }
+      const waitForNative = await startNativeTurn(fixture, native.agentSessionId, outsideInput);
+      await waitForNative();
+      const rows = readOpenCodeSessionRows(native);
+      expect(rows.messages.some(row => row.data.text === outsideInput)).toBe(true);
+      expect(rows.parts.some(row => row.data.text === outsideReply)).toBe(true);
+      const logs = fixture.executionLogs.slice(logCursor).join('\n');
+      expect(logs).not.toContain(outsideInput);
+      expect(logs).not.toContain(outsideReply);
       expect(probeTranscriptLedger(ledger)).toEqual(before);
       expect(await client.getMessages(chatId)).toEqual(page);
       expect(client.eventsSince(outsideCursor).filter(event =>
@@ -544,30 +566,22 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
   }, 120_000);
 });
 
-async function waitForUnownedPartWarning(
-  fixture: IntegrationFixture,
-  cursor: number,
-  fields: Readonly<Record<string, string>>,
-): Promise<string> {
-  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
-  do {
-    const lines = fixture.executionLogs.slice(cursor);
-    for (const [index, line] of lines.entries()) {
-      if (!line.includes('Ignoring an OpenCode event without an operation identity')) continue;
-      let record = line;
-      if (line.trimEnd().endsWith('{')) {
-        const end = lines.findIndex((entry, offset) => offset > index && entry.trimEnd().endsWith('}'));
-        if (end === -1) continue;
-        record = lines.slice(index, end + 1).join('\n');
-      }
-      if (Object.entries(fields).every(([name, value]) => {
-        const quoted = JSON.stringify(value);
-        return record.includes(`"${name}":${quoted}`) || record.includes(`${name}: ${quoted}`);
-      })) return record;
-    }
-    await Bun.sleep(15);
-  } while (Date.now() < deadline);
-  throw new Error(`OpenCode did not warn about the unowned provider part: ${JSON.stringify(fields)}`);
+async function startNativeTurn(fixture: IntegrationFixture, sessionId: string, text: string) {
+  const supervisors = (await readExecutionSupervisorStates(fixture)).filter(({ status }) => status === 'running');
+  const backend = supervisors[0]?.backendUrl;
+  if (supervisors.length !== 1 || !backend) throw new Error('Expected one proxied, fixture-owned OpenCode backend.');
+  const session = encodeURIComponent(sessionId);
+  const headers = await nativeServiceHeaders(fixture);
+  const response = await fetch(new URL(`/api/session/${session}/prompt`, backend), {
+    method: 'POST', headers, body: JSON.stringify({ text }), signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
+  });
+  expect(response.status).toBe(200);
+  return async () => {
+    const wait = await fetch(new URL(`/api/experimental/session/${session}/wait`, backend), {
+      method: 'POST', headers, body: '{}', signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
+    });
+    expect(wait.status).toBe(204);
+  };
 }
 
 function assertSingleLiveAssistant(

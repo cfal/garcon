@@ -45,7 +45,11 @@
 	const statusNotice = $derived.by(() => {
 		if (editor.phase === 'steering') return m.chat_queue_steering();
 		if (editor.mutationBlocked) return m.chat_queue_other_message_steering();
-		if (editor.phase === 'sent') return m.chat_queue_already_sent();
+		if (editor.phase === 'sent') {
+			if (editor.steerOutcome === 'not-sent') return m.chat_notice_pending_steer_not_sent();
+			if (editor.steerOutcome === 'unknown') return m.chat_notice_pending_steer_unknown();
+			return m.chat_queue_already_sent();
+		}
 		if (editor.phase === 'removed') return m.chat_queue_no_longer_queued();
 		return null;
 	});

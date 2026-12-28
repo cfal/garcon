@@ -1,5 +1,4 @@
 use std::cell::{Ref, RefCell, RefMut};
-use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -7,7 +6,6 @@ use std::rc::Rc;
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_base::log::AgentLogger;
 use garcon_contract::chat_modes::PermissionMode;
-use garcon_js::utf16;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
@@ -22,6 +20,7 @@ pub struct TurnContextData {
     pub manual_compaction_boundary_published: bool,
     pub provider_message_id: Option<String>,
     pub provider_prompt_part_id: String,
+    pub delivery_admitted: bool,
     pub provider_prompt_request_completed: bool,
     pub provider_steering_delivery_unconfirmed: bool,
     pub(crate) steering_drained: Rc<tokio::sync::Notify>,
@@ -67,7 +66,6 @@ pub struct SessionData {
     pub chat_id: String,
     pub model: Option<String>,
     pub thinking_variant: Option<String>,
-    pub installed_permissions: Option<(u64, PermissionMode)>,
     pub permission_mode: PermissionMode,
     pub directory: Option<String>,
     pub started_at: String,
@@ -75,7 +73,7 @@ pub struct SessionData {
     pub provider_work_requires_quiescence: bool,
     pub active_steering_deliveries: usize,
     pub deferred_terminal: Option<OpenCodeAssistantTerminal>,
-    pub pending_steering_revert_message_id: Option<String>,
+    pub pending_steering_cancellations: IndexSet<String>,
     pub turn: OpenCodeTurnContext,
 }
 
@@ -138,7 +136,6 @@ pub struct ActivateTurnInput {
 
 pub fn relocate_open_code_session(session: &OpenCodeSession, directory: &str, now_ms: f64) {
     let mut session = session.borrow_mut();
-    session.installed_permissions = None;
     session.directory = Some(directory.to_owned());
     session.last_activity_at = now_ms;
 }
@@ -158,10 +155,7 @@ pub fn activate_open_code_session_turn(
     session.model = input.model;
     session.thinking_variant = input.thinking_variant;
     session.permission_mode = input.permission_mode;
-    if session.directory != input.directory {
-        session.installed_permissions = None;
-        session.directory = input.directory;
-    }
+    session.directory = input.directory;
     session.last_activity_at = now_ms;
     session.turn = input.turn;
 }
@@ -180,6 +174,7 @@ pub fn create_open_code_turn_context(
         manual_compaction_boundary_published: false,
         provider_message_id: None,
         provider_prompt_part_id: create_open_code_prompt_part_id(new_id),
+        delivery_admitted: false,
         provider_prompt_request_completed: false,
         provider_steering_delivery_unconfirmed: false,
         steering_drained: Rc::default(),
@@ -254,7 +249,6 @@ pub fn accept_unique_open_code_turn_event(
             | "question.asked"
             | "session.status"
             | "session.error"
-            | "session.compacted"
     ) {
         return true;
     }
@@ -343,8 +337,12 @@ pub fn open_code_event_belongs_to_turn(
                 return true;
             }
             turn.assistant_message_ids.insert(message_id.to_owned());
-            turn.pending_steering_message_ids
-                .retain(|pending| utf16::cmp(pending, parent_id) == Ordering::Greater);
+            turn.pending_steering_message_ids.shift_remove(parent_id);
+            if let Some(delivered) = info.get("deliveredSteers").and_then(Value::as_array) {
+                for id in delivered.iter().filter_map(Value::as_str) {
+                    turn.pending_steering_message_ids.shift_remove(id);
+                }
+            }
             true
         }
         "message.part.updated" => {

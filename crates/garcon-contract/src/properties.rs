@@ -71,6 +71,8 @@ tool_use_types! {
     GarconScript => "garcon-script-tool-use",
     Bash => "bash-tool-use",
     Exec => "exec-tool-use",
+    OpenCodeWait => "opencode-wait-tool-use",
+    OpenCodeCancel => "opencode-cancel-tool-use",
     Wait => "wait-tool-use",
     Read => "read-tool-use",
     List => "list-tool-use",

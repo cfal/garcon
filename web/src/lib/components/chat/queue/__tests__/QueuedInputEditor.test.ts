@@ -42,6 +42,22 @@ function queue(entries: QueueEntry[], overrides: Partial<ChatQueueState> = {}): 
 		...overrides,
 	};
 }
+
+function dispatchedQueue(
+	steerOutcome: ChatQueueState['recentlyDispatched'][number]['steerOutcome'],
+) {
+	return queue([], {
+		recentlyDispatched: [
+			{
+				entryId: 'entry-0',
+				revision: 1,
+				dispatchedAt: '2026-07-16T00:01:00.000Z',
+				steerOutcome,
+			},
+		],
+	});
+}
+
 const noopAction = () => Promise.resolve();
 
 function renderHost(initialQueue: ChatQueueState) {
@@ -239,6 +255,42 @@ describe('QueuedInputEditor composer affordances', () => {
 		);
 		expect(nextTextarea.value).toBe('Queued message 1');
 	});
+
+	it.each([
+		['not-sent', () => m.chat_notice_pending_steer_not_sent()],
+		['unknown', () => m.chat_notice_pending_steer_unknown()],
+	] as const)(
+		'reports a steer that was %s instead of already sent to an editor that did not send it',
+		async (steerOutcome, notice) => {
+			const { component } = renderHost(queue([entry(0)]));
+			await beginEditing(0);
+
+			component.setQueue(dispatchedQueue(steerOutcome));
+
+			await waitFor(() => expect(screen.getByText(notice())).toBeTruthy());
+			expect(screen.queryByText(m.chat_queue_already_sent())).toBeNull();
+			expect(
+				(
+					screen.getByRole('button', {
+						name: m.chat_queue_queue_draft_as_new(),
+					}) as HTMLButtonElement
+				).disabled,
+			).toBe(false);
+		},
+	);
+
+	it.each([['submitted'], [undefined]] as const)(
+		'still reports already sent for a delivered steer (%s)',
+		async (steerOutcome) => {
+			const { component } = renderHost(queue([entry(0)]));
+			await beginEditing(0);
+
+			component.setQueue(dispatchedQueue(steerOutcome));
+
+			await waitFor(() => expect(screen.getByText(m.chat_queue_already_sent())).toBeTruthy());
+			expect(screen.queryByText(m.chat_notice_pending_steer_not_sent())).toBeNull();
+		},
+	);
 
 	it('blocks refinement while the edited entry is steering', async () => {
 		const { component } = renderHost(queue([entry(0), entry(1)]));

@@ -419,13 +419,13 @@ fn assert_unconfirmed(result: ExecutorResult<AgentSteerResult>) {
     );
 }
 
-fn assert_reverted(clients: &[&Client]) -> usize {
-    let revert = nth_call(clients, OpenCodeRequest::SessionRevert, 0);
-    let parameters = calls(clients)[revert].1.clone();
+fn assert_steer_cancelled(clients: &[&Client]) -> usize {
+    let cancellation = nth_call(clients, OpenCodeRequest::SessionCancelInput, 0);
+    let parameters = calls(clients)[cancellation].1.clone();
     assert_eq!(parameters["sessionID"], SESSION);
     assert_eq!(parameters["messageID"], "user-steer");
     assert_eq!(parameters["directory"], "/project");
-    revert
+    cancellation
 }
 
 #[tokio::test(start_paused = true)]
@@ -648,10 +648,10 @@ async fn routes_an_in_flight_steering_ack_after_the_prompt_response() {
             assert!(!fixture.runtime.routes.bind_part(&turn, "late-part"));
             verify_recovery_after_late_ack(
                 &mut fixture,
-                1,
+                0,
                 &[
-                    OpenCodeRequest::SessionAbort,
-                    OpenCodeRequest::SessionRevert,
+                    OpenCodeRequest::SessionQuiesce,
+                    OpenCodeRequest::SessionCancelInput,
                 ],
             )
             .await;
@@ -662,7 +662,7 @@ async fn routes_an_in_flight_steering_ack_after_the_prompt_response() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn immediate_resume_reverts_a_stopped_steer_acknowledged_during_model_discovery() {
+async fn immediate_resume_cancels_a_stopped_steer_acknowledged_during_model_discovery() {
     immediate_resume(Acknowledgement::DuringDiscovery).await;
 }
 
@@ -708,7 +708,7 @@ async fn immediate_resume(timing: Acknowledgement) {
             assert!(stop.await);
 
             let discovery = hold_request(&client, OpenCodeRequest::ProviderList);
-            let revert = hold_request(&client, OpenCodeRequest::SessionRevert);
+            let cancellation = hold_request(&client, OpenCodeRequest::SessionCancelInput);
             let prompt = HeldReply::install(&client.prompt_reply);
             let recovered = Published::default();
             let mut start = start_request(&recovered, "run-recovery", "recover");
@@ -737,8 +737,8 @@ async fn immediate_resume(timing: Acknowledgement) {
             assert_eq!(called(&[&client], OpenCodeRequest::SessionAbort), 1);
             submission.success(json!({})).await;
             assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
-            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
-            next_request(&mut fixture.instance, OpenCodeRequest::SessionRevert).await;
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionQuiesce).await;
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionCancelInput).await;
             assert_eq!(session.borrow().turn, turn);
             let competing = start_request(&Published::default(), "run-competing", "compact");
             let failure = fixture
@@ -750,16 +750,11 @@ async fn immediate_resume(timing: Acknowledgement) {
                 failure.to_string(),
                 format!("Turn already in progress for session {SESSION}")
             );
-            revert.success(json!({})).await;
+            cancellation.success(json!({})).await;
             fixture.register(prompt).await;
-            assert_eq!(called(&[&client], OpenCodeRequest::SessionRevert), 1);
-            assert!(assert_reverted(&[&client]) < submissions(&[&client])[2].0);
-            assert!(
-                session
-                    .borrow()
-                    .pending_steering_revert_message_id
-                    .is_none()
-            );
+            assert_eq!(called(&[&client], OpenCodeRequest::SessionCancelInput), 1);
+            assert!(assert_steer_cancelled(&[&client]) < submissions(&[&client])[2].0);
+            assert!(session.borrow().pending_steering_cancellations.is_empty());
             assert!(!session.borrow().provider_work_requires_quiescence);
             fixture
                 .bind_prompt_as(2, "user-recovery", 7, "recover")
@@ -783,7 +778,7 @@ async fn immediate_resume(timing: Acknowledgement) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn reverts_steering_acknowledged_during_stop_after_prompt_settlement() {
+async fn cancels_steering_acknowledged_during_stop_after_prompt_settlement() {
     verify_stop_during_steering(StopOrder::AfterDelivery).await;
 }
 
@@ -793,7 +788,7 @@ async fn quiesces_steering_submitted_before_stop_but_settled_after_stop() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn reverts_an_in_flight_steering_part_acknowledged_after_stop() {
+async fn cancels_an_in_flight_steering_part_acknowledged_after_stop() {
     verify_stop_during_steering(StopOrder::BeforeAcknowledgement).await;
 }
 
@@ -850,27 +845,31 @@ async fn verify_stop_during_steering(order: StopOrder) {
                 delivery.await;
             }
             assert!(!fixture.runtime.routes.bind_part(&turn, "late-part"));
-            assert_eq!(
+            assert!(
                 session
                     .borrow()
-                    .pending_steering_revert_message_id
-                    .as_deref(),
-                Some("user-steer")
+                    .pending_steering_cancellations
+                    .iter()
+                    .eq(["user-steer"])
             );
             assert_eq!(
                 session.borrow().provider_work_requires_quiescence,
                 order != StopOrder::AfterDelivery
             );
             if order == StopOrder::AfterDelivery {
-                verify_recovery_after_late_ack(&mut fixture, 1, &[OpenCodeRequest::SessionRevert])
-                    .await;
+                verify_recovery_after_late_ack(
+                    &mut fixture,
+                    1,
+                    &[OpenCodeRequest::SessionCancelInput],
+                )
+                .await;
             } else {
                 verify_recovery_after_late_ack(
                     &mut fixture,
-                    2,
+                    1,
                     &[
-                        OpenCodeRequest::SessionAbort,
-                        OpenCodeRequest::SessionRevert,
+                        OpenCodeRequest::SessionQuiesce,
+                        OpenCodeRequest::SessionCancelInput,
                     ],
                 )
                 .await;
@@ -883,16 +882,24 @@ async fn verify_stop_during_steering(order: StopOrder) {
 
 async fn verify_recovery_after_late_ack(
     fixture: &mut Steering,
-    aborts: usize,
+    stops: usize,
     expected: &[OpenCodeRequest],
 ) {
     let published = Published::default();
     let recovery = fixture.recover(&published, expected).await;
     let client: &Client = &fixture.instance.client;
-    let revert = assert_reverted(&[client]);
-    assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), aborts);
-    assert!(nth_call(&[client], OpenCodeRequest::SessionAbort, aborts - 1) < revert);
-    assert!(revert < submissions(&[client])[2].0);
+    let cancellation = assert_steer_cancelled(&[client]);
+    let quiesces = usize::from(expected.contains(&OpenCodeRequest::SessionQuiesce));
+    for (operation, count) in [
+        (OpenCodeRequest::SessionAbort, stops),
+        (OpenCodeRequest::SessionQuiesce, quiesces),
+    ] {
+        assert_eq!(called(&[client], operation), count);
+        if count > 0 {
+            assert!(nth_call(&[client], operation, count - 1) < cancellation);
+        }
+    }
+    assert!(cancellation < submissions(&[client])[2].0);
     fixture
         .bind_prompt_as(2, "user-recovery", 10, "recover")
         .await;
@@ -1007,16 +1014,16 @@ async fn keeps_accepted_steering_specificity_and_quiesces_before_recovery() {
                 .recover(
                     &recovery_published,
                     &[
-                        OpenCodeRequest::SessionAbort,
-                        OpenCodeRequest::SessionRevert,
+                        OpenCodeRequest::SessionQuiesce,
+                        OpenCodeRequest::SessionCancelInput,
                     ],
                 )
                 .await;
             assert_eq!(submissions(&[&*fixture.instance.client]).len(), 3);
             let client: &Client = &fixture.instance.client;
-            assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
-            let revert = assert_reverted(&[client]);
-            assert!(nth_call(&[client], OpenCodeRequest::SessionAbort, 0) < revert);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionQuiesce), 1);
+            let cancellation = assert_steer_cancelled(&[client]);
+            assert!(nth_call(&[client], OpenCodeRequest::SessionQuiesce, 0) < cancellation);
 
             let recovery_message_id = fixture.bind_prompt(2, "recover").await;
             fixture
@@ -1067,12 +1074,13 @@ async fn quiesces_an_unconfirmed_steering_delivery_before_the_next_turn() {
 
             let recovery_published = Published::default();
             let recovery = fixture
-                .recover(&recovery_published, &[OpenCodeRequest::SessionAbort])
+                .recover(&recovery_published, &[OpenCodeRequest::SessionQuiesce])
                 .await;
             let client: &Client = &fixture.instance.client;
-            assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionQuiesce), 1);
             assert!(
-                nth_call(&[client], OpenCodeRequest::SessionAbort, 0) < submissions(&[client])[2].0
+                nth_call(&[client], OpenCodeRequest::SessionQuiesce, 0)
+                    < submissions(&[client])[2].0
             );
 
             let recovery_message_id = fixture.bind_prompt(2, "recover").await;
@@ -1132,7 +1140,10 @@ async fn retires_the_provider_process_after_an_unconfirmed_steer_on_a_finished_t
             let recovery_published = Published::default();
             fixture.respawn(replacement, replacement_events);
             let recovery = fixture.recover(&recovery_published, &[]).await;
-            assert_eq!(called(&[&*first_client], OpenCodeRequest::SessionAbort), 0);
+            assert_eq!(
+                called(&[&*first_client], OpenCodeRequest::SessionQuiesce),
+                0
+            );
             let recovery_message_id = fixture.bind_prompt(2, "recover").await;
             fixture
                 .push_assistant(
@@ -1226,7 +1237,7 @@ async fn fences_cleanup(admission: Admission, timing: ReplacementTiming) {
             }
         }
     };
-    next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+    next_request(&mut fixture.instance, OpenCodeRequest::SessionQuiesce).await;
     let first = std::mem::replace(&mut fixture.instance, replacement);
     let first_client = first.client.clone();
     let closed = first.closed.clone();
@@ -1236,7 +1247,10 @@ async fn fences_cleanup(admission: Admission, timing: ReplacementTiming) {
     if let ReplacementTiming::After = timing {
         abort.take().unwrap().success(json!(true)).await;
         assert_retired(stale.take().unwrap()).await;
-        assert_eq!(called(&[&*first_client], OpenCodeRequest::SessionRevert), 0);
+        assert_eq!(
+            called(&[&*first_client], OpenCodeRequest::SessionCancelInput),
+            0
+        );
     }
 
     let successor_published = Published::default();
@@ -1248,10 +1262,10 @@ async fn fences_cleanup(admission: Admission, timing: ReplacementTiming) {
         };
         async move { runtime.run_turn(resume).await }
     });
-    next_request(&mut fixture.instance, OpenCodeRequest::SessionRevert).await;
+    next_request(&mut fixture.instance, OpenCodeRequest::SessionCancelInput).await;
     next_request(&mut fixture.instance, OpenCodeRequest::SessionPrompt).await;
     assert!(
-        assert_reverted(&[&*fixture.instance.client])
+        assert_steer_cancelled(&[&*fixture.instance.client])
             < nth_call(
                 &[&*fixture.instance.client],
                 OpenCodeRequest::SessionPrompt,
@@ -1262,7 +1276,10 @@ async fn fences_cleanup(admission: Admission, timing: ReplacementTiming) {
         abort.take().unwrap().success(json!(true)).await;
         assert_retired(stale.take().unwrap()).await;
     }
-    assert_eq!(called(&[&*first_client], OpenCodeRequest::SessionRevert), 0);
+    assert_eq!(
+        called(&[&*first_client], OpenCodeRequest::SessionCancelInput),
+        0
+    );
     assert_eq!(
         called(&[&*first_client], OpenCodeRequest::SessionSummarize),
         0
@@ -1289,7 +1306,7 @@ async fn assert_retired(stale: JoinHandle<ExecutorResult<()>>) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn preserves_an_accepted_steering_revert_across_provider_process_retirement() {
+async fn preserves_pending_steer_cancellation_across_provider_process_retirement() {
     LocalSet::new()
         .run_until(async {
             let first = InstanceFixture::new(true);
@@ -1325,11 +1342,14 @@ async fn preserves_an_accepted_steering_revert_across_provider_process_retiremen
             let recovery_published = Published::default();
             fixture.respawn(replacement, replacement_events);
             let recovery = fixture
-                .recover(&recovery_published, &[OpenCodeRequest::SessionRevert])
+                .recover(&recovery_published, &[OpenCodeRequest::SessionCancelInput])
                 .await;
-            assert_eq!(called(&[&*first_client], OpenCodeRequest::SessionAbort), 0);
+            assert_eq!(
+                called(&[&*first_client], OpenCodeRequest::SessionQuiesce),
+                0
+            );
             let clients = [&*first_client, &*fixture.instance.client];
-            assert!(assert_reverted(&clients) < submissions(&clients)[2].0);
+            assert!(assert_steer_cancelled(&clients) < submissions(&clients)[2].0);
 
             let recovery_message_id = fixture.bind_prompt(2, "recover").await;
             fixture
@@ -1462,7 +1482,7 @@ async fn rejects_a_target_captured_for_a_previous_turn() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn reverts_accepted_but_unconsumed_steering_before_a_post_stop_turn() {
+async fn cancels_accepted_but_unconsumed_steering_before_a_post_stop_turn() {
     LocalSet::new()
         .run_until(async {
             let instance = InstanceFixture::new(true);
@@ -1490,10 +1510,10 @@ async fn reverts_accepted_but_unconsumed_steering_before_a_post_stop_turn() {
 
             let recovery_published = Published::default();
             let recovery = fixture
-                .recover(&recovery_published, &[OpenCodeRequest::SessionRevert])
+                .recover(&recovery_published, &[OpenCodeRequest::SessionCancelInput])
                 .await;
             let client: &Client = &fixture.instance.client;
-            assert!(assert_reverted(&[client]) < submissions(&[client])[2].0);
+            assert!(assert_steer_cancelled(&[client]) < submissions(&[client])[2].0);
 
             let recovery_message_id = fixture
                 .bind_prompt_as(2, "user-recovery", 4, "recover")
@@ -1554,16 +1574,16 @@ async fn quiesces_a_stopped_turn_before_its_delayed_abort_handle_reaches_the_run
             next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
             let client: &Client = &fixture.instance.client;
             assert_eq!(submissions(&[client]).len(), 2);
-            assert_eq!(called(&[client], OpenCodeRequest::SessionRevert), 0);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionCancelInput), 0);
 
             abort.success(json!(true)).await;
             published.assert_terminal("run-default", None);
             fixture.reject_prompt(0).await;
-            next_request(&mut fixture.instance, OpenCodeRequest::SessionRevert).await;
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionCancelInput).await;
             fixture.register(prompt).await;
             let client: &Client = &fixture.instance.client;
             assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), 1);
-            assert!(assert_reverted(&[client]) < submissions(&[client])[2].0);
+            assert!(assert_steer_cancelled(&[client]) < submissions(&[client])[2].0);
 
             let recovery_message_id = fixture.bind_prompt(2, "recover").await;
             fixture

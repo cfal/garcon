@@ -56,27 +56,28 @@ source identity, and suppression of the synthetic user message.
 
 ### OpenCode
 
-OpenCode persists and streams a compaction control part with `auto: true`. Its
-summary assistant is linked to that control message by `parentID` and exposes
-a successful terminal state. The provider source documents those fields and
-the completion sequence:
+OpenCode 2.6.4 publishes durable `session.compaction.started`, `ended` and
+`failed` events. Each carries a `reason` of `auto` or `manual`, and the start
+event of a manual compaction also carries the `inputID` of its request. Its own
+session projection keeps one compaction message per run, identified by that
+`inputID` or by the message ID derived from the start event:
 
-- <https://github.com/anomalyco/opencode/blob/16747470f976aca3d362ad730bcd3fe82ecc2c9a/packages/opencode/src/session/compaction.ts#L392-L465>
-- <https://github.com/anomalyco/opencode/blob/16747470f976aca3d362ad730bcd3fe82ecc2c9a/packages/opencode/src/session/compaction.ts#L559-L581>
+- <https://github.com/anomalyco/opencode/blob/a448ad5c1c124f63b3395a2099a9f19269282247/packages/schema/src/session-event.ts#L613-L665>
+- <https://github.com/anomalyco/opencode/blob/a448ad5c1c124f63b3395a2099a9f19269282247/packages/core/src/session/message-updater.ts#L432-L480>
 
-Reuse the existing operation route established by the compaction control.
-Allow its linked summary terminal to reach the compaction boundary converter,
-publish an empty-summary automatic row on successful completion, and continue
-to suppress the provider's summary parts. Deduplicate by summary assistant ID
-so repeated terminal frames do not duplicate the row and separate automatic
-compactions in one turn remain visible.
+Accept these events only on the operation route of the turn that owns them.
+An automatic compaction requires `reason: "auto"` and takes the message ID
+derived from the start event. A manual compaction requires `reason: "manual"`
+and the `inputID` of that turn's own request. The start event opens the
+compaction control and the ended event closes its summary assistant, both
+under that ID. From there the existing boundary converter publishes an
+empty-summary automatic row on successful completion, a failed compaction
+publishes no row, and the provider's summary text stays suppressed.
+Deduplicate by that ID so repeated frames do not duplicate the row and
+separate automatic compactions in one turn remain visible.
 Adopted automatic summaries must remain excluded from prompt-failure terminal
 selection and fallback native anchors so internal compaction errors cannot
 replace the prompt's failure.
-
-Do not route `session.compacted` through the current session. That event has no
-operation identity, and using it would recreate the session-latest routing the
-ledger design removed.
 
 ### Pi
 

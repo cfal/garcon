@@ -120,6 +120,58 @@ describe('QueuedInputEditorState', () => {
 		expect(editor.draft).toBe('Recover this draft');
 	});
 
+	it('tells a second editor that a refused steer was not sent', () => {
+		const original = entry();
+		const sender = new QueuedInputEditorTestHost(queue([original]));
+		const secondBrowser = new QueuedInputEditorTestHost(sender.queue!);
+		const editors = [sender.editor, secondBrowser.editor];
+		for (const editor of editors) editor.begin(original);
+
+		const refused = queue([], {
+			recentlyDispatched: [
+				{
+					entryId: original.id,
+					revision: 1,
+					dispatchedAt: '2026-07-16T00:01:00.000Z',
+					steerOutcome: 'not-sent',
+				},
+			],
+		});
+		sender.queue = refused;
+		secondBrowser.queue = refused;
+
+		for (const editor of editors) {
+			expect(editor.phase).toBe('sent');
+			expect(editor.steerOutcome).toBe('not-sent');
+			expect(editor.draft).toBe('Original message');
+		}
+	});
+
+	it('keeps the steer outcome of the dispatched entry with the editor', () => {
+		const host = new QueuedInputEditorTestHost(queue([entry()]));
+		const editor = host.editor;
+		editor.begin(host.queue!.entries[0]);
+		for (const steerOutcome of ['submitted', 'confirmed', 'unknown'] as const) {
+			host.queue = queue([], {
+				recentlyDispatched: [
+					{
+						entryId: 'entry-1',
+						revision: 1,
+						dispatchedAt: '2026-07-16T00:01:00.000Z',
+						steerOutcome,
+					},
+				],
+			});
+			expect(editor.steerOutcome).toBe(steerOutcome);
+		}
+		host.queue = queue([], {
+			recentlyDispatched: [
+				{ entryId: 'entry-1', revision: 1, dispatchedAt: '2026-07-16T00:01:00.000Z' },
+			],
+		});
+		expect(editor.steerOutcome).toBeUndefined();
+	});
+
 	it('uses one save predicate for content and mutation state', () => {
 		const host = new QueuedInputEditorTestHost(queue([entry()]));
 		const editor = host.editor;

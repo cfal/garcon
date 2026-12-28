@@ -729,7 +729,7 @@ const PERMISSION_MODE_PROVIDERS: readonly PermissionModeProvider[] = [
     runningModeChange: 'refuses',
     startEnvironment() {
       const current = startScriptedOpenCodeTestEnvironment();
-      const commandCall = (command: ScriptedCommand) => chatCompletionsToolUse(command.toolId, 'bash', {
+      const commandCall = (command: ScriptedCommand) => chatCompletionsToolUse(command.toolId, 'shell', {
         command: command.command,
       });
       return {

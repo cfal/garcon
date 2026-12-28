@@ -20,7 +20,7 @@ import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../support/scripted-pi.js';
-import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
+import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, waitForOpenCodeSteer } from '../../support/scripted-opencode.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import { witnessPiResultBeforeSettlement, witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
 import { PI_SCHEDULE_RESULT_TITLE, SERVER_TITLE_PLATFORM_LIMITS } from '../../support/server-suite-inventory.js';
@@ -173,14 +173,15 @@ export default function (pi) {
 ` }) : undefined;
       const environment = pi ?? startScriptedOpenCodeTestEnvironment();
       const paths: string[] = [];
+      const shell = agent === 'pi' ? 'bash' : 'shell';
       let command = '';
       const acknowledgment = Promise.withResolvers<string>();
       const gate = (index: number) => `touch "${paths[index]}.started"; while [ ! -f "${paths[index]}" ]; do sleep 0.05; done`;
-      environment.model.scriptTurn(() => [chatCompletionsText(command), chatCompletionsToolUse('call_child_admission', 'bash', { command: gate(0) })]);
+      environment.model.scriptTurn(() => [chatCompletionsText(command), chatCompletionsToolUse('call_child_admission', shell, { command: gate(0) })]);
       const child = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic child answer with <text> & values.')]);
       environment.model.scriptTurn((request) => {
         acknowledgment.resolve(request.lastUserText);
-        return [chatCompletionsText('Synthetic admission acknowledged.'), chatCompletionsToolUse('call_child_completion', 'bash', { command: gate(1) })];
+        return [chatCompletionsText('Synthetic admission acknowledged.'), chatCompletionsToolUse('call_child_completion', shell, { command: gate(1) })];
       });
       const terminal = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic child completion acknowledged.')]);
       try {
@@ -194,19 +195,16 @@ export default function (pi) {
           const start = agent === 'pi' ? scriptedPiStartRequest(request) : scriptedOpenCodeStartRequest(request);
           command = `<garcon-start-agent ref="boundary" agent="${agent}" model="${escapeGarconXmlText(start.model)}" reasoning-effort="${start.thinkingMode}">${childPrompt}</garcon-start-agent>`;
           const active = await fixture.client.startChat(start);
-          const native = agent === 'opencode' ? await openCodeNativeSession(fixture, source) : undefined;
           const waitForProviderInput = async (text: string) => {
+            if (agent === 'opencode') return waitForOpenCodeSteer(fixture, source, text);
             const deadline = Date.now() + 10_000;
             const inputs = join(fixture.dirs.project, 'child-inputs.jsonl');
             while (Date.now() < deadline) {
-              if (native) {
-                if (readOpenCodeSessionRows(native).parts.some(part => part.data.text === text)) return;
-              } else if (await Bun.file(inputs).exists()) {
-                if ((await Bun.file(inputs).text()).split('\n').includes(JSON.stringify(text))) return;
-              }
+              if (await Bun.file(inputs).exists()
+                && (await Bun.file(inputs).text()).split('\n').includes(JSON.stringify(text))) return;
               await Bun.sleep(10);
             }
-            throw new Error(`${agent} did not receive the child result at the active tool boundary`);
+            throw new Error('Pi did not receive the child result at the active tool boundary');
           };
           const accepted = await childOutcome(fixture, source, 'accepted', cursor);
           if (accepted.status !== 'accepted') throw new Error('Missing boundary child admission');
@@ -507,7 +505,7 @@ export default function (pi) {
     let releasePath = '';
     environment.model.scriptTurn(() => [
       chatCompletionsText('<garcon-schedule every="5m" busy="skip" />'),
-      chatCompletionsToolUse('call_schedule_gate', 'bash', {
+      chatCompletionsToolUse('call_schedule_gate', 'shell', {
         command: `while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
       }),
     ]);
@@ -528,12 +526,7 @@ export default function (pi) {
         const outcome = messagesOfType(event.messages, 'transcript-notice').find((notice) => notice.detail?.type === 'agent-schedule-outcome')?.detail;
         if (outcome?.type !== 'agent-schedule-outcome' || outcome.status !== 'created') throw new Error('Schedule was not created');
         const result = garconCommandResultContent(outcome);
-        const native = await openCodeNativeSession(fixture, chatId);
-        const deadline = Date.now() + 10_000;
-        while (!readOpenCodeSessionRows(native).parts.some((part) => part.data.text === result)) {
-          if (Date.now() >= deadline) throw new Error('Result was not persisted before releasing the tool');
-          await Bun.sleep(10);
-        }
+        await waitForOpenCodeSteer(fixture, chatId, result);
         await writeFile(releasePath, 'release', 'utf8');
         expect((await held.requested).lastUserText).toBe(result);
         held.release();

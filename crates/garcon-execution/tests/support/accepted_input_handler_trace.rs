@@ -6,7 +6,9 @@ use std::{
 
 use garcon_contract::{
     chat_command_contracts::SteerDeliveryOutcome,
-    queue_state::{AutomaticQueuePauseKind, QueueEntryKind, QueuePause, QueuePauseKind},
+    queue_state::{
+        AutomaticQueuePauseKind, PendingSteerOutcome, QueueEntryKind, QueuePause, QueuePauseKind,
+    },
 };
 use garcon_execution::{
     accepted_input_handler::{
@@ -206,8 +208,9 @@ impl AcceptedInputControls for HandlerFake {
         &self,
         _chat: &str,
         entry_id: &str,
+        outcome: PendingSteerOutcome,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        self.record("consume", vec![json!(entry_id)])?;
+        self.record("consume", vec![json!(entry_id), json!(outcome)])?;
         Ok(control())
     }
 
@@ -384,6 +387,9 @@ impl AcceptedInputCoordinator for HandlerFake {
             ],
         )?;
         (input.after_pending_registered)(input.target.turn_id.clone()).await?;
+        if let Some(error) = self.spec["fail"].get("deliver-steer") {
+            return Err(decode_error(error));
+        }
         Ok(AcceptedSteerOutcome {
             turn_id: input.target.turn_id.clone(),
             acknowledgement: (self.spec["steerDuplicate"] != true).then_some(
@@ -820,6 +826,64 @@ async fn retains_a_prepared_target_when_preambles_block_its_opening_slash_comman
         result["effects"].as_array().unwrap().last().unwrap()[2],
         false
     );
+}
+
+#[tokio::test]
+async fn a_refused_queue_steer_can_only_be_requeued_before_its_input_is_recorded() {
+    for (stage, expected) in [
+        (
+            "steer",
+            vec![
+                "reserve-steer",
+                "steer",
+                "release-steer",
+                "drain",
+                "steer-failed",
+            ],
+        ),
+        (
+            "deliver-steer",
+            vec![
+                "reserve-steer",
+                "steer",
+                "scheduled",
+                "consume",
+                "drain",
+                "steer-failed",
+            ],
+        ),
+    ] {
+        let result = trace(&json!({"mode":"steerQueueEntry","fail":{(stage):{
+            "kind":"steer","outcome":"not-sent","message":"turn ended"
+        }}}))
+        .await;
+        assert_eq!(result["result"]["error"]["outcome"], "not-sent");
+        assert_eq!(effect_names(&result), expected, "{stage}");
+    }
+}
+
+#[tokio::test]
+async fn a_consumed_queue_steer_passes_its_delivery_outcome_to_its_receipt() {
+    for (fail, outcome) in [
+        (json!({}), "confirmed"),
+        (
+            json!({"steer": {"kind":"steer","outcome":"unknown","message":"disconnected"}}),
+            "unknown",
+        ),
+        (
+            json!({"deliver-steer": {"kind":"steer","outcome":"not-sent","message":"turn ended"}}),
+            "not-sent",
+        ),
+    ] {
+        let result = trace(&json!({"mode":"steerQueueEntry","fail":fail})).await;
+        let consume = result["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|effect| effect[0] == "consume")
+            .unwrap();
+        assert_eq!(consume, &json!(["consume", "entry", outcome]), "{fail}");
+    }
 }
 
 #[tokio::test]

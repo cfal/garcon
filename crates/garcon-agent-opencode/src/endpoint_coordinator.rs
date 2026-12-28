@@ -75,10 +75,28 @@ pub struct OpenCodeEndpointRequest {
     pub control: OpenCodeRequestControl,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum ForkBoundary {
+    Before(String),
+    Through(String),
+}
+
+impl ForkBoundary {
+    fn matches(&self, source: &str, fork: &Value) -> bool {
+        let (kind, id) = match self {
+            Self::Before(id) => ("before", id),
+            Self::Through(id) => ("through", id),
+        };
+        fork["sessionID"] == source
+            && fork["boundary"]["type"] == kind
+            && fork["boundary"]["messageID"].as_str() == Some(id.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct OpenCodeForkOptions {
     pub project_path: Option<String>,
-    pub message_id: Option<String>,
+    pub boundary: Option<ForkBoundary>,
     pub signal: Option<AbortSignal>,
 }
 
@@ -369,7 +387,7 @@ impl OpenCodeEndpointCoordinator {
         source_session_id: &str,
         options: OpenCodeForkOptions,
         run_scoped_request: impl FnOnce(Rc<OpenCodeInstance>, OpenCodeEndpointRequest) -> F,
-        discard_cancelled_fork: impl FnOnce(Rc<dyn OpenCodeClient>, String, OpenCodeRequestScope) -> D,
+        discard_fork: impl FnOnce(Rc<dyn OpenCodeClient>, String, OpenCodeRequestScope) -> D,
     ) -> ExecutorResult<OpenCodeFork>
     where
         F: Future<Output = ExecutorResult<OpenCodeSdkResult>>,
@@ -384,8 +402,8 @@ impl OpenCodeEndpointCoordinator {
         }
         let scope = create_open_code_request_scope(options.project_path.as_deref());
         let mut parameters = Map::from_iter([("sessionID".to_owned(), Value::from(session_id))]);
-        if let Some(message_id) = options.message_id.filter(|id| !id.is_empty()) {
-            parameters.insert("messageID".to_owned(), Value::String(message_id));
+        if let Some(ForkBoundary::Before(message_id)) = &options.boundary {
+            parameters.insert("messageID".to_owned(), Value::String(message_id.clone()));
         }
         let signal = options.signal.clone();
         let fork = self
@@ -420,9 +438,12 @@ impl OpenCodeEndpointCoordinator {
                         .unwrap_or_default();
                     if let Some(signal) = signal.as_ref().filter(|signal| signal.aborted()) {
                         if !forked_id.is_empty() {
-                            discard_cancelled_fork(client, forked_id.to_owned(), scope).await?;
+                            discard_fork(client, forked_id.to_owned(), scope).await?;
                         }
-                        signal.throw_if_aborted()?;
+                        return Err(signal.abort_reason().into());
+                    }
+                    if crate::sdk_result::is_missing_fork_boundary(&result) {
+                        return Err(crate::forking::not_settled().into());
                     }
                     if is_open_code_not_found_result(&result) {
                         return Err(AgentIntegrationError::new(
@@ -450,6 +471,19 @@ impl OpenCodeEndpointCoordinator {
                             "Error",
                             "OpenCode session fork did not return a session id",
                         ));
+                    }
+                    let validation = crate::forking::check_directory(&result["data"], &scope)
+                        .and_then(|()| {
+                            if options.boundary.as_ref().is_some_and(|boundary| {
+                                !boundary.matches(session_id, &result["data"]["fork"])
+                            }) {
+                                return Err(crate::forking::not_settled().into());
+                            }
+                            Ok(())
+                        });
+                    if let Err(failure) = validation {
+                        discard_fork(client, forked_id.to_owned(), scope).await?;
+                        return Err(failure);
                     }
                     Ok(OpenCodeFork {
                         id: forked_id.to_owned(),

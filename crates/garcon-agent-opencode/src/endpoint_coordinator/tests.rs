@@ -86,7 +86,7 @@ async fn protected_fork_reserves_its_lease_before_a_later_transition() {
                             "source",
                             OpenCodeForkOptions {
                                 project_path: None,
-                                message_id: None,
+                                boundary: None,
                                 signal: None,
                             },
                             |_, request| async move {
@@ -221,7 +221,7 @@ async fn a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_se
                             " source ",
                             OpenCodeForkOptions {
                                 project_path: Some(" /fixture ".to_owned()),
-                                message_id: Some("anchor".to_owned()),
+                                boundary: Some(super::ForkBoundary::Before("anchor".to_owned())),
                                 signal: Some(caller),
                             },
                             |_, request| async move {

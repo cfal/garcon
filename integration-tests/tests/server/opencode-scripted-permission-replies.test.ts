@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import type { PermissionRequestMessage } from '../../../contract/chat-types.js';
@@ -12,7 +12,7 @@ import { withApprovalTools } from '../../support/opencode-approval-fixture.js';
 import { OPENCODE_GLOBAL_EVENT_CAPTURE, type OpenCodePermissionReplyIdentity } from '../../support/opencode-process-supervisor.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { openCodePaths, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
+import { openCodeNativeSession, openCodePaths, scriptedOpenCodeStartRequest, startScriptedOpenCodeTestEnvironment } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 const FORMS = [
@@ -46,8 +46,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
         const transport = OpenCodeTransportController.forFixture(fixture);
         const requests = await nativePermissionRequests(fixture);
         const firstRequest = requests.get(MARKERS[0]!)!;
-        const firstPath = `/permission/${firstRequest.requestID}/reply`;
-        const siblingPath = `/permission/${requests.get(MARKERS[1]!)!.requestID}/reply`;
+        const firstPath = `/session/${firstRequest.sessionID}/permission/${firstRequest.requestID}/reply`;
+        const siblingPath = `/session/${firstRequest.sessionID}/permission/${requests.get(MARKERS[1]!)!.requestID}/reply`;
         const replyArrivesLate = form === 'missing response before stream reply';
         const settlesWithoutReply = form === 'HTTP 500 without a stream reply through settlement';
         const expectsUnknown = replyArrivesLate || settlesWithoutReply || form === 'missing HTTP response';
@@ -88,7 +88,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
             const unknown = rejectionOf(answer(first, true, true));
             void unknown.catch(() => {});
             const response = await transport.heldResponse(firstPath);
-            expect(response.status).toBe(200);
+            expect(response.status).toBe(204);
             await transport.waitForEndMarkerBuffered(connection);
             if (settlesWithoutReply) await transport.replaceResponseWithServerError(response.id);
             else await transport.dropResponse(response.id);
@@ -106,7 +106,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
           const pending = answer(first, allow, allow);
           void pending.catch(() => {});
           const response = await transport.heldResponse(firstPath);
-          expect(response.status).toBe(200);
+          expect(response.status).toBe(204);
           try {
             await waitForToolResult(client, chatId, cursor);
             const intermediate = await client.getMessages(chatId);
@@ -127,8 +127,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
 
         const modelRequest = await step.requested;
         expect(modelRequest.toolResults).toEqual([expect.objectContaining({ toolCallId: CALL, content: expect.any(String) })]);
-        expect(JSON.parse(modelRequest.toolResults[0]!.content)).toEqual(Object.fromEntries(MARKERS.map((marker, i) => [
-          marker, allow ? 'allowed' : i === 0 ? 'directly-denied' : 'cascade',
+        expect(JSON.parse(modelRequest.toolResults[0]!.content)).toEqual(Object.fromEntries(MARKERS.map((marker) => [
+          marker, allow ? 'allowed' : 'Tool.Error: User denied tool use',
         ])));
         const expected = occurrences([sibling.message, other.message]);
         await Promise.all(expected.map(id => client.waitForEvent(
@@ -189,6 +189,43 @@ describe.skipIf(process.platform !== 'linux')('OpenCode permission replies on th
       }
     }
   }, 120_000);
+
+  test('cancels an unsupported provider form during a multi-tool Code Mode script', async () => {
+    const env = startScriptedOpenCodeTestEnvironment({ proxy: true });
+    env.model.scriptTurn([chatCompletionsToolUse('call_search', 'execute', {
+      code: 'await tools.read({path:"seed.txt"}); await tools.websearch({query:"synthetic fixture"})',
+    })]);
+    env.model.scriptTurn([chatCompletionsText(DONE)]);
+    try {
+      await withIntegrationFixture('opencode-code-mode-search', async (fixture) => {
+        const { client } = fixture;
+        const chatId = fixture.newChatId();
+        const cursor = client.markEvents();
+        const turn = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command: 'Run a search after reading the file.',
+        }));
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const { agentSessionId } = await openCodeNativeSession(fixture, chatId);
+        const prefix = `/session/${agentSessionId}/form/`;
+        await transport.waitForRequest('DELETE', prefix);
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: DONE, afterIndex: cursor });
+        expect((await transport.requests()).filter(request => request.path.startsWith(prefix))).toHaveLength(1);
+        expect(env.model.requests()[1]?.toolResults[0]?.content).toContain('Web search cancelled');
+        expect(messagesOfType((await client.getMessages(chatId)).messages, 'permission-request')).toEqual([]);
+      }, {
+        ...env,
+        async prepareWorkspace(dirs) {
+          await env.prepareWorkspace(dirs);
+          await writeFile(join(dirs.project, 'seed.txt'), 'Synthetic fixture');
+          const { config } = openCodePaths(dirs);
+          const settings = await Bun.file(config).json();
+          await writeFile(config, JSON.stringify({ ...settings, experimental: { full_codemode: true } }));
+        },
+      });
+    } finally {
+      env.dispose();
+    }
+  }, 120_000);
 });
 
 const notActionable = { status: 409, body: { errorCode: 'PERMISSION_NOT_ACTIONABLE', retryable: false } };
@@ -226,12 +263,12 @@ async function nativePermissionRequests(fixture: IntegrationFixture): Promise<Ma
   const requests = new Map<string, OpenCodePermissionReplyIdentity>();
   for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
     if (!line.startsWith('data: ')) continue;
-    const { payload } = JSON.parse(line.slice(6)) as {
-      payload?: { type: string; properties?: { id: string; sessionID: string; patterns: string[] } };
+    const payload = JSON.parse(line.slice(6)) as {
+      type: string; data: { id: string; sessionID: string; resources: string[] };
     };
-    if (payload?.type === 'permission.asked' && payload.properties) {
-      const { id, sessionID, patterns } = payload.properties;
-      requests.set(patterns[0]!, { requestID: id, sessionID });
+    if (payload.type === 'permission.asked') {
+      const { id, sessionID, resources } = payload.data;
+      requests.set(resources[0]!, { requestID: id, sessionID });
     }
   }
   expect([...requests.keys()].sort()).toEqual([...MARKERS].sort());

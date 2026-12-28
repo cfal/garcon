@@ -29,13 +29,16 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
+  holdOpenCodeTurnAfterTool,
   openCodeNativeSession,
   readOpenCodeSessionRows,
   readExecutionSupervisorStates,
+  nativeServiceHeaders,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
   waitForSupervisorExit,
+  waitForOpenCodeSteer,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 import {
@@ -113,11 +116,6 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       expect((await fixture.client.getMessages(chatId)).resendCandidates.map(({ content }) => content))
         .toEqual([stoppedPrompt]);
 
-      await waitForAbortedAssistant(fixture, chatId);
-      await waitForModelRequestAbort(heldRequest);
-      held.release();
-
-      testEnvironment.model.reset();
       testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
       const recoveryCursor = fixture.client.markEvents();
       const resume = scriptedOpenCodeRunRequest({
@@ -125,6 +123,8 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         command: recoveryPrompt,
       });
       const recovery = await fixture.client.runChat(resume);
+      await waitForModelRequestAbort(heldRequest);
+      held.release();
       await waitForVisibleResponse({
         fixture,
         chatId,
@@ -165,7 +165,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       'wait "$child"',
       'touch stop-completed.marker',
     ].join('; ');
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_stopped_tool', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_stopped_tool', 'shell', {
       command,
     })]);
     testEnvironment.model.scriptTurn([chatCompletionsText(stoppedReply)]);
@@ -215,7 +215,6 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         chatId,
         active.turnId,
       );
-      await waitForAbortedAssistant(fixture, chatId);
       await waitForProcessesExit(processIdentities);
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage =>
@@ -237,11 +236,9 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       const native = await openCodeNativeSession(fixture, chatId);
       const rows = readOpenCodeSessionRows(native);
       const toolPart = rows.parts.find((row) => row.data.type === 'tool');
-      expect(toolPart?.data.tool).toBe('bash');
+      expect(toolPart?.data.name).toBe('shell');
       expect(JSON.stringify(toolPart?.data.state)).toContain(command.slice(0, 24));
-      const abortedAssistant = rows.messages.find((row) => row.data.role === 'assistant');
-      expect((abortedAssistant?.data.error as { name?: string } | undefined)?.name)
-        .toBe('MessageAbortedError');
+      expect(rows.messages.at(-1)?.data).toMatchObject({ type: 'idle', outcome: 'interrupted' });
 
       const previousSupervisors = await readExecutionSupervisorStates(fixture);
       expect(previousSupervisors).toHaveLength(1);
@@ -289,7 +286,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       'wait "$child"',
       'touch crash-completed.marker',
     ].join('; ');
-    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_crash_tool', 'bash', {
+    testEnvironment.model.scriptTurn([chatCompletionsToolUse('call_crash_tool', 'shell', {
       command,
     })]);
 
@@ -328,13 +325,21 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
 
       testEnvironment.model.reset();
       const recoveryReply = marker('CRASH_TOOL_RECOVERY_REPLY');
-      testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const recoveryPrompt = marker('CRASH_TOOL_RECOVERY_PROMPT');
+      const recovered = Promise.withResolvers<void>();
+      for (let i = 0; i < 2; i++) {
+        testEnvironment.model.scriptTurn((request) => {
+          if (request.lastUserText === recoveryPrompt) return [chatCompletionsText(recoveryReply)];
+          if (request.lastUserText?.includes('server restarted')) recovered.resolve();
+          return [chatCompletionsText('Native tool recovery')];
+        });
+      }
       const recoveryChatId = fixture.newChatId();
       const recoveryCursor = fixture.client.markEvents();
       const recovery = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId: recoveryChatId,
         projectPath: fixture.dirs.project,
-        command: marker('CRASH_TOOL_RECOVERY_PROMPT'),
+        command: recoveryPrompt,
       }));
       await waitForVisibleResponse({
         fixture,
@@ -343,7 +348,296 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         marker: recoveryReply,
         afterIndex: recoveryCursor,
       });
+      await recovered.promise;
       testEnvironment.model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  for (const stop of [false, true]) {
+    test(`a background shell ${stop ? 'stops with its parent' : 'reports on the original turn'}`, async () => {
+      const { model } = requireEnvironment();
+      const standby = marker('SHELL_STANDBY');
+      const result = marker('SHELL_RESULT');
+      const response = marker('SHELL_REPLY');
+      const started = Promise.withResolvers<AbortSignal>();
+      const release = Promise.withResolvers<void>();
+      const gate = Bun.serve({
+        hostname: '127.0.0.1', port: 0, idleTimeout: 0,
+        async fetch(request) {
+          started.resolve(request.signal);
+          await release.promise;
+          return new Response(result);
+        },
+      });
+      model.scriptTurn([chatCompletionsToolUse('call_background_shell', 'shell', {
+        command: `curl -fsS --max-time 60 http://127.0.0.1:${gate.port}/`, background: true,
+      })]);
+      model.scriptTurn([chatCompletionsText(standby)]);
+      model.scriptTurn([chatCompletionsText(response)]);
+      try {
+        await withIntegrationFixture('opencode-background-shell', async fixture => {
+          const { client } = fixture;
+          const chatId = fixture.newChatId();
+          const cursor = client.markEvents();
+          const turn = await client.startChat(scriptedOpenCodeStartRequest({
+            chatId, projectPath: fixture.executionDirs.project, command: 'Run the background shell.',
+          }));
+          await waitForIdleParent(fixture, chatId, cursor, standby);
+          const signal = await started.promise;
+          if (stop) {
+            const beforeStop = client.markEvents();
+            await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+            await waitForInterruptedTurn(client, chatId, turn.turnId, beforeStop);
+            const afterIndex = client.markEvents();
+            const resume = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'After shell stop.' }));
+            await waitForVisibleResponse({ fixture, chatId, turnId: resume.turnId, marker: response, afterIndex });
+            expect(signal.aborted).toBe(true);
+            expect(model.requests().at(-1)?.lastUserText).toBe('After shell stop.');
+          } else {
+            release.resolve();
+            await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: response, afterIndex: cursor });
+            const report = model.requests().at(-1)?.lastUserText;
+            expect(report).toContain('<background-result kind="shell"');
+            expect(report).toContain(result);
+          }
+          expect(model.requests()).toHaveLength(3);
+          model.assertSettled();
+        }, withScriptedOpenCode());
+      } finally {
+        release.resolve();
+        gate.stop(true);
+      }
+    }, 120_000);
+  }
+
+  test('stops active parent, child and grandchild executions before resuming', async () => {
+    environment?.dispose();
+    environment = startScriptedOpenCodeTestEnvironment({ nestedTaskAgent: true, subagentDepth: 2 });
+    const { model } = environment;
+    const reply = marker('NESTED_RESUME');
+    const delegate = (id: string) => chatCompletionsToolUse(id, 'subagent', {
+      agent: 'scripted-nested', description: 'Nested task', prompt: 'Hold until stopped.',
+    });
+    const release = Promise.withResolvers<void>();
+    const allRunning = Promise.withResolvers<void>();
+    const running = new Map<string, RecordedChatCompletionsRequest>();
+    model.scriptTurn([delegate('call_parent')]);
+    let child: string | null = null;
+    for (let i = 0; i < 4; i++) {
+      model.scriptTurn(async request => {
+        if (request.parentSessionIdHeader && !child) {
+          child = request.sessionIdHeader;
+          return [delegate('call_child')];
+        }
+        running.set(request.sessionIdHeader!, request);
+        if (running.size === 3) allRunning.resolve();
+        await release.promise;
+        return [chatCompletionsText('Unexpected task completion')];
+      });
+    }
+    await withIntegrationFixture('opencode-stop-nested', async fixture => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const turn = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: 'Run the nested task.',
+      }));
+      try {
+        await allRunning.promise;
+        const cursor = client.markEvents();
+        const verifyResume = scriptResumeAfterChildStop(model, 'After nested stop.', reply, release.promise);
+        await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+        await waitForInterruptedTurn(client, chatId, turn.turnId, cursor);
+        const afterIndex = client.markEvents();
+        const resume = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'After nested stop.' }));
+        await waitForVisibleResponse({ fixture, chatId, turnId: resume.turnId, marker: reply, afterIndex });
+        await Promise.all([...running.values()].map(waitForModelRequestAbort));
+        await verifyResume(child);
+        model.assertSettled();
+      } finally {
+        release.resolve();
+      }
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('stops a child woken by a nested report after its original job settled', async () => {
+    environment?.dispose();
+    environment = startScriptedOpenCodeTestEnvironment({ nestedTaskAgent: true, subagentDepth: 2 });
+    const { model } = environment;
+    const delegate = (id: string) => chatCompletionsToolUse(id, 'subagent', {
+      agent: 'scripted-nested', description: 'Nested task', prompt: 'Delegate then return.',
+    });
+    const first = marker('PARENT_IDLE');
+    const second = marker('FIRST_REPORT_RECEIVED');
+    const reply = marker('RESUMED');
+    const parentIdle = Promise.withResolvers<void>();
+    const parentReceived = Promise.withResolvers<void>();
+    const woken = Promise.withResolvers<RecordedChatCompletionsRequest>();
+    const release = Promise.withResolvers<void>();
+    let child: string | null = null;
+    let reported = false;
+    model.scriptTurn([delegate('call_parent')]);
+    for (let i = 0; i < 6; i++) {
+      model.scriptTurn(async request => {
+        if (!request.parentSessionIdHeader) {
+          return [chatCompletionsText(request.lastUserText?.includes('<background-result') ? second : first)];
+        }
+        if (!child) {
+          child = request.sessionIdHeader;
+          return [delegate('call_child')];
+        }
+        if (request.sessionIdHeader !== child) {
+          await parentReceived.promise;
+          return [chatCompletionsText('Nested answer')];
+        }
+        if (!reported) {
+          reported = true;
+          await parentIdle.promise;
+          return [chatCompletionsText('First answer')];
+        }
+        woken.resolve(request);
+        await release.promise;
+        return [chatCompletionsText('Unexpected completion')];
+      });
+    }
+    await withIntegrationFixture('opencode-stop-woken-child', async fixture => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: 'Run the nested task.',
+      }));
+      try {
+        await waitForIdleParent(fixture, chatId, cursor, first);
+        parentIdle.resolve();
+        await waitForIdleParent(fixture, chatId, cursor, second);
+        parentReceived.resolve();
+        const held = await woken.promise;
+        expect(held.lastUserText).toContain('<background-result');
+        const verifyResume = scriptResumeAfterChildStop(model, 'Next turn.', reply, release.promise);
+        const stopCursor = client.markEvents();
+        expect(await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+          .toMatchObject({ outcome: 'interrupt-requested' });
+        await waitForInterruptedTurn(client, chatId, turn.turnId, stopCursor);
+        await waitForModelRequestAbort(held);
+        const afterIndex = client.markEvents();
+        const resume = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Next turn.' }));
+        await waitForVisibleResponse({ fixture, chatId, turnId: resume.turnId, marker: reply, afterIndex });
+        await verifyResume(child);
+      } finally {
+        parentIdle.resolve();
+        parentReceived.resolve();
+        release.resolve();
+      }
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('steers and stops a parent waiting for a background child report', async () => {
+    const { model } = requireEnvironment();
+    const child = Promise.withResolvers<RecordedChatCompletionsRequest>();
+    const release = Promise.withResolvers<void>();
+    const standby = marker('WAITING_FOR_CHILD');
+    const steering = marker('STEER_WHILE_WAITING');
+    const steered = marker('STEERED_PARENT');
+    const next = marker('NEXT_TURN');
+    model.scriptTurn([chatCompletionsToolUse('call_background', 'subagent', {
+      agent: 'general', description: 'Return a marker', prompt: 'Wait for a marker.',
+    })]);
+    for (let i = 0; i < 3; i++) {
+      model.scriptTurn(async request => {
+        if (request.parentSessionIdHeader) {
+          child.resolve(request);
+          await release.promise;
+          return [chatCompletionsText('Unexpected child result')];
+        }
+        return [chatCompletionsText(request.lastUserText?.includes(steering) ? steered : standby)];
+      });
+    }
+    await withIntegrationFixture('opencode-stop-waiting-parent', async fixture => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: 'Run the child task.',
+      }));
+      try {
+        await waitForIdleParent(fixture, chatId, cursor, standby);
+        const held = await child.promise;
+        const stricter = await client.fetch('/api/v1/chats/execution-settings', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chatId, permissionMode: 'default' }),
+        });
+        expect(stricter.ok).toBe(false);
+        expect(await stricter.text()).toContain('Stop the turn before you choose a stricter permission mode');
+        expect(await client.steer({
+          chatId, content: steering, clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(),
+        })).toMatchObject({ status: 'accepted', turnId: turn.turnId });
+        await waitForIdleParent(fixture, chatId, cursor, steered);
+        const verifyResume = scriptResumeAfterChildStop(model, 'Next turn.', next, release.promise);
+        const stopCursor = client.markEvents();
+        expect(await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+          .toMatchObject({ outcome: 'interrupt-requested' });
+        await waitForInterruptedTurn(client, chatId, turn.turnId, stopCursor);
+        const afterIndex = client.markEvents();
+        const resume = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Next turn.' }));
+        await waitForVisibleResponse({ fixture, chatId, turnId: resume.turnId, marker: next, afterIndex });
+        await waitForModelRequestAbort(held);
+        await verifyResume(held.sessionIdHeader);
+      } finally {
+        release.resolve();
+      }
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('stops before two pending steers and resumes without native redelivery', async () => {
+    const { model } = requireEnvironment();
+    const prompt = marker('ACTIVE');
+    const steers = [marker('FIRST_STEER'), marker('SECOND_STEER')];
+    const recoveryPrompt = marker('RESUME');
+    const recoveryReply = marker('RESUMED');
+    await withIntegrationFixture('opencode-stop-pending-steers', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const held = holdOpenCodeTurnAfterTool(fixture, model, [chatCompletionsText(marker('UNREACHABLE'))], chatId);
+      const active = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: prompt,
+      }));
+      const request = await held.requested;
+      try {
+        for (const content of steers) {
+          expect(await client.steer({
+            chatId, content, clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(),
+          })).toMatchObject({ status: 'accepted', turnId: active.turnId });
+          await waitForOpenCodeSteer(fixture, chatId, content);
+        }
+        const stopCursor = client.markEvents();
+        expect(await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+          .toMatchObject({ outcome: 'interrupt-requested' });
+        await client.waitForProcessing(chatId, false, { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS });
+        await waitForModelRequestAbort(request);
+      } finally {
+        held.release();
+      }
+      model.reset();
+      model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const { resendCandidates } = await client.getMessages(chatId);
+      expect(resendCandidates.map(({ content }) => content)).toEqual(steers);
+      const afterIndex = client.markEvents();
+      const next = await client.runChat({
+        ...scriptedOpenCodeRunRequest({ chatId, command: recoveryPrompt }),
+        excludedResendOrdinals: resendCandidates.map(({ ordinal }) => ordinal),
+      });
+      await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker: recoveryReply, afterIndex });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const users = readOpenCodeSessionRows(native).messages.filter(row => row.data.type === 'user');
+      expect(users.map(row => row.data.text)).toEqual([prompt, recoveryPrompt]);
+      expect(model.requests()).toHaveLength(3);
+      const recovery = model.requests()[2]!;
+      expect(recovery.lastUserText).toContain(recoveryPrompt);
+      for (const steer of steers) expect(JSON.stringify(recovery.body.messages)).not.toContain(steer);
+      model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
 });
@@ -455,8 +749,49 @@ function expectAbortedToolRows(
     (message) => message.toolId === tools[0]?.toolId,
   );
   expect(results).toHaveLength(1);
-  expect(results[0]?.isError).toBe(false);
-  expect(JSON.stringify(results[0]?.content)).toContain('User aborted the command');
+  expect(results[0]?.isError).toBe(true);
+  expect(JSON.stringify(results[0]?.content)).toContain('Command interrupted by the user');
+}
+
+function scriptResumeAfterChildStop(
+  model: ScriptedOpenCodeTestEnvironment['model'],
+  prompt: string,
+  reply: string,
+  release: Promise<void>,
+) {
+  const beforeStop = model.requests().length;
+  model.scriptTurn(async request => {
+    if (request.lastUserText === prompt) return [chatCompletionsText(reply)];
+    model.scriptTurn([chatCompletionsText(reply)]);
+    await release;
+    return [chatCompletionsText('Unexpected cancellation result')];
+  });
+  return async (childId: string | null) => {
+    expect(childId).toBeTruthy();
+    const requests = model.requests().slice(beforeStop);
+    if (requests.length === 2) {
+      const cancellation = requests[0];
+      expect(cancellation.lastUserText).toContain(`<background-result kind="subagent" sessionID="${childId}" state="cancelled"`);
+      await waitForModelRequestAbort(cancellation);
+    } else {
+      expect(requests).toHaveLength(1);
+    }
+    expect(requests.at(-1)?.lastUserText).toBe(prompt);
+  };
+}
+
+async function waitForIdleParent(fixture: IntegrationFixture, chatId: string, cursor: number, text: string) {
+  await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content.includes(text)),
+    'parent response before background result', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+  );
+  const native = await openCodeNativeSession(fixture, chatId);
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  while (readOpenCodeSessionRows(native).messages.at(-1)?.data.type !== 'idle') {
+    if (Date.now() >= deadline) throw new Error('Parent did not finish its execution.');
+    await Bun.sleep(20);
+  }
 }
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
@@ -482,18 +817,19 @@ async function abortOpenCodeSessionOutOfBand(
     throw new Error('Expected one running proxied OpenCode supervisor with a backend URL.');
   }
   const endpoint = new URL(
-    `/session/${encodeURIComponent(agentSessionId)}/abort`,
+    `/api/session/${encodeURIComponent(agentSessionId)}/interrupt`,
     supervisors[0].backendUrl,
   );
-  endpoint.searchParams.set('directory', fixture.dirs.project);
+
   const response = await fetch(endpoint, {
     method: 'POST',
+    headers: await nativeServiceHeaders(fixture),
     signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`OpenCode native abort failed with HTTP ${response.status}.`);
   }
-  if (await response.json() !== true) {
+  if ((await response.json() as { interrupted: boolean }).interrupted !== true) {
     throw new Error('OpenCode native abort was not acknowledged.');
   }
 }
@@ -531,25 +867,6 @@ function expectOpenCodeStoppedTurnEventOrder(
     chatId,
     turnId,
   }));
-}
-
-async function waitForAbortedAssistant(
-  fixture: IntegrationFixture,
-  chatId: string,
-): Promise<void> {
-  const native = await openCodeNativeSession(fixture, chatId);
-  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const rows = readOpenCodeSessionRows(native);
-    const assistant = rows.messages.find((row) => row.data.role === 'assistant');
-    const error = assistant?.data.error;
-    if (error !== null && typeof error === 'object'
-      && (error as Record<string, unknown>).name === 'MessageAbortedError') {
-      return;
-    }
-    await Bun.sleep(25);
-  }
-  throw new Error('OpenCode never settled the aborted assistant message.');
 }
 
 async function waitForModelRequestAbort(request: RecordedChatCompletionsRequest): Promise<void> {

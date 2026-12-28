@@ -580,12 +580,12 @@ responses, batch-invariant partitioning, fixed-watermark live appends, failure
 fencing and lifecycle interruption, plus whole browser installation and measured
 refill. The raw one-query obligation above does not constrain this producer.
 
-### OpenCode V1 Context Exhaustion
+### OpenCode V2 Context Exhaustion
 
 | ID                | Obligation                                                                                                      | Required evidence   |
 | ----------------- | --------------------------------------------------------------------------------------------------------------- | ------------------- |
-| TLV5-OPENCODE.01  | Pinned V1 automatic compaction is marker-routed into the owning turn; a successful summary publishes one informational boundary before user-facing output continues. | Provider scripted   |
-| TLV5-OPENCODE.02  | The owned process does not force autocompaction off and ships no plugin or session-latest continuation route.   | Static plus unit    |
+| TLV5-OPENCODE.01  | OpenCode V2 routes automatic compaction events to the owning turn. A successful summary publishes one informational boundary before user-facing output continues. | Provider scripted   |
+| TLV5-OPENCODE.02  | Disconnecting Garcon leaves the shared OpenCode V2 service running. | Static plus unit    |
 
 ### Observability and Release Hygiene
 
@@ -839,12 +839,12 @@ The 50,000-row server case and strict Chromium reconnect cases are the primary
 acceptance evidence. Future CTS reporting records maximum frame rows and bytes,
 not merely that the final transcript matched.
 
-## OpenCode V1 Compaction Coverage
+## OpenCode V2 Compaction Coverage
 
 | ID                | Current evidence                                                                                                      | State          |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------- | -------------- |
-| TLV5-OPENCODE.01  | Pinned real-binary fixtures assert threshold and first-turn overflow compaction publish a live informational boundary through the owning turn's route, replay inherits operation metadata, and interruption leaves the next turn clean. | Covered |
-| TLV5-OPENCODE.02  | Static and unit guards keep autocompaction unforced and require absence of the plugin and session-latest route.       | Covered |
+| TLV5-OPENCODE.01  | Pinned real-binary fixtures assert threshold and first-turn overflow compaction publish a live informational boundary through the owning turn's route, continuation retains operation metadata, and interruption leaves the next turn clean. | Covered |
+| TLV5-OPENCODE.02  | Disconnecting Garcon leaves the shared OpenCode V2 service running. | Covered |
 
 Parsing already stored compaction summaries remains supported.
 

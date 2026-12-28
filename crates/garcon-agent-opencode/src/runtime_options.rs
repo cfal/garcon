@@ -8,13 +8,12 @@ use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
 
 use super::{
-    instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance,
-    session_identity_plugin::SessionIdentityPlugin,
+    instance_lifecycle::OpenCodeInstance, model_discovery::DEFAULT_DISCOVERY_TIMEOUT,
+    server_instance::create_open_code_instance,
 };
 
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
-const DEFAULT_MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(3);
-const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_UNAVAILABLE_RETRY: Duration = Duration::from_secs(60);
 const DEFAULT_SSE_RETRY_DELAY: Duration = Duration::from_secs(3);
 const DEFAULT_SSE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,7 +70,6 @@ pub struct NormalizedOpenCodeRuntimeOptions {
 pub(super) fn normalize_open_code_runtime_options(
     options: &OpenCodeRuntimeOptions,
     processes: &TaskTracker,
-    plugin: &SessionIdentityPlugin,
 ) -> NormalizedOpenCodeRuntimeOptions {
     NormalizedOpenCodeRuntimeOptions {
         proxy: options
@@ -81,7 +79,7 @@ pub(super) fn normalize_open_code_runtime_options(
         startup_timeout: options.startup_timeout.unwrap_or(DEFAULT_STARTUP_TIMEOUT),
         model_discovery_timeout: options
             .model_discovery_timeout
-            .unwrap_or(DEFAULT_MODEL_DISCOVERY_TIMEOUT),
+            .unwrap_or(DEFAULT_DISCOVERY_TIMEOUT),
         request_timeout: options.request_timeout.unwrap_or(DEFAULT_REQUEST_TIMEOUT),
         unavailable_retry: options
             .unavailable_retry
@@ -104,10 +102,10 @@ pub(super) fn normalize_open_code_runtime_options(
         requires_executable: options.create_instance.is_none(),
         create_instance: options.create_instance.clone().unwrap_or_else(|| {
             let processes = processes.clone();
-            let plugin = plugin.clone();
+            let writes = super::sdk_client::PermissionWrites::default();
             Rc::new(move |launch| {
                 let OpenCodeLaunch { signal, proxy } = launch;
-                create_open_code_instance(signal, proxy, processes.clone(), plugin.clone())
+                create_open_code_instance(signal, proxy, processes.clone(), writes.clone())
                     .boxed_local()
             })
         }),
@@ -124,17 +122,10 @@ mod tests {
     #[test]
     fn normalizes_default_timers_and_does_not_require_an_executable_for_an_injected_factory() {
         let processes = TaskTracker::new();
-        let plugin = SessionIdentityPlugin::default();
-        let defaults = normalize_open_code_runtime_options(
-            &OpenCodeRuntimeOptions::default(),
-            &processes,
-            &plugin,
-        );
+        let defaults =
+            normalize_open_code_runtime_options(&OpenCodeRuntimeOptions::default(), &processes);
         assert_eq!(defaults.startup_timeout, Duration::from_millis(15_000));
-        assert_eq!(
-            defaults.model_discovery_timeout,
-            Duration::from_millis(3_000)
-        );
+        assert_eq!(defaults.model_discovery_timeout, Duration::from_secs(8));
         assert_eq!(defaults.request_timeout, Duration::from_millis(10_000));
         assert_eq!(defaults.unavailable_retry, Duration::from_millis(60_000));
         assert_eq!(defaults.sse_retry_delay, Duration::from_millis(3_000));
@@ -159,7 +150,6 @@ mod tests {
                 ..Default::default()
             },
             &processes,
-            &plugin,
         );
         assert!(!overrides.requires_executable);
         assert_eq!(overrides.clock.now_ms(), 32);
