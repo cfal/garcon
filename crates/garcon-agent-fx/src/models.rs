@@ -794,6 +794,7 @@ esac
                 release_models.send(()).unwrap();
                 assert_eq!(newer.await.unwrap().unwrap()[0].value, "b");
                 assert_eq!(older.await.unwrap().unwrap()[0].value, "b");
+                assert_eq!(calls.get(), 2);
                 assert_eq!(
                     listings.list_strict(&signal, false).await.unwrap()[0].value,
                     "b"
@@ -801,7 +802,7 @@ esac
                 let key_b = listing_key(&binary.to_string_lossy(), &test_status("new")).unwrap();
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(model_calls.get(), 1);
-                assert_eq!(calls.get(), 2);
+                assert_eq!(calls.get(), 3);
             })
             .await;
     }
