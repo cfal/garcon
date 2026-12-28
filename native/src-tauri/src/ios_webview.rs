@@ -29,7 +29,10 @@ use objc2_ui_kit::{
     UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
     UIWindow,
 };
-use objc2_ui_kit::{UIScene, UISceneDidActivateNotification, UISceneSessionActivationRequest};
+use objc2_ui_kit::{
+    UIScene, UISceneActivationRequestOptions, UISceneDidActivateNotification,
+    UISceneSessionActivationRequest, UIWindowScene, UIWindowSceneSessionRoleApplication,
+};
 use objc2_web_kit::{
     WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
 };
@@ -43,7 +46,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, VecDeque},
+    rc::Rc,
+};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
@@ -55,6 +61,7 @@ unsafe extern "C" {
 
 const STEER_SELECTOR: &CStr = c"garconNativeSteerOrSubmit:";
 const OBJECT_ACTION_ENCODING: &CStr = c"v@:@";
+pub(crate) const WINDOW_MESSAGE_HANDLER: &str = "garconWindow";
 pub(crate) const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";
 pub(crate) const APPEARANCE_MESSAGE_HANDLER: &str = "garconAppearance";
 pub(crate) const POINTER_POLICY_MESSAGE_HANDLER: &str = "garconPointerPolicy";
@@ -83,6 +90,7 @@ struct IosWindowState {
 }
 
 thread_local! {
+ static PENDING_CHOOSER_OPENERS:RefCell<VecDeque<String>>=const { RefCell::new(VecDeque::new()) };
  static WINDOWS:RefCell<HashMap<String,Rc<IosWindowState>>>=RefCell::new(HashMap::new());
     static KEYBOARD_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
 }
@@ -362,6 +370,7 @@ fn install_keyboard_message_handler(
     let controller = unsafe { configuration.userContentController() };
     let handler = GarconKeyboardHandler::new(ctx, app.clone(), mtm);
     for handler_name in [
+        WINDOW_MESSAGE_HANDLER,
         KEYBOARD_MESSAGE_HANDLER,
         APPEARANCE_MESSAGE_HANDLER,
         POINTER_POLICY_MESSAGE_HANDLER,
@@ -410,6 +419,11 @@ fn handle_keyboard_message(ctx: &IosWindowState, app: &AppHandle, message: &WKSc
             return;
         }
         match name.as_str() {
+            WINDOW_MESSAGE_HANDLER
+                if main_frame && payload == "close" && supports_multiple_scenes() =>
+            {
+                close_window(ctx, app)
+            }
             APPEARANCE_MESSAGE_HANDLER => {
                 if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload) {
                     let color = opaque_color(
@@ -762,47 +776,16 @@ pub(crate) fn handle_navigation(
             }
             false
         }
-        SingleWebviewNavigation::ReturnToChooser | SingleWebviewNavigation::CloseWindow => {
-            let multiple = supports_multiple_scenes();
-            if !host.can_request_chooser()
-                || (action == SingleWebviewNavigation::CloseWindow && !multiple)
-            {
+        SingleWebviewNavigation::ReturnToChooser => {
+            if !host.can_request_chooser() {
                 return false;
             }
-            if action == SingleWebviewNavigation::ReturnToChooser && multiple {
-                drop(host);
-                defer_main(ctx, app, |ctx, app| {
-                    let _ = crate::create_ios_window(&app, None, Some(ctx.label.clone()));
-                });
-                return false;
-            }
-            if multiple
-                && ctx
-                    .view
-                    .window()
-                    .and_then(|window| window.windowScene())
-                    .is_some()
-                && host.root.begin_ios_close(label)
-            {
-                drop(host);
-                ctx.remote_document.set(false);
-                defer_main(ctx, app, |ctx, app| {
-                    notify_choosers(&app);
-                    destroy_scene(ctx, &app);
-                });
-                return false;
-            }
-            let Some(generation) = host.stage_chooser_return() else {
-                return false;
-            };
-            let Some(capture) = host.active_capture() else {
-                return false;
-            };
-            let Some(launcher) = launcher_url(dev_url) else {
-                return false;
-            };
             drop(host);
-            navigate_to_launcher(ctx, app, capture, generation, launcher);
+            if supports_multiple_scenes() {
+                defer_main(ctx, app, |ctx, app| request_chooser_scene(ctx, &app));
+            } else {
+                return_in_place(ctx, app);
+            }
             false
         }
         SingleWebviewNavigation::Reload => {
@@ -828,6 +811,96 @@ pub(crate) fn handle_navigation(
             false
         }
     }
+}
+
+fn return_in_place(ctx: &IosWindowState, app: &AppHandle) {
+    let Some(launcher) = launcher_url(app.config().build.dev_url.as_ref()) else {
+        return;
+    };
+    let Ok(mut host) = ctx.lock(app) else { return };
+    let Some(generation) = host.stage_chooser_return() else {
+        return;
+    };
+    let Some(capture) = host.active_capture() else {
+        return;
+    };
+    drop(host);
+    navigate_to_launcher(ctx, app, capture, generation, launcher);
+}
+
+fn close_window(ctx: &IosWindowState, app: &AppHandle) {
+    let Ok(mut host) = ctx.lock(app) else { return };
+    if !host.can_request_chooser() {
+        return;
+    }
+    let destroy = ctx.view.window().and_then(|w| w.windowScene()).is_some()
+        && host.root.begin_ios_close(&ctx.label);
+    drop(host);
+    if destroy {
+        ctx.remote_document.set(false);
+        defer_main(ctx, app, |ctx, app| {
+            notify_choosers(&app);
+            destroy_scene(ctx, &app);
+        });
+    } else {
+        return_in_place(ctx, app);
+    }
+}
+
+pub(crate) fn is_application_scene(scene: &UIScene) -> bool {
+    // SAFETY: UIKit exports the immutable application role for the process lifetime.
+    &*scene.session().role() == unsafe { UIWindowSceneSessionRoleApplication }
+}
+fn has_empty_non_application_window_scene(mtm: MainThreadMarker) -> bool {
+    let scenes = UIApplication::sharedApplication(mtm)
+        .connectedScenes()
+        .allObjects();
+    (0..scenes.count()).any(|index| {
+        let scene = scenes.objectAtIndex(index);
+        let object: &AnyObject = &scene;
+        object
+            .downcast_ref::<UIWindowScene>()
+            .is_some_and(|window_scene| {
+                !is_application_scene(&scene) && window_scene.windows().count() == 0
+            })
+    })
+}
+pub(crate) fn take_chooser_opener() -> Option<String> {
+    PENDING_CHOOSER_OPENERS.with_borrow_mut(VecDeque::pop_front)
+}
+
+fn request_chooser_scene(ctx: &IosWindowState, app: &AppHandle) {
+    if !ctx.lock(app).is_ok_and(|host| host.can_request_chooser()) {
+        return;
+    }
+    let mtm = ctx.view.mtm();
+    if has_empty_non_application_window_scene(mtm) {
+        return_in_place(ctx, app);
+        return;
+    }
+    let Some(scene) = ctx.view.window().and_then(|w| w.windowScene()) else {
+        return_in_place(ctx, app)
+    };
+    let originating_scene: &UIScene = &scene;
+    let options = UISceneActivationRequestOptions::new(mtm);
+    options.setRequestingScene(Some(originating_scene));
+    let request = UISceneSessionActivationRequest::request();
+    request.setOptions(Some(&options));
+    let handle = app.clone();
+    let label = ctx.label.clone();
+    let error_handler = RcBlock::new(move |_: NonNull<objc2_foundation::NSError>| {
+        let label = label.clone();
+        let _ = handle.run_on_main_thread(move || {
+            PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| {
+                if let Some(index) = pending.iter().position(|opener| opener == &label) {
+                    pending.remove(index);
+                }
+            });
+        });
+    });
+    PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| pending.push_back(ctx.label.clone()));
+    UIApplication::sharedApplication(mtm)
+        .activateSceneSessionForRequest_errorHandler(&request, Some(&error_handler));
 }
 
 fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
@@ -989,11 +1062,12 @@ pub(crate) fn handle_page_load(
     let Ok(mut host) = ctx.lock(app) else {
         return;
     };
-    let returning = local_launcher && host.chooser_return_pending;
-    let outcome = host.handle_committed_page_load(payload.url(), dev_url);
-    if returning {
-        let _ = host.root.forget_ios_scene(&ctx.label);
-    }
+    let Some(outcome) = host
+        .root
+        .commit_ios_page(&ctx.label, payload.url(), dev_url)
+    else {
+        return;
+    };
     let remote = !local_launcher && host.is_trusted_active_message(true, payload.url(), dev_url);
     drop(host);
     ctx.remote_document.set(remote);
@@ -1708,6 +1782,21 @@ fn rollback_close(ctx: &IosWindowState, app: &AppHandle) {
     notify_choosers(app);
 }
 fn destroy_scene(ctx: &IosWindowState, app: &AppHandle) {
+    let Ok(mut host) = ctx.lock(app) else { return };
+    if !host.closing {
+        return;
+    }
+    if !host.root.can_dispatch_ios_close(&ctx.label) {
+        let committed = host.can_request_chooser();
+        drop(host);
+        notify_choosers(app);
+        if committed {
+            ctx.remote_document.set(true);
+            return_in_place(ctx, app);
+        }
+        return;
+    }
+    drop(host);
     let Some(scene) = ctx.view.window().and_then(|window| window.windowScene()) else {
         rollback_close(ctx, app);
         return;
@@ -1716,9 +1805,13 @@ fn destroy_scene(ctx: &IosWindowState, app: &AppHandle) {
     let epoch = ctx.epoch;
     let handle = app.clone();
     let error_handler = RcBlock::new(move |_: NonNull<objc2_foundation::NSError>| {
-        if let Some(current) = lookup(&label).filter(|current| current.epoch == epoch) {
-            rollback_close(&current, &handle);
-        }
+        let label = label.clone();
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            if let Some(current) = lookup(&label).filter(|current| current.epoch == epoch) {
+                rollback_close(&current, &app);
+            }
+        });
     });
     UIApplication::sharedApplication(ctx.view.mtm())
         .requestSceneSessionDestruction_options_errorHandler(
@@ -1789,8 +1882,15 @@ pub(crate) fn snapshot(app: &AppHandle, label: &str) {
     if let Some(ctx) = lookup(label)
         && ctx.remote_document.get()
     {
+        let loading = app
+            .get_webview_window(label)
+            .as_ref()
+            .and_then(webview_is_loading);
         let url = current_webview_url(&ctx.view);
-        persist(&ctx, app, url.as_ref());
+        attach_scene(&ctx, app);
+        if let Ok(mut host) = app.state::<Host>().lock() {
+            host.snapshot_ios_route(label, url.as_ref(), loading);
+        }
     }
 }
 pub(crate) fn unhide(window: &WebviewWindow) {

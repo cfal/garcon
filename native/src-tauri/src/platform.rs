@@ -19,7 +19,6 @@ pub(crate) enum ConnectionMode {
 pub(crate) enum SingleWebviewNavigation {
     Allow,
     ReturnToChooser,
-    CloseWindow,
     Reload,
     Ready,
     PromptExternal,
@@ -69,7 +68,7 @@ pub(crate) fn single_webview_navigation(
         return SingleWebviewNavigation::Deny;
     };
     match url.as_str() {
-        CLOSE_WINDOW_REQUEST => return SingleWebviewNavigation::CloseWindow,
+        CLOSE_WINDOW_REQUEST => return SingleWebviewNavigation::Deny,
         CHOOSER_REQUEST => return SingleWebviewNavigation::ReturnToChooser,
         RELOAD_REQUEST => return SingleWebviewNavigation::Reload,
         READY_REQUEST => return SingleWebviewNavigation::Ready,
@@ -246,7 +245,7 @@ mod tests {
     fn ios_sentinels_are_requests_only_while_a_deployment_is_active() {
         let deployment = Deployment::parse("https://synthetic.test/mount/").unwrap();
         for (request, expected) in [
-            (CLOSE_WINDOW_REQUEST, SingleWebviewNavigation::CloseWindow),
+            (CLOSE_WINDOW_REQUEST, SingleWebviewNavigation::Deny),
             (CHOOSER_REQUEST, SingleWebviewNavigation::ReturnToChooser),
             (RELOAD_REQUEST, SingleWebviewNavigation::Reload),
             (READY_REQUEST, SingleWebviewNavigation::Ready),

@@ -27,7 +27,10 @@
     }),
   };
   if (canCloseWindow) {
-    host.closeWindow = () => { window.location.assign('garcon-host://close-window/'); };
+    host.closeWindow = () => {
+      if (singleWebview) window.webkit?.messageHandlers?.garconWindow?.postMessage('close');
+      else window.location.assign('garcon-host://close-window/');
+    };
   }
   if (singleWebview) {
     let steerShortcutActive = false;

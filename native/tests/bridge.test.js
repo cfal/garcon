@@ -8,6 +8,7 @@ const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.m
 
 function fixture(hidden = false, childFrame = false, options = {}) {
   const { singleWebview = false, origin = 'https://selected.test/mount/', devOrigin = null } = options;
+  const windowMessages = [];
   const destinations = [];
   const messages = [];
   const window = new EventTarget();
@@ -16,6 +17,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   const policies = [];
   const colors = [];
   window.webkit = { messageHandlers: {
+    garconWindow: { postMessage: value => windowMessages.push(value) },
     garconKeyboard: { postMessage: value => messages.push(value) },
     garconPointerPolicy: { postMessage: value => policies.push(JSON.parse(value)) },
     garconAppearance: { postMessage: value => colors.push(value) },
@@ -29,7 +31,7 @@ function fixture(hidden = false, childFrame = false, options = {}) {
   };
   runInNewContext(`${bridge}(${hidden}, ${singleWebview}, ${JSON.stringify(devOrigin)}, ${options.canCloseWindow ?? !singleWebview});`, { window });
   return {
-    window, destinations, messages, policies, colors,
+    window, destinations, windowMessages, messages, policies, colors,
     publish(detail) { window.dispatchEvent(Object.assign(new Event('garcon-titlebar-state'), { detail })); },
   };
 }
@@ -260,10 +262,12 @@ test('native secondary clicks dispatch a DOM context menu at the hit target with
 
 test('close window is available to desktop and iPad remote pages only', () => {
   for (const options of [{}, { singleWebview: true, canCloseWindow: true }]) {
-    const { window, destinations } = fixture(false, false, options);
+    const { window, destinations, windowMessages } = fixture(false, false, options);
     expect(window.__GARCON_NATIVE__.version).toBe(1);
     window.__GARCON_NATIVE__.closeWindow();
-    expect(destinations).toEqual(['garcon-host://close-window/']);
+    expect(destinations).toEqual(options.singleWebview ? [] : ['garcon-host://close-window/']);
+    expect(windowMessages).toEqual(options.singleWebview ? ['close'] : []);
+    expect(fixture(false, true, options).window.__GARCON_NATIVE__).toBeUndefined();
   }
   expect(fixture(false, false, { singleWebview: true }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
   expect(fixture(false, false, { singleWebview: true, canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();

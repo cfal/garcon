@@ -48,7 +48,7 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             create_ios_window(app.handle(), None, None)?;
             #[cfg(not(target_os = "ios"))]
-            create_main_window(app.handle(), mode, "main", None)?;
+            create_main_window(app.handle(), mode, "main")?;
             Ok(())
         });
     #[cfg(target_os = "ios")]
@@ -65,12 +65,19 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested {
                     code: None, api, ..
                 } => api.prevent_exit(),
-                tauri::RunEvent::SceneRequested { scene, .. } => {
-                    let _ = create_ios_window(
-                        app,
-                        Some(ios_webview::scene_persistent_id(&scene)),
-                        None,
-                    );
+                tauri::RunEvent::SceneRequested { scene, .. }
+                    if ios_webview::is_application_scene(&scene) =>
+                {
+                    let id = ios_webview::scene_persistent_id(&scene);
+                    let opened_from = app.state::<host::Host>().lock().ok().and_then(|host| {
+                        let selection = host.selection.as_ref().ok()?;
+                        if selection.saved_scene(&id).is_none() {
+                            ios_webview::take_chooser_opener()
+                        } else {
+                            None
+                        }
+                    });
+                    let _ = create_ios_window(app, Some(id), opened_from);
                 }
                 _ => {}
             }
@@ -93,25 +100,14 @@ fn create_ios_window(
         )
     };
     let host = app.state::<host::Host>();
-    let requesting_scene = if let Ok(mut host) = host.lock() {
-        let requesting = opened_from
-            .as_ref()
-            .and_then(|from| host.ios_windows.get(from)?.scene_id.clone());
+    if let Ok(mut host) = host.lock() {
         host.register_ios_window(&label, None);
         if let Some(window) = host.ios_windows.get_mut(&label) {
             window.opened_from = opened_from;
             window.expected_scene_id = expected_scene_id;
         }
-        requesting
-    } else {
-        None
-    };
-    let result = create_main_window(
-        app,
-        platform::ConnectionMode::SingleWebview,
-        &label,
-        requesting_scene,
-    );
+    }
+    let result = create_main_window(app, platform::ConnectionMode::SingleWebview, &label);
     if result.is_err()
         && let Ok(mut host) = host.lock()
     {
@@ -124,7 +120,6 @@ fn create_main_window(
     app: &tauri::AppHandle,
     mode: platform::ConnectionMode,
     label: &str,
-    _requesting_scene: Option<String>,
 ) -> tauri::Result<tauri::WebviewWindow> {
     let dev_url = app.config().build.dev_url.clone();
     let navigation_app = app.clone();
@@ -136,12 +131,6 @@ fn create_main_window(
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into())).title("Garcon");
     #[cfg(target_os = "ios")]
     let navigation_label = label.to_string();
-    #[cfg(target_os = "ios")]
-    let chooser = if let Some(id) = _requesting_scene {
-        chooser.requested_by_scene_identifier(id)
-    } else {
-        chooser
-    };
     #[cfg(desktop)]
     let chooser = chooser.inner_size(520.0, 720.0);
     let chooser = chooser.visible(cfg!(mobile)).disable_drag_drop_handler();

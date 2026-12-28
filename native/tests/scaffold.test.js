@@ -107,7 +107,14 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toMatch(/#\[cfg\(desktop\)\]\s+let chooser = chooser\.inner_size\(520\.0, 720\.0\)/);
   expect(ios).toContain('handle_content_process_terminate');
   expect(ios).toContain('handle_ios_content_process_terminate');
-  expect(lib).toContain('requested_by_scene_identifier');
+  expect(lib).not.toContain('requested_by_scene_identifier');
+  expect(lib).toContain('if ios_webview::is_application_scene(&scene)');
+  expect(lib).toContain('take_chooser_opener()');
+  expect(ios).toContain('has_empty_non_application_window_scene');
+  expect(ios).toContain('UISceneSessionActivationRequest::request()');
+  expect(ios).toContain('setRequestingScene(Some(originating_scene))');
+  expect(ios).toContain('WINDOW_MESSAGE_HANDLER: &str = "garconWindow"');
+  expect(ios).toMatch(/is_trusted_active_message\(main_frame,[\s\S]*if !trusted[\s\S]*WINDOW_MESSAGE_HANDLER\s+if main_frame && payload == "close" && supports_multiple_scenes\(\)/);
   expect(ios).toContain('requestSceneSessionDestruction_options_errorHandler');
   expect(ios).toContain('UISceneSessionActivationRequest::requestWithSession');
   expect(ios).toContain('activateSceneSessionForRequest_errorHandler');
@@ -131,7 +138,7 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('setTrailingBarButtonGroups');
   expect(ios).toContain('arm_connection_timeout');
   expect(ios).toContain('arm_reload_timeout');
-  expect(ios).toContain('handle_committed_page_load');
+  expect(ios).toContain('commit_ios_page');
   expect(ios).toContain('stop_loading');
   expect(ios).toContain('stopLoading');
   expect(ios).toContain('CHOOSER_UPDATE_EVENT');

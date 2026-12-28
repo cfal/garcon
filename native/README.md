@@ -422,7 +422,8 @@ advances the generation. Reload targets the committed document's validated live
 same-document route and falls back to the last validated route or committed URL
 during a provisional full navigation or when unavailable, never an uncommitted
 provisional target. It revisits only if identity and both revisions remain current. Readiness remains an advisory no-op for this
-per-scene flow. The iOS adapter omits `titlebar`. The desktop and iPad adapters expose `closeWindow()` via `garcon-host://close-window/`. The sentinel targets only the owning window.
+per-scene flow. The iOS adapter omits `titlebar`. Desktop routes `closeWindow()` through `garcon-host://close-window/`. On iPad with multiple scenes enabled, `closeWindow()` posts `close` to `garconWindow`. Only the trusted main frame of the committed server can close its own window. iOS rejects the desktop navigation URL.
+UIKit grants a new application scene before Garcon builds another chooser. External displays keep mirroring. If an empty external display scene could receive the chooser, Garcon opens it in place.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` and `ios-*` launcher capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
