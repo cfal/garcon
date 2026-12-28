@@ -49,21 +49,15 @@ pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep
     encode(reply)
 }
 
-#[derive(Clone, Copy)]
-pub struct ScriptReplyShape<'a>(&'a ScriptStepRequest);
-
-impl<'a> ScriptReplyShape<'a> {
-    pub fn for_request(request: &'a ScriptStepRequest) -> Self {
-        Self(request)
+pub fn decode_reply(
+    request: &ScriptStepRequest,
+    payload: &Opaque,
+) -> Result<ScriptStepReply, InvalidScriptStep> {
+    let reply = decode(payload)?;
+    if !request.accepts(&reply) {
+        return Err(InvalidScriptStep);
     }
-
-    pub fn decode(self, payload: &Opaque) -> Result<ScriptStepReply, InvalidScriptStep> {
-        let reply = decode(payload)?;
-        if !self.0.accepts(&reply) {
-            return Err(InvalidScriptStep);
-        }
-        Ok(reply)
-    }
+    Ok(reply)
 }
 
 #[cfg(test)]
@@ -110,12 +104,7 @@ mod tests {
             chat_data: None,
         };
         let payload = from_wire(encode_reply(&reply).unwrap());
-        assert_eq!(
-            ScriptReplyShape::for_request(&request)
-                .decode(&payload)
-                .unwrap(),
-            reply
-        );
+        assert_eq!(decode_reply(&request, &payload).unwrap(), reply);
     }
 
     #[test]
@@ -301,7 +290,6 @@ mod tests {
     #[test]
     fn script_replies_reject_malformed_indexes_profiles_and_limits() {
         let request = interactive();
-        let shape = ScriptReplyShape::for_request(&request);
         let need = |index| {
             encode_reply(&ScriptStepReply::Need {
                 chat_data: None,
@@ -310,18 +298,19 @@ mod tests {
             })
             .unwrap()
         };
-        assert!(shape.decode(&need(0)).is_ok());
-        assert!(shape.decode(&need(1)).is_err());
+        assert!(decode_reply(&request, &need(0)).is_ok());
+        assert!(decode_reply(&request, &need(1)).is_err());
         let emit_request = ScriptStepRequest {
             profile: ScriptProfile::EmitOnly,
             ..interactive()
         };
-        let emit = ScriptReplyShape::for_request(&emit_request);
-        assert!(emit.decode(&need(0)).is_err());
+        assert!(decode_reply(&emit_request, &need(0)).is_err());
         assert!(
-            shape
-                .decode(&encode_reply(&ScriptStepReply::Emitted { items: vec![] }).unwrap())
-                .is_err()
+            decode_reply(
+                &request,
+                &encode_reply(&ScriptStepReply::Emitted { items: vec![] }).unwrap()
+            )
+            .is_err()
         );
         for (case, value) in [
             json!({"kind": "need", "index": 0, "call": {"kind": "chat_id"}}),
@@ -334,7 +323,7 @@ mod tests {
         .enumerate()
         {
             assert!(
-                shape.decode(&Opaque::from_value(value)).is_err(),
+                decode_reply(&request, &Opaque::from_value(value)).is_err(),
                 "accepted malformed case {case}"
             );
         }
@@ -342,17 +331,17 @@ mod tests {
             result: ScriptReturn::Value(ScriptValue::String("x".repeat(SCRIPT_MAX_VALUE_BYTES))),
             chat_data: None,
         };
-        assert!(shape.decode(&encode_reply(&large_result).unwrap()).is_err());
+        assert!(decode_reply(&request, &encode_reply(&large_result).unwrap()).is_err());
     }
 
     #[test]
     fn start_child_chat_preserves_independent_provider_and_script_modes() {
         let request = interactive();
-        let shape = ScriptReplyShape::for_request(&request);
         let mut reply = json!({"kind":"need","index":0,"call":{
             "kind":"start_child_chat","prompt":"Example","permission_mode":"bypassPermissions"
         }});
-        let decode = |value: &Value| shape.decode(&Opaque::from_value(json!(value.to_string())));
+        let decode =
+            |value: &Value| decode_reply(&request, &Opaque::from_value(json!(value.to_string())));
         for limit in [
             json!("off"),
             json!("read-only"),
@@ -386,7 +375,6 @@ mod tests {
         };
 
         let request = interactive();
-        let shape = ScriptReplyShape::for_request(&request);
         let chat = "1700000000000001";
         let recipients = (0..=MAX_GARCON_MESSAGE_RECIPIENTS)
             .map(|index| (1_700_000_000_000_001_u64 + index as u64).to_string())
@@ -538,9 +526,13 @@ mod tests {
         };
         let mut retired = schedule;
         retired["kind"] = json!("schedule");
-        assert!(shape.decode(&need(&retired)).is_err());
+        assert!(decode_reply(&request, &need(&retired)).is_err());
         for (call, invalid_fields) in cases {
-            assert!(shape.decode(&need(&call)).is_ok(), "{}", call["kind"]);
+            assert!(
+                decode_reply(&request, &need(&call)).is_ok(),
+                "{}",
+                call["kind"]
+            );
             for (name, invalid) in invalid_fields {
                 let mut forged = call.clone();
                 if call["kind"] == "create_schedule" {
@@ -549,7 +541,7 @@ mod tests {
                     forged[name] = invalid;
                 }
                 assert!(
-                    shape.decode(&need(&forged)).is_err(),
+                    decode_reply(&request, &need(&forged)).is_err(),
                     "{}.{name}",
                     call["kind"]
                 );
@@ -562,20 +554,19 @@ mod tests {
         use garcon_contract::script::{ScriptErrorCode, ScriptFailureDetail, ScriptValue};
 
         let request = interactive();
-        let shape = ScriptReplyShape::for_request(&request);
         let failed = |detail| {
-            shape
-                .decode(
-                    &encode_reply(&ScriptStepReply::Failed {
-                        code: ScriptErrorCode::InvalidResult,
-                        library_id: None,
-                        line: Some(1),
-                        message: "Synthetic failure".into(),
-                        detail,
-                    })
-                    .unwrap(),
-                )
-                .is_ok()
+            decode_reply(
+                &request,
+                &encode_reply(&ScriptStepReply::Failed {
+                    code: ScriptErrorCode::InvalidResult,
+                    library_id: None,
+                    line: Some(1),
+                    message: "Synthetic failure".into(),
+                    detail,
+                })
+                .unwrap(),
+            )
+            .is_ok()
         };
         assert!(failed(Some(ScriptFailureDetail::ValueType {
             name: "range".into(),
@@ -600,15 +591,15 @@ mod tests {
             assert!(!failed(Some(invalid)));
         }
         let done = |result: ScriptReturn| {
-            shape
-                .decode(
-                    &encode_reply(&ScriptStepReply::Done {
-                        result,
-                        chat_data: None,
-                    })
-                    .unwrap(),
-                )
-                .is_ok()
+            decode_reply(
+                &request,
+                &encode_reply(&ScriptStepReply::Done {
+                    result,
+                    chat_data: None,
+                })
+                .unwrap(),
+            )
+            .is_ok()
         };
         assert!(done(ScriptReturn::Value(ScriptValue::Array(vec![
             ScriptValue::Null
@@ -631,7 +622,6 @@ mod tests {
                 exports: vec![id.into()],
             });
         }
-        let shape = ScriptReplyShape::for_request(&request);
         let accepts = |id: Option<&str>, line| {
             let reply = ScriptStepReply::Failed {
                 code: ScriptErrorCode::Runtime,
@@ -643,7 +633,7 @@ mod tests {
             let encoded = encode_reply(&reply).unwrap();
             let json: Value = decode(&encoded).unwrap();
             assert_eq!(json.get("libraryId").and_then(Value::as_str), id);
-            shape.decode(&encoded).is_ok()
+            decode_reply(&request, &encoded).is_ok()
         };
         assert!(accepts(Some("long"), Some(7)));
         assert!(accepts(Some("short"), Some(4)));
@@ -661,7 +651,6 @@ mod tests {
         use garcon_contract::script::ScriptErrorCode;
 
         let request = interactive();
-        let shape = ScriptReplyShape::for_request(&request);
         for (line, message, valid) in [
             (Some(1), "synthetic".into(), true),
             (Some(0), "synthetic".into(), false),
@@ -679,7 +668,10 @@ mod tests {
                 message,
                 detail: None,
             };
-            assert_eq!(shape.decode(&encode_reply(&reply).unwrap()).is_ok(), valid);
+            assert_eq!(
+                decode_reply(&request, &encode_reply(&reply).unwrap()).is_ok(),
+                valid
+            );
         }
         let emit = ScriptStepRequest {
             profile: ScriptProfile::EmitOnly,

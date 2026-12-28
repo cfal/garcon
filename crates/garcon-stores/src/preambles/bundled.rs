@@ -16,49 +16,52 @@ pub(super) struct BundledPreambleDefinition {
 const PYTHON: [(&str, &str, &str); 7] = [
     (
         "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
-        "Script: garcon-captain",
+        "garcon-captain",
         include_str!("garcon-captain.py"),
     ),
     (
         "f12a27a5-3ae9-455e-acfe-058123a61a5c",
-        "Script: garcon-agent",
+        "garcon-agent",
         include_str!("garcon-agent.py"),
     ),
     (
         "e553cc77-d8e1-4694-be4a-79b9eacb688e",
-        "Script: garcon-task",
+        "garcon-task",
         include_str!("garcon-task.py"),
     ),
     (
         "c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e",
-        "Script: garcon-message",
+        "garcon-message",
         include_str!("garcon-message.py"),
     ),
     (
         "0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41",
-        "Script: garcon-schedule",
+        "garcon-schedule",
         include_str!("garcon-schedule.py"),
     ),
     (
         "b8d27419-1996-4e4a-a339-598a0c5aae78",
-        "Script: garcon-ticket",
+        "garcon-ticket",
         include_str!("garcon-ticket.py"),
     ),
     (
         "93741e2a-fc84-47c3-a3d6-7cb9851919ad",
-        "Script: garcon-amp",
+        "garcon-amp",
         include_str!("garcon-amp.py"),
     ),
 ];
 
-static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> = LazyLock::new(|| {
-    let mut definitions: Vec<BundledPreambleDefinition> =
-        garcon_js::json::from_str(include_str!("bundled.json"))
-            .map_err(|error| error.to_string())?;
-    definitions.extend(PYTHON.map(|(id, title, source)| definition(id, title, "", Some(source))));
-    definitions.push(script_definition());
-    Ok(definitions)
-});
+static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> =
+    LazyLock::new(|| {
+        let mut definitions: Vec<BundledPreambleDefinition> =
+            garcon_js::json::from_str(include_str!("bundled.json"))
+                .map_err(|error| error.to_string())?;
+        definitions.extend(PYTHON.map(|(id, title, source)| {
+            definition(id, &format!("Script: {title}"), "", Some(source))
+        }));
+        definitions.push(script_definition());
+        Ok(definitions)
+    });
 
 pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, String> {
     BUNDLED.clone()

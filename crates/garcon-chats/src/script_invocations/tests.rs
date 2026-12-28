@@ -933,36 +933,19 @@ async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
 mod usage;
 
 #[tokio::test]
-async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_step() {
+async fn invalid_index_fails_without_another_step() {
     LocalSet::new()
         .run_until(async {
             let ports = Rc::new(Fake::default());
-            ports.replies.borrow_mut().extend([
-                ScriptStepReply::Need {
-                    chat_data: None,
-                    index: 1,
-                    call: ScriptCall::ChatId,
-                },
-                ScriptStepReply::Need {
-                    chat_data: None,
-                    index: 0,
-                    call: ScriptCall::ListChildChats {
-                        limit: 0,
-                        offset: 0,
-                    },
-                },
-                ScriptStepReply::Emitted { items: Vec::new() },
-                ScriptStepReply::Done {
-                    result: ScriptReturn::Silent,
-                    chat_data: Some(ScriptObject::new()),
-                },
-            ]);
+            ports.replies.borrow_mut().extend([ScriptStepReply::Need {
+                chat_data: None,
+                index: 1,
+                call: ScriptCall::ChatId,
+            }]);
             let scripts = ScriptInvocations::new(ports.clone());
-            for ordinal in 1..=4 {
-                assert!(scripts.enqueue(&origin("run"), ordinal, "", Ok("return chat_id()")));
-            }
-            wait_for(&ports, || ports.results.borrow().len() == 4).await;
-            assert_eq!(ports.requests.borrow().len(), 4);
+            assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return chat_id()")));
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_eq!(ports.requests.borrow().len(), 1);
             for (_, result) in ports.results.borrow().iter() {
                 assert_eq!(result.status, ScriptResultStatus::Error);
                 assert_eq!(result.error.as_ref().unwrap().code, "INVALID_STEP_REPLY");
@@ -2052,9 +2035,10 @@ fn executor_cannot_write_for_another_preamble_or_a_group_without_that_operation(
         Ok(PreambleSnapshot {
             access: garcon_stores::preambles::store::data::DataAccess {
                 title: "Example".into(),
-                reads: true,
-                sets: false,
-                deletes: true,
+                functions: vec![
+                    ScriptFunction::GetPreambleData,
+                    ScriptFunction::DeletePreambleData,
+                ],
             },
             current_values: ScriptObject::new(),
         }),

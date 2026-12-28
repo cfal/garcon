@@ -446,6 +446,7 @@ fn refused_values_name_their_type_and_line() {
         );
     }
     for (source, detail) in [
+        ("chat_data['x']=chat_data", None),
         ("chat_data['x'] = None", value_type("NoneType", false)),
         ("chat_data['x'] = range(3)", value_type("range", false)),
         (
@@ -662,16 +663,7 @@ fn workflow() {
     w.end()
 }
 #[test]
-fn persisted_root_and_ticket_clear() {
-    assert!(matches!(
-        run("prior=chat_data; chat_data={}; chat_data=prior"),
-        Event::Failed {
-            diagnostic: EvalDiagnostic {
-                code: DiagnosticCode::InvalidChatData,
-                ..
-            }
-        }
-    ));
+fn ticket_clear() {
     let mut w = Worker::new(Profile::Interactive);
     let event = w.start(
         "patch = {'assignee': tickets.clear, 'parent_id': tickets.clear}\ntickets.update('T1', 1, patch=patch)\nreturn patch['assignee'] is tickets.clear and patch['parent_id'] is tickets.clear",
@@ -1200,19 +1192,7 @@ fn call_limit_errors_are_profile_specific() {
     }
 }
 #[test]
-fn preflight_errors_are_not_host_calls() {
-    for source in [
-        "chat_data['x']=None",
-        "chat_data['x']='a'*70000",
-        "chat_data['x']=chat_data",
-        "chat_data['x']=2**80",
-    ] {
-        let e = run(source);
-        assert!(
-            matches!(&e,Event::Failed{diagnostic} if diagnostic.code==DiagnosticCode::InvalidChatData),
-            "{e:?}"
-        );
-    }
+fn oversized_return_fails_after_sixteen_calls() {
     let mut w = Worker::new(Profile::Interactive);
     let mut event = w.start("for i in range(16): chat_id()\nreturn 'a'*70000");
     for call in 1..=16 {
@@ -1294,30 +1274,6 @@ fn helpers_disallow_cycles_and_raw_string_conversion() {
             ),
             "{e:?}"
         );
-    }
-}
-#[test]
-fn invalid_initial_persistence_precedes_host_calls() {
-    for chat_data in [
-        json!([]),
-        json!({"invalid":[null]}),
-        json!({"large":"a".repeat(70000)}),
-    ] {
-        let mut w = Worker::new(Profile::Interactive);
-        let event = w.send(Command::Begin {
-            input: Box::new(PassInput::Interactive {
-                answered: 0,
-                libraries: vec![],
-                source: "chat_id()".into(),
-                args: json!({}),
-                chat_data: Some(chat_data),
-            }),
-        });
-        assert!(
-            matches!(&event,Event::Failed{diagnostic} if diagnostic.code==DiagnosticCode::InvalidChatData),
-            "{event:?}"
-        );
-        w.end()
     }
 }
 #[test]

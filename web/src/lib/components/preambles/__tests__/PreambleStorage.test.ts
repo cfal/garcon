@@ -110,42 +110,6 @@ describe('stored data of a preamble', () => {
 		});
 	}
 
-	it('shows both values after a conflict', async () => {
-		show();
-		await openStorage();
-		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Value' }), {
-			target: { value: 'Mine' },
-		});
-		server.put(dataEntry('greeting', { type: 'json', text: '42' }));
-		await fireEvent.click(button('Save'));
-
-		const current = await screen.findByRole<HTMLTextAreaElement>('textbox', {
-			name: 'Value stored now (JSON)',
-		});
-		expect(current.value).toBe('42');
-		expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Your value' }).value).toBe(
-			'Mine',
-		);
-		await fireEvent.click(button('Save my value'));
-		expect(await screen.findByText('Mine')).toBeTruthy();
-	});
-
-	it('deletes a key and clears everything only after a confirmation', async () => {
-		show();
-		await openStorage();
-		await fireEvent.click(await screen.findByRole('button', { name: 'Delete greeting' }));
-		expect(server.remove).not.toHaveBeenCalled();
-		await fireEvent.click(button('Delete key'));
-		await waitFor(() => expect(screen.queryByText('greeting')).toBeNull());
-
-		await fireEvent.click(button('Clear everything'));
-		expect(server.clear).not.toHaveBeenCalled();
-		const confirmation = await screen.findByRole('dialog', { name: 'Clear Stored Data' });
-		await fireEvent.click(within(confirmation).getByRole('button', { name: 'Clear everything' }));
-		expect(await screen.findByText('This preamble has no stored data.')).toBeTruthy();
-	});
-
 	it('offers only to clear an unreadable file', async () => {
 		server.unreadable = 'Unknown version 9';
 		show();

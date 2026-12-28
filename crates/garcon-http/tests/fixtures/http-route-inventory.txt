@@ -217,7 +217,6 @@ POST /api/v1/git/worktrees/create
 POST /api/v1/git/worktrees/remove
 POST /api/v1/preambles
 POST /api/v1/preambles/data
-POST /api/v1/preambles/data/clear
 POST /api/v1/preambles/preview
 POST /api/v1/preambles/selection-preview
 POST /api/v1/prompts/refine

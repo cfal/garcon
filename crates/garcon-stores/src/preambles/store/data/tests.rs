@@ -81,13 +81,16 @@ async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
                         .unwrap();
                 }
             );
-            assert!(matches!(result,Err(crate::error::StoreError::Write(ref cause)) if matches!(cause.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(error) if !error.renamed)));
+            assert!(result.is_err_and(|error| !write_uncertain(&error)));
             assert_eq!(fs::read(&path).await.unwrap(), before);
-            let fault = garcon_base::json_file_store::testing::fail_directory_sync(path.parent().unwrap());
-            let uncertain = store.preamble_data(ID.into(),write("b","two",chat)).await;
+            let fault =
+                garcon_base::json_file_store::testing::fail_directory_sync(path.parent().unwrap());
+            let uncertain = store
+                .preamble_data(ID.into(), write("b", "two", chat))
+                .await;
             drop(fault);
-            assert!(matches!(uncertain,Err(crate::error::StoreError::Write(ref cause)) if matches!(cause.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(error) if error.renamed)));
-            assert_eq!(store.preamble_values(ID).await.unwrap().len(),2);
+            assert!(uncertain.is_err_and(|error| write_uncertain(&error)));
+            assert_eq!(store.preamble_values(ID).await.unwrap().len(), 2);
 
             let late = write("b", "two", chat);
             store.remove(ID.into(), 1, retain()).await.unwrap();

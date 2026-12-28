@@ -107,10 +107,6 @@ impl PreamblesFile {
         self.read_only = Some(reason);
     }
 
-    fn byte_payload(&self) -> Result<Vec<u8>> {
-        files::encode(self)
-    }
-
     fn lifetime_id_count(&self) -> usize {
         self.preambles.len() + self.retired_preamble_ids.len()
     }
@@ -237,10 +233,6 @@ fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
             normalize_stored_preamble(item)
         }
         .filter(|preamble| !ids.contains(&preamble.id))
-        .filter(|preamble| {
-            !preamble.built_in
-                || (preamble.definition.content.is_empty() && preamble.definition.script.is_none())
-        })
         .ok_or("preambles.json contains an invalid preamble")?;
         super::scripts::validate_definition(&preamble.definition)?;
         if let PreambleScope::ProjectPaths { rules } = &preamble.definition.scope {
@@ -317,7 +309,7 @@ impl CatalogPolicy for PreamblePolicy {
     }
 
     fn serialize(state: &Self::State) -> Result<Vec<u8>> {
-        state.byte_payload()
+        files::encode(state, state.revision)
     }
 
     async fn write(
@@ -537,28 +529,14 @@ impl PreambleStore {
     ) -> Result<BundledPreambleInstallResult> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
-        let mut ids = HashSet::new();
         for definition in definitions {
-            if !ids.insert(definition.id.as_str()) {
-                return Err("Bundled preambles contain duplicate IDs".into());
-            }
-            if definition.definition.enabled {
-                return Err(PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    "Bundled preambles must be disabled by default",
-                    500,
-                )
-                .into());
-            }
-            let mut preamble = normalize_created(Preamble {
+            normalized.push(Preamble {
                 id: definition.id.clone(),
-                built_in: false,
+                built_in: true,
                 definition: definition.definition.clone(),
                 created_at: timestamp.clone(),
                 updated_at: timestamp.clone(),
-            })?;
-            super::bundled::mark_built_in(&mut preamble);
-            normalized.push(preamble);
+            });
         }
 
         let (revision, missing, install, upgrades) = self.catalog.with_state(|file| {
@@ -574,17 +552,11 @@ impl PreambleStore {
             });
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            let can_mutate = file.revision != JsSafeU64::MAX.get();
-            let install = if can_mutate {
-                normalized.len().min(slots)
-            } else {
-                0
-            };
-            let upgrades = can_mutate
-                && file
-                    .preambles
-                    .iter()
-                    .any(super::bundled::needs_builtin_upgrade);
+            let install = normalized.len().min(slots);
+            let upgrades = file
+                .preambles
+                .iter()
+                .any(super::bundled::needs_builtin_upgrade);
             (file.revision, normalized.len(), install, upgrades)
         });
         normalized.truncate(install);
@@ -686,11 +658,12 @@ impl PreambleStore {
     pub(super) async fn restore_bundled(
         self: &Rc<Self>,
         ids: Vec<String>,
-        created_at: String,
-        updated_at: CatalogTimestamp,
+        now_ms: i64,
         expected_revision: u64,
         retain: RetainReferences,
     ) -> Result<()> {
+        let created_at = to_iso_string(now_ms)?;
+        let updated_at = CatalogTimestamp::new(now_ms)?;
         let store = self.clone();
         self.data
             .writes
@@ -699,103 +672,73 @@ impl PreambleStore {
                 store
                     .data
                     .locks
-                    .run_exclusive_many(&keys, || {
-                        store.restore_bundled_locked(
-                            ids.clone(),
-                            created_at.clone(),
-                            updated_at,
-                            expected_revision,
-                            retain,
-                        )
+                    .run_exclusive_many(&keys, || async {
+                        let (catalog_guard, file) =
+                            store.catalog.acquire_revision(expected_revision).await?;
+                        file.check_writable()?;
+                        if ids.is_empty() {
+                            return Err(PreambleDomainError::new(
+                                PreambleErrorCode::VALIDATION_FAILED,
+                                "Preambles to restore must be unique and nonempty",
+                                400,
+                            )
+                            .into());
+                        }
+                        let candidates: Vec<_> =
+                            super::bundled::restorable(&file.preambles, &file.retired_preamble_ids)
+                                .into_iter()
+                                .filter(|entry| ids.contains(&entry.id))
+                                .collect();
+                        if candidates.len() != ids.len() {
+                            return Err(PreambleDomainError::new(
+                                PreambleErrorCode::VALIDATION_FAILED,
+                                "A preamble to restore is not deleted or edited",
+                                400,
+                            )
+                            .into());
+                        }
+                        let (legacy, _) = file.retired_ids();
+                        drop(catalog_guard);
+                        for candidate in candidates.iter().filter(|entry| entry.deleted) {
+                            let id = &candidate.id;
+                            prepare_restore(&store.path, id, legacy.contains(id)).await?;
+                        }
+                        files::sync_root(&store.path).await?;
+                        store
+                            .mutate(expected_revision, Some(retain), move |file| {
+                                for candidate in candidates {
+                                    if candidate.deleted {
+                                        let bundle =
+                                            super::bundled::shipped_definition(&candidate.id)
+                                                .ok_or("Missing shipped preamble definition")?;
+                                        file.restore_id(&candidate.id);
+                                        file.assert_create_bounds()?;
+                                        file.preambles.push(Preamble {
+                                            id: candidate.id,
+                                            built_in: true,
+                                            definition: bundle.definition.clone(),
+                                            created_at: created_at.clone(),
+                                            updated_at: created_at.clone(),
+                                        });
+                                    } else {
+                                        let current = file
+                                            .preambles
+                                            .iter_mut()
+                                            .find(|entry| entry.id == candidate.id)
+                                            .ok_or_else(not_found)?;
+                                        current.updated_at =
+                                            updated_at.monotonic_iso_after(&current.updated_at)?;
+                                        super::bundled::mark_built_in(current);
+                                        file.broken.remove(&candidate.id);
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .await
                     })
                     .await
             })
             .await
-    }
-
-    async fn restore_bundled_locked(
-        self: &Rc<Self>,
-        ids: Vec<String>,
-        created_at: String,
-        updated_at: CatalogTimestamp,
-        expected_revision: u64,
-        retain: RetainReferences,
-    ) -> Result<()> {
-        let (catalog_guard, file) = self.catalog.acquire_revision(expected_revision).await?;
-        file.check_writable()?;
-        if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-            return Err(PreambleDomainError::new(
-                PreambleErrorCode::VALIDATION_FAILED,
-                "Preambles to restore must be unique and nonempty",
-                400,
-            )
-            .into());
-        }
-        let candidates: Vec<_> =
-            super::bundled::restorable(&file.preambles, &file.retired_preamble_ids)
-                .into_iter()
-                .filter(|entry| ids.contains(&entry.id))
-                .collect();
-        if candidates.len() != ids.len() {
-            return Err(PreambleDomainError::new(
-                PreambleErrorCode::VALIDATION_FAILED,
-                "A preamble to restore is not deleted or edited",
-                400,
-            )
-            .into());
-        }
-        let (legacy, _) = file.retired_ids();
-        drop(catalog_guard);
-        for candidate in candidates.iter().filter(|entry| entry.deleted) {
-            let id = &candidate.id;
-            let failure = |detail: String| {
-                PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    format!(
-                        "Preamble folder could not be removed: {}{detail}",
-                        files::folder_path(&self.path, id).display()
-                    ),
-                    409,
-                )
-            };
-            if !legacy.contains(id) {
-                files::retire(&self.path, id)
-                    .await
-                    .map_err(|error| failure(format!(" ({error})")))?;
-            }
-            if files::folder(&self.path, id, false).await?.is_some() {
-                return Err(failure(String::new()).into());
-            }
-        }
-        files::sync_root(&self.path).await?;
-        self.mutate(expected_revision, Some(retain), move |file| {
-            for candidate in candidates {
-                if candidate.deleted {
-                    let bundle = super::bundled::shipped_definition(&candidate.id)
-                        .ok_or("Missing shipped preamble definition")?;
-                    file.restore_id(&candidate.id);
-                    file.assert_create_bounds()?;
-                    file.preambles.push(Preamble {
-                        id: candidate.id,
-                        built_in: true,
-                        definition: bundle.definition.clone(),
-                        created_at: created_at.clone(),
-                        updated_at: created_at.clone(),
-                    });
-                } else {
-                    let current = file
-                        .preambles
-                        .iter_mut()
-                        .find(|entry| entry.id == candidate.id)
-                        .ok_or_else(not_found)?;
-                    current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
-                    super::bundled::mark_built_in(current);
-                    file.broken.remove(&candidate.id);
-                }
-            }
-            Ok(())
-        })
-        .await
     }
 
     pub async fn remove(
@@ -894,6 +837,28 @@ impl PreambleStore {
             .await?;
         Ok(())
     }
+}
+
+async fn prepare_restore(path: &Path, id: &str, legacy: bool) -> Result<()> {
+    let failure = |detail: String| {
+        PreambleDomainError::new(
+            PreambleErrorCode::VALIDATION_FAILED,
+            format!(
+                "Preamble folder could not be removed: {}{detail}",
+                files::folder_path(path, id).display()
+            ),
+            409,
+        )
+    };
+    if !legacy {
+        files::retire(path, id)
+            .await
+            .map_err(|error| failure(format!(" ({error})")))?;
+    }
+    if files::folder(path, id, false).await?.is_some() {
+        return Err(failure(String::new()).into());
+    }
+    Ok(())
 }
 
 fn normalize_created(value: Preamble) -> Result<Preamble> {

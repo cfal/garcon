@@ -168,17 +168,7 @@
 		</div>
 
 		<Dialog.Footer class="shrink-0 border-t border-border px-5 py-4 sm:px-6">
-			{#if storage.draft?.conflict}
-				<Button variant="secondary" onclick={requestClose} disabled={storage.writing}>
-					{m.preamble_storage_keep_current()}
-				</Button>
-				<Button
-					onclick={() => void leaveForm(() => storage.replaceCurrent())}
-					disabled={locked}
-				>
-					{storage.writing ? m.common_saving() : m.preamble_storage_save_mine()}
-				</Button>
-			{:else if storage.draft}
+			{#if storage.draft}
 				<Button variant="secondary" onclick={requestClose} disabled={storage.writing}>
 					{m.preambles_cancel()}
 				</Button>

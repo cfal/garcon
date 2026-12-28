@@ -1528,7 +1528,6 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/preambles/data",
                 "PUT /api/v1/preambles/data",
                 "DELETE /api/v1/preambles/data",
-                "POST /api/v1/preambles/data/clear",
                 "PUT /api/v1/preambles/reorder",
                 "PUT /api/v1/chats/preambles",
                 "POST /api/v1/preambles/selection-preview",

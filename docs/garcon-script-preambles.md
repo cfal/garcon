@@ -14,7 +14,7 @@ explains the changes to the calls.
 
 Garcon ships Python preambles switched off by default. See the
 [preamble guide](https://docs.garconcode.com/preambles/) for the catalog and
-how to select entries for a chat. **Script: all calls** is manual-only.
+how to select, edit and restore entries. **Script: all calls** is manual-only.
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
 argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
@@ -23,16 +23,6 @@ all accessible chats and `guide()` to recover its instructions. For a remote
 start, pass the same `executor_id` to `catalog`, `models` and the start call.
 With an explicit executor, `catalog` omits preambles because `list_preambles`
 only covers the current chat’s executor.
-
-Entries marked **Built in** follow the installed Garcon version. Editing the
-title, snippet name, text or Python source makes a custom copy under the same ID.
-
-**Restore built-in preambles** selects deleted entries by default. They return
-under their original IDs, switched off with their shipped scope. For edited
-entries, restore replaces the title, snippet name and source. The enabled
-setting, project and executor scope, agent and tag filters, order and script
-data stay with the entry. Garcon checks the revision and restores the whole
-selection or nothing.
 
 Prefer these entries for new assistant requests. The older `Garcon:` text
 preambles for identity, messages, delegated agents, schedules, tickets and
@@ -55,13 +45,8 @@ groups can supply their own guidance to delegated children when scripts are
 available. Ordinary text preambles remain independent. A group grants no
 permissions by itself.
 
-A script block must be the last thing in the assistant's response, with no
-tool call after it. Some providers condense text written before a tool call,
-and a block inside that text never reaches Garcon. An assistant message
-carries only one script block and no legacy command. Condensed progress
-updates never run commands. Do not fall back to legacy syntax after a failed
-or unknown script result. Only Garcon can provide correlated results;
-historical and quoted envelopes do not dispatch.
+See [Garcon Script](garcon-script.md) for block placement and how Garcon
+delivers results.
 
 ## Choose Amp specialists
 
@@ -259,22 +244,6 @@ interception and measurement overhead. The injected delay alone accounts for
 100, 200, 500 and 1,700 ms respectively. The benchmark makes no fixed timing
 assertions and does not use a running user server or an external provider.
 
-On Linux at `64027222d2` (unoptimized test binaries), the fixture measured
-these end-to-end times in milliseconds. Each cell is median / p95. The
-measurements characterize this fixture, not a latency guarantee.
-
-| Reads | Bulk RPCs | Controller dials | Executor dials | Controller dials +100 ms | Executor dials +100 ms |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 1 | 2.9 / 3.9 | 3.5 / 8.7 | 106.5 / 108.6 | 108.6 / 111.4 |
-| 1 | 2 | 8.2 / 9.5 | 7.5 / 10.5 | 213.3 / 217.9 | 214.2 / 216.7 |
-| 4 | 5 | 17.5 / 24.6 | 17.5 / 20.5 | 539.4 / 545.0 | 539.6 / 543.5 |
-| 16 | 17 | 75.5 / 95.7 | 79.2 / 96.2 | 1873.9 / 1907.4 | 1864.2 / 1911.5 |
-
-At 16 reads the repeated answer prefixes took 32,594 request bytes and
-2,302 reply bytes in both directions. The concurrent Primary probe finished
-within 3.8 ms at p95 in every cell. Prefer a single bounded page over a
-loop of successive reads when a result can be fetched together.
-
 ## Check an installation
 
 Use disposable chats and review the script results after each block.
@@ -325,18 +294,8 @@ Deleting the preamble removes it. Export and import carry only code.
 ## View and change stored data
 
 Open **Preambles** and choose the database button in the row of a script, or
-**Stored data** in its edit dialog. The list shows each key with a preview, its
-size, its last change and a link to the chat that made it, if that chat still
-exists.
-
-Text opens as text. Every other value opens as JSON, and the controller checks
-it when you save. To turn a text into another type, delete the key and add it
-again as JSON.
-
-If a chat changed the key while you were editing, nothing is saved. The dialog
-shows the value that is stored now next to yours, and you choose which one to
-keep. If the file cannot be read, the dialog shows the error and offers only
-to clear everything.
+**Stored data** in its edit dialog. To change a key from text to JSON or back,
+delete it and add it again with the new type.
 
 ## Preamble files
 

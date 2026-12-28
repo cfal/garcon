@@ -198,11 +198,10 @@ describe('preambles', () => {
     });
   });
 
-  test('restores deleted and edited built-ins atomically and revives a saved chat selection', async () => {
+  test('restores a deleted built-in and revives a saved chat selection', async () => {
     await withIntegrationFixture('restore-built-in-preambles', async (fixture) => {
       const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
       const deleted = preambleByTitle(catalog, 'Script: garcon-captain');
-      const edited = preambleByTitle(catalog, 'Script: garcon-agent');
       const chatId = fixture.newChatId();
       const held = fixture.fakeProviders.openAi.holdNext({
         model: fixture.directAgents.openAi.provider.model,
@@ -222,41 +221,14 @@ describe('preambles', () => {
         expectedRevision: catalog.revision,
         id: deleted.id,
       });
-      const updated = await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
-        expectedRevision: removed.snapshot.revision,
-        id: edited.id,
-        preamble: {
-          enabled: edited.enabled,
-          title: 'Custom agent',
-          content: edited.content,
-          script: edited.script,
-          scope: edited.scope,
-          agentIds: edited.agentIds,
-          tagFilter: edited.tagFilter,
-        },
-      });
-      expect(updated.snapshot.restorablePreambles).toEqual([
-        { id: deleted.id, title: deleted.title, deleted: true },
-        { id: edited.id, title: edited.title, deleted: false },
-      ]);
       const selection = selectionApi(fixture, chatId);
       expect((await selection.target()).projection.unavailable)
         .toEqual([{ id: deleted.id, reason: 'missing' }]);
 
-      expect(await rejectionOf(fixture.client.post('/api/v1/preambles/restore', {
+      await fixture.client.post('/api/v1/preambles/restore', {
         expectedRevision: removed.snapshot.revision,
-        ids: [deleted.id, edited.id],
-      }))).toMatchObject({ status: 409, body: { errorCode: 'PREAMBLE_REVISION_CONFLICT' } });
-      const restored = await fixture.client.post<PreamblesMutationResponse>('/api/v1/preambles/restore', {
-        expectedRevision: updated.snapshot.revision,
-        ids: [deleted.id, edited.id],
+        ids: [deleted.id],
       });
-      expect(restored.snapshot.restorablePreambles ?? []).toEqual([]);
-      for (const expected of [deleted, edited]) {
-        const entry = restored.snapshot.preambles.find(({ id }) => id === expected.id);
-        expect(entry?.builtIn).toBe(true);
-        expect(entry?.title).toBe(expected.title);
-      }
       const revived = await selection.target();
       expect(revived.projection.unavailable).toEqual([]);
       expect(revived.projection.eligiblePreambles)

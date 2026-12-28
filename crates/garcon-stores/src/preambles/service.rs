@@ -116,8 +116,6 @@ impl PreambleService {
     ) -> Result<PreamblesSnapshot> {
         let ids = validate_order(ids)?;
         let now = self.clock.now_ms();
-        let created_at = to_iso_string(now)?;
-        let updated_at = CatalogTimestamp::new(now)?;
         let service = self.clone();
         self.short_names
             .run_mutation(async move {
@@ -126,8 +124,7 @@ impl PreambleService {
                         PreamblesInvalidationReason::Updated,
                         service.store.restore_bundled(
                             ids,
-                            created_at,
-                            updated_at,
+                            now,
                             expected_revision,
                             service.retain.clone(),
                         ),

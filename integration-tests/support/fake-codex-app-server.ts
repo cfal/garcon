@@ -65,7 +65,7 @@ function respond(line: string): void {
   }
   if (request.method === 'initialize') {
     write(request.id, {
-      userAgent: 'garcon/0.179.0 (synthetic)',
+      userAgent: 'garcon/0.180.0 (synthetic)',
       codexHome,
       platformFamily: 'unix',
       platformOs: 'linux',

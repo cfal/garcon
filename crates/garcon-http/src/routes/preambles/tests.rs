@@ -404,11 +404,10 @@ async fn data_requires_an_explicit_old_value_before_setting_a_key() {
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(conflict["errorCode"], "PREAMBLE_DATA_CHANGED");
             assert_eq!(request(&service, Method::POST, path, json!({"id":ID})).await.1, ready);
-            let clear = "/api/v1/preambles/data/clear";
             let stale = json!({"id":ID,"expectedRevision":0});
-            assert_eq!(request(&service, Method::POST, clear, stale).await.0, StatusCode::CONFLICT);
-            let delete = json!({"id":ID,"key":"count","expected":set["value"]});
-            let (status, empty) = request(&service, Method::DELETE, path, delete).await;
+            assert_eq!(request(&service, Method::DELETE, path, stale).await.0, StatusCode::CONFLICT);
+            let delete = json!({"id":ID,"key":"count","value":null,"expected":set["value"]});
+            let (status, empty) = request(&service, Method::PUT, path, delete).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(empty["entries"], json!([]));
             let directory = root.path().join("preambles").join(ID);
@@ -427,7 +426,7 @@ async fn data_requires_an_explicit_old_value_before_setting_a_key() {
             assert_ne!(request(&service, Method::PUT, path, set).await.0, StatusCode::OK);
             assert_eq!(tokio::fs::read(&file).await.unwrap(), b"invalid");
             let reset = json!({"id":ID,"expectedRevision":null});
-            let (status, cleared) = request(&service, Method::POST, clear, reset).await;
+            let (status, cleared) = request(&service, Method::DELETE, path, reset).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(cleared["entries"], json!([]));
         })

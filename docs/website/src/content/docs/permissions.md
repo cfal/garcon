@@ -46,7 +46,7 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. M
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
 | Privileged | Ask before answering requests in other chats and allow the other actions |
 
-Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pauses for your decision in the chat. **Deny** is final.
+Each rule is **Allow**, **Ask** or **Deny**. **Allow** normally runs at once. Changing preamble data still requires approval unless the agent runs its own tools in Bypass Permissions. Direct API chats always need approval for these changes. **Ask** pauses for your decision in the chat. **Deny** is final.
 
 `run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
 
@@ -64,7 +64,7 @@ The built-in defaults are **Privileged** rules for Local and for a new remote ex
 
 An upgrade keeps Script on. Rules saved by an earlier version keep their level. An earlier custom set becomes the preset that matches its rule for starting chats: Allow becomes **Privileged**, Ask becomes **Standard** and Deny becomes **Read-only**. A chat follows its executor if that rule was Allow. After v0.5.1 every remote executor uses **Privileged**. Local and the defaults do too, unless the workspace rule for starting chats was Ask or Deny. The CLI defaults of v0.5.1 reset to Off. Rules that cannot be read are Off.
 
-Saved changes apply to new operations and to running scripts, including in existing sessions. A running script stops at its next step while the change is in place. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
+Saved changes apply to new operations and to running scripts, including in existing sessions. A running script stops at its next step while the change is in place. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It can run only operations that need no approval. For preamble data, use Allow with an agent that runs tools in Bypass Permissions, or retry when someone can answer.
 
 ### Script permissions in a chat
 

@@ -3,6 +3,7 @@ use crate::preambles::catalog_budget::Violation;
 use garcon_contract::preambles::ScriptSource;
 
 struct Record {
+    built_in: bool,
     script: bool,
     digest: String,
 }
@@ -18,16 +19,10 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             return Err("Unexpected body in preambles.json".into());
         }
         let fields = row.as_object_mut().ok_or("Invalid preamble")?;
-        if fields.contains_key("builtIn") {
-            return Err("Invalid preamble".into());
-        }
-        let script = match fields.remove("kind").as_ref().and_then(Value::as_str) {
-            Some("text") => false,
-            Some("script") if !fields.contains_key("snippetShortName") => true,
-            Some("built-in") => {
-                fields.insert("builtIn".into(), true.into());
-                false
-            }
+        let (script, built_in) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
+            Some("text") => (false, false),
+            Some("script") if !fields.contains_key("snippetShortName") => (true, false),
+            Some("built-in") => (false, true),
             _ => return Err("Invalid preamble kind or snippet name".into()),
         };
         let digest = fields
@@ -35,7 +30,11 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             .and_then(|v| v.as_str().map(String::from))
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("Invalid preamble hash")?;
-        records.push(Record { script, digest });
+        records.push(Record {
+            script,
+            built_in,
+            digest,
+        });
     }
     Ok(records)
 }
@@ -131,7 +130,7 @@ pub(in crate::preambles::store) async fn restore(
     let mut discard = Vec::new();
     for (index, record) in records.iter_mut().enumerate() {
         let id = file.preambles[index].id.clone();
-        if file.preambles[index].built_in {
+        if record.built_in {
             if crate::preambles::bundled::mark_built_in(&mut file.preambles[index]) {
                 if file.read_only.is_none() {
                     remove_files(path, &id, body_file)
@@ -139,6 +138,7 @@ pub(in crate::preambles::store) async fn restore(
                         .unwrap_or_else(warn);
                 }
             } else {
+                file.preambles[index].built_in = true;
                 file.preambles[index].definition.text_error =
                     Some("This built-in preamble is not part of this version of Garcon.".into());
                 file.broken.insert(id.clone(), record.digest.clone());
@@ -209,15 +209,14 @@ async fn save_edits(
     if file.revision == crate::revisioned_catalog::MAX_REVISION {
         return Err(PreamblePolicy::revision_exhausted_error());
     }
-    let mut edited = file.clone();
-    edited.revision += 1;
-    let bytes = edited.byte_payload()?;
+    let revision = file.revision + 1;
+    let bytes = encode(file, revision)?;
     if bytes.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Edited preambles.json would exceed the maximum file size".into());
     }
     let result = writer.write_bytes(path, &bytes).await;
     if result.is_ok() || result.as_ref().is_err_and(|failure| failure.renamed) {
-        file.revision = edited.revision;
+        file.revision = revision;
     }
     result.map_err(map_catalog_write_error::<PreamblePolicy>)
 }

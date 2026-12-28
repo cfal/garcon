@@ -1,7 +1,6 @@
 import { ApiError } from '$lib/api/client.js';
 import {
 	clearPreambleData,
-	deletePreambleData,
 	readPreambleData,
 	setPreambleData,
 } from '$lib/api/preamble-data.js';
@@ -30,9 +29,10 @@ export class PreambleStorageDraft {
 	type = $state<PreambleDataValue['type']>('text');
 	text = $state('');
 	error = $state<string | null>(null);
-	conflict = $state.raw<{ current: PreambleDataValue | null } | null>(null);
+	original = $state.raw<PreambleDataEntry | null>(null);
 
-	constructor(readonly original: PreambleDataEntry | null) {
+	constructor(original: PreambleDataEntry | null) {
+		this.original = original;
 		if (!original) return;
 		this.key = original.key;
 		this.type = original.value.type;
@@ -69,7 +69,7 @@ export class PreambleStorageState {
 
 	get keyError(): string | null {
 		const draft = this.draft;
-		if (!draft || draft.original || draft.conflict) return null;
+		if (!draft || draft.original) return null;
 		return this.#entry(draft.key) ? m.preamble_storage_key_exists() : null;
 	}
 
@@ -78,7 +78,6 @@ export class PreambleStorageState {
 			!this.busy &&
 			!this.keyError &&
 			this.draft !== null &&
-			!this.draft.conflict &&
 			this.draft.key !== '' &&
 			this.draft.hasChanges
 		);
@@ -111,12 +110,20 @@ export class PreambleStorageState {
 
 	async save(): Promise<void> {
 		if (!this.draft || !this.canSave) return;
-		await this.#saveDraft(this.draft, this.draft.original?.value ?? null);
-	}
-
-	async replaceCurrent(): Promise<void> {
-		if (!this.draft?.conflict || this.busy) return;
-		await this.#saveDraft(this.draft, this.draft.conflict.current);
+		const draft = this.draft;
+		const expected = draft.original?.value ?? null;
+		this.writing = true;
+		draft.error = null;
+		const value = draft.value;
+		try {
+			this.data = await setPreambleData({ id: this.id, key: draft.key, value, expected });
+			this.draft = null;
+		} catch (error) {
+			if (isChanged(error)) await this.#showConflict(draft, value);
+			else draft.error = errorMessage(error);
+		} finally {
+			this.writing = false;
+		}
 	}
 
 	askDelete(entry: PreambleDataEntry): void {
@@ -146,7 +153,7 @@ export class PreambleStorageState {
 		this.confirmError = null;
 		try {
 			this.data = 'key' in target
-				? await deletePreambleData({ id: this.id, key: target.key, expected: target.value })
+				? await setPreambleData({ id: this.id, key: target.key, value: null, expected: target.value })
 				: await clearPreambleData({ id: this.id, expectedRevision: target.revision });
 			this.confirmation = null;
 		} catch (error) {
@@ -171,31 +178,19 @@ export class PreambleStorageState {
 		}
 	}
 
-	async #saveDraft(
-		draft: PreambleStorageDraft,
-		expected: PreambleDataValue | null,
-	): Promise<void> {
-		this.writing = true;
-		draft.error = null;
-		const value = draft.value;
-		try {
-			this.data = await setPreambleData({ id: this.id, key: draft.key, value, expected });
-			this.draft = null;
-		} catch (error) {
-			if (isChanged(error)) await this.#showConflict(draft, value);
-			else draft.error = errorMessage(error);
-		} finally {
-			this.writing = false;
-		}
-	}
-
 	async #showConflict(draft: PreambleStorageDraft, value: PreambleDataValue): Promise<void> {
 		draft.error = await this.#readAgain();
 		if (this.data?.state === 'unreadable') draft.error ??= this.data.error;
 		if (draft.error) return;
-		const current = this.#entry(draft.key)?.value ?? null;
-		if (sameValue(current, value)) this.draft = null;
-		else draft.conflict = { current };
+		draft.original = this.#entry(draft.key);
+		const current = draft.original?.value;
+		if (sameValue(current ?? null, value)) this.draft = null;
+		else draft.error = current
+			? m.preamble_storage_save_changed({
+				type: current.type === 'json' ? m.preamble_storage_type_json() : m.preamble_storage_type_text(),
+				value: preambleDataPreview(current),
+			})
+			: m.preamble_storage_save_deleted();
 	}
 
 	async #readAgain(): Promise<string | null> {

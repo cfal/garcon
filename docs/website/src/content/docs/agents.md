@@ -33,7 +33,7 @@ On current Claude models, a progress update arrives as a thinking block. Garcon 
 
 ## Codex
 
-Use Codex 0.179.0 or newer. Connect Codex in Providers on the intended executor. `GARCON_CODEX_CLI` overrides the native executable. Custom providers require a Responses-compatible endpoint. Discover reasoning and permission values from the catalog; not every model accepts every effort level.
+Use Codex 0.180.0 or newer. Connect Codex in Providers on the intended executor. `GARCON_CODEX_CLI` overrides the native executable. Custom providers require a Responses-compatible endpoint. Discover reasoning and permission values from the catalog; not every model accepts every effort level.
 
 Stop a Codex turn running with full access before choosing a stricter permission mode.
 

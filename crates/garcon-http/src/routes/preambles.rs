@@ -2,10 +2,7 @@ use std::{collections::BTreeMap, error::Error, rc::Rc};
 
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
-    preamble_data::{
-        ClearPreambleDataRequest, DeletePreambleDataRequest, ReadPreambleDataRequest,
-        SetPreambleDataRequest,
-    },
+    preamble_data::{ClearPreambleDataRequest, ReadPreambleDataRequest, SetPreambleDataRequest},
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
     script_library::{Library, MAX_LIBRARY_BYTES},
@@ -156,20 +153,25 @@ fn data_route<T: serde::de::DeserializeOwned + 'static>(
     })
 }
 
-pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
-    let route = |mutation| {
+fn mutation_route<T: serde::de::DeserializeOwned + 'static>(
+    preambles: &Rc<PreambleService>,
+    wrap: fn(T) -> PreambleRequest,
+) -> Route {
+    let preambles = preambles.clone();
+    Route::new(Default::default(), move |request, _, _| {
         let preambles = preambles.clone();
-        Route::new(Default::default(), move |request, _, _| {
-            let preambles = preambles.clone();
-            async move {
-                let request = PreambleRequest::read(mutation, request).await?;
-                mutate(&preambles, request)
-                    .await
-                    .or_else(|error| route_failure(error).into_response())
-            }
-        })
-        .workspace_mutation()
-    };
+        async move {
+            let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+            let input = read_json_request(request, code).await?;
+            mutate(&preambles, wrap(input))
+                .await
+                .or_else(|error| route_failure(error).into_response())
+        }
+    })
+    .workspace_mutation()
+}
+
+pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
     RouteMap::from([
         (
             "/api/v1/preambles/data".into(),
@@ -188,7 +190,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                             DataChange::Write {
                                 key: input.key,
                                 expected: input.expected.map(parse_value).transpose()?,
-                                value: Some(parse_value(input.value)?),
+                                value: input.value.map(parse_value).transpose()?,
                                 chat_id: None,
                             },
                         ))
@@ -197,15 +199,10 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                 ),
                 (
                     Method::DELETE,
-                    data_route(preambles, |input: DeletePreambleDataRequest| {
+                    data_route(preambles, |input: ClearPreambleDataRequest| {
                         Ok((
                             input.id.into_string(),
-                            DataChange::Write {
-                                key: input.key,
-                                expected: Some(parse_value(input.expected)?),
-                                value: None,
-                                chat_id: None,
-                            },
+                            DataChange::Clear(input.expected_revision),
                         ))
                     })
                     .workspace_mutation(),
@@ -214,46 +211,40 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
             .into(),
         ),
         (
-            "/api/v1/preambles/data/clear".into(),
-            [(
-                Method::POST,
-                data_route(preambles, |input: ClearPreambleDataRequest| {
-                    Ok((
-                        input.id.into_string(),
-                        DataChange::Clear(input.expected_revision),
-                    ))
-                })
-                .workspace_mutation(),
-            )]
-            .into(),
-        ),
-        (
             "/api/v1/preambles".into(),
             [
-                (Method::POST, route(Mutation::Create)),
-                (Method::PUT, route(Mutation::Update)),
-                (Method::DELETE, route(Mutation::Remove)),
+                (
+                    Method::POST,
+                    mutation_route(preambles, PreambleRequest::Create),
+                ),
+                (
+                    Method::PUT,
+                    mutation_route(preambles, PreambleRequest::Update),
+                ),
+                (
+                    Method::DELETE,
+                    mutation_route(preambles, PreambleRequest::Remove),
+                ),
             ]
             .into(),
         ),
         (
             "/api/v1/preambles/restore".into(),
-            [(Method::POST, route(Mutation::Restore))].into(),
+            [(
+                Method::POST,
+                mutation_route(preambles, PreambleRequest::Restore),
+            )]
+            .into(),
         ),
         (
             "/api/v1/preambles/reorder".into(),
-            [(Method::PUT, route(Mutation::Reorder))].into(),
+            [(
+                Method::PUT,
+                mutation_route(preambles, PreambleRequest::Reorder),
+            )]
+            .into(),
         ),
     ])
-}
-
-#[derive(Clone, Copy)]
-enum Mutation {
-    Create,
-    Update,
-    Remove,
-    Restore,
-    Reorder,
 }
 
 enum PreambleRequest {
@@ -262,19 +253,6 @@ enum PreambleRequest {
     Remove(RemovePreambleBody),
     Restore(RestorePreamblesBody),
     Reorder(ReorderPreamblesBody),
-}
-
-impl PreambleRequest {
-    async fn read(mutation: Mutation, request: HttpRequest) -> Result<Self, Box<dyn Error>> {
-        let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
-        Ok(match mutation {
-            Mutation::Create => Self::Create(read_json_request(request, code).await?),
-            Mutation::Update => Self::Update(read_json_request(request, code).await?),
-            Mutation::Remove => Self::Remove(read_json_request(request, code).await?),
-            Mutation::Restore => Self::Restore(read_json_request(request, code).await?),
-            Mutation::Reorder => Self::Reorder(read_json_request(request, code).await?),
-        })
-    }
 }
 
 #[derive(Deserialize)]
