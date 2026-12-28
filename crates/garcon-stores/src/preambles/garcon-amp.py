@@ -493,9 +493,9 @@ def amp_reset(key):
     delete_preamble_data(key)
 
 
-def watch_consultation(ref, turns):
+def watch_consultation(ref, turns, title=""):
     role = ROLES[ref.split("-")[1]]
-    title = chat_data.get("amp:title:" + ref, role["title"] + " response")
+    title = title or role["title"] + " response " + ref
     watch_child_turns(turns, ref=ref, title=title, color=role["color"], collapsible=True)
 
 
@@ -508,8 +508,6 @@ def consult(role, request, specs, protocol):
     turns = []
     label = ROLES[role]["title"] + (" review" if protocol else "")
     names = " [" + ", ".join(specs) + "]"
-    if role != "reporter":
-        chat_data["amp:title:" + ref] = (label + " response" + names)[:120]
     add_row(request.strip(), title=(label + " request" + names)[:120], color=ROLES[role]["color"], markdown=True, collapsible=True)
     for spec in specs:
         title = label + " [" + spec + "] #" + str(number)
@@ -524,7 +522,7 @@ def consult(role, request, specs, protocol):
             **choices[len(turns)],
         ))
     if role != "reporter":
-        watch_consultation(ref, turns)
+        watch_consultation(ref, turns, (label + " response" + names)[:120])
     return turns
 
 
@@ -593,8 +591,6 @@ def amp_delete(ref):
     ids = [child["chat_id"] for child in calls.get(ref, {}).values()]
     for chat in ids[:left]:
         delete_child_chat(chat)
-    if len(ids) <= left:
-        chat_data.pop("amp:title:" + ref, None)
     return ids[left:]
 
 

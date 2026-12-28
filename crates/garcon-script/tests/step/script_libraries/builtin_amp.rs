@@ -364,12 +364,13 @@ fn collection_repeats_only_the_requested_running_watch() {
             "amp-reporter-3-1".into(),
         ],
     );
-    script.profile = ScriptProfile::Interactive {
-        args: None,
-        chat_data: Some(serde_json::from_value(original["data"].clone()).unwrap()),
-    };
+    assert_eq!(
+        original["call"]["title"],
+        "Oracle review response [opus, sol]"
+    );
     let replay = answer_call(&mut script, false);
-    for key in ["title", "color", "ref", "collapsible"] {
+    assert_eq!(replay["call"]["title"], "Oracle response amp-oracle-1");
+    for key in ["color", "ref", "collapsible"] {
         assert_eq!(replay["call"][key], original["call"][key]);
     }
     assert_eq!(
