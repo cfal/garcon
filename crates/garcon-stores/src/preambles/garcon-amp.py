@@ -667,8 +667,8 @@ def outline(chat, *, before=0, width=240):
             return {"rows": list(reversed(rows)), "complete": not window["truncated"]}
         for row in reversed(page):
             text = str(row["message"].get("content", ""))[:width]
-            size += len(text) * 2 + 60
-            if size > 48000:
+            size += len(text) * 4 + 60
+            if rows and size > 48000:
                 return {"rows": list(reversed(rows)), "before": before}
             before = row["ordinal"]
             rows.append([before, row["message"]["type"], text])
@@ -679,12 +679,13 @@ def read_rows(chat, ordinals):
     rows = []
     size = 0
     for ordinal in ordinals:
-        message = read_chat(chat, ordinal=ordinal)["messages"][0]["message"]
+        row = read_chat(chat, ordinal=ordinal, text_limit=24000)["messages"][0]
+        message = row["message"]
         text = str(message.get("content", ""))
-        size += len(text[:24000]) * 2
+        size += len(text) * 4 + 60
         if rows and size > 48000:
             return {"rows": rows, "not_read": ordinals[len(rows):]}
-        rows.append([ordinal, message["type"], text[:24000] + (" [clipped]" if len(text) > 24000 else "")])
+        rows.append([ordinal, message["type"], text + (" [clipped]" if row.get("text_truncated") else "")])
     return {"rows": rows}
 
 
