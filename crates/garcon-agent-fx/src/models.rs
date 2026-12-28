@@ -750,7 +750,7 @@ esac
                     binary.to_string_lossy().into_owned(),
                 )]);
                 let config = FxConfig::new(Rc::new(environment));
-                let owner = Rc::new(RefCell::new(None));
+                let owner = Rc::new(RefCell::new(None::<Rc<FxProbes>>));
                 let calls = Rc::new(Cell::new(0));
                 let runner: Rc<RunFxStatus> = Rc::new({
                     let owner = owner.clone();

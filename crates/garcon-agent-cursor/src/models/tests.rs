@@ -412,7 +412,7 @@ async fn stalled_background_binary_lookup_times_out_and_releases_the_shared_prob
                     let attempt = ensure_calls.replace(ensure_calls.get() + 1);
                     async move {
                         if attempt == 1 {
-                            std::future::pending().await;
+                            std::future::pending::<()>().await;
                         }
                         Ok(())
                     }
