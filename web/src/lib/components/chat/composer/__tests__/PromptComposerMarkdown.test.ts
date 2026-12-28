@@ -167,6 +167,24 @@ async function formatted({
 }
 
 describe('formatted composer integration', () => {
+	it('changes writing assistance only while a native hardware keyboard is connected', async () => {
+		let update!: (connected: boolean) => void;
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {},
+			subscribeEnvironment(listener) {
+				update = hardwareConnected => listener({ hardwareConnected, softwareHeight: 0 });
+				return () => {};
+			},
+		} };
+		const { editor } = await formatted({ source: 'Draft' });
+		const attributes = () => ['autocorrect', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
+		const defaults = attributes();
+		update(true);
+		await waitFor(() => expect(attributes()).toEqual(['off', 'false', 'false']));
+		update(false);
+		await waitFor(() => expect(attributes()).toEqual(defaults));
+	});
+
 	it('routes native steering through ProseMirror', async () => {
 		const setSteerShortcutActive = vi.fn();
 		window.__GARCON_NATIVE__ = {

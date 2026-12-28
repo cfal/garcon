@@ -6,6 +6,13 @@ import {
 } from '../mobile-viewport';
 
 describe('computeMobileViewportMetrics', () => {
+	it('reports a docked keyboard without resizing a physically reduced viewport', () => {
+		expect(computeMobileViewportMetrics({
+			visualViewportHeight: 480, windowInnerHeight: 480, visualViewportOffsetTop: 0,
+			nativeSoftwareKeyboardHeight: 320,
+		})).toMatchObject({ keyboardVisible: true, keyboardHeight: 320, viewportOccluded: false });
+	});
+
 	it('uses visual viewport height without subtracting offsetTop', () => {
 		const metrics = computeMobileViewportMetrics({
 			visualViewportHeight: 500,

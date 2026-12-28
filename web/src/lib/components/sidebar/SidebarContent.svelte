@@ -169,7 +169,7 @@
 <ScrollArea
 	bind:ref={scrollContainerRef}
 	bind:viewportRef
-	class="flex-1 overflow-y-auto overscroll-contain"
+	class="min-h-0 flex-1 overflow-hidden"
 	scrollbarYClasses={cn('w-1.5', isSidebarDragging && 'pointer-events-none')}
 	viewportAttributes={{
 		tabindex: -1,

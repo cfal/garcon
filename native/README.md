@@ -542,8 +542,9 @@ physical device verification.
 
 Only iPad installs Tauri's input-accessory suppression. The host directly clears
 the public `UIResponder.inputAssistantItem` leading and trailing groups at
-setup, on all three public keyboard lifecycle notifications, on every committed
-page load, and for each validated `garconKeyboard` message. Observer tokens and
+setup, on committed page loads, after content process termination and when
+the keyboard is about to appear. It checks the groups once more on the next
+main-thread turn after the keyboard presentation notification. Observer tokens and
 the script handler are retained on the main thread. iPhone retains its default
 accessory view, including the keyboard **Done** button. There is no
 `inputAssistantItem` override, class-name check, or private `WKContentView`
@@ -565,8 +566,9 @@ edits until `compositionend`. Ordinary browsers neither subscribe to native-key
 events nor expose the keyboard activation capability.
 
 The key action uses the public Objective-C runtime without private selectors,
-method swizzling, or Wry delegate replacement. `UIMenuBuilder` and
-`canPerformAction` remain untouched to preserve native editing behavior.
+method swizzling, or Wry delegate replacement. `UIMenuBuilder` removes specific
+editing actions from the next context menu during a brief suppression request.
+Native editing remains available before pointer policy arrives and while zoomed.
 `UIRequiresFullScreen` is false and all four iPad orientations are declared for
 Split View and Stage Manager. Source checks do not establish persistent
 accessory suppression, keyboard, context-menu, multitasking, or App Store

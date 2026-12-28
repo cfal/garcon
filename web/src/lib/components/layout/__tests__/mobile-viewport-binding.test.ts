@@ -71,6 +71,30 @@ describe('bindMobileViewport', () => {
 		vi.restoreAllMocks();
 	});
 
+	it('publishes native keyboard changes without overriding shell geometry', () => {
+		const dispose = vi.fn();
+		let update!: (height: number) => void;
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {},
+			subscribeEnvironment(listener) {
+				update = softwareHeight => listener({ hardwareConnected: false, softwareHeight });
+				return dispose;
+			},
+		} };
+		onTestFinished(() => { delete window.__GARCON_NATIVE__; });
+		unbind = bindMobileViewport(onMetrics);
+		flushFrame();
+		update(320);
+		flushFrame();
+		expect(onMetrics).toHaveBeenLastCalledWith(expect.objectContaining({
+			keyboardVisible: true, keyboardHeight: 320, viewportOccluded: false,
+		}));
+		expect(style.getPropertyValue('--app-shell-height')).toBe('');
+		unbind?.();
+		unbind = undefined;
+		expect(dispose).toHaveBeenCalledOnce();
+	});
+
 	it('coalesces initial and viewport events into one frame using the latest geometry', () => {
 		unbind = bindMobileViewport(onMetrics);
 		expect(onMetrics).not.toHaveBeenCalled();

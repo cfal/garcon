@@ -25,8 +25,11 @@ export function plist(path: string) {
 }
 
 export function validateDevice(info: Record<string, unknown>, architectures: string, build: string) {
+  const scene = info.UIApplicationSceneManifest as Record<string, unknown> | undefined;
   const family = info.UIDeviceFamily;
   if (info.CFBundleIdentifier !== bundle || info.CFBundleShortVersionString !== version
+    || scene?.UIApplicationSupportsMultipleScenes !== false || Object.keys(scene).length !== 1
+    || info.UIApplicationSupportsIndirectInputEvents !== true
     || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
     || info.ITSAppUsesNonExemptEncryption !== false
     || !Array.isArray(family) || !family.includes(1) || !family.includes(2)
@@ -80,6 +83,9 @@ export function deviceApp(directory: string) {
   if (app !== resolve(directory, 'Garcon.app')) throw new VerificationError('Unexpected app');
   const executable = resolve(app, 'Garcon');
   const info = plist(resolve(app, 'Info.plist'));
+  if (!/\/GameController\.framework\/GameController(?:\s|$)/.test(run('otool', '-L', executable))) {
+    throw new VerificationError('Missing GameController linkage');
+  }
   validateDevice(info, run('lipo', '-archs', executable), run('xcrun', 'vtool', '-show-build', executable));
   const privacy = resolve(app, 'PrivacyInfo.xcprivacy');
   if (!lstatSync(privacy, { throwIfNoEntry: false })?.isFile()) {

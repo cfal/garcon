@@ -111,19 +111,19 @@ handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
 handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
 the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
 
-On iPad, the host directly configures the public input assistant's leading and
-trailing `UIBarButtonItemGroup` arrays at setup, on public keyboard will-show,
-will-change-frame, and did-show notifications, on every committed page load, and
-for each validated `garconKeyboard` message. Main-thread observer tokens and a
-public `WKScriptMessageHandler` are retained. No `inputAssistantItem` override,
-class-name check, private selector, `WKContentView` lookup, method swizzling, or
-Wry delegate replacement is used. A Control+Return `UIKeyCommand` uses
-`wantsPriorityOverSystemBehavior`, with matching `addKeyCommand` and
-`removeKeyCommand` transitions driven by strict main-frame `"on"`/`"off"`
-script messages and matching deployment, document, and shortcut revisions.
-Every committed document removes the command and fences stale messages. The key
-action alone uses the public Objective-C `class_addMethod` runtime API.
-`UIMenuBuilder` and `canPerformAction` are deliberately not overridden.
+The single scene accepts indirect input and restores scroll bounce. The WebView
+follows the docked keyboard layout guide and extends to the bottom edge when
+the keyboard hides. The bridge reports hardware keyboard availability and
+docked height. On iPad the host clears populated assistant groups at setup,
+document changes, process recovery and keyboard presentation, with one deferred
+check on presentation. Foreground activation refreshes the docked height from the layout guide.
+
+The app window handles pure Control+Return while the shortcut is active and
+routes secondary pointer clicks outside registered passthrough regions to
+the committed remote page. The responder keeps its priority key command.
+Suppression applies to the next context menu within one second. Unconfigured and zoomed pages retain native pointer handling.
+The committed main frame can set the WebView and surrounding background with
+a six-digit RGB color. Returning to the launcher restores its dynamic color.
 
 A first connection remains pending after navigation dispatch. Only an
 in-deployment page-load commit completes the attempt and records the
