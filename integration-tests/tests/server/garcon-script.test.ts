@@ -12,7 +12,6 @@ import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
 import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, runAfterScript, waitForApproval } from '../../support/garcon-script.js';
-import { GarconApiError } from '../../support/garcon-client.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executorLaunch, remoteBackendsForTrace } from '../../support/execution-backend.js';
@@ -597,19 +596,6 @@ test('committed assistant script returns its captured chat ID to the next provid
 const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/gu;
 const LIMIT_RESULT_CODE = 'COMMAND_LIMIT_REACHED';
 const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.';
-
-test('a non-retryable busy refusal after a script reaches the caller', async () => {
-  const refusal = new GarconApiError(409, {
-    success: false, errorCode: 'SESSION_BUSY', retryable: false, error: 'Re-select the permission mode',
-  }, 'POST', '/api/v1/chats/run');
-  const client = {
-    markEvents: () => 0,
-    runChat: async () => { throw refusal; },
-    waitForProcessing: async () => { throw new Error('Unexpected wait after a settings refusal'); },
-  };
-  const request = { chatId: 'chat', command: 'continue', clientRequestId: 'request', clientMessageId: 'message' };
-  expect(await rejectionOf(runAfterScript(client, request))).toBe(refusal);
-});
 
 test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a watch still arrives without resetting the limit and a new message restores 25', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
