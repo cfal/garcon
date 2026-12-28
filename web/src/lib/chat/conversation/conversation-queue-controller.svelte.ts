@@ -67,9 +67,9 @@ export class ConversationQueueController {
 		return this.#controlRefreshByChatId.get(chatId);
 	}
 
-	beginSubmission(chatId: string): number {
+	beginSubmission(chatId: string, clearNotices = true): number {
 		const pendingCount = this.#pendingSubmissionsByChatId.get(chatId) ?? 0;
-		if (pendingCount === 0) this.options.chatState.clearLocalNoticesForChat(chatId);
+		if (pendingCount === 0 && clearNotices) this.options.chatState.clearLocalNoticesForChat(chatId);
 		this.#pendingSubmissionsByChatId.set(chatId, pendingCount + 1);
 		return ++this.#submissionSequence;
 	}

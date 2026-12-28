@@ -48,7 +48,7 @@ import {
 	type SubmissionSelection,
 } from './submission-readiness.js';
 import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
-import { classifySubmission, type AcceptedInputRoute } from '$lib/chat/conversation/submission-classifier.js';
+import { canQueueRefusedRun, classifySubmission, type AcceptedInputRoute } from '$lib/chat/conversation/submission-classifier.js';
 import {
 	ConversationAgentTarget,
 	type DisplayedExecutionSelection,
@@ -719,6 +719,10 @@ export class ConversationSessionController {
 				text: plan.text,
 				content: plan.text,
 				expectedQueueDestination: destination?.destination,
+				queueOnBusy: canQueueRefusedRun({
+					text: plan.text, changesSettings: Boolean(settings || carried),
+					model: context.model, savedModel: chat.model ?? null,
+				}),
 				...(carried ? { handoff: carried.request } : {}),
 			}, carried);
 		} finally {
