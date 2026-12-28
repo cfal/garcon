@@ -634,6 +634,57 @@ describe('ChatReconnectCoordinator', () => {
 		}
 	});
 
+	it('starts a fresh fallback when HTTP and replay fail across adjacent microtasks', async () => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		cache.replaceFromPage('chat-1', page(1));
+		const replay = Promise.withResolvers<Record<string, unknown>>();
+		let reads = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation(async (_request, options) => {
+			reads += 1;
+			if (reads > 2) return page(1);
+			if (reads === 2) {
+				queueMicrotask(() => queueMicrotask(() => replay.reject(new Error('Replay failed'))));
+				throw new Error('HTTP retry failed');
+			}
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps();
+		deps.sendRequest.mockImplementation(async request => {
+			if ('type' in request && request.type === 'chat-subscribe') return replay.promise;
+			return reconnectStateResponse();
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor]);
+			const pending = panels.loadChatSnapshot('chat-1', { force: true });
+			const rejected = expect(pending).rejects.toThrow('HTTP retry failed');
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+
+			await Promise.all([rejected, reconnect]);
+
+			expect(read).toHaveBeenCalledTimes(3);
+			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
 	it('does not let zero-delta replay short-circuit a forced retry of a non-clearable error', async () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);

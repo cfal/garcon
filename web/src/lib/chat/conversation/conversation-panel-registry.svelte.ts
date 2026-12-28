@@ -155,12 +155,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		);
 		for (const restore of restores) restore();
 		for (const [chatId, read] of pending) {
-			const replacement = this.#snapshotLoads.get(chatId);
-			if (replacement && read.refreshRequired) {
-				replacement.refreshRequired = true;
-				this.#clearSnapshotActivation(replacement);
-			}
-			read.resolve(replacement?.promise ?? false);
+			read.resolve(this.#snapshotLoads.get(chatId)?.promise ?? false);
 		}
 	}
 
@@ -476,9 +471,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		loader: PanelRegistration,
 		chatId: string,
 		operation: SnapshotLoad,
-		isCurrent: () => boolean,
-		retryAfterLoaderRemoval: boolean,
-	): Promise<boolean> {
+	): Promise<
+		| { kind: 'ok'; aborted: boolean }
+		| { kind: 'error'; error: unknown; aborted: boolean }
+	> {
 		const controller = new AbortController();
 		operation.controller = controller;
 		const readOptions: ChatLoadMessagesOptions = {
@@ -492,13 +488,14 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				await loader.transcript.loadMessages(chatId, readOptions);
 			}
 			if (!controller.signal.aborted) operation.forceRequired = false;
+			return { kind: 'ok', aborted: controller.signal.aborted };
 		} catch (error) {
-			if (!isCurrent()) return false;
-			const canRetryRemovedLoader = retryAfterLoaderRemoval
-				&& this.#panels.get(loader.surfaceId) !== loader;
-			if (!operation.refreshRequired && !canRetryRemovedLoader) throw error;
+			return { kind: 'error', error, aborted: controller.signal.aborted };
 		}
-		return isCurrent();
+	}
+
+	#retireSnapshotLoad(chatId: string, operation: SnapshotLoad): void {
+		if (this.#snapshotLoads.get(chatId) === operation) this.#snapshotLoads.delete(chatId);
 	}
 
 	async #performChatSnapshotLoad(
@@ -509,6 +506,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		recoveringContinuity = false,
 	): Promise<boolean> {
 		const incomplete = (): false => {
+			this.#retireSnapshotLoad(chatId, operation);
 			if (recoveringContinuity && isCurrent()) throw new Error('Transcript snapshot recovery did not establish continuity');
 			return false;
 		};
@@ -518,14 +516,18 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		let settledByReplay = false;
 		for (;;) {
 			operation.refreshRequired = false;
-			if (!await this.#readSnapshotAttempt(
-				loader,
-				chatId,
-				operation,
-				isCurrent,
-				retryAfterLoaderRemoval,
-			)) return false;
-			const refreshRequired = operation.refreshRequired;
+			const attempt = await this.#readSnapshotAttempt(loader, chatId, operation);
+			if (!isCurrent()) return false;
+			const canRetryRemovedLoader = retryAfterLoaderRemoval
+				&& this.#panels.get(loader.surfaceId) !== loader;
+			if (attempt.kind === 'error'
+				&& !operation.refreshRequired
+				&& !attempt.aborted
+				&& !canRetryRemovedLoader) {
+				this.#retireSnapshotLoad(chatId, operation);
+				throw attempt.error;
+			}
+			const refreshRequired = operation.refreshRequired || attempt.aborted;
 			if (refreshRequired) {
 				recoveringContinuity = true;
 				if (!operation.controller.signal.aborted) this.markChatStale(chatId);
@@ -549,11 +551,15 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const cursor = this.options.cache.readAppliedCursor(chatId);
 		if (!cursor || cursor.stale) return incomplete();
 		const currentPanels = this.panelsForChat(chatId);
-		if (currentPanels.length === 0) return false;
+		if (currentPanels.length === 0) {
+			this.#retireSnapshotLoad(chatId, operation);
+			return false;
+		}
 		if (settledByReplay) {
 			for (const panel of currentPanels) {
 				if (panel.transcript.loadStatus === 'idle') panel.transcript.installCachedSnapshot(chatId);
 			}
+			this.#retireSnapshotLoad(chatId, operation);
 			return true;
 		}
 		for (const panel of currentPanels) {
@@ -564,6 +570,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				panel.transcript.installCachedSnapshot(chatId);
 			}
 		}
+		this.#retireSnapshotLoad(chatId, operation);
 		return true;
 	}
 

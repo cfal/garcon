@@ -1419,6 +1419,56 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it('fences a retired operation before it can start another snapshot attempt', async () => {
+		let replacement: Promise<boolean> | undefined;
+		let reads = 0;
+		const { cache, registry } = fixture({
+			loadTranscriptSnapshot: async (transcript, chatId, options) => {
+				reads += 1;
+				if (reads > 1) {
+					const epoch = transcript.beginSnapshotLoad();
+					transcript.setFromPage(chatId, {
+						transcriptViewId: 'view-2',
+						messages: [message(1)],
+						lastOrdinal: 1,
+						pageOldestOrdinal: 1,
+						pageNewestOrdinal: 1,
+						nextBeforeOrdinal: null,
+						hasMore: false,
+						resendCandidates: [],
+					}, epoch);
+					return;
+				}
+				const signal = options.signal;
+				if (!signal) throw new Error('Expected an attempt signal');
+				await new Promise<void>((_resolve, reject) => {
+					signal.addEventListener('abort', () => {
+						queueMicrotask(() => queueMicrotask(() => {
+							registry.handleViewReplacement(chatId);
+							replacement = registry.loadChatSnapshot(chatId, { purpose: 'activation' });
+						}));
+						reject(signal.reason);
+					}, { once: true });
+				});
+			},
+		});
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const retired = registry.loadChatSnapshot('chat-1');
+		registry.invalidateChatSnapshot('chat-1');
+
+		await expect(retired).resolves.toBe(false);
+		expect(replacement).toBeDefined();
+		await expect(replacement).resolves.toBe(true);
+		expect(reads).toBe(2);
+		const transcript = registry.panel('chat-view:window-left')!.transcript;
+		expect(transcript.transcriptViewId).toBe('view-2');
+		expect(transcript.loadStatus).toBe('loaded');
+		expect(transcript.loadError).toBeNull();
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('aborts an invalidated activation and refreshes its shared waiters with an ordinary read', async () => {
 		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
 		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
