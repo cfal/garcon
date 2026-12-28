@@ -6,6 +6,7 @@ import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
 export type SubmissionSelection = Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
 	executorId?: string | null;
 	projectPath?: string;
+	modelProtocol?: ChatSessionRecord['modelProtocol'];
 };
 
 export interface SubmissionReadinessInput {
@@ -27,6 +28,21 @@ export interface SubmissionReadinessInput {
 	providerAvailable: boolean;
 }
 
+function submissionSelectionSnapshot(
+	selection: SubmissionSelection,
+	fallbackProjectPath?: string,
+): SubmissionSelection {
+	return {
+		agentId: selection.agentId ?? '',
+		model: selection.model,
+		apiProviderId: selection.apiProviderId,
+		modelEndpointId: selection.modelEndpointId,
+		modelProtocol: selection.modelProtocol,
+		executorId: selection.executorId,
+		projectPath: selection.projectPath ?? fallbackProjectPath,
+	};
+}
+
 export function resolveSubmissionSelection(
 	chat: ChatSessionRecord,
 	displayed: SubmissionSelection | null,
@@ -38,7 +54,7 @@ export function resolveSubmissionSelection(
 		: commandTarget === 'executor' || !displayed
 			? chat
 			: displayed;
-	return { ...selection, projectPath: selection.projectPath || chat.projectPath };
+	return submissionSelectionSnapshot(selection, chat.projectPath);
 }
 
 type BlockReason =
@@ -62,7 +78,7 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
-		const selection = { ...input.selection, agentId: input.selection.agentId ?? '' };
+		const selection = submissionSelectionSnapshot(input.selection);
 		const changesOwner = !input.inheritsQueuedOwner &&
 			!isSameAgentDestination(selection, input.chat);
 		const requiresValidatedCatalog = input.chat.status === 'draft' ||
