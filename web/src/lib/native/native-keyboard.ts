@@ -1,6 +1,16 @@
 export const NATIVE_KEYBOARD_EVENT = 'garcon-native-key';
 
+export type NativeKeyboardEnvironment = Readonly<{ hardwareConnected: boolean; softwareHeight: number }>;
+export type NativePointerRect = Readonly<{ x: number; y: number; width: number; height: number }>;
+export interface NativeAppearance {
+	setBackgroundColor?(hex: string): void;
+}
+
 export interface NativeKeyboard {
+	environment?(): NativeKeyboardEnvironment;
+	subscribeEnvironment?(listener: (env: NativeKeyboardEnvironment) => void): () => void;
+	setPointerPolicy?(rects: readonly NativePointerRect[] | null): void;
+	suppressContextMenu?(durationMs?: number): void;
 	setSteerShortcutActive(active: boolean): void;
 }
 
@@ -39,12 +49,11 @@ function keyboardFor(target: Window): NativeKeyboard | null {
 	const host = target.__GARCON_NATIVE__;
 	const keyboard = host?.keyboard;
 	if (host?.version !== 1 || typeof keyboard?.setSteerShortcutActive !== 'function') return null;
-	return {
-		setSteerShortcutActive: active => keyboard.setSteerShortcutActive(active),
-	};
+	return keyboard;
 }
 
-export function getNativeKeyboard(): NativeKeyboard | null {
+export function getNativeKeyboard(target?: Window): NativeKeyboard | null {
+	if (target) return keyboardFor(target);
 	if (typeof window === 'undefined') return null;
 	return keyboardFor(window);
 }
@@ -71,4 +80,32 @@ export function subscribeNativeKeyboard(
 	};
 	target.addEventListener(NATIVE_KEYBOARD_EVENT, listener);
 	return () => target.removeEventListener(NATIVE_KEYBOARD_EVENT, listener);
+}
+
+export function hasNativeKeyboardHost(target?: Window): boolean {
+	return getNativeKeyboard(target) !== null;
+}
+
+export function getNativeKeyboardEnvironment(target?: Window): NativeKeyboardEnvironment | null {
+	return getNativeKeyboard(target)?.environment?.() ?? null;
+}
+
+export function subscribeNativeKeyboardEnvironment(
+	target: Window,
+	listener: (env: NativeKeyboardEnvironment) => void,
+): () => void {
+	return keyboardFor(target)?.subscribeEnvironment?.(listener) ?? (() => {});
+}
+
+export function setNativePointerPolicy(rects: readonly NativePointerRect[] | null, target?: Window): void {
+	getNativeKeyboard(target)?.setPointerPolicy?.(rects);
+}
+
+export function suppressNativeContextMenu(durationMs?: number, target?: Window): void {
+	getNativeKeyboard(target)?.suppressContextMenu?.(durationMs);
+}
+
+export function setNativeBackgroundColor(hex: string, target?: Window): void {
+	const host = (target ?? (typeof window === 'undefined' ? undefined : window))?.__GARCON_NATIVE__;
+	if (host?.version === 1) host.appearance?.setBackgroundColor?.(hex);
 }

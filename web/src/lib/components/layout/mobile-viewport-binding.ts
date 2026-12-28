@@ -1,3 +1,4 @@
+import { getNativeKeyboardEnvironment, subscribeNativeKeyboardEnvironment } from '$lib/native/native-keyboard.js';
 import {
 	computeEffectiveViewportWidth,
 	computeMobileViewportMetrics,
@@ -43,6 +44,7 @@ const NON_TEXT_INPUT_TYPES = new Set([
 ]);
 
 interface RawGeometrySnapshot {
+	nativeSoftwareHeight: number;
 	visualHeight: number;
 	visualOffsetTop: number;
 	visualWidth: number;
@@ -106,6 +108,7 @@ function sameRawGeometry(a: RawGeometrySnapshot, b: RawGeometrySnapshot): boolea
 		a.visualOffsetLeft === b.visualOffsetLeft &&
 		a.visualScale === b.visualScale &&
 		a.innerWidth === b.innerWidth &&
+		a.nativeSoftwareHeight === b.nativeSoftwareHeight &&
 		a.innerHeight === b.innerHeight &&
 		a.clientWidth === b.clientWidth &&
 		a.scrollX === b.scrollX &&
@@ -221,8 +224,9 @@ export function bindViewportWidth(onWidth: (width: number) => void): (() => void
 	};
 }
 
-function readRawViewportSnapshot(viewport: VisualViewport): RawGeometrySnapshot {
+function readRawViewportSnapshot(viewport: VisualViewport, nativeSoftwareHeight: number): RawGeometrySnapshot {
 	return {
+		nativeSoftwareHeight,
 		visualHeight: finiteOrZero(viewport.height),
 		visualOffsetTop: finiteOrZero(viewport.offsetTop),
 		visualWidth: finiteOrZero(viewport.width),
@@ -261,6 +265,7 @@ function computeMobileViewportFrame(
 		windowInnerHeight: raw.innerHeight,
 		previousAppHeight,
 		editableFocused: raw.editableFocused,
+		nativeSoftwareKeyboardHeight: raw.nativeSoftwareHeight,
 	});
 	return { metrics, widthMetrics, scale: normalizeScale(raw.visualScale) };
 }
@@ -328,6 +333,12 @@ export function bindMobileViewport(
 	let lastRawSnapshot: RawGeometrySnapshot | null = null;
 	let releaseSuppressed = false;
 	const activePointers = new Set<number>();
+	let nativeSoftwareHeight = getNativeKeyboardEnvironment()?.softwareHeight ?? 0;
+	const unsubscribe = subscribeNativeKeyboardEnvironment(window, ({ softwareHeight }) => {
+		if (softwareHeight === nativeSoftwareHeight) return;
+		nativeSoftwareHeight = softwareHeight;
+		scheduleViewportMetrics();
+	});
 
 	function scheduleViewportMetrics() {
 		if (frameId !== null) return;
@@ -336,7 +347,7 @@ export function bindMobileViewport(
 
 	function applyViewportMetrics() {
 		frameId = null;
-		const raw = readRawViewportSnapshot(viewport);
+		const raw = readRawViewportSnapshot(viewport, nativeSoftwareHeight);
 		const { metrics, widthMetrics, scale } = computeMobileViewportFrame(
 			raw,
 			lastAppliedMetrics?.appHeight ?? null,
@@ -372,7 +383,7 @@ export function bindMobileViewport(
 
 	const probes = createSettleProbes(
 		() => {
-			const current = readRawViewportSnapshot(viewport);
+			const current = readRawViewportSnapshot(viewport, nativeSoftwareHeight);
 			if (!lastRawSnapshot || !sameRawGeometry(current, lastRawSnapshot)) {
 				scheduleViewportMetrics();
 			}
@@ -436,6 +447,7 @@ export function bindMobileViewport(
 	return () => {
 		if (frameId !== null) cancelAnimationFrame(frameId);
 		probes.clear();
+		unsubscribe();
 		activePointers.clear();
 		transitions.dispose();
 		clearViewportOverrides();

@@ -292,6 +292,7 @@ bun run rust:test
 `bun run test` covers contracts, scripts, parity, native JavaScript and web tests. Use `bun run rust:test` for the Rust suite.
 
 - `docs/website/` contains the Starlight source for the [user manual](https://docs.garconcode.com/).
+- `native/` contains the [iOS and iPadOS host](native/IOS_RELEASE_PLAN.md), including keyboard, pointer and appearance integration.
 - `web/`: SvelteKit and Svelte 5 frontend.
 - `crates/`: the native server, executor, and CLI, with the Cargo workspace manifest at the root. See [docs/rust/README.md](docs/rust/README.md).
 - `parity/`: native replay of recorded HTTP, WebSocket, and disk scenarios.

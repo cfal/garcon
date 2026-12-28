@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	NATIVE_KEYBOARD_EVENT,
+	getNativeKeyboardEnvironment, hasNativeKeyboardHost, setNativeBackgroundColor,
+	setNativePointerPolicy, subscribeNativeKeyboardEnvironment, suppressNativeContextMenu,
 	getNativeKeyboard,
 	nativeComposerInputContains,
 	nativeSteerOrSubmitAllowed,
@@ -20,6 +22,34 @@ const ready: NativeSteerAdmission = {
 
 afterEach(() => {
 	delete window.__GARCON_NATIVE__;
+});
+
+it('guards optional methods and forwards native environment, geometry, menu and theme calls', () => {
+	const listener = vi.fn();
+	expect(hasNativeKeyboardHost()).toBe(false);
+	expect(getNativeKeyboardEnvironment()).toBeNull();
+	subscribeNativeKeyboardEnvironment(window, listener)();
+	const env = { hardwareConnected: true, softwareHeight: 0 };
+	const dispose = vi.fn();
+	const keyboard = {
+		setSteerShortcutActive: vi.fn(), environment: () => env,
+		subscribeEnvironment: vi.fn(() => dispose), setPointerPolicy: vi.fn(), suppressContextMenu: vi.fn(),
+	};
+	const appearance = { setBackgroundColor: vi.fn() };
+	window.__GARCON_NATIVE__ = { version: 1, keyboard, appearance, requestServerChooser() {} };
+	expect(hasNativeKeyboardHost(window)).toBe(true);
+	expect(getNativeKeyboardEnvironment(window)).toEqual(env);
+	subscribeNativeKeyboardEnvironment(window, listener)();
+	expect(keyboard.subscribeEnvironment).toHaveBeenCalledWith(listener);
+	expect(dispose).toHaveBeenCalledOnce();
+	setNativePointerPolicy([]);
+	setNativePointerPolicy(null);
+	suppressNativeContextMenu(300);
+	setNativeBackgroundColor('#ffffff');
+	expect(keyboard.setPointerPolicy).toHaveBeenCalledWith([]);
+	expect(keyboard.setPointerPolicy).toHaveBeenLastCalledWith(null);
+	expect(keyboard.suppressContextMenu).toHaveBeenCalledWith(300);
+	expect(appearance.setBackgroundColor).toHaveBeenCalledWith('#ffffff');
 });
 
 describe('native keyboard steering admission', () => {

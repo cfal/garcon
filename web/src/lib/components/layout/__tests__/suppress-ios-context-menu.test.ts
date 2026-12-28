@@ -64,6 +64,42 @@ afterEach(() => {
 });
 
 describe('bindIosContextMenuSuppression', () => {
+	it('publishes clipped, uncovered editable and selection rectangles and clears native policy', () => {
+		const setPointerPolicy = vi.fn();
+		const suppressContextMenu = vi.fn();
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {}, setPointerPolicy, suppressContextMenu,
+		} };
+		try {
+			const input = attach('<textarea></textarea>');
+			const covered = attach('<input>');
+			const text = attach('<p>Selected</p>');
+			const overlay = attach('<div></div>');
+			vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(-10, 0, 30, 20));
+			vi.spyOn(covered, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 0, 20, 20));
+			vi.spyOn(document, 'elementFromPoint').mockImplementation(x => x < 30 ? input : x < 60 ? overlay : text);
+			const range = document.createRange();
+			range.selectNodeContents(text);
+			window.getSelection()?.addRange(range);
+			vi.spyOn(range, 'getClientRects').mockReturnValue([new DOMRect(80, 0, 10, 10)] as unknown as DOMRectList);
+			let frame!: FrameRequestCallback;
+			vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
+			const dispose = bindIosContextMenuSuppression(true)!;
+			frame(0);
+			expect(setPointerPolicy).toHaveBeenCalledWith([
+				{ x: 0, y: 0, width: 20, height: 20 }, { x: 80, y: 0, width: 10, height: 10 },
+			]);
+			pointerDown(input, 2);
+			expect(suppressContextMenu).not.toHaveBeenCalled();
+			pointerDown(overlay, 2);
+			expect(suppressContextMenu).toHaveBeenCalledOnce();
+			dispose();
+			expect(setPointerPolicy).toHaveBeenLastCalledWith(null);
+		} finally {
+			delete window.__GARCON_NATIVE__;
+		}
+	});
+
 	it('does nothing when WebKit touch-callout is unsupported', () => {
 		const supports = stubCssSupport(false);
 		const chrome = attach('<div><button type="button">Chrome action</button></div>');
@@ -665,5 +701,225 @@ describe('bindIosContextMenuSuppression', () => {
 
 		expect(document.activeElement).toBe(textarea);
 		expect(removeAllRanges).not.toHaveBeenCalled();
+	});
+});
+
+function nativePolicy() {
+	const setPointerPolicy = vi.fn();
+	const suppressContextMenu = vi.fn();
+	window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+		setSteerShortcutActive() {}, setPointerPolicy, suppressContextMenu,
+	} };
+	let frame: FrameRequestCallback | undefined;
+	const request = vi.fn((callback: FrameRequestCallback) => { frame = callback; return 1; });
+	vi.stubGlobal('requestAnimationFrame', request);
+	vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined; });
+	const dispose = bindIosContextMenuSuppression(true)!;
+	const flush = () => {
+		const current = frame;
+		frame = undefined;
+		current?.(0);
+		return setPointerPolicy.mock.calls.at(-1)?.[0];
+	};
+	return { flush, request, dispose, setPointerPolicy, suppressContextMenu };
+}
+
+describe('native passthrough geometry', () => {
+	afterEach(() => {
+		delete window.__GARCON_NATIVE__;
+		vi.useRealTimers();
+	});
+
+	it('prioritizes the browser canvas and focused editor over wrapped links and images', () => {
+		const image = attach('<img>');
+		const links = Array.from({ length: 70 }, () => attach('<a href="/"></a>'));
+		const canvas = attach('<canvas data-owns-pointer-focus></canvas>');
+		const input = attach('<input>');
+		input.focus();
+		vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 0, 10, 10));
+		links.forEach((link, i) => {
+			vi.spyOn(link, 'getClientRects').mockReturnValue([
+				new DOMRect(100 + i, 0, 10, 10), new DOMRect(100 + i, 15, 10, 10),
+			] as unknown as DOMRectList);
+		});
+		vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 40, 40));
+		vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(70, 0, 10, 10));
+		vi.spyOn(document, 'elementFromPoint').mockImplementation(x =>
+			x === 20 ? image : x < 40 ? canvas : x < 60 ? image : x < 90 ? input : links[x - 105]);
+		const policy = nativePolicy();
+		try {
+			const rects = policy.flush();
+			expect(rects).toHaveLength(64);
+			expect(rects.slice(0, 6).map((rect: DOMRect) => rect.x)).toEqual([70, 0, 50, 100, 100, 101]);
+			pointerDown(canvas, 2);
+			expect(policy.suppressContextMenu).toHaveBeenCalledOnce();
+		} finally {
+			policy.dispose();
+		}
+	});
+
+	it('clips tall editors and selections in both axes and excludes inert and covered surfaces', () => {
+		const box = attach('<div style="overflow:hidden"><div class="cm-content">text</div></div>');
+		const editor = box.firstElementChild!;
+		const inert = attach('<div inert><textarea></textarea></div>').firstElementChild!;
+		const hidden = attach('<select></select>');
+		vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 30, 120, 50));
+		for (const element of [editor, inert]) {
+			vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(-20, -100, 200, 500));
+		}
+		vi.spyOn(hidden, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 50, 50));
+		vi.spyOn(document, 'elementFromPoint').mockImplementation(x => x > 190 ? null : x === 90 ? inert : editor);
+		const range = document.createRange();
+		range.selectNodeContents(editor);
+		window.getSelection()?.addRange(range);
+		vi.spyOn(range, 'getClientRects').mockReturnValue([new DOMRect(15, 0, 15, 200)] as unknown as DOMRectList);
+		const policy = nativePolicy();
+		try {
+			expect(policy.flush()).toEqual([
+				{ x: 10, y: 30, width: 120, height: 50 },
+				{ x: 15, y: 30, width: 15, height: 50 },
+			]);
+		} finally {
+			policy.dispose();
+		}
+	});
+
+	it.each(['textarea', 'parent', 'child-first', 'parent-first', 'equal', 'unrelated'] as const)('preserves stationary coverage at the limit when scrolling %s', target => {
+		const pane = attach('<section><textarea></textarea></section>');
+		const textarea = pane.querySelector('textarea')!;
+		const unrelated = attach('<section></section>');
+		const links = Array.from({ length: 63 }, () => attach('<a href="/"></a>'));
+		vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 80, 80));
+		vi.spyOn(textarea, 'getBoundingClientRect').mockReturnValue(
+			target === 'equal' ? new DOMRect(0, 0, 80, 80) : new DOMRect(10, 10, 40, 40),
+		);
+		vi.spyOn(unrelated, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 80, 80));
+		links.forEach((link, i) => {
+			vi.spyOn(link, 'getClientRects').mockReturnValue([new DOMRect(100, i * 4, 20, 4)] as unknown as DOMRectList);
+		});
+		vi.spyOn(document, 'elementFromPoint').mockImplementation((x, y) => x < 80 ? textarea : links[Math.floor(y / 4)]);
+		const policy = nativePolicy();
+		try {
+			const initial = policy.flush();
+			expect(initial).toHaveLength(64);
+			const scrollers = {
+				textarea: [textarea], parent: [pane], unrelated: [unrelated],
+				'child-first': [textarea, pane], 'parent-first': [pane, textarea], equal: [textarea, pane],
+			}[target];
+			for (const scroller of scrollers) scroller.dispatchEvent(new Event('scroll'));
+			const result = policy.setPointerPolicy.mock.calls.at(-1)?.[0];
+			if (target === 'unrelated') expect(result).toBeNull();
+			else {
+				expect(result).toHaveLength(64);
+				expect(result[0]).toEqual(target === 'textarea' ? initial[0] : { x: 0, y: 0, width: 80, height: 80 });
+				expect(result.slice(1)).toEqual(initial.slice(1));
+			}
+		} finally {
+			policy.dispose();
+		}
+	});
+
+	it.each(['timer', 'scrollend'])('opens only the clipped scrolling pane until %s', trigger => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const box = attach('<div style="overflow:hidden"><section><input></section></div>');
+		const pane = box.querySelector('section')!;
+		const input = box.querySelector('input')!;
+		let top = 80;
+		vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 300, 150));
+		vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, -20, 400, 200));
+		vi.spyOn(input, 'getBoundingClientRect').mockImplementation(() => new DOMRect(220, top, 60, 20));
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(input);
+		const policy = nativePolicy();
+		try {
+			expect(policy.flush()).toEqual([{ x: 220, y: 80, width: 60, height: 20 }]);
+			top = 30;
+			pane.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenLastCalledWith([
+				{ x: 200, y: 0, width: 300, height: 150 },
+			]);
+			pane.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenCalledTimes(2);
+			if (trigger === 'timer') vi.advanceTimersByTime(250);
+			else pane.dispatchEvent(new Event('scrollend'));
+			expect(policy.flush()).toEqual([{ x: 220, y: 30, width: 60, height: 20 }]);
+		} finally {
+			policy.dispose();
+		}
+	});
+
+	it.each(['timer', 'scrollend'])('clears stale input geometry immediately and republishes on %s', trigger => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const input = attach('<input>');
+		let top = 80;
+		vi.spyOn(input, 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, top, 60, 20));
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(input);
+		const policy = nativePolicy();
+		try {
+			expect(policy.flush()).toEqual([{ x: 10, y: 80, width: 60, height: 20 }]);
+			top = 30;
+			window.dispatchEvent(new Event('scroll'));
+			expect(policy.setPointerPolicy).toHaveBeenLastCalledWith(null);
+			vi.advanceTimersByTime(249);
+			expect(policy.request).toHaveBeenCalledOnce();
+			if (trigger === 'timer') vi.advanceTimersByTime(1);
+			else window.dispatchEvent(new Event('scrollend'));
+			expect(policy.flush()).toEqual([{ x: 10, y: 30, width: 60, height: 20 }]);
+		} finally {
+			policy.dispose();
+		}
+	});
+
+	it('coalesces mutations and lets input preempt pending background work', async () => {
+		const input = attach('<input>');
+		const policy = nativePolicy();
+		policy.flush();
+		input.className = 'expanded';
+		await vi.waitFor(() => expect(policy.request).toHaveBeenCalledTimes(2));
+		expect(policy.setPointerPolicy).toHaveBeenCalledOnce();
+		policy.flush();
+		window.dispatchEvent(new Event('scroll'));
+		input.dispatchEvent(new Event('input'));
+		expect(policy.request).toHaveBeenCalledTimes(3);
+		policy.flush();
+		window.dispatchEvent(new Event('scroll'));
+		window.dispatchEvent(new Event('scrollend'));
+		expect(policy.request).toHaveBeenCalledTimes(4);
+		policy.dispose();
+		expect(policy.flush()).toBeNull();
+	});
+
+	it('refreshes during streaming scroll and prioritizes new targets in another pane', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		const stream = attach('<div></div>');
+		const policy = nativePolicy();
+		policy.flush();
+		const scroll = () => stream.dispatchEvent(new Event('scroll'));
+		for (let i = 0; i < 3; i++) {
+			scroll();
+			vi.advanceTimersByTime(100);
+		}
+		expect(policy.request).toHaveBeenCalledTimes(2);
+		policy.flush();
+		const canvas = attach('<canvas data-owns-pointer-focus></canvas>');
+		const input = attach('<input>');
+		vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 40, 40));
+		vi.spyOn(input, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 0, 20, 20));
+		vi.spyOn(document, 'elementFromPoint').mockImplementation(x => x < 40 ? canvas : input);
+		for (const [target, event] of [[canvas, 'pointerover'], [input, 'focusin']] as const) {
+			scroll();
+			vi.advanceTimersByTime(100);
+			target.dispatchEvent(new Event(event, { bubbles: true }));
+			scroll();
+			expect(policy.flush()).toHaveLength(2);
+		}
+		expect(policy.request).toHaveBeenCalledTimes(4);
+		scroll();
+		policy.dispose();
+		scroll();
+		input.hidden = true;
+		input.dispatchEvent(new Event('input'));
+		await vi.advanceTimersByTimeAsync(500);
+		expect(policy.request).toHaveBeenCalledTimes(4);
+		expect(policy.flush()).toBeNull();
 	});
 });

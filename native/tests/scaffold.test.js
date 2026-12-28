@@ -60,6 +60,10 @@ test('privacy manifest declares no tracking or collection and only file timestam
 }));
 
 test('iPad metadata permits multitasking and all interface orientations', withPlist('Info.plist', dict => {
+  const scene = following(dict, 'UIApplicationSceneManifest', 'dict');
+  expect(scene.children.length).toBe(2);
+  following(scene, 'UIApplicationSupportsMultipleScenes', 'false');
+  following(dict, 'UIApplicationSupportsIndirectInputEvents', 'true');
   following(dict, 'UIRequiresFullScreen', 'false');
   const orientations = following(dict, 'UISupportedInterfaceOrientations~ipad', 'array');
   expect([...orientations.children].map(entry => entry.textContent)).toEqual([
@@ -137,7 +141,26 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toMatch(/SingleWebviewNavigation::Allow[\s\S]*update_steer_shortcut/);
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
-  expect(ios).toContain('UIKeyboardDidShowNotification');
+  expect(ios).toContain('UIKeyboardDidChangeFrameNotification');
+  expect(ios).toContain('UIKeyboardDidHideNotification');
+  expect(ios).not.toContain('UIKeyboardDidShowNotification');
+  expect(config.bundle.iOS.frameworks).toContain('GameController');
+  expect(ios).toContain('#[link(name = "GameController", kind = "framework")]');
+  expect(lib).toMatch(/RunEvent::ExitRequested\s*\{\s*code: None, api, \.\.\s*\} => api\.prevent_exit\(\)/);
+  expect(lib).toContain('RunEvent::SceneRequested');
+  expect(lib).toContain('ios_webview::handle_window_destroyed(&handle)');
+  expect(ios).toContain("static GCKeyboardDidConnectNotification: &'static NSNotificationName");
+  expect(ios).toContain('current_webview_url');
+  expect(ios).toContain('minimumZoomScale()');
+  expect(ios).toContain('UIMenuStandardEdit');
+  expect(ios).not.toContain('UIMenuRoot');
+  expect(ios).not.toContain('reloadInputViews');
+  for (const api of ['UIKeyboardWillHideNotification', 'keyboardLayoutGuide()', 'setUsesBottomSafeArea(false)',
+    'setFollowsUndockedKeyboard(false)', 'setBounces(true)', 'sendEvent:', 'buildMenuWithBuilder:',
+    'garconAppearance', 'garconPointerPolicy', 'setUnderPageBackgroundColor:', 'GCKeyboardDidConnectNotification',
+    'GCKeyboardDidDisconnectNotification', 'garcon-native-keyboard-env', 'garcon-native-contextmenu']) {
+    expect(ios).toContain(api);
+  }
   expect(ios).toContain('addObserverForName_object_queue_usingBlock');
   expect(ios).toContain('handle_page_load');
   expect(ios).toContain('addScriptMessageHandler_name');
