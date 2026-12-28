@@ -325,7 +325,7 @@ describe('ComposerBottomBar', () => {
 		for (const icon of icons) expect(icon.classList).toContain('size-3.5');
 	});
 
-	it('keeps the live Script picker keyboard reachable after responsive overflow closes', async () => {
+	it('opens folded Script permissions as a keyboard submenu and returns focus after selection', async () => {
 		const onChange = vi.fn();
 		const onRefresh = vi.fn();
 		const { container, rerender } = render(ComposerBottomBar, {
@@ -344,11 +344,14 @@ describe('ComposerBottomBar', () => {
 		expect(document.activeElement).toBe(more);
 		await fireEvent.keyDown(more, { key: 'Enter' });
 		const item = await screen.findByRole('menuitem', { name: /Script permissions/ });
-		await fireEvent.keyDown(item, { key: 'Enter' });
-		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
-		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await fireEvent.keyDown(item, { key: 'ArrowRight' });
+		expect(await screen.findByRole('menu', { name: 'Script permissions' })).toBeTruthy();
+		expect(screen.getByRole('menuitemradio', { name: /^Use executor settings/ }).getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('menuitemradio', { name: /^Custom/ }).getAttribute('aria-disabled')).toBe('true');
 		expect(onRefresh).toHaveBeenCalledOnce();
-		await fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+		await fireEvent.click(screen.getByRole('menuitemradio', { name: /^Off\b/ }));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(more));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('off');
 
 		await rerender({

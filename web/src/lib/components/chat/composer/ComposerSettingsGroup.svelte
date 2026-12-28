@@ -151,32 +151,31 @@
 	{:else if id === 'script-permission' && scriptPermission}
 		{@const settings = scriptPermission}
 		{@const retryError = settings.onRefresh ? settings.error : null}
+		{@const retryLabel = retryError
+			? m.chat_composer_script_policy_retry({
+					label: m.chat_script_picker_label(),
+					error: retryError,
+					action: m.common_retry(),
+				})
+			: undefined}
 		{#if placement === 'menu'}
-			<ChatScriptPickerMenuItem
-				selection={scriptPicker?.menuSelection()}
-				value={settings.value}
-				error={retryError}
-				disabled={disabled || settings.busy || (settings.disabled && !retryError)}
-				onSelect={() => {
-					const origin = menuTrigger;
-					closeOverflow(() => {
-						const current = scriptPermission;
-						if (!origin?.isConnected || origin.hidden || current?.resetKey !== settings.resetKey || disabled || current.busy) return;
-						if (current.error && current.onRefresh) current.onRefresh();
-						else if (!current.disabled) scriptPicker?.openPicker();
-					});
-				}}
-			/>
+			{#key settings.resetKey}
+				<ChatScriptPickerMenuItem
+					{settings} {retryLabel} {align} {side}
+					disabled={disabled || settings.busy || (settings.disabled && !retryError)}
+					onCustom={() => {
+						const origin = menuTrigger;
+						closeOverflow(() => {
+							if (origin?.isConnected && !origin.hidden && scriptPermission?.resetKey === settings.resetKey) {
+								scriptPicker?.openCustom();
+							}
+						});
+					}}
+				/>
+			{/key}
 		{:else}
 			{@const choice = chatScriptPickerChoice(settings.value)}
 			{@const selection = scriptPicker?.menuSelection()}
-			{@const retryLabel = retryError
-				? m.chat_composer_script_policy_retry({
-						label: m.chat_script_picker_label(),
-						error: retryError,
-						action: m.common_retry(),
-					})
-				: undefined}
 			<button
 				bind:this={scriptTrigger}
 				type="button"

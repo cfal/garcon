@@ -96,19 +96,20 @@
 		return { summary: selectionLabel, title: currentLabel };
 	}
 
+	export function openCustom(): void {
+		if (disabled || !ceiling || limitsLoading) return;
+		const request = ++customRequest;
+		updateOpen(false);
+		queueMicrotask(() => {
+			if (request !== customRequest || disabled || !ceiling || limitsLoading) return;
+			customSource = { value, ceiling };
+			customOpen = true;
+		});
+	}
+
 	function select(next: ChatScriptPickerChoice): void {
 		if (disabled) return;
-		if (next === 'custom') {
-			if (!ceiling || limitsLoading) return;
-			const request = ++customRequest;
-			updateOpen(false);
-			queueMicrotask(() => {
-				if (request !== customRequest || disabled || !ceiling || limitsLoading) return;
-				customSource = { value, ceiling };
-				customOpen = true;
-			});
-			return;
-		}
+		if (next === 'custom') return openCustom();
 		if (presetsRequireLimits && next !== 'executor' && next !== 'off' && (!ceiling || limitsLoading)) {
 			return;
 		}

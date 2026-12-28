@@ -18,7 +18,8 @@ const pickerTrigger = (dialog: Locator) => composerOf(dialog).locator('button[da
 const settingsOverflow = (dialog: Locator) => composerOf(dialog).locator('[data-composer-overflow="settings"]');
 const overflowEntry = (page: Page) => page.locator('[role="menuitem"][data-composer-control="script-permission"]');
 const pickerSurface = (page: Page) =>
-  page.locator('[data-slot="chat-script-picker-popover"], [data-slot="chat-script-picker-dialog"]');
+  page.locator('[data-slot="chat-script-picker-popover"], [data-slot="chat-script-picker-dialog"]')
+    .or(page.getByRole('menu', { name: 'Script permissions', exact: true }));
 const scriptChoice = (page: Page, name: 'read-only' | 'custom') =>
   page.locator(`[data-script-permission-choice="${name}"]`);
 const settleLayout = (page: Page) => page.evaluate(() => new Promise<void>((resolve) =>
@@ -73,7 +74,7 @@ async function expectPickerSelection(page: Page, dialog: Locator, selection: str
     return;
   }
   await settingsOverflow(dialog).click();
-  await expect(overflowEntry(page)).toHaveAttribute('title', `Script permissions: ${selection}`);
+  await expect(overflowEntry(page)).toHaveAccessibleName(`Script permissions: ${selection}`);
   await page.keyboard.press('Escape');
 }
 
