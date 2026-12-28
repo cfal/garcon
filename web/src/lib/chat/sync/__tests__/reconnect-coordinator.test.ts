@@ -194,6 +194,18 @@ async function flushUntil(predicate: () => boolean): Promise<void> {
 	throw new Error('Condition was not reached');
 }
 
+function afterMicrotasks(count: number, action: () => void): void {
+	const advance = () => {
+		if (count <= 1) {
+			action();
+			return;
+		}
+		count -= 1;
+		queueMicrotask(advance);
+	};
+	queueMicrotask(advance);
+}
+
 function createReconnectDeps(
 	options: {
 		selectedChatId?: string | null;
@@ -634,7 +646,7 @@ describe('ChatReconnectCoordinator', () => {
 		}
 	});
 
-	it('starts a fresh fallback when HTTP and replay fail across adjacent microtasks', async () => {
+	it.each(Array.from({ length: 11 }, (_, offset) => offset))('settles HTTP and replay failures at adjacent-microtask offset %i', async offset => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
 		cache.replaceFromPage('chat-1', page(1));
@@ -644,7 +656,7 @@ describe('ChatReconnectCoordinator', () => {
 			reads += 1;
 			if (reads > 2) return page(1);
 			if (reads === 2) {
-				queueMicrotask(() => queueMicrotask(() => replay.reject(new Error('Replay failed'))));
+				afterMicrotasks(offset, () => replay.reject(new Error('Replay failed')));
 				throw new Error('HTTP retry failed');
 			}
 			return new Promise<never>((_resolve, reject) => {
@@ -665,19 +677,83 @@ describe('ChatReconnectCoordinator', () => {
 		try {
 			panels.reconcile([descriptor]);
 			const pending = panels.loadChatSnapshot('chat-1', { force: true });
-			const rejected = expect(pending).rejects.toThrow('HTTP retry failed');
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			const reconnect = coordinator.handleConnectionState(true);
 
-			await Promise.all([rejected, reconnect]);
+			const [outcome] = await Promise.allSettled([pending, reconnect]);
 
+			if (outcome.status === 'rejected') expect(outcome.reason).toEqual(new Error('HTTP retry failed'));
+			else expect(outcome.value).toBe(true);
 			expect(read).toHaveBeenCalledTimes(3);
 			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
 			expect(transcript.loadStatus).toBe('loaded');
 			expect(transcript.loadError).toBeNull();
 			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
 		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
+	it.each(['error', 'view', 'limit'] as const)('runs a replacement read when unforced replay cannot satisfy the $guard guard', async guard => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		if (guard === 'limit') {
+			cache.replaceFromPage('chat-1', { ...page(1), nextBeforeOrdinal: 1, hasMore: true });
+		} else {
+			cache.replaceFromPage('chat-1', page(1));
+		}
+		panels.reconcile([descriptor]);
+		const transcript = panels.panel(descriptor.surfaceId)!.transcript;
+		if (guard === 'error') {
+			const epoch = transcript.beginSnapshotLoad();
+			transcript.failSnapshotLoad('chat-1', epoch, 'Malformed history', false);
+		}
+		const validated = cache.markValidated.bind(cache);
+		const markValidated = vi.spyOn(cache, 'markValidated');
+		if (guard === 'view') {
+			markValidated.mockImplementation(chatId => {
+				validated(chatId);
+				transcript.transcriptViewId = 'stale-view';
+			});
+		}
+		let reads = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			reads += 1;
+			if (reads > 1) return Promise.resolve(page(1));
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps({
+			subscribeResponses: {
+				'chat-1': deltaResponse('chat-1', 'generation-selected', [], 1),
+			},
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			const pending = panels.loadChatSnapshot('chat-1', guard === 'limit' ? { minimumLimit: 50 } : {});
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+
+			await Promise.all([pending, reconnect]);
+
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+			expect(transcript.transcriptViewId).toBe('generation-selected');
+			if (guard === 'limit') expect(read.mock.calls[1]?.[0].limit).toBe(50);
+		} finally {
+			markValidated.mockRestore();
 			read.mockRestore();
 			panels.destroy();
 			cache.flush();

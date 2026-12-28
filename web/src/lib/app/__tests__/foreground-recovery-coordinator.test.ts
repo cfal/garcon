@@ -35,19 +35,40 @@ it('coalesces visible and pageshow until inventory settles', async () => {
 	});
 });
 
-it.each(['visibility', 'pageshow'] as const)('runs registered transcript recovery on %s without adding socket recovery', async trigger => {
+it('runs registered transcript recovery on pageshow without adding socket recovery', async () => {
 	const { recovery, inventory } = fixture();
 	inventory.resolve();
 	const recoverTranscript = vi.fn(async () => {});
 	recovery.registerTranscriptRecovery(recoverTranscript);
-	if (trigger === 'visibility') {
-		recovery.visibilityChanged(true);
-		recovery.visibilityChanged(false);
-	}
 	await recovery.recover();
 	expect(recoverTranscript).toHaveBeenCalledOnce();
 	await recovery.reconnect();
 	expect(recoverTranscript).toHaveBeenCalledOnce();
+});
+
+it('fires immediately on visibility, coalesces in flight, and starts again after settlement', async () => {
+	const first = Promise.withResolvers<void>();
+	const { recovery, inventory } = fixture();
+	const recoverTranscript = vi.fn()
+		.mockImplementationOnce(() => first.promise)
+		.mockResolvedValue(undefined);
+	recovery.registerTranscriptRecovery(recoverTranscript);
+	recovery.visibilityChanged(true);
+
+	recovery.visibilityChanged(false);
+
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	void recovery.recover();
+	void recovery.recover();
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	first.resolve();
+	await first.promise;
+	await Promise.resolve();
+	await Promise.resolve();
+	const pending = recovery.recover();
+	expect(recoverTranscript).toHaveBeenCalledTimes(2);
+	inventory.resolve();
+	await pending;
 });
 
 it('starts transcript recovery while inventory and catalog recovery are still pending', async () => {

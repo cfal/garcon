@@ -24,6 +24,7 @@ import type { ChatDisplayRow } from '../active-transcript-state.svelte.js';
 import type { OptimisticUserInput } from '../optimistic-user-input.js';
 import { mergeRowsWithOptimisticInputs } from '../transcript-row-projection.js';
 import { ConversationTranscriptOverlayStore } from '../conversation-transcript-overlay-store.svelte.js';
+import { TranscriptSnapshotLoader } from '../transcript-snapshot-loader.js';
 
 vi.mock('$lib/api/chats.js', () => ({
 	getChatMessages: vi.fn(),
@@ -2042,6 +2043,61 @@ describe('ActiveTranscriptState', () => {
 			transcriptViewId: 'view-1',
 			lastOrdinal: 1,
 		});
+	});
+
+	it('drops only the mismatched buffered view on an unbound panel without staling the fresh cache', () => {
+		const chat = new OverlayBackedTranscript();
+		chat.activeChatId = 'chat-1';
+		const epoch = chat.beginSnapshotLoad();
+		applyMessages(chat, 'chat-1', 'view-a', [entry(1, assistant('superseded live'))]);
+		chat.transcriptCache.replace('chat-1', 'view-b', [entry(1, assistant('fresh cache'))], 1, null);
+
+		chat.abortSnapshotLoad(epoch);
+
+		expect(chat.entries).toEqual([]);
+		expect(chat.transcriptCache.readAppliedCursor('chat-1')).toMatchObject({
+			transcriptViewId: 'view-b',
+			lastOrdinal: 1,
+			stale: false,
+		});
+		expect(chat.chatMessages.map(contentOf)).not.toContain('superseded live');
+	});
+
+	it('publishes a cached-install error after its local epoch advanced', async () => {
+		const chat = new OverlayBackedTranscript();
+		seedTranscript(chat, 'chat-1', 'view-a', [entry(1, assistant('existing'))], {
+			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+		});
+		const originalInstall = TranscriptSnapshotLoader.prototype.installCachedSnapshot;
+		const install = vi.spyOn(TranscriptSnapshotLoader.prototype, 'installCachedSnapshot')
+			.mockImplementationOnce(function(
+				this: TranscriptSnapshotLoader,
+				...args: Parameters<TranscriptSnapshotLoader['installCachedSnapshot']>
+			) {
+				originalInstall.apply(this, args);
+				throw new Error('cached install failed');
+			});
+		const held = Promise.withResolvers<Awaited<ReturnType<typeof getChatMessages>>>();
+		vi.mocked(getChatMessages).mockReturnValueOnce(held.promise);
+		try {
+			const load = chat.loadMessages('chat-1');
+			chat.transcriptCache.replace('chat-1', 'view-b', [entry(1, assistant('cached replacement'))], 1, null);
+			held.resolve({
+				chatId: 'chat-1',
+				limit: 50,
+				...page({
+					transcriptViewId: 'view-a',
+					messages: [entry(1, assistant('old response'))],
+				}),
+			});
+
+			await expect(load).rejects.toThrow('cached install failed');
+			expect(chat.isLoadingMessages).toBe(false);
+			expect(chat.loadStatus).toBe('error');
+			expect(chat.loadError).toBe('cached install failed');
+		} finally {
+			install.mockRestore();
+		}
 	});
 
 	it('fences a stale plain-read failure after snapshot-read invalidation', async () => {
