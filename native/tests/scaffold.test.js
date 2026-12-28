@@ -113,7 +113,13 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toContain('scene.downcast::<UIWindowScene>()');
   expect(ios).toContain('window.setWindowScene(Some(&target))');
   expect(ios).toContain('window.setWindowScene(Some(&app_scene))');
+  expect(lib).toContain('if let Some(scene) = ios_webview::first_unowned_application_scene()');
+  expect(lib).toContain('create_ios_window(app.handle(), Some(scene), None)');
+  expect(ios).toContain('let app_scene = first_unowned_application_scene()?');
   expect(ios).toContain('request.setUserActivity(Some(&activity))');
+  expect(ios).toContain('activity.addUserInfoEntriesFromDictionary(&untyped)');
+  expect(ios).not.toContain('setTargetContentIdentifier');
+  expect(ios).not.toContain('.targetContentIdentifier()');
   expect(ios).toContain('options.userActivities()');
   expect(ios).toContain('pending.remove(token)');
   expect(ios).toContain('has_empty_non_application_window_scene');

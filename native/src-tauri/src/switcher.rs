@@ -155,9 +155,11 @@ impl PendingChooserOpeners {
 #[cfg(any(target_os = "ios", test))]
 pub(crate) fn first_application_scene<T>(
     mut scenes: impl Iterator<Item = T>,
-    is_application: impl FnMut(&T) -> bool,
+    is_application: impl Fn(&T) -> bool,
+    window_count: impl Fn(&T) -> usize,
+    is_owned: impl Fn(&T) -> bool,
 ) -> Option<T> {
-    scenes.find(is_application)
+    scenes.find(|scene| is_application(scene) && window_count(scene) == 0 && !is_owned(scene))
 }
 
 pub(crate) struct WindowState {
@@ -1448,12 +1450,33 @@ mod tests {
     }
 
     #[test]
-    fn initial_window_skips_an_empty_external_display() {
-        let scenes = [("external", 0), ("application", 0)];
-        assert_eq!(
-            first_application_scene(scenes.into_iter(), |s| s.0 == "application"),
-            Some(("application", 0))
-        );
+    fn external_only_setup_waits_for_one_application_scene_owner() {
+        let (mut host, dir) = fixture("external-only-setup");
+        let select = |host: &Switcher, scenes: &[(&'static str, usize)]| {
+            first_application_scene(
+                scenes.iter().copied(),
+                |scene| scene.0 != "external",
+                |scene| scene.1,
+                |scene| {
+                    host.ios_windows
+                        .values()
+                        .any(|w| w.scene_id.as_deref() == Some(scene.0))
+                },
+            )
+        };
+        let external = ("external", 0);
+        assert!(select(&host, &[external]).is_none());
+        assert!(host.ios_windows.is_empty());
+        let application = ("application", 0);
+        let (id, _) = select(&host, &[external, application]).unwrap();
+        assert_eq!(id, "application");
+        host.register_ios_window("main", Some(id.into()));
+        assert!(select(&host, &[external, application, ("busy", 1)]).is_none());
+        assert_eq!(host.ios_windows.len(), 1);
+        assert_eq!(host.ios_window_count(), 1);
+        assert_eq!(host.ios_windows["main"].scene_id.as_deref(), Some(id));
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

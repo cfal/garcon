@@ -50,7 +50,9 @@ pub fn run() {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             host::install_menu(app.handle())?;
             #[cfg(target_os = "ios")]
-            create_ios_window(app.handle(), None, None)?;
+            if let Some(scene) = ios_webview::first_unowned_application_scene() {
+                create_ios_window(app.handle(), Some(scene), None)?;
+            }
             #[cfg(not(target_os = "ios"))]
             create_main_window(app.handle(), mode, "main")?;
             Ok(())

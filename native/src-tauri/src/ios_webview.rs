@@ -868,6 +868,28 @@ fn connected_window_scenes(mtm: MainThreadMarker) -> impl Iterator<Item = Retain
         .filter_map(move |index| scenes.objectAtIndex(index).downcast::<UIWindowScene>().ok())
 }
 
+pub(crate) fn first_unowned_application_scene() -> Option<Retained<UIWindowScene>> {
+    let mtm = MainThreadMarker::new()?;
+    let windows = contexts();
+    first_application_scene(
+        connected_window_scenes(mtm),
+        |scene| is_application_scene(scene),
+        |scene| scene.windows().count(),
+        |scene| {
+            INTENDED_SCENES.with_borrow(|targets| {
+                targets
+                    .values()
+                    .any(|target| std::ptr::eq(&**target, &**scene))
+            }) || windows.iter().any(|ctx| {
+                ctx.view
+                    .window()
+                    .and_then(|window| window.windowScene())
+                    .is_some_and(|owned| std::ptr::eq(&*owned, &**scene))
+            })
+        },
+    )
+}
+
 fn has_empty_non_application_window_scene(mtm: MainThreadMarker) -> bool {
     connected_window_scenes(mtm)
         .any(|scene| !is_application_scene(&scene) && scene.windows().count() == 0)
@@ -883,11 +905,13 @@ pub(crate) fn take_chooser_opener(options: &UISceneConnectionOptions) -> Option<
         if activity.activityType() != kind {
             return None;
         }
+        let key = NSString::from_str("token");
+        let key_obj: &AnyObject = &key;
         let token = activity
-            .targetContentIdentifier()?
-            .to_string()
-            .parse::<u64>()
-            .ok()?;
+            .userInfo()
+            .and_then(|info| info.objectForKey(key_obj))
+            .and_then(|val| val.downcast_ref::<NSString>().map(NSString::to_string))
+            .and_then(|s| s.parse::<u64>().ok())?;
         PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| pending.take(token))
     })
 }
@@ -917,7 +941,14 @@ fn request_chooser_scene(ctx: &IosWindowState, app: &AppHandle) {
         NSUserActivity::alloc(),
         &NSString::from_str(OPEN_SERVER_ACTIVITY),
     );
-    activity.setTargetContentIdentifier(Some(&NSString::from_str(&token.to_string())));
+    let key = NSString::from_str("token");
+    let value = NSString::from_str(&token.to_string());
+    let typed = NSDictionary::from_slices(&[&*key], &[&*value]);
+    // SAFETY: NSDictionary generics share a representation and the activity copies the NSString entries.
+    unsafe {
+        let untyped: Retained<NSDictionary> = Retained::cast_unchecked(typed);
+        activity.addUserInfoEntriesFromDictionary(&untyped);
+    }
     request.setUserActivity(Some(&activity));
     let handle = app.clone();
     let error_handler = RcBlock::new(move |_: NonNull<objc2_foundation::NSError>| {
@@ -1902,10 +1933,7 @@ fn attach_scene(ctx: &IosWindowState, app: &AppHandle) -> Option<String> {
         }
         INTENDED_SCENES.with_borrow_mut(|scenes| scenes.remove(&ctx.label));
     } else if current.is_some_and(|scene| !is_application_scene(&scene)) {
-        let app_scene =
-            first_application_scene(connected_window_scenes(ctx.view.mtm()), |scene| {
-                is_application_scene(scene)
-            })?;
+        let app_scene = first_unowned_application_scene()?;
         window.setWindowScene(Some(&app_scene));
     }
     let id = window_scene_id(&ctx.view)?;
