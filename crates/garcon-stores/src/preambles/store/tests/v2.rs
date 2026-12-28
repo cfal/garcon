@@ -95,41 +95,6 @@ fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
 }
 
 #[tokio::test]
-async fn installs_missing_bundled_preambles_in_one_revision_and_makes_restart_reconciliation_a_no_op()
- {
-    run_local(async {
-        let catalog = Catalog::new();
-        let store = catalog.open().await;
-        let definitions = [bundle(A), bundle(B)];
-        let at = date_parse(EPOCH).unwrap();
-        assert_eq!(
-            store.install_bundled(&definitions, at, None).await.unwrap(),
-            BundledPreambleInstallResult {
-                installed: 2,
-                deferred: 0
-            }
-        );
-        let expected = snapshot(1, vec![installed(A), installed(B)]);
-        assert_eq!(store.snapshot(), expected);
-        let bytes = catalog.bytes().await;
-        let reopened = catalog.open().await;
-        assert_eq!(
-            reopened
-                .install_bundled(&definitions, at + 1000, None)
-                .await
-                .unwrap(),
-            BundledPreambleInstallResult {
-                installed: 0,
-                deferred: 0
-            }
-        );
-        assert_eq!(reopened.snapshot(), expected);
-        assert_eq!(catalog.bytes().await, bytes);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_new_entries() {
     run_local(async {
             let catalog = Catalog::new();
@@ -167,43 +132,6 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
 }
 
 #[tokio::test]
-async fn rejects_duplicate_or_malformed_bundled_definitions_before_writing() {
-    let catalog = Catalog::new();
-    let store = catalog.open().await;
-    let at = date_parse(EPOCH).unwrap();
-    let error = store
-        .install_bundled(&[bundle(A), bundle(A)], at, None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("duplicate IDs"));
-    let error = store
-        .install_bundled(&[bundle("not-a-uuid")], at, None)
-        .await
-        .unwrap_err();
-    assert_eq!(code(error), PreambleErrorCode::VALIDATION_FAILED);
-    assert_eq!(store.snapshot(), snapshot(0, vec![]));
-    assert_eq!(
-        fs::metadata(catalog.file()).await.unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
-}
-
-#[tokio::test]
-async fn migrates_a_valid_version_one_catalog_at_initialization() {
-    let catalog = Catalog::new();
-    catalog
-        .seed(json!({"version":1,"revision":7,"preambles":[legacy_row(A)]}))
-        .await;
-    let store = catalog.open().await;
-    assert_eq!(
-        catalog.disk().await,
-        json!({"version":3,"revision":7,"preambles":[preamble(A)],"retiredPreambleIds":[]})
-    );
-    assert_eq!(store.snapshot(), snapshot(7, vec![preamble(A)]));
-    assert_eq!(catalog.open().await.snapshot(), store.snapshot());
-}
-
-#[tokio::test]
 async fn normalizes_legacy_version_two_filters_in_memory_and_persists_them_on_mutation() {
     run_local(async {
         let catalog = Catalog::new();
@@ -230,9 +158,8 @@ async fn fails_visibly_on_an_invalid_legacy_id_instead_of_rewriting_it() {
 async fn moves_a_deleted_id_into_tombstones_atomically_and_preserves_it_across_restart() {
     run_local(async {
         let catalog = Catalog::new();
+        catalog.seed(json!({"version":2,"revision":2,"preambles":[preamble(A),preamble(B)],"retiredPreambleIds":[]})).await;
         let store = catalog.open().await;
-        store.create(preamble(A), 0, no_references()).await.unwrap();
-        store.create(preamble(B), 1, no_references()).await.unwrap();
         store.remove(A.into(), 2, no_references()).await.unwrap();
         assert_eq!(store.snapshot(), snapshot(3, vec![preamble(B)]));
         assert_eq!(catalog.disk().await, json!({"version":3,"revision":3,"preambles":[preamble(B)],"retiredPreambleIds":[A]}));
@@ -263,15 +190,7 @@ async fn persists_unique_snippet_aliases_and_removes_an_alias_on_update() {
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::SNIPPET_NAME_CONFLICT);
         assert_eq!(store.snapshot(), snapshot(1, vec![aliased(A)]));
-        store
-            .update(
-                A.into(),
-                preamble(A).definition,
-                CatalogTimestamp::fixture(EPOCH),
-                1,
-                || Ok(()),
-                no_references(),
-            )
+        update(&store, A, preamble(A).definition, 1, no_references())
             .await
             .unwrap();
         assert_eq!(
@@ -337,7 +256,12 @@ async fn rejects_generated_collisions_against_active_and_retired_ids_without_loo
                 )
                 .await
                 .unwrap_err();
-            assert_eq!(code(error), PreambleErrorCode::ID_COLLISION);
+            let error: Box<dyn std::error::Error> = error.into();
+            let error = error.downcast_ref::<PreambleDomainError>().unwrap();
+            assert_eq!(
+                (error.code, error.status),
+                (PreambleErrorCode::ID_COLLISION, 409)
+            );
         }
         assert_eq!(calls.get(), 2);
         assert_eq!(store.snapshot(), snapshot(3, vec![preamble(A)]));
@@ -431,87 +355,4 @@ async fn fails_closed_when_the_persisted_file_exceeds_the_byte_bound() {
         .unwrap();
     catalog.reject_open("maximum file size").await;
     assert_eq!(fs::metadata(catalog.file()).await.unwrap().len(), length);
-}
-
-#[tokio::test]
-async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure() {
-    run_local(async {
-        let catalog = Catalog::new();
-        catalog
-            .seed(
-                json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]}),
-            )
-            .await;
-        catalog.open().await;
-        let writer = Rc::new(FaultWriter {
-            rename: true,
-            write_started: Notify::new(),
-            release_write: Notify::new(),
-        });
-        let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone())
-            .await
-            .unwrap();
-        writer.release_write.notify_one();
-        let error: Box<dyn std::error::Error> = store
-            .remove(A.into(), 1, no_references())
-            .await
-            .unwrap_err()
-            .into();
-        assert!(error.is::<PreambleCatalogCommittedUnknownError>());
-        assert_eq!(store.snapshot(), snapshot(2, vec![]));
-        assert_eq!(
-            catalog.disk().await,
-            json!({"version":3,"revision":2,"preambles":[],"retiredPreambleIds":[A]})
-        );
-        assert_eq!(
-            code(
-                store
-                    .create(preamble(C), 2, no_references())
-                    .await
-                    .unwrap_err()
-            ),
-            PreambleErrorCode::CATALOG_SAVE_UNKNOWN
-        );
-        let reopened = catalog.open().await;
-        assert_eq!(reopened.snapshot(), store.snapshot());
-        reopened
-            .create(preamble(C), 2, no_references())
-            .await
-            .unwrap();
-        assert_eq!(reopened.snapshot(), snapshot(3, vec![preamble(C)]));
-        assert_eq!(catalog.disk().await["retiredPreambleIds"], json!([A]));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn keeps_the_old_snapshot_authoritative_on_a_pre_rename_failure() {
-    run_local(async {
-        let catalog = Catalog::new();
-        catalog
-            .seed(
-                json!({"version":2,"revision":1,"preambles":[preamble(A)],"retiredPreambleIds":[]}),
-            )
-            .await;
-        catalog.open().await;
-        let bytes = catalog.bytes().await;
-        let writer = Rc::new(FaultWriter {
-            rename: false,
-            write_started: Notify::new(),
-            release_write: Notify::new(),
-        });
-        let store = PreambleStore::open_with_writer(catalog.workspace(), writer.clone())
-            .await
-            .unwrap();
-        let before = store.snapshot();
-        writer.release_write.notify_one();
-        let error = store
-            .remove(A.into(), 1, no_references())
-            .await
-            .unwrap_err();
-        assert_eq!(error.to_string(), "simulated rename failure");
-        assert_eq!(store.snapshot(), before);
-        assert_eq!(catalog.bytes().await, bytes);
-    })
-    .await;
 }

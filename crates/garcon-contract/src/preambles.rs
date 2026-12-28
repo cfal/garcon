@@ -15,7 +15,6 @@ use serde_json::{Map, Value};
 use crate::{
     agents::{AgentId, is_agent_id},
     executors::{ExecutorId, LOCAL_EXECUTOR_ID, parse_executor_id},
-    js_safe_u64::JsSafeU64,
     script_library::{Library, parse_library, valid_group},
     snippets::is_snippet_short_name,
     strict_json,
@@ -687,23 +686,17 @@ pub fn normalize_preamble_definition_input(value: &Value) -> Option<PreambleDefi
     if !has_only_keys(raw, PREAMBLE_DEFINITION_KEYS) {
         return None;
     }
-    normalize_preamble_definition(raw, raw.get("content")?.as_str()?, false, authored_script)
-}
-
-fn authored_script(source: &str) -> Option<ScriptSource> {
-    source.parse().ok()
-}
-
-fn stored_script(source: &str) -> Option<ScriptSource> {
-    (!trim(source).is_empty()).then(|| ScriptSource::stored(source))
+    normalize_preamble_definition(raw, Body::Authored)
 }
 
 fn normalize_preamble_definition(
     raw: &Map<String, Value>,
-    content: &str,
-    allow_empty: bool,
-    parse_script: impl FnOnce(&str) -> Option<ScriptSource>,
+    body: Body,
 ) -> Option<PreambleDefinition> {
+    let content = match body {
+        Body::Metadata => "",
+        _ => raw.get("content")?.as_str()?,
+    };
     let title = normalize_preamble_title(raw.get("title")?)?;
     let snippet_short_name = match raw.get("snippetShortName") {
         None => None,
@@ -719,10 +712,15 @@ fn normalize_preamble_definition(
             if !content.is_empty() || snippet_short_name.is_some() {
                 return None;
             }
-            Some(parse_script(value.as_str()?)?)
+            let source = value.as_str()?;
+            Some(match body {
+                Body::Authored => source.parse().ok()?,
+                Body::Stored if !trim(source).is_empty() => ScriptSource::stored(source),
+                _ => return None,
+            })
         }
         None => {
-            if (trim(content).is_empty() && !(allow_empty && content.is_empty()))
+            if (!matches!(body, Body::Metadata) && trim(content).is_empty())
                 || utf16::len(content) > PREAMBLE_CONTENT_MAX_LENGTH
                 || content.contains(PREAMBLE_FILE_CONTEXT_SEPARATOR)
             {
@@ -745,28 +743,24 @@ fn normalize_preamble_definition(
 }
 
 pub fn normalize_preamble(value: &Value) -> Option<Preamble> {
-    preamble(value, Body::Required, authored_script)
+    preamble(value, Body::Authored)
 }
 
 pub fn normalize_stored_preamble(value: &Value) -> Option<Preamble> {
-    preamble(value, Body::Required, stored_script)
+    preamble(value, Body::Stored)
 }
 
 pub fn normalize_preamble_metadata(value: &Value) -> Option<Preamble> {
-    preamble(value, Body::Metadata, |_| None)
+    preamble(value, Body::Metadata)
 }
 
 enum Body {
-    Required,
+    Authored,
+    Stored,
     Metadata,
-    Unavailable,
 }
 
-fn preamble(
-    value: &Value,
-    body: Body,
-    parse_script: impl FnOnce(&str) -> Option<ScriptSource>,
-) -> Option<Preamble> {
+fn preamble(value: &Value, body: Body) -> Option<Preamble> {
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
         !(matches!(key.as_str(), "id" | "createdAt" | "updatedAt")
@@ -777,12 +771,7 @@ fn preamble(
     let id = strict_json::decode::<PreambleUuid>(raw.get("id")?)
         .ok()?
         .into_string();
-    let content = match body {
-        Body::Metadata => "",
-        _ => raw.get("content")?.as_str()?,
-    };
-    let definition =
-        normalize_preamble_definition(raw, content, !matches!(body, Body::Required), parse_script)?;
+    let definition = normalize_preamble_definition(raw, body)?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
@@ -790,69 +779,6 @@ fn preamble(
         definition,
         created_at,
         updated_at,
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PreambleCatalog {
-    revision: JsSafeU64,
-    #[serde(rename = "preambles")]
-    _preambles: serde::de::IgnoredAny,
-    #[serde(default, rename = "scriptErrors")]
-    script_errors: BTreeMap<String, String>,
-    #[serde(default, rename = "textErrors")]
-    text_errors: BTreeMap<String, String>,
-}
-
-pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> {
-    let catalog: PreambleCatalog = strict_json::decode(value).ok()?;
-    let items = value["preambles"].as_array()?;
-    if items.len() > PREAMBLE_MAX_COUNT {
-        return None;
-    }
-    let mut preambles = Vec::with_capacity(items.len());
-    let mut ids = HashSet::new();
-    let mut snippet_names = HashSet::new();
-    for item in items {
-        let id = item["id"].as_str()?;
-        let text_error = catalog.text_errors.get(id);
-        let script_error = catalog.script_errors.get(id);
-        if text_error.is_some_and(|e| e.trim().is_empty() || item.get("script").is_some())
-            || script_error.is_some_and(|e| e.trim().is_empty() || item.get("script").is_none())
-        {
-            return None;
-        }
-        let mut preamble = preamble(
-            item,
-            if text_error.is_some() {
-                Body::Unavailable
-            } else {
-                Body::Required
-            },
-            |source| match script_error {
-                Some(reason) => Some(ScriptSource::unavailable(source, reason.clone())),
-                None => stored_script(source),
-            },
-        )?;
-        preamble.definition.text_error = text_error.cloned();
-        if !ids.insert(preamble.id.clone())
-            || preamble
-                .definition
-                .snippet_short_name
-                .as_ref()
-                .is_some_and(|name| !snippet_names.insert(name.clone()))
-        {
-            return None;
-        }
-        preambles.push(preamble);
-    }
-    if !catalog.text_errors.keys().all(|id| ids.contains(id)) {
-        return None;
-    }
-    Some(PreamblesSnapshot {
-        revision: catalog.revision.get(),
-        preambles,
     })
 }
 
@@ -950,39 +876,12 @@ mod tests {
         let wire = json!(snapshot);
         assert_eq!(wire["scriptErrors"], json!({ id: error }));
         assert_eq!(wire["preambles"][0]["script"], source);
-        assert_eq!(normalize_preambles_snapshot(&wire), Some(snapshot));
 
         for blank in ["", " \n"] {
             let mut empty = stored.clone();
             empty["script"] = json!(blank);
             assert!(normalize_stored_preamble(&empty).is_none());
         }
-    }
-
-    #[test]
-    fn catalog_requires_a_closed_header_and_unique_preamble_ids() {
-        let at = "2026-01-01T00:00:00.000Z";
-        let item = json!({"id":"11111111-1111-4111-8111-111111111111", "createdAt":at, "updatedAt":at,
-            "enabled":true,"title":" Synthetic ","content":"Synthetic text","scope":{"type":"global"}});
-        let mut catalog = json!({"revision":2.0,"preambles":[item]});
-        let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
-        assert_eq!(snapshot.revision, 2);
-        assert_eq!(snapshot.preambles[0].definition.title, "Synthetic");
-        catalog["textErrors"] = json!({(snapshot.preambles[0].id.clone()): "Combined limit"});
-        let decoded = normalize_preambles_snapshot(&catalog).unwrap();
-        assert!(decoded.preambles[0].definition.unavailable());
-        assert_eq!(decoded.preambles[0].definition.content, "Synthetic text");
-        for (key, value) in [
-            ("revision", json!(2.5)),
-            ("extra", Value::Null),
-            ("preambles", json!([item, item])),
-        ] {
-            let mut bad = catalog.clone();
-            bad[key] = value;
-            assert!(normalize_preambles_snapshot(&bad).is_none(), "{key}");
-        }
-        catalog["preambles"][0]["id"] = json!("invalid");
-        assert!(normalize_preambles_snapshot(&catalog).is_none());
     }
 
     #[test]

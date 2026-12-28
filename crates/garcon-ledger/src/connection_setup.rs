@@ -256,9 +256,7 @@ fn open_connection_timed(
             timings.measure("schema", || ledger_v4::schema::check_schema(&db))?;
         }
         (LedgerFormat::V4, false) => {
-            timings
-                .measure("autoVacuum", || ledger_v4::schema::prepare_new_file(&db))
-                .map_err(as_error)?;
+            timings.measure("autoVacuum", || prepare_empty_ledger(&mut db))?;
             configure_connection(&db, synchronous, observer, timings)?;
             timings.measure("schema", || ledger_v4::schema::create_schema(&db))?;
         }
@@ -355,6 +353,16 @@ pub(crate) fn restore_checked_out_writer(
             ))
         }
     }
+}
+
+fn prepare_empty_ledger(db: &mut Connection) -> Result<(), StorageError> {
+    let transaction = db.transaction().map_err(StorageError::sqlite)?;
+    ledger_v4::schema::prepare_new_file(&transaction).map_err(StorageError::sqlite)?;
+    transaction.rollback().map_err(StorageError::sqlite)?;
+    if !ledger_v4::reclaims_free_pages(db)? {
+        ledger_v4::schema::prepare_new_file(db).map_err(StorageError::sqlite)?;
+    }
+    Ok(())
 }
 
 fn configure_connection(

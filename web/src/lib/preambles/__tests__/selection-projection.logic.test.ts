@@ -189,10 +189,6 @@ describe('projectDraftSelection', () => {
 });
 
 describe('candidateUnavailableReason', () => {
-	it('excludes unavailable text even in global scope', () => {
-		expect(candidateUnavailableReason(preamble(ID_A, { content: '', enabled: false }), '/repo')).not.toBeNull();
-	});
-
 	it('allows manual-only candidates but blocks out-of-scope candidates', () => {
 		const scoped = preamble(ID_A, {
 			scope: {

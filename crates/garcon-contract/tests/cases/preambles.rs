@@ -37,7 +37,6 @@ fn preambles_cases_match() {
                     Ok(plain(normalize_preamble_definition_input(&value)))
                 }
                 "normalizePreamble" => Ok(plain(normalize_preamble(&value))),
-                "normalizePreamblesSnapshot" => Ok(plain(normalize_preambles_snapshot(&value))),
                 "renderPreambleContent" => {
                     let content = text(function, args.first())?
                         .ok_or_else(|| CaseError::unhandled(function))?;
