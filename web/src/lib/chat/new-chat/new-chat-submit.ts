@@ -1,4 +1,4 @@
-export type PathValidationStatus = 'idle' | 'checking' | 'valid' | 'invalid';
+export type PathValidationStatus = 'idle' | 'checking' | 'valid' | 'invalid' | 'error';
 
 export function canSubmitNewChat(
 	path: string,

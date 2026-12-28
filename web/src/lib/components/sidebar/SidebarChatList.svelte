@@ -2,6 +2,7 @@
 	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import { onMount } from 'svelte';
+	import type { RetryButtonState } from '$lib/components/shared/retry-button-state.svelte.js';
 	import SidebarRunDialog from './SidebarRunDialog.svelte';
 	import { setRunConfirmation, type Confirmation } from './sidebar-run-confirmation';
 	import { createRandomId } from '$lib/utils/random-id.js';
@@ -11,7 +12,8 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import Search from '@lucide/svelte/icons/search';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
-	import { Button } from '$lib/components/ui/button';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
+	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import SidebarVirtualSortableChatList from './SidebarVirtualSortableChatList.svelte';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
@@ -33,6 +35,7 @@
 		isLoading: boolean;
 		chatListStatus: ChatListLoadStatus;
 		chatListError: string | null;
+		retryState?: RetryButtonState;
 		onRetry: () => Promise<void> | void;
 		dockSide?: ChatListDock;
 		isMobile?: boolean;
@@ -60,6 +63,7 @@
 		isLoading,
 		chatListStatus,
 		chatListError,
+		retryState,
 		onRetry,
 		dockSide = 'left',
 		isMobile = false,
@@ -77,8 +81,9 @@
 	}: SidebarChatListProps = $props();
 	let isFiltered = $derived(searchFilter.trim().length > 0);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
+
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
-	let showChatsLoading = $derived((isLoading || chatListStatus === 'loading') && !hasVisibleRows);
+	let showChatsLoading = $derived((isLoading || chatListStatus === 'loading') && !hasVisibleRows && !hasListError);
 	let showCombinedEmpty = $derived(isFiltered && workflowControls !== undefined);
 	const appShell = getAppShell();
 	let pending = $state.raw<Confirmation | null>(null);
@@ -99,19 +104,6 @@
 		}),
 	);
 </script>
-
-{#snippet listRetry()}
-	<Button
-		variant="outline"
-		size="sm"
-		class="shrink-0"
-		disabled={isLoading}
-		data-sidebar-list-retry
-		onclick={() => void onRetry()}
-	>
-		{m.common_retry()}
-	</Button>
-{/snippet}
 
 {#if showChatsLoading}
 	<div class="flex h-full items-center justify-center px-4">
@@ -144,7 +136,13 @@
 				{#if chatListError}
 					<p class="mb-4 break-words text-sm text-muted-foreground">{chatListError}</p>
 				{/if}
-				{@render listRetry()}
+				<RetryButton
+					state={retryState}
+					retrying={isLoading}
+					{onRetry}
+					class={buttonVariants({ variant: 'outline', size: 'sm', className: 'shrink-0' })}
+					data-sidebar-list-retry
+				/>
 			</div>
 		</div>
 	{:else if !hasVisibleRows}

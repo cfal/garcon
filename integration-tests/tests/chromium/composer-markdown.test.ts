@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { expect as browserExpect, type Page } from "playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withChromiumFixture } from "../../support/chromium-fixture.js";
+import { authenticateChromiumContext, withChromiumFixture } from "../../support/chromium-fixture.js";
 import type { SnippetsSnapshot } from "../../../contract/snippets.js";
 
 const table =
@@ -773,6 +773,117 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
     },
   );
 }, 180_000);
+
+test("coarse primary pointer switches keep ProseMirror identity and focus across empty and populated chats", async () => {
+  await withChromiumFixture(
+    "composer-coarse-focus-switch",
+    async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }) => {
+      const ids = [integration.newChatId(), integration.newChatId()];
+      for (const [index, chatId] of ids.entries()) {
+        const turn = await integration.client.startDirectChat({
+          chatId,
+          content: `Synthetic coarse focus switch ${index}`,
+          projectPath: integration.dirs.project,
+          agent: integration.directAgents.anthropic,
+        });
+        await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+        await integration.client.waitForProcessing(chatId, false);
+      }
+
+      const touchContext = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        hasTouch: true,
+        serviceWorkers: "block",
+      });
+      watchBrowserErrors(touchContext);
+      try {
+        await authenticateChromiumContext(touchContext, integration);
+        await touchContext.addInitScript(() => {
+          if (location.hostname !== '127.0.0.1') return;
+          if (!globalThis.localStorage.getItem('pref_local_settings')) {
+            globalThis.localStorage.setItem(
+              'pref_local_settings',
+              JSON.stringify({ allowDirectChats: true, composerInputMode: 'formatted' }),
+            );
+          }
+        });
+        const touchPage = await touchContext.newPage();
+        touchPage.setDefaultTimeout(20_000);
+        await touchPage.goto(`${integration.garcon.baseUrl}/chat/${ids[0]}`);
+        const editor = touchPage.getByRole("textbox", { name: "Formatted message" });
+        await browserExpect(editor).toBeVisible();
+        expect(
+          await touchPage.evaluate(() => matchMedia("(pointer: coarse)").matches),
+        ).toBe(true);
+
+        await editor.click();
+        await touchPage.keyboard.type("Alpha draft");
+        await browserExpect(editor).toBeFocused();
+        await browserExpect(
+          touchPage.locator("[data-composer-plain-input]"),
+        ).toHaveValue("Alpha draft");
+
+        const editorHandle = await editor.elementHandle();
+        if (!editorHandle) throw new Error("Expected ProseMirror ElementHandle");
+        const focusLosses = await touchPage.evaluateHandle(() => ({ count: 0 }));
+        await editorHandle.evaluate((element, tracker) => {
+          element.addEventListener("blur", () => {
+            tracker.count += 1;
+          });
+          element.addEventListener("focusout", () => {
+            tracker.count += 1;
+          });
+        }, focusLosses);
+
+        const tapChat = async (id: string) => {
+          const button = touchPage
+            .locator(`[data-sidebar-virtual-row="${id}"]`)
+            .locator("button")
+            .first();
+          await browserExpect(button).toBeVisible();
+          await button.tap();
+          await touchPage.waitForURL(`**/chat/${id}`);
+        };
+
+        for (const id of [ids[1], ids[0], ids[1], ids[0]]) {
+          await tapChat(id);
+          await browserExpect(editor).toBeVisible();
+          await browserExpect(editor).toBeFocused();
+          await touchPage.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => resolve()),
+              ),
+          );
+          expect(
+            await editorHandle.evaluate(
+              (element) =>
+                element === document.querySelector("[data-composer] .ProseMirror"),
+            ),
+          ).toBe(true);
+          expect(
+            await editorHandle.evaluate(
+              (element) => document.activeElement === element,
+            ),
+          ).toBe(true);
+          expect(await focusLosses.evaluate((tracker) => tracker.count)).toBe(0);
+          if (id === ids[0]) {
+            await browserExpect(editor).toContainText("Alpha draft");
+          } else {
+            await browserExpect(editor.locator("p.is-editor-empty")).toHaveCount(1);
+          }
+        }
+
+        expect(await focusLosses.evaluate((tracker) => tracker.count)).toBe(0);
+        await focusLosses.dispose();
+        await editorHandle.dispose();
+        assertNoBrowserErrors();
+      } finally {
+        await touchContext.close();
+      }
+    },
+  );
+});
 
 test("formatted newline intent escapes containers under either submission preference", async () => {
   await withChromiumFixture("composer-newline", async ({ page, context, integration, assertNoBrowserErrors }) => {

@@ -1,7 +1,18 @@
 import { COMPOSER_STATUS_BAR_DEFAULTS } from './composer-status-bar.js';
 import type { ComposerInputMode } from './markdown-input.js';
 import { normalizeSnippetTrigger } from './snippet-trigger.js';
-import { booleanPreference, type PreferenceDefinition } from '$lib/utils/preference-definition.js';
+import {
+	booleanPreference,
+	choicePreference,
+	type PreferenceDefinition,
+} from '$lib/utils/preference-definition.js';
+
+const MOBILE_SEND_KEY_VALUES = ['none', 'shift-enter', 'enter'] as const;
+export type MobileSendKey = (typeof MOBILE_SEND_KEY_VALUES)[number];
+
+export function isMobileSendKey(value: unknown): value is MobileSendKey {
+	return typeof value === 'string' && (MOBILE_SEND_KEY_VALUES as readonly string[]).includes(value);
+}
 
 export const COMPOSER_PREFERENCE_DEFINITIONS = [
 	booleanPreference(
@@ -23,6 +34,7 @@ export const COMPOSER_PREFERENCE_DEFINITIONS = [
 		parse: (value: unknown): ComposerInputMode => (value === 'source' ? 'source' : 'formatted'),
 	} satisfies PreferenceDefinition<'composerInputMode', ComposerInputMode>,
 	booleanPreference('sendByShiftEnter', false),
+	choicePreference('mobileSendKey', isMobileSendKey, 'none'),
 	booleanPreference('steerWithCtrlEnter', true),
 	{
 		key: 'snippetTrigger',

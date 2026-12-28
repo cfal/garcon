@@ -14,50 +14,76 @@ export function withDefaultTimeout(options: ApiFetchOptions | undefined, timeout
 	return options?.timeoutMs === undefined ? { ...options, timeoutMs } : options;
 }
 
-function withTimeout(
-	options: RequestInit,
-	timeoutMs: number | null = DEFAULT_TIMEOUT_MS,
-): RequestInit {
-	if (timeoutMs === null) return options;
-	const timeoutSignal = AbortSignal.timeout(timeoutMs);
-	const callerSignal = options.signal;
-	return {
-		...options,
-		signal: callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal,
-	};
+interface RequestSignals {
+	callerSignal: AbortSignal | null | undefined;
+	timeoutSignal: AbortSignal | null;
+}
+
+const responseSignals = new WeakMap<Response, RequestSignals>();
+
+function classifyRequestAbort(error: unknown, signals?: RequestSignals): never {
+	if (signals?.callerSignal?.aborted) throw error;
+	if (signals?.timeoutSignal?.aborted) {
+		const reason: unknown = signals.timeoutSignal.reason;
+		if (reason instanceof DOMException && reason.name === 'TimeoutError') throw reason;
+		throw new DOMException('Request timed out', 'TimeoutError');
+	}
+	if (error instanceof DOMException && error.name === 'AbortError')
+		throw new DOMException('Connection interrupted', 'NetworkError');
+	throw error;
+}
+
+export async function publicApiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
+	const { timeoutMs = DEFAULT_TIMEOUT_MS, ...init } = options;
+	const callerSignal = init.signal;
+	const timeoutSignal = timeoutMs === null ? null : AbortSignal.timeout(timeoutMs);
+	if (timeoutSignal) init.signal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
+	const signals = { callerSignal, timeoutSignal };
+	try {
+		const response = await globalThis.fetch(appPath(url), init);
+		responseSignals.set(response, signals);
+		return response;
+	} catch (error) {
+		classifyRequestAbort(error, signals);
+	}
+}
+
+async function readResponseBody<T>(response: Response, read: () => Promise<T>): Promise<T> {
+	try {
+		return await read();
+	} catch (error) {
+		classifyRequestAbort(error, responseSignals.get(response));
+	}
+}
+
+export function readResponseJson<T>(response: Response): Promise<T> {
+	return readResponseBody(response, () => response.json() as Promise<T>);
+}
+
+export function readResponseText(response: Response): Promise<string> {
+	return readResponseBody(response, () => response.text());
+}
+
+export function readResponseBlob(response: Response): Promise<Blob> {
+	return readResponseBody(response, () => response.blob());
 }
 
 export async function apiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
 	if (!canDispatchAuthenticated())
 		throw new ApiError(401, 'Sign in to continue.', 'AUTH_SESSION_INVALID');
-	const { timeoutMs, ...fetchOptions } = options;
 	const token = getAuthToken();
 
-	const headers = new Headers(fetchOptions.headers);
-	if (fetchOptions.body != null && !(fetchOptions.body instanceof FormData) && !headers.has('Content-Type')) {
+	const headers = new Headers(options.headers);
+	if (options.body != null && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
 	}
 	if (token && !headers.has('Authorization')) {
 		headers.set('Authorization', `Bearer ${token}`);
 	}
 
-	const response = await globalThis.fetch(
-		appPath(url),
-		withTimeout(
-			{
-				...fetchOptions,
-				headers,
-			},
-			timeoutMs,
-		),
-	);
+	const response = await publicApiFetch(url, { ...options, headers });
 	responseTokens.set(response, headers.get('Authorization')?.replace(/^Bearer /, '') ?? null);
 	return response;
-}
-
-export function publicApiFetch(url: string, options: ApiFetchOptions = {}): Promise<Response> {
-	const { timeoutMs, ...fetchOptions } = options;
-	return globalThis.fetch(appPath(url), withTimeout(fetchOptions, timeoutMs));
 }
 
 export class ApiError extends Error {
@@ -144,7 +170,7 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 		let retryable = false;
 		let payload: unknown;
 		try {
-			const body = (await response.json()) as unknown;
+			const body = await readResponseJson<unknown>(response);
 			payload = body;
 			if (isHttpErrorResponse(body)) {
 				message = body.error;
@@ -156,13 +182,14 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 				if (hasErrorCode(body.errorCode)) errorCode = body.errorCode;
 				if (typeof body.details === 'string') details = body.details;
 			}
-		} catch {
+		} catch (error) {
+			if (responseSignals.get(response)?.callerSignal?.aborted || error instanceof DOMException) throw error;
 		}
 		if (responseTokens.has(response))
 			notifyAuthRejection(responseTokens.get(response) ?? null, errorCode);
 		throw new ApiError(response.status, message, errorCode, details, retryable, payload);
 	}
-	return response.json() as Promise<T>;
+	return readResponseJson<T>(response);
 }
 
 export async function apiGet<T>(url: string, options?: ApiFetchOptions): Promise<T> {

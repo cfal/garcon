@@ -7,7 +7,9 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,6 +28,7 @@ let processThreadId: string | null = null;
 let processTurnId: string | null = null;
 let interruptedTurnId: string | null = null;
 let buffered = '';
+const codexHome = resolveFakeCodexHome();
 
 const routingControlPoll = routingControlDirectory
   ? setInterval(() => {
@@ -62,8 +65,8 @@ function respond(line: string): void {
   }
   if (request.method === 'initialize') {
     write(request.id, {
-      userAgent: 'garcon/0.179.0 (synthetic)',
-      codexHome: process.env.CODEX_HOME ?? '',
+      userAgent: 'garcon/0.180.0 (synthetic)',
+      codexHome,
       platformFamily: 'unix',
       platformOs: 'linux',
     });
@@ -175,14 +178,9 @@ function respond(line: string): void {
 }
 
 function startThread(id: number, params: Record<string, unknown> | undefined): void {
-  const codexHome = process.env.CODEX_HOME;
-  if (!codexHome) {
-    writeError(id, -32602, 'CODEX_HOME is required');
-    return;
-  }
-
   const now = new Date();
   const threadId = randomUUID();
+  const modelProvider = selectedModelProvider(params);
   const nativeDirectory = join(
     codexHome,
     'sessions',
@@ -206,7 +204,7 @@ function startThread(id: number, params: Record<string, unknown> | undefined): v
         originator: 'garcon-integration',
         cli_version: '0.144.6',
         source: 'vscode',
-        model_provider: 'openai',
+        model_provider: modelProvider,
         history_mode: params?.historyMode === 'paginated' ? 'paginated' : 'legacy',
         ...(params?.historyMode === 'paginated' ? { history_base: null } : {}),
       },
@@ -216,10 +214,11 @@ function startThread(id: number, params: Record<string, unknown> | undefined): v
   startedThreads.set(threadId, nativePath);
   processRole = 'started';
   processThreadId = threadId;
+  recordThreadStart(threadId, modelProvider);
   write(id, {
     thread: { id: threadId, path: nativePath },
     model: typeof params?.model === 'string' ? params.model : 'gpt',
-    modelProvider: 'openai',
+    modelProvider,
     serviceTier: null,
     cwd,
   });
@@ -752,6 +751,58 @@ function outputText(value: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value);
 }
 
+function resolveFakeCodexHome(): string {
+  const configured = process.env.CODEX_HOME;
+  if (!configured) return join(process.env.HOME ?? '', '.codex');
+  const quoted = JSON.stringify(configured);
+  let info: ReturnType<typeof statSync>;
+  try {
+    info = statSync(configured);
+  } catch (error) {
+    const message = (error as { code?: string } | null)?.code === 'ENOENT'
+      ? `CODEX_HOME points to ${quoted}, but that path does not exist`
+      : `failed to read CODEX_HOME ${quoted}: ${error instanceof Error ? error.message : String(error)}`;
+    process.stderr.write(`${message}\n`);
+    process.exit(1);
+  }
+  if (!info.isDirectory()) {
+    process.stderr.write(`CODEX_HOME points to ${quoted}, but that path is not a directory\n`);
+    process.exit(1);
+  }
+  return realpathSync(configured);
+}
+
+function selectedModelProvider(params: Record<string, unknown> | undefined): string {
+  const fromParams = recordValue(params?.config)?.model_provider;
+  if (typeof fromParams === 'string' && fromParams) return fromParams;
+  const args = process.argv.slice(2);
+  for (let index = args.length - 1; index >= 0; index--) {
+    if (args[index] !== '--config') continue;
+    const entry = args[index + 1] ?? '';
+    if (!entry.startsWith('model_provider=')) continue;
+    const value = entry.slice('model_provider='.length).trim();
+    if (value.startsWith('"')) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (typeof parsed === 'string' && parsed) return parsed;
+      } catch {}
+    }
+    if (value) return value;
+  }
+  return 'openai';
+}
+
+function recordThreadStart(threadId: string, modelProvider: string): void {
+  const logPath = process.env.INTEGRATION_CODEX_THREAD_STARTS_LOG;
+  if (!logPath) return;
+  appendFileSync(logPath, `${JSON.stringify({
+    threadId,
+    hasCodexHome: process.env.CODEX_HOME !== undefined,
+    codexHome: process.env.CODEX_HOME ?? null,
+    modelProvider,
+  })}\n`);
+}
+
 function recordValue(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -768,8 +819,6 @@ function stringValue(value: unknown): string | null {
 
 function codexDiscoveryMode(): 'normal' | 'miss' | 'error' {
   if (process.env.INTEGRATION_CODEX_DISCOVERY_CONTROL !== '1') return 'normal';
-  const codexHome = process.env.CODEX_HOME;
-  if (!codexHome) return 'normal';
   try {
     const mode = readFileSync(join(codexHome, 'integration-discovery-mode'), 'utf8').trim();
     return mode === 'miss' || mode === 'error' ? mode : 'normal';
@@ -779,8 +828,6 @@ function codexDiscoveryMode(): 'normal' | 'miss' | 'error' {
 }
 
 function discoverCodexThreads(): Array<{ id: string; path: string }> {
-  const codexHome = process.env.CODEX_HOME;
-  if (!codexHome) return [];
   const files: Array<{ id: string; path: string }> = [];
   collectRolloutFiles(join(codexHome, 'sessions'), files);
   return files.flatMap((candidate) => {

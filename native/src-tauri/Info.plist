@@ -7,6 +7,15 @@
       <key>NSAllowsArbitraryLoadsInWebContent</key>
       <true/>
     </dict>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+      <key>UIApplicationSupportsMultipleScenes</key>
+      <false/>
+    </dict>
+    <key>UIApplicationSupportsIndirectInputEvents</key>
+    <true/>
     <key>UIRequiresFullScreen</key>
     <false/>
     <key>UISupportedInterfaceOrientations~ipad</key>

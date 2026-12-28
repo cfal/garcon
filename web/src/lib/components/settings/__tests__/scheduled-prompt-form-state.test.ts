@@ -184,7 +184,7 @@ describe('ScheduledPromptFormState', () => {
 			await initializing;
 			expect(form.startup.validationStatus).toBe(status);
 			await vi.advanceTimersByTimeAsync(300);
-			expect(validate).toHaveBeenCalledExactlyOnceWith('/local/selected', { executorId: 'local' });
+			expect(validate).toHaveBeenCalledExactlyOnceWith('/local/selected', { executorId: 'local', signal: expect.any(AbortSignal) });
 			validation.resolve({ valid: true });
 			await vi.advanceTimersByTimeAsync(0);
 			expect(form.startup.validationStatus).toBe('valid');

@@ -16,6 +16,7 @@
 
 <Dialog.Root {open} requestClose={onClose}>
 	<Dialog.Content
+		layout="sheet"
 		data-search-dialog-content
 		class={SIDEBAR_SEARCH_DIALOG_CONTENT_CLASS}
 		showCloseButton={false}

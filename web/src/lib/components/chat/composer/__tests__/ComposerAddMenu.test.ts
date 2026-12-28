@@ -47,6 +47,6 @@ describe('ComposerAddMenu', () => {
 		const menu = screen.getByRole('menu');
 		expect(menu.getAttribute('data-side')).toBe('top');
 		expect(menu.classList.contains('w-64')).toBe(true);
-		expect(menu.classList.contains('max-w-[calc(100vw-1rem)]')).toBe(true);
+		expect(menu.classList.contains('max-w-[calc(var(--app-width,100vw)-1rem)]')).toBe(true);
 	});
 });

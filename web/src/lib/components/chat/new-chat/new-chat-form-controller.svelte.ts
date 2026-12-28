@@ -1,3 +1,4 @@
+import { mountPathValidationRecovery } from '$lib/chat/new-chat/new-chat-path-recovery.svelte.js';
 import { tick, untrack } from 'svelte';
 import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
@@ -35,11 +36,16 @@ import * as m from '$lib/paraglide/messages.js';
 import { NewChatComposerState } from './new-chat-composer-state.svelte.js';
 
 export interface NewChatFormControllerOptions {
+	readonly getWsLastConnectedAt?: () => number | null;
 	readonly localSettings: Pick<
 		LocalSettingsStore,
-		'allowDirectChats' | 'sendByShiftEnter' | 'composerInputMode' | 'snippetTrigger'
+		| 'allowDirectChats'
+		| 'sendByShiftEnter'
+		| 'mobileSendKey'
+		| 'composerInputMode'
+		| 'snippetTrigger'
 	>;
-	readonly appShell: Pick<AppShellStore, 'isMobile' | 'openSnippets'>;
+	readonly appShell: Pick<AppShellStore, 'isMobile' | 'keyboardHeight' | 'openSnippets'>;
 	readonly modelCatalog: ModelCatalogStore;
 	readonly executors: ExecutorsStore;
 	readonly remoteSettings: RemoteSettingsStore;
@@ -112,9 +118,14 @@ export class NewChatFormController {
 				form.validateChangedPath();
 			});
 		});
-		return executors.onChanged(() => {
+		const stopRecovery = mountPathValidationRecovery(() => form, this.#options.getWsLastConnectedAt);
+		const unsubscribe = executors.onChanged(() => {
 			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
 		});
+		return () => {
+			stopRecovery();
+			unsubscribe();
+		};
 	}
 
 	dispose(): void {
@@ -189,12 +200,15 @@ export class NewChatFormController {
 	}
 
 	pressPromptKey(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		const submitOnEnter =
 			event.key === 'Enter' &&
 			resolveComposerKeydownAction(event, {
 				sendByShiftEnter: this.#options.localSettings.sendByShiftEnter,
+				mobileSendKey: this.#options.localSettings.mobileSendKey,
 				steerWithCtrlEnter: false,
 				isMobile: this.isMobile,
+				softKeyboardVisible: this.#options.appShell.keyboardHeight > 0,
 			}) === 'submit';
 		if (this.composer.transformPending) {
 			if (submitOnEnter) event.preventDefault();

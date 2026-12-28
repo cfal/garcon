@@ -358,6 +358,7 @@ describe('PromptComposer focus', () => {
 		});
 		const input = screen.getByRole('textbox');
 		await fireEvent.input(input, { target: { value: 'start' } });
+		expect(screen.getByText('Worker is unavailable.')).toBeTruthy();
 		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
 		expect(send.disabled).toBe(true);
 		await fireEvent.click(send);
@@ -487,6 +488,91 @@ describe('PromptComposer focus', () => {
 		expect(screen.getByRole('textbox')).toBe(textarea);
 		expect(textarea.value).toBe('Synthetic preserved draft');
 		await expectComposerFocus(textarea);
+	});
+
+	it('refreshes the startup executor and escalates slow loading to a re-pressable retry', async () => {
+		vi.useFakeTimers();
+		try {
+			const catalog = conversationalCatalog();
+			catalog.lastValidatedAt = Date.now();
+			const remote = catalog.forExecutor(remoteExecutor.id);
+			remote.invalidate();
+			remote.isRefreshing = true;
+			vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+			const refresh = vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+			const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+			render(PromptComposerTestHost, {
+				selectedStatus: 'draft', catalog, executors: [localExecutor, remoteExecutor],
+				startup: {
+					executorId: remoteExecutor.id, agentId: 'claude', model: 'opus',
+					permissionMode: 'default', thinkingMode: 'none', firstMessage: '',
+					agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+				},
+			});
+			const send = screen.getByRole('button', { name: 'Loading models...' });
+			await vi.advanceTimersByTimeAsync(349);
+			expect(refresh).toHaveBeenCalled();
+			expect(send.querySelector('.animate-spin')).toBeNull();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(send.querySelector('.animate-spin')).toBeTruthy();
+			expect(send.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(3_649);
+			expect(screen.queryByText('Loading models...')).toBeNull();
+			await vi.advanceTimersByTimeAsync(1);
+			const button = screen.getByRole('button', { name: 'Retry' });
+			expect(button.hasAttribute('aria-busy')).toBe(false);
+			await fireEvent.click(button);
+			expect(button.textContent?.trim()).toBe('Retrying...');
+			expect(button.getAttribute('aria-busy')).toBe('true');
+			expect(button).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(button.textContent?.trim()).toBe('Retry');
+			expect(button).toHaveProperty('disabled', false);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+			remote.lastValidatedAt = Date.now();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(screen.queryByText('Loading models...')).toBeNull();
+			expect(send.hasAttribute('aria-busy')).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(['request-failed', 'missing'])('retries both catalog and project after %s', async failure => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		remote.error = 'Catalog failed';
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget): Promise<ProjectResolutionResponse> => {
+			if (failure === 'request-failed') throw new Error('Project failed');
+			return { target, resolution: { kind: 'unavailable', reason: 'not-found' } };
+		});
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			catalog, fetchProjectResolution,
+		});
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '/' } });
+		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());
+		await screen.findByText(failure === 'missing' ? 'Project folder unavailable' : 'Catalog failed');
+		fetchProjectResolution.mockReturnValue(new Promise(() => {}));
+		retry.mockReturnValue(new Promise(() => {}));
+		vi.useFakeTimers();
+		try {
+			const button = screen.getByRole('button', { name: 'Retry' });
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledOnce();
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(2_000);
+			await fireEvent.click(button);
+			expect(retry).toHaveBeenCalledTimes(2);
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('loads a cold remote catalog and blocks click and Enter until it is validated, including reconnect', async () => {
@@ -659,7 +745,7 @@ describe('PromptComposer focus', () => {
 		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-				onRetryCatalog: expect.any(Function),
+				onRetry: expect.any(Function),
 			}),
 		);
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(
@@ -1034,6 +1120,96 @@ describe('PromptComposer focus', () => {
 		expect(onsubmit).not.toHaveBeenCalled();
 	});
 
+	it('changes writing assistance only while a native hardware keyboard is connected', async () => {
+		let update!: (connected: boolean) => void;
+		window.__GARCON_NATIVE__ = { version: 1, requestServerChooser() {}, keyboard: {
+			setSteerShortcutActive() {},
+			subscribeEnvironment(listener) {
+				update = hardwareConnected => listener({ hardwareConnected, softwareHeight: 0 });
+				return () => {};
+			},
+		} };
+		render(PromptComposerTestHost);
+		const editor = screen.getByRole('textbox');
+		const attributes = () => ['autocorrect', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
+		const defaults = attributes();
+		update(true);
+		await waitFor(() => expect(attributes()).toEqual(['off', 'false', 'false']));
+		update(false);
+		await waitFor(() => expect(attributes()).toEqual(defaults));
+	});
+
+	it.each([true, false])('deduplicates Ctrl+Enter with native first=%s', async nativeFirst => {
+		mockNativeKeyboard();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, { onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Draft', 5);
+		textarea.focus();
+		const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+		if (nativeFirst) dispatchNativeSteer();
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		if (!nativeFirst) dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+		now.mockReturnValue(150);
+		dispatchNativeSteer();
+		expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(2);
+		now.mockRestore();
+	});
+
+	it('pairs only admitted shortcuts one to one across native and DOM bursts', async () => {
+		mockNativeKeyboard();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, { onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		textarea.focus();
+		const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+		const enter = () => fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		try {
+			dispatchNativeSteer();
+			expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+			await inputAtCaret(textarea, 'Draft', 5);
+			now.mockReturnValue(110);
+			await enter();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+			now.mockReturnValue(200);
+			dispatchNativeSteer();
+			dispatchNativeSteer();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(3);
+			await enter();
+			await enter();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(3);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
+	it('preserves rapid same-source presses and Cmd+Enter on native hosts', async () => {
+		mockNativeKeyboard();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, { onSteerPreferredSubmit });
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Draft', 5);
+		textarea.focus();
+		const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+		try {
+			await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+			now.mockReturnValue(110);
+			await fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
+			await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(3);
+			dispatchNativeSteer();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(3);
+			dispatchNativeSteer();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(3);
+			dispatchNativeSteer();
+			dispatchNativeSteer();
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(5);
+		} finally {
+			now.mockRestore();
+		}
+	});
+
 	it('routes the native steering action through the focused composer', async () => {
 		const onsubmit = vi.fn();
 		const onSteerPreferredSubmit = vi.fn();
@@ -1183,6 +1359,143 @@ describe('PromptComposer focus', () => {
 		await waitFor(() => expect(setSteerShortcutActive).toHaveBeenLastCalledWith(false));
 		dispatchNativeSteer();
 		expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ steerWithCtrlEnter: true, steers: true },
+		{ steerWithCtrlEnter: false, steers: false },
+	])(
+		'routes Cmd+Enter by steering preference ($steerWithCtrlEnter)',
+		async ({ steerWithCtrlEnter, steers }) => {
+			const onsubmit = vi.fn();
+			const onSteerPreferredSubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				steerWithCtrlEnter,
+				onsubmit,
+				onSteerPreferredSubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Steer or send from Cmd' } });
+			const event = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				metaKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+
+			textarea.dispatchEvent(event);
+
+			expect(event.defaultPrevented).toBe(true);
+			expect(onSteerPreferredSubmit).toHaveBeenCalledTimes(steers ? 1 : 0);
+			expect(onsubmit).toHaveBeenCalledTimes(steers ? 0 : 1);
+		},
+	);
+
+	describe('mobile layout composer shortcuts', () => {
+		it('keeps Enter and Shift+Enter as newline by default while Cmd+Enter steers and Send button submits', async () => {
+			const onsubmit = vi.fn();
+			const onSteerPreferredSubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				isMobile: true,
+				sendByShiftEnter: true,
+				mobileSendKey: 'none',
+				onsubmit,
+				onSteerPreferredSubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Narrow window draft' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true);
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
+			expect(onSteerPreferredSubmit).toHaveBeenCalledOnce();
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('sends hardware Shift+Enter for shift-enter and guards software keyboard Return', async () => {
+			const onsubmit = vi.fn();
+			const { rerender } = render(PromptComposerTestHost, {
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'iPhone software Return' } });
+
+			const autoCapitalReturn = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+			textarea.dispatchEvent(autoCapitalReturn);
+			expect(autoCapitalReturn.defaultPrevented).toBe(false);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await rerender({
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				keyboardHeight: 0,
+				onsubmit,
+			});
+			const hardwareShiftEnter = new KeyboardEvent('keydown', {
+				key: 'Enter',
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			});
+			textarea.dispatchEvent(hardwareShiftEnter);
+			expect(hardwareShiftEnter.defaultPrevented).toBe(true);
+			expect(onsubmit).toHaveBeenCalledOnce();
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter' })).toBe(true);
+		});
+
+		it('sends on Enter and leaves Shift+Enter newline when mobileSendKey is enter', async () => {
+			const onsubmit = vi.fn();
+			render(PromptComposerTestHost, {
+				isMobile: true,
+				mobileSendKey: 'enter',
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Mobile Enter send' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })).toBe(false);
+			expect(onsubmit).toHaveBeenCalledOnce();
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
+
+		it('guards auto-capitalized Shift+Enter on wide iPad desktop layout while keyboard is open', async () => {
+			const onsubmit = vi.fn();
+			const { rerender } = render(PromptComposerTestHost, {
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight: 340,
+				onsubmit,
+			});
+			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+			await fireEvent.input(textarea, { target: { value: 'Wide iPad docked keyboard' } });
+
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(true);
+			expect(onsubmit).not.toHaveBeenCalled();
+
+			await rerender({
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight: 0,
+				onsubmit,
+			});
+			expect(await fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true })).toBe(false);
+			expect(onsubmit).toHaveBeenCalledOnce();
+		});
 	});
 
 	it('applies the shared submit gate before Ctrl+Enter steering', async () => {
@@ -2869,7 +3182,7 @@ describe('PromptComposer focus', () => {
 	});
 
 	it.each(['missing', 'request-failed'])(
-		'prioritizes executor, project (%s), then catalog notices across disconnect and recovery without losing the draft',
+		'prioritizes executor and distinguishes project (%s) from catalog notices across disconnect and recovery without losing the draft',
 		async (failure) => {
 			const catalog = conversationalCatalog();
 			const remote = catalog.forExecutor(remoteExecutor.id);
@@ -2898,8 +3211,14 @@ describe('PromptComposer focus', () => {
 			});
 			const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 			await fireEvent.input(textarea, { target: { value: '/synthetic-preserved-draft' } });
-			await screen.findByText('Project folder unavailable');
-			expect(screen.queryByText('Synthetic catalog failure')).toBeNull();
+			await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledOnce());
+			if (failure === 'missing') {
+				await screen.findByText('Project folder unavailable');
+				expect(screen.queryByText('Synthetic catalog failure')).toBeNull();
+			} else {
+				await screen.findByText('Synthetic catalog failure');
+				expect(screen.queryByText('Project folder unavailable')).toBeNull();
+			}
 			expect(screen.queryByRole('listbox')).toBeNull();
 			component.applyExecutors([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
 			await screen.findByText('Worker is unavailable.');
@@ -2957,6 +3276,29 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
+	it.each(['@', '/'])('keeps the %s menu hidden during a hung project retry', async trigger => {
+		const fetchProjectResolution = vi.fn()
+			.mockRejectedValueOnce(new Error('Project check interrupted'))
+			.mockImplementation(() => new Promise(() => {}));
+		render(PromptComposerTestHost, { fetchProjectResolution });
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger } });
+		await screen.findByText('Project check interrupted');
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+			const retry = screen.getByRole('button', { name: 'Retrying...' });
+			expect(retry).toHaveProperty('disabled', true);
+			await fireEvent.input(screen.getByRole('textbox'), { target: { value: trigger + 'a' } });
+			await vi.advanceTimersByTimeAsync(2_000);
+			expect(screen.queryByRole('listbox')).toBeNull();
+			expect(screen.getByText('Project check interrupted')).toBeTruthy();
+			await fireEvent.click(retry);
+			expect(fetchProjectResolution).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('keeps the durable chat folder action off an unavailable handoff destination', async () => {
 		const onChooseProjectFolder = vi.fn();
 		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
@@ -3003,7 +3345,7 @@ describe('PromptComposer focus', () => {
 
 		await rendered.rerender({ ...props, selectedChatId: 'notice-chat-two' });
 		const requestsBeforeRetry = fetchProjectResolution.mock.calls.length;
-		firstNotice.onRetryProject();
+		firstNotice.onRetry();
 		expect(fetchProjectResolution).toHaveBeenCalledTimes(requestsBeforeRetry);
 		firstNotice.onChooseProjectFolder?.();
 		expect(onChooseProjectFolder).toHaveBeenCalledWith('notice-chat-one');

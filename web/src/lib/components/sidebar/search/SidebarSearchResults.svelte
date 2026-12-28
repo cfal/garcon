@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { observeTypographyScale } from '$lib/theme/typography.js';
+	import { observeDisplayMetrics } from '$lib/theme/display-scale.js';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import * as m from '$lib/paraglide/messages.js';
 	import { FixedVirtualWindow } from '$lib/components/virtual/fixed-virtual-window.svelte';
@@ -64,12 +65,24 @@
 	}: SidebarSearchResultsProps = $props();
 
 	let interfaceScale = $state(1);
+	let uiScale = $state(1);
+	let densityScale = $state(1);
 	$effect(() =>
 		observeTypographyScale(document, 'interface', (scale) => {
 			interfaceScale = scale;
 		}),
 	);
-	const rowHeight = $derived(Math.ceil(SEARCH_RESULT_ROW_HEIGHT * Math.max(1, interfaceScale)));
+	$effect(() =>
+		observeDisplayMetrics(document, (metrics) => {
+			uiScale = metrics.uiScale;
+			densityScale = metrics.densityScale;
+		}),
+	);
+	const rowHeight = $derived(
+		Math.ceil(
+			(SEARCH_RESULT_ROW_HEIGHT - 30 + 30 * densityScale) * Math.max(1, interfaceScale) * uiScale,
+		),
+	);
 	let previousRowHeight = SEARCH_RESULT_ROW_HEIGHT;
 	let viewportRef = $state<HTMLElement | null>(null);
 	let sentinelRef = $state<HTMLElement | null>(null);

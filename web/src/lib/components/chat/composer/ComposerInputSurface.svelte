@@ -11,6 +11,8 @@
 		busy,
 		sourceReadOnly,
 		visible,
+		disableAutocorrect = false,
+		pendingSwitch = false,
 		text,
 		textarea = $bindable(),
 		controller,
@@ -27,6 +29,8 @@
 		busy: boolean;
 		sourceReadOnly: boolean;
 		visible: boolean;
+		disableAutocorrect?: boolean;
+		pendingSwitch?: boolean;
 		text: string;
 		textarea: HTMLTextAreaElement | undefined;
 		controller: PromptComposerMarkdownController;
@@ -39,7 +43,10 @@
 		allowFileMentions?: boolean;
 	} = $props();
 	const sourceVisible = $derived(visible && !draft);
-	const contentSizing = contentSizedTextarea(() => text, () => sourceVisible);
+	const contentSizing = contentSizedTextarea(
+		() => text,
+		() => sourceVisible,
+	);
 </script>
 
 <div
@@ -50,34 +57,42 @@
 	{#if draft}
 		<LazyContent load={loadComposerMarkdownEditor}>
 			{#snippet children(MarkdownEditor)}
-				{#key draft.document}
-					<MarkdownEditor
-						document={draft.document}
-						sources={draft.sources}
-						selection={draft.selection}
-						selectionMarks={draft.selectionMarks}
-						readOnly={disabled || busy}
-						{placeholder}
-						{allowFileMentions}
-						snippetTrigger={controller.snippetTrigger}
-						{onComposerKeydown}
-						{onCompletionKeydown}
-						onChange={(text) => controller.change(text)}
-						onSourceAction={(text, caret) => controller.plain(text, caret)}
-						onSnippet={(text, caret) => controller.snippet(text, caret)}
-						onReady={(target) => controller.focus(target)}
-						onMention={(mention) => controller.mention(mention)}
-						onLargePaste={(request) => void controller.pasteSource(request)}
-						onMarkdownPaste={(source, caret, apply) =>
-							void controller.pasteMarkdown(source, caret, apply)}
-						onOverflow={(source) => controller.overflow(source)}
-					/>
-				{/key}
+				<MarkdownEditor
+					{disableAutocorrect}
+					document={draft.document}
+					sources={draft.sources}
+					selection={draft.selection}
+					selectionMarks={draft.selectionMarks}
+					readOnly={disabled || busy}
+					{pendingSwitch}
+					{placeholder}
+					{allowFileMentions}
+					snippetTrigger={controller.snippetTrigger}
+					{onComposerKeydown}
+					{onCompletionKeydown}
+					onChange={(text) => controller.change(text)}
+					onSwitchBufferChange={(buffer) => controller.updateSwitchBuffer(buffer)}
+					onPendingCompositionChange={(active) => controller.handleSwitchCompositionChange(active)}
+					onSourceAction={(text, caret) => controller.plain(text, caret)}
+					onSnippet={(text, caret) => controller.snippet(text, caret)}
+					onReady={(target) => controller.focus(target)}
+					onMention={(mention) => controller.mention(mention)}
+					onLargePaste={(request) => void controller.pasteSource(request)}
+					onMarkdownPaste={(source, caret, apply) =>
+						void controller.pasteMarkdown(source, caret, apply)}
+					onOverflow={(source) => controller.overflow(source)}
+				/>
 			{/snippet}
 		</LazyContent>
 	{/if}
 	<div class="relative z-10" hidden={Boolean(draft)}>
 		<textarea
+			{@attach element => {
+				if (disableAutocorrect) element.setAttribute('autocorrect', 'off');
+				else element.removeAttribute('autocorrect');
+			}}
+			spellcheck={disableAutocorrect ? false : undefined}
+			writingsuggestions={disableAutocorrect ? 'false' : undefined}
 			data-composer-plain-input
 			{@attach contentSizing}
 			rows="1"

@@ -734,6 +734,25 @@ describe('ConversationFeedVirtualController', () => {
 		},
 	);
 
+	it('keeps mount and resize corrections off the physical viewport during wheel coasting', async () => {
+		const { exposure } = await renderController();
+		const viewport = exposure.viewport()!;
+		ResizeObserverHarness.emit(viewport, 400, 200);
+		await settleController();
+		const before = exposure.transactions.length;
+		await exposure.showAtLayout(400, 60);
+		await exposure.prependDuring('coasting');
+		await exposure.appendItem();
+		await settleController();
+		const item = viewport.querySelector<HTMLElement>('[data-chat-virtual-item]')!;
+		Object.defineProperty(item, 'offsetHeight', { configurable: true, value: 80 });
+		ResizeObserverHarness.emit(item, 400, 80);
+		await settleController();
+		const records = exposure.transactions.slice(before);
+		expect(records.map(record => record.source)).toEqual(expect.arrayContaining(['items', 'mount', 'resize']));
+		expect(records.every(record => record.scrollWrites === 0)).toBe(true);
+	});
+
 	it('settles a deferred pinned correction after native activity becomes idle', async () => {
 		const { exposure } = await renderController();
 		await exposure.prependDuring('coasting');
@@ -971,6 +990,30 @@ describe('ConversationFeedVirtualController', () => {
 			}
 		},
 	);
+
+	it.each([
+		['data-ui-zoom', '100', '125'],
+		['data-display-density', 'default', 'compact'],
+	])('resets measurements only when %s changes scale', async (attribute, initial, next) => {
+		const root = document.documentElement;
+		root.setAttribute(attribute, initial);
+		const { exposure, unmount } = await renderController();
+		const updates = () => exposure.transactions.filter(record => record.source === 'items').length;
+		try {
+			expect(updates()).toBe(1);
+			root.setAttribute(attribute, initial);
+			await settleController();
+			expect(updates()).toBe(1);
+			await exposure.showAtLayout(400, 80);
+			root.setAttribute(attribute, next);
+			await settleController();
+			expect(updates()).toBe(2);
+			expect(exposure.controller.snapshot.positions.itemAt(11)?.size).toBe(80);
+		} finally {
+			unmount();
+			root.removeAttribute(attribute);
+		}
+	});
 
 	it('preserves the visible reading row when typography changes while unpinned', async () => {
 		const { exposure, unmount } = await renderController({ initialPinned: false });

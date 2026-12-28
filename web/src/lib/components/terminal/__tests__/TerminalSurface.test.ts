@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalSurfaceTestHost from './TerminalSurfaceTestHost.svelte';
 import { ApiError } from '$lib/api/client';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import { bindIosContextMenuSuppression } from '$lib/components/layout/suppress-ios-context-menu.js';
 
 describe('TerminalSurface', () => {
 	beforeEach(() => {
@@ -135,6 +136,7 @@ describe('TerminalSurface', () => {
 
 		for (const name of ['Ctrl', 'Alt']) {
 			const modifier = await screen.findByRole('button', { name });
+			expect(modifier.hasAttribute('data-owns-pointer-focus')).toBe(true);
 			const pointerDown = createEvent.pointerDown(modifier, {
 				bubbles: true,
 				cancelable: true,
@@ -149,6 +151,37 @@ describe('TerminalSurface', () => {
 		}
 
 		expect(onFocus).toHaveBeenCalledTimes(2);
+	});
+
+	it('keeps terminal input focus during modifier right-click with context menu suppression bound', async () => {
+		render(TerminalSurfaceTestHost, { host: 'mobile' });
+		const focusTarget = screen.getByTestId('terminal-focus-target');
+		focusTarget.focus();
+		expect(document.activeElement).toBe(focusTarget);
+		const cleanup = bindIosContextMenuSuppression(true)!;
+
+		try {
+			for (const name of ['Ctrl', 'Alt']) {
+				const modifier = await screen.findByRole('button', { name });
+				expect(modifier.hasAttribute('data-owns-pointer-focus')).toBe(true);
+
+				await fireEvent.pointerDown(modifier, { button: 2, bubbles: true, cancelable: true });
+				expect(document.activeElement).toBe(focusTarget);
+
+				expect(
+					modifier.dispatchEvent(
+						new MouseEvent('contextmenu', {
+							bubbles: true,
+							cancelable: true,
+							button: 2,
+						}),
+					),
+				).toBe(false);
+				expect(document.activeElement).toBe(focusTarget);
+			}
+		} finally {
+			cleanup();
+		}
 	});
 
 	it.each(['Ctrl', 'Alt'])(

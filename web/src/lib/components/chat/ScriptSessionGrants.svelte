@@ -61,7 +61,7 @@
 				side="top"
 				align="start"
 				aria-labelledby={id}
-				class="max-h-[min(65dvh,var(--bits-popover-content-available-height))] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-3 text-sm"
+				class="max-h-[min(calc(var(--app-height,100dvh)*0.65),var(--bits-popover-content-available-height))] w-[min(24rem,calc(var(--app-width,100vw)-2rem))] overflow-y-auto overscroll-contain p-3 text-sm"
 			>
 				<div class="flex items-center justify-between gap-2">
 					<h3 {id} class="font-medium">{m.script_grants_title()}</h3>

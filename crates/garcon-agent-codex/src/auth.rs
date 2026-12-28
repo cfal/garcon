@@ -369,7 +369,7 @@ fn effective_codex_environment(
             ("CODEX_API_KEY", codex_api_key),
             ("OPENAI_API_KEY", api_key),
             ("OPENAI_BASE_URL", base_url),
-            ("CODEX_HOME", Some(config.home()?)),
+            ("CODEX_HOME", config.explicit_home()?),
         ]
         .into_iter()
         .filter_map(|(key, value)| Some((key.into(), value?))),
@@ -443,4 +443,46 @@ async fn login_status_exit_sweeps_descendants() {
     })
     .await
     .unwrap();
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use std::rc::Rc;
+
+    use garcon_test_doubles::TestEnvironment;
+
+    use super::*;
+
+    #[test]
+    fn passes_codex_home_to_login_environment_only_if_it_is_set() {
+        let unset = CodexConfig::new(Rc::new(TestEnvironment::default()));
+        assert_eq!(
+            effective_codex_environment(&unset, IndexMap::new())
+                .unwrap()
+                .get("CODEX_HOME"),
+            None,
+        );
+
+        let spaced_value = "/synthetic/codex auth home ";
+        let spaced = CodexConfig::new(Rc::new(TestEnvironment::new([(
+            "CODEX_HOME",
+            spaced_value,
+        )])));
+        assert_eq!(
+            effective_codex_environment(&spaced, IndexMap::new())
+                .unwrap()
+                .get("CODEX_HOME")
+                .map(String::as_str),
+            Some(spaced_value),
+        );
+
+        let empty = CodexConfig::new(Rc::new(TestEnvironment::new([("CODEX_HOME", "")])));
+        assert_eq!(
+            effective_codex_environment(&empty, IndexMap::new())
+                .unwrap()
+                .get("CODEX_HOME")
+                .map(String::as_str),
+            Some(""),
+        );
+    }
 }

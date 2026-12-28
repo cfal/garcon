@@ -30,6 +30,61 @@ function dispatchPointer(
 }
 
 describe('conversation viewport scroll gestures', () => {
+	it('marks only vertical feed pixel wheels on touch WebKit for coasting', () => {
+		const node = document.createElement('div');
+		document.body.append(node);
+		const pre = node.appendChild(document.createElement('pre'));
+		const code = pre.appendChild(document.createTextNode('code'));
+		pre.style.overflowX = 'auto';
+		pre.style.overflowY = 'auto';
+		Object.defineProperties(pre, { clientHeight: { value: 40 }, scrollHeight: { configurable: true, value: 100 } });
+		const supports = vi.fn().mockReturnValue(false);
+		vi.stubGlobal('CSS', { supports });
+		const report = vi.fn();
+		const cleanup = observeConversationViewportScrollGestures(node, report);
+		const wheel = (target: Node, options: WheelEventInit = {}) => {
+			const event = new WheelEvent('wheel', { bubbles: true, deltaY: -10, ...options });
+			Object.defineProperty(event, 'ctrlKey', { value: options.ctrlKey ?? false });
+			target.dispatchEvent(event);
+		};
+		try {
+			pre.scrollTop = 20;
+			wheel(code);
+			expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ nativeWheel: false }));
+			supports.mockReturnValue(true);
+			report.mockClear();
+			wheel(node, { deltaMode: 1 });
+			expect(report).toHaveBeenCalledTimes(1);
+			expect(report).toHaveBeenCalledWith(
+				expect.objectContaining({ direction: 'earlier', nativeWheel: false }),
+			);
+			report.mockClear();
+			wheel(node, { ctrlKey: true });
+			wheel(node, { deltaY: 0, deltaX: 10 });
+			wheel(code);
+			wheel(code, { deltaY: 10 });
+			expect(report).not.toHaveBeenCalled();
+
+			pre.scrollTop = 0;
+			wheel(code);
+			pre.scrollTop = 60;
+			wheel(code, { deltaY: 10 });
+			Object.defineProperty(pre, 'scrollHeight', { value: 41 });
+			pre.scrollTop = 1;
+			wheel(code);
+			expect(supports).toHaveBeenCalledWith('-webkit-touch-callout', 'none');
+			expect(report.mock.calls.map(([intent]) => [intent.direction, intent.nativeWheel])).toEqual([
+				['earlier', true],
+				['later', true],
+				['earlier', true],
+			]);
+		} finally {
+			cleanup();
+			node.remove();
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('continues with the remaining finger after the tracked touch ends', () => {
 		const node = document.createElement('div');
 		const report = vi.fn();

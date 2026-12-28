@@ -144,6 +144,7 @@
 		{@attach captureWheel}
 		class="block h-full w-full touch-none object-contain select-none"
 		aria-hidden="true"
+		data-owns-pointer-focus
 		onmousedown={(event) => event.preventDefault()}
 		onpointerdown={handlePointerDown}
 		onpointermove={(event) => controller.pointerMove(pointer(event), box())}

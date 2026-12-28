@@ -47,14 +47,14 @@ Common options and environment variables:
 - `GARCON_PROJECT_BASE_DIR` / `--project-base-dir`: filesystem access boundary.
 - `GARCON_TERMINAL_SHELL`: shell used by terminal sessions.
 - `CLAUDE_BINARY`, `AMP_BINARY`, `FACTORY_BINARY`: native CLI overrides.
-- `GARCON_CODEX_CLI`: Codex executable on this executor, including device login. Defaults to `codex` on the service's `PATH` (`codex.exe` on Windows). App-server requires Codex 0.179.0 or newer.
+- `GARCON_CODEX_CLI`: Codex executable on this executor, including device login. Defaults to `codex` on the service's `PATH` (`codex.exe` on Windows). App-server requires Codex 0.180.0 or newer.
 - `GARCON_CURSOR_BINARY`: Cursor Agent CLI override.
 - `GARCON_FX_BINARY`: Vercel fx coding-agent CLI override on the selected executor. Defaults to `fx` on PATH. See [Vercel fx](fx.md).
 - `CURSOR_API_KEY`: Cursor Agent API key for native sessions.
 - `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI (`agy`) override; defaults to `agy` on `PATH`.
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity sign-in method: `oauth-personal`, `gemini-api-key`, or `agent-platform`. Defaults to `gemini-api-key` when `GEMINI_API_KEY` is set, otherwise `oauth-personal`. `oauth-business` is no longer supported; use `oauth-personal` for enterprise accounts.
 - `GEMINI_API_KEY`: Gemini API key for Antigravity sessions. See [Antigravity](antigravity.md).
-- `GARCON_PI_BINARY` / `PI_BINARY`: Pi executable on this executor. Chat, single queries, and model discovery all use the same override or `pi` on the service's `PATH`. The reference CLI is Pi 1.10.0; Garcon does not install the Pi SDK.
+- `GARCON_PI_BINARY` / `PI_BINARY`: Pi executable on this executor. Chat, single queries, and model discovery all use the same override or `pi` on the service's `PATH`. The reference CLI is Pi 1.12.0; Garcon does not install the Pi SDK.
 - `PI_CODING_AGENT_DIR`: Pi's configuration and data directory on this executor (default: `~/.pi/agent`).
 - `PI_CODING_AGENT_SESSION_DIR`: optional override for the session directory only.
 

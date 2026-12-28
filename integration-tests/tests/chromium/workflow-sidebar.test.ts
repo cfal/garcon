@@ -1074,6 +1074,57 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
   });
 }, 180_000);
 
+test('mobile run right-click opens the menu at the cursor without shifting ellipsis and keeps toggle working', async () => {
+  await withChromiumFixture('workflow-sidebar-mobile-context-menu', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedChat(integration, 'Synthetic Mobile Menu Chat');
+    const { runId } = await launchInstantRun(integration, 'Synthetic Mobile Context Run');
+
+    phase('opening the mobile Chats drawer');
+    await page.goto(`${integration.garcon.baseUrl}/`);
+    await dismissWorkflowSetup(page);
+    await browserExpect(page.locator('.mobile-shell')).toHaveCount(1);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    const drawer = page.getByRole('dialog', CHATS_DIALOG);
+    await browserExpect(drawer).toBeVisible();
+    const row = workflowRow(drawer, runId).locator(`[data-sidebar-workflow-run="${runId}"]`);
+    const trigger = drawer.locator(`[data-sidebar-run-menu="${runId}"]`);
+    await browserExpect(row).toBeVisible();
+    await browserExpect(trigger).toBeVisible();
+
+    phase('right-clicking away from the right-aligned ellipsis');
+    const beforeTrigger = await trigger.boundingBox();
+    const rowBox = await row.boundingBox();
+    if (!beforeTrigger || !rowBox) throw new Error('Missing mobile run row geometry');
+    const cursorX = Math.round(rowBox.x + 110);
+    const cursorY = Math.round(rowBox.y + rowBox.height / 2);
+    expect(cursorX).toBeLessThan(beforeTrigger.x - 20);
+    await page.mouse.click(cursorX, cursorY, { button: 'right' });
+    const menu = page.locator('[data-slot="dropdown-menu-content"]');
+    await browserExpect(menu).toBeVisible();
+    await browserExpect(menu.getByRole('menuitem', { name: 'Details', exact: true })).toBeVisible();
+
+    phase('checking cursor anchoring and trigger stability');
+    const menuBox = await menu.boundingBox();
+    const afterTrigger = await trigger.boundingBox();
+    if (!menuBox || !afterTrigger) throw new Error('Missing open menu or trigger geometry');
+    const ellipsisCenterX = beforeTrigger.x + beforeTrigger.width / 2;
+    expect(Math.abs(menuBox.x - cursorX)).toBeLessThan(40);
+    expect(Math.abs(menuBox.x - cursorX)).toBeLessThan(Math.abs(menuBox.x - ellipsisCenterX));
+    expect(Math.abs(afterTrigger.x - beforeTrigger.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterTrigger.width - beforeTrigger.width)).toBeLessThanOrEqual(1);
+
+    phase('closing with Escape and toggling via ellipsis clicks');
+    await page.keyboard.press('Escape');
+    await browserExpect(menu).toHaveCount(0);
+    await trigger.click();
+    await browserExpect(menu).toBeVisible();
+    await trigger.click();
+    await browserExpect(menu).toHaveCount(0);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
 test('a run-only workspace scrolls through the entire history', async () => {
   await withChromiumFixture('workflow-sidebar-run-only', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const requests = trackListRequests(page);

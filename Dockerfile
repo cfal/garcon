@@ -82,8 +82,8 @@ ARG TARGETARCH
 ARG GARCON_UID=1000
 ARG GARCON_GID=1000
 ARG OPENCODE_VERSION=1.19.6
-ARG CODEX_VERSION=0.179.0
-ARG PI_VERSION=1.10.0
+ARG CODEX_VERSION=0.180.0
+ARG PI_VERSION=1.12.0
 
 RUN set -eu; \
     case "${TARGETARCH}" in \
@@ -186,7 +186,6 @@ COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
 
-ENV CODEX_HOME="${HOME}/.codex"
 ENV GARCON_CONFIG_DIR="${HOME}/.garcon"
 ENV GARCON_BIND_ADDRESS=0.0.0.0
 ENV GARCON_PORT=8080

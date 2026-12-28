@@ -171,6 +171,8 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         await page.evaluate(() => {
           const settings = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
           localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitBranch: false, composerStatusBarCommit: false, composerStatusBarProjectPath: false }));
+          localStorage.removeItem('pref_model_catalog_v4');
+          localStorage.removeItem('pref_model_catalog_executors_v1');
         });
         await page.reload();
         await browserExpect(notice).toBeVisible();

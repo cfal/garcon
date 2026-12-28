@@ -107,7 +107,7 @@
 			class="ticket-button ticket-extra-filters"
 			data-active={controller.query.ready || controller.query.includeClosed}
 		>
-			<Filter size={15} />{m.tickets_filter_menu()}
+			<Filter size="0.9375rem" />{m.tickets_filter_menu()}
 		</DropdownMenuTrigger>
 		<DropdownMenuContent align="end">
 			<DropdownMenuCheckboxItem

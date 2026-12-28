@@ -5,6 +5,7 @@
 	import { PromptComposerMarkdownController } from './prompt-composer-markdown-controller.js';
 	import FileMentionMenu from './FileMentionMenu.svelte';
 	import SlashCommandMenu from './SlashCommandMenu.svelte';
+	import { ComposerLoadingIndicator } from './composer-loading-indicator.svelte.js';
 	import ComposerBottomBar from './ComposerBottomBar.svelte';
 	import ComposerAttachmentList from './ComposerAttachmentList.svelte';
 	import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
@@ -77,13 +78,6 @@
 	import type { PromptComposerProps } from './prompt-composer-props.js';
 	import { PromptComposerRecallController } from './prompt-composer-recall-controller';
 	import { NativeComposerInteraction } from './prompt-composer-native-keyboard.svelte.js';
-	import {
-		nativeComposerInputContains,
-		nativeSteerOrSubmitAllowed,
-		setNativeSteerShortcutActive,
-		subscribeNativeKeyboard,
-	} from '$lib/native/native-keyboard.js';
-
 	let {
 		onsubmit,
 		onSteerPreferredSubmit,
@@ -120,10 +114,8 @@
 	const executors = getExecutors();
 	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
-	const chatExecutorId = $derived(
-		sessions.selectedChat?.status === 'running' ? sessions.selectedChat.executorId ?? 'local' : null,
-	);
-	const chatCatalog = $derived(chatExecutorId ? rootModelCatalog.forExecutor(chatExecutorId) : modelCatalog);
+	const chatCatalog = $derived(sessions.selectedChat?.status === 'running'
+		? rootModelCatalog.forExecutor(sessions.selectedChat.executorId) : modelCatalog);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -133,22 +125,27 @@
 			? m.chat_composer_remove_attachments({ agent: executionAgent.label })
 			: null,
 	);
-	const providerAvailable = $derived(isCustomProviderSelectionAvailable(modelCatalog, agentState));
-	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
-
-	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
-		if (!executors.isReady(executorId)) return;
-		void catalog.version;
-		untrack(() => void catalog.refreshIfStale());
-	}
-
-	$effect(() => {
-		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
+	const { submissionSelection, submissionExecutorId, submissionCatalog } = $derived.by(() => {
+		const chat = sessions.selectedChat;
+		const submissionSelection = chat
+			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
+			: agentState;
+		const submissionExecutorId = submissionSelection.executorId ?? 'local';
+		return { submissionSelection, submissionExecutorId, submissionCatalog: rootModelCatalog.forExecutor(submissionExecutorId) };
 	});
-
+	const providerAvailable = $derived(isCustomProviderSelectionAvailable(submissionCatalog, submissionSelection));
+	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
+	let refreshed = new Map<typeof modelCatalog, string>();
 	$effect(() => {
-		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
-			refreshCatalog(modelCatalog, agentState.executorId);
+		const chatId = sessions.selectedChatId;
+		const previous = refreshed;
+		refreshed = new Map();
+		if (!chatId) return;
+		for (const catalog of new Set([chatCatalog, modelCatalog, submissionCatalog])) {
+			if (!executors.isReady(catalog.executorId)) continue;
+			const key = chatId + ':' + catalog.version;
+			refreshed.set(catalog, key);
+			if (previous.get(catalog) !== key) untrack(() => void catalog.refreshIfStale());
 		}
 	});
 	const notifications = getNotifications();
@@ -158,8 +155,16 @@
 	const workspaceShortcuts = getWorkspaceShortcuts();
 	const projectResolution = getProjectResolution();
 	const ui = new PromptComposerUiState();
-	const formattedDraft = $derived(
-		ui.formattedDraft?.source === composerState.inputText ? ui.formattedDraft : null,
+	const formattedDraft = $derived.by(() =>
+		ui.formattedDraft &&
+		(ui.formattedDraft.source === composerState.inputText ||
+			(sessions.selectedChatId !== null &&
+				ui.previousChatId !== sessions.selectedChatId &&
+				canFormat &&
+				markdownInput &&
+				localSettings.composerInputMode === 'formatted'))
+			? ui.formattedDraft
+			: null,
 	);
 	const markdown = new PromptComposerMarkdownController({
 		ui,
@@ -277,20 +282,14 @@
 	const selectedProjectTarget = $derived(projectState.target);
 	const snippetInteractionKey = $derived(projectState.snippetInteractionKey);
 	const selectedProjectResolution = $derived(projectState.snapshot);
-	const availabilityNotice = $derived(
-		resolveComposerAvailabilityNotice({
-			executorId: agentState.executorId,
-			executors,
-			projectTarget: selectedProjectTarget,
-			projectResolution: selectedProjectResolution,
-			catalog: modelCatalog,
-			providerAvailable,
-		}),
-	);
-	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
-	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
+	const submissionProject = $derived((selectedProjectTarget?.executorId ?? 'local') === submissionExecutorId ? selectedProjectTarget : null);
+	const noticeSnapshot = $derived(projectState.noticeSnapshot);
+	const projectPending = $derived(Boolean(selectedProjectTarget &&
+		(selectedProjectResolution.kind === 'unchecked' || selectedProjectResolution.kind === 'resolving')));
+	const projectBlocked = $derived(noticeSnapshot.kind === 'unavailable' || noticeSnapshot.kind === 'request-failed');
+	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !projectBlocked);
 	const slashMenuVisible = $derived(
-		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !showProjectNotice,
+		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !projectBlocked,
 	);
 	const completionProjectPath = $derived(projectState.completionProjectPath);
 	const canChooseProjectFolder = $derived(
@@ -304,26 +303,27 @@
 	);
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
 		const chatId = sessions.selectedChatId;
-		const notice = availabilityNotice;
-		if (!isVisible || !chatId || !notice) return null;
-		const catalog = modelCatalog;
-		const projectPath = selectedProjectTarget?.projectPath;
+		if (!isVisible || !chatId) return null;
+		const catalog = submissionCatalog;
+		const project = submissionProject;
+		const notice = resolveComposerAvailabilityNotice({
+			executorId: submissionExecutorId, executors, catalog, providerAvailable,
+			projectTarget: project, projectResolution: noticeSnapshot, showCatalogLoading: loading.showNotice,
+		});
+		if (!notice) return null;
+		const current = () => sessions.selectedChatId === chatId && submissionCatalog === catalog && submissionProject === project;
 		return {
 			chatId,
 			notice,
-			onRetryProject: () => {
-				if (
-					sessions.selectedChatId !== chatId ||
-					modelCatalog !== catalog ||
-					selectedProjectTarget?.projectPath !== projectPath
-				)
-					return;
-				projectState.retry();
+			retrying: notice.kind === 'project-unavailable'
+				? selectedProjectResolution.kind === 'resolving'
+				: notice.kind === 'catalog-failed' && catalog.isRefreshing,
+			onChooseProjectFolder: canChooseProjectFolder ? () => onChooseProjectFolder?.(chatId) : undefined,
+			onRetry: () => {
+				if (!current()) return;
+				if (notice.kind !== 'project-unavailable' || (!catalog.isValidated && catalog.error)) void catalog.forceRefresh();
+				if (project && projectBlocked) projectState.retry();
 			},
-			onChooseProjectFolder: canChooseProjectFolder
-				? () => onChooseProjectFolder?.(chatId)
-				: undefined,
-			onRetryCatalog: () => void catalog.forceRefresh(),
 		};
 	});
 	$effect(() => {
@@ -334,7 +334,7 @@
 
 	onMount(() => {
 		tick().then(() => focusDelivery.requestCurrentChat());
-		return subscribeNativeKeyboard(window, handleNativeSteerOrSubmit);
+		return nativeInteraction.subscribe(window);
 	});
 
 	const promptRefinement = createPromptComposerRefinementController({
@@ -380,14 +380,6 @@
 	});
 	ui.previousChatId = sessions.selectedChatId;
 	let previousSnippetProjectPath = sessions.selectedChat?.projectPath ?? null;
-	$effect(() => {
-		const chatId = sessions.selectedChatId;
-		if (!ui.resetOnChatSwitch(chatId)) return;
-		markdown.reset();
-		snippetExpansion.cancel();
-		promptRefinement.abort();
-		attachmentController.resetDrag();
-	});
 
 	$effect(() => {
 		const request = composerState.draftAppendRequest;
@@ -400,7 +392,8 @@
 		untrack(() => markdown.inputFormatChanged());
 	});
 	$effect(() => {
-		if (ui.formattedDraft && !formattedDraft) untrack(() => markdown.reset());
+		if (ui.formattedDraft && !formattedDraft)
+			untrack(() => markdown.replaceWithSourcePreservingFocus());
 	});
 	$effect(() => {
 		const restored = composerState.draftRestoreRequest?.chatId === sessions.selectedChatId;
@@ -436,9 +429,10 @@
 	});
 
 	onDestroy(() => {
-		setNativeSteerShortcutActive(false);
+		nativeInteraction.destroy();
 		destroyed = true;
 		markdown.destroy();
+		loading.destroy();
 		projectState.destroy();
 		snippetExpansion.cancel();
 		promptRefinement.destroy();
@@ -496,8 +490,7 @@
 		updateDraft(replacement.text);
 		ui.closeSlashMenu();
 		await tick();
-		textarea?.focus();
-		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		focusTextareaAt(replacement.caret);
 	}
 
 	async function insertFileMention(path: string) {
@@ -517,8 +510,15 @@
 		updateDraft(replacement.text);
 		ui.closeFileMenu();
 		await tick();
-		textarea?.focus();
-		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		focusTextareaAt(replacement.caret);
+	}
+
+	function focusTextareaAt(caret: number): void {
+		textarea?.focus({ preventScroll: true });
+		textarea?.setSelectionRange(caret, caret);
+		if (textarea && caret === textarea.value.length) {
+			textarea.scrollTop = textarea.scrollHeight;
+		}
 	}
 
 	function returnComposerFocus(): void {
@@ -553,14 +553,16 @@
 	function resolveKeydownAction(event: KeyboardEvent): ComposerEnterAction {
 		return resolveComposerKeydownAction(event, {
 			sendByShiftEnter: localSettings.sendByShiftEnter,
+			mobileSendKey: localSettings.mobileSendKey,
 			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
 			isMobile: appShell.isMobile,
+			softKeyboardVisible: appShell.keyboardHeight > 0,
 		});
 	}
 
 	function handleKeyDown(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229) return;
-		if (promptTransformPending) {
+		if (ui.formattedSwitchPending || promptTransformPending) {
 			if (event.key === 'Enter' && resolveKeydownAction(event) !== 'newline') {
 				event.preventDefault();
 			}
@@ -576,7 +578,8 @@
 		if (action === 'newline') return;
 
 		event.preventDefault();
-		handleFormSubmit(action);
+		const ctrlEnter = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+		handleFormSubmit(action, ctrlEnter ? 'dom' : undefined);
 	}
 
 	function applySetting(change: () => void): void {
@@ -584,8 +587,11 @@
 		change();
 	}
 
-	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
-		if (!canSubmit) return;
+	function handleFormSubmit(
+		action: Exclude<ComposerEnterAction, 'newline'> = 'submit',
+		source?: 'native' | 'dom',
+	) {
+		if (!canSubmit || (source && nativeInteraction.consumePair(source))) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(
@@ -604,47 +610,19 @@
 		if (action === 'steer-preferred') onSteerPreferredSubmit();
 		else onsubmit();
 	}
-
-	function activeNativeInput(): HTMLElement | undefined {
-		return formattedDraft ? ui.formattedTarget : textarea;
-	}
-
-	function nativeSteerAdmission() {
-		return {
-			presented: isVisible && isPresented && !ui.composerEditorOpen,
-			focused: nativeInteraction.focused && nativeComposerInputContains(activeNativeInput(), document.activeElement),
-			composing: nativeInteraction.composing,
-			readOnly: isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
-			completionMenuOpen: fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
-			steerWithCtrlEnter: localSettings.steerWithCtrlEnter,
-		};
-	}
-
 	const nativeInteraction = new NativeComposerInteraction({
-		input: () => activeNativeInput(),
-		document: () => nativeDocument,
+		input: () => (formattedDraft ? ui.formattedTarget : textarea),
+		document: () => formattedDraft?.document,
 		chatId: () => sessions.selectedChatId,
+		presented: () => isVisible && isPresented && !ui.composerEditorOpen,
+		readOnly: () =>
+			isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
+		completionMenuOpen: () => fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
+		steerWithCtrlEnter: () => localSettings.steerWithCtrlEnter,
+		onSteerOrSubmit: () => handleFormSubmit('steer-preferred', 'native'),
 	});
-
-	function handleNativeSteerOrSubmit(): void {
-		if (nativeSteerOrSubmitAllowed(nativeSteerAdmission())) handleFormSubmit('steer-preferred');
-	}
-
-	const nativeFormatted = $derived(Boolean(formattedDraft));
-	const nativeDocument = $derived(formattedDraft?.document);
-	$effect(() => {
-		sessions.selectedChatId;
-		nativeFormatted;
-		nativeDocument;
-		textarea;
-		ui.formattedTarget;
-		nativeInteraction.sync();
-	});
-
-	$effect(() => {
-		setNativeSteerShortcutActive(nativeSteerOrSubmitAllowed(nativeSteerAdmission()));
-	});
-
+	$effect(() => nativeInteraction.sync());
+	$effect(() => nativeInteraction.syncShortcut());
 	function updateTriggers(value: string, caret: number, composing = false): void {
 		const mode = conversationInput ? 'conversation' : 'literal';
 		ui.updateTriggers(value, caret, localSettings.snippetTrigger, composing, mode);
@@ -673,6 +651,19 @@
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
+	$effect.pre(() => {
+		const chatId = sessions.selectedChatId;
+		composerState.inputText;
+		canFormat;
+		markdownInput;
+		localSettings.composerInputMode;
+		untrack(() => {
+			if (!markdown.handleChatSwitch(chatId)) return;
+			snippetExpansion.cancel();
+			promptRefinement.abort();
+			attachmentController.resetDrag();
+		});
+	});
 	const commandTarget = $derived.by(() => {
 		if (sessions.selectedChat?.status !== 'running') return null;
 		return chatCommandTarget(
@@ -681,38 +672,30 @@
 			chatCatalog.supportsFork(capabilityAgentId),
 		);
 	});
-	const modelsLoading = $derived(
-		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
-	);
+	const submissionReadiness = $derived(resolveSubmissionReadiness({
+		caller: 'composer',
+		chat: sessions.selectedChat,
+		text: composerState.inputText,
+		attachmentCount: composerState.images.length,
+		transformPending: promptTransformPending,
+		unsupportedAttachments: attachmentError !== null,
+		directAdmissionPending,
+		commandTarget,
+		restoringQueuedSettings,
+		inheritsQueuedOwner,
+		agentAvailable: Boolean(submissionCatalog.getAgent(submissionSelection.agentId ?? '')),
+		executorReady: executors.isReady(submissionExecutorId),
+		catalogValidated: submissionCatalog.isValidated,
+		providerAvailable,
+	}));
+	const canSubmit = $derived(!ui.formattedSwitchPending && submissionReadiness.kind === 'ready');
+	const modelsLoading = $derived(submissionReadiness.kind === 'blocked' &&
+		submissionReadiness.reason === 'catalog-loading' && !submissionCatalog.error);
+	const loading = new ComposerLoadingIndicator(() => modelsLoading ? submissionCatalog : null);
 	const sendTitle = $derived.by(() => {
-		if (commandTarget) return m.chat_composer_send_message();
-		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
-		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
+		if (modelsLoading) return m.chat_composer_loading_models();
+		if (!commandTarget && requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
-	});
-
-	const canSubmit = $derived.by(() => {
-		const chat = sessions.selectedChat;
-		const selection = chat
-			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
-			: agentState;
-		const executorId = selection.executorId ?? 'local';
-		const catalog = rootModelCatalog.forExecutor(executorId);
-		return resolveSubmissionReadiness({
-			caller: 'composer',
-			chat,
-			text: composerState.inputText,
-			attachmentCount: composerState.images.length,
-			transformPending: promptTransformPending,
-			unsupportedAttachments: attachmentError !== null,
-			directAdmissionPending,
-			commandTarget,
-			restoringQueuedSettings,
-			inheritsQueuedOwner,
-			agentAvailable: Boolean(catalog.getAgent(selection.agentId ?? '')),
-			executorReady: executors.isReady(executorId) && catalog.isValidated,
-			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
-		}).kind === 'ready';
 	});
 	const promptTransformStatus = $derived(
 		ui.formattedPastePending ? m.chat_composer_pasting() : promptRefinement.pending ? m.chat_composer_refining_prompt() : m.snippets_expanding(),
@@ -778,13 +761,8 @@
 				bind:this={fileMentionMenu}
 				projectPath={completionProjectPath}
 				isVisible={fileMenuVisible}
-				projectPending={Boolean(
-					selectedProjectTarget &&
-					(selectedProjectResolution.kind === 'unchecked' ||
-						selectedProjectResolution.kind === 'resolving'),
-				)}
-				projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
-					selectedProjectResolution.kind === 'request-failed'}
+				{projectPending}
+				projectUnavailable={projectBlocked}
 				query={ui.fileQuery}
 				onSelect={insertFileMention}
 				onClose={() => ui.closeFileMenu()}
@@ -854,6 +832,7 @@
 			/>
 
 			<ComposerInputSurface
+				disableAutocorrect={nativeInteraction.hardwareKeyboardConnected}
 				bind:textarea
 				text={composerState.inputText}
 				draft={formattedDraft}
@@ -861,6 +840,7 @@
 				busy={promptTransformPending}
 				sourceReadOnly={promptRefinement.pending}
 				visible={isVisible}
+				pendingSwitch={ui.formattedSwitchPending}
 				controller={markdown}
 				onComposerKeydown={handleKeyDown}
 				onCompletionKeydown={handleCompletionKeyDown}
@@ -907,7 +887,7 @@
 							onThinkingModeChange?.(mode);
 						}),
 				}}
-				send={{ enabled: canSubmit, title: sendTitle, onSend: () => handleFormSubmit() }}
+				send={{ enabled: canSubmit, loading: loading.showSpinner, title: sendTitle, onSend: () => handleFormSubmit() }}
 				executor={{
 					executors,
 					executorId: agentState.executorId,
@@ -944,13 +924,8 @@
 			isVisible={slashMenuVisible}
 			{conversationInput}
 			literalChat={chatAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
-			projectPending={Boolean(
-				selectedProjectTarget &&
-				(selectedProjectResolution.kind === 'unchecked' ||
-					selectedProjectResolution.kind === 'resolving'),
-			)}
-			projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
-				selectedProjectResolution.kind === 'request-failed'}
+			{projectPending}
+			projectUnavailable={projectBlocked}
 			query={ui.slashQuery}
 			supportsFork={chatCatalog.supportsFork(capabilityAgentId)}
 			supportsSteering={chatCatalog.supportsSteering(capabilityAgentId)}
@@ -963,7 +938,7 @@
 	</div>
 {/snippet}
 
-<div class={composerShellClass} data-composer-shell>
+<div class={composerShellClass} data-composer-shell data-chat-max-width={localSettings.chatMaxWidth}>
 	<div class={composerFrameWrapperClass}>
 		{@render composerFrame()}
 	</div>

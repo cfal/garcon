@@ -44,7 +44,7 @@
 </script>
 
 <Dialog.Root {open} requestClose={onClose}>
-	<Dialog.Content class={SIDEBAR_SEARCH_DIALOG_CONTENT_CLASS} showCloseButton={false}>
+	<Dialog.Content layout="sheet" class={SIDEBAR_SEARCH_DIALOG_CONTENT_CLASS} showCloseButton={false}>
 		<Dialog.Title class="sr-only">{m.scheduled_prompts_select_chat()}</Dialog.Title>
 		<SidebarSearchPanel
 			{query}

@@ -585,7 +585,7 @@ describe('sidebar back-to-top control', () => {
 		const viewport = container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
 		const list = viewport.querySelector<HTMLElement>('[data-sidebar-virtual-list]')!;
 		const sizer = list.querySelector<HTMLElement>('[data-sidebar-virtual-sizer]')!;
-		const height = Number.parseFloat(list.style.height);
+		const height = Number.parseFloat(list.style.height.replace('calc(', ''));
 		expect(height).toBeGreaterThan(Number.parseFloat(sizer.style.height) + 1);
 		vi.useFakeTimers();
 		const source = list.querySelector<HTMLElement>('[data-sidebar-virtual-row]')!;

@@ -1,12 +1,29 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 import KeyboardShortcutsSectionTestHost from './KeyboardShortcutsSectionTestHost.svelte';
 
 describe('KeyboardShortcutsSection', () => {
+	const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
+
+	function stubPlatform(platform: string): void {
+		Object.defineProperty(window.navigator, 'platform', {
+			value: platform,
+			configurable: true,
+		});
+	}
+
+	afterEach(() => {
+		if (originalPlatform) {
+			Object.defineProperty(window.navigator, 'platform', originalPlatform);
+		} else {
+			Reflect.deleteProperty(window.navigator, 'platform');
+		}
+	});
+
 	beforeEach(() => {
 		localStorage.clear();
 	});
@@ -37,26 +54,127 @@ describe('KeyboardShortcutsSection', () => {
 		});
 	});
 
-	it('renders composer preferences before editable shortcuts and persists both switches', async () => {
+	it('renders composer preferences before editable shortcuts and persists settings', async () => {
 		render(KeyboardShortcutsSectionTestHost);
 		const shiftEnter = screen.getByRole('switch', { name: 'Send by Shift+Enter' });
-		const ctrlEnter = screen.getByRole('switch', { name: 'Steer with Ctrl+Enter' });
+		const mobileSendKey = screen.getByRole<HTMLSelectElement>('combobox', {
+			name: 'Send key (mobile layout)',
+		});
+		const ctrlEnter = screen.getByRole('switch', { name: 'Steer with Ctrl+Enter or Cmd+Enter' });
 		const firstEditableShortcut = screen.getByRole('group', { name: 'Open expanded composer' });
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('false');
+		expect(mobileSendKey.value).toBe('none');
+		expect(screen.getByText(/Android Chrome formatted mode keeps Enter as newline/)).toBeTruthy();
+		expect(screen.getByText(/Enter also submits on-screen Return/)).toBeTruthy();
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('true');
+		expect(
+			shiftEnter.compareDocumentPosition(mobileSendKey) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		expect(
+			mobileSendKey.compareDocumentPosition(ctrlEnter) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
 		expect(
 			ctrlEnter.compareDocumentPosition(firstEditableShortcut) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
 
 		await fireEvent.click(shiftEnter);
+		await fireEvent.change(mobileSendKey, { target: { value: 'shift-enter' } });
 		await fireEvent.click(ctrlEnter);
 
 		expect(shiftEnter.getAttribute('aria-checked')).toBe('true');
+		expect(mobileSendKey.value).toBe('shift-enter');
 		expect(ctrlEnter.getAttribute('aria-checked')).toBe('false');
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
-		).toMatchObject({ sendByShiftEnter: true, steerWithCtrlEnter: false });
+		).toMatchObject({
+			sendByShiftEnter: true,
+			mobileSendKey: 'shift-enter',
+			steerWithCtrlEnter: false,
+		});
+	});
+
+	it('shows the desktop send shortcut on desktop layout and tracks desktop Shift+Enter', async () => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sendByShiftEnter: false, mobileSendKey: 'shift-enter' }),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: false });
+		const row = () => screen.getByText('Send message').parentElement!;
+		const keys = () => Array.from(row().querySelectorAll('kbd'), (kbd) => kbd.textContent);
+
+		expect(keys()).toEqual(['Enter']);
+
+		await fireEvent.click(screen.getByRole('switch', { name: 'Send by Shift+Enter' }));
+		expect(keys()).toEqual(['Shift', 'Enter']);
+
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Send key (mobile layout)' }), {
+			target: { value: 'enter' },
+		});
+		expect(keys()).toEqual(['Shift', 'Enter']);
+	});
+
+	it('shows the active mobile send shortcut on mobile layout independently of desktop settings', async () => {
+		stubPlatform('Linux x86_64');
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sendByShiftEnter: false, mobileSendKey: 'shift-enter' }),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: true });
+		const row = () => screen.getByText('Send message').parentElement!;
+		const keys = () => Array.from(row().querySelectorAll('kbd'), (kbd) => kbd.textContent);
+		const mobileSelect = screen.getByRole('combobox', { name: 'Send key (mobile layout)' });
+
+		expect(keys()).toEqual(['Shift', 'Enter']);
+
+		await fireEvent.change(mobileSelect, { target: { value: 'enter' } });
+		expect(keys()).toEqual(['Enter']);
+
+		await fireEvent.change(mobileSelect, { target: { value: 'shift-enter' } });
+		expect(keys()).toEqual(['Shift', 'Enter']);
+
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
+		).toMatchObject({ sendByShiftEnter: false, mobileSendKey: 'shift-enter' });
+	});
+
+	it('shows Cmd+Enter on Apple mobile layout when mobileSendKey is none', () => {
+		stubPlatform('MacIntel');
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({
+				sendByShiftEnter: false,
+				mobileSendKey: 'none',
+				steerWithCtrlEnter: false,
+			}),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: true });
+		const row = screen.getByText('Send message').parentElement!;
+
+		expect(Array.from(row.querySelectorAll('kbd'), (kbd) => kbd.textContent)).toEqual([
+			'Cmd',
+			'Enter',
+		]);
+	});
+
+	it('shows plain Send button text instead of Ctrl+Enter on non-Apple mobile with mobileSendKey none', () => {
+		stubPlatform('Linux x86_64');
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({
+				sendByShiftEnter: true,
+				mobileSendKey: 'none',
+				steerWithCtrlEnter: false,
+			}),
+		);
+		render(KeyboardShortcutsSectionTestHost, { provideAppShell: true, isMobile: true });
+		const row = screen.getByText('Send message').parentElement!;
+		const fallback = within(row).getByText('Send button');
+
+		expect(fallback.className).toContain('text-muted-foreground');
+		expect(row.querySelectorAll('kbd')).toHaveLength(0);
+		expect(row.textContent).not.toContain('Ctrl');
+		expect(row.textContent).not.toContain('Enter');
 	});
 
 	it('renders and edits the expanded composer opener in the Composer group', async () => {

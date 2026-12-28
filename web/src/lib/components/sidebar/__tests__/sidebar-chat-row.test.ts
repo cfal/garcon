@@ -311,7 +311,7 @@ describe('shared sidebar chat row', () => {
 
 		const rowButton = title.closest('button');
 		expect(rowButton?.className).not.toContain('pr-9');
-		expect(rowButton?.className).toContain('py-[2px]');
+		expect(rowButton?.className).toContain('py-0.5');
 		await fireEvent.focus(rowButton!);
 		const menuAnchor = document.querySelector<HTMLElement>('.sidebar-item-menu-anchor');
 		expect(menuAnchor?.className).toContain('top-1/2');
@@ -452,6 +452,89 @@ describe('shared sidebar chat row', () => {
 		expect(onTogglePinned).toHaveBeenCalledWith('chat-1');
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		expect(screen.getByRole('button', { name: 'Chat actions' })).toBe(trigger);
+	});
+
+	it('opens mobile chat actions at the cursor on right-click without breaking ellipsis click', async () => {
+		const onTogglePinned = vi.fn();
+		const view = render(SidebarChatItemHost, {
+			session: createChat(),
+			isMobile: true,
+			onTogglePinned,
+		});
+		const root = view.container.querySelector<HTMLElement>('.chat-item-root')!;
+		vi.spyOn(root, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 320, 60));
+		const rowButton = screen.getByText('Shared row chat').closest('button')!;
+		const ellipsisButton = screen.getByRole('button', { name: 'Chat actions' });
+		const ellipsisClass = ellipsisButton.className;
+		const rowButtonClass = rowButton.className;
+
+		expect(await fireEvent.contextMenu(rowButton, { clientX: 130, clientY: 75 })).toBe(false);
+		const menu = await screen.findByRole('menu');
+		expect(within(menu).getByRole('menuitem', { name: 'Pin' })).toBeTruthy();
+		const cursorTrigger = document.querySelector<HTMLElement>(
+			'[data-slot="dropdown-menu-trigger"]',
+		)!;
+		expect(cursorTrigger.parentElement?.style.left).toBe('120px');
+		expect(cursorTrigger.parentElement?.style.top).toBe('55px');
+		expect(rowButton.className).toBe(rowButtonClass);
+		expect(ellipsisButton.className).toBe(ellipsisClass);
+		expect(ellipsisButton.querySelector('svg')).not.toBeNull();
+		expect(ellipsisButton.parentElement?.classList.contains('flex')).toBe(true);
+
+		await fireEvent.keyDown(menu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() =>
+			expect(document.querySelector('[data-slot="dropdown-menu-trigger"]')).toBeNull(),
+		);
+
+		expect(await fireEvent.contextMenu(ellipsisButton, { clientX: 300, clientY: 40 })).toBe(false);
+		const ellipsisRightClickMenu = await screen.findByRole('menu');
+		expect(
+			document.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]')?.parentElement
+				?.style.left,
+		).toBe('290px');
+		expect(ellipsisButton.className).toBe(ellipsisClass);
+		expect(ellipsisButton.querySelector('svg')).not.toBeNull();
+		await fireEvent.keyDown(ellipsisRightClickMenu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+		const ellipsis = screen.getByRole('button', { name: 'Chat actions' });
+		expect(ellipsis).toBe(ellipsisButton);
+		expect(ellipsis.querySelector('svg')).not.toBeNull();
+		await fireEvent.click(ellipsis);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+		expect(onTogglePinned).toHaveBeenCalledWith('chat-1');
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(rowButton.className).toBe(rowButtonClass);
+	});
+
+	it('does not open a right-click menu on mobile multi-select rows', async () => {
+		render(SidebarChatItemHost, {
+			session: createChat(),
+			isMobile: true,
+			isMultiSelectMode: true,
+		});
+
+		const checkbox = screen.getByRole('checkbox', { name: 'Select Shared row chat' });
+		expect(await fireEvent.contextMenu(checkbox, { clientX: 50, clientY: 30 })).toBe(true);
+		expect(screen.queryByRole('menu')).toBeNull();
+	});
+
+	it('ignores contextmenu events already prevented during a touch long-press', async () => {
+		render(SidebarChatItemHost, {
+			session: createChat(),
+			isMobile: true,
+		});
+		const rowButton = screen.getByText('Shared row chat').closest('button')!;
+		const preventLongPressContextMenu = (event: Event) => event.preventDefault();
+		window.addEventListener('contextmenu', preventLongPressContextMenu, true);
+
+		try {
+			expect(await fireEvent.contextMenu(rowButton, { clientX: 60, clientY: 30 })).toBe(false);
+			expect(screen.queryByRole('menu')).toBeNull();
+		} finally {
+			window.removeEventListener('contextmenu', preventLongPressContextMenu, true);
+		}
 	});
 
 	it('orders sidebar-only menu actions before row actions', async () => {
@@ -688,4 +771,18 @@ describe('shared sidebar chat row', () => {
 		expect(screen.getByText('4h ago')).toBeTruthy();
 		expect(screen.queryByText('3h ago')).toBeNull();
 	});
+});
+
+it('recenters a selected item in the plain scroll area viewport', async () => {
+	let recenter!: () => void;
+	const session = createChat();
+	const { container } = render(SidebarChatItemHost, {
+		session, selectedChatId: session.id, onRecenter: callback => { recenter = callback; },
+	});
+	container.dataset.slot = 'scroll-area-viewport';
+	Object.defineProperty(container, 'clientHeight', { value: 100 });
+	vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 100));
+	vi.spyOn(container.querySelector('.chat-item-root')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 140, 200, 40));
+	recenter();
+	await waitFor(() => expect(container.scrollTop).toBe(120));
 });

@@ -18,6 +18,28 @@ interface PendingFocusRequest {
 
 const FOCUS_RETRY_TIMEOUT_MS = 500;
 
+export interface ComposerCaretEndTarget extends HTMLElement {
+	composerCaretAtEnd?: () => boolean;
+}
+
+function isCaretAtEnd(target: HTMLElement): boolean {
+	if (target instanceof HTMLTextAreaElement) {
+		return (
+			target.selectionStart === target.value.length && target.selectionEnd === target.value.length
+		);
+	}
+	return (target as ComposerCaretEndTarget).composerCaretAtEnd?.() ?? false;
+}
+
+function scrollTargetToBottom(target: HTMLElement): void {
+	if (!isCaretAtEnd(target)) return;
+	const scroller =
+		target instanceof HTMLTextAreaElement
+			? target
+			: (target.closest('[data-composer-markdown-editor]') ?? target);
+	if (scroller instanceof HTMLElement) scroller.scrollTop = scroller.scrollHeight;
+}
+
 export class PromptComposerFocusDelivery {
 	#lastShellRequestId = 0;
 	#pending = $state.raw<PendingFocusRequest | null>(null);
@@ -82,7 +104,8 @@ export class PromptComposerFocusDelivery {
 			const available = !drawer ||
 				(target.isConnected && !target.closest('[hidden], [inert]') && !target.matches(':disabled'));
 			if (available) {
-				target.focus();
+				if (document.activeElement !== target) target.focus({ preventScroll: true });
+				scrollTargetToBottom(target);
 			}
 			if (
 				(available && document.activeElement === target) ||
@@ -93,7 +116,7 @@ export class PromptComposerFocusDelivery {
 			}
 			frameId = requestAnimationFrame(attempt);
 		};
-		if (drawer) untrack(attempt);
+		if (drawer || document.activeElement === target) untrack(attempt);
 		else frameId = requestAnimationFrame(attempt);
 		return () => cancelAnimationFrame(frameId);
 	}

@@ -129,7 +129,7 @@ pub(crate) fn build_codex_host_environment(
         ("CODEX_API_KEY", config.codex_api_key()?),
         ("OPENAI_API_KEY", config.openai_api_key()?),
         ("OPENAI_BASE_URL", config.openai_base_url()?),
-        ("CODEX_HOME", Some(config.home()?)),
+        ("CODEX_HOME", config.explicit_home()?),
     ]
     .into_iter()
     .filter_map(|(key, value)| Some((key.into(), value?)))
@@ -154,4 +154,45 @@ fn codex_env_name_suffix(endpoint_id: &str) -> String {
             _ => '_',
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::*;
+    use garcon_test_doubles::TestEnvironment;
+
+    #[test]
+    fn passes_codex_home_to_host_environment_only_if_it_is_set() {
+        let unset = CodexConfig::new(Rc::new(TestEnvironment::default()));
+        assert_eq!(
+            build_codex_host_environment(&unset)
+                .unwrap()
+                .get("CODEX_HOME"),
+            None
+        );
+
+        let spaced_value = "/synthetic/codex host home ";
+        let spaced = CodexConfig::new(Rc::new(TestEnvironment::new([(
+            "CODEX_HOME",
+            spaced_value,
+        )])));
+        assert_eq!(
+            build_codex_host_environment(&spaced)
+                .unwrap()
+                .get("CODEX_HOME")
+                .map(String::as_str),
+            Some(spaced_value),
+        );
+
+        let empty = CodexConfig::new(Rc::new(TestEnvironment::new([("CODEX_HOME", "")])));
+        assert_eq!(
+            build_codex_host_environment(&empty)
+                .unwrap()
+                .get("CODEX_HOME")
+                .map(String::as_str),
+            Some(""),
+        );
+    }
 }

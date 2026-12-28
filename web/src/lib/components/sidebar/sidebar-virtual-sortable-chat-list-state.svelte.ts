@@ -44,6 +44,7 @@ import {
 	bindSidebarDesktopReorder,
 	type SidebarDragPointer,
 } from './sidebar-desktop-reorder-controller.js';
+import { clearPendingComposerFocus } from '$lib/components/layout/preserve-composer-focus.js';
 
 export interface SidebarVirtualSortableChatListProps {
 	actions: SidebarRowActions;
@@ -134,6 +135,8 @@ export class SidebarVirtualSortableChatListState {
 		chatItemLayout: this.props.displayOptions.chatItemLayout,
 		showProjectPath: this.props.displayOptions.showProjectPath,
 		chatFontScale: this.props.displayOptions.chatFontScale,
+		uiScale: this.props.displayOptions.uiScale ?? 1,
+		densityScale: this.props.displayOptions.densityScale ?? 1,
 	});
 	readonly folded = $derived(
 		this.isReordering && this.draggingChatId
@@ -308,6 +311,7 @@ export class SidebarVirtualSortableChatListState {
 		};
 	};
 	#activateTouchDrag(source: SidebarTouchDragSource, x: number, y: number) {
+		clearPendingComposerFocus();
 		this.#clearDragPresentation();
 		this.draggingChatId = source.chatId;
 		this.#pointer = { x, y, live: true };
@@ -399,7 +403,73 @@ export class SidebarVirtualSortableChatListState {
 			const element = this.props.viewportRef;
 			if (!element) return;
 			const cleanup = this.#virtual.viewport(element);
-			return cleanup;
+			const controller = new AbortController();
+			const { signal } = controller;
+			const activeTouchIds = new Set<number>();
+			const targets = new Set<EventTarget>();
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let scrolling = false;
+			const settle = () => {
+				clearTimeout(timer);
+				if (activeTouchIds.size || !scrolling) return;
+				scrolling = false;
+				this.#virtual.setScrollActivity('idle');
+			};
+			const schedule = () => {
+				clearTimeout(timer);
+				timer = setTimeout(settle, 150);
+			};
+			const clearTouches = () => {
+				activeTouchIds.clear();
+				for (const target of targets) {
+					target.removeEventListener('touchend', touchEnd);
+					target.removeEventListener('touchcancel', touchEnd);
+				}
+				targets.clear();
+			};
+			const touchEnd = (event: Event) => {
+				if (!activeTouchIds.size) return;
+				for (const touch of Array.from((event as TouchEvent).changedTouches)) {
+					activeTouchIds.delete(touch.identifier);
+				}
+				if (activeTouchIds.size) return;
+				clearTouches();
+				if (scrolling) schedule();
+			};
+			const capture = { passive: true, capture: true, signal };
+			const watchRelease = (target: EventTarget, capture = false) => {
+				target.addEventListener('touchend', touchEnd, { passive: true, capture, signal });
+				target.addEventListener('touchcancel', touchEnd, { passive: true, capture, signal });
+			};
+			watchRelease(window, true);
+			element.addEventListener('touchstart', event => {
+				for (const touch of Array.from(event.changedTouches)) activeTouchIds.add(touch.identifier);
+				const target = event.target;
+				if ((target instanceof Node || target instanceof EventTarget) && !targets.has(target)) {
+					targets.add(target);
+					watchRelease(target);
+				}
+			}, capture);
+			const reset = () => {
+				clearTouches();
+				settle();
+			};
+			window.addEventListener('blur', reset, { signal });
+			document.addEventListener('visibilitychange', () => {
+				if (document.hidden) reset();
+			}, { signal });
+			element.addEventListener('scroll', () => {
+				if (this.isReordering) return;
+				scrolling = true;
+				this.#virtual.setScrollActivity('coasting');
+				schedule();
+			}, { passive: true, signal });
+			element.addEventListener('scrollend', settle, { signal });
+			return () => {
+				controller.abort();
+				reset();
+				cleanup?.();
+			};
 		});
 		$effect(() => {
 			if (!this.#pendingRecenter) return;
@@ -478,6 +548,7 @@ export class SidebarVirtualSortableChatListState {
 		this.#touchPress.cancel();
 	};
 	#beginReorder(row: SidebarVirtualChatRow, x: number, y: number) {
+		this.#virtual.setScrollActivity('idle');
 		this.#armedScope = { list: row.list, reorderScopeKey: row.reorderScopeKey };
 		if (this.props.viewportRef) this.#autoScroll.updatePointer(x, y, true);
 		this.props.reorder.begin(row.list, row.chat.id, { ids: row.reorderScopeIds });
@@ -542,6 +613,7 @@ export class SidebarVirtualSortableChatListState {
 		rect: DOMRect;
 	}) => {
 		if (!this.dragEnabled) return;
+		clearPendingComposerFocus();
 		this.#touchPress.cancel();
 		this.#clearDragPresentation();
 		this.draggingChatId = row.chat.id;

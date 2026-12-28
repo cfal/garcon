@@ -1685,6 +1685,226 @@ describe('WorkspaceCoordinator', () => {
 		expect(windowTabs(layout.snapshot, historyWindowId).activeId).toBe('singleton:git-history');
 	});
 
+	it.each(['files', 'terminal'] as const)(
+		'adopts uncovered chat surface as composer anchor and requests composer focus when closing covering %s tab',
+		async (kind) => {
+			const { coordinator, layout, appShell, terminals } = createHarness();
+			const windowBId = await coordinator.openChatInNewWindow('chat-b', 'window-main');
+			const surfaceB = chatViewSurfaceId(windowBId);
+			coordinator.noteSurfaceFocus(CANONICAL_CHAT_SURFACE_ID);
+			const anchorA = coordinator.composerAnchorSurfaceId;
+			expect(anchorA).toBeTruthy();
+			expect(anchorA).not.toBe(surfaceB);
+
+			let coveringSurfaceId: string;
+			if (kind === 'files') {
+				coveringSurfaceId = 'singleton:files';
+				layout.publish(
+					layout.revision,
+					reduceWorkspaceLayout(layout.snapshot, [
+						{ type: 'move-tab', surfaceId: 'singleton:files', destinationWindowId: windowBId },
+						{ type: 'activate-window-tab', windowId: windowBId, surfaceId: coveringSurfaceId },
+					]),
+				);
+			} else {
+				const terminalId = 'terminal-covering-b';
+				terminals.sessions[terminalId] = {
+					metadata: terminalMetadata(terminalId),
+					attachmentState: 'attached',
+				};
+				coveringSurfaceId = terminalSurfaceId(terminalId);
+				layout.publish(
+					layout.revision,
+					reduceWorkspaceLayout(layout.snapshot, [
+						{
+							type: 'register-surface',
+							surface: {
+								id: coveringSurfaceId,
+								type: 'terminal',
+								terminalId,
+							},
+							windowId: windowBId,
+						},
+						{ type: 'activate-window-tab', windowId: windowBId, surfaceId: coveringSurfaceId },
+					]),
+				);
+			}
+
+			coordinator.noteSurfaceFocus(coveringSurfaceId);
+			expect(coordinator.composerAnchorSurfaceId).toBe(anchorA);
+			expect(windowTabs(layout.snapshot, windowBId).activeId).toBe(coveringSurfaceId);
+			appShell.requestComposerFocus.mockClear();
+
+			await expect(coordinator.closeSurface(coveringSurfaceId)).resolves.toBe(true);
+			await tick();
+
+			expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+			expect(appShell.requestComposerFocus).toHaveBeenCalled();
+		},
+	);
+
+	it('rechecks focus ownership after pending dirty file close preparation so Chat A focus is not stolen', async () => {
+		const gate = Promise.withResolvers<boolean>();
+		const { coordinator, layout } = createHarness({
+			confirmDestructive: () => gate.promise,
+		});
+		const windowBId = await coordinator.openChatInNewWindow('chat-b', 'window-main');
+		await coordinator.placeFileSession('dirty-b', { type: 'window', windowId: windowBId });
+		const dirtyFileId = fileSurfaceId('dirty-b');
+		expect(windowTabs(layout.snapshot, windowBId).activeId).toBe(dirtyFileId);
+
+		coordinator.noteSurfaceFocus(CANONICAL_CHAT_SURFACE_ID);
+		coordinator.noteSurfaceFocus(dirtyFileId);
+		expect(coordinator.composerAnchorSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+
+		const closing = coordinator.closeSurface(dirtyFileId);
+		await Promise.resolve();
+		await Promise.resolve();
+		await Promise.resolve();
+
+		await coordinator.activateWindow('window-main');
+		await coordinator.focusSurface(CANONICAL_CHAT_SURFACE_ID);
+		coordinator.noteSurfaceFocus(CANONICAL_CHAT_SURFACE_ID);
+		expect(coordinator.focusOwner).toEqual({ kind: 'surface', surfaceId: CANONICAL_CHAT_SURFACE_ID });
+
+		gate.resolve(true);
+		await expect(closing).resolves.toBe(true);
+		await tick();
+
+		expect(coordinator.composerAnchorSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(coordinator.currentWindowId).toBe('window-main');
+	});
+
+	it('keeps composer anchor on Window B when closing standalone Files window fallback in 3-window layout', async () => {
+		const { coordinator, layout } = createHarness();
+		const windowBId = await coordinator.openChatInNewWindow('chat-b', 'window-main');
+		const surfaceB = chatViewSurfaceId(windowBId);
+		const filesWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:files');
+		expect(filesWindowId).toBeTruthy();
+		expect(windowBId).not.toBe(filesWindowId);
+		expect(windowBId).not.toBe('window-main');
+
+		coordinator.noteSurfaceFocus(surfaceB);
+		expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+		coordinator.noteSurfaceFocus('singleton:files');
+		expect(coordinator.focusOwner).toEqual({ kind: 'surface', surfaceId: 'singleton:files' });
+		expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+
+		await expect(coordinator.closeSurface('singleton:files')).resolves.toBe(true);
+		await tick();
+
+		expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+		expect(coordinator.composerAnchorSurfaceId).not.toBe(CANONICAL_CHAT_SURFACE_ID);
+	});
+
+	it.each(['window-a', 'window-c'] as const)(
+		'does not steal anchor or window back from %s when focus moves during deferred file disposal',
+		async (targetKind) => {
+			const destroyGate = Promise.withResolvers<void>();
+			const destroyStarted = Promise.withResolvers<void>();
+			const { coordinator, layout, files } = createHarness();
+			files.destroy.mockImplementation(async () => {
+				destroyStarted.resolve();
+				await destroyGate.promise;
+			});
+
+			const windowBId = await coordinator.openChatInNewWindow('chat-b', 'window-main');
+			const windowCId = await coordinator.openChatInNewWindow('chat-c', 'window-main', 'bottom');
+			await coordinator.placeFileSession('closing-file', {
+				type: 'window',
+				windowId: windowBId,
+			});
+			const closingFileId = fileSurfaceId('closing-file');
+			const surfaceB = chatViewSurfaceId(windowBId);
+			expect(windowTabs(layout.snapshot, windowBId).order).toContain(surfaceB);
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'activate-window-tab', windowId: windowBId, surfaceId: surfaceB },
+				]),
+			);
+			coordinator.noteSurfaceFocus(surfaceB);
+			expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'activate-window-tab', windowId: windowBId, surfaceId: closingFileId },
+				]),
+			);
+			expect(windowTabs(layout.snapshot, windowBId).activeId).toBe(closingFileId);
+			coordinator.noteSurfaceFocus(closingFileId);
+			expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+
+			const closing = coordinator.closeSurface(closingFileId);
+			await destroyStarted.promise;
+			expect(files.destroy).toHaveBeenCalledTimes(1);
+
+			const targetSurface =
+				targetKind === 'window-a'
+					? CANONICAL_CHAT_SURFACE_ID
+					: windowTabs(layout.snapshot, windowCId).activeId;
+			const targetWindow = targetKind === 'window-a' ? 'window-main' : windowCId;
+			await coordinator.focusSurface(targetSurface);
+			coordinator.noteSurfaceFocus(targetSurface);
+			expect(coordinator.composerAnchorSurfaceId).toBe(targetSurface);
+			expect(coordinator.currentWindowId).toBe(targetWindow);
+
+			destroyGate.resolve();
+			await expect(closing).resolves.toBe(true);
+			await tick();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+
+			expect(coordinator.composerAnchorSurfaceId).toBe(targetSurface);
+			expect(coordinator.currentWindowId).toBe(targetWindow);
+		},
+	);
+
+	it('closeWindow publishes fallback composer anchor atomically while file disposal is still pending', async () => {
+		const destroyGate = Promise.withResolvers<void>();
+		const destroyStarted = Promise.withResolvers<void>();
+		const { coordinator, layout, files } = createHarness();
+		files.destroy.mockImplementation(async () => {
+			destroyStarted.resolve();
+			await destroyGate.promise;
+		});
+
+		const windowBId = await coordinator.openChatInNewWindow('chat-b', 'window-main');
+		const surfaceB = chatViewSurfaceId(windowBId);
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'activate-window-tab', windowId: windowBId, surfaceId: surfaceB },
+			]),
+		);
+
+		const windowCId = await coordinator.openChatInNewWindow('chat-c', 'window-main', 'bottom');
+		await coordinator.placeFileSession('file-in-c', { type: 'window', windowId: windowCId });
+		const fileInC = fileSurfaceId('file-in-c');
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'activate-window-tab', windowId: windowCId, surfaceId: fileInC },
+			]),
+		);
+
+		coordinator.noteSurfaceFocus(surfaceB);
+		expect(coordinator.composerAnchorSurfaceId).toBe(surfaceB);
+		expect(collectWindowNodes(layout.snapshot.desktopRoot)[0]?.id).toBe('window-main');
+		expect(windowNodeById(layout.snapshot.desktopRoot, 'window-main')?.tabs.activeId).toBe(
+			CANONICAL_CHAT_SURFACE_ID,
+		);
+
+		const closing = coordinator.closeWindow(windowCId);
+		await destroyStarted.promise;
+		expect(files.destroy).toHaveBeenCalled();
+		expect(coordinator.composerAnchorSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+
+		destroyGate.resolve();
+		await expect(closing).resolves.toBe(true);
+		expect(coordinator.composerAnchorSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+	});
+
 	it('cancels workspace drag before fullscreen and preserves topology on publication failure', async () => {
 		const successful = createHarness();
 		const cancel = vi.spyOn(successful.workspaceInteractionGate, 'cancelBeforeInertTransition');

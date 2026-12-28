@@ -182,8 +182,8 @@ describe('SnippetsSection', () => {
 		await fireEvent.click(add);
 
 		const dialog = await screen.findByRole('dialog', { name: 'Add Snippet' });
-		expect(dialog.className).toContain('var(--app-viewport-center-y)');
-		expect(dialog.className).toContain('var(--app-height)');
+		expect(dialog.className).toContain('var(--app-sheet-center-y,50%)');
+		expect(dialog.className).toContain('var(--app-sheet-height,100dvh)');
 		expect(dialog.className).toContain('overflow-hidden');
 		expect(dialog.querySelector('.overflow-y-auto')).toBeTruthy();
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Short name' }), {

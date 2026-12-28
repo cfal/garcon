@@ -1,3 +1,4 @@
+import { RETRY_DEBOUNCE_MS } from '$lib/components/shared/retry-button-state.svelte.js';
 import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { togglePinned } from '$lib/api/chats';
 import { archiveWorkflowRun, deleteWorkflowRun } from '$lib/api/workflows';
@@ -306,20 +307,41 @@ describe('sidebar workflow list states', () => {
 		expect(onRetry).toHaveBeenCalledOnce();
 	});
 
-	it('disables list retry while a retry is loading and preserves stale rows', () => {
+	it.each([false, true])('allows replacing a hung list retry with populated rows %s', async populated => {
 		const { controls } = makeControls();
-		render(SidebarHost, {
+		const onRetry = vi.fn();
+		const view = render(SidebarHost, {
 			props: {
-				chats: [makeChat(1)],
-				isLoading: true,
+				chats: populated ? [makeChat(1)] : [],
 				workflowControls: controls,
-				chatListStatus: 'ready',
-				chatListError: 'Quiet refresh failed',
+				chatListStatus: populated ? 'ready' : 'error',
+				chatListError: 'Refresh failed',
 				autoLoadSavedSearches: false,
+				onRetry,
 			},
 		});
-		expect(screen.getByText('Chat 1')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Retry' })).toHaveProperty('disabled', true);
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+			await view.rerender({ isLoading: true, chatListStatus: populated ? 'ready' : 'loading' });
+			expect(screen.getByRole('alert').textContent).toContain('Refresh failed');
+			if (populated) {
+				expect(screen.getByText('Chat 1')).toBeTruthy();
+				await view.rerender({ chats: [] });
+				expect(screen.queryByText('Chat 1')).toBeNull();
+			}
+			const button = screen.getByRole('button', { name: 'Retrying...' });
+			expect(button.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(RETRY_DEBOUNCE_MS - 1);
+			expect(button).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(button).toHaveProperty('disabled', false);
+			await fireEvent.click(button);
+			expect(onRetry).toHaveBeenCalledTimes(2);
+			expect(button).toHaveProperty('disabled', true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('keeps quiet-refresh retry outside the scroll viewport without changing its offset', async () => {
@@ -480,23 +502,26 @@ describe('unified sidebar run menu', () => {
 		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
 	});
 
-	it('ignores right-click on a run row while a pin mutation is pending', async () => {
-		const run = makeRun({ status: 'completed' });
-		renderRun(run);
-		const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
-		vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
-		const trigger = screen.getByRole('button', { name: 'Run actions' });
-		await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
+	it.each([false, true])(
+		'prevents native right-click without opening a menu while a pin mutation is pending (mobile=%s)',
+		async (isMobile) => {
+			const run = makeRun({ status: 'completed' });
+			renderRun(run, isMobile);
+			const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
+			vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
+			await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+			const trigger = screen.getByRole('button', { name: 'Run actions' });
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
 
-		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
-		await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 });
-		expect(trigger.getAttribute('aria-expanded')).toBe('false');
-		expect(trigger.getAttribute('data-state')).toBe('closed');
-		pending.resolve({ success: true, isPinned: true });
-		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
-	});
+			const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
+			expect(await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 })).toBe(false);
+			expect(trigger.getAttribute('aria-expanded')).toBe('false');
+			expect(trigger.getAttribute('data-state')).toBe('closed');
+			pending.resolve({ success: true, isPinned: true });
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+		},
+	);
 
 	it('reports a failed pin and refreshes history without replaying the toggle', async () => {
 		const { calls, error } = renderRun(makeRun({ status: 'completed' }));

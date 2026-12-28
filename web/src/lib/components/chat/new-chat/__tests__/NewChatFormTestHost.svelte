@@ -3,6 +3,7 @@
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 	import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
+	import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 	import NewChatForm from '../NewChatForm.svelte';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 	import {
@@ -59,6 +60,9 @@
 		executionPolicy?: 'conversation' | 'literal';
 		allowDirectChats?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		catalogVersion?: number;
 		catalogValidated?: boolean;
 		catalogError?: string | null;
@@ -87,6 +91,9 @@
 		composerInputMode = 'source',
 		allowDirectChats = false,
 		sendByShiftEnter = false,
+		mobileSendKey = 'none',
+		isMobile,
+		keyboardHeight = 0,
 		catalogVersion = 0,
 		catalogValidated = true,
 		catalogError = null,
@@ -108,6 +115,7 @@
 
 	setLocalSettings({
 		get sendByShiftEnter() { return sendByShiftEnter; },
+		get mobileSendKey() { return mobileSendKey; },
 		get composerInputMode() { return composerInputMode; },
 		get snippetTrigger() {
 			return snippetTrigger;
@@ -135,9 +143,14 @@
 	setCanonicalWorkspaceLayout();
 
 	const appShell = createAppShellStore();
-	appShell.isMobile = window.matchMedia('(max-width: 768px)').matches;
+	appShell.isMobile = untrack(() => isMobile ?? window.matchMedia('(max-width: 768px)').matches);
+	appShell.keyboardHeight = untrack(() => keyboardHeight);
 	appShell.projectBasePath = '/workspace';
 	setAppShell(appShell);
+	$effect(() => {
+		appShell.isMobile = isMobile ?? window.matchMedia('(max-width: 768px)').matches;
+		appShell.keyboardHeight = keyboardHeight;
+	});
 	setNewChatPromptDrafts(new NewChatPromptDraftStore());
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	setTransientLayers(transientLayers);

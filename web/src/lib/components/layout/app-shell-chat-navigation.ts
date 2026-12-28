@@ -1,11 +1,13 @@
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import {
 	workflowRunSurface,
+	type ChatViewSurfaceId,
 	type SurfaceDescriptor,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
 } from '$lib/workspace/surface-types.js';
-import { windowNodeById } from '$lib/workspace/window-tree.js';
+import { windowIdOfSurface, windowNodeById } from '$lib/workspace/window-tree.js';
+import { isDesktopWindowPresented } from '$lib/workspace/visible-presentations.js';
 import { sidebarScrollTargetForChat } from '../sidebar/sidebar-chat-list-dom';
 
 export function resolveAdjacentChatId(input: {
@@ -72,6 +74,25 @@ export function focusedConversationTarget(input: {
 			: null;
 	}
 	return surface?.type === 'workflow-run' ? { kind: 'run', runId: surface.runId } : null;
+}
+
+export function uncommittedChatAnchorWindowId(input: {
+	snapshot: WorkspaceLayoutSnapshot;
+	currentWindowId: WorkspaceWindowId;
+	isMobile: boolean;
+	composerAnchorSurfaceId: ChatViewSurfaceId | null;
+}): WorkspaceWindowId | null {
+	if (input.isMobile) return null;
+	const surface = activeSurface(input);
+	const anchorId = input.composerAnchorSurfaceId;
+	if (surface?.type !== 'chat' || !anchorId || surface.id === anchorId) return null;
+	if (input.snapshot.surfaces[anchorId]?.type !== 'chat') return null;
+	const windowId = windowIdOfSurface(input.snapshot.desktopRoot, anchorId);
+	if (!windowId || !isDesktopWindowPresented(input.snapshot, windowId)) return null;
+	if (windowNodeById(input.snapshot.desktopRoot, windowId)?.tabs.activeId !== anchorId) {
+		return null;
+	}
+	return windowId;
 }
 
 export function trackPresentedRunRoute(input: {

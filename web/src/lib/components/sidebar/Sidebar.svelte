@@ -2,6 +2,7 @@
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { typographyScale } from '$lib/theme/typography.js';
+	import { displayDensityScale, uiZoomScale } from '$lib/theme/display-scale.js';
 	import { tick, untrack } from 'svelte';
 	import SidebarContent from './SidebarContent.svelte';
 	import SidebarSearchDock from './search/SidebarSearchDock.svelte';
@@ -176,6 +177,8 @@
 	let displayOptions = $derived(
 		sidebarDisplayOptions(localSettings, {
 			chatFontScale: typographyScale('chat-list', localSettings.chatListFontSize),
+			uiScale: uiZoomScale(localSettings.uiZoom),
+			densityScale: displayDensityScale(localSettings.displayDensity),
 			sortMode: localSettings.sidebarSortMode,
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 		}),

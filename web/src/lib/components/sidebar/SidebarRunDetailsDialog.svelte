@@ -105,7 +105,7 @@
 
 <Dialog.Root open onOpenChange={handleOpenChange}>
 	<Dialog.Content
-		class="max-w-2xl overflow-hidden p-0 sm:max-h-[85vh]"
+		class="max-w-2xl overflow-hidden p-0 sm:max-h-[calc(var(--app-height,100dvh)*0.85)]"
 		data-sidebar-run-details={runId}
 		onCloseAutoFocus={handleCloseAutoFocus}
 	>

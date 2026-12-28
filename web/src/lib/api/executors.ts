@@ -23,8 +23,8 @@ function connectionResponse(value: unknown): ExecutorConnection {
 	return { connectionUrl: value.connectionUrl, noTls: value.noTls, allowUnverifiedTls: value.allowUnverifiedTls };
 }
 
-export async function getExecutors(): Promise<readonly ExecutorSnapshot[]> {
-	return executorsResponse(await apiGet<unknown>('/api/v1/executors'));
+export async function getExecutors(options?: { signal?: AbortSignal }): Promise<readonly ExecutorSnapshot[]> {
+	return executorsResponse(await apiGet<unknown>('/api/v1/executors', options));
 }
 
 export async function createExecutor(request: CreateExecutorRequest): Promise<ExecutorConnection & { id: string }> {

@@ -43,7 +43,7 @@ const LIVE_END_REPIN_THRESHOLD_PX = 50;
 const FEED_START_THRESHOLD_PX = 1;
 
 type PageRequestReason = 'scroll' | 'button';
-type UserScrollIntentSource = 'native-touch' | 'other';
+type UserScrollIntentSource = 'native-touch' | 'native-wheel' | 'other';
 type WindowNavigationResult = 'settled' | 'committed-unsettled' | 'invalidated';
 interface UserScrollIntent {
 	epoch: number;
@@ -224,9 +224,7 @@ export class ConversationScrollController {
 		}
 	}
 
-	noteNativeTouchLifecycle(phase: ConversationNativeTouchPhase): void {
-		this.#nativeScrollSettlement.noteTouch(phase);
-	}
+	noteNativeTouchLifecycle(phase: ConversationNativeTouchPhase): void { this.#nativeScrollSettlement.noteTouch(phase); }
 
 	finishDirectionlessUserScrollIntent(): void {
 		if (this.#userScrollIntent.direction !== null) return;
@@ -243,7 +241,8 @@ export class ConversationScrollController {
 		direction: TranscriptPageDirection | null = null,
 		source: UserScrollIntentSource = 'other',
 	): void {
-		if (source === 'other') this.cancelNativeScroll();
+		if (source === 'native-wheel') this.#nativeScrollSettlement.noteWheel();
+		else if (source === 'other') this.cancelNativeScroll();
 		this.#deferredLiveEdgeIntent = null;
 		this.#nativeScrollHandoff = null;
 		const cancellation = this.deps.getViewport()?.cancelForUserIntent(direction);

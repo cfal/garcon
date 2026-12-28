@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fs, process::Command, sync::LazyLock};
 
 use garcon_agent_codex::app_server::{
     approvals::{build_approval_message, build_approval_response, create_pending_approval},
-    converter::convert_codex_app_server_item,
+    converter::{convert_codex_app_server_item, convert_codex_app_server_live_item},
     protocol::{
         JsonRpcId, JsonRpcServerRequest, parse_thread_items_list_response,
         parse_thread_turns_list_response,
@@ -412,6 +412,74 @@ fn paginated_turns_keep_the_native_id_separate_from_the_client_id_and_metadata_c
             .to_string()
             .contains("clientTurnId")
     );
+}
+
+#[test]
+fn validates_assistant_file_environment_without_retargeting_messages() {
+    assert_eq!(
+        SCHEMAS.0["MessageFileEnvironment"]["required"],
+        json!(["environmentId", "workspaceRoots"])
+    );
+    let expected = convert_codex_app_server_item(&item("agentMessage", json!({})), TS);
+    for environment in [
+        Value::Null,
+        json!({"environmentId":"synthetic","workspaceRoots":[]}),
+        json!({"environmentId":"synthetic","workspaceRoots":["/project"],"cwd":null}),
+        json!({"environmentId":"synthetic","workspaceRoots":["/project"],"cwd":"/project/src"}),
+    ] {
+        let input = decode_item(&item(
+            "agentMessage",
+            json!({"fileEnvironment":environment}),
+        ));
+        assert_eq!(convert_codex_app_server_item(&input, TS), expected);
+        assert_eq!(
+            convert_codex_app_server_live_item(&input, TS, None),
+            expected
+        );
+    }
+    for environment in [
+        json!("local"),
+        json!({"workspaceRoots":[]}),
+        json!({"environmentId":"synthetic"}),
+        json!({"environmentId":1,"workspaceRoots":[]}),
+        json!({"environmentId":"synthetic","workspaceRoots":[null]}),
+        json!({"environmentId":"synthetic","workspaceRoots":[],"cwd":false}),
+    ] {
+        assert_invalid_item(
+            item("agentMessage", json!({"fileEnvironment":environment})),
+            "fileEnvironment",
+        );
+    }
+}
+
+#[test]
+fn validates_function_output_metadata_without_changing_tool_results() {
+    let expected = convert_codex_app_server_item(&item("functionCallOutput", json!({})), TS);
+    for kind in enum_values(&SCHEMAS.0["FunctionCallOutputKind"])
+        .map(Some)
+        .chain([None])
+    {
+        for steer in [false, true] {
+            let input = decode_item(&item(
+                "functionCallOutput",
+                json!({"kind":kind,"isSteer":steer}),
+            ));
+            assert_eq!(convert_codex_app_server_item(&input, TS), expected);
+            assert_eq!(
+                convert_codex_app_server_live_item(&input, TS, None),
+                expected
+            );
+        }
+    }
+    for kind in [json!("unknown"), json!(["toolResult"]), json!(1)] {
+        assert_invalid_item(item("functionCallOutput", json!({"kind":kind})), "kind");
+    }
+    for steer in [Value::Null, json!("false"), json!(1)] {
+        assert_invalid_item(
+            item("functionCallOutput", json!({"isSteer":steer})),
+            "isSteer",
+        );
+    }
 }
 
 #[test]

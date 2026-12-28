@@ -736,6 +736,14 @@ describe('Settings', () => {
 			expect(screen.queryByRole('combobox')).toBeNull();
 
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
+			const uiZoom = await screen.findByRole('combobox', { name: 'UI zoom' });
+			expect((uiZoom as HTMLSelectElement).value).toBe('100');
+			await fireEvent.change(uiZoom, { target: { value: '85' } });
+			expect(onLocalSet).toHaveBeenCalledWith('uiZoom', '85');
+			const displayDensity = screen.getByRole('combobox', { name: 'Display density' });
+			expect((displayDensity as HTMLSelectElement).value).toBe('default');
+			await fireEvent.change(displayDensity, { target: { value: 'compact' } });
+			expect(onLocalSet).toHaveBeenCalledWith('displayDensity', 'compact');
 			const titlebarSize = await screen.findByRole('slider', { name: 'Titlebar size adjustment' });
 			expect(appShell.settingsTab).toBe('appearance');
 			expect(screen.getByText('These settings are stored in your browser.')).toBeTruthy();
@@ -917,7 +925,10 @@ describe('Settings', () => {
 			expect(screen.getByText('Scroll down half a page')).toBeTruthy();
 			expect(screen.getByText('Send message')).toBeTruthy();
 			expect(screen.getByRole('switch', { name: 'Send by Shift+Enter' })).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Steer with Ctrl+Enter' })).toBeTruthy();
+			expect(screen.getByRole('combobox', { name: 'Send key (mobile layout)' })).toBeTruthy();
+			expect(
+				screen.getByRole('switch', { name: 'Steer with Ctrl+Enter or Cmd+Enter' }),
+			).toBeTruthy();
 			expect(screen.getByText('/compact')).toBeTruthy();
 			expect(screen.getByText('/fork [<prompt>]')).toBeTruthy();
 			expect(screen.getByText('/rename <title>')).toBeTruthy();

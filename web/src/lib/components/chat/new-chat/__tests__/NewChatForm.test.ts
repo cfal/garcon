@@ -18,6 +18,7 @@ import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agen
 import type { PreamblesSnapshot } from '$shared/preambles';
 import { localExecutor, remoteExecutor, localScope } from '$lib/executors/__tests__/fixtures';
 import { ModelCatalogStore, type ModelOption } from '$lib/agents/model-catalog-store.svelte';
+import type { MobileSendKey } from '$lib/chat/composer/preference-definitions.js';
 import { nativeCatalogAgent } from '../../../../../test/model-catalog';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
@@ -109,6 +110,9 @@ async function renderSubmittableForm(
 		executionPolicy?: 'conversation' | 'literal';
 		supportsImages?: boolean;
 		sendByShiftEnter?: boolean;
+		mobileSendKey?: MobileSendKey;
+		isMobile?: boolean;
+		keyboardHeight?: number;
 		snippetTrigger?: string;
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
@@ -502,6 +506,54 @@ describe('NewChatForm', () => {
 		expect(loadComposerMarkdownEditor).not.toHaveBeenCalled();
 	});
 
+	it.each(['path', 'catalog'])('keeps a hung %s retry visible and replaceable', async kind => {
+		stubMatchMedia(false);
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+		);
+		const catalog = new ModelCatalogStore();
+		setAntigravityModels(catalog, [{ value: 'default', label: 'Default' }]);
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		const force = vi.spyOn(catalog, 'forceRefresh').mockImplementation(() => {
+			catalog.isRefreshing = true;
+			return new Promise<void>(() => {});
+		});
+		const failure = 'Synthetic ' + kind + ' failure';
+		validate.mockClear().mockResolvedValue({ valid: true });
+		if (kind === 'path') {
+			validate.mockRejectedValueOnce(new Error(failure))
+				.mockReturnValueOnce(new Promise(() => {}))
+				.mockReturnValueOnce(new Promise(() => {}));
+		} else {
+			catalog.lastValidatedAt = null;
+			catalog.error = failure;
+		}
+		render(NewChatFormTestHost, { catalog });
+		const initial = await screen.findByRole('button', { name: 'Retry' });
+		expect(screen.getByText(failure)).toBeTruthy();
+		vi.useFakeTimers();
+		try {
+			await fireEvent.click(initial);
+			const retry = screen.getByRole('button', { name: 'Retrying...' });
+			expect(retry.getAttribute('aria-busy')).toBe('true');
+			await vi.advanceTimersByTimeAsync(1_999);
+			expect(retry).toHaveProperty('disabled', true);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(screen.getByText(failure)).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Retrying...' })).toBe(retry);
+			expect(retry).toHaveProperty('disabled', false);
+			await fireEvent.click(retry);
+			if (kind === 'path') {
+				expect(validate).toHaveBeenCalledTimes(3);
+				expect(validate.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+			} else {
+				expect(force).toHaveBeenCalledTimes(2);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('retains cached selection and text while catalog failure blocks click and Enter until retry', async () => {
 		stubMatchMedia(false);
 		validate.mockResolvedValue({ valid: true, isGitRepo: false });
@@ -757,7 +809,7 @@ describe('NewChatForm', () => {
 		expect(pathInput.value).toBe(projectPath);
 		await waitFor(() => expect(submit.disabled).toBe(false));
 		expect(screen.queryByText('Path does not exist.')).toBeNull();
-		expect(validate).toHaveBeenLastCalledWith(projectPath, { executorId: executor.id });
+		expect(validate).toHaveBeenLastCalledWith(projectPath, { signal: expect.any(AbortSignal), executorId: executor.id });
 		if (isMobile) await fireEvent.click(submit);
 		else await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -951,15 +1003,17 @@ describe('NewChatForm', () => {
 		}
 	});
 
-	it('does not submit on Enter on mobile (Enter inserts a newline)', async () => {
+	it('does not submit on Enter or Shift+Enter on mobile by default (newline)', async () => {
 		stubMatchMedia(true);
 		const onStartChat = vi.fn();
-		const messageInput = await renderSubmittableForm(onStartChat);
+		const messageInput = await renderSubmittableForm(onStartChat, { sendByShiftEnter: true });
 
-		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		const plainEnter = await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		const shiftEnter = await fireEvent.keyDown(messageInput, { key: 'Enter', shiftKey: true });
 
 		expect(onStartChat).not.toHaveBeenCalled();
-		expect(notPrevented).toBe(true);
+		expect(plainEnter).toBe(true);
+		expect(shiftEnter).toBe(true);
 	});
 
 	it('submits on Enter on desktop', async () => {
@@ -971,6 +1025,114 @@ describe('NewChatForm', () => {
 
 		expect(onStartChat).toHaveBeenCalledTimes(1);
 		expect(onStartChat.mock.calls[0]?.[1]).toBe(PROSPECTIVE_CHAT_ID);
+	});
+
+	it.each([false, true])(
+		'submits on Cmd+Enter without steering (mobile layout: %s)',
+		async (mobileLayout) => {
+			stubMatchMedia(mobileLayout);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, { isMobile: mobileLayout });
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				metaKey: true,
+			});
+
+			expect(notPrevented).toBe(false);
+			expect(onStartChat).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it('keeps Ctrl+Enter native in New Chat', async () => {
+		stubMatchMedia(false);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat);
+
+		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter', ctrlKey: true });
+
+		expect(notPrevented).toBe(true);
+		expect(onStartChat).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ keyboardHeight: 0, submits: true },
+		{ keyboardHeight: 300, submits: false },
+	])(
+		'mobile Shift+Enter for shift-enter with keyboardHeight $keyboardHeight submits: $submits',
+		async ({ keyboardHeight, submits }) => {
+			stubMatchMedia(true);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, {
+				isMobile: true,
+				mobileSendKey: 'shift-enter',
+				keyboardHeight,
+			});
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				shiftKey: true,
+			});
+
+			expect(onStartChat).toHaveBeenCalledTimes(submits ? 1 : 0);
+			expect(notPrevented).toBe(!submits);
+		},
+	);
+
+	it.each([
+		{ keyboardHeight: 300, submits: false },
+		{ keyboardHeight: 0, submits: true },
+	])(
+		'desktop layout Shift+Enter with sendByShiftEnter and keyboardHeight $keyboardHeight submits: $submits',
+		async ({ keyboardHeight, submits }) => {
+			stubMatchMedia(false);
+			const onStartChat = vi.fn();
+			const messageInput = await renderSubmittableForm(onStartChat, {
+				isMobile: false,
+				sendByShiftEnter: true,
+				keyboardHeight,
+			});
+
+			const notPrevented = await fireEvent.keyDown(messageInput, {
+				key: 'Enter',
+				shiftKey: true,
+			});
+
+			expect(onStartChat).toHaveBeenCalledTimes(submits ? 1 : 0);
+			expect(notPrevented).toBe(!submits);
+		},
+	);
+
+	it('submits on Enter and keeps Shift+Enter newline when mobileSendKey is enter', async () => {
+		stubMatchMedia(true);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat, {
+			isMobile: true,
+			mobileSendKey: 'enter',
+			keyboardHeight: 300,
+		});
+
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledTimes(1);
+
+		const shiftNotPrevented = await fireEvent.keyDown(messageInput, {
+			key: 'Enter',
+			shiftKey: true,
+		});
+		expect(shiftNotPrevented).toBe(true);
+		expect(onStartChat).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not submit on composing Enter or keyCode 229 in New Chat', async () => {
+		stubMatchMedia(false);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat);
+
+		await fireEvent.keyDown(messageInput, { key: 'Enter', isComposing: true });
+		await fireEvent.keyDown(messageInput, { key: 'Enter', keyCode: 229 });
+		await fireEvent.keyDown(messageInput, { key: 'Enter', metaKey: true, isComposing: true });
+
+		expect(onStartChat).not.toHaveBeenCalled();
 	});
 
 	it('blocks click and Enter after the selected endpoint disappears', async () => {
@@ -1145,7 +1307,7 @@ describe('NewChatForm', () => {
 		validate.mockClear().mockReturnValue(validation.promise);
 		pin.focus();
 		executors.applySnapshot([{ ...localExecutor, instanceId: 'discovered-instance' }]);
-		await waitFor(() => expect(validate).toHaveBeenCalledWith('/workspace/project', { executorId: 'local' }));
+		await waitFor(() => expect(validate).toHaveBeenCalledWith('/workspace/project', { signal: expect.any(AbortSignal), executorId: 'local' }));
 		validation.resolve({ valid: true, isGitRepo: false });
 		await waitFor(() => expect(document.querySelector(marker)).toBeTruthy());
 		expect(document.activeElement).toBe(pin);
@@ -1204,6 +1366,22 @@ describe('NewChatForm', () => {
 		await waitFor(() => {
 			expect(toggleButton.getAttribute('aria-busy')).toBe('false');
 		});
+	});
+
+	it.each(['click', 'online', 'visibilitychange'])('recovers a failed project check on %s', async trigger => {
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
+			makeRemoteSettingsSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
+		);
+		validate.mockRejectedValueOnce(new DOMException('raw', 'TimeoutError'))
+			.mockResolvedValueOnce({ valid: true, isGitRepo: true });
+		render(NewChatFormTestHost);
+		expect(await screen.findByText('The request timed out. Please try again.')).toBeTruthy();
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		if (trigger === 'click') await fireEvent.click(retry);
+		else if (trigger === 'online') window.dispatchEvent(new Event('online'));
+		else document.dispatchEvent(new Event('visibilitychange'));
+		expect(await screen.findByRole('button', { name: 'Select a different worktree' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 	});
 
 	it('opens the worktree picker as a separate dialog when the project is a git repo', async () => {
@@ -2387,7 +2565,7 @@ describe('NewChatForm', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Worker: /worker/pin' }));
 		const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
 		await waitFor(() => {
-			expect(validate).toHaveBeenLastCalledWith('/worker/pin', { executorId: remoteExecutor.id });
+			expect(validate).toHaveBeenLastCalledWith('/worker/pin', { signal: expect.any(AbortSignal), executorId: remoteExecutor.id });
 			expect(start.disabled).toBe(false);
 		});
 		expect(screen.queryByText('Executor is unavailable')).toBeNull();
@@ -2621,7 +2799,7 @@ describe('New Chat executor pin scope', () => {
 				expect(document.activeElement).toBe(intendedPin);
 				await fireEvent.click(intendedPin);
 				expect(screen.getByRole('button', { name: '/same' }).getAttribute('aria-pressed')).toBe('true');
-				await waitFor(() => expect(validate).toHaveBeenLastCalledWith('/same', { executorId: remoteExecutor.id }));
+				await waitFor(() => expect(validate).toHaveBeenLastCalledWith('/same', { signal: expect.any(AbortSignal), executorId: remoteExecutor.id }));
 			} else if (mobile) {
 				expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
 			} else {
@@ -2676,6 +2854,7 @@ describe('New Chat executor pin scope', () => {
 		expect(prompt.value).toBe('Synthetic retained draft');
 		await waitFor(() =>
 			expect(validate).toHaveBeenLastCalledWith('/same', {
+				signal: expect.any(AbortSignal),
 				executorId: remoteExecutor.id,
 			}),
 		);

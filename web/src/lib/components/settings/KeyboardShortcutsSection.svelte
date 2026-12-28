@@ -1,9 +1,18 @@
 <script lang="ts">
-	import { getLocalSettings, getOptionalTransientLayers } from '$lib/context';
+	import {
+		getAppShell,
+		getLocalSettings,
+		getOptionalTransientLayers,
+		hasAppShell,
+	} from '$lib/context';
 	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as m from '$lib/paraglide/messages.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
+	import {
+		isMobileSendKey,
+		type MobileSendKey,
+	} from '$lib/chat/composer/preference-definitions.js';
 	import {
 		COMPOSER_SHORTCUTS,
 		CONFIGURABLE_SHORTCUTS,
@@ -24,10 +33,27 @@
 	} from '$lib/workspace/global-shortcuts.js';
 
 	const ls = getLocalSettings();
+	const appShell = hasAppShell() ? getAppShell() : null;
 	const transientLayers = getOptionalTransientLayers();
 	const recordingLayerId = allocateTransientLayerId('shortcut-recording');
-	const sendMessageKeys = $derived(ls.sendByShiftEnter ? ['Shift', 'Enter'] : ['Enter']);
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+	const mobileSendKeyOptions: Array<{ value: MobileSendKey; label: () => string }> = [
+		{ value: 'none', label: m.settings_chat_mobile_send_key_none },
+		{ value: 'shift-enter', label: m.settings_chat_mobile_send_key_shift_enter },
+		{ value: 'enter', label: m.settings_chat_mobile_send_key_enter },
+	];
+	const sendMessageKeys = $derived.by(() => {
+		if (!appShell?.isMobile) {
+			return ls.sendByShiftEnter ? ['Shift', 'Enter'] : ['Enter'];
+		}
+		if (ls.mobileSendKey === 'enter') return ['Enter'];
+		if (ls.mobileSendKey === 'shift-enter') return ['Shift', 'Enter'];
+		return isMac ? ['Cmd', 'Enter'] : null;
+	});
+
+	function setMobileSendKey(value: string): void {
+		if (isMobileSendKey(value)) ls.set('mobileSendKey', value);
+	}
 	let recordingId = $state<GlobalShortcutId | null>(null);
 	let feedback = $state<string | null>(null);
 	let sectionElement = $state<HTMLElement | null>(null);
@@ -122,10 +148,14 @@
 	</span>
 {/snippet}
 
-{#snippet shortcutRow(label: string, keys: string[])}
+{#snippet shortcutRow(label: string, keys: string[] | null)}
 	<div class="flex items-center justify-between gap-4 py-2">
 		<div class="text-sm font-medium text-foreground">{label}</div>
-		{@render keyCombo(keys)}
+		{#if keys}
+			{@render keyCombo(keys)}
+		{:else}
+			<span class="text-xs text-muted-foreground">{m.settings_shortcut_send_button()}</span>
+		{/if}
 	</div>
 {/snippet}
 
@@ -211,6 +241,26 @@
 			{@render preferenceRow(m.settings_chat_send_by_shift_enter(), ls.sendByShiftEnter, () =>
 				ls.toggle('sendByShiftEnter'),
 			)}
+			<div class="flex flex-col gap-1.5 py-2">
+				<div class="flex items-center justify-between gap-4">
+					<label class="text-sm font-medium text-foreground" for="local-mobile-send-key">
+						{m.settings_chat_mobile_send_key()}
+					</label>
+					<select
+						id="local-mobile-send-key"
+						class="select-native w-full sm:w-auto sm:shrink-0"
+						value={ls.mobileSendKey}
+						onchange={(event) => setMobileSendKey(event.currentTarget.value)}
+					>
+						{#each mobileSendKeyOptions as option (option.value)}
+							<option value={option.value}>{option.label()}</option>
+						{/each}
+					</select>
+				</div>
+				<p class="text-xs text-muted-foreground">
+					{m.settings_chat_mobile_send_key_description()}
+				</p>
+			</div>
 			{@render preferenceRow(
 				m.settings_shortcut_steer_with_ctrl_enter(),
 				ls.steerWithCtrlEnter,

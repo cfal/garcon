@@ -636,9 +636,10 @@ export class WorkspacePresentationController {
 	async commitDestroyedRemovals(
 		surfaceIds: readonly string[],
 		mutations: WorkspaceMutationPlan,
+		resolveTarget?: (next: WorkspaceLayoutSnapshot) => string | null,
 	): Promise<boolean> {
 		try {
-			return await this.commit(mutations, { requiredPublication: true });
+			return await this.#commit(mutations, { requiredPublication: true }, resolveTarget);
 		} catch (error) {
 			const remaining = surfaceIds.filter((surfaceId) => this.layout.surface(surfaceId));
 			if (surfaceIds.length > 0 && remaining.length === 0) {
@@ -646,7 +647,23 @@ export class WorkspacePresentationController {
 				return true;
 			}
 			console.error('Retrying required workspace removal after a publication failure', error);
-			const removed = await this.deps.arbiter.commit(mutations, {}, { retryPublishFailure: true });
+			const removed = await this.deps.arbiter.commit(
+				mutations,
+				{
+					afterPublish: (next) => {
+						const presentationTarget = resolveTarget?.(next) ?? null;
+						if (presentationTarget) {
+							this.#frames.supersedePendingTransition();
+							this.#adoptPublishedPresentationTarget(
+								next,
+								presentationTarget,
+								this.#presentationMode,
+							);
+						}
+					},
+				},
+				{ retryPublishFailure: true },
+			);
 			const survivors = remaining.filter((surfaceId) => this.layout.surface(surfaceId));
 			if (!removed || survivors.length > 0) {
 				throw new Error(`Required workspace removal failed for ${survivors.join(', ')}`, {
@@ -746,7 +763,7 @@ export class WorkspacePresentationController {
 	async #commit(
 		mutations: WorkspaceMutationPlan,
 		options: WorkspaceCommitOptions,
-		resolveTarget?: () => string | null,
+		resolveTarget?: (next: WorkspaceLayoutSnapshot) => string | null,
 	): Promise<boolean> {
 		let expectations: ReturnType<WorkspacePresentationFrames['prepare']> = [];
 		let removedSurfaceIds: string[] = [];
@@ -798,7 +815,7 @@ export class WorkspacePresentationController {
 							),
 						),
 					);
-					const presentationTarget = resolveTarget?.() ?? null;
+					const presentationTarget = resolveTarget?.(next) ?? null;
 					if (presentationTarget && presentationTo) {
 						presentationGeneration = this.#frames.supersedePendingTransition();
 						this.#adoptPublishedPresentationTarget(next, presentationTarget, presentationTo);

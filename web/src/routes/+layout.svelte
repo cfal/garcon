@@ -35,6 +35,8 @@
 		new ThemeController({
 			getPreference: () => localSettings.themePreference,
 			getTerminalAppearance: () => localSettings.terminalAppearance,
+			getUiZoom: () => localSettings.uiZoom,
+			getDisplayDensity: () => localSettings.displayDensity,
 			typography: localSettings,
 			setTerminalPresentation: (presentation) => (terminalPresentation = presentation),
 			setEditorPresentation: (presentation) => (editorPresentation = presentation),

@@ -174,7 +174,7 @@ describe('SettingsAuthState login lifecycle', () => {
 		stale.resolve(snapshot([defaultModel]));
 		await preLoginRefresh;
 		expect(fetchCatalog).toHaveBeenCalledTimes(3);
-		expect(fetchCatalog).toHaveBeenLastCalledWith(id, null, 'test-worker', ['antigravity']);
+		expect(fetchCatalog).toHaveBeenLastCalledWith(id, null, 'test-worker', ['antigravity'], expect.any(AbortSignal));
 		expect(catalog.getModels('antigravity').map(model => model.value)).toEqual(['default', discovered.value]);
 	});
 

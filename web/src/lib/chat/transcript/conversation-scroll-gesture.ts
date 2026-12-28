@@ -1,3 +1,4 @@
+import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 import type { TranscriptPageDirection } from './transcript-page-progress.js';
 
 export interface ConversationTouchPoint {
@@ -9,6 +10,7 @@ export type ConversationNativeTouchPhase = 'start' | 'move' | 'end';
 type ConversationScrollContactPhase = 'start' | 'end';
 
 interface ConversationScrollIntent {
+	nativeWheel?: boolean;
 	direction: TranscriptPageDirection | null;
 	touch: ConversationNativeTouchPhase | null;
 	contact: ConversationScrollContactPhase | null;
@@ -79,6 +81,23 @@ export function conversationWheelScrollDirection(deltaY: number): TranscriptPage
 	return deltaY < 0 ? 'earlier' : 'later';
 }
 
+function wheelReachesFeed(event: WheelEvent, viewport: HTMLElement): boolean {
+	const target = event.target;
+	if (!(target instanceof Node)) return false;
+	const start = target instanceof Element ? target : target.parentElement;
+	for (let el = start; el; el = el.parentElement) {
+		if (el === viewport) return true;
+		if (el.scrollHeight <= el.clientHeight + 1) continue;
+		const overflow = getComputedStyle(el).overflowY;
+		if (overflow !== 'auto' && overflow !== 'scroll' && overflow !== 'overlay') continue;
+		const canScroll = event.deltaY < 0
+			? el.scrollTop > 0
+			: el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+		if (canScroll) return false;
+	}
+	return false;
+}
+
 export function observeConversationViewportScrollGestures(
 	node: HTMLElement,
 	report: ConversationScrollIntentReporter,
@@ -92,7 +111,12 @@ export function observeConversationViewportScrollGestures(
 		}));
 	const handleWheel = (event: WheelEvent) => {
 		const direction = conversationWheelScrollDirection(event.deltaY);
-		if (direction) report({ direction, touch: null, contact: null });
+		if (!direction) return;
+		const ios = isIosWebKit();
+		if (ios && event.ctrlKey) return;
+		const nativeWheel = ios && event.deltaMode === 0;
+		if (nativeWheel && !wheelReachesFeed(event, node)) return;
+		report({ direction, touch: null, contact: null, nativeWheel });
 	};
 	const handleTouchStart = (event: TouchEvent) => {
 		if (touchGesture.begin(touchPoints(event))) {

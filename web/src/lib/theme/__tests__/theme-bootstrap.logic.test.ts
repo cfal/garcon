@@ -3,6 +3,13 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { FONT_OPTIONS } from '../fonts.js';
 import {
+	DISPLAY_DENSITY_OPTIONS,
+	UI_ZOOM_OPTIONS,
+	parseDisplayDensityPreference,
+	parseUiZoomPreference,
+	uiZoomScale,
+} from '../display-scale.js';
+import {
 	THEME_PROFILES,
 	getThemeProfile,
 	parseThemePreference,
@@ -22,7 +29,7 @@ const html = readFileSync(new URL('../../../app.html', import.meta.url), 'utf8')
 const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
 if (!script) throw new Error('Inline theme bootstrap missing');
 
-function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = {}) {
+function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = {}, host?: object) {
 	const attributes = new Map<string, string>();
 	const properties = new Map<string, string>();
 	const root = {
@@ -35,7 +42,9 @@ function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = 
 		setAttribute: (name: string, value: string) => attributes.set(name, value),
 	};
 	const writes: string[] = [];
+	let viewport = 'width=device-width, viewport-fit=auto';
 	runInNewContext(script!, {
+		...(host ? { window: { __GARCON_NATIVE__: host } } : {}),
 		matchMedia: () => ({ matches: dark }),
 		localStorage: {
 			getItem: (key: string) =>
@@ -44,12 +53,26 @@ function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = 
 		document: {
 			documentElement: root,
 			getElementById: () => ({ textContent: JSON.stringify(stylesheets) }),
-			querySelector: () => ({ setAttribute: root.setAttribute }),
+			querySelector: (selector: string) => selector.includes('viewport')
+				? { getAttribute: () => viewport, setAttribute: (_: string, value: string) => { viewport = value; } }
+				: { setAttribute: root.setAttribute },
 			write: (tag: string) => writes.push(tag),
 		},
 	});
-	return { root, attributes, properties, writes };
+	return { root, attributes, properties, writes, viewport };
 }
+
+it('uses edge-to-edge geometry only for the iOS host', () => {
+	const colors: string[] = [];
+	const host = { version: 1, appearance: { setBackgroundColor: (hex: string) => colors.push(hex) } };
+	for (const browser of [undefined, {}, host]) {
+		expect(bootstrap({}, false, {}, browser).viewport).toContain('viewport-fit=auto');
+	}
+	expect(colors).toEqual([]);
+	const result = bootstrap({}, false, {}, { ...host, keyboard: {} });
+	expect(result.viewport).toBe('width=device-width, viewport-fit=cover');
+	expect(colors).toEqual([result.attributes.get('content')]);
+});
 
 describe('inline theme metadata matches the live theme contracts', () => {
 	it.each(THEME_PROFILES)('projects the browser palette for $id', (profile) => {
@@ -94,6 +117,19 @@ describe('inline theme metadata matches the live theme contracts', () => {
 					typographyFontOverride(id, font),
 				);
 				expect(properties.get(`--${id}-font-scale`)).toBe(String(typographyScale(id, size)));
+			}
+		}
+	});
+
+	it('projects UI zoom and display density before hydration with canonical fallbacks', () => {
+		for (const uiZoom of [...UI_ZOOM_OPTIONS, 'invalid', 80]) {
+			for (const displayDensity of [...DISPLAY_DENSITY_OPTIONS, 'dense', null]) {
+				const { attributes, properties } = bootstrap({ uiZoom, displayDensity });
+				const expectedZoom = parseUiZoomPreference(uiZoom);
+				const expectedDensity = parseDisplayDensityPreference(displayDensity);
+				expect(attributes.get('data-ui-zoom')).toBe(expectedZoom);
+				expect(properties.get('--ui-scale')).toBe(String(uiZoomScale(expectedZoom)));
+				expect(attributes.get('data-display-density')).toBe(expectedDensity);
 			}
 		}
 	});

@@ -1,7 +1,7 @@
 # Garcon Native Preview
 
 Tauri 2 client for the existing Garcon web application. Bundle identifier:
-`com.garconcloud.garcon`.
+`com.garconcode.garcon`.
 
 This first milestone establishes native packaging and CI. It bundles only the
 server-entry page, not `web/build`, Bun, providers, or a local execution runtime.
@@ -106,11 +106,12 @@ The Android APK is in
 and x86_64 code. Debug keys generated on ephemeral runners are not stable release
 keys; a later APK may require uninstalling the earlier one, losing app-local data.
 
-The iOS simulator artifact is `artifacts/Garcon-simulator.app.zip`. It is **not a
-device-installable IPA**. Device signing and TestFlight/App Store uploads are
-deferred. Hosted macOS runners provide the required Xcode machine; no personal
-Mac is required. iOS supports 17.4+, matching the web app's declared WebKit floor;
-macOS is conservatively set to 14.4+.
+The unsigned preview at `artifacts/Garcon-simulator.app.zip` runs on the simulator.
+CI checks launch, relaunch, rotation, server switching and timeout recovery with
+synthetic servers on iPhone and iPad simulators. Artifact validation alone cannot
+attest to those runtime checks. The [iOS release plan](IOS_RELEASE_PLAN.md)
+covers operator-triggered device signing and Internal TestFlight uploads.
+iOS supports 17.4+, matching the web app's declared WebKit floor. macOS requires 14.4+.
 
 Generated mobile projects and icons are ignored. CI generates them from a fresh
 checkout using pinned CLI 2.12.4. Do not hand-edit `src-tauri/gen/`: changes will
@@ -541,8 +542,9 @@ physical device verification.
 
 Only iPad installs Tauri's input-accessory suppression. The host directly clears
 the public `UIResponder.inputAssistantItem` leading and trailing groups at
-setup, on all three public keyboard lifecycle notifications, on every committed
-page load, and for each validated `garconKeyboard` message. Observer tokens and
+setup, on committed page loads, after content process termination and when
+the keyboard is about to appear. It checks the groups once more on the next
+main-thread turn after the keyboard presentation notification. Observer tokens and
 the script handler are retained on the main thread. iPhone retains its default
 accessory view, including the keyboard **Done** button. There is no
 `inputAssistantItem` override, class-name check, or private `WKContentView`
@@ -564,8 +566,9 @@ edits until `compositionend`. Ordinary browsers neither subscribe to native-key
 events nor expose the keyboard activation capability.
 
 The key action uses the public Objective-C runtime without private selectors,
-method swizzling, or Wry delegate replacement. `UIMenuBuilder` and
-`canPerformAction` remain untouched to preserve native editing behavior.
+method swizzling, or Wry delegate replacement. `UIMenuBuilder` removes specific
+editing actions from the next context menu during a brief suppression request.
+Native editing remains available before pointer policy arrives and while zoomed.
 `UIRequiresFullScreen` is false and all four iPad orientations are declared for
 Split View and Stage Manager. Source checks do not establish persistent
 accessory suppression, keyboard, context-menu, multitasking, or App Store

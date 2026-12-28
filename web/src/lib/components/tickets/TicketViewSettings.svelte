@@ -18,7 +18,7 @@
 		aria-label={m.tickets_view_settings()}
 		title={m.tickets_view_settings()}
 	>
-		<Settings size={16} />
+		<Settings size="1rem" />
 	</DropdownMenuTrigger>
 	<DropdownMenuContent align="end">
 		<DropdownMenuCheckboxItem
