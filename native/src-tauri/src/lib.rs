@@ -51,7 +51,7 @@ pub fn run() {
             host::install_menu(app.handle())?;
             #[cfg(target_os = "ios")]
             if let Some(scene) = ios_webview::first_unowned_application_scene() {
-                create_ios_window(app.handle(), Some(scene), None)?;
+                create_ios_window(app.handle(), scene, None)?;
             }
             #[cfg(not(target_os = "ios"))]
             create_main_window(app.handle(), mode, "main")?;
@@ -75,8 +75,8 @@ pub fn run() {
                     if ios_webview::is_application_scene(&scene) =>
                 {
                     if let Ok(target) = scene.downcast::<UIWindowScene>() {
-                        let opened_from = ios_webview::take_chooser_opener(&options);
-                        let _ = create_ios_window(app, Some(target), opened_from);
+                        let opened_from = ios_webview::chooser_origin(&options);
+                        let _ = create_ios_window(app, target, opened_from);
                     }
                 }
                 _ => {}
@@ -87,8 +87,8 @@ pub fn run() {
 #[cfg(target_os = "ios")]
 fn create_ios_window(
     app: &tauri::AppHandle,
-    intended_scene: Option<Retained<UIWindowScene>>,
-    opened_from: Option<switcher::ChooserOrigin>,
+    intended_scene: Retained<UIWindowScene>,
+    opened_from: Option<String>,
 ) -> tauri::Result<tauri::WebviewWindow> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2);
     let label = if app.get_webview_window("main").is_none() {
@@ -124,14 +124,15 @@ fn create_main_window(
     app: &tauri::AppHandle,
     mode: platform::ConnectionMode,
     label: &str,
-    #[cfg(target_os = "ios")] intended_scene: Option<Retained<UIWindowScene>>,
+    #[cfg(target_os = "ios")] intended_scene: Retained<UIWindowScene>,
 ) -> tauri::Result<tauri::WebviewWindow> {
+    #[cfg(target_os = "ios")]
+    let _ = mode;
     let dev_url = app.config().build.dev_url.clone();
     let navigation_app = app.clone();
     #[cfg(target_os = "ios")]
     let page_load_app = app.clone();
-    #[cfg(target_os = "ios")]
-    let page_load_dev_url = dev_url.clone();
+
     let chooser =
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into())).title("Garcon");
     #[cfg(target_os = "ios")]
@@ -153,30 +154,23 @@ fn create_main_window(
     let chooser = chooser
         .on_navigation(move |url| {
             #[cfg(target_os = "ios")]
-            if mode == platform::ConnectionMode::SingleWebview {
-                return ios_webview::handle_navigation(
-                    &navigation_app,
-                    &navigation_label,
-                    url,
-                    dev_url.as_ref(),
-                );
+            {
+                ios_webview::handle_navigation(&navigation_app, &navigation_label, url)
             }
-            let host = navigation_app.state::<host::Host>();
-            let Ok(host) = host.lock() else {
-                return false;
-            };
-            let active = host.active_deployment();
-            platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
+            #[cfg(not(target_os = "ios"))]
+            {
+                let host = navigation_app.state::<host::Host>();
+                let Ok(host) = host.lock() else {
+                    return false;
+                };
+                let active = host.active_deployment();
+                platform::main_navigation_allowed(mode, active, url, dev_url.as_ref())
+            }
         })
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
     #[cfg(target_os = "ios")]
     let chooser = chooser.on_page_load(move |window, payload| {
-        ios_webview::handle_page_load(
-            &page_load_app,
-            &window,
-            &payload,
-            page_load_dev_url.as_ref(),
-        );
+        ios_webview::handle_page_load(&page_load_app, &window, &payload);
     });
     let chooser = chooser.build()?;
     #[cfg(target_os = "ios")]

@@ -70,8 +70,9 @@ async function exerciseLauncher(device, family) {
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
       if (new URL(request.url).pathname !== '/mount/') return new Response(null, { status: 404 });
-      const reload = visits++ === 0;
-      return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${reload ? 'Reload fixture' : visits === 2 ? 'Return from reload' : 'Restored fixture'}</button>
+      const visit = visits++;
+      const label = ['Reload fixture', 'Return from reload'][visit] ?? 'Restored fixture';
+      return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${label}</button>
         <button hidden id="close">Close window</button>
         <script type="module">
           const host = window.__GARCON_NATIVE__;
@@ -84,13 +85,16 @@ async function exerciseLauncher(device, family) {
           try { await internals.invoke('server_choices'); } catch { denied = true; }
           if (!denied) throw Error('Remote invocation was not denied');
           const button = document.querySelector('button');
-          if (host.closeWindow) {
-            const close = document.querySelector('#close');
-            close.hidden = false;
-            close.onclick = host.closeWindow;
-          }
           button.hidden = false;
-          button.onclick = () => host.${reload ? 'lifecycle.requestReload' : 'requestServerChooser'}();
+          button.onclick = () => {
+            if (button.textContent === 'Reload fixture') return host.lifecycle.requestReload();
+            if (host.closeWindow) {
+              const close = document.querySelector('#close');
+              close.onclick = host.closeWindow;
+              close.hidden = false;
+            }
+            host.requestServerChooser();
+          };
         </script>`, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' } });
     },
   });

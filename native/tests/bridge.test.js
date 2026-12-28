@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { runInNewContext } from 'node:vm';
 
 const bridge = await Bun.file(new URL('../src-tauri/bridge.js', import.meta.url)).text();
-const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview.rs', import.meta.url)).text();
+const iosHost = await Bun.file(new URL('../src-tauri/src/ios_webview/mod.rs', import.meta.url)).text();
 const platform = await Bun.file(new URL('../src-tauri/src/platform.rs', import.meta.url)).text();
 
 function fixture(hidden = false, childFrame = false, options = {}) {
@@ -86,7 +86,10 @@ test('iOS keyboard bridge deduplicates activation transitions and validates inpu
 });
 
 test('bridge handler name and navigation sentinels match the Rust host constants', () => {
-  expect(iosHost).toContain('const KEYBOARD_MESSAGE_HANDLER: &str = "garconKeyboard";');
+  for (const [key, name] of Object.entries({ KEYBOARD: 'garconKeyboard', APPEARANCE: 'garconAppearance', POINTER_POLICY: 'garconPointerPolicy', WINDOW: 'garconWindow' })) {
+    expect(iosHost).toContain('const ' + key + '_MESSAGE_HANDLER: &str = "' + name + '";');
+    expect(bridge).toContain(name);
+  }
   expect(bridge).toContain('messageHandlers?.garconKeyboard?.postMessage');
   for (const [name, url] of [
     ['CLOSE_WINDOW_REQUEST', 'garcon-host://close-window/'],
@@ -271,4 +274,15 @@ test('close window is available to desktop and iPad remote pages only', () => {
   }
   expect(fixture(false, false, { singleWebview: true }).window.__GARCON_NATIVE__.closeWindow).toBeUndefined();
   expect(fixture(false, false, { singleWebview: true, canCloseWindow: true, origin: 'tauri://localhost/' }).window.__GARCON_NATIVE__).toBeUndefined();
+});
+
+test('an unavailable iPad close handler can be retried', () => {
+  const { window, windowMessages } = fixture(false, false, { singleWebview: true, canCloseWindow: true });
+  const handlers = window.webkit.messageHandlers;
+  const handler = handlers.garconWindow;
+  delete handlers.garconWindow;
+  expect(() => window.__GARCON_NATIVE__.closeWindow()).toThrow('Window close is unavailable.');
+  handlers.garconWindow = handler;
+  window.__GARCON_NATIVE__.closeWindow();
+  expect(windowMessages).toEqual(['close']);
 });

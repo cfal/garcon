@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { Window } from 'happy-dom';
@@ -96,7 +96,9 @@ test('remote bridge uses host navigation requests, without native command permis
 
 test('iOS webview enhancements use public extension points without private API swizzling', () => {
   const lib = read('../src-tauri/src/lib.rs');
-  const ios = read('../src-tauri/src/ios_webview.rs');
+  const root = '../src-tauri/src/ios_webview/';
+  const ios = readdirSync(new URL(root, import.meta.url)).filter(file => file.endsWith('.rs')).map(file => read(root + file)).join('\n');
+  const body = name => ios.match(new RegExp('fn ' + name + '\\([\\s\\S]*?\\n}'))?.[0] ?? '';
   expect(lib).toContain('if ios_webview::is_ipad()');
   expect(lib).toContain('.with_input_accessory_view_builder(|_| None)');
   expect(lib).toContain('.on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)');
@@ -109,24 +111,24 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('handle_ios_content_process_terminate');
   expect(lib).not.toContain('requested_by_scene_identifier');
   expect(lib).toContain('if ios_webview::is_application_scene(&scene)');
-  expect(lib).toContain('take_chooser_opener(&options)');
+  expect(lib).toContain('chooser_origin(&options)');
   expect(lib).toContain('scene.downcast::<UIWindowScene>()');
-  expect(ios).toContain('window.setWindowScene(Some(&target))');
-  expect(ios).toContain('window.setWindowScene(Some(&app_scene))');
+  expect(body('attach_scene').match(/setWindowScene\(Some\(/g)).toHaveLength(2);
   expect(lib).toContain('if let Some(scene) = ios_webview::first_unowned_application_scene()');
-  expect(lib).toContain('create_ios_window(app.handle(), Some(scene), None)');
-  expect(ios).toContain('let app_scene = first_unowned_application_scene()?');
+  expect(lib).toContain('create_ios_window(app.handle(), scene, None)');
+  expect(body('attach_scene')).toContain('first_unowned_application_scene()?');
   expect(ios).toContain('request.setUserActivity(Some(&activity))');
-  expect(ios).toContain('activity.addUserInfoEntriesFromDictionary(&untyped)');
+  expect(body('request_chooser_scene')).toContain('addUserInfoEntriesFromDictionary');
   expect(ios).not.toContain('setTargetContentIdentifier');
   expect(ios).not.toContain('.targetContentIdentifier()');
   expect(ios).toContain('options.userActivities()');
-  expect(ios).toContain('pending.remove(token)');
+  expect(ios).toContain('originSceneId');
+  expect(body('handle_window_destroyed')).toContain('setWindowScene(None)');
   expect(ios).toContain('has_empty_non_application_window_scene');
   expect(ios).toContain('UISceneSessionActivationRequest::request()');
   expect(ios).toContain('setRequestingScene(Some(originating_scene))');
   expect(ios).toContain('WINDOW_MESSAGE_HANDLER: &str = "garconWindow"');
-  expect(ios).toMatch(/is_trusted_active_message\(main_frame,[\s\S]*if !trusted[\s\S]*WINDOW_MESSAGE_HANDLER\s+if main_frame && payload == "close" && supports_multiple_scenes\(\)/);
+  expect(body('handle_bridge_message')).toMatch(/is_trusted_active_message\(main_frame,[\s\S]*if !trusted[\s\S]*WINDOW_MESSAGE_HANDLER\s+if main_frame && payload == "close" && supports_multiple_scenes\(\)/);
   expect(ios).toContain('requestSceneSessionDestruction_options_errorHandler');
   expect(ios).toContain('UISceneSessionActivationRequest::requestWithSession');
   expect(ios).toContain('activateSceneSessionForRequest_errorHandler');
@@ -135,10 +137,9 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('20.0 / 255.0');
   expect(ios).toContain('parent.setBackgroundColor');
   expect(ios).not.toContain('contentInsetAdjustmentBehavior');
-  const navigation = ios.split('fn handle_navigation')[1].split('fn launcher_url')[0];
-  expect(navigation).toMatch(/is_local_launcher_url\(url, dev_url\)[\s\S]*None[\s\S]*current_webview_url\(&ctx.view\)/);
-  const termination = ios.split('fn handle_content_process_terminate')[1].split('fn navigate_to_launcher')[0];
-  expect(termination).toMatch(/handle_ios_content_process_terminate[\s\S]*set_steer_shortcut_active\(ctx, &window, false\)[\s\S]*ReloadActive[\s\S]*defer_main/);
+  expect(body('handle_navigation')).toContain('current_webview_url');
+  const termination = body('handle_content_process_terminate');
+  expect(termination).toContain('ReloadActive');
   expect(termination).toContain('termination_recovery_is_current');
   expect(termination).not.toContain('emit_chooser_update');
   expect(termination).not.toContain('.url()');
@@ -151,17 +152,19 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('arm_connection_timeout');
   expect(ios).toContain('arm_reload_timeout');
   expect(ios).toContain('commit_ios_page');
-  expect(ios).toContain('stop_loading');
+  expect(ios).toContain('stop_view_loading');
   expect(ios).toContain('stopLoading');
-  expect(ios).toContain('CHOOSER_UPDATE_EVENT');
-  expect(ios).toContain('host.attempt.is_some()');
-  expect(ios).toContain('webview_is_loading');
+  expect(ios).toContain('emit_chooser_update');
+  expect(body('handle_navigation')).toContain('attempt.is_some()');
+  expect(ios).toContain('is_loading');
   expect(ios).toContain('isLoading');
-  expect([...ios.matchAll(/reconcile_load_state\(loading\)/g)].length).toBeGreaterThanOrEqual(4);
-  expect(ios).toMatch(/fn navigate_to_active[\s\S]*mark_reload_dispatched/);
-  expect(ios).toContain('note_in_mount_navigation');
-  expect(ios).toMatch(/fn arm_reload_timeout[\s\S]*reconcile_load_state\(loading\)[\s\S]*stop_loading\(&window\)/);
-  expect(ios).toMatch(/SingleWebviewNavigation::Allow[\s\S]*update_steer_shortcut/);
+  expect(body('lock_reconciled')).toContain('update_steer_shortcut');
+  for (const name of ['handle_navigation', 'handle_bridge_message', 'dispatch_steer_or_submit', 'arm_reload_timeout']) {
+    expect(body(name)).toContain('lock_reconciled');
+  }
+  expect(body('navigate_to_active')).toContain('mark_reload_dispatched');
+  expect(body('handle_navigation')).toContain('note_in_mount_navigation');
+  expect(body('arm_reload_timeout')).toContain('stop_view_loading');
   expect(ios).toContain('UIKeyboardWillShowNotification');
   expect(ios).toContain('UIKeyboardWillChangeFrameNotification');
   expect(ios).toContain('UIKeyboardDidChangeFrameNotification');

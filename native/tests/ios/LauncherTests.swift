@@ -31,6 +31,16 @@ final class LauncherTests: XCTestCase {
     }
 
     @MainActor
+    func expectTimeout() {
+        let failure = app.staticTexts["Connection not ready"]
+        let timeoutDetail = app.staticTexts["The server did not respond in time."]
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 25))
+        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
+        waitForEnabled(retry, timeout: 25)
+    }
+
+    @MainActor
     func testLauncher() {
         continueAfterFailure = false
         app.launch()
@@ -78,6 +88,7 @@ final class LauncherTests: XCTestCase {
             XCTAssertTrue(dismiss.waitForNonExistence(timeout: 15))
             let close = app.buttons["Close window"]
             waitForEnabled(close, timeout: 15)
+            XCTAssertTrue(close.isHittable)
             close.tap()
         }
         waitForEnabled(submit, timeout: 15)
@@ -95,17 +106,10 @@ final class LauncherTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         waitForEnabled(submit, timeout: 15)
         submit.tap()
-        let failure = app.staticTexts["Connection not ready"]
-        let timeoutDetail = app.staticTexts["The server did not respond in time."]
-        let retry = app.buttons["Retry"]
-        XCTAssertTrue(failure.waitForExistence(timeout: 25))
-        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
-        waitForEnabled(retry, timeout: 25)
-        retry.tap()
+        expectTimeout()
+        app.buttons["Retry"].tap()
         XCTAssertTrue(app.staticTexts["Connecting"].waitForExistence(timeout: 5))
-        XCTAssertTrue(failure.waitForExistence(timeout: 25))
-        XCTAssertTrue(timeoutDetail.waitForExistence(timeout: 5))
-        waitForEnabled(retry, timeout: 25)
+        expectTimeout()
         let cancel = app.buttons["Cancel"]
         waitForEnabled(cancel, timeout: 15)
         cancel.tap()

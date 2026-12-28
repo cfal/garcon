@@ -33,6 +33,7 @@ pub(crate) fn connection_mode(target_os: &str) -> ConnectionMode {
     }
 }
 
+#[cfg(any(not(target_os = "ios"), test))]
 pub(crate) fn main_navigation_allowed(
     mode: ConnectionMode,
     active: Option<&Deployment>,

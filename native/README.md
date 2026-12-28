@@ -46,7 +46,7 @@ both modes retain the launcher's origin and route restrictions.
 
 The CLI builds the launcher and generates platform icons from the 512 px Jade
 icon in the web manifest. No frontend dev server is required. Enter the complete deployment
-URL, such as `https://example.com/tools/garcon/`. Every cold app launch returns to
+URL, such as `https://example.com/tools/garcon/`. Every cold desktop launch returns to
 the chooser with the last URL filled in; it never connects automatically.
 Use the server's **base URL**, not a chat, login, or share URL. On iOS, bundled
 and exact development launcher origins are rejected before selection persistence,
@@ -241,7 +241,7 @@ Windows, macOS, or mobile interaction correctness.
   an **Open server** icon for pointer-accessible recovery. Windows/macOS retain
   their OS titlebars. Titlebar dimensions respect the system theme and scaling.
 - On desktop, the sidebar menu separates native actions from **Settings** and
-  includes a **Hide titlebar** checkbox below **Open server**. It hides the current
+  lists **Open server**, **Close window**, then **Hide titlebar**. It hides the current
   server window's entire titlebar, including the drag area and window controls;
   unchecking restores them. Other windows are unaffected. The setting survives
   page reloads, but new windows and app restarts start with a titlebar.
@@ -422,7 +422,7 @@ advances the generation. Reload targets the committed document's validated live
 same-document route and falls back to the last validated route or committed URL
 during a provisional full navigation or when unavailable, never an uncommitted
 provisional target. It revisits only if identity and both revisions remain current. Readiness remains an advisory no-op for this
-per-scene flow. The iOS adapter omits `titlebar`. Desktop routes `closeWindow()` through `garcon-host://close-window/`. On iPad with multiple scenes enabled, `closeWindow()` posts `close` to `garconWindow`. Only the trusted main frame of the committed server can close its own window. iOS rejects the desktop navigation URL.
+per-scene flow. The iOS adapter omits `titlebar`. Desktop routes `closeWindow()` through `garcon-host://close-window/`. A desktop subframe can request closure of its own committed window. On iPad with multiple scenes enabled, `closeWindow()` posts `close` to `garconWindow`. Only the trusted main frame of the committed server can close its own window. iOS rejects the desktop navigation URL.
 UIKit grants a new application scene before Garcon builds another chooser. External displays keep mirroring. If an empty external display scene could receive the chooser, Garcon opens it in place.
 The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` and `ios-*` launcher capability. This avoids wildcard remote ACLs and

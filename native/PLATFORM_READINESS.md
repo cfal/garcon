@@ -138,7 +138,7 @@ uncommitted or timed out, including WebContent process recovery. All connection
 refreshes use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
 origins are rejected before persistence, without changing recents or generations.
 
-On iPad, opening a chooser creates another scene. Cancelling it activates an existing server session and requests destruction of the chooser session. A disconnect preserves its saved route. Explicit close forgets the binding.
+On iPad, opening a chooser creates another scene. Cancelling it prefers the originating server scene, falls back to another live server scene and requests destruction of the chooser session. A disconnect preserves its saved route. Explicit close forgets the binding.
 
 In-place chooser return remains staged until a matching local launcher route commits.
 Staging preserves desired shortcut state without treating the request as a

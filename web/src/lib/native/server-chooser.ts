@@ -26,6 +26,7 @@ export function getNativeServerChooser(): NativeServerChooser | null {
 	const host = window.__GARCON_NATIVE__;
 	if (host?.version !== 1 || typeof host.requestServerChooser !== 'function') return null;
 	const chooser: NativeServerChooser = { requestServerChooser: () => host.requestServerChooser() };
-	if (typeof host.closeWindow === 'function') chooser.closeWindow = host.closeWindow.bind(host);
+	const closeWindow = host.closeWindow;
+	if (typeof closeWindow === 'function') chooser.closeWindow = () => closeWindow.call(host);
 	return chooser;
 }

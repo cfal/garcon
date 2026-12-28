@@ -28,7 +28,11 @@
   };
   if (canCloseWindow) {
     host.closeWindow = () => {
-      if (singleWebview) window.webkit?.messageHandlers?.garconWindow?.postMessage('close');
+      if (singleWebview) {
+        const handler = window.webkit?.messageHandlers?.garconWindow;
+        if (!handler) throw new Error('Window close is unavailable.');
+        handler.postMessage('close');
+      }
       else window.location.assign('garcon-host://close-window/');
     };
   }

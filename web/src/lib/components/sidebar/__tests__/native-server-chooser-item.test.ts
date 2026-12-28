@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import Host from './NativeServerChooserItemHost.svelte';
 
 afterEach(() => {
@@ -93,5 +93,8 @@ it('places Close window after Open server and allows retry after a bridge failur
 	expect(closeWindow).toHaveBeenCalledExactlyOnceWith();
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Close window unavailable' }));
 	expect(closeWindow).toHaveBeenCalledTimes(2);
+	await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	expect(screen.queryByRole('menuitem', { name: 'Close window' })).toBeNull();
+	expect(screen.queryByRole('menuitem', { name: 'Close window unavailable' })).toBeNull();
 	expect(requestServerChooser).not.toHaveBeenCalled();
 });
