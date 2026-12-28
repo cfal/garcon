@@ -166,6 +166,28 @@ fn failed_second_start_preserves_number() {
 }
 
 #[test]
+fn directly_selected_specialists_cannot_use_skills_or_delegate() {
+    let parsed = parse_library(SOURCE).unwrap();
+    for role in ["oracle", "finder", "librarian", "reporter"] {
+        let guidance = &parsed.groups[role].guidance;
+        assert!(guidance.contains("Never invoke a skill."), "{role}");
+        assert!(
+            guidance.contains(
+                "Never create, invoke, resume, message, or delegate to another agent or subagent."
+            ),
+            "{role}"
+        );
+        assert!(guidance.contains("Never use an agent, task, orchestration, or delegation tool, and never launch another coding-agent CLI or Garcon-Amp specialist."), "{role}");
+    }
+}
+
+#[test]
+fn amp_keeps_consult_private() {
+    let library = selected(SOURCE, PANEL, "default");
+    assert!(!library.exports.iter().any(|name| name == "consult"));
+}
+
+#[test]
 fn combined_review_fits_one_block() {
     let mut script = amp(&format!("{REVIEW}\nfinder('find')\nlibrarian('research')"));
     let mut index = 0;
@@ -182,6 +204,9 @@ fn combined_review_fits_one_block() {
         }
         let watch = answer_call(&mut script, false);
         assert_eq!(watch["call"]["turns"], json!(turns));
+        if count == 2 {
+            assert_eq!(watch["call"]["title"], "Oracle review response [opus, sol]");
+        }
         index += 1;
     }
     let reply = evaluate(&script);
