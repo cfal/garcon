@@ -314,13 +314,22 @@ fn broken_settings_can_be_inspected_and_reset() {
     );
 }
 
-fn listed(source: &str, refs: &[String]) -> ScriptStepRequest {
-    let mut script = amp(source);
-    let items:Vec<_>=refs.iter().enumerate().rev().map(|(i,name)|json!({
+fn child(i: usize, name: &str) -> Value {
+    json!({
         "ref":name,"turn_id":"start","chat_id":format!("17000000000000{i:02}"),"executor_id":"local",
         "title":"Renamed","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
         "unread":false,"archived":false,"phase":if i==0 {"running"} else {"idle"}
-    })).collect();
+    })
+}
+
+fn listed(source: &str, refs: &[String]) -> ScriptStepRequest {
+    let mut script = amp(source);
+    let items: Vec<_> = refs
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, name)| child(i, name))
+        .collect();
     record(
         &mut script,
         json!({"kind":"list_child_chats","limit":100,"offset":0}),
@@ -344,7 +353,7 @@ fn collection_watches_five_renamed_reviewers_and_lists_reporters() {
     assert_eq!(watch["call"]["collapsible"], true);
     assert_eq!(
         value(&script),
-        json!({"watching":["amp-oracle-1"],"reporters":[{"ref":"amp-reporter-2","chat_id":"1700000000000005","title":"Renamed","phase":"idle"}]})
+        json!({"watching":["amp-oracle-1"],"later":[],"reporters":[{"ref":"amp-reporter-2","chat_id":"1700000000000005","title":"Renamed","phase":"idle"}]})
     );
 }
 
@@ -375,7 +384,7 @@ fn collection_repeats_only_the_requested_running_watch() {
     }
     assert_eq!(
         value(&script),
-        json!({"watching":["amp-oracle-1"],"reporters":[]})
+        json!({"watching":["amp-oracle-1"],"later":[],"reporters":[]})
     );
 }
 
@@ -392,20 +401,84 @@ fn deletion_is_bounded() {
 #[test]
 fn reporter_prompt_carries_batch_ref_and_long_titles_are_bounded() {
     let mut script = amp(&format!(
-        "amp_configure(roles={{'reporter':['claude:{}[1m]:high','inherit']}})\nreporter('brief')",
+        "amp_configure(roles={{'reporter':['claude:{}[1m]:high']}})\nreporter('brief')",
         "a".repeat(120)
     ));
     answer_call(&mut script, false);
-    for i in 1..=2 {
-        let call = answer_call(&mut script, false);
-        let start = &call["call"];
-        assert_eq!(start["ref"], format!("amp-reporter-1-{i}"));
-        assert!(start["title"].as_str().unwrap().len() <= 120);
+    let call = answer_call(&mut script, false);
+    let start = &call["call"];
+    assert_eq!(start["ref"], "amp-reporter-1-1");
+    assert!(start["title"].as_str().unwrap().len() <= 120);
+    assert!(
+        start["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("report(\"amp-reporter-1\")")
+    );
+}
+
+#[test]
+fn only_one_reporter_can_share_a_consultation_ref() {
+    for source in [
+        "amp_configure(roles={'reporter':['inherit','inherit']})",
+        "amp_save('profile:test',{'reporter':['inherit','inherit']})",
+    ] {
         assert!(
-            start["prompt"]
-                .as_str()
-                .unwrap()
-                .contains("report(\"amp-reporter-1\")")
+            matches!(evaluate(&amp(source)), ScriptStepReply::Failed { .. }),
+            "{source}"
         );
     }
+    let mut script = amp("return amp_settings()");
+    script.libraries[0].data = Some(
+        serde_json::from_value(json!({
+            "profile:default":{"reporter":["inherit","inherit"]},
+            "profile:test":{"finder":"opus"}
+        }))
+        .unwrap(),
+    );
+    let problems = &value(&script)["problems"];
+    assert!(problems["profile:default"].is_string());
+    assert!(problems["profile:test"].is_string());
+    for source in [
+        "reporter('brief')",
+        "amp_save('profile:default',{'oracle':['inherit']})",
+    ] {
+        script.source = source.into();
+        assert!(
+            matches!(evaluate(&script), ScriptStepReply::Failed { .. }),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn collection_defers_only_watches_that_exceed_the_remaining_budget() {
+    let refs: Vec<_> = (1..=17).map(|i| format!("amp-finder-{i}-1")).collect();
+    let mut script = listed("return amp_collect()", &refs);
+    let mut watches = vec![];
+    for _ in 0..15 {
+        watches.push(answer_call(&mut script, false)["call"]["ref"].clone());
+    }
+    assert_eq!(
+        value(&script),
+        json!({"watching":watches,"reporters":[],"later":["amp-finder-2","amp-finder-1"]})
+    );
+}
+
+#[test]
+fn collection_skips_archives_and_unbound_children() {
+    let mut script = amp("return amp_collect()");
+    let mut first = child(0, "amp-finder-1-1");
+    first["archived"] = json!(true);
+    let mut second = child(1, "amp-reporter-2-1");
+    second.as_object_mut().unwrap().remove("turn_id");
+    record(
+        &mut script,
+        json!({"kind":"list_child_chats","limit":100,"offset":0}),
+        json!({"kind":"list_child_chats","items":[first,second],"total":2}),
+    );
+    assert_eq!(
+        value(&script),
+        json!({"watching":[],"reporters":[],"later":[]})
+    );
 }

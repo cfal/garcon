@@ -86,19 +86,25 @@ amp_save("profile:" + amp_settings()["default-profile"], {"oracle": ["fable"]})
 
 Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
 
-Under Ask, each start and deletion needs approval. If a specialist uses a different agent from this chat, each start needs approval. Use at most 14 specialists per consultation and keep the block within 16 calls.
+Use one Reporter per consultation. Other roles allow up to 14 specialists. Keep each block within 16 calls.
+
+Under Ask, each start and deletion needs approval. A turn started by a Reporter’s reply has nobody to approve, so Garcon refuses these calls under Ask. Starting a different agent may need extra approval unless this chat’s agent runs tools in bypass mode on the same executor or both agents are direct API agents in Default mode.
 
 If Python fails, use `return amp_settings()` and check `problems`. If amp_settings() itself fails, a value may have been edited by hand in the wrong form. The user can inspect Stored data and amp_reset(key) removes the value. Choose another default before resetting the default profile.
 
 ## Results
 
-When every specialist of a call has finished, one notice arrives: a <garcon-script-result> whose value has `ref`, such as `amp-oracle-2`, and `turns`. Each turn holds the specialist's `title`, `status` and complete `text`. The user sees the same results as one row, so do not repeat them in full. Continue a cut turn with `return get_child_turn(turn, offset=turn["next_offset"])` until next_offset is absent. A watch ends after an hour even if turns are still running. Watch those turns again or use amp_collect().
+A watch sends a <garcon-script-result> with the consultation `ref` and its `turns`. Check each turn’s status. The user sees the same results in one row, so do not repeat them in full. Continue a cut answer with `return get_child_turn(turn, offset=turn["next_offset"])` until next_offset is absent.
 
-Once you have read and used a result, delete its specialists: end the message with a block that contains `amp_delete("amp-oracle-2")`, with the `ref` of the result. For many children use return amp_delete(ref) and repeat until no IDs remain. Deleted chats cannot be read again.
+A watch ends after an hour. Turns still running then have status `unknown` and no text. A restart can also leave a turn unknown. Check `chat_status(chat_id)` first. If still running, call `amp_collect(ref)` again. Only for an idle chat use `return read_chat(chat_id, limit=1)`.
+
+After the last expected notice, once you have used the result, delete its specialists with `amp_delete("amp-oracle-2")` using the result’s ref. For many children use `return amp_delete(ref)` and repeat until no IDs remain. Deleted chats cannot be read again.
 
 Until the notice, continue only independent work, or end the turn and wait. Do not begin dependent work. No notice comes while a specialist waits for permission or an answer. If one can ask, sleep with your shell tool before checking chat_status(chat_id) for all running specialists in one block after about 30 seconds, then 2, 5 and 10 minutes and every 10 minutes thereafter. Check pending_requests. Without a shell tool, end the turn and wait.
 
-After an interruption or a missing notice, use `return amp_collect()` before relaunching anything. A call that failed halfway has no watch. This registers a new watch for each consultation and returns its ref under `watching`. Results arrive as usual notices, immediately for ended turns and otherwise when they finish. Results you already received will arrive again. Use `return amp_collect("amp-oracle-2")` to recover only that consultation. After a Garcon restart a turn can be unknown. In that case use `return read_chat(chat_id, limit=1)`. Use list_child_chats() for chat IDs and turn IDs. Stop a confirmed stuck specialist with stop_child_chat(chat_id).
+After an interruption or a missing notice, use `return amp_collect()` before relaunching anything. A call that failed halfway has no watch. Collection registers new watches and lists their refs under `watching`. For each ref in `later`, use `return amp_collect(ref)` in another block. Use list_child_chats() for chat IDs and turn IDs. Stop a confirmed stuck specialist with stop_child_chat(chat_id).
+
+Results arrive as usual notices, immediately for ended turns and otherwise when they finish. A second watch repeats a result you already received. If the original watch is still open, expect two notices. When other consultations are running, use `return amp_collect("amp-oracle-2")` with just the missing ref.
 
 Reporter sends its own reply and runs scripts that start further turns. Instead of watching its first turn, amp_collect lists each Reporter under `reporters` with ref, chat_id, title and phase. For an idle Reporter without a reply, use `return read_chat(chat_id, limit=1)`. The reply begins with `Reply from child chat <id>:` and includes the consultation ref.
 
@@ -380,9 +386,18 @@ def target(spec, inspect=False):
     return chosen
 
 
-def targets(specs):
+def spec_problem(role, specs):
     if specs != list(specs) or not specs or len(specs) > 14:
-        invalid("expected a list of 1 to 14 specs")
+        return "Expected a list of 1 to 14 specs for " + role + "."
+    if role == "reporter" and len(specs) != 1:
+        return "Choose exactly one Reporter."
+    return ""
+
+
+def targets(role, specs):
+    issue = spec_problem(role, specs)
+    if issue:
+        invalid(issue)
     choices = [target(spec) for spec in specs]
     for choice in choices:
         if "problem" in choice:
@@ -395,7 +410,7 @@ def validate_roles(roles):
     for role, specs in roles.items():
         if role not in ROLES:
             invalid("unknown role: " + role)
-        resolved[role] = targets(specs)
+        resolved[role] = targets(role, specs)
     return resolved
 
 
@@ -422,8 +437,9 @@ def role_problem(roles):
     for role, specs in roles.items():
         if role not in ROLES:
             return "Unknown role " + role + "."
-        if not specs or len(specs) > 14:
-            return "Expected 1 to 14 specs for " + role + "."
+        issue = spec_problem(role, specs)
+        if issue:
+            return issue
         for spec in specs:
             choice = target(spec, True)
             if "problem" in choice:
@@ -474,9 +490,9 @@ def amp_save(key, value):
     elif key.startswith("profile:") and key[8:]:
         if not value:
             invalid("expected roles for " + key)
-        validate_roles(value)
         saved = get_preamble_data(key, default={})
         saved.update(value)
+        validate_roles(saved)
         value = saved
     elif key == "default-profile":
         validate_roles(profile_roles(value))
@@ -501,7 +517,7 @@ def watch_consultation(ref, turns, title=""):
 
 def consult(role, request, specs, protocol):
     specs = specs or settings()[role]
-    choices = targets(specs)
+    choices = targets(role, specs)
     number = chat_data.get("amp:count", 0) + 1
     chat_data["amp:count"] = number
     ref = "amp-" + role + "-" + str(number)
@@ -570,18 +586,25 @@ def amp_collect(ref=""):
         invalid("expected a complete consultation ref")
     calls, left = specialists()
     watching = []
+    later = []
     reporters = []
     for name, children in calls.items():
         if ref and ref != name:
             continue
         ordered = [children[position] for position in sorted(children)]
+        ordered = [child for child in ordered if not child["archived"] and child.get("turn_id")]
+        if not ordered:
+            continue
         if name.startswith("amp-reporter-"):
             for child in ordered:
                 reporters.append({"ref": name, "chat_id": child["chat_id"], "title": child["title"], "phase": child["phase"]})
+        elif not left:
+            later.append(name)
         else:
             watch_consultation(name, ordered)
+            left -= 1
             watching.append(name)
-    return {"watching": watching, "reporters": reporters}
+    return {"watching": watching, "reporters": reporters, "later": later}
 
 
 def amp_delete(ref):
