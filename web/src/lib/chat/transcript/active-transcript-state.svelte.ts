@@ -92,12 +92,23 @@ export interface SharedTranscriptCommit {
 	readonly outcome: Extract<ChatTranscriptApplyResult, { status: 'applied' }>;
 }
 
+export interface TranscriptReplayErrorCapture {
+	readonly transcriptViewId: string;
+	readonly errorEpoch: number;
+}
+
 export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	readonly transcriptCache: ChatTranscriptCache;
 	pagingRevision = $state(0);
 	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptAppendBatch[] } | null = null;
-	#settledSnapshotState: { loadStatus: ChatLoadStatus; loadError: string | null } | null = null;
+	#settledSnapshotState: {
+		loadStatus: ChatLoadStatus;
+		loadError: string | null;
+		errorEpoch: number;
+		replayClearable: boolean;
+	} | null = null;
 	#snapshotChatId: string | null = null;
+	#loadErrorReplayClearable = false;
 	#errorEpoch = 0;
 	#loadEpoch = 0;
 	#windowNavigationEpoch = 0;
@@ -343,6 +354,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 			this.#settledSnapshotState = {
 				loadStatus: this.loadStatus,
 				loadError: this.loadError,
+				errorEpoch: this.#errorEpoch,
+				replayClearable: this.#loadErrorReplayClearable,
 			};
 		}
 		this.#snapshotChatId = chatId;
@@ -350,6 +363,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.isLoadingMessages = true;
 		this.loadStatus = 'loading';
 		this.loadError = null;
+		this.#loadErrorReplayClearable = false;
 		return epoch;
 	}
 
@@ -364,18 +378,27 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		if (settled) {
 			this.loadStatus = settled.loadStatus;
 			this.loadError = settled.loadError;
+			this.#loadErrorReplayClearable = settled.replayClearable;
 		}
 		if (!chatId) return;
+		const cached = this.transcriptCache.readAppliedCursor(chatId);
+		if (cached && !cached.stale && cached.transcriptViewId !== this.transcriptViewId) return;
 		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
 			this.transcriptCache.markStale(chatId);
 		}
 	}
 
-	failSnapshotLoad(chatId: string, epoch: number, message: string): boolean {
+	failSnapshotLoad(
+		chatId: string,
+		epoch: number,
+		message: string,
+		replayClearable: boolean,
+	): boolean {
 		if (!this.#finishFailedSnapshotLoad(chatId, epoch)) return false;
-		if (this.loadStatus !== 'error') this.#errorEpoch += 1;
+		this.#errorEpoch += 1;
 		this.loadStatus = 'error';
 		this.loadError = message;
+		this.#loadErrorReplayClearable = replayClearable;
 		return true;
 	}
 
@@ -383,21 +406,43 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return this.#errorEpoch;
 	}
 
+	captureReconnectReplayError(): TranscriptReplayErrorCapture | null {
+		if (this.historyState.kind !== 'complete') return null;
+		if (this.loadStatus === 'error' && this.#loadErrorReplayClearable) {
+			return { transcriptViewId: this.transcriptViewId, errorEpoch: this.#errorEpoch };
+		}
+		const settled = this.#settledSnapshotState;
+		if (
+			this.isLoadingMessages
+			&& this.#commitBuffer?.owner === 'snapshot'
+			&& settled?.loadStatus === 'error'
+			&& settled.replayClearable
+		) {
+			return { transcriptViewId: this.transcriptViewId, errorEpoch: settled.errorEpoch };
+		}
+		return null;
+	}
+
 	clearReconnectReplayError(transcriptViewId: string, errorEpoch: number): boolean {
 		if (
 			this.isLoadingMessages
 			|| this.loadStatus !== 'error'
+			|| !this.#loadErrorReplayClearable
 			|| this.transcriptViewId !== transcriptViewId
 			|| this.#errorEpoch !== errorEpoch
 			|| !this.#hasContinuousView(transcriptViewId)
 		) return false;
 		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
+		this.#loadErrorReplayClearable = false;
 		return true;
 	}
 
 	#hasContinuousView(transcriptViewId: string): boolean {
 		if (!this.activeChatId || this.historyState.kind !== 'complete') return false;
+		const coversHead = (!this.hasLaterMessages && this.loadedThroughOrdinal === this.lastOrdinal)
+			|| (this.entries.length === 0 && this.lastOrdinal === 0);
+		if (!coversHead) return false;
 		const cursor = this.transcriptCache.readAppliedCursor(this.activeChatId);
 		return cursor !== null
 			&& !cursor.stale
@@ -492,6 +537,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		}
 		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
+		this.#loadErrorReplayClearable = false;
 		this.isLoadingMessages = false;
 		const result = this.#replayBufferedBatches(chatId, buffered);
 		if (result === 'applied') {
@@ -666,6 +712,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.hasEarlierMessages = false;
 		this.hasLaterMessages = false;
 		this.loadError = null;
+		this.#loadErrorReplayClearable = false;
 	}
 
 	async navigateToWindow(
@@ -805,6 +852,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		if (this.hasLaterMessages) this.isUserScrolledUp = true;
 		this.loadStatus = page.messages.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
+		this.#loadErrorReplayClearable = false;
 		if (this.activeChatId) this.options.onRecoveredMessages?.(this.activeChatId, page.messages);
 		this.feedMutations.record('replacement');
 	}

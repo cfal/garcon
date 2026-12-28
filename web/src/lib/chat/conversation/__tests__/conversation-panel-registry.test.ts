@@ -599,6 +599,42 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it('targets only settled visible admitted transcript errors for foreground recovery', () => {
+		const { cache, registry } = fixture();
+		const chatIds = ['chat-1', 'healthy', 'loading', 'hidden', 'deferred', 'unavailable'];
+		for (const chatId of chatIds) seed(cache, chatId);
+		registry.reconcile([
+			presentation('chat-view:window-left', 'chat-1'),
+			presentation('chat-view:window-right', 'chat-1'),
+			presentation('chat-view:window-healthy', 'healthy'),
+			presentation('chat-view:window-loading', 'loading'),
+			presentation('chat-view:window-hidden', 'hidden'),
+			presentation('chat-view:window-deferred', 'deferred', 'deferred'),
+			presentation('chat-view:window-unavailable', 'unavailable'),
+		]);
+		for (const chatId of ['chat-1', 'loading', 'hidden', 'deferred', 'unavailable']) {
+			const [panel] = registry.panelsForChat(chatId);
+			if (!panel) throw new Error(`Expected panel ${chatId}`);
+			const epoch = panel.transcript.beginSnapshotLoad();
+			panel.transcript.failSnapshotLoad(chatId, epoch, 'transient failure', true);
+		}
+		for (const panel of registry.panelsForChat('chat-1')) {
+			const epoch = panel.transcript.beginSnapshotLoad();
+			panel.transcript.failSnapshotLoad('chat-1', epoch, 'transient failure', true);
+		}
+		registry.panel('chat-view:window-loading')!.transcript.beginSnapshotLoad();
+		registry.panel('chat-view:window-hidden')!.prepareForHide();
+		registry.panel('chat-view:window-unavailable')!.transcript.historyState = {
+			kind: 'degraded',
+			errorCode: 'CARRYOVER_NOT_IMPORTED',
+			retryable: false,
+		};
+
+		expect(registry.visibleErroredChatIds()).toEqual(['chat-1']);
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('never grants a retained panel composer ownership', () => {
 		const hidden = presentation('chat-view:window-hidden', 'hidden');
 		const { cache, registry } = fixture({ getSelectedChatId: () => 'hidden', getComposerAnchorSurfaceId: () => hidden.surfaceId });
@@ -965,6 +1001,50 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it('does not replay an aborted panel buffer across a sibling panel fresh view', () => {
+		const { cache, registry } = fixture();
+		seed(cache);
+		registry.reconcile([
+			presentation('chat-view:window-left', 'chat-1'),
+			presentation('chat-view:window-right', 'chat-1'),
+		]);
+		const left = registry.panel('chat-view:window-left')!.transcript;
+		const right = registry.panel('chat-view:window-right')!.transcript;
+		const leftEpoch = left.beginSnapshotLoad();
+		registry.applyCommittedBatch({
+			chatId: 'chat-1',
+			transcriptViewId: 'view-1',
+			messages: [message(2)],
+			firstOrdinal: 2,
+			lastOrdinal: 2,
+			resendCandidates: [],
+			noticeRevision: 0,
+		});
+		const rightEpoch = right.beginSnapshotLoad();
+		expect(right.setFromPage('chat-1', {
+			transcriptViewId: 'view-2',
+			messages: [message(1)],
+			lastOrdinal: 1,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 1,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+			resendCandidates: [],
+		}, rightEpoch)).toBe('applied');
+
+		left.abortSnapshotLoad(leftEpoch);
+
+		expect(cache.readAppliedCursor('chat-1')).toMatchObject({
+			transcriptViewId: 'view-2',
+			stale: false,
+		});
+		expect(right.transcriptViewId).toBe('view-2');
+		expect(left.transcriptViewId).toBe('view-1');
+		expect(left.entries.map(entry => entry.ordinal)).toEqual([1]);
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('shows a server notice only in the chat it belongs to', () => {
 		const { cache, registry } = fixture({ getSelectedChatId: () => 'chat-2' });
 		seed(cache);
@@ -1296,11 +1376,45 @@ describe('ConversationPanelRegistry', () => {
 		expect(attempts[0]?.options.signal?.aborted).toBe(true);
 		await vi.waitFor(() => expect(attempts).toHaveLength(2));
 		expect(attempts[1]?.options.minimumLimit).toBe(2);
-		expect(attempts[1]?.options.purpose).toBeUndefined();
+		expect(attempts[1]?.options.purpose).toBe('activation');
 		expect(attempts[1]?.options.signal?.aborted).toBe(false);
 		attempts[1]?.succeed();
 
 		await expect(Promise.all([initial, waiter, retry])).resolves.toEqual([true, true, true]);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('clears activation on a forced retry that does not explicitly supply it', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const initial = registry.loadChatSnapshot('chat-1', { purpose: 'activation' });
+		const retry = registry.loadChatSnapshot('chat-1', { force: true });
+
+		expect(retry).toBe(initial);
+		await vi.waitFor(() => expect(attempts).toHaveLength(2));
+		expect(attempts[1]?.options.purpose).toBeUndefined();
+		attempts[1]?.succeed();
+		await expect(initial).resolves.toBe(true);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('aborts and settles an in-flight snapshot on view replacement', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const pending = registry.loadChatSnapshot('chat-1');
+
+		registry.handleViewReplacement('chat-1');
+
+		expect(attempts[0]?.options.signal?.aborted).toBe(true);
+		await expect(pending).resolves.toBe(false);
 		registry.destroy();
 		cache.flush();
 	});
@@ -1331,6 +1445,69 @@ describe('ConversationPanelRegistry', () => {
 		await expect(stronger).resolves.toBe(true);
 		registry.destroy();
 		cache.flush();
+	});
+
+	it.each(['force', 'invalidate'] as const)('preserves buffered live commits through a real $name snapshot retry', async operation => {
+		const { cache, registry } = fixture();
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		let attempt = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			attempt += 1;
+			if (attempt > 1) {
+				return Promise.resolve({
+					chatId: 'chat-1',
+					historyState: { kind: 'complete' as const },
+					transcriptViewId: 'view-1',
+					messages: [message(1)],
+					lastOrdinal: 2,
+					pageOldestOrdinal: 1,
+					pageNewestOrdinal: 1,
+					nextBeforeOrdinal: null,
+					hasMore: false,
+					limit: 50,
+					resendCandidates: [],
+				});
+			}
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		try {
+			const pending = registry.loadChatSnapshot('chat-1', { purpose: 'activation' });
+			registry.applyCommittedBatch({
+				chatId: 'chat-1',
+				transcriptViewId: 'view-1',
+				messages: [message(2)],
+				firstOrdinal: 2,
+				lastOrdinal: 2,
+				resendCandidates: [],
+				noticeRevision: 0,
+			});
+			if (operation === 'force') {
+				expect(registry.loadChatSnapshot('chat-1', { purpose: 'activation', force: true })).toBe(pending);
+			} else {
+				registry.invalidateChatSnapshot('chat-1');
+			}
+
+			await expect(pending).resolves.toBe(true);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(read.mock.calls[1]?.[0].purpose).toBe(operation === 'force' ? 'activation' : undefined);
+			const transcript = registry.panel('chat-view:window-left')!.transcript;
+			expect(transcript.entries.map(entry => entry.ordinal)).toEqual([1, 2]);
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
+		} finally {
+			read.mockRestore();
+			registry.destroy();
+			cache.flush();
+		}
 	});
 
 	it('keeps stronger chained demand when the earlier attempt rejects', async () => {

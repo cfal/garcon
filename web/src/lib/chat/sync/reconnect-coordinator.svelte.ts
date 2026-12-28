@@ -30,7 +30,7 @@ import type {
 
 interface ReconnectPanel {
 	readonly transcript: Pick<ActiveTranscriptState,
-		'clearReconnectReplayError' | 'errorEpoch' | 'loadStatus' | 'transcriptViewId'>;
+		'captureReconnectReplayError' | 'clearReconnectReplayError'>;
 }
 
 interface ReconnectWsPort {
@@ -45,7 +45,9 @@ export interface ReconnectPanelRegistryPort {
 	readonly transcriptCache: Pick<ChatTranscriptCache,
 		'readAppliedCursor' | 'markValidated' | 'markStaleExcept' | 'trackReplayValidation'>;
 	visibleChatIds(): readonly string[];
+	visibleErroredChatIds(): readonly string[];
 	panelsForChat(chatId: string): readonly ReconnectPanel[];
+	hasReconnectReplay(chatId: string): boolean;
 	hasInactiveWindow(chatId: string): boolean;
 	markChatStale(chatId: string): void;
 	handleViewReplacement(chatId: string): void;
@@ -119,6 +121,7 @@ export class ChatReconnectCoordinator {
 	#reconnectEpoch = 0;
 	readonly #suppressedChats = new Map<string, symbol>();
 	#suppressedRefreshEpoch: number | null = null;
+	#foregroundRecovery: Promise<void> | null = null;
 
 	constructor(private readonly options: ChatReconnectCoordinatorOptions) {}
 
@@ -195,6 +198,31 @@ export class ChatReconnectCoordinator {
 		if (this.#wasConnected) return;
 		this.#wasConnected = true;
 		await this.#handleConnected();
+	}
+
+	recoverVisibleErroredPanels(): Promise<void> {
+		if (this.#foregroundRecovery) return this.#foregroundRecovery;
+		if (!this.options.ws.isConnected) return Promise.resolve();
+		const epoch = this.#reconnectEpoch;
+		const pending = this.#recoverVisibleErroredPanels(epoch).finally(() => {
+			if (this.#foregroundRecovery === pending) this.#foregroundRecovery = null;
+		});
+		this.#foregroundRecovery = pending;
+		return pending;
+	}
+
+	async #recoverVisibleErroredPanels(epoch: number): Promise<void> {
+		const panels = this.options.panels;
+		const chatIds = panels.visibleErroredChatIds();
+		await Promise.all(chatIds.map(async chatId => {
+			if (epoch !== this.#reconnectEpoch || panels.hasReconnectReplay(chatId)) return;
+			panels.invalidateChatSnapshot(chatId);
+			try {
+				await panels.loadChatSnapshot(chatId);
+			} catch {
+				if (epoch === this.#reconnectEpoch) panels.markChatStale(chatId);
+			}
+		}));
 	}
 
 	async #handleConnected(): Promise<void> {
@@ -287,12 +315,12 @@ export class ChatReconnectCoordinator {
 	#captureReplayErrors(chatId: string): ReplayErrorCapture[] {
 		const captured: ReplayErrorCapture[] = [];
 		for (const panel of this.options.panels.panelsForChat(chatId)) {
-			const { transcript } = panel;
-			if (transcript.loadStatus !== 'error') continue;
+			const error = panel.transcript.captureReconnectReplayError();
+			if (!error) continue;
 			captured.push({
 				panel,
-				transcriptViewId: transcript.transcriptViewId,
-				errorEpoch: transcript.errorEpoch,
+				transcriptViewId: error.transcriptViewId,
+				errorEpoch: error.errorEpoch,
 			});
 		}
 		return captured;

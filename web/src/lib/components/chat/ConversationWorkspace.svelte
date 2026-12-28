@@ -75,6 +75,8 @@
 		getProjectResolution,
 		getGitBranchActions,
 		getChatDrafts,
+		getForegroundRecovery,
+		hasForegroundRecovery,
 		getConversationUi,
 		getConversationLifecycles,
 		getConversationPanels,
@@ -177,6 +179,7 @@
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const projectResolution = getProjectResolution();
+	const foregroundRecovery = hasForegroundRecovery() ? getForegroundRecovery() : null;
 	const reconnectCoordinator = new ChatReconnectCoordinator({
 		ws,
 		panels: conversationPanels,
@@ -237,6 +240,9 @@
 	});
 
 	reconnectCoordinator.mount();
+	onMount(() => foregroundRecovery?.registerTranscriptRecovery(
+		() => reconnectCoordinator.recoverVisibleErroredPanels(),
+	));
 
 	function currentPanel() {
 		return conversationPanels.composerPanel;

@@ -12,6 +12,7 @@ import { mergeTranscriptEntriesByOrdinal, retainTranscriptEntries, retainedEarli
 import { responseMessageTypesAfter } from './transcript-row-projection.js';
 import { transcriptSnapshotInstallMode, type TranscriptSnapshotInstallMode, type TranscriptWindowPage } from './transcript-window-loader.js';
 import { formatRequestErrorMessage } from '$lib/api/request-error-message.js';
+import { ApiError, isTransientRequestFailure } from '$lib/api/client.js';
 
 type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'abortSnapshotLoad'
@@ -53,6 +54,11 @@ type SnapshotAttemptResult =
 	| { kind: 'retry' }
 	| { kind: 'complete'; messages: ChatMessage[] };
 
+function isReplayClearableSnapshotError(error: unknown): boolean {
+	return isTransientRequestFailure(error)
+		|| (error instanceof ApiError && error.retryable && error.status >= 500);
+}
+
 export class TranscriptSnapshotLoader {
 	constructor(
 		private readonly host: TranscriptSnapshotHost,
@@ -63,7 +69,7 @@ export class TranscriptSnapshotLoader {
 		const snapshot = this.restoreCache(chatId);
 		if (!snapshot || snapshot.stale) return 'stale';
 		const epoch = this.host.beginSnapshotLoad(chatId);
-		return this.host.setFromPage(
+		const result = this.host.setFromPage(
 			chatId,
 			{
 				transcriptViewId: snapshot.transcriptViewId,
@@ -76,6 +82,10 @@ export class TranscriptSnapshotLoader {
 			},
 			epoch,
 		);
+		if (result === 'view-changed' || result === 'gap-detected') {
+			this.host.abortSnapshotLoad(epoch);
+		}
+		return result;
 	}
 
 	restoreCache(chatId: string): ChatTranscriptSnapshot | null {
@@ -201,32 +211,48 @@ export class TranscriptSnapshotLoader {
 	): Promise<ChatMessage[]> {
 		if (!chatId) return [];
 		const maxAttempts = 2;
-		let lastEpoch: number | null = null;
+		let lastAttempt: SnapshotAttemptContext | null = null;
 
 		for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
 			const snapshotRead = this.host.transcriptCache.trackSnapshotRead(chatId);
 			const cachedCursorAtStart = this.host.transcriptCache.readAppliedCursor(chatId);
 			const cachedViewAtStart = cachedCursorAtStart?.transcriptViewId;
 			const epoch = this.host.beginSnapshotLoad(chatId);
-			lastEpoch = epoch;
+			const context: SnapshotAttemptContext = {
+				epoch,
+				snapshotRead,
+				cachedCursorAtStart,
+				cachedViewAtStart,
+			};
+			lastAttempt = context;
 			try {
-				const result = await this.#loadSnapshotAttempt(chatId, options, {
-					epoch,
-					snapshotRead,
-					cachedCursorAtStart,
-					cachedViewAtStart,
-				});
+				const result = await this.#loadSnapshotAttempt(chatId, options, context);
 				if (result.kind === 'complete') return result.messages;
+				if (!this.#isCurrentSnapshotAttempt(chatId, options, context)) {
+					this.host.abortSnapshotLoad(epoch);
+					return this.host.chatMessages;
+				}
 			} finally {
 				snapshotRead.release();
 			}
 		}
 
 		const error = new Error('Chat generation changed while loading messages');
-		if (lastEpoch !== null && !options.signal?.aborted && this.options.isCurrentLoad(lastEpoch)) {
-			this.host.failSnapshotLoad(chatId, lastEpoch, error.message);
+		if (lastAttempt && this.#isCurrentSnapshotAttempt(chatId, options, lastAttempt)) {
+			this.host.failSnapshotLoad(chatId, lastAttempt.epoch, error.message, false);
 		}
 		throw error;
+	}
+
+	#isCurrentSnapshotAttempt(
+		chatId: string,
+		options: ChatLoadMessagesOptions,
+		context: SnapshotAttemptContext,
+	): boolean {
+		return !options.signal?.aborted
+			&& this.options.isCurrentLoad(context.epoch)
+			&& context.snapshotRead.isCurrent()
+			&& (!this.host.activeChatId || this.host.activeChatId === chatId);
 	}
 
 	async #loadSnapshotAttempt(
@@ -234,11 +260,8 @@ export class TranscriptSnapshotLoader {
 		options: ChatLoadMessagesOptions,
 		context: SnapshotAttemptContext,
 	): Promise<SnapshotAttemptResult> {
-		const { epoch, snapshotRead, cachedCursorAtStart, cachedViewAtStart } = context;
-		const isCurrent = () => !options.signal?.aborted
-			&& this.options.isCurrentLoad(epoch)
-			&& snapshotRead.isCurrent()
-			&& (!this.host.activeChatId || this.host.activeChatId === chatId);
+		const { epoch, cachedCursorAtStart, cachedViewAtStart } = context;
+		const isCurrent = () => this.#isCurrentSnapshotAttempt(chatId, options, context);
 		try {
 			const knownHeads = [{ transcriptViewId: this.host.transcriptViewId, lastOrdinal: this.host.lastOrdinal }];
 			if (cachedCursorAtStart) knownHeads.push(cachedCursorAtStart);
@@ -277,10 +300,8 @@ export class TranscriptSnapshotLoader {
 			if (demand.kind === 'cursor-ahead') {
 				await this.host.recoverTranscriptCursorAhead(chatId, demand.transcriptViewId ?? this.host.transcriptViewId);
 				if (options.signal?.aborted) throw options.signal.reason;
-				if (isCurrent()) {
-					this.host.abortSnapshotLoad(epoch);
-					return { kind: 'retry' };
-				}
+				this.host.abortSnapshotLoad(epoch);
+				if (isCurrent()) return { kind: 'retry' };
 				return { kind: 'complete', messages: this.host.chatMessages };
 			}
 			const result = this.host.setFromPage(chatId, demand.page, epoch, undefined, demand);
@@ -298,6 +319,7 @@ export class TranscriptSnapshotLoader {
 				chatId,
 				epoch,
 				formatRequestErrorMessage(error, 'Failed to load messages'),
+				isReplayClearableSnapshotError(error),
 			);
 			throw error;
 		}

@@ -35,6 +35,21 @@ it('coalesces visible and pageshow until inventory settles', async () => {
 	});
 });
 
+it.each(['visibility', 'pageshow'] as const)('runs registered transcript recovery on %s without adding socket recovery', async trigger => {
+	const { recovery, inventory } = fixture();
+	inventory.resolve();
+	const recoverTranscript = vi.fn(async () => {});
+	recovery.registerTranscriptRecovery(recoverTranscript);
+	if (trigger === 'visibility') {
+		recovery.visibilityChanged(true);
+		recovery.visibilityChanged(false);
+	}
+	await recovery.recover();
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	await recovery.reconnect();
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+});
+
 it('defers hidden recovery and fences disposal', async () => {
 	const { recovery, inventory, executors, modelCatalog, canRecover } = fixture();
 	canRecover.mockReturnValue(false);

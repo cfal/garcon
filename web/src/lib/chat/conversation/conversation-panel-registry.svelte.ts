@@ -81,12 +81,15 @@ interface SnapshotLoad {
 	readonly promise: Promise<boolean>;
 	controller: AbortController;
 	refreshRequired: boolean;
+	forceRequired: boolean;
 }
 
 interface ActivePanelReconnectReplay {
 	readonly token: number;
 	readonly replayToken: number;
 	readonly replay: TranscriptReconnectReplayState;
+	readonly settled: Promise<void>;
+	readonly settle: () => void;
 }
 
 function waitForSnapshot(snapshot: Promise<unknown>, signal: AbortSignal): Promise<void> {
@@ -175,6 +178,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			this.#pendingSurfaceTransfers.set(surfaceId, { ...transfer, target: regrouped(transfer.target) });
 		}
 		const pending = this.#snapshotLoads;
+		for (const read of pending.values()) read.controller.abort();
 		this.#snapshotLoads = new Map();
 		this.#combineMessages = enabled;
 		if (!enabled) this.#inactiveWindows.clear();
@@ -415,7 +419,8 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			if (options.force) {
 				this.#mergeSnapshotDemand(pending, options, minimumLimit);
 				pending.refreshRequired = true;
-				this.#clearSnapshotActivation(pending);
+				pending.forceRequired = true;
+				if (options.purpose === undefined) this.#clearSnapshotActivation(pending);
 				pending.controller.abort();
 			}
 			return pending.promise;
@@ -429,6 +434,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			minimumLimit,
 			purpose: options.purpose,
 			refreshRequired: false,
+			forceRequired: false,
 			controller: new AbortController(),
 			promise,
 			resolve,
@@ -507,6 +513,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				} else {
 					await loader.transcript.loadMessages(chatId, readOptions);
 				}
+				if (!controller.signal.aborted) operation.forceRequired = false;
 			} catch (error) {
 				if (!isCurrent()) return false;
 				const canRetryRemovedLoader = retryAfterLoaderRemoval && this.#panels.get(loader.surfaceId) !== loader;
@@ -517,7 +524,12 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			if (refreshRequired) {
 				operation.refreshRequired = false;
 				recoveringContinuity = true;
-				this.markChatStale(chatId);
+				if (!controller.signal.aborted) this.markChatStale(chatId);
+				if (this.#reconnectReplays.has(chatId)) {
+					await this.#waitForReconnectReplay(chatId);
+					if (!isCurrent()) return false;
+					if (this.#snapshotDemandSatisfied(chatId, operation)) break;
+				}
 			}
 			const loaderWasRemoved = this.#panels.get(loader.surfaceId) !== loader;
 			if (loaderWasRemoved) {
@@ -542,6 +554,17 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		return true;
 	}
 
+	#snapshotDemandSatisfied(chatId: string, operation: SnapshotLoad): boolean {
+		if (operation.forceRequired) return false;
+		const snapshot = this.options.cache.get(chatId);
+		if (!snapshot || snapshot.stale) return false;
+		return snapshot.nextBeforeOrdinal === null || snapshot.messages.length >= operation.minimumLimit;
+	}
+
+	#waitForReconnectReplay(chatId: string): Promise<void> {
+		return this.#reconnectReplays.get(chatId)?.settled ?? Promise.resolve();
+	}
+
 	#findAdmittedPanel(chatId: string): PanelRegistration | undefined {
 		return [...this.#panels.values()].find(
 			(panel) => panel.chatId === chatId && panel.isPresentationVisible && panel.snapshotAdmission === 'admitted',
@@ -554,6 +577,22 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			.map(item => item.chatId))];
 	}
 
+	visibleErroredChatIds(): readonly string[] {
+		return [...new Set(this.#mounted
+			.filter(item => {
+				const panel = this.#panels.get(item.surfaceId);
+				return panel?.isPresentationVisible
+					&& panel.snapshotAdmission === 'admitted'
+					&& panel.transcript.loadStatus === 'error'
+					&& panel.transcript.captureReconnectReplayError() !== null;
+			})
+			.map(item => item.chatId))];
+	}
+
+	hasReconnectReplay(chatId: string): boolean {
+		return this.#reconnectReplays.has(chatId);
+	}
+
 	beginReconnectReplay(chatId: string, transcriptViewId: string): number {
 		const previous = this.#reconnectReplays.get(chatId);
 		if (previous) this.abortReconnectReplay(previous.token, chatId);
@@ -563,7 +602,8 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			this.#applyReconnectReplayBatch(replayChatId, batch),
 		);
 		const replayToken = replay.begin(chatId, transcriptViewId);
-		this.#reconnectReplays.set(chatId, { token, replayToken, replay });
+		const { promise: settled, resolve: settle } = Promise.withResolvers<void>();
+		this.#reconnectReplays.set(chatId, { token, replayToken, replay, settled, settle });
 		return token;
 	}
 
@@ -583,6 +623,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const result = active.replay.finish(active.replayToken, chatId);
 		if (this.#reconnectReplays.get(chatId) === active) {
 			this.#reconnectReplays.delete(chatId);
+			active.settle();
 		}
 		return result;
 	}
@@ -592,6 +633,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		if (!active || active.token !== token) return;
 		const discardedLiveCommits = active.replay.abort(active.replayToken);
 		this.#reconnectReplays.delete(chatId);
+		active.settle();
 		if (discardedLiveCommits) {
 			this.invalidateChatSnapshot(chatId);
 			this.markChatStale(chatId);
@@ -742,6 +784,8 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	handleViewReplacement(chatId: string): void {
 		this.#discardHiddenPanels(chatId);
+		const pending = this.#snapshotLoads.get(chatId);
+		pending?.controller.abort();
 		this.#snapshotLoads.delete(chatId);
 		for (const panel of this.panelsForChat(chatId)) panel.transcript.invalidatePendingLoads();
 		this.#inactiveWindows.removeChat(chatId);
@@ -823,6 +867,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#panels.clear();
 		this.#restoreTargets.clear();
 		this.#pendingSurfaceTransfers.clear();
+		for (const pending of this.#snapshotLoads.values()) pending.controller.abort();
 		this.#snapshotLoads.clear();
 		this.#mounted = [];
 		this.options.cache.setMountedChatIds([]);
