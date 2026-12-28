@@ -14,7 +14,7 @@ use garcon_contract::{
     js_safe_u64::JsSafeU64,
     preamble_data::{PreambleDataEntry, PreambleDataResponse, PreambleDataValue},
     preambles::PreambleErrorCode,
-    script::{ScriptObject, ScriptValue},
+    script::{ScriptFunction, ScriptObject, ScriptValue, script_encoded_len},
 };
 use garcon_js::{
     Clock, SystemClock,
@@ -188,11 +188,8 @@ impl File {
                 return Err(invalid("Invalid preamble data timestamp.").into());
             }
         }
-        let total = serde_json::to_vec(&self.values())?.len();
-        if total > TOTAL_LIMIT {
-            return Err(invalid("The preamble data exceeds 64 KiB.").into());
-        }
-        Ok(total)
+        script_encoded_len(&self.values(), TOTAL_LIMIT)
+            .ok_or_else(|| invalid("The preamble data exceeds 64 KiB.").into())
     }
 
     fn apply(&mut self, change: DataChange) -> Result<bool> {
@@ -281,9 +278,7 @@ async fn load(path: &Path) -> Result<File> {
 
 pub struct DataAccess {
     pub title: String,
-    pub reads: bool,
-    pub sets: bool,
-    pub deletes: bool,
+    pub functions: Vec<ScriptFunction>,
 }
 
 impl PreambleStore {
@@ -319,14 +314,10 @@ impl PreambleStore {
             {
                 return Err(changed());
             }
-            Ok(
-                (group.reads_data || group.sets_data || group.deletes_data).then(|| DataAccess {
-                    title: entry.definition.title.clone(),
-                    reads: group.reads_data,
-                    sets: group.sets_data,
-                    deletes: group.deletes_data,
-                }),
-            )
+            Ok((!group.data_functions.is_empty()).then(|| DataAccess {
+                title: entry.definition.title.clone(),
+                functions: group.data_functions.clone(),
+            }))
         })
     }
 
