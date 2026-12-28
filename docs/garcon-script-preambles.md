@@ -252,26 +252,9 @@ and removals. Initialize it first. If archiving succeeded but saving the
 roster failed, reconcile the stale entry manually after verifying the
 child's identity and archive status. Archived children retain their launch binding and are excluded from the active roster.
 
-The [garcon-amp.py example](examples/garcon-amp.py) supplies `consult` and
-`cleanup` only when imported separately. The [built-in Amp preamble](#choose-amp-specialists)
-uses `oracle`, `finder`, `librarian`, `reporter` and `amp_delete`.
-
-In the imported example, call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
-reference of at most 56 characters to leave room for `-testing`. Two fresh children
-use inherited execution settings and give ordinary answers. The function
-starts them in sequence so their work can overlap, then registers one
-ordered watch. Its notice carries both answers, and one styled row
-shows them in the parent. After reading both answers, call `cleanup(turns)` with the two
-launch receipts returned by `consult` to delete those exact children. If the second
-start or watch fails, look for `audit7-design` and `audit7-testing` in `list_child_chats()`.
-When an answer was cut, read the rest with the saved turn receipt
-in `read_answer(turn, offset=next_offset)` and pass each
-new `next_offset` on. Treat missing evidence as uncertain.
-The example does not merge answers, retry failed starts, archive children or
-select different models.
-Both examples inherit the parent's execution target. Check artifact access
-on each executor. These examples coordinate Garcon
-chats only and provide no external process adapter.
+The [built-in Amp preamble](#choose-amp-specialists) and the team example
+inherit the parent's execution target. Check artifact access on each executor.
+Both coordinate Garcon chats only and provide no external process adapter.
 
 See the [delegation API](garcon-script-reference.md#child-turn-results)
 for delivery, paging and archival limits.

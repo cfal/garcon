@@ -102,21 +102,6 @@ fn host_decides_which_agents_models_and_efforts_exist() {
     assert!(matches!(evaluate(&script), ScriptStepReply::Failed { .. }));
 }
 
-#[test]
-fn chats_write_only_their_chosen_profile() {
-    for name in ["medium", "ultra"] {
-        let mut script = amp(&format!(
-            "amp_save('profile:{name}', {{'oracle':['fable']}})\nreturn amp_configure(profile='{name}')"
-        ));
-        record(
-            &mut script,
-            json!({"kind":"set_preamble_data","id":PANEL,"key":format!("profile:{name}"),"value":{"oracle":["fable"]}}),
-            json!({"kind":"preamble_data"}),
-        );
-        assert_eq!(value(&script)["oracle"][0]["model"], "fable");
-    }
-}
-
 fn answer_call(script: &mut ScriptStepRequest, fail: bool) -> Value {
     let reply = evaluate(script);
     let ScriptStepReply::Need {

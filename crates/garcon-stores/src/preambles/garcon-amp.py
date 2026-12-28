@@ -374,7 +374,7 @@ def explicit(spec, alias=False):
     return chosen
 
 
-def target(spec, inspect=False):
+def target(spec, aliases=None):
     if spec == "inherit":
         return {}
     parts = spec.split(":")
@@ -383,9 +383,14 @@ def target(spec, inspect=False):
     key = "alias:" + parts[0]
     if not parts[0].strip():
         return {"problem": "Missing alias name."}
-    if inspect and parts[0] not in ALIASES and key not in get_preamble_data():
-        return {"problem": "Missing " + key + "."}
-    alias = get_preamble_data(key, default=ALIASES[parts[0]]) if parts[0] in ALIASES else get_preamble_data(key)
+    if aliases is not None:
+        if parts[0] not in aliases:
+            return {"problem": "Missing " + key + "."}
+        alias = aliases[parts[0]]
+    elif parts[0] in ALIASES:
+        alias = get_preamble_data(key, default=ALIASES[parts[0]])
+    else:
+        alias = get_preamble_data(key)
     chosen = explicit(alias, True)
     if len(parts) == 2:
         if not parts[1].strip() or any([c in spec for c in [",", "\n", "\r", "\x00"]]):
@@ -405,6 +410,8 @@ def spec_problem(role, specs):
 
 
 def targets(role, specs):
+    if role not in ROLES:
+        invalid("unknown role: " + role)
     issue = spec_problem(role, specs)
     if issue:
         invalid(issue)
@@ -416,12 +423,7 @@ def targets(role, specs):
 
 
 def validate_roles(roles):
-    resolved = {}
-    for role, specs in roles.items():
-        if role not in ROLES:
-            invalid("unknown role: " + role)
-        resolved[role] = targets(role, specs)
-    return resolved
+    return {role: targets(role, specs) for role, specs in roles.items()}
 
 
 def profile_roles(name):
@@ -443,7 +445,7 @@ def settings():
     return roles
 
 
-def role_problem(roles):
+def role_problem(roles, aliases):
     for role, specs in roles.items():
         if role not in ROLES:
             return "Unknown role " + role + "."
@@ -451,7 +453,7 @@ def role_problem(roles):
         if issue:
             return issue
         for spec in specs:
-            choice = target(spec, True)
+            choice = target(spec, aliases)
             if "problem" in choice:
                 return role + ": " + choice["problem"]
     return ""
@@ -472,7 +474,7 @@ def amp_settings():
             roles.update(value)
             profiles[key[8:]] = roles
     for name, roles in profiles.items():
-        issue = role_problem(roles)
+        issue = role_problem(roles, aliases)
         if issue:
             problems["profile:" + name] = issue
     default = get_preamble_data("default-profile", default="default")
@@ -483,7 +485,7 @@ def amp_settings():
         problems["amp:profile"] = "No profile named " + name + "."
     chat = profiles.get(name, {}).copy()
     chat.update(chat_data.get("amp:roles", {}))
-    issue = role_problem(chat)
+    issue = role_problem(chat, aliases)
     if issue:
         problems["chat"] = issue
     return {"aliases": aliases, "profiles": profiles, "default-profile": default, "chat": chat, "problems": problems}
@@ -603,8 +605,7 @@ def amp_collect(ref=""):
     for name, children in calls.items():
         if ref and ref != name:
             continue
-        ordered = [children[position] for position in sorted(children)]
-        ordered = [child for child in ordered if child.get("turn_id")]
+        ordered = [children[position] for position in sorted(children) if children[position].get("turn_id")]
         if not ordered:
             continue
         if name.startswith("amp-reporter-"):
