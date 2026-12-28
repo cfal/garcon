@@ -22,6 +22,12 @@
 	let visiblePageSize = $state(6);
 
 	const hasFilteredModels = $derived(selector.filteredModelRows.items.length > 0);
+	const showColdCatalogLoading = $derived(
+		selector.isCatalogLoading &&
+		!selector.isRecentsPaneActive &&
+		selector.selectableAgentIds.length === 0 &&
+		selector.availableModels.length === 0,
+	);
 
 	$effect(() => {
 		if (!selector.open) return;
@@ -54,7 +60,12 @@
 	{#if selector.showExecutorPicker}
 		<div class="min-h-0 w-44 shrink-0 border-r border-border"><ModelSelectorExecutorPicker {selector} /></div>
 	{/if}
-	{#if showAgent}
+	{#if showColdCatalogLoading}
+		<div class="flex min-h-0 min-w-0 flex-1 items-center justify-center">
+			<ModelSelectorCatalogLoading />
+		</div>
+	{/if}
+	{#if showAgent && !showColdCatalogLoading}
 		<section
 			class="min-h-0 touch-pan-y overflow-y-auto overscroll-contain border-r border-border p-1 [-webkit-overflow-scrolling:touch] sm:w-56"
 		>
@@ -112,7 +123,7 @@
 		</section>
 	{/if}
 
-	{#if selector.isRecentsPaneActive}
+	{#if selector.isRecentsPaneActive && !showColdCatalogLoading}
 		<section
 			class="min-h-0 min-w-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 		>
@@ -143,16 +154,13 @@
 				{/each}
 			</div>
 		</section>
-	{:else if showSource}
+	{:else if showSource && !showColdCatalogLoading}
 		<section
 			class="min-h-0 touch-pan-y overflow-y-auto overscroll-contain border-r border-border p-1 [-webkit-overflow-scrolling:touch] sm:w-48"
 		>
 			<div class="px-2 py-1.5 text-xs font-medium text-muted-foreground">
 				{m.model_selector_provider()}
 			</div>
-			{#if selector.isCatalogLoading && selector.sources.length === 0}
-				<ModelSelectorCatalogLoading />
-			{/if}
 			<div class="space-y-1">
 				{#each selector.sources as source (source.key)}
 					<button
@@ -174,7 +182,7 @@
 		</section>
 	{/if}
 
-	{#if !selector.isRecentsPaneActive}
+	{#if !selector.isRecentsPaneActive && !showColdCatalogLoading}
 		<section
 			class={cn(
 				'flex min-h-0 min-w-0 flex-1 flex-col',

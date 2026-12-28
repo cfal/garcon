@@ -377,6 +377,7 @@
 		controller.executionSettingsLocked(sessions.selectedChatId),
 	);
 	const inheritsQueuedOwner = $derived(controller.inheritsQueuedOwner(sessions.selectedChatId));
+	const hasPendingHandoff = $derived(controller.pendingAgentHandoff(sessions.selectedChatId) !== null);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -785,6 +786,7 @@
 			{executionSettingsLocked}
 			restoringQueuedSettings={controller.restoringQueuedSettings(sessions.selectedChatId)}
 			{inheritsQueuedOwner}
+			{hasPendingHandoff}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

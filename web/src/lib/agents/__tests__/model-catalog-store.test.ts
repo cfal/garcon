@@ -286,6 +286,35 @@ describe('ModelCatalogStore', () => {
 		expect(createModelCatalogStore().forExecutor(remoteExecutor.id).isStale()).toBe(true);
 	});
 
+	it('revalidates a persisted remote catalog once when instantiated after inventory', async () => {
+		const initial = createModelCatalogStore();
+		const api = vi.mocked(clientApi.apiFetch);
+		api.mockResolvedValueOnce(mockResponse(catalogBody([agentEntry('sample', {
+			models: [{ value: 'cached', label: 'Cached worker model' }],
+		})]), 200, { etag: 'v1', 'X-Garcon-Executor-Instance': remoteExecutor.instanceId }));
+		await initial.forExecutor(remoteExecutor.id).forceRefresh();
+		initial.dispose();
+
+		const restored = createModelCatalogStore();
+		restored.reconcileExecutors([localExecutor, remoteExecutor]);
+		const remote = restored.forExecutor(remoteExecutor.id);
+		expect(remote.isValidated).toBe(true);
+		expect(remote.isStale()).toBe(true);
+		api.mockResolvedValueOnce(mockResponse(null, 304, {
+			etag: 'v1', 'X-Garcon-Executor-Instance': remoteExecutor.instanceId,
+		}));
+		await remote.refreshIfStale();
+		await remote.refreshIfStale();
+
+		expect(api).toHaveBeenCalledTimes(2);
+		expect(api.mock.calls[1]?.[0]).toBe(`/api/v1/models?executorId=${remoteExecutor.id}`);
+		expect(api.mock.calls[1]?.[1]?.headers).toEqual({ 'If-None-Match': 'v1' });
+		expect(remote.getModels('sample')[0]?.label).toBe('Cached worker model');
+		expect(remote.isValidated).toBe(true);
+		expect(remote.isStale()).toBe(false);
+		restored.dispose();
+	});
+
 	it('retains the remote schema and literal policy through reconciliation and cold hydration', async () => {
 		const store = createModelCatalogStore();
 		vi.mocked(clientApi.apiFetch).mockResolvedValue(mockResponse(catalogBody([agentEntry('sample', {

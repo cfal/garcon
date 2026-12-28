@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSubmissionReadiness, type SubmissionReadinessInput } from '../submission-readiness.js';
+import { doesCatalogBlockSubmission, resolveSubmissionReadiness, type SubmissionReadinessInput } from '../submission-readiness.js';
 
 const chat = {
 	status: 'running',
@@ -27,6 +27,7 @@ const base = {
 	commandTarget: null,
 	restoringQueuedSettings: false,
 	inheritsQueuedOwner: false,
+	hasPendingHandoff: false,
 	agentAvailable: true,
 	executionPolicy: 'conversation',
 	executorReady: true,
@@ -57,6 +58,8 @@ describe.each(['composer', 'automatic-start'] as const)('%s readiness', caller =
 		['cold agent switch', { catalogValidated: false, selection: { ...selection, agentId: 'codex' } }, 'catalog-loading'],
 		['cold executor switch', { catalogValidated: false, selection: { ...selection, executorId: 'remote' } }, 'catalog-loading'],
 		['cold folder switch', { catalogValidated: false, selection: { ...selection, projectPath: '/workspace/other' } }, 'catalog-loading'],
+		['cold pending handoff back to durable owner', { catalogValidated: false, hasPendingHandoff: true }, 'catalog-loading'],
+		['pending handoff also gates queue inheritance', { catalogValidated: false, hasPendingHandoff: true, inheritsQueuedOwner: true }, 'catalog-loading'],
 		['cold executor command', { commandTarget: 'executor', catalogValidated: false, inheritsQueuedOwner: true }, 'catalog-loading'],
 		['hydrated before pending transform', { catalogValidated: false, transformPending: true }, composer ? 'transform-pending' : null],
 		['hydrated before unsupported attachment', { catalogValidated: false, unsupportedAttachments: true }, composer ? 'unsupported-attachments' : null],
@@ -86,5 +89,20 @@ describe.each(['composer', 'automatic-start'] as const)('%s readiness', caller =
 		expect(resolveSubmissionReadiness({ ...base, caller, ...overrides })).toEqual(
 			reason ? { kind: 'blocked', reason } : { kind: 'ready' },
 		);
+	});
+});
+
+describe('doesCatalogBlockSubmission', () => {
+	it.each([
+		['validated catalog', {}, false],
+		['hydrated native ordinary input', { catalogValidated: false }, false],
+		['cold empty ordinary input', { catalogValidated: false, agentAvailable: false, executionPolicy: null }, true],
+		['cold empty unavailable command', { catalogValidated: false, agentAvailable: false, executionPolicy: null, commandTarget: 'unavailable' }, true],
+		['cold empty controller command', { catalogValidated: false, agentAvailable: false, executionPolicy: null, commandTarget: 'controller' }, false],
+		['missing inventory snapshot', { catalogValidated: false, executorHasSnapshot: false }, true],
+		['pending handoff', { catalogValidated: false, hasPendingHandoff: true }, true],
+		['literal chat', { catalogValidated: false, executionPolicy: 'literal' }, true],
+	] as const)('%s', (_, overrides, expected) => {
+		expect(doesCatalogBlockSubmission({ ...base, ...overrides })).toBe(expected);
 	});
 });

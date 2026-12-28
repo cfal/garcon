@@ -416,7 +416,7 @@ export class ModelCatalogStore {
 
 	hydrateFromStorage(): void {
 		const snapshot = this.#owner !== null ? readPersisted(this.executorId, this.#owner) : emptySnapshot();
-		this.#reconnectStale = snapshot.reconnectStale === true;
+		this.#reconnectStale = snapshot.reconnectStale === true || snapshot.lastValidatedAt !== null;
 		this.#instanceId = snapshot.instanceId;
 		this.#requiresInventoryMatch = snapshot.lastValidatedAt !== null;
 		this.agentModels = snapshot.agentModels;

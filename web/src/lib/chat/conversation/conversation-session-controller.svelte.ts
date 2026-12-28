@@ -516,6 +516,7 @@ export class ConversationSessionController {
 			restoringQueuedSettings: input.commandTarget !== 'controller' && this.restoringQueuedSettings(chat.id),
 			inheritsQueuedOwner: input.commandTarget === null &&
 				this.deps.sessions.selectedChatId === chat.id && this.inheritsQueuedOwner(chat.id),
+			hasPendingHandoff: this.deps.sessions.selectedChatId === chat.id && this.pendingAgentHandoff(chat.id) !== null,
 			agentAvailable: Boolean(agent),
 			executionPolicy: agent?.executionPolicy ?? null,
 			executorReady: this.deps.canSubmitToExecutor(executorId),

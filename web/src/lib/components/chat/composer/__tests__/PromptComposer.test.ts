@@ -611,6 +611,34 @@ describe('PromptComposer focus', () => {
 		await waitFor(() => expect(send.disabled).toBe(false));
 	});
 
+	it('gates a pending handoff back to the durable owner through click, Enter, and steer', async () => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id,
+			selectedIsProcessing: true,
+			hasPendingHandoff: true,
+			executors: [localExecutor, remoteExecutor],
+			catalog,
+			onsubmit,
+			onSteerPreferredSubmit,
+		});
+		const textarea = screen.getByRole('textbox');
+		await fireEvent.input(textarea, { target: { value: 'Synthetic return to durable owner' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Loading models...' });
+		expect(send.disabled).toBe(true);
+		await fireEvent.click(send);
+		await fireEvent.keyDown(textarea, { key: 'Enter' });
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+	});
+
 	it.each((['conversation', 'literal'] as const).flatMap(executionPolicy =>
 		['offline', 'cold-catalog'].map(availability => ({ availability, executionPolicy }))))(
 		'allows $executionPolicy controller commands through click, Enter and steer shortcut with $availability',
@@ -747,6 +775,41 @@ describe('PromptComposer focus', () => {
 		expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(null);
 		expect(screen.getByRole('textbox')).toBe(textarea);
 		expect(surface.className).toBe(surfaceMarkup);
+	});
+
+	it('keeps cold catalog Retry visible across commands without republishing on ordinary keystrokes', async () => {
+		const catalog = conversationalCatalog();
+		const remote = catalog.forExecutor(remoteExecutor.id);
+		remote.invalidate();
+		remote.agentMetadata = {};
+		remote.error = 'Catalog unavailable';
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
+		const retry = vi.spyOn(remote, 'forceRefresh').mockResolvedValue();
+		const onAvailabilityNoticeChange = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor],
+			catalog,
+			onAvailabilityNoticeChange,
+		});
+		const textarea = screen.getByRole('textbox');
+		await screen.findByText('Catalog unavailable');
+		await waitFor(() => expect(onAvailabilityNoticeChange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ notice: { kind: 'catalog-failed', message: 'Catalog unavailable' } }),
+		));
+		const initialCalls = onAvailabilityNoticeChange.mock.calls.length;
+		for (const text of ['o', 'or', 'ordinary']) {
+			await fireEvent.input(textarea, { target: { value: text } });
+		}
+		expect(onAvailabilityNoticeChange).toHaveBeenCalledTimes(initialCalls);
+		for (const text of ['/compact', '/rename x', '/fork', '']) {
+			await fireEvent.input(textarea, { target: { value: text } });
+			expect(screen.getByText('Catalog unavailable')).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+		}
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(retry).toHaveBeenCalledOnce();
 	});
 
 	it('suppresses a blocking-catalog notice when a hydrated native existing chat can send', async () => {

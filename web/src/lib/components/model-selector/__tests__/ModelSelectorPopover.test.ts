@@ -224,7 +224,7 @@ describe('ModelSelectorPopover', () => {
 
 	it.each([false, true])('shows loading instead of empty model content (compact %s)', async compact => {
 		installMatchMedia(compact);
-		render(ModelSelectorPopoverHost, {
+		const view = render(ModelSelectorPopoverHost, {
 			value: { agentId: 'claude', model: 'model-0' },
 			mode: { agent: 'select', source: 'select', surface: 'composer' },
 			onChange: vi.fn(),
@@ -233,9 +233,17 @@ describe('ModelSelectorPopover', () => {
 		});
 		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
 		const loading = await screen.findAllByRole('status');
+		if (!compact) expect(loading).toHaveLength(1);
 		expect(loading.some(element => element.textContent?.trim() === 'Loading models...')).toBe(true);
 		expect(loading.some(element => element.querySelector('.animate-spin'))).toBe(true);
 		expect(screen.queryByText('No models available')).toBeNull();
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		const contentClass = content?.className;
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		await screen.findByText('Model 0');
+		expect(screen.queryByText('Loading models...')).toBeNull();
+		expect(content?.className).toBe(contentClass);
 	});
 
 	it('keeps cached models browsable during an unvalidated warm refresh', async () => {
@@ -250,6 +258,28 @@ describe('ModelSelectorPopover', () => {
 		expect(screen.queryByText('Loading models...')).toBeNull();
 		await fireEvent.click(await screen.findByText('Model 1'));
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ model: 'model-1' }));
+	});
+
+	it.each([false, true])('preserves a cold custom provider when dismissing after catalog hydration (compact %s)', async compact => {
+		installMatchMedia(compact);
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: {
+				agentId: 'claude', model: 'endpoint-model', apiProviderId: 'acme',
+				modelEndpointId: 'acme-claude', modelProtocol: 'anthropic-messages',
+			},
+			mode: { agent: 'fixed', source: 'select', surface: 'composer' },
+			includeEndpointModel: true,
+			catalogValidated: false,
+			catalogEmpty: true,
+			onChange,
+		});
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		expect(await screen.findByText('Acme: Endpoint Model')).toBeTruthy();
+		if (compact) await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		else await closePopoverByOutsideClick();
+		expect(onChange).not.toHaveBeenCalled();
 	});
 
 	it('shows loading in a compact agent pane that becomes empty', async () => {

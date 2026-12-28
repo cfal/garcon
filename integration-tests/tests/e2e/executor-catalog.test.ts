@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { selectExecutor, selectModelOption } from '../../support/executor-ui.js';
+import { openModelSelector, selectExecutor, selectModelOption } from '../../support/executor-ui.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
@@ -55,11 +55,17 @@ test('cold remote chats load their catalog before submission and refresh it afte
       }
       await fixture.page.waitForFunction((expected) => document.documentElement.dataset.remoteCatalogPhase === String(expected), { timeout: 20_000 }, phase);
       if (phase === 1) {
-        await fixture.page.$eval('[data-composer] [data-slot="model-selector-trigger"]', (element) => (element as HTMLButtonElement).click());
-        await fixture.page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((element) => element.textContent === 'Loading models...'));
+        await openModelSelector(fixture.page, '[data-composer]');
+        await fixture.page.waitForFunction(() => {
+          const picker = document.querySelector('[data-popover-content], [data-dialog-content]');
+          return [...(picker?.querySelectorAll('[role="status"]') ?? [])]
+            .some((element) => element.textContent?.trim() === 'Loading models...');
+        });
         expect(await fixture.page.evaluate(() => document.documentElement.dataset.remoteCatalogAttempts)).toBe('1');
         expect(await fixture.page.evaluate(() => document.documentElement.dataset.remoteCatalogAborts ?? '0')).toBe('0');
-        expect(await fixture.page.evaluate(() => document.querySelector('[data-popover-content]')?.textContent ?? '')).not.toContain('No models available');
+        const pickerText = await fixture.page.$eval('[data-popover-content], [data-dialog-content]', (element) => element.textContent ?? '');
+        expect(pickerText).toContain('Loading models...');
+        expect(pickerText).not.toContain('No models available');
         await fixture.page.keyboard.press('Escape');
       }
       const prompt = `Synthetic catalog-gated turn ${phase}`;
@@ -134,7 +140,13 @@ test('hydrated native conversational chats send during unvalidated rediscovery a
     await app.clickButton('Send message');
     await client.waitForCommittedUserInput(chatId, prompt, { afterIndex: cursor });
     expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+    const releasedCatalog = fixture.page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === client.executorId
+        && (response.status() === 200 || response.status() === 304);
+    });
     await fixture.page.evaluate(() => document.dispatchEvent(new Event('release-remote-catalog')));
+    await releasedCatalog;
     fixture.assertNoBrowserErrors();
     environment.model.assertSettled();
   }, { executionBackend: 'remote-controller-dials', serverEnvironment: environment.serverEnvironment })

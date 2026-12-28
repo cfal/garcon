@@ -59,6 +59,52 @@ it('joins boot demand on the initial connection and supersedes it only on a late
 	} finally { clock.mockRestore(); }
 });
 
+it('joins cold in-flight Local and remote catalog requests on the initial connection', async () => {
+	const inventory = [localExecutor, remoteExecutor];
+	const executors = new ExecutorsStore(async () => inventory);
+	const modelCatalog = createModelCatalogStore();
+	const unsubscribe = executors.onChanged(() => modelCatalog.reconcileExecutors(executors.executors));
+	const recovery = new ForegroundRecoveryCoordinator({
+		...fixture(), executors, modelCatalog,
+		activeExecutorIds: () => [localExecutor.id, remoteExecutor.id],
+	});
+	const responses = new Map<string, PromiseWithResolvers<Response>>();
+	const signals: AbortSignal[] = [];
+	const fetchCatalog = vi.fn((url: string, init?: RequestInit) => {
+		const id = new URL(url, 'https://example.test').searchParams.get('executorId') ?? 'local';
+		const pending = Promise.withResolvers<Response>();
+		responses.set(id, pending);
+		if (init?.signal) signals.push(init.signal);
+		return pending.promise;
+	});
+	vi.stubGlobal('fetch', fetchCatalog);
+	try {
+		executors.applySnapshot(inventory);
+		const local = modelCatalog.refreshIfStale();
+		const remote = modelCatalog.forExecutor(remoteExecutor.id).refreshIfStale();
+		const connected = recovery.connect();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(fetchCatalog).toHaveBeenCalledTimes(2);
+		expect(signals.every(signal => !signal.aborted)).toBe(true);
+		for (const executor of inventory) {
+			responses.get(executor.id)?.resolve(Response.json({
+				catalog: { agents: [nativeCatalogAgent('sample')], apiProviders: [] },
+			}, { headers: { [CATALOG_INSTANCE_HEADER]: executor.instanceId, etag: executor.instanceId } }));
+		}
+		await Promise.all([local, remote, connected]);
+		expect(fetchCatalog).toHaveBeenCalledTimes(2);
+		expect(modelCatalog.isValidated).toBe(true);
+		expect(modelCatalog.forExecutor(remoteExecutor.id).isValidated).toBe(true);
+	} finally {
+		recovery.dispose();
+		unsubscribe();
+		modelCatalog.dispose();
+		executors.destroy();
+		vi.unstubAllGlobals();
+	}
+});
+
 it('defers hidden recovery and fences disposal', async () => {
 	const { recovery, inventory, executors, modelCatalog, canRecover } = fixture();
 	canRecover.mockReturnValue(false);

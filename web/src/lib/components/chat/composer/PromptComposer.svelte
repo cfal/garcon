@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
-	import { resolveSubmissionReadiness, resolveSubmissionSelection } from '$lib/chat/conversation/submission-readiness.js';
+	import { doesCatalogBlockSubmission, resolveSubmissionReadiness, resolveSubmissionSelection } from '$lib/chat/conversation/submission-readiness.js';
 	import ComposerInputSurface from './ComposerInputSurface.svelte';
 	import { PromptComposerMarkdownController } from './prompt-composer-markdown-controller.js';
 	import FileMentionMenu from './FileMentionMenu.svelte';
@@ -96,6 +96,7 @@
 		onCancelPendingAgentSwitch,
 		executionSettingsLocked = false,
 		inheritsQueuedOwner = false,
+		hasPendingHandoff = false,
 		restoringQueuedSettings = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
@@ -654,6 +655,7 @@
 		commandTarget,
 		restoringQueuedSettings,
 		inheritsQueuedOwner,
+		hasPendingHandoff,
 		agentAvailable: Boolean(submissionAgent),
 		executionPolicy: submissionAgent?.executionPolicy ?? null,
 		executorReady: executors.isReady(submissionExecutorId),
@@ -661,13 +663,22 @@
 		catalogValidated: submissionCatalog.isValidated,
 		providerAvailable,
 	}));
+	const catalogBlocksSubmission = $derived(doesCatalogBlockSubmission({
+		chat: sessions.selectedChat,
+		selection: submissionSelection,
+		commandTarget,
+		inheritsQueuedOwner,
+		hasPendingHandoff,
+		agentAvailable: Boolean(submissionAgent),
+		executionPolicy: submissionAgent?.executionPolicy ?? null,
+		executorHasSnapshot: executors.hasSnapshot,
+		catalogValidated: submissionCatalog.isValidated,
+	}));
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
 		const chatId = sessions.selectedChatId;
 		if (!isVisible || !chatId) return null;
 		const catalog = submissionCatalog;
 		const project = submissionProject;
-		const catalogBlocksSubmission = submissionReadiness.kind === 'blocked' &&
-			submissionReadiness.reason === 'catalog-loading';
 		const notice = resolveComposerAvailabilityNotice({
 			executorId: submissionExecutorId, executors, catalog, providerAvailable, catalogBlocksSubmission,
 			projectTarget: project, projectResolution: noticeSnapshot,

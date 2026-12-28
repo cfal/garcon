@@ -21,6 +21,7 @@ export interface SubmissionReadinessInput {
 	commandTarget: ReturnType<typeof chatCommandTarget>;
 	restoringQueuedSettings: boolean;
 	inheritsQueuedOwner: boolean;
+	hasPendingHandoff: boolean;
 	agentAvailable: boolean;
 	executionPolicy: 'conversation' | 'literal' | null;
 	executorReady: boolean;
@@ -58,6 +59,40 @@ export function resolveSubmissionSelection(
 	return submissionSelectionSnapshot(selection, chat.projectPath);
 }
 
+type SubmissionCatalogGateInput = Pick<
+	SubmissionReadinessInput,
+	| 'chat'
+	| 'selection'
+	| 'commandTarget'
+	| 'inheritsQueuedOwner'
+	| 'hasPendingHandoff'
+	| 'agentAvailable'
+	| 'executionPolicy'
+	| 'executorHasSnapshot'
+	| 'catalogValidated'
+>;
+
+function requiresValidatedCatalog(input: SubmissionCatalogGateInput): boolean {
+	if (!input.chat) return false;
+	const selection = submissionSelectionSnapshot(input.selection);
+	const changesOwner = !input.inheritsQueuedOwner &&
+		!isSameAgentDestination(
+			{ agentId: selection.agentId ?? '', executorId: selection.executorId, projectPath: selection.projectPath },
+			input.chat,
+		);
+	return input.chat.status === 'draft' ||
+		input.commandTarget !== null ||
+		input.hasPendingHandoff ||
+		input.executionPolicy !== 'conversation' ||
+		changesOwner ||
+		Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
+}
+
+export function doesCatalogBlockSubmission(input: SubmissionCatalogGateInput): boolean {
+	if (!input.chat || input.commandTarget === 'controller' || input.catalogValidated) return false;
+	return requiresValidatedCatalog(input) || !input.executorHasSnapshot || !input.agentAvailable;
+}
+
 type BlockReason =
 	| 'missing-chat'
 	| 'admission-pending'
@@ -79,21 +114,11 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
-		const selection = submissionSelectionSnapshot(input.selection);
-		const changesOwner = !input.inheritsQueuedOwner &&
-			!isSameAgentDestination(
-				{ agentId: selection.agentId ?? '', executorId: selection.executorId, projectPath: selection.projectPath },
-				input.chat,
-			);
-		const requiresValidatedCatalog = input.chat.status === 'draft' ||
-			input.commandTarget !== null ||
-			input.executionPolicy !== 'conversation' ||
-			changesOwner ||
-			Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
-		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
+		const requiresCatalog = requiresValidatedCatalog(input);
+		if (input.chat.status === 'draft' || input.commandTarget !== null || input.hasPendingHandoff || !input.inheritsQueuedOwner) {
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
 			if (!input.catalogValidated) {
-				if (requiresValidatedCatalog || !input.executorHasSnapshot || !input.agentAvailable) {
+				if (requiresCatalog || !input.executorHasSnapshot || !input.agentAvailable) {
 					return { kind: 'blocked', reason: 'catalog-loading' };
 				}
 			} else {
