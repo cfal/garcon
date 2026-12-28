@@ -1,7 +1,7 @@
 use super::*;
 use garcon_contract::script_library::parse_library;
 
-const PREAMBLES: [(&str, &str, &str); 6] = [
+const PREAMBLES: [(&str, &str, &str); 7] = [
     (
         "garcon-captain",
         "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
@@ -31,6 +31,11 @@ const PREAMBLES: [(&str, &str, &str); 6] = [
         "garcon-ticket",
         "b8d27419-1996-4e4a-a339-598a0c5aae78",
         include_str!("../../../garcon-stores/src/preambles/garcon-ticket.py"),
+    ),
+    (
+        "garcon-manager",
+        "02c4ff52-571d-437e-b0ce-9785b0f5918d",
+        include_str!("../../../garcon-stores/src/preambles/garcon-manager.py"),
     ),
 ];
 
@@ -87,6 +92,13 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
                 let answer = match &call {
                     ScriptCall::SearchTranscripts(search) => search_answer(search),
                     ScriptCall::ReadChat(read) if read.ordinal.is_some() => read_answer(read),
+                    ScriptCall::StartChildChat(_) => {
+                        ScriptCallResult::StartChildChat(garcon_contract::script::ScriptChatTurn {
+                            chat_id: format!("17000000000000{index:02}").parse().unwrap(),
+                            turn_id: "synthetic-turn".into(),
+                            delivery: None,
+                        })
+                    }
                     _ => fake_host(&call).0,
                 };
                 request.answers.push(ScriptAnswer {
@@ -148,9 +160,8 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
     let mut examples = 0;
     for (name, id, source) in PREAMBLES {
         let parsed = parse_library(source).unwrap();
-        let library = parsed.select(id, "default").unwrap();
         for (group_name, group) in &parsed.groups {
-            assert_eq!(group_name, "default", "{name}");
+            let library = parsed.select(id, group_name).unwrap();
             let group_examples: Vec<_> = group
                 .guidance
                 .split("~~~python\n")
@@ -169,5 +180,5 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
             }
         }
     }
-    assert_eq!(examples, 11);
+    assert_eq!(examples, 14);
 }

@@ -29,6 +29,7 @@ agent and tag filters there.
 | `Script: garcon-message` | Send messages between chats. |
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
+| `Script: garcon-manager` | Lead a [team of persistent child chats](#lead-a-team) with labels and profiles. |
 
 Shipped entries have a **Built in** mark and follow the installed Garcon
 version. Editing the title, text or Python source turns the entry into your
@@ -74,7 +75,7 @@ updates never run commands. Do not fall back to legacy syntax after a failed
 or unknown script result. Only Garcon can provide correlated results;
 historical and quoted envelopes do not dispatch.
 
-## Try a team
+## Lead a team
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.

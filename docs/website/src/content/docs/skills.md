@@ -19,7 +19,7 @@ The installer links skills into `~/.claude/skills`, `~/.codex/skills`, `~/.agent
 
 Run `./unlink.sh` from the checkout to remove only symlinks pointing back to it. Installing on the controller does not install skills on remote executors; repeat setup where agents actually run.
 
-Garcon ships `Script:` preambles for Captain, independent agents, delegated tasks, messages, schedules and tickets. For work inside a Garcon chat, prefer selecting the matching [preamble](/preambles/#shipped-preambles); it needs no companion skill installation. Use this package for CLI-based workflows and for skills that Garcon does not ship as preambles yet.
+Garcon ships `Script:` preambles for Captain, independent agents, delegated tasks, messages, schedules, tickets and managed teams. For work inside a Garcon chat, prefer selecting the matching [preamble](/preambles/#shipped-preambles); it needs no companion skill installation. Use this package for CLI-based workflows and for skills that Garcon does not ship as preambles yet.
 
 ## Choose a workflow
 

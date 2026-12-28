@@ -53,7 +53,7 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_fourteen_valid_unique_disabled_global_entries_within_the_shared_budget() {
     let entries = definitions().unwrap();
     assert!(
         entries
@@ -72,6 +72,7 @@ fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budge
                 "Script: garcon-message",
                 "Script: garcon-schedule",
                 "Script: garcon-ticket",
+                "Script: garcon-manager",
                 "Script: all calls",
             ])
     );

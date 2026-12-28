@@ -2,7 +2,6 @@ use garcon_contract::script::{
     ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile,
     ScriptReturn, ScriptStepReply, ScriptStepRequest,
 };
-use garcon_contract::script_library::parse_library;
 use serde_json::{Value, json};
 
 use super::script_libraries::{CHILD, MANAGER, TEAM, evaluate, location, manager_line, selected};
@@ -359,35 +358,4 @@ fn a_fork_uses_the_calls_for_any_chat_and_an_uncertain_one_needs_confirmation() 
         done(&confirm).1["manager:members"]["copy"]["state"],
         "active"
     );
-}
-
-#[test]
-fn every_example_of_both_groups_runs() {
-    let library = parse_library(MANAGER).unwrap();
-    let mut examples = 0;
-    for (name, group) in &library.groups {
-        for fence in group.guidance.split("~~~python\n").skip(1) {
-            let mut script = block(fence.split_once("\n~~~").unwrap().0, json!({}), json!({}));
-            script.libraries = vec![selected(MANAGER, TEAM, name)];
-            script.libraries[0].data = Some(Default::default());
-            while let ScriptStepReply::Need { .. } = evaluate(&script) {
-                let (_, call, _) = need(&script);
-                let receipt = match call["kind"].as_str().unwrap() {
-                    "list_child_chats" => children(&[]),
-                    "start_child_chat" => {
-                        started(&format!("17000000000000{:02}", script.answers.len()))
-                    }
-                    "watch_child_turns" => json!({"kind":"watch_child_turns","watch_id":"w"}),
-                    "reply_parent" => {
-                        json!({"kind":"reply_parent","turn_id":"t","delivery":"started"})
-                    }
-                    other => panic!("{other}"),
-                };
-                answer(&mut script, receipt);
-            }
-            done(&script);
-            examples += 1;
-        }
-    }
-    assert_eq!(examples, 3);
 }

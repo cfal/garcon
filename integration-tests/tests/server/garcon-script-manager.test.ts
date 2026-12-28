@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { expect, test } from 'bun:test';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -6,18 +5,12 @@ import { withTimeout } from '../../support/deferred.js';
 import { completeScript, prepareScriptWorkspace, resultFromModelInput, workflowDecision } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
-const source = await readFile(new URL('../../../crates/garcon-stores/src/preambles/garcon-manager.py', import.meta.url), 'utf8');
-
 function scenario(name: string, exercise: (fixture: IntegrationFixture, id: string) => Promise<void>) {
   return withIntegrationFixture(name, async fixture => {
-    const { revision } = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
-    const { snapshot } = await fixture.client.post<{ snapshot: PreamblesSnapshot }>('/api/v1/preambles', {
-      expectedRevision: revision,
-      preamble: { enabled: true, title: 'Synthetic manager', content: '', script: source, scope: { type: 'global' } },
-    });
-    const id = snapshot.preambles.find(entry => entry.title === 'Synthetic manager')?.id;
-    if (!id) throw new Error('Missing manager preamble');
-    await exercise(fixture, id);
+    const { preambles } = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+    const shipped = preambles.find(entry => entry.title === 'Script: garcon-manager');
+    if (shipped?.kind !== 'built-in') throw new Error('Missing shipped manager preamble');
+    await exercise(fixture, shipped.id);
   }, {
     prepareControllerWorkspace: prepareScriptWorkspace({
       archive_child_chat: 'allow', archive_chat: 'allow', read_chats: 'allow', run_chats: 'allow',
