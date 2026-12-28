@@ -364,7 +364,10 @@ def message_member(label, body):
 
 
 def fork_source(source):
-    origin = (find_entries([source])[0] or {}).get("chat_id", source)
+    entry = find_entries([source])[0] or {}
+    if entry.get("state") == "duplicate":
+        return entry_error(source, entry)
+    origin = entry.get("chat_id", source)
     if not origin.isdigit():
         return {"error": "The source is neither a member with a chat nor a chat ID", "source": source}
     if origin == chat_id():
@@ -373,12 +376,12 @@ def fork_source(source):
 
 
 def fork_member(label, source, *, description="", allow_handoff_fork=False):
-    problem = reserve_error(label, description)
-    if problem:
-        return problem
     found = fork_source(source)
     if "error" in found:
         return found
+    problem = reserve_error(label, description)
+    if problem:
+        return problem
     origin = found["chat_id"]
     fork_id = fork_chat(origin, allow_handoff_fork=allow_handoff_fork)["chat_id"]
     chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
@@ -386,12 +389,12 @@ def fork_member(label, source, *, description="", allow_handoff_fork=False):
 
 
 def confirm_fork(label, fork_id, source, *, description=""):
-    problem = reserve_error(label, description)
-    if problem:
-        return problem
     found = fork_source(source)
     if "error" in found:
         return found
+    problem = reserve_error(label, description)
+    if problem:
+        return problem
     origin = found["chat_id"]
     team = chat_data[MEMBERS]
     for other in team:
