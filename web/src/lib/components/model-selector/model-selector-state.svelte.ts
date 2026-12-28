@@ -76,7 +76,7 @@ export class ModelSelectorState {
 	draftModelValue = $state<string | null>(null);
 	draftThinkingMode = $state<ThinkingMode | null>(null);
 	contentPane = $state<ModelSelectorContentPane>('browse');
-	#draftTargetChanged = false;
+	#draftTargetChanged = $state(false);
 	#draftChanged = false;
 	#draftOriginExecutorId: string | null = null;
 
@@ -393,17 +393,18 @@ export class ModelSelectorState {
 	}
 
 	draftSelection: SelectionView = $derived.by(() => {
-		const agentId = this.open && this.draftAgentId ? this.draftAgentId : this.value.agentId;
-		const modelValue =
-			this.open && this.draftModelValue !== null
-				? this.draftModelValue
-				: this.open
-					? ''
-					: currentModelValue(this.modelCatalog, this.value);
+		const useCommittedTarget = !this.open ||
+			(!this.#draftTargetChanged && this.executorId === this.committedExecutorId);
+		const agentId = this.open && !useCommittedTarget && this.draftAgentId
+			? this.draftAgentId
+			: this.value.agentId;
+		const modelValue = useCommittedTarget
+			? currentModelValue(this.modelCatalog, this.value)
+			: this.draftModelValue ?? '';
 		return this.#selectionView({
 			agentId,
 			modelValue,
-			modelEndpointId: this.open ? null : this.value.modelEndpointId,
+			modelEndpointId: useCommittedTarget ? this.value.modelEndpointId : null,
 			sourceKey: this.activeSourceKey,
 		});
 	});
@@ -626,6 +627,7 @@ export class ModelSelectorState {
 	#commitDraftSelection(): void {
 		if (!this.#draftChanged) return;
 		if (!this.draftAgentId || this.draftModelValue === null || !this.draftModelValue) return;
+		const modelValue = this.draftSelection.modelValue;
 		const committedModelValue = currentModelValue(this.modelCatalog, this.value);
 		const committedThinkingMode = normalizeThinkingMode(this.value.thinkingMode);
 		const draftThinkingMode = this.draftThinkingMode === 'persistent' && !this.supportedThinkingModes.includes('persistent')
@@ -633,7 +635,7 @@ export class ModelSelectorState {
 			: normalizeThinkingMode(this.draftThinkingMode);
 		const selection = this.modelCatalog.selectionFor(
 			this.draftAgentId,
-			this.draftModelValue,
+			modelValue,
 		);
 		const routingChanged = this.#draftTargetChanged && (
 			selection.apiProviderId !== (this.value.apiProviderId ?? null) ||
@@ -643,13 +645,13 @@ export class ModelSelectorState {
 		if (
 			this.executorId === effectiveExecutorId(this.value.executorId) &&
 			this.draftAgentId === this.value.agentId &&
-			this.draftModelValue === committedModelValue &&
+			modelValue === committedModelValue &&
 			!routingChanged &&
 			(!this.effortSelectionEnabled || draftThinkingMode === committedThinkingMode)
 		) {
 			return;
 		}
-		this.emit(this.draftAgentId, this.draftModelValue, draftThinkingMode);
+		this.emit(this.draftAgentId, modelValue, draftThinkingMode);
 	}
 
 	#startDraftFromValue(): void {

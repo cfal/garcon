@@ -284,6 +284,34 @@ describe('ModelSelectorPopover', () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it('preserves a cold custom provider when changing only thinking effort after hydration', async () => {
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: {
+				agentId: 'claude', model: 'endpoint-model', apiProviderId: 'acme',
+				modelEndpointId: 'acme-claude', modelProtocol: 'anthropic-messages', thinkingMode: 'none',
+			},
+			mode: { agent: 'fixed', source: 'select', surface: 'settings', effort: 'select' },
+			includeEndpointModel: true,
+			catalogValidated: false,
+			catalogEmpty: true,
+			onChange,
+		});
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		await within(content as HTMLElement).findByText('Endpoint Model');
+		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			model: 'endpoint-model',
+			apiProviderId: 'acme',
+			modelEndpointId: 'acme-claude',
+			modelProtocol: 'anthropic-messages',
+			thinkingMode: 'high',
+		}));
+	});
+
 	it('shows loading in a compact agent pane that becomes empty', async () => {
 		installMatchMedia(true);
 		const view = render(ModelSelectorPopoverHost, {
