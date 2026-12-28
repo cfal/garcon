@@ -155,7 +155,12 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		);
 		for (const restore of restores) restore();
 		for (const [chatId, read] of pending) {
-			read.resolve(this.#snapshotLoads.get(chatId)?.promise ?? false);
+			const replacement = this.#snapshotLoads.get(chatId);
+			if (replacement && read.refreshRequired) {
+				replacement.refreshRequired = true;
+				this.#clearSnapshotActivation(replacement);
+			}
+			read.resolve(replacement?.promise ?? false);
 		}
 	}
 
@@ -506,8 +511,9 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		recoveringContinuity = false,
 	): Promise<boolean> {
 		const incomplete = (): false => {
+			const current = isCurrent();
 			this.#retireSnapshotLoad(chatId, operation);
-			if (recoveringContinuity && isCurrent()) throw new Error('Transcript snapshot recovery did not establish continuity');
+			if (recoveringContinuity && current) throw new Error('Transcript snapshot recovery did not establish continuity');
 			return false;
 		};
 		const loader = this.#findAdmittedPanel(chatId);
@@ -550,6 +556,9 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		}
 		const cursor = this.options.cache.readAppliedCursor(chatId);
 		if (!cursor || cursor.stale) return incomplete();
+		return this.#publishSnapshotHandoffs(chatId, operation, loader, handoffs, settledByReplay);
+	}
+	#publishSnapshotHandoffs(chatId: string, operation: SnapshotLoad, loader: PanelRegistration, handoffs: Map<PanelRegistration, () => boolean>, settledByReplay: boolean): boolean {
 		const currentPanels = this.panelsForChat(chatId);
 		if (currentPanels.length === 0) {
 			this.#retireSnapshotLoad(chatId, operation);
@@ -573,7 +582,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#retireSnapshotLoad(chatId, operation);
 		return true;
 	}
-
 	#snapshotDemandSatisfied(
 		chatId: string,
 		operation: SnapshotLoad,
