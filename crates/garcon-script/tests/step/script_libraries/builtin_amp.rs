@@ -319,7 +319,7 @@ fn listed(source: &str, refs: &[String]) -> ScriptStepRequest {
     let items:Vec<_>=refs.iter().enumerate().rev().map(|(i,name)|json!({
         "ref":name,"turn_id":"start","chat_id":format!("17000000000000{i:02}"),"executor_id":"local",
         "title":"Renamed","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
-        "unread":false,"archived":false,"phase":"idle"
+        "unread":false,"archived":false,"phase":if i==0 {"running"} else {"idle"}
     })).collect();
     record(
         &mut script,
@@ -329,96 +329,63 @@ fn listed(source: &str, refs: &[String]) -> ScriptStepRequest {
     script
 }
 
-fn page(script: &mut ScriptStepRequest, i: usize, offset: u32, text: &str, more: bool) {
-    let id = format!("17000000000000{i:02}");
-    let ScriptStepReply::Need {
-        call: ScriptCall::GetChildTurn(turn),
-        ..
-    } = evaluate(script)
-    else {
-        panic!("expected turn")
-    };
-    let mut result = json!({"kind":"get_child_turn","chat_id":id,"turn_id":"start","status":"completed","text":text,"incomplete":false});
-    if more {
-        result["next_offset"] = json!(offset as usize + text.len());
-    }
-    record(
-        script,
-        json!({"kind":"get_child_turn","chat_id":id,"turn_id":"start","offset":offset,"limit_bytes":turn.limit_bytes}),
-        result,
-    );
-}
-
 #[test]
-fn collect_pages_five_reviewers_and_recovers_a_silent_reporter() {
+fn collection_watches_five_renamed_reviewers_and_lists_reporters() {
     let mut refs: Vec<_> = (1..=5).map(|i| format!("amp-oracle-1-{i}")).collect();
     refs.push("amp-reporter-2-1".into());
     let mut script = listed("return amp_collect()", &refs);
-    page(&mut script, 0, 0, "first", true);
-    page(&mut script, 0, 5, " page", false);
-    for i in 1..5 {
-        page(&mut script, i, 0, "more", false);
-    }
+    let watch = answer_call(&mut script, false);
+    let turns: Vec<_> = (0..5)
+        .map(|i| json!({"chat_id":format!("17000000000000{i:02}"),"turn_id":"start"}))
+        .collect();
+    assert_eq!(watch["call"]["turns"], json!(turns));
+    assert_eq!(watch["call"]["ref"], "amp-oracle-1");
+    assert_eq!(watch["call"]["color"], "0891b2,22d3ee");
+    assert_eq!(watch["call"]["collapsible"], true);
     assert_eq!(
-        answer_call(&mut script, false)["call"]["idempotency_key"],
-        "amp-oracle-1"
+        value(&script),
+        json!({"watching":["amp-oracle-1"],"reporters":[{"ref":"amp-reporter-2","chat_id":"1700000000000005","title":"Renamed","phase":"idle"}]})
     );
-    page(&mut script, 5, 0, "evidence", false);
-    answer_call(&mut script, false);
-    let result = value(&script);
-    assert!(
-        result["reports"][0]
-            .as_str()
-            .unwrap()
-            .contains("first page")
-    );
-    assert!(result["reports"][1].as_str().unwrap().contains("evidence"));
-    assert_eq!(result["later"], json!([]));
 }
 
 #[test]
-fn deferred_calls_are_finished_and_deletion_is_bounded() {
-    let refs: Vec<_> = (1..=8).map(|i| format!("amp-finder-{i}-1")).collect();
-    let mut script = listed("return amp_collect()", &refs);
-    for i in 0..7 {
-        page(&mut script, i, 0, "answer", false);
-        answer_call(&mut script, false);
+fn collection_repeats_only_the_requested_running_watch() {
+    let mut launch = amp(REVIEW);
+    answer_call(&mut launch, false);
+    answer_call(&mut launch, false);
+    answer_call(&mut launch, false);
+    let original = answer_call(&mut launch, false);
+    let mut script = listed(
+        "return amp_collect('amp-oracle-1')",
+        &[
+            "amp-oracle-1-1".into(),
+            "amp-oracle-1-2".into(),
+            "amp-finder-2-1".into(),
+            "amp-reporter-3-1".into(),
+        ],
+    );
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        chat_data: Some(serde_json::from_value(original["data"].clone()).unwrap()),
+    };
+    let replay = answer_call(&mut script, false);
+    for key in ["title", "color", "ref", "collapsible"] {
+        assert_eq!(replay["call"][key], original["call"][key]);
     }
-    let result = value(&script);
-    assert_eq!(result["running"], json!([]));
-    assert_eq!(result["later"], json!(["amp-finder-8"]));
+    assert_eq!(
+        value(&script),
+        json!({"watching":["amp-oracle-1"],"reporters":[]})
+    );
+}
+
+#[test]
+fn deletion_is_bounded() {
     let refs: Vec<_> = (1..=16).map(|i| format!("amp-oracle-1-{i}")).collect();
     let mut delete = listed("return amp_delete('amp-oracle-1')", &refs);
     for _ in 0..15 {
         answer_call(&mut delete, false);
     }
     assert_eq!(value(&delete).as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn oversized_result_returns_a_continuation_and_a_single_marked_row() {
-    let mut script = listed("return amp_collect()", &["amp-oracle-1-1".into()]);
-    let mut offset = 0;
-    loop {
-        let ScriptStepReply::Need { call, .. } = evaluate(&script) else {
-            panic!("missing turn or row")
-        };
-        if let ScriptCall::AddRow(row) = call {
-            assert!(row.body.contains("cut"));
-            answer_call(&mut script, false);
-            break;
-        }
-        let limit = json!(call)["limit_bytes"].as_u64().unwrap_or(10000) as usize;
-        page(&mut script, 0, offset, &"x".repeat(limit), true);
-        offset += limit as u32;
-        assert!(script.answers.len() < 16);
-    }
-    let result = value(&script);
-    let turn = &result["reports"][0]["turns"][0];
-    assert_eq!(turn["chat_id"], "1700000000000000");
-    assert_eq!(turn["turn_id"], "start");
-    assert_eq!(turn["next_offset"], offset);
-    assert!(serde_json::to_vec(&result).unwrap().len() < 65536);
 }
 
 #[test]
@@ -440,57 +407,4 @@ fn reporter_prompt_carries_batch_ref_and_long_titles_are_bounded() {
                 .contains("report(\"amp-reporter-1\")")
         );
     }
-}
-
-#[test]
-fn large_batches_defer_without_a_second_row() {
-    let refs = ["amp-finder-1-1".into(), "amp-finder-2-1".into()];
-    let mut script = listed("return amp_collect()", &refs);
-    page(&mut script, 0, 0, &"a".repeat(6000), false);
-    answer_call(&mut script, false);
-    page(&mut script, 1, 0, &"b".repeat(6000), false);
-    let ScriptStepReply::Done {
-        chat_data,
-        result: ScriptReturn::Value(first),
-    } = evaluate(&script)
-    else {
-        panic!("expected deferral")
-    };
-    assert_eq!(json!(first)["later"], json!(["amp-finder-2"]));
-    let mut next = listed("return amp_collect()", &refs);
-    next.profile = ScriptProfile::Interactive {
-        args: None,
-        chat_data,
-    };
-    page(&mut next, 1, 0, &"b".repeat(6000), false);
-    assert_eq!(
-        answer_call(&mut next, false)["call"]["idempotency_key"],
-        "amp-finder-2"
-    );
-    assert_eq!(value(&next)["later"], json!([]));
-}
-
-#[test]
-fn an_unknown_start_after_restart_falls_back_to_the_last_message() {
-    let mut script = listed("return amp_collect()", &["amp-reporter-3-1".into()]);
-    let ScriptStepReply::Need {
-        call: ScriptCall::GetChildTurn(turn),
-        ..
-    } = evaluate(&script)
-    else {
-        panic!("expected start turn")
-    };
-    let id = "1700000000000000";
-    record(
-        &mut script,
-        json!({"kind":"get_child_turn","chat_id":id,"turn_id":"start","offset":0,"limit_bytes":turn.limit_bytes}),
-        json!({"kind":"get_child_turn","chat_id":id,"turn_id":"start","status":"unknown","incomplete":false}),
-    );
-    record(
-        &mut script,
-        json!({"kind":"read_chat","chatId":id,"limit":1}),
-        json!({"kind":"read_chat","chatId":id,"transcriptViewId":"view","truncated":false,"messages":[{"ordinal":1,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"recovered"}}]}),
-    );
-    assert_eq!(answer_call(&mut script, false)["call"]["body"], "recovered");
-    assert_eq!(value(&script)["later"], json!([]));
 }

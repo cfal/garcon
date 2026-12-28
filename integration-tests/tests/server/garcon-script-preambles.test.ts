@@ -603,7 +603,7 @@ test('unreadable data before a write approval is reported as unavailable', async
   }, { prepareControllerWorkspace: prepareSharedWrites });
 }, 60_000);
 
-test('installed Amp watches and deletes specialists with inherited and stored settings', async () => {
+test('installed Amp watches, replays ended turns and deletes specialists with inherited and stored settings', async () => {
   await withIntegrationFixture('script-amp', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const snapshot = await client.get<PreamblesSnapshot>(catalog);
@@ -627,15 +627,25 @@ test('installed Amp watches and deletes specialists with inherited and stored se
         const request = await withTimeout(child.received, 15_000, () => 'Missing Finder request');
         expect(request.lastUserText).toContain('# Finder');
       }
-      const notice = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-      for (const child of children) expect(child.releaseText('Synthetic match')).toBe(true);
-      const received = await withTimeout(notice.received, 15_000, () => 'Missing Finder result');
+      const waitForNotice = () => openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       const ref = 'amp-finder-' + number;
-      expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-        status: 'ok', value: { ref, turns: turns.map(({ chat_id, turn_id }) => ({ chat_id, turn_id, status: 'completed', text: 'Synthetic match' })) },
-      });
+      const answer = 'Synthetic match '.repeat(300) + 'END';
+      const checkNotice = async (notice: ReturnType<typeof waitForNotice>) => {
+        const received = await withTimeout(notice.received, 15_000, () => 'Missing Finder result');
+        const result = resultFromModelInput(received.lastUserText);
+        expect(result).toMatchObject({
+          status: 'ok', value: { ref, turns: turns.map(({ chat_id, turn_id }) => ({ chat_id, turn_id, status: 'completed', text: answer })) },
+        });
+        return (result.value as { watch_id: string }).watch_id;
+      };
+      const notice = waitForNotice();
+      for (const child of children) expect(child.releaseText(answer)).toBe(true);
+      const first = await checkNotice(notice);
+      const replay = waitForNotice();
+      expect(notice.releaseText(`<garcon-script>\namp_collect("${ref}")\n</garcon-script>`)).toBe(true);
+      expect(await checkNotice(replay)).not.toBe(first);
       const cursor = client.markEvents();
-      expect(notice.releaseText('Received')).toBe(true);
+      expect(replay.releaseText('Received')).toBe(true);
       await client.waitForTurnTerminal(parent, undefined, { afterIndex: cursor });
       expect((await run('amp_delete("' + ref + '")\nreturn True')).result.status).toBe('ok');
       const { sessions } = await client.listChats();
