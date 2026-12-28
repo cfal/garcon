@@ -53,7 +53,7 @@ const SAMPLES = {
 	autoExpandTools: { default: false, valid: true, invalid: 1 },
 	combineToolUseMessages: { default: true, valid: false, invalid: 'false' },
 	alwaysExpandCliMessages: { default: false, valid: true, invalid: 0 },
-	showThinking: { default: true, valid: false, invalid: {} },
+	showThinking: { default: false, valid: true, invalid: {} },
 	allowDirectChats: { default: false, valid: true, invalid: [] },
 	reduceMotion: { default: false, valid: true, invalid: 'true' },
 	modelControlsLeft: { default: true, valid: false, invalid: 'true' },

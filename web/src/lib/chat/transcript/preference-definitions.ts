@@ -34,7 +34,7 @@ export const CHAT_TRANSCRIPT_PREFERENCE_DEFINITIONS = [
 	booleanPreference('autoExpandTools', false),
 	booleanPreference('combineToolUseMessages', true),
 	booleanPreference('alwaysExpandCliMessages', false),
-	booleanPreference('showThinking', true),
+	booleanPreference('showThinking', false),
 	booleanPreference('autoScrollToBottom', true),
 	choicePreference('userMessageAlignment', isUserMessageAlignment, 'left'),
 	booleanPreference('autoHideChatScrollbar', true),

@@ -125,21 +125,22 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('radio', { name: /Medium/ }));
 		expect(localSettings.chatMaxWidth).toBe('medium');
 
-		const showThinking = localSettings.showThinking;
+		const showThinking = screen.getByRole('switch', { name: 'Show thinking' });
+		expect(showThinking.getAttribute('aria-checked')).toBe('false');
 		const autoExpandTools = localSettings.autoExpandTools;
 		const combineToolUseMessages = localSettings.combineToolUseMessages;
 		expect(
 			screen.getAllByRole('switch').map((element) => element.getAttribute('aria-label')),
 		).toEqual(['Show thinking', 'Combine tool use messages', 'Always expand tool calls']);
-		await fireEvent.click(screen.getByRole('switch', { name: 'Show thinking' }));
-		expect(localSettings.showThinking).toBe(!showThinking);
+		await fireEvent.click(showThinking);
+		expect(localSettings.showThinking).toBe(true);
 		expect(localSettings.autoExpandTools).toBe(autoExpandTools);
 		expect(localSettings.combineToolUseMessages).toBe(combineToolUseMessages);
 		await fireEvent.click(screen.getByRole('switch', { name: 'Combine tool use messages' }));
 		expect(localSettings.combineToolUseMessages).toBe(!combineToolUseMessages);
 		expect(localSettings.autoExpandTools).toBe(autoExpandTools);
 		await fireEvent.click(screen.getByRole('switch', { name: 'Always expand tool calls' }));
-		expect(localSettings.showThinking).toBe(!showThinking);
+		expect(localSettings.showThinking).toBe(true);
 		expect(localSettings.autoExpandTools).toBe(!autoExpandTools);
 	});
 

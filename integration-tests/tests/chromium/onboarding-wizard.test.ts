@@ -174,6 +174,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await browserExpect(layout).toBeVisible();
         }
         if (title === 'Chat display') {
+          await browserExpect(wizard.getByRole('switch', { name: 'Show thinking' })).not.toBeChecked();
           await wizard.getByRole('switch', { name: 'Combine tool use messages', exact: true }).uncheck();
           await browserExpect(page.getByRole('dialog', { name: 'Refresh required', exact: true })).toHaveCount(0);
           await browserExpect(wizard.getByRole('heading', { name: title })).toBeVisible();
