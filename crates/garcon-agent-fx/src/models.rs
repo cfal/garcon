@@ -217,7 +217,7 @@ impl ModelListings {
             }
             attempt += 1;
             if attempt == STATUS_GENERATION_ATTEMPTS {
-                return wait_unless_aborted((self.run_models)(binary), signal).await;
+                return wait_unless_aborted((self.run_models)(binary), Some(signal)).await;
             }
             observation = self.probes.cached_status(Some(signal)).await?;
         }
@@ -264,7 +264,7 @@ impl ModelListings {
             }
             attempt += 1;
             if attempt == STATUS_GENERATION_ATTEMPTS {
-                return wait_unless_aborted((self.run_models)(binary), signal).await;
+                return wait_unless_aborted((self.run_models)(binary), Some(signal)).await;
             }
             observation = self.probes.cached_status(Some(signal)).await?;
         }
