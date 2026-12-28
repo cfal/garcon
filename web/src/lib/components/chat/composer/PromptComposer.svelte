@@ -578,7 +578,8 @@
 		if (action === 'newline') return;
 
 		event.preventDefault();
-		handleFormSubmit(action);
+		const ctrlEnter = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+		handleFormSubmit(action, ctrlEnter ? 'dom' : undefined);
 	}
 
 	function applySetting(change: () => void): void {
@@ -586,8 +587,11 @@
 		change();
 	}
 
-	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
-		if (!canSubmit) return;
+	function handleFormSubmit(
+		action: Exclude<ComposerEnterAction, 'newline'> = 'submit',
+		source?: 'native' | 'dom',
+	) {
+		if (!canSubmit || (source && nativeInteraction.consumePair(source))) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(
@@ -615,7 +619,7 @@
 			isDisabled || promptTransformPending || (!formattedDraft && (textarea?.readOnly ?? true)),
 		completionMenuOpen: () => fileMenuVisible || slashMenuVisible || ui.snippetPalette.isOpen,
 		steerWithCtrlEnter: () => localSettings.steerWithCtrlEnter,
-		onSteerOrSubmit: () => handleFormSubmit('steer-preferred'),
+		onSteerOrSubmit: () => handleFormSubmit('steer-preferred', 'native'),
 	});
 	$effect(() => nativeInteraction.sync());
 	$effect(() => nativeInteraction.syncShortcut());
@@ -828,6 +832,7 @@
 			/>
 
 			<ComposerInputSurface
+				disableAutocorrect={nativeInteraction.hardwareKeyboardConnected}
 				bind:textarea
 				text={composerState.inputText}
 				draft={formattedDraft}

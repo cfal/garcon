@@ -137,11 +137,13 @@ describe('ComposerStatusBar', () => {
 		expect(screen.queryByText('Loading Git status...')).toBeNull();
 	});
 
+	const baseSpacing = 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))]';
+	const wideSpacing = 'lg:pb-[max(calc(var(--spacing)*4),var(--desktop-safe-area-inset-bottom,0px))]';
 	it.each([
-		{ ownsComposer: false, chatMaxWidth: 'none', expected: ['pb-2'], absent: ['lg:pb-4'] },
-		{ ownsComposer: false, chatMaxWidth: 'medium', expected: ['pb-2', 'lg:pb-4'], absent: [] },
-		{ ownsComposer: true, chatMaxWidth: 'none', expected: [], absent: ['pb-2', 'lg:pb-4'] },
-		{ ownsComposer: true, chatMaxWidth: 'medium', expected: [], absent: ['pb-2', 'lg:pb-4'] },
+		{ ownsComposer: false, chatMaxWidth: 'none', expected: [baseSpacing], absent: [wideSpacing] },
+		{ ownsComposer: false, chatMaxWidth: 'medium', expected: [baseSpacing, wideSpacing], absent: [] },
+		{ ownsComposer: true, chatMaxWidth: 'none', expected: [], absent: [baseSpacing, wideSpacing] },
+		{ ownsComposer: true, chatMaxWidth: 'medium', expected: [], absent: [baseSpacing, wideSpacing] },
 	] as const)(
 		'applies non-focused quick tray bottom spacing for ownsComposer=$ownsComposer chatMaxWidth=$chatMaxWidth',
 		({ ownsComposer, chatMaxWidth, expected, absent }) => {

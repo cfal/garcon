@@ -160,6 +160,8 @@ export class PreambleStorageState {
 						value: preambleDataPreview(current.value),
 					});
 				}
+			} else if (this.data?.state === 'ready' && this.data.entries.length === 0) {
+				this.confirmation = null;
 			} else {
 				this.askClear();
 				this.confirmError = m.preamble_storage_clear_changed();

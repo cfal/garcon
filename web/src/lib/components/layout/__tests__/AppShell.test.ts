@@ -980,7 +980,8 @@ describe('AppShell responsive workspace binding', () => {
 		const { container } = render(AppShell);
 
 		await waitFor(() => expect(workspace.enterCalls).toBe(1));
-		await screen.findByRole('dialog', { name: 'Chats' });
+		const drawer = await screen.findByRole('dialog', { name: 'Chats' });
+		expect(drawer.hasAttribute('data-mobile-sidebar-drawer')).toBe(true);
 		const backdrop = container.querySelector<HTMLElement>('.transient-backdrop');
 		if (!backdrop) throw new Error('Expected mobile sidebar backdrop');
 		expect(backdrop.classList.contains('transient-backdrop')).toBe(true);

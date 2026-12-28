@@ -81,6 +81,7 @@
 		selection: initialSelection,
 		selectionMarks,
 		readOnly,
+		disableAutocorrect = false,
 		pendingSwitch = false,
 		onSwitchBufferChange = () => {},
 		onPendingCompositionChange = () => {},
@@ -103,6 +104,7 @@
 		selection?: number;
 		selectionMarks?: JSONContent['marks'];
 		readOnly: boolean;
+		disableAutocorrect?: boolean;
 		pendingSwitch?: boolean;
 		onSwitchBufferChange?: (buffer: string) => void;
 		onPendingCompositionChange?: (active: boolean) => void;
@@ -130,6 +132,7 @@
 	let replaceDocumentInPlace: ((next: ComposerMarkdownDocument) => void) | undefined;
 	let appliedViewOptions: typeof viewOptions | undefined;
 	const viewOptions = $derived({
+		disableAutocorrect,
 		editable: !readOnly,
 		placeholder,
 		label: m.chat_composer_formatted_markdown(),
@@ -436,7 +439,8 @@
 				if (transaction.docChanged || mentionOpen) reportMention(current);
 			},
 			editorProps: {
-				attributes: () => ({
+				attributes: (): Record<string, string> => ({
+					...(viewOptions.disableAutocorrect ? { autocorrect: 'off', spellcheck: 'false', writingsuggestions: 'false' } : {}),
 					role: 'textbox',
 					tabindex: viewOptions.editable ? '0' : '-1',
 					'aria-label': viewOptions.label,

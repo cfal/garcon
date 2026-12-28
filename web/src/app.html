@@ -10,7 +10,6 @@
 		<meta name="theme-color" content="#f4f6f9" />
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-title" content="Garcon" />
-		<!-- Keeps installed-app geometry independent of theme scripts. -->
 		<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 		<meta name="description" content="AI-powered coding assistant" />
 		<link
@@ -47,7 +46,6 @@
 		<link rel="manifest" href="/site.webmanifest" />
 		<title>Garcon</title>
 		<script id="garcon-theme-stylesheets" type="application/json">{}</script>
-		<!-- Keeps first-paint settings synchronous; theme-bootstrap.logic.test.ts checks parity. -->
 		<script>
 			(() => {
 				const profiles = {
@@ -205,6 +203,15 @@
 				document
 					.querySelector('meta[name="theme-color"]')
 					?.setAttribute('content', profile.themeColor);
+				const host = typeof window !== 'undefined' && window.__GARCON_NATIVE__;
+				if (host?.version === 1 && host.keyboard) {
+					const viewport = document.querySelector('meta[name="viewport"]');
+					if (typeof viewport?.getAttribute === 'function') {
+						const content = viewport.getAttribute('content');
+						if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
+					}
+					host.appearance?.setBackgroundColor?.(profile.themeColor);
+				}
 			})();
 		</script>
 		%sveltekit.head%
