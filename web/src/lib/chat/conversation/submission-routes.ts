@@ -354,8 +354,7 @@ export async function submitRunRoute(
 		}
 		return 'accepted';
 	} catch (error) {
-		if (context.queueOnBusy && error instanceof ApiError && error.status === 409 &&
-			isExecutionControlAdmissionConflict(error)) {
+		if (context.queueOnBusy && isExecutionControlAdmissionConflict(error)) {
 			deps.chatState.clearOptimisticUserInput(context.chatId, submission.clientMessageId);
 			return submitQueueRoute(deps, acceptedInputs, queue, { ...context, refusedViewId: transcriptViewId });
 		}
