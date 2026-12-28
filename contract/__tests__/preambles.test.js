@@ -180,34 +180,7 @@ describe('preamble contracts', () => {
 
   it('accepts built-in markers and restore candidates with current source in snapshots', () => {
     const entry = preamble(TEST_ID_ONE, {
-      kind: 'built-in', enabled: false, title: 'Script: example', content: 'Shipped text',
-    });
-    const restorablePreambles = [
-      { id: TEST_ID_ONE, title: 'Script: example', deleted: true },
-      { id: TEST_ID_TWO, title: 'Script: other', deleted: false },
-    ];
-    const snapshot = { revision: 2, preambles: [entry], restorablePreambles };
-    expect(normalizePreamblesSnapshot(snapshot)).toEqual(snapshot);
-    expect(normalizePreamblesSnapshot({
-      ...snapshot,
-      restorablePreambles: [restorablePreambles[0], restorablePreambles[0]],
-    })).toBeNull();
-    expect(normalizePreamblesSnapshot({
-      ...snapshot,
-      preambles: [{ ...entry, content: '', script: 'preamble(name="Example", groups={"default":{"guidance":"Hello"}})' }],
-    })).toEqual({
-      ...snapshot,
-      preambles: [{ ...entry, content: '', script: 'preamble(name="Example", groups={"default":{"guidance":"Hello"}})' }],
-    });
-    expect(normalizePreamblesSnapshot({
-      ...snapshot,
-      preambles: [{ ...entry, content: '' }],
-    })).toBeNull();
-  });
-
-  it('accepts built-in markers and restore candidates with current source in snapshots', () => {
-    const entry = preamble(TEST_ID_ONE, {
-      kind: 'built-in', enabled: false, title: 'Script: example', content: 'Shipped text',
+      builtIn: true, enabled: false, title: 'Script: example', content: 'Shipped text',
     });
     const restorablePreambles = [
       { id: TEST_ID_ONE, title: 'Script: example', deleted: true },

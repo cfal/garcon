@@ -225,11 +225,9 @@ export interface PreambleDefinition {
   readonly tagFilter: PreambleTagFilter;
 }
 
-type PreambleKind = 'text' | 'script' | 'built-in';
-
 export interface Preamble extends PreambleDefinition {
   readonly id: string;
-  readonly kind?: PreambleKind;
+  readonly builtIn?: true;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -517,7 +515,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'id',
-    'kind',
+    'builtIn',
     'enabled',
     'title',
     'snippetShortName',
@@ -532,11 +530,8 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     return null;
   }
   const id = isPreambleId(raw.id) ? raw.id : null;
-  const kind = raw.kind;
-  if ((kind !== undefined && kind !== 'text' && kind !== 'script' && kind !== 'built-in')
-    || (kind === 'built-in' && raw.snippetShortName !== undefined)
-    || (kind === 'script' && typeof raw.script !== 'string')
-    || (kind === 'text' && raw.script !== undefined)) return null;
+  const builtIn = raw.builtIn === true;
+  if (raw.builtIn !== undefined && raw.builtIn !== true) return null;
   const createdAt = timestamp(raw.createdAt);
   const updatedAt = timestamp(raw.updatedAt);
   const title = normalizePreambleTitle(raw.title);
@@ -550,7 +545,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     || !title
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
-    || (unavailable || (kind === 'built-in' && raw.content === '' && raw.script === undefined)
+    || (unavailable || (builtIn && raw.content === '' && raw.script === undefined)
       ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
       : raw.script === undefined
         ? raw.content.trim().length === 0
@@ -563,7 +558,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
   ) return null;
   return {
     id, createdAt, updatedAt,
-    ...(kind === undefined ? {} : { kind }),
+    ...(builtIn ? { builtIn: true as const } : {}),
     enabled: raw.enabled,
     title,
     ...(snippetShortName === undefined ? {} : { snippetShortName }),
@@ -615,8 +610,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
     const row = asRecord(item);
     if (!row || typeof row.id !== 'string') return null;
     const brokenText = Object.hasOwn(textErrors, row.id);
-    if (brokenText && row.script !== undefined) return null;
-    const preamble = normalizePreamble(item, (brokenText && row.content === '') || (row.script === '' && Object.hasOwn(errors, row.id)));
+    const preamble = normalizePreamble(item, (brokenText && row.script === undefined && row.content === '') || (row.script === '' && Object.hasOwn(errors, row.id)));
     if (
       !preamble
       || ids.has(preamble.id)

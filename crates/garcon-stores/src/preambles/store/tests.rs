@@ -61,7 +61,7 @@ const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 fn preamble(id: &str) -> Preamble {
     Preamble {
         id: id.into(),
-        kind: garcon_contract::preambles::PreambleKind::Text,
+        built_in: false,
         definition: PreambleDefinition {
             text_error: None,
             enabled: true,
@@ -160,7 +160,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .iter()
             .zip(&bundles)
         {
-            assert_eq!(entry["kind"], "built-in");
+            assert_eq!(entry["builtIn"], true);
             assert_eq!(entry["title"], bundle.definition.title.as_str());
             assert_eq!(entry["content"], bundle.definition.content.as_str());
             assert_eq!(entry["script"].as_str(), bundle.definition.script.as_deref());
@@ -178,11 +178,22 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
 
         let deleted = &bundles[6];
         let edited = &bundles[7];
-        let deleted_folder = root.path().join("preambles").join(&deleted.id);
-        fs::create_dir_all(&deleted_folder).await.unwrap();
-        fs::write(deleted_folder.join("data.json"), "synthetic-deleted-data")
+        let initial = crate::preambles::store::data::DataChange::Write {
+            key: "example".into(),
+            expected: None,
+            value: Some(garcon_contract::script::ScriptValue::String("initial".into())),
+            chat_id: None,
+        };
+        store
+            .preamble_data(deleted.id.clone(), initial)
             .await
             .unwrap();
+        assert_eq!(
+            store.preamble_values(&deleted.id).await.unwrap()["example"],
+            garcon_contract::script::ScriptValue::String("initial".into())
+        );
+        let deleted_folder = root.path().join("preambles").join(&deleted.id);
+        assert!(deleted_folder.join("data.json").exists());
         store
             .remove(deleted.id.clone(), 1, no_references())
             .await
@@ -203,7 +214,16 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .await
             .unwrap();
         let edited_data = root.path().join("preambles").join(&edited.id).join("data.json");
-        fs::write(&edited_data, "synthetic-edited-data")
+        store
+            .preamble_data(
+                edited.id.clone(),
+                crate::preambles::store::data::DataChange::Write {
+                    key: "example".into(),
+                    expected: None,
+                    value: Some(garcon_contract::script::ScriptValue::String("initial".into())),
+                    chat_id: None,
+                },
+            )
             .await
             .unwrap();
         let candidates = serde_json::to_value(store.snapshot()).unwrap();
@@ -246,7 +266,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .iter()
             .find(|entry| entry.id == deleted.id)
             .unwrap();
-        assert_eq!(deleted_entry.kind, garcon_contract::preambles::PreambleKind::BuiltIn);
+        assert!(deleted_entry.built_in);
         assert!(!deleted_entry.definition.enabled);
         assert_eq!(deleted_entry.definition.scope, PreambleScope::Global);
         assert_eq!(deleted_entry.definition.title, deleted.definition.title);
@@ -255,12 +275,26 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .iter()
             .find(|entry| entry.id == edited.id)
             .unwrap();
-        assert_eq!(edited_entry.kind, garcon_contract::preambles::PreambleKind::BuiltIn);
+        assert!(edited_entry.built_in);
         assert!(edited_entry.definition.enabled);
         assert_eq!(edited_entry.definition.title, edited.definition.title);
         assert_eq!(edited_entry.definition.script, edited.definition.script);
         assert!(!root.path().join("preambles").join(&edited.id).join("script.py").exists());
-        assert_eq!(fs::read(&edited_data).await.unwrap(), b"synthetic-edited-data");
+        assert!(edited_data.exists());
+        let restored_write = crate::preambles::store::data::DataChange::Write {
+            key: "example".into(),
+            expected: Some(garcon_contract::script::ScriptValue::String("initial".into())),
+            value: Some(garcon_contract::script::ScriptValue::String("restored".into())),
+            chat_id: None,
+        };
+        store
+            .preamble_data(edited.id.clone(), restored_write)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.preamble_values(&edited.id).await.unwrap()["example"],
+            garcon_contract::script::ScriptValue::String("restored".into())
+        );
     })
     .await;
 }
@@ -485,7 +519,7 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
         let before = store.snapshot();
         assert_eq!(
             format!("{:x}", Sha256::digest(serde_json::to_vec(&before).unwrap())),
-            "4e11e2b6dc31082220dcb1f8067947087d298601fc7d0a467ca4b12e17823958"
+            "81bb5417a09c570c3b1f27f0433ec318938f19250c24248e1bda49e06f09d96d"
         );
         assert_eq!(store.lifetime_id_count(), 7);
         assert_eq!(
@@ -513,7 +547,7 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                 "{:x}",
                 Sha256::digest(serde_json::to_vec(&reopened.snapshot()).unwrap())
             ),
-            "435e20a434cda9900d4919fdab4ab95fcf956166b76b835c0f060fec808f1b30"
+            "93bbcb650386fc8be65aac962232a670bd808d199ff41dd39e0e852a970989b7"
         );
         assert_eq!(reopened.lifetime_id_count(), 8);
         let disk = fs::read_to_string(&path).await.unwrap();

@@ -53,11 +53,7 @@ impl PreambleService {
                             move || generate(),
                             move |id| Preamble {
                                 id: id.to_owned(),
-                                kind: if definition.script.is_some() {
-                                    garcon_contract::preambles::PreambleKind::Script
-                                } else {
-                                    garcon_contract::preambles::PreambleKind::Text
-                                },
+                                built_in: false,
                                 definition,
                                 created_at: now.clone(),
                                 updated_at: now,

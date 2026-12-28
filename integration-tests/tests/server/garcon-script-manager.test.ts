@@ -9,7 +9,7 @@ function scenario(name: string, exercise: (fixture: IntegrationFixture, id: stri
   return withIntegrationFixture(name, async fixture => {
     const { preambles } = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
     const shipped = preambles.find(entry => entry.title === 'Script: garcon-manager');
-    if (shipped?.kind !== 'built-in') throw new Error('Missing shipped manager preamble');
+    if (!shipped?.builtIn) throw new Error('Missing shipped manager preamble');
     await exercise(fixture, shipped.id);
   }, {
     prepareControllerWorkspace: prepareScriptWorkspace({

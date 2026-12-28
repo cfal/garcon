@@ -378,66 +378,16 @@ impl PreambleDefinition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PreambleKind {
-    Text,
-    Script,
-    BuiltIn,
-}
-
-impl PreambleKind {
-    fn is_authored(&self) -> bool {
-        *self != Self::BuiltIn
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preamble {
     pub id: PreambleId,
-    #[serde(skip_serializing_if = "PreambleKind::is_authored")]
-    pub kind: PreambleKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built_in: bool,
     #[serde(flatten)]
     pub definition: PreambleDefinition,
     pub created_at: String,
     pub updated_at: String,
-}
-
-impl<'de> Deserialize<'de> for Preamble {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Wire {
-            id: PreambleId,
-            kind: Option<PreambleKind>,
-            #[serde(flatten)]
-            definition: PreambleDefinition,
-            created_at: String,
-            updated_at: String,
-        }
-
-        let wire = Wire::deserialize(deserializer)?;
-        let kind = match (wire.kind, wire.definition.script.is_some()) {
-            (Some(PreambleKind::Text), false)
-            | (Some(PreambleKind::Script), true)
-            | (Some(PreambleKind::BuiltIn), _) => wire.kind,
-            (None, false) => Some(PreambleKind::Text),
-            (None, true) => Some(PreambleKind::Script),
-            _ => None,
-        }
-        .ok_or_else(|| serde::de::Error::custom("invalid preamble kind"))?;
-        Ok(Self {
-            id: wire.id,
-            kind,
-            definition: wire.definition,
-            created_at: wire.created_at,
-            updated_at: wire.updated_at,
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -835,7 +785,7 @@ fn preamble(
 ) -> Option<Preamble> {
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
-        !(matches!(key.as_str(), "id" | "kind" | "createdAt" | "updatedAt")
+        !(matches!(key.as_str(), "id" | "builtIn" | "createdAt" | "updatedAt")
             || PREAMBLE_DEFINITION_KEYS.contains(&key.as_str()))
     }) {
         return None;
@@ -847,25 +797,21 @@ fn preamble(
         Body::Metadata => "",
         _ => raw.get("content")?.as_str()?,
     };
-    let kind = match raw.get("kind").and_then(Value::as_str) {
-        None if raw.get("script").is_some() => PreambleKind::Script,
-        None => PreambleKind::Text,
-        Some("text") if raw.get("script").is_none() => PreambleKind::Text,
-        Some("script") if raw.get("script").is_some() => PreambleKind::Script,
-        Some("built-in") => PreambleKind::BuiltIn,
-        _ => return None,
+    let built_in = match raw.get("builtIn") {
+        None => false,
+        Some(value) => value.as_bool().filter(|built_in| *built_in)?,
     };
     let definition = normalize_preamble_definition(
         raw,
         content,
-        !matches!(body, Body::Required) || kind == PreambleKind::BuiltIn,
+        !matches!(body, Body::Required) || built_in,
         parse_script,
     )?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
         id,
-        kind,
+        built_in,
         definition,
         created_at,
         updated_at,
@@ -899,7 +845,7 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
         let id = item["id"].as_str()?;
         let text_error = catalog.text_errors.get(id);
         let script_error = catalog.script_errors.get(id);
-        if text_error.is_some_and(|e| e.trim().is_empty() || item.get("script").is_some())
+        if text_error.is_some_and(|e| e.trim().is_empty())
             || script_error.is_some_and(|e| e.trim().is_empty() || item.get("script").is_none())
         {
             return None;
@@ -1057,13 +1003,13 @@ mod tests {
         let second = "22222222-2222-4222-8222-222222222222";
         let source = "preamble(name='Example', groups={'default': {'guidance': 'Hello'}})";
         let catalog = json!({"revision":2,"preambles":[
-            {"id":first,"kind":"built-in","enabled":false,"title":"Text","content":"Shipped text","scope":{"type":"global"},"createdAt":at,"updatedAt":at},
-            {"id":second,"kind":"built-in","enabled":false,"title":"Script","content":"","script":source,"scope":{"type":"global"},"createdAt":at,"updatedAt":at}
+            {"id":first,"builtIn":true,"enabled":false,"title":"Text","content":"Shipped text","scope":{"type":"global"},"createdAt":at,"updatedAt":at},
+            {"id":second,"builtIn":true,"enabled":false,"title":"Script","content":"","script":source,"scope":{"type":"global"},"createdAt":at,"updatedAt":at}
         ],"restorablePreambles":[{"id":first,"title":"Text","deleted":true}]});
         let snapshot = normalize_preambles_snapshot(&catalog).unwrap();
-        assert_eq!(snapshot.preambles[0].kind, PreambleKind::BuiltIn);
+        assert!(snapshot.preambles[0].built_in);
         assert_eq!(snapshot.preambles[0].definition.content, "Shipped text");
-        assert_eq!(snapshot.preambles[1].kind, PreambleKind::BuiltIn);
+        assert!(snapshot.preambles[1].built_in);
         assert_eq!(snapshot.preambles[1].definition.script.as_deref(), Some(source));
         assert_eq!(snapshot.restorable_preambles[0].id, first);
         let mut duplicate = catalog.clone();
