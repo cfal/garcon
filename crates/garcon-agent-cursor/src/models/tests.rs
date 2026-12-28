@@ -89,7 +89,7 @@ async fn warm_stale_reads_refresh_once_and_failed_refreshes_keep_healthy_models(
             assert_eq!(calls.get(), 2);
             assert!(matches!(
                 running(&service).await.unwrap(),
-                DiscoveryOutcome::Unavailable
+                DiscoveryOutcome::Unavailable(_)
             ));
             assert_eq!(
                 values(&service.get_models_with_signal(false, None).await.unwrap()),
@@ -158,6 +158,91 @@ async fn cold_failures_cool_down_for_fifteen_seconds_and_forced_reads_stay_fresh
                 ["forced"]
             );
             assert_eq!(calls.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_results_use_failure_cooldown_and_never_replace_healthy_models() {
+    LocalSet::new()
+        .run_until(async {
+            let (service, clock, calls, _) = scripted_service([
+                Ok("first\n".into()),
+                Ok(String::new()),
+                Ok("populated\n".into()),
+            ]);
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["first"]
+            );
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["first"]
+            );
+            assert!(matches!(
+                running(&service).await.unwrap(),
+                DiscoveryOutcome::Unavailable(_)
+            ));
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["first"]
+            );
+            assert_eq!(calls.get(), 2);
+            clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["first"]
+            );
+            assert!(matches!(
+                running(&service).await.unwrap(),
+                DiscoveryOutcome::Healthy(_)
+            ));
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["populated"]
+            );
+            assert_eq!(calls.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_failures_and_long_idle_reads_do_not_return_stale_success() {
+    LocalSet::new()
+        .run_until(async {
+            let (service, clock, calls, _) = scripted_service([
+                Ok("first\n".into()),
+                Err("strict failure".into()),
+                Ok("long-idle\n".into()),
+            ]);
+            service.get_models_with_signal(false, None).await.unwrap();
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert!(service.get_models_with_signal(true, None).await.is_err());
+            clock.set(MODEL_CACHE_TTL_MS + MAX_STALE_AGE_MS);
+            assert_eq!(
+                values(&service.get_models_with_signal(false, None).await.unwrap()),
+                ["long-idle"]
+            );
+            assert_eq!(calls.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn pre_cancelled_reads_do_not_start_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            let (service, _, calls, _) = scripted_service([Ok("unused\n".into())]);
+            let caller = CancellationToken::new();
+            caller.cancel();
+            assert!(
+                service
+                    .get_models_with_signal(false, Some(&caller))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(calls.get(), 0);
         })
         .await;
 }

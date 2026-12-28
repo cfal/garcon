@@ -4,9 +4,10 @@ use garcon_test_doubles::RecordingLogger;
 use std::{ffi::OsStr, os::unix::fs::PermissionsExt, rc::Rc};
 
 use garcon_agent_cursor::{
-    auth::get_cursor_auth_status, config::CursorConfig, models::get_cursor_models,
+    auth::get_cursor_auth_status, config::CursorConfig, models::CursorModelCatalogService,
 };
 use garcon_agents_common::test_support::assert_cli_probe_skipped;
+use garcon_js::SystemClock;
 use serde_json::{Value, json};
 use tokio::{fs, process::Command, task::LocalSet};
 
@@ -31,9 +32,12 @@ async fn port(binary: &str) -> Value {
         "GARCON_CURSOR_BINARY",
         binary.to_owned(),
     )])));
-    let warnings = RecordingLogger::default();
+    let warnings = Rc::new(RecordingLogger::default());
     let auth = get_cursor_auth_status(&config).await.unwrap();
-    let models = get_cursor_models(&config, &warnings).await;
+    let models = CursorModelCatalogService::new(config, warnings.clone(), Rc::new(SystemClock))
+        .get_models_with_signal(false, None)
+        .await
+        .unwrap();
     json!({ "auth": auth, "models": models, "warnings": warnings.warnings().into_iter().map(|(message, fields)| {
         assert_eq!(message, "Cursor model discovery failed");
         fields["error"].as_str().unwrap_or("null").to_owned()

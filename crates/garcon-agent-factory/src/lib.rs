@@ -133,7 +133,10 @@ impl AgentIntegrationDefinition for FactoryAgentIntegration {
                     let models = models.clone();
                     async move {
                         models
-                            .get_models_with_signal(false, Some(&request.signal))
+                            .get_models_with_signal(
+                                request.strict || request.require_native_discovery.is_some(),
+                                Some(&request.signal),
+                            )
                             .await
                     }
                     .boxed_local()

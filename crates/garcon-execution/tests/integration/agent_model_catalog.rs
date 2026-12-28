@@ -254,6 +254,8 @@ struct Integration {
     settings: Vec<AgentSettingDescriptor>,
     signal: CancellationToken,
     clock: Option<Rc<ManualClock>>,
+    release: RefCell<Option<oneshot::Receiver<()>>>,
+    calls: Cell<usize>,
     effects: RefCell<Vec<Value>>,
 }
 
@@ -263,6 +265,7 @@ impl AgentCatalog for Integration {
         &self,
         request: AgentCatalogRequest,
     ) -> ExecutionOperationResult<AgentCatalogSnapshot> {
+        let attempt = self.calls.replace(self.calls.get() + 1);
         self.effects.borrow_mut().push(json!([
             "snapshot",
             request.strict,
@@ -316,17 +319,28 @@ impl AgentCatalog for Integration {
             "slow" => {
                 self.clock.as_ref().unwrap().advance(1_000);
             }
+            "gated" => {
+                if attempt > 1 {
+                    let release = self.release.borrow_mut().take().unwrap();
+                    release.await.unwrap();
+                }
+            }
             _ => {}
         }
+        let discovered_model = if attempt > 1 {
+            "fresh-after-idle"
+        } else {
+            "sample-model"
+        };
         Ok(AgentCatalogSnapshot {
             models: vec![typed(
-                &json!({"value":"sample-model","label":"Sample Model","supportsImages":true}),
+                &json!({"value":discovered_model,"label":"Sample Model","supportsImages":true}),
             )],
-            default_model: "sample-model".into(),
+            default_model: discovered_model.into(),
             requires_strict_model_discovery: true,
             generation: Some(AgentGenerationModel {
                 priority: Number(10.0),
-                model: "sample-model".into(),
+                model: discovered_model.into(),
             }),
         })
     }
@@ -401,6 +415,25 @@ impl CatalogDirectory for Directory {
     }
     fn list(&self, _: Option<&str>) -> ExecutionOperationResult<Vec<Rc<dyn CatalogIntegration>>> {
         Ok(vec![self.0.clone()])
+    }
+}
+
+struct ServicePorts(Rc<AgentCatalogService>);
+
+#[async_trait(?Send)]
+impl ModelCatalog for ServicePorts {
+    async fn get_agent_catalog_entries(
+        &self,
+        executor: &str,
+        confirming: Option<&[String]>,
+    ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+        self.0
+            .get_agent_catalog_entries(Some(executor), confirming.unwrap_or(&[]))
+            .await
+    }
+
+    fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
+        Ok(Vec::new())
     }
 }
 
@@ -481,6 +514,8 @@ fn test_integration(mode: &str, signal: CancellationToken) -> Rc<Integration> {
         mode: mode.into(),
         signal,
         clock: None,
+        release: RefCell::default(),
+        calls: Cell::new(0),
         effects: RefCell::default(),
         settings: typed(&settings()),
         descriptor: typed(&json!({
@@ -938,6 +973,44 @@ async fn warm_stale_reads_share_a_refresh_and_clear_blocks_for_a_replacement() {
                 "replacement"
             );
             assert!(Rc::ptr_eq(&replacement, &read().await.unwrap()));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_idle_read_awaits_fresh_models_instead_of_reswarming_the_stale_snapshot() {
+    LocalSet::new()
+        .run_until(async {
+            let integration = test_integration("gated", CancellationToken::new());
+            let clock = Rc::new(ManualClock::new(2_000));
+            let service = Rc::new(AgentCatalogService::with_observability(
+                Rc::new(Directory(integration.clone())),
+                integration.clone(),
+                clock.clone(),
+                Rc::new(RecordingLogger::default()),
+            ));
+            let ports = Rc::new(ServicePorts(service));
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                clock.clone(),
+                Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
+            ));
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let first = read().await.unwrap();
+            assert_eq!(first.body.catalog.agents[0].default_model, "sample-model");
+            let (resolve, pending) = oneshot::channel();
+            integration.release.replace(Some(pending));
+            clock.advance(900_000);
+            let mut refreshing = Box::pin(read());
+            assert!(futures::poll!(refreshing.as_mut()).is_pending());
+            resolve.send(()).unwrap();
+            let refreshed = refreshing.await.unwrap();
+            assert_eq!(
+                refreshed.body.catalog.agents[0].default_model,
+                "fresh-after-idle"
+            );
+            assert_eq!(refreshed.created_at, 902_000);
+            assert!(!Rc::ptr_eq(&first, &refreshed));
+            assert_eq!(integration.calls.get(), 2);
         })
         .await;
 }

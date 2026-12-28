@@ -906,6 +906,13 @@ impl OpenCodeRuntime {
         self.models.get_models_with_signal(Some(signal)).await
     }
 
+    pub(crate) async fn get_models_fresh_for_catalog(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+        self.models.get_models_fresh_with_signal(Some(signal)).await
+    }
+
     async fn run_request(
         &self,
         request: OpenCodeEndpointRequest,

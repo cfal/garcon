@@ -77,17 +77,16 @@ pub(crate) async fn output(
                     child.terminate();
                     tokio::select! {
                         biased;
-                        result = &mut completion => result,
+                        _ = &mut completion => {}
                         _ = sleep(TERMINATION_GRACE) => {
                             child.kill();
-                            tokio::time::timeout(REAP_TIMEOUT, &mut completion)
-                                .await
-                                .map_err(|_| io::Error::new(
-                                    io::ErrorKind::TimedOut,
-                                    "Cursor CLI did not exit and close its pipes after SIGKILL",
-                                ))?
+                            let _ = tokio::time::timeout(REAP_TIMEOUT, &mut completion).await;
                         }
                     }
+                    Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+                    ))
                 }
             }
         },

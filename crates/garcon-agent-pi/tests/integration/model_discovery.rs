@@ -137,6 +137,69 @@ async fn cancelling_a_catalog_reader_preserves_the_shared_result_for_auth_and_la
 }
 
 #[tokio::test(start_paused = true)]
+async fn expired_empty_catalogs_wait_for_a_populated_listing() {
+    LocalSet::new()
+        .run_until(async {
+            let attempts = Rc::new(Cell::new(0));
+            let clock = Rc::new(ManualClock::new(0));
+            let catalog = PiModelCatalogService::with_discover(
+                clock.clone(),
+                Rc::new({
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        async move {
+                            if attempt == 0 {
+                                Ok(Vec::new())
+                            } else {
+                                Ok(listing())
+                            }
+                        }
+                        .boxed_local()
+                    }
+                }),
+            );
+            assert!(catalog.get_models(None).await.unwrap().is_empty());
+            clock.set(5 * 60 * 1000);
+            assert_eq!(catalog.get_models(None).await.unwrap(), listing());
+            assert_eq!(attempts.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn long_idle_non_strict_reads_wait_for_fresh_models() {
+    LocalSet::new()
+        .run_until(async {
+            let attempts = Rc::new(Cell::new(0));
+            let clock = Rc::new(ManualClock::new(0));
+            let catalog = PiModelCatalogService::with_discover(
+                clock.clone(),
+                Rc::new({
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        async move {
+                            let mut models = listing();
+                            if attempt > 0 {
+                                models[0].value = "fresh-after-idle".into();
+                            }
+                            Ok(models)
+                        }
+                        .boxed_local()
+                    }
+                }),
+            );
+            catalog.get_models(None).await.unwrap();
+            clock.set(15 * 60 * 1000);
+            let fresh = catalog.get_models(None).await.unwrap();
+            assert_eq!(fresh[0].value, "fresh-after-idle");
+            assert_eq!(attempts.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn stale_non_strict_reads_refresh_in_background_while_strict_reads_wait_for_fresh_models() {
     LocalSet::new()
         .run_until(async {

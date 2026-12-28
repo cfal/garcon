@@ -9,7 +9,9 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::{
+    execution::admission::check_signal, shared::shared_probe::wait_unless_aborted,
+};
 use garcon_base::{
     log::AgentLogger,
     panic_containment::{defer, test_fault},
@@ -34,6 +36,7 @@ use super::{
 use crate::logging::log_fields;
 
 const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_STALE_AGE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[async_trait(?Send)]
@@ -59,7 +62,13 @@ struct OpenCodeModelCache {
     fetched_at: Option<i64>,
 }
 
-type PendingModels = Shared<LocalBoxFuture<'static, Vec<OpenCodeModelOption>>>;
+#[derive(Default)]
+struct DiscoveryResult {
+    models: Vec<OpenCodeModelOption>,
+    refreshed: bool,
+}
+
+type PendingModels = Shared<LocalBoxFuture<'static, DiscoveryResult>>;
 
 pub struct OpenCodeModelDiscovery {
     options: OpenCodeModelDiscoveryOptions,
@@ -97,35 +106,65 @@ impl OpenCodeModelDiscovery {
         self: &Rc<Self>,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
-        let available = match self.host() {
-            Some(host) => host.is_available().await,
-            None => false,
-        };
+        self.get_models_with_stale_policy(signal, true).await
+    }
+
+    pub(crate) async fn get_models_fresh_with_signal(
+        self: &Rc<Self>,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+        self.get_models_with_stale_policy(signal, false).await
+    }
+
+    async fn get_models_with_stale_policy(
+        self: &Rc<Self>,
+        signal: Option<&CancellationToken>,
+        allow_stale: bool,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+        check_signal(signal)?;
+        let available = wait_unless_aborted(
+            async {
+                Ok::<_, Box<dyn std::error::Error>>(match self.host() {
+                    Some(host) => host.is_available().await,
+                    None => false,
+                })
+            },
+            signal,
+        )
+        .await?;
         if !available {
             return Ok(Vec::new());
+        }
+        if self.cache_is_fresh() {
+            return Ok(self.models());
         }
         if self
             .host()
             .is_some_and(|host| host.is_temporarily_unavailable())
-            || self.cache_is_fresh()
         {
-            return Ok(self.models());
+            return Ok(if allow_stale {
+                self.models()
+            } else {
+                Vec::new()
+            });
         }
+        check_signal(signal)?;
+        let has_warm_catalog = allow_stale && self.cache_can_revalidate();
         let pending = self.start_refresh();
-        let has_warm_catalog = self
-            .cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.fetched_at.is_some() && !cache.models.is_empty());
         if has_warm_catalog {
             drop(pending);
             return Ok(self.models());
         }
-        wait_unless_aborted(
+        let result = wait_unless_aborted(
             async move { Ok::<_, Box<dyn std::error::Error>>(pending.await) },
             signal,
         )
-        .await
+        .await?;
+        Ok(if allow_stale || result.refreshed {
+            result.models
+        } else {
+            Vec::new()
+        })
     }
 
     fn start_refresh(self: &Rc<Self>) -> PendingModels {
@@ -163,7 +202,9 @@ impl OpenCodeModelDiscovery {
         if cached.is_some() || self.cache_is_fresh() {
             return cached;
         }
-        self.get_models().await;
+        self.get_models_fresh_with_signal(None)
+            .await
+            .unwrap_or_default();
         self.cached_modes(model)
     }
 
@@ -211,20 +252,32 @@ impl OpenCodeModelDiscovery {
         self.host().map(|host| host.instance_generation())
     }
 
-    fn cache_is_fresh(&self) -> bool {
-        let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
+    fn cache_age(&self) -> Option<Duration> {
         let now = self.options.clock.now_ms();
         self.cache
             .borrow()
             .as_ref()
             .and_then(|cache| cache.fetched_at)
-            .is_some_and(|fetched_at| {
+            .map(|fetched_at| {
                 Duration::from_millis(u64::try_from(now.saturating_sub(fetched_at)).unwrap_or(0))
-                    < ttl
             })
     }
 
-    async fn load(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
+    fn cache_is_fresh(&self) -> bool {
+        let ttl = self.options.cache_ttl.unwrap_or(DEFAULT_CACHE_TTL);
+        self.cache_age().is_some_and(|age| age < ttl)
+    }
+
+    fn cache_can_revalidate(&self) -> bool {
+        self.cache_age().is_some_and(|age| age < MAX_STALE_AGE)
+            && self
+                .cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| !cache.models.is_empty())
+    }
+
+    async fn load(self: &Rc<Self>) -> DiscoveryResult {
         let generation = Cell::new(None);
         let result = self
             .options
@@ -248,7 +301,10 @@ impl OpenCodeModelDiscovery {
                 if let Some((host, generation)) = self.host().zip(generation) {
                     host.mark_available(generation);
                 }
-                models
+                DiscoveryResult {
+                    models,
+                    refreshed: true,
+                }
             }
             Err(failure) => {
                 let reason = failure.to_string();
@@ -264,7 +320,15 @@ impl OpenCodeModelDiscovery {
                         Some(&log_fields([("reason", json!(reason))])),
                     );
                 }
-                self.models()
+                let models = if self.cache_can_revalidate() {
+                    self.models()
+                } else {
+                    Vec::new()
+                };
+                DiscoveryResult {
+                    models,
+                    refreshed: false,
+                }
             }
         }
     }

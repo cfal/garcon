@@ -2,12 +2,13 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
-    time::Duration,
 };
 
 use futures::FutureExt;
 use garcon_interface::diagnostics::error_metadata;
 use garcon_js::ManualClock;
+#[cfg(target_os = "linux")]
+use std::time::Duration;
 use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
@@ -151,6 +152,55 @@ async fn a_cold_failure_uses_the_short_cooldown_and_then_populates_a_healthy_cac
 }
 
 #[tokio::test(start_paused = true)]
+async fn strict_and_long_idle_reads_wait_for_fresh_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(0));
+            let (service, calls) = scripted_service(
+                clock.clone(),
+                [Ok(help("first")), Ok(help("strict")), Ok(help("long-idle"))],
+            );
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "first"
+            );
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert_eq!(
+                service.get_catalog(true).await.unwrap().default_model,
+                "strict"
+            );
+            clock.set(MODEL_CACHE_TTL_MS + MAX_STALE_AGE_MS);
+            assert_eq!(
+                service.get_catalog(false).await.unwrap().default_model,
+                "long-idle"
+            );
+            assert_eq!(calls.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_or_missing_launch_metadata_forces_a_fresh_probe() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(0));
+            let (service, calls) =
+                scripted_service(clock.clone(), [Ok(help("first")), Ok(help("fresh"))]);
+            service.get_catalog(false).await.unwrap();
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert!(
+                service
+                    .get_model_metadata("missing")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(calls.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache() {
     LocalSet::new()
         .run_until(async {
@@ -232,7 +282,7 @@ wait
             let read_help: Rc<ReadFactoryHelp> = Rc::new(move || {
                 let config = read_config.clone();
                 async move {
-                    read_factory_help_output(&config, Duration::from_millis(100)).await
+                    read_factory_help_output(&config, Duration::from_millis(300)).await
                 }
                 .boxed_local()
             });
@@ -241,38 +291,15 @@ wait
             let pending = service.get_catalog(false);
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
-            let mut pids = (None, None);
-            let mut polls = 0;
-            while pids.0.is_none() || pids.1.is_none() || !binary.with_extension("ready").exists() {
-                pids = (
-                    std::fs::read_to_string(binary.with_extension("leader"))
-                        .ok()
-                        .and_then(|pid| pid.trim().parse::<i32>().ok()),
-                    std::fs::read_to_string(binary.with_extension("child"))
-                        .ok()
-                        .and_then(|pid| pid.trim().parse::<i32>().ok()),
-                );
-                if pids.0.is_none() || pids.1.is_none() || !binary.with_extension("ready").exists() {
-                    polls += 1;
-                    assert!(polls < 10_000, "Factory fixture did not start");
-                    tokio::task::yield_now().await;
-                }
-            }
+            let pids = wait_for_factory_processes(&binary).await;
             let catalog = tokio::time::timeout(Duration::from_secs(5), pending)
                 .await
                 .expect("Factory discovery cleanup exceeded its real-time bound")
                 .unwrap();
             assert_eq!(catalog.default_model, FACTORY_MODELS.default);
             assert!(service.0.probes.borrow().is_empty());
-            for pid in [pids.0.unwrap(), pids.1.unwrap()] {
-                let gone = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                    Ok(stat) => stat
-                        .rsplit_once(") ")
-                        .is_some_and(|(_, fields)| fields.starts_with('Z')),
-                    Err(_) => true,
-                };
-                assert!(gone, "Factory process {pid} survived discovery cleanup");
-            }
+            wait_for_factory_exit(pids.0).await;
+            wait_for_factory_exit(pids.1).await;
 
             write_executable(
                 &binary,
@@ -282,6 +309,145 @@ wait
             .unwrap();
             clock.set(FAILURE_COOLDOWN_MS);
             assert_eq!(service.get_catalog(false).await.unwrap().default_model, "recovered");
+        })
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+fn factory_pid(path: &std::path::Path) -> Option<i32> {
+    std::fs::read_to_string(path)
+        .ok()?
+        .strip_suffix('\n')?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_factory_processes(binary: &std::path::Path) -> (i32, i32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let leader = factory_pid(&binary.with_extension("leader"));
+        let child = factory_pid(&binary.with_extension("child"));
+        if let (Some(leader), Some(child)) = (leader, child)
+            && binary.with_extension("ready").exists()
+        {
+            return (leader, child);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Factory fixture did not start"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_factory_exit(pid: i32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("could not inspect Factory process {pid}: {error}"),
+            Ok(_) => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Factory process {pid} was not reaped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn kill_factory_process(pid: i32) {
+    tokio::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .output()
+        .await
+        .unwrap();
+    wait_for_factory_exit(pid).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn dropping_a_help_probe_kills_and_reaps_its_process_group() {
+    use garcon_cases::fixtures::write_executable;
+    use garcon_test_doubles::TestEnvironment;
+
+    use crate::config::create_factory_config;
+
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let binary = directory.path().join("droid");
+            write_executable(
+                &binary,
+                br#"#!/bin/sh
+trap '' TERM
+(trap '' TERM; : > "$0.ready"; exec sleep 30) &
+printf '%s\n' "$!" > "$0.child"
+printf '%s\n' "$$" > "$0.leader"
+wait
+"#,
+                0o700,
+            )
+            .unwrap();
+            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
+                ("FACTORY_BINARY", binary.to_str().unwrap()),
+                ("FACTORY_HOME_OVERRIDE", directory.path().to_str().unwrap()),
+            ]))));
+            let mut pending = Box::pin(read_factory_help_output(&config, Duration::from_secs(30)));
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            let (leader, child) = wait_for_factory_processes(&binary).await;
+            drop(pending);
+            wait_for_factory_exit(leader).await;
+            wait_for_factory_exit(child).await;
+        })
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_reaped_leader_disables_group_signaling_while_detached_pipes_are_bounded() {
+    use garcon_cases::fixtures::write_executable;
+    use garcon_test_doubles::TestEnvironment;
+
+    use crate::config::create_factory_config;
+
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let binary = directory.path().join("droid");
+            write_executable(
+                &binary,
+                br#"#!/bin/sh
+setsid sh -c 'trap "" TERM; : > "$1.ready"; exec sleep 30' sh "$0" &
+printf '%s\n' "$!" > "$0.child"
+printf '%s\n' "$$" > "$0.leader"
+printf '%s\n' 'Available Models:' '  detached  Detached (default)'
+"#,
+                0o700,
+            )
+            .unwrap();
+            let config = Rc::new(create_factory_config(Rc::new(TestEnvironment::new([
+                ("FACTORY_BINARY", binary.to_str().unwrap()),
+                ("FACTORY_HOME_OVERRIDE", directory.path().to_str().unwrap()),
+            ]))));
+            let pending = read_factory_help_output(&config, Duration::from_millis(300));
+            tokio::pin!(pending);
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            let (leader, child) = wait_for_factory_processes(&binary).await;
+            let error = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .expect("detached Factory pipes were not bounded")
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::TimedOut
+            );
+            wait_for_factory_exit(leader).await;
+            assert!(std::fs::metadata(format!("/proc/{child}/stat")).is_ok());
+            kill_factory_process(child).await;
         })
         .await;
 }

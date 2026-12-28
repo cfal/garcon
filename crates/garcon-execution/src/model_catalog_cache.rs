@@ -32,10 +32,18 @@ use tokio::sync::watch;
 use crate::types::{ExecutionOperationResult, execution_error_input};
 
 const MODEL_CATALOG_RESPONSE_CACHE_TTL: Duration = Duration::from_secs(60);
+const MODEL_CATALOG_RESPONSE_MAX_STALE: Duration = Duration::from_secs(5 * 60);
+
+fn snapshot_age_ms(created_at: i64, now: i64) -> u64 {
+    now.saturating_sub(created_at).max(0) as u64
+}
 
 fn snapshot_is_fresh(created_at: i64, now: i64) -> bool {
-    let age = now.saturating_sub(created_at).max(0);
-    Duration::from_millis(age as u64) < MODEL_CATALOG_RESPONSE_CACHE_TTL
+    Duration::from_millis(snapshot_age_ms(created_at, now)) < MODEL_CATALOG_RESPONSE_CACHE_TTL
+}
+
+fn snapshot_can_revalidate(created_at: i64, now: i64) -> bool {
+    Duration::from_millis(snapshot_age_ms(created_at, now)) < MODEL_CATALOG_RESPONSE_MAX_STALE
 }
 
 #[async_trait(?Send)]
@@ -183,9 +191,12 @@ impl ModelCatalogResponseCache {
 
         let inflight = entry.inflight.borrow().clone();
         let mut receiver = inflight.unwrap_or_else(|| self.start(catalog, executor_id, entry));
-        if let Some(snapshot) = cached {
+        if let Some(snapshot) = cached
+            .as_ref()
+            .filter(|snapshot| snapshot_can_revalidate(snapshot.created_at, self.clock.now_ms()))
+        {
             drop(receiver);
-            return Ok(snapshot);
+            return Ok(snapshot.clone());
         }
         let value = receiver
             .wait_for(Option::is_some)
@@ -299,6 +310,9 @@ mod tests {
         assert!(!snapshot_is_fresh(12, 60_012));
         assert!(snapshot_is_fresh(i64::MAX, i64::MIN));
         assert!(!snapshot_is_fresh(i64::MIN, i64::MAX));
+        assert!(snapshot_can_revalidate(12, 300_011));
+        assert!(!snapshot_can_revalidate(12, 300_012));
+        assert!(snapshot_can_revalidate(i64::MAX, i64::MIN));
     }
     use garcon_js::{
         clock::ManualClock,

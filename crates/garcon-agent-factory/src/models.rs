@@ -4,6 +4,7 @@ use futures::{FutureExt, future::LocalBoxFuture};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
+    execution::admission::check_signal,
     lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure},
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
@@ -13,6 +14,8 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
 use regex::Regex;
+#[cfg(unix)]
+use std::cell::Cell;
 use tokio::{io::AsyncReadExt, process::Command, time::sleep};
 use tokio_util::sync::CancellationToken;
 
@@ -22,8 +25,10 @@ use crate::{
 };
 
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const MAX_STALE_AGE_MS: i64 = 15 * 60 * 1000;
 const FAILURE_COOLDOWN_MS: i64 = 15_000;
 const FACTORY_HELP_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
 const FACTORY_HELP_TERM_GRACE: Duration = Duration::from_millis(500);
 const FACTORY_HELP_REAP_TIMEOUT: Duration = Duration::from_secs(1);
 const DISCOVERY: &str = "catalog";
@@ -104,7 +109,7 @@ async fn read_factory_help_output(
     command.kill_on_drop(true);
     let mut child = ProcessGroupChild::spawn(command).await?;
     #[cfg(unix)]
-    let pid = child.pid();
+    let pid = Cell::new(Some(child.pid()));
     #[cfg(windows)]
     let kill_on_timeout = child.unwind_guard();
     let mut stdout = child
@@ -115,9 +120,16 @@ async fn read_factory_help_output(
         .ok_or_else(|| io::Error::other("Factory help stderr pipe is unavailable"))?;
     let mut out = Vec::new();
     let mut err = Vec::new();
+    #[cfg(unix)]
+    let completed_pid = &pid;
     let completion = async move {
         tokio::try_join!(
-            child.reap(warn_sweep_failure),
+            async {
+                let status = child.reap(warn_sweep_failure).await;
+                #[cfg(unix)]
+                completed_pid.set(None);
+                status
+            },
             stdout.read_to_end(&mut out),
             stderr.read_to_end(&mut err),
         )
@@ -130,12 +142,12 @@ async fn read_factory_help_output(
         _ = sleep(timeout) => {
             #[cfg(unix)]
             {
-                signal_factory_help(pid, TerminationSignal::Sigterm);
+                signal_factory_help(&pid, TerminationSignal::Sigterm);
                 tokio::select! {
                     biased;
                     _ = &mut completion => {}
                     _ = sleep(FACTORY_HELP_TERM_GRACE) => {
-                        signal_factory_help(pid, TerminationSignal::Sigkill);
+                        signal_factory_help(&pid, TerminationSignal::Sigkill);
                         let _ = tokio::time::timeout(FACTORY_HELP_REAP_TIMEOUT, &mut completion).await;
                     }
                 }
@@ -169,8 +181,8 @@ async fn read_factory_help_output(
 }
 
 #[cfg(unix)]
-fn signal_factory_help(pid: u32, signal: TerminationSignal) {
-    if let Ok(pid) = i32::try_from(pid) {
+fn signal_factory_help(pid: &Cell<Option<u32>>, signal: TerminationSignal) {
+    if let Some(pid) = pid.get().and_then(|pid| i32::try_from(pid).ok()) {
         let _ = signal_group(pid, signal);
     }
 }
@@ -406,6 +418,9 @@ impl FactoryModelCatalogService {
                 .cached
                 .borrow()
                 .as_ref()
+                .filter(|cached| {
+                    self.0.clock.now_ms().saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
+                })
                 .map_or_else(build_fallback_catalog, |cached| cached.catalog.clone()),
         }
     }
@@ -419,6 +434,7 @@ impl FactoryModelCatalogService {
         force_refresh: bool,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<FactoryModelCatalog> {
+        check_signal(signal)?;
         let now = self.0.clock.now_ms();
         let cached = self.0.cached.borrow().clone();
         if !force_refresh {
@@ -435,22 +451,24 @@ impl FactoryModelCatalogService {
                 .as_ref()
                 .is_some_and(|retry_at| now < *retry_at);
             if cooling_down {
-                return Ok(cached.map_or_else(build_fallback_catalog, |cached| cached.catalog));
+                return Ok(cached
+                    .filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
+                    .map_or_else(build_fallback_catalog, |cached| cached.catalog));
             }
             let refreshing = self.refresh();
-            if let Some(cached) = cached {
+            if let Some(cached) =
+                cached.filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
+            {
                 drop(refreshing);
                 return Ok(cached.catalog);
             }
             let outcome = wait_unless_aborted(refreshing, signal).await?;
             return Ok(self.available_catalog(outcome));
         }
-        let outcome = wait_unless_aborted(self.refresh(), signal).await?;
-        Ok(self.available_catalog(outcome))
-    }
-
-    pub async fn get_models(&self, force_refresh: bool) -> ExecutorResult<Vec<AgentModelOption>> {
-        self.get_models_with_signal(force_refresh, None).await
+        match wait_unless_aborted(self.refresh(), signal).await? {
+            DiscoveryOutcome::Healthy(catalog) => Ok(catalog),
+            DiscoveryOutcome::Unavailable => Ok(build_fallback_catalog()),
+        }
     }
 
     pub async fn get_models_with_signal(
@@ -471,7 +489,20 @@ impl FactoryModelCatalogService {
         if model.is_empty() {
             return Ok(None);
         }
-        Ok(self.get_catalog(false).await?.metadata.shift_remove(model))
+        let now = self.0.clock.now_ms();
+        let refresh_required = self.0.cached.borrow().as_ref().is_none_or(|cached| {
+            now.saturating_sub(cached.fetched_at) >= MODEL_CACHE_TTL_MS
+                || cached
+                    .catalog
+                    .metadata
+                    .get(model)
+                    .is_none_or(|metadata| metadata.reasoning_efforts.is_none())
+        });
+        Ok(self
+            .get_catalog_with_signal(refresh_required, None)
+            .await?
+            .metadata
+            .shift_remove(model))
     }
 }
 

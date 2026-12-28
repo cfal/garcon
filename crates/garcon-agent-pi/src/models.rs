@@ -44,6 +44,7 @@ const TABLE_COLUMNS: [&str; 6] = [
     "provider", "model", "context", "max-out", "thinking", "images",
 ];
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const MAX_STALE_AGE_MS: i64 = 15 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS: u64 = 20_000;
 const DISCOVERY_RETRY_DELAYS_MS: [u64; 3] = [0, 75, 250];
 const FAILURE_COOLDOWN_MS: i64 = 15_000;
@@ -398,7 +399,11 @@ impl PiModelCatalogService {
             .cache
             .borrow()
             .as_ref()
-            .filter(|(until, _)| now >= *until)
+            .filter(|(until, models)| {
+                now >= *until
+                    && now.saturating_sub(*until) < MAX_STALE_AGE_MS - MODEL_CACHE_TTL_MS
+                    && !models.is_empty()
+            })
             .map(|(_, models)| models.clone());
         if let Some(models) = stale {
             let cooling_down = self
@@ -445,9 +450,14 @@ impl PiModelCatalogService {
 
 impl State {
     fn stale_models(&self) -> Vec<AgentModelOption> {
+        let now = self.clock.now_ms();
         self.cache
             .borrow()
             .as_ref()
+            .filter(|(until, models)| {
+                now.saturating_sub(*until) < MAX_STALE_AGE_MS - MODEL_CACHE_TTL_MS
+                    && !models.is_empty()
+            })
             .map_or_else(Vec::new, |(_, models)| models.clone())
     }
 

@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
@@ -26,6 +26,7 @@ use crate::{
 
 const DEFAULT_MODEL: &str = "default";
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
+const MODEL_LISTING_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
 pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
@@ -136,6 +137,9 @@ impl Listing {
         };
         self.listed_at.elapsed() < limit
     }
+    fn can_revalidate(&self) -> bool {
+        self.result.is_ok() && self.listed_at.elapsed() < MODEL_LISTING_MAX_STALE
+    }
 }
 
 fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
@@ -175,6 +179,7 @@ struct ModelListings {
     probes: Rc<FxProbes>,
     in_flight: InFlightProbes<Vec<AgentModelOption>>,
     cached: Rc<RefCell<ListingCache>>,
+    generation: Rc<Cell<u64>>,
 }
 
 impl ModelListings {
@@ -183,45 +188,81 @@ impl ModelListings {
             probes,
             in_flight: Rc::default(),
             cached: Rc::default(),
+            generation: Rc::default(),
         }
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
         let (binary, status) = self.probes.cached_status(Some(signal)).await?;
         let key = listing_key(&binary, &status)?;
+        self.select_key(&key);
         let cached = self.cached.borrow_mut().select(&key);
         if let Some(cached) = cached {
             if cached.recent() {
                 return cached.result.map_err(Into::into);
             }
-            if let Ok(models) = cached.result {
-                drop(self.refresh(binary, &key));
-                return Ok(models);
+            if cached.can_revalidate() {
+                drop(self.refresh(binary, &key, self.generation.get()));
+                return cached.result.map_err(Into::into);
             }
         }
-        wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
+        wait_unless_aborted(
+            self.refresh(binary, &key, self.generation.get()),
+            Some(signal),
+        )
+        .await
     }
 
-    async fn list_fresh(
+    async fn list_strict(
         &self,
         signal: &CancellationToken,
+        force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
         let (binary, status) = self.probes.status(Some(signal)).await?;
         let key = listing_key(&binary, &status)?;
-        drop(self.cached.borrow_mut().select(&key));
-        wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
+        let key_changed = self.cached.borrow().key != key;
+        if force_models || key_changed {
+            self.advance_generation();
+        }
+        let cached = self.cached.borrow_mut().select(&key);
+        if !force_models && let Some(cached) = cached.as_ref().filter(|cached| cached.recent()) {
+            return cached.result.clone().map_err(Into::into);
+        }
+        wait_unless_aborted(
+            self.refresh(binary, &key, self.generation.get()),
+            Some(signal),
+        )
+        .await
     }
 
-    fn refresh(&self, binary: String, key: &str) -> SharedProbe<Vec<AgentModelOption>> {
-        shared_probe(&self.in_flight, key, || {
+    fn select_key(&self, key: &str) {
+        if self.cached.borrow().key != key {
+            self.advance_generation();
+        }
+    }
+
+    fn advance_generation(&self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+    }
+
+    fn refresh(
+        &self,
+        binary: String,
+        key: &str,
+        generation: u64,
+    ) -> SharedProbe<Vec<AgentModelOption>> {
+        let current_generation = self.generation.clone();
+        shared_probe(&self.in_flight, &format!("{generation}:{key}"), || {
             let config = self.probes.config.clone();
             let cached = Rc::clone(&self.cached);
             let key = key.to_owned();
             Box::pin(async move {
                 let result = get_models(&config, &binary).await;
-                cached
-                    .borrow_mut()
-                    .publish(&key, Listing::from_refresh(&result));
+                if current_generation.get() == generation {
+                    cached
+                        .borrow_mut()
+                        .publish(&key, Listing::from_refresh(&result));
+                }
                 result
             })
         })
@@ -264,7 +305,9 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
             let listings = Rc::clone(&listings);
             Box::pin(async move {
                 if request.strict || request.require_native_discovery.is_some() {
-                    listings.list_fresh(&request.signal).await
+                    listings
+                        .list_strict(&request.signal, request.require_native_discovery.is_some())
+                        .await
                 } else {
                     listings.list(&request.signal).await
                 }
@@ -359,6 +402,8 @@ esac
                 let refreshing = listings.in_flight.borrow().values().next().unwrap().clone();
                 assert!(refreshing.await.is_err());
                 fs::remove_file(&fail).unwrap();
+                assert!(listings.list_strict(&signal, false).await.is_err());
+                assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
                 assert!(listings.list(&signal).await.is_err());
                 assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
                 listings
@@ -370,6 +415,15 @@ esac
                     .listed_at -= MODEL_LISTING_FAILURE_COOLDOWN;
                 assert_eq!(listings.list(&signal).await.unwrap(), first);
                 assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
+                listings
+                    .cached
+                    .borrow_mut()
+                    .listing
+                    .as_mut()
+                    .unwrap()
+                    .listed_at -= MODEL_LISTING_MAX_STALE;
+                assert_eq!(listings.list(&signal).await.unwrap(), first);
+                assert_eq!(fs::read_to_string(&calls).unwrap(), "xxxx");
             })
             .await;
     }
@@ -421,15 +475,24 @@ esac
                 let listings = ModelListings::new(Rc::new(FxProbes::new(config)));
                 let signal = CancellationToken::new();
                 assert_eq!(listings.list(&signal).await.unwrap()[1].value, "first");
+                assert_eq!(
+                    listings.list_strict(&signal, false).await.unwrap()[1].value,
+                    "first"
+                );
+                assert_eq!(fs::read_to_string(&model_calls).unwrap(), "x");
                 fs::write(&source, "second").unwrap();
                 fs::write(&listed, "second").unwrap();
                 assert_eq!(
-                    listings.list_fresh(&signal).await.unwrap()[1].value,
+                    listings.list_strict(&signal, false).await.unwrap()[1].value,
+                    "second"
+                );
+                assert_eq!(
+                    listings.list_strict(&signal, true).await.unwrap()[1].value,
                     "second"
                 );
                 assert_eq!(listings.list(&signal).await.unwrap()[1].value, "second");
-                assert_eq!(fs::read_to_string(&model_calls).unwrap(), "xx");
-                assert_eq!(fs::read_to_string(&status_calls).unwrap(), "xx");
+                assert_eq!(fs::read_to_string(&model_calls).unwrap(), "xxx");
+                assert_eq!(fs::read_to_string(&status_calls).unwrap(), "xxxx");
             })
             .await;
     }

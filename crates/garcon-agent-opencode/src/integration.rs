@@ -153,25 +153,27 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
             move |request| {
                 let runtime = runtime.clone();
                 async move {
-                    runtime
-                        .get_models_for_catalog(&request.signal)
-                        .await
-                        .map(|models| {
-                            models
-                                .into_iter()
-                                .map(|entry| AgentModelOption {
-                                    value: entry.value,
-                                    label: entry.label,
-                                    supports_images: entry.supports_images,
-                                    thinking_modes: entry.thinking_modes,
-                                    is_local: None,
-                                    api_provider_id: None,
-                                    endpoint_id: None,
-                                    raw_model: None,
-                                    protocol: None,
-                                })
-                                .collect()
-                        })
+                    let models = if request.strict || request.require_native_discovery.is_some() {
+                        runtime.get_models_fresh_for_catalog(&request.signal).await
+                    } else {
+                        runtime.get_models_for_catalog(&request.signal).await
+                    };
+                    models.map(|models| {
+                        models
+                            .into_iter()
+                            .map(|entry| AgentModelOption {
+                                value: entry.value,
+                                label: entry.label,
+                                supports_images: entry.supports_images,
+                                thinking_modes: entry.thinking_modes,
+                                is_local: None,
+                                api_provider_id: None,
+                                endpoint_id: None,
+                                raw_model: None,
+                                protocol: None,
+                            })
+                            .collect()
+                    })
                 }
                 .boxed_local()
             }

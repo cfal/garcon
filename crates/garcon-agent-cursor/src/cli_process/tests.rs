@@ -1,13 +1,73 @@
 #[cfg(target_os = "linux")]
-#[tokio::test(start_paused = true)]
+fn cursor_pid(path: &std::path::Path) -> Option<i32> {
+    std::fs::read_to_string(path)
+        .ok()?
+        .strip_suffix('\n')?
+        .parse()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_cursor_leader(binary: &std::path::Path) -> i32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(pid) = cursor_pid(&binary.with_extension("leader"))
+            && binary.with_extension("ready").exists()
+        {
+            return pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Cursor fixture did not start"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_cursor_processes(binary: &std::path::Path) -> (i32, i32) {
+    let leader = wait_for_cursor_leader(binary).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(child) = cursor_pid(&binary.with_extension("child")) {
+            return (leader, child);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Cursor descendant did not start"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_cursor_exit(pid: i32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => panic!("could not inspect Cursor process {pid}: {error}"),
+            Ok(_) => {}
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Cursor process {pid} was not reaped"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn timeout_escalates_to_sigkill_and_reaps_the_whole_process_group() {
     use std::rc::Rc;
 
+    use garcon_agents_acp::shutdown::AcpShutdown;
     use garcon_cases::fixtures::write_executable;
     use garcon_test_doubles::TestEnvironment;
     use tokio::task::LocalSet;
 
-    use super::*;
+    use super::{CursorConfig, Duration, output};
 
     LocalSet::new()
         .run_until(async {
@@ -25,55 +85,82 @@ wait
                 0o700,
             )
             .unwrap();
+            let shutdown = AcpShutdown::default();
             let config = CursorConfig::new(Rc::new(TestEnvironment::new([(
                 "GARCON_CURSOR_BINARY",
                 binary.to_str().unwrap(),
-            )])));
-            let pending = output(&config, &["models"], Duration::from_secs(5));
+            )])))
+            .with_shutdown(shutdown.clone());
+            let pending = output(&config, &["models"], Duration::from_millis(300));
             tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
-            let mut pids = (None, None);
-            let mut polls = 0;
-            while pids.0.is_none() || pids.1.is_none() || !binary.with_extension("ready").exists() {
-                pids = (
-                    std::fs::read_to_string(binary.with_extension("leader"))
-                        .ok()
-                        .and_then(|pid| pid.trim().parse::<i32>().ok()),
-                    std::fs::read_to_string(binary.with_extension("child"))
-                        .ok()
-                        .and_then(|pid| pid.trim().parse::<i32>().ok()),
-                );
-                if pids.0.is_none() || pids.1.is_none() || !binary.with_extension("ready").exists()
-                {
-                    polls += 1;
-                    assert!(polls < 10_000, "Cursor fixture did not start");
-                    tokio::task::yield_now().await;
-                }
-            }
-            tokio::time::advance(Duration::from_secs(5)).await;
+            let (leader, child) = wait_for_cursor_processes(&binary).await;
+            let error = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .expect("Cursor discovery cleanup exceeded its real-time bound")
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::TimedOut
+            );
+            shutdown.seal();
+            shutdown.terminate_children();
+            shutdown.drain().await.unwrap();
+            wait_for_cursor_exit(leader).await;
+            wait_for_cursor_exit(child).await;
+        })
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sigterm_trapping_exit_zero_still_returns_timed_out() {
+    use std::rc::Rc;
+
+    use garcon_agents_acp::shutdown::AcpShutdown;
+    use garcon_cases::fixtures::write_executable;
+    use garcon_test_doubles::TestEnvironment;
+    use tokio::task::LocalSet;
+
+    use super::{CursorConfig, Duration, output};
+
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let binary = directory.path().join("cursor-agent");
+            write_executable(
+                &binary,
+                br#"#!/bin/sh
+trap 'exit 0' TERM
+printf '%s\n' "$$" > "$0.leader"
+: > "$0.ready"
+while :; do sleep 1; done
+"#,
+                0o700,
+            )
+            .unwrap();
+            let shutdown = AcpShutdown::default();
+            let config = CursorConfig::new(Rc::new(TestEnvironment::new([(
+                "GARCON_CURSOR_BINARY",
+                binary.to_str().unwrap(),
+            )])))
+            .with_shutdown(shutdown.clone());
+            let pending = output(&config, &["models"], Duration::from_millis(300));
+            tokio::pin!(pending);
             assert!(futures::poll!(pending.as_mut()).is_pending());
-            tokio::time::advance(TERMINATION_GRACE).await;
-            let output = {
-                let mut reaps = 0;
-                loop {
-                    if let std::task::Poll::Ready(result) = futures::poll!(pending.as_mut()) {
-                        break result.unwrap();
-                    }
-                    reaps += 1;
-                    assert!(reaps < 10_000, "Cursor process group was not reaped");
-                    tokio::task::yield_now().await;
-                }
-            };
-            assert_eq!(output.exit.unwrap(), 137);
-            for pid in [pids.0.unwrap(), pids.1.unwrap()] {
-                let gone = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                    Ok(stat) => stat
-                        .rsplit_once(") ")
-                        .is_some_and(|(_, fields)| fields.starts_with('Z')),
-                    Err(_) => true,
-                };
-                assert!(gone, "Cursor process {pid} survived discovery cleanup");
-            }
+            let leader = wait_for_cursor_leader(&binary).await;
+            let error = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .expect("Cursor exit-zero wrapper was not bounded")
+                .unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::TimedOut
+            );
+            shutdown.seal();
+            shutdown.terminate_children();
+            shutdown.drain().await.unwrap();
+            wait_for_cursor_exit(leader).await;
         })
         .await;
 }

@@ -1,8 +1,9 @@
 use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::LazyLock, time::Duration};
 
 use futures::{FutureExt, future::LocalBoxFuture};
-use garcon_agents_common::shared::shared_probe::{
-    InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted,
+use garcon_agents_common::{
+    execution::admission::check_signal,
+    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
 use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
@@ -16,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{cli_process, config::CursorConfig};
 
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const MAX_STALE_AGE_MS: i64 = 15 * 60 * 1000;
 const FAILURE_COOLDOWN_MS: i64 = 15_000;
 const DISCOVERY: &str = "catalog";
 
@@ -114,25 +116,48 @@ struct CachedModels {
     fetched_at: i64,
 }
 
+#[derive(Clone, Debug)]
+struct CursorDiscoveryError(String);
+
+impl std::fmt::Display for CursorDiscoveryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CursorDiscoveryError {}
+
 #[derive(Clone)]
 enum DiscoveryOutcome {
     Healthy(Vec<AgentModelOption>),
-    Unavailable,
+    Unavailable(CursorDiscoveryError),
+}
+
+fn discovery_failure(message: String, logger: &dyn AgentLogger) -> DiscoveryOutcome {
+    logger.warn(
+        "Cursor model discovery failed",
+        Some(&IndexMap::from([(
+            "error".into(),
+            json!(message.clone()).into(),
+        )])),
+    );
+    DiscoveryOutcome::Unavailable(CursorDiscoveryError(message))
 }
 
 fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> DiscoveryOutcome {
     match result {
-        Ok(output) => DiscoveryOutcome::Healthy(parse_cursor_models_output(&output)),
-        Err(error) => {
-            logger.warn(
-                "Cursor model discovery failed",
-                Some(&IndexMap::from([(
-                    "error".into(),
-                    json!(error.to_string()).into(),
-                )])),
-            );
-            DiscoveryOutcome::Unavailable
+        Ok(output) => {
+            let models = parse_cursor_models_output(&output);
+            if models.is_empty() {
+                discovery_failure(
+                    "Cursor model discovery returned no models".to_owned(),
+                    logger,
+                )
+            } else {
+                DiscoveryOutcome::Healthy(models)
+            }
         }
+        Err(error) => discovery_failure(error.to_string(), logger),
     }
 }
 
@@ -196,11 +221,14 @@ impl CursorModelCatalogService {
     fn available_models(&self, outcome: DiscoveryOutcome) -> Vec<AgentModelOption> {
         match outcome {
             DiscoveryOutcome::Healthy(models) => models,
-            DiscoveryOutcome::Unavailable => self
+            DiscoveryOutcome::Unavailable(_) => self
                 .0
                 .cached
                 .borrow()
                 .as_ref()
+                .filter(|cached| {
+                    self.0.clock.now_ms().saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
+                })
                 .map_or_else(Vec::new, |cached| cached.models.clone()),
         }
     }
@@ -210,6 +238,7 @@ impl CursorModelCatalogService {
         force_refresh: bool,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
+        check_signal(signal)?;
         let now = self.0.clock.now_ms();
         let cached = self.0.cached.borrow().clone();
         if !force_refresh {
@@ -226,28 +255,24 @@ impl CursorModelCatalogService {
                 .as_ref()
                 .is_some_and(|retry_at| now < *retry_at);
             if cooling_down {
-                return Ok(cached.map_or_else(Vec::new, |cached| cached.models));
+                return Ok(cached
+                    .filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
+                    .map_or_else(Vec::new, |cached| cached.models));
             }
             let refreshing = self.refresh();
-            if let Some(cached) = cached {
+            if let Some(cached) =
+                cached.filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
+            {
                 drop(refreshing);
                 return Ok(cached.models);
             }
             let outcome = wait_unless_aborted(refreshing, signal).await?;
             return Ok(self.available_models(outcome));
         }
-        let outcome = wait_unless_aborted(self.refresh(), signal).await?;
-        Ok(self.available_models(outcome))
-    }
-}
-
-pub async fn get_cursor_models(
-    config: &CursorConfig,
-    logger: &dyn AgentLogger,
-) -> Vec<AgentModelOption> {
-    match discover_models(run_cursor_models(config).await, logger) {
-        DiscoveryOutcome::Healthy(models) => models,
-        DiscoveryOutcome::Unavailable => Vec::new(),
+        match wait_unless_aborted(self.refresh(), signal).await? {
+            DiscoveryOutcome::Healthy(models) => Ok(models),
+            DiscoveryOutcome::Unavailable(error) => Err(error.into()),
+        }
     }
 }
 

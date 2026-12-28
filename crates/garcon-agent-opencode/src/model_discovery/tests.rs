@@ -62,11 +62,16 @@ impl OpenCodeClient for CatalogClient {
 #[derive(Default)]
 struct Host {
     cooldown: RefCell<Vec<(String, u64)>>,
+    availability: RefCell<Option<oneshot::Receiver<bool>>>,
 }
 
 #[async_trait(?Send)]
 impl OpenCodeModelDiscoveryHost for Host {
     async fn is_available(&self) -> bool {
+        let availability = self.availability.borrow_mut().take();
+        if let Some(availability) = availability {
+            return availability.await.unwrap_or(false);
+        }
         true
     }
     fn is_temporarily_unavailable(&self) -> bool {
@@ -244,6 +249,97 @@ async fn refreshes_a_catalog_fetched_at_the_start_of_time_once_the_clock_reaches
             assert_eq!(discovery.get_models().await[0].value, "fixture/a");
             settle_refresh(&discovery).await;
             assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn strict_and_long_idle_reads_wait_for_fresh_models() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                clock,
+                host: _host,
+                ..
+            } = fixture(
+                true,
+                [
+                    Some(catalog()),
+                    Some(json!({"providers":[{"id":"fixture","models":{"b":{}}}]})),
+                ],
+            );
+            discovery.get_models().await;
+            clock.advance(21);
+            let fresh = discovery.get_models_fresh_with_signal(None).await.unwrap();
+            assert_eq!(fresh[0].value, "fixture/b");
+
+            let Fixture {
+                discovery,
+                clock,
+                host: _idle_host,
+                ..
+            } = fixture(
+                true,
+                [
+                    Some(catalog()),
+                    Some(json!({"providers":[{"id":"fixture","models":{"b":{}}}]})),
+                ],
+            );
+            discovery.get_models().await;
+            clock.advance(i64::try_from(MAX_STALE_AGE.as_millis()).unwrap());
+            assert_eq!(discovery.get_models().await[0].value, "fixture/b");
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn thinking_modes_for_a_new_model_refresh_an_expired_catalog() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                clock,
+                host: _host,
+                client,
+            } = fixture(true, [
+                Some(catalog()),
+                Some(json!({"providers":[{"id":"fixture","models":{"b":{"variants":{"high":{}}}}}]})),
+            ]);
+            discovery.get_models().await;
+            clock.advance(21);
+            assert_eq!(
+                discovery.declared_thinking_modes("fixture/b").await,
+                Some(vec![ThinkingMode::High])
+            );
+            assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_during_availability_never_starts_refresh_work() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                host,
+                ..
+            } = fixture(true, [Some(catalog())]);
+            let (_release, availability) = oneshot::channel();
+            host.availability.replace(Some(availability));
+            let caller = CancellationToken::new();
+            let pending = discovery.get_models_with_signal(Some(&caller));
+            tokio::pin!(pending);
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            caller.cancel();
+            assert_eq!(
+                error_metadata(pending.await.unwrap_err().as_ref()).name,
+                "AbortError"
+            );
+            assert!(client.requests.borrow().is_empty());
+            assert!(discovery.pending.borrow().is_none());
         })
         .await;
 }
