@@ -2,12 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	controlWithQueue,
 	createDeps,
+	createClearDeps,
 	createRunningChat,
 	emptyControl,
 	flushPromises,
 	mockCreateQueuedInput,
 	mockRunChat,
 } from './conversation-session-fixture.js';
+import { ApiError } from '$lib/api/client.js';
 import { createQueuedInput, runChat } from '$lib/api/chats.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
 import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
@@ -38,6 +40,139 @@ function queueResponse() {
 }
 
 describe('ConversationSessionController submission ordering', () => {
+	const busy = new ApiError(409, 'Another turn started', 'SESSION_BUSY', undefined, true);
+
+	it('queues the same message and attachment once when another tab wins admission', async () => {
+		const first = createDeps().deps;
+		const second = createDeps().deps;
+		first.composerState.inputText = 'first';
+		second.composerState.inputText = 'follow up';
+		second.composerState.images = [new File(['hello'], 'hello.txt', { type: 'text/plain' })];
+		mockRunChat.mockResolvedValueOnce(runResponse()).mockRejectedValueOnce(busy);
+		const queued = queueResponse();
+		queued.control.queue.entries.push({
+			id: queued.entryId, kind: 'turn', content: 'follow up', attachments: [], revision: 1,
+			createdAt: queued.acceptedAt, updatedAt: queued.acceptedAt,
+		});
+		mockCreateQueuedInput.mockResolvedValueOnce(queued);
+
+		await expect(new ConversationSessionController(first).submitForChat('chat-1')).resolves.toBe('accepted');
+		await expect(new ConversationSessionController(second).submitForChat('chat-1')).resolves.toBe('accepted');
+
+		expect(mockRunChat).toHaveBeenCalledTimes(2);
+		const direct = mockRunChat.mock.calls[1][0];
+		expect(direct.images).toHaveLength(1);
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		expect(mockCreateQueuedInput.mock.calls[0][0]).toMatchObject({
+			chatId: direct.chatId, transcriptViewId: direct.transcriptViewId, content: direct.command,
+			images: direct.images, expectedAgentOwnershipEpoch: direct.expectedAgentOwnershipEpoch,
+			expectedQueueDestination: { agentId: 'claude', tailEntryId: null },
+		});
+		expect(second.conversationUi.setExecutionControlFromLiveUpdate).toHaveBeenCalledWith('chat-1', queued.control);
+		expect(first.chatState.optimisticUserInputs).toHaveLength(1);
+		expect(second.chatState.optimisticUserInputs).toEqual([]);
+		expect(second.chatState.localNotices).toEqual([]);
+		expect(second.composerState.inputText).toBe('');
+		expect(second.composerState.clearAfterSubmit).toHaveBeenCalledOnce();
+	});
+
+	it('restores the draft and shows only the queue error if both routes refuse it', async () => {
+		const { deps } = createDeps();
+		deps.composerState.inputText = 'keep this';
+		mockRunChat.mockRejectedValueOnce(busy);
+		mockCreateQueuedInput.mockRejectedValueOnce(new ApiError(409, 'Queue refused', 'SESSION_BUSY'));
+
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('rejected');
+
+		expect(mockRunChat).toHaveBeenCalledOnce();
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+		expect(deps.chatState.optimisticUserInputs).toEqual([]);
+		expect(deps.composerState.inputText).toBe('keep this');
+		expect(deps.chatState.localNotices).toHaveLength(1);
+		expect(deps.chatState.localNotices[0].content).toContain('Queue refused');
+	});
+
+	it('restores a busy send made while a settings change was pending', async () => {
+		const { deps } = createDeps();
+		deps.composerState.inputText = 'use the new settings';
+		vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValue(Promise.resolve(true));
+		mockRunChat.mockRejectedValueOnce(busy);
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('rejected');
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('use the new settings');
+	});
+
+	it('keeps a literal model override out of the queue', async () => {
+		const { deps } = createClearDeps();
+		deps.agentState.model = 'opus';
+		deps.composerState.inputText = 'with this model';
+		mockRunChat.mockRejectedValueOnce(busy);
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('rejected');
+		expect(mockRunChat.mock.calls[0][0].model).toBe('opus');
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('with this model');
+	});
+
+	it('shows a permission refusal even when its code is SESSION_BUSY', async () => {
+		const { deps } = createDeps();
+		deps.composerState.inputText = 'check permissions';
+		mockRunChat.mockRejectedValueOnce(new ApiError(409, 'Re-select the permission mode', 'SESSION_BUSY'));
+
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('rejected');
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('check permissions');
+		expect(deps.chatState.localNotices[0].content).toContain('Re-select the permission mode');
+	});
+
+	it('holds admission until the queue accepts the first send', async () => {
+		const { deps } = createDeps();
+		const controller = new ConversationSessionController(deps);
+		const queued = Promise.withResolvers<Awaited<ReturnType<typeof createQueuedInput>>>();
+		const started = Promise.withResolvers<void>();
+		mockRunChat.mockRejectedValueOnce(busy).mockResolvedValueOnce(runResponse());
+		mockCreateQueuedInput.mockImplementationOnce(() => {
+			started.resolve();
+			return queued.promise;
+		});
+		deps.composerState.inputText = 'first';
+		const first = controller.submitForChat('chat-1');
+		await started.promise;
+		deps.composerState.inputText = 'second';
+		await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+		expect(mockRunChat).toHaveBeenCalledOnce();
+		queued.resolve(queueResponse());
+		await expect(first).resolves.toBe('accepted');
+		expect(deps.composerState.inputText).toBe('second');
+		await expect(controller.submitForChat('chat-1')).resolves.toBe('accepted');
+		expect(mockRunChat.mock.calls[1][0].command).toBe('second');
+	});
+
+	it('keeps the view used after reading attachments and a later queue error', async () => {
+		const { deps } = createDeps();
+		deps.chatState.getCursorForChat.mockReturnValueOnce({ transcriptViewId: '', lastOrdinal: 0 });
+		deps.composerState.inputText = 'describe this';
+		deps.composerState.images = [new File(['hello'], 'hello.txt', { type: 'text/plain' })];
+		mockRunChat.mockImplementationOnce(async () => {
+			deps.chatState.getCursorForChat.mockReturnValue({ transcriptViewId: 'replacement', lastOrdinal: 0 });
+			deps.chatState.appendLocalNoticeForChat('chat-1', 'error', 'Queue paused');
+			throw busy;
+		});
+		mockCreateQueuedInput.mockResolvedValueOnce(queueResponse());
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('accepted');
+		expect(mockRunChat.mock.calls[0][0].transcriptViewId).toBe('generation-1');
+		expect(mockCreateQueuedInput.mock.calls[0][0].transcriptViewId).toBe('generation-1');
+		expect(deps.chatState.localNotices[0].content).toBe('Queue paused');
+	});
+
+	it('does not queue another kind of conflict', async () => {
+		const { deps } = createDeps();
+		deps.composerState.inputText = 'keep this';
+		mockRunChat.mockRejectedValueOnce(new ApiError(409, 'Changed', 'EXPECTED_AGENT_MISMATCH', undefined, true));
+		await expect(new ConversationSessionController(deps).submitForChat('chat-1')).resolves.toBe('rejected');
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('keep this');
+	});
+
 	it('claims admission before clearing the composer and preserves a refused later draft', async () => {
 		const firstRequest = Promise.withResolvers<Awaited<ReturnType<typeof runChat>>>();
 		mockRunChat.mockReturnValueOnce(firstRequest.promise);

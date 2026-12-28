@@ -9,6 +9,8 @@ import type {
 } from '../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from './current-workspace.js';
 import { withTimeout } from './deferred.js';
+import { isRecord } from '../../contract/json.js';
+import { GarconApiError, httpFailureIdentity } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 function scriptLimit(choice: ScriptLimit | ScriptRules, previous: ScriptLimit): ScriptLimit {
@@ -115,7 +117,24 @@ export async function completeScript(fixture: IntegrationFixture, chatId: string
   const cursor = client.markEvents();
   expect(result.releaseText('Synthetic result acknowledged.')).toBe(true);
   expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+  await client.waitForProcessing(chatId, false, { afterIndex: cursor });
   return resultFromModelInput(received.lastUserText);
+}
+
+export async function runAfterScript(
+  client: Pick<IntegrationFixture['client'], 'markEvents' | 'runChat' | 'waitForProcessing'>,
+  request: Parameters<typeof client.runChat>[0],
+) {
+  const cursor = client.markEvents();
+  try {
+    return await client.runChat(request);
+  } catch (error) {
+    if (!(error instanceof GarconApiError) || error.status !== 409
+      || !isRecord(error.body) || error.body.retryable !== true
+      || httpFailureIdentity(error.status, error.body)?.errorCode !== 'SESSION_BUSY') throw error;
+    await client.waitForProcessing(request.chatId, false, { afterIndex: cursor });
+    return client.runChat({ ...request, clientRequestId: crypto.randomUUID() });
+  }
 }
 
 export function directScriptRunner(fixture: IntegrationFixture, chatId: string, label: string) {
@@ -125,7 +144,7 @@ export function directScriptRunner(fixture: IntegrationFixture, chatId: string, 
     const content = `Synthetic ${label} ${++sequence}`;
     const request = openAi.holdNext({ lastUserText: content });
     const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
-    const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
+    const turn = sequence === 1 ? await client.startDirectChat(input) : await runAfterScript(client, client.directRunRequest(input));
     await withTimeout(request.received, 15_000, () => `Missing request for ${content}`);
     return completeScript(fixture, chatId, turn.turnId, request, source, pending);
   };

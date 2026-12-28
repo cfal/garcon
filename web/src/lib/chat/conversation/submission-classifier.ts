@@ -21,3 +21,13 @@ export function classifySubmission(input: SubmissionClassificationInput): Accept
 	if (input.draft) return { kind: 'draft', startup: input.draft };
 	return input.pinned || requiresQueuedSubmission(input) ? { kind: 'queue' } : { kind: 'run' };
 }
+
+export function canQueueRefusedRun(input: {
+	text: string;
+	changesSettings: boolean;
+	model?: string;
+	savedModel: string | null;
+}): boolean {
+	return !input.changesSettings && !input.text.trimStart().startsWith('/') &&
+		(input.model === undefined || input.model === input.savedModel);
+}
