@@ -72,7 +72,7 @@ describe('PreamblesSection', () => {
 		const source = 'preamble(name="Shipped", groups={"default":{"guidance":"Hello"}})';
 		const builtIn = {
 			...globalPreamble('built', 'Script: example', ''),
-			kind: 'built-in' as const,
+			builtIn: true as const,
 			script: source,
 		};
 		render(PreamblesSectionTestHost, {
@@ -94,8 +94,8 @@ describe('PreamblesSection', () => {
 		const deleted = { id: 'deleted-id', title: 'Script: deleted', deleted: true };
 		const edited = { id: 'edited-id', title: 'Script: edited', deleted: false };
 		const restored = [
-			{ ...globalPreamble(deleted.id, deleted.title, ''), kind: 'built-in' as const },
-			{ ...globalPreamble(edited.id, edited.title, ''), kind: 'built-in' as const },
+			{ ...globalPreamble(deleted.id, deleted.title, ''), builtIn: true as const },
+			{ ...globalPreamble(edited.id, edited.title, ''), builtIn: true as const },
 		];
 		const restore = vi.fn().mockResolvedValue({
 			success: true,
@@ -194,7 +194,7 @@ describe('PreamblesSection', () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
-		expect(errors[0].textContent).toContain('stays off until you edit it');
+		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('stays off until you edit it');
 		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
@@ -784,7 +784,7 @@ describe('Python preamble editor', () => {
 		});
 		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		render(PreamblesSectionTestHost, {
-			snapshot: { revision: 1, preambles: [installed], scriptErrors: { example: reason } },
+			snapshot: { revision: 1, preambles: [installed], textErrors: { example: reason } },
 			deps: { update },
 		});
 		expect(screen.getByText(reason)).toBeTruthy();

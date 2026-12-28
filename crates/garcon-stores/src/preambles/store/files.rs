@@ -8,13 +8,12 @@ use sha2::{Digest, Sha256};
 use std::{io, path::PathBuf};
 
 fn source(entry: &Preamble) -> (&'static str, &str) {
-    match entry.kind {
-        PreambleKind::Text => ("text", &entry.definition.content),
-        PreambleKind::Script => match &entry.definition.script {
-            Some(script) => ("script", script),
-            None => ("script", ""),
-        },
-        PreambleKind::BuiltIn => ("built-in", ""),
+    if entry.built_in {
+        return ("built-in", "");
+    }
+    match &entry.definition.script {
+        Some(script) => ("script", script),
+        None => ("text", &entry.definition.content),
     }
 }
 
@@ -42,6 +41,7 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
         let fields = row.as_object_mut().ok_or("Invalid serialized preamble")?;
         fields.shift_remove("content");
         fields.shift_remove("script");
+        fields.shift_remove("builtIn");
         let (kind, _) = source(entry);
         fields.insert("kind".into(), kind.into());
         fields.insert("sha256".into(), file.stored_hash(entry).into());
@@ -69,7 +69,6 @@ async fn regular(path: &Path) -> io::Result<bool> {
 }
 
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
-    let mut created = false;
     match metadata(path).await? {
         Some(m) if private_file::is_directory(&m) => {}
         Some(_) => {
@@ -79,12 +78,9 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
             )));
         }
         None if !create => return Ok(false),
-        None => {
-            private_file::async_directory_builder().create(path).await?;
-            created = true;
-        }
+        None => private_file::async_directory_builder().create(path).await?,
     }
-    if created {
+    if create {
         OwnerOnly::Directory.restrict_async(path).await?;
         sync_directory(containing_dir(path)).await?;
     }
@@ -190,7 +186,7 @@ async fn stage(
     staged: &mut Vec<(Body, bool)>,
 ) -> Result<()> {
     for entry in &after.preambles {
-        if entry.kind == PreambleKind::BuiltIn {
+        if entry.built_in {
             continue;
         }
         let old = before.preambles.iter().find(|p| p.id == entry.id);
@@ -266,7 +262,13 @@ pub(super) async fn commit(
         }
     }
     for entry in &after.preambles {
-        if entry.kind == PreambleKind::BuiltIn {
+        if entry.built_in
+            && before
+                .preambles
+                .iter()
+                .find(|old| old.id == entry.id)
+                .is_none_or(|old| !old.built_in)
+        {
             remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
         }
     }

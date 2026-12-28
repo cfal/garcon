@@ -60,7 +60,7 @@ fn scoped_preamble(id: u64, executor: Option<&str>) -> Preamble {
     let definition = normalize_preamble_definition_input(&definition(json!([rule]))).unwrap();
     Preamble {
         id: format!("00000000-0000-4000-8000-{id:012}"),
-        kind: garcon_contract::preambles::PreambleKind::Text,
+        built_in: false,
         definition,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),

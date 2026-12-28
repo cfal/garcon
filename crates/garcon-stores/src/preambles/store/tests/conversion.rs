@@ -23,7 +23,7 @@ fn entries() -> Vec<Preamble> {
     text.definition.content = "  café\r\nline two\n".into();
     let mut script = preamble(REMOTE);
     script.definition.content.clear();
-    script.kind = garcon_contract::preambles::PreambleKind::Script;
+    script.built_in = false;
     script.definition.script = Some(garcon_contract::preambles::ScriptSource::stored(
         "obsolete()\n",
     ));
@@ -155,7 +155,7 @@ async fn converts_full_catalog_with_maximum_length_text() {
         })
         .collect();
     rows[0].definition.content.clear();
-    rows[0].kind = garcon_contract::preambles::PreambleKind::Script;
+    rows[0].built_in = false;
     rows[0].definition.script = Some(
         "preamble(name='Test', groups={'default': {'guidance': 'Hello'}})\n"
             .parse()

@@ -22,7 +22,10 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
         let (script, built_in) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
             Some("text") => (false, false),
             Some("script") if !fields.contains_key("snippetShortName") => (true, false),
-            Some("built-in") => (false, true),
+            Some("built-in") => {
+                fields.insert("builtIn".into(), true.into());
+                (false, true)
+            }
             _ => return Err("Invalid preamble kind or snippet name".into()),
         };
         let digest = fields
@@ -100,6 +103,12 @@ fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: Stri
     file.broken.insert(entry.id.clone(), record.digest.clone());
 }
 
+fn disable_composition(file: &mut PreamblesFile, index: usize, record: &Record, reason: String) {
+    let entry = &mut file.preambles[index];
+    entry.definition.text_error = Some(reason);
+    file.broken.insert(entry.id.clone(), record.digest.clone());
+}
+
 fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble> {
     if record.script {
         row["content"] = "".into();
@@ -129,12 +138,13 @@ pub(in crate::preambles::store) async fn restore(
     let mut changed = false;
     let mut discard = Vec::new();
     for (index, record) in records.iter_mut().enumerate() {
-        let id = &file.preambles[index].id;
+        let id = file.preambles[index].id.clone();
         if record.built_in {
-            remove_bodies(path, id).await.unwrap_or_else(warn);
+            file.preambles[index] = crate::preambles::bundled::resolve(&file.preambles[index]);
+            remove_bodies(path, &id).await.unwrap_or_else(warn);
             continue;
         }
-        let result = resolve(path, id, record, file.read_only.is_none())
+        let result = resolve(path, &id, record, file.read_only.is_none())
             .await
             .and_then(|(loaded, pending)| {
                 if loaded.digest != record.digest {
@@ -169,16 +179,14 @@ pub(in crate::preambles::store) async fn restore(
 }
 
 fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
-    if matches!(composition_violation(&crate::preambles::bundled::resolve_entries(&file.preambles)), Ok(None)) {
+    if matches!(composition_violation(&file.preambles), Ok(None)) {
         return;
     }
     for (index, record) in records.iter().enumerate() {
         if !file.preambles[index].definition.enabled {
             continue;
         }
-        let reason = match composition_violation(&crate::preambles::bundled::resolve_entries(
-            &file.preambles[..=index],
-        )) {
+        let reason = match composition_violation(&file.preambles[..=index]) {
             Ok(None) => continue,
             Ok(Some(Violation::CombinedLimit { .. })) =>
                 "The combined preamble text is too long. Shorten this preamble to use it immediately, or turn off other preambles and restart Garcon.".into(),
@@ -186,7 +194,7 @@ fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
                 "The combined preamble text contains a reserved separator. Edit this preamble to remove it.".into(),
             Err(error) => error.to_string(),
         };
-        disable(file, index, record, reason);
+        disable_composition(file, index, record, reason);
     }
 }
 

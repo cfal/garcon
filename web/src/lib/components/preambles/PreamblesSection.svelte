@@ -348,7 +348,8 @@
 						{preamble}
 						{index}
 						total={preambles.preambles.length}
-						error={preambles.snapshot?.textErrors?.[preamble.id] ?? preambles.snapshot?.scriptErrors?.[preamble.id]}
+						textError={preambles.snapshot?.textErrors?.[preamble.id]}
+						scriptError={preambles.snapshot?.scriptErrors?.[preamble.id]}
 						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}
 						onEdit={() => openEdit(preamble)}

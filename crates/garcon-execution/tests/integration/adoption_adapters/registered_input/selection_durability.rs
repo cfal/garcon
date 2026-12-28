@@ -132,7 +132,7 @@ async fn check_interleaving(uncertain: bool, kind: AdmissionKind) {
         .create(
             Preamble {
                 id: NEW.into(),
-                kind: garcon_contract::preambles::PreambleKind::Text,
+                built_in: false,
                 definition: normalize_preamble_definition_input(&json!({
                     "title":"Synthetic selected preamble","enabled":false,"scope":{"type":"global"},
                     "content":"Synthetic private prefix",
