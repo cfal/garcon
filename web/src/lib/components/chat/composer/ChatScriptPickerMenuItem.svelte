@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
 	import ChatScriptPickerChoices from '$lib/components/permissions/ChatScriptPickerChoices.svelte';
@@ -40,18 +41,30 @@
 		if (retryLabel) return settings.onRefresh;
 		if (!settings.ceiling && !settings.limitsLoading) return settings.onRetryLimits;
 	});
+
+	$effect.pre(() => {
+		if (notice || !noticeItem || document.activeElement !== noticeItem) return;
+		const menu = noticeItem.closest<HTMLElement>('[role="menu"]');
+		void tick().then(() => {
+			if (!menu?.isConnected || menu.dataset.state !== 'open' || menu.contains(document.activeElement)) return;
+			const selected = menu.querySelector<HTMLElement>('[aria-checked="true"]:not([data-disabled])');
+			const first = menu.querySelector<HTMLElement>('[role="menuitemradio"]:not([data-disabled])');
+			(selected ?? first ?? menu).focus({ preventScroll: true });
+		});
+	});
 </script>
 
 <ComposerSettingSubmenu
 	id="script-permission"
-	resetKey={settings.resetKey}
+	resetKey={settings.targetKey ?? settings.resetKey}
+	revision={settings.targetKey && settings.ceiling ? settings.resetKey : undefined}
 	name={retryLabel ?? m.chat_script_picker_current({ selection })}
 	label={m.chat_script_picker_label()}
 	value={settings.error ?? selection}
 	{disabled} {align} {side}
 	contentClass="w-96"
 	onOpenChange={(open) => {
-		if (open) settings.onRefresh?.();
+		if (open && !retryLabel) settings.onRefresh?.();
 	}}
 >
 	{#snippet icon()}
@@ -66,12 +79,7 @@
 			bind:ref={noticeItem}
 			disabled={disabled || !retry}
 			closeOnSelect={false}
-			onSelect={() => {
-				noticeItem?.closest('[role="menu"]')
-					?.querySelector<HTMLElement>('[aria-checked="true"]')
-					?.focus({ preventScroll: true });
-				retry?.();
-			}}
+			onSelect={retry}
 		>
 			<span class="min-w-0 flex-1 wrap-anywhere">{notice}</span>
 			{#if retry}<span class="shrink-0 underline">{m.common_retry()}</span>{/if}

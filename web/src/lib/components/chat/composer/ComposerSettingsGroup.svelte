@@ -170,7 +170,7 @@
 					const resetKey = settings.resetKey;
 					closeOverflow(() => {
 						const target = scriptAnchor();
-						target?.focus({ preventScroll: true });
+						(target ?? origin)?.focus({ preventScroll: true });
 						if (origin?.isConnected && target === origin && scriptPermission?.resetKey === resetKey) {
 							scriptPicker?.openCustom();
 						}

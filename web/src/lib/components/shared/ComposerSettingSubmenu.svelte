@@ -22,6 +22,7 @@
 		children,
 		contentClass = '',
 		resetKey,
+		revision,
 		onOpenChange,
 		onOpenAutoFocus,
 	}: {
@@ -36,6 +37,7 @@
 		children: Snippet;
 		contentClass?: string;
 		resetKey?: string | number;
+		revision?: string | number;
 		onOpenChange?: (open: boolean) => void;
 		onOpenAutoFocus?: (event: Event) => void;
 	} = $props();
@@ -46,6 +48,7 @@
 	let trigger = $state<HTMLElement | null>(null);
 	let content = $state<HTMLElement | null>(null);
 	let previousResetKey = untrack(() => resetKey);
+	let previousRevision = untrack(() => revision);
 
 	function closeLevel(): boolean {
 		open = false;
@@ -57,9 +60,11 @@
 	}
 
 	$effect.pre(() => {
-		if (resetKey === previousResetKey) return;
+		const changed = resetKey !== previousResetKey ||
+			(previousRevision !== undefined && previousRevision !== revision);
 		previousResetKey = resetKey;
-		if (!open) return;
+		previousRevision = revision;
+		if (!changed || !open) return;
 		if (content?.contains(document.activeElement)) restoreFocus();
 		closeLevel();
 	});

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import { buildPermissionOptions } from '$lib/chat/composer/composer-controls';
+import { buildPermissionOptions, buildThinkingOptions } from '$lib/chat/composer/composer-controls';
 import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import {
 	installResizeObserverHarness,
@@ -25,12 +25,12 @@ async function openFoldedPicker(overrides: Partial<ComposerScriptPermissionSelec
 			selected: 'default',
 			onSelect: vi.fn(),
 		},
-		effort: { options: [], selected: 'none', onSelect: vi.fn() },
+		effort: { options: buildThinkingOptions(['none', 'high']), selected: 'none', onSelect: vi.fn() },
 		scriptPermission: settings,
 	});
 	ResizeObserverHarness.emit(container.querySelector<HTMLElement>('[data-composer-toolbar]')!, 44);
 	await tick();
-	const more = screen.getByRole('button', { name: 'More model settings' });
+	const more = screen.getByRole('button', { name: /^More model settings/ });
 	await fireEvent.click(more);
 	const entry = await screen.findByRole('menuitem', { name: /^Script permissions:/ });
 	await fireEvent.keyDown(entry, { key: 'ArrowRight' });
@@ -124,12 +124,61 @@ describe('Composer Script save focus', () => {
 		await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
 	});
 
-	it('keeps focus on the same Script entry when the policy changes', async () => {
-		const { settings, rerender, entry, custom } = await openFoldedPicker();
+	it.each([{ resetKey: 'policy-2' }, { targetKey: 'chat-2' }])('closes only the submenu on %o', async (change) => {
+		const { settings, rerender, entry, custom } = await openFoldedPicker({ targetKey: 'chat-1' });
 		custom.focus();
-		await rerender({ scriptPermission: { ...settings, resetKey: 'policy-2' } });
+		await rerender({ scriptPermission: { ...settings, ...change } });
 		await waitFor(() => expect(custom.isConnected).toBe(false));
 		expect(document.activeElement).toBe(entry);
+	});
+
+	it('offers keyboard retry before loading the first policy and keeps the submenu open', async () => {
+		const onRefresh = vi.fn();
+		const { settings, rerender, custom } = await openFoldedPicker({
+			targetKey: 'chat-1',
+			resetKey: 'loading',
+			ceiling: undefined,
+			error: 'Policy failed',
+			disabled: true,
+			onRefresh,
+		});
+		const retry = screen.getByRole('menuitem', { name: 'Policy failed Retry' });
+		await waitFor(() => expect(document.activeElement).toBe(retry));
+		expect(onRefresh).not.toHaveBeenCalled();
+		await fireEvent.keyDown(retry, { key: 'Enter' });
+		expect(onRefresh).toHaveBeenCalledOnce();
+		await rerender({ scriptPermission: { ...settings, busy: true } });
+		expect(document.activeElement).toBe(retry);
+		await rerender({ scriptPermission: settings });
+		expect(document.activeElement).toBe(retry);
+		await fireEvent.keyDown(retry, { key: 'Enter' });
+		await rerender({
+			scriptPermission: {
+				...settings, error: null, disabled: false, resetKey: 'policy-1', ceiling: scriptPolicyFixture(),
+			},
+		});
+		const selected = await screen.findByRole('menuitemradio', { checked: true });
+		await waitFor(() => expect(document.activeElement).toBe(selected));
+		expect(custom.isConnected).toBe(true);
+	});
+
+	it('recovers focus when a background refresh removes a focused notice', async () => {
+		const { settings, rerender } = await openFoldedPicker({
+			value: 'standard', ceiling: undefined, onRetryLimits: vi.fn(),
+		});
+		const retry = screen.getByRole('menuitem', { name: /limits are unavailable/ });
+		retry.focus();
+		await rerender({ scriptPermission: { ...settings, ceiling: scriptPolicyFixture() } });
+		const selected = screen.getByRole('menuitemradio', { checked: true });
+		await waitFor(() => expect(document.activeElement).toBe(selected));
+	});
+
+	it('returns focus to overflow if Script is removed during the Custom handoff', async () => {
+		const { custom, rerender, more } = await openFoldedPicker();
+		custom.focus();
+		await Promise.all([fireEvent.click(custom), rerender({ scriptPermission: undefined })]);
+		await waitFor(() => expect(document.activeElement).toBe(more));
+		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 
 	it.each([{ limitsLoading: true }, { resetKey: 'policy-2' }])('aborts the Custom handoff on %o', async (change) => {

@@ -13,6 +13,7 @@ export interface ComposerScriptPermissionSelection {
 	disabled?: boolean;
 	busy?: boolean;
 	error?: string | null;
+	targetKey?: string;
 	resetKey: string | number;
 	onRefresh?: () => void;
 	limitsLoading?: boolean;
