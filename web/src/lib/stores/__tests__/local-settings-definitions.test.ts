@@ -49,7 +49,7 @@ const SAMPLES = {
 	terminalFontSize: { default: 'default', valid: '18', invalid: '-1' },
 	overlayBackdropEffects: { default: true, valid: false, invalid: 'true' },
 	highlightActiveWindow: { default: true, valid: false, invalid: 'true' },
-	collapseDelegatedChatsByDefault: { default: false, valid: true, invalid: null },
+	collapseDelegatedChatsByDefault: { default: true, valid: false, invalid: null },
 	autoExpandTools: { default: false, valid: true, invalid: 1 },
 	combineToolUseMessages: { default: true, valid: false, invalid: 'false' },
 	alwaysExpandCliMessages: { default: false, valid: true, invalid: 0 },

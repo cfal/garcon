@@ -66,22 +66,22 @@ describe('LocalSettingsStore', () => {
 		}
 	});
 
-	it.each([undefined, null, 'true', 1])('defaults delegated trees to expanded for %j', (value) => {
+	it.each([undefined, null, 'false', 0])('defaults delegated trees to collapsed for %j', (value) => {
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
 			JSON.stringify({ collapseDelegatedChatsByDefault: value }),
 		);
 		const store = createLocalSettingsStore();
-		expect(store.collapseDelegatedChatsByDefault).toBe(false);
+		expect(store.collapseDelegatedChatsByDefault).toBe(true);
 		store.destroy();
 	});
 
-	it('remembers opting into collapsed delegated trees', () => {
+	it('remembers opting into expanded delegated trees', () => {
 		const store = createLocalSettingsStore();
-		expect(store.collapseDelegatedChatsByDefault).toBe(false);
+		expect(store.collapseDelegatedChatsByDefault).toBe(true);
 		store.toggle('collapseDelegatedChatsByDefault');
 		const restored = createLocalSettingsStore();
-		expect(restored.collapseDelegatedChatsByDefault).toBe(true);
+		expect(restored.collapseDelegatedChatsByDefault).toBe(false);
 		store.destroy();
 		restored.destroy();
 	});
@@ -98,7 +98,7 @@ describe('LocalSettingsStore', () => {
 			chatListDock: 'right',
 			chatListAutohide: true,
 			fullscreenCoversSidebar: false,
-			collapseDelegatedChatsByDefault: true,
+			collapseDelegatedChatsByDefault: false,
 			sidebarSeparateArchivedBranches: false,
 			sidebarHideIdleDelegatedChats: false,
 			sidebarIdleDelegateVisibility: 'never',
@@ -121,7 +121,7 @@ describe('LocalSettingsStore', () => {
 			chatListDock: 'right',
 			chatListAutohide: true,
 			fullscreenCoversSidebar: false,
-			collapseDelegatedChatsByDefault: true,
+			collapseDelegatedChatsByDefault: false,
 			chatListFontSize: '16',
 			sidebarInactivityDuration: '1-week',
 			sidebarGroupNestedProjectPaths: true,

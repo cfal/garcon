@@ -144,6 +144,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await browserExpect(visibility).toHaveValue('unread-errors');
           const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
           await browserExpect(collapse).toBeEnabled();
+          await browserExpect(collapse).toBeChecked();
           for (const select of [layout, visibility]) {
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }

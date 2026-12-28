@@ -615,7 +615,6 @@ test('a filtered workflow run expands on the first toggle and stays expanded on 
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
       sidebarHideIdleDelegatedChats: true,
-      collapseDelegatedChatsByDefault: true,
     });
     const { run, chatId } = await launchAgentRun(integration, 'Synthetic Collapsed Run', 'Synthetic child prompt');
     const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
@@ -634,6 +633,7 @@ test('a filtered workflow run expands on the first toggle and stays expanded on 
 
 test('default idle visibility hides settled workflow child chats until selected', async () => {
   await withChromiumFixture('workflow-sidebar-idle-child', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
     const hostChatId = await seedChat(integration, 'Synthetic Idle Host Chat');
     const { run, chatId: childChatId } = await launchAgentRun(
       integration,
