@@ -56,12 +56,14 @@ import {
 import {
 	ActiveTranscriptPresentationState,
 	INITIAL_VISIBLE_MESSAGES,
+	type ChatLoadStatus,
 } from './active-transcript-presentation-state.svelte.js';
 export type {
 	ActiveTranscriptPort,
 	ChatCursor,
 	ChatLoadMessagesOptions,
 	ChatRestoreResult,
+	ChatSnapshotLoadOptions,
 } from './active-transcript-port.js';
 export type { ChatDisplayRow } from './transcript-row-projection.js';
 export { INITIAL_VISIBLE_MESSAGES } from './active-transcript-presentation-state.svelte.js';
@@ -94,6 +96,9 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	readonly transcriptCache: ChatTranscriptCache;
 	pagingRevision = $state(0);
 	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptAppendBatch[] } | null = null;
+	#settledSnapshotState: { loadStatus: ChatLoadStatus; loadError: string | null } | null = null;
+	#snapshotChatId: string | null = null;
+	#errorEpoch = 0;
 	#loadEpoch = 0;
 	#windowNavigationEpoch = 0;
 	#activeWindowNavigationEpoch: number | null = null;
@@ -132,7 +137,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		});
 		this.#snapshots = new TranscriptSnapshotLoader(this, {
 			isCurrentLoad: epoch => epoch === this.#loadEpoch,
-			finishFailedLoad: (chatId, epoch) => this.#finishFailedSnapshotLoad(chatId, epoch),
 			onHistoryUnavailable: (chatId, history) => this.#setUnavailableHistory(chatId, history),
 			onSnapshotResendCandidates: options.onSnapshotResendCandidates,
 			growVisibleWindow: () => this.growExpandedVisibleWindow(),
@@ -333,8 +337,15 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return 'applied';
 	}
 
-	beginSnapshotLoad(): number {
+	beginSnapshotLoad(chatId = this.activeChatId): number {
 		const epoch = this.#beginLoadEpoch();
+		if (this.#commitBuffer?.owner !== 'snapshot') {
+			this.#settledSnapshotState = {
+				loadStatus: this.loadStatus,
+				loadError: this.loadError,
+			};
+		}
+		this.#snapshotChatId = chatId;
 		this.#commitBuffer = { owner: 'snapshot', batches: this.#commitBuffer?.batches ?? [] };
 		this.isLoadingMessages = true;
 		this.loadStatus = 'loading';
@@ -344,8 +355,54 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 
 	abortSnapshotLoad(epoch: number): void {
 		if (epoch !== this.#loadEpoch) return;
-		this.#commitBuffer = null;
+		const chatId = this.#snapshotChatId ?? this.activeChatId;
+		const settled = this.#settledSnapshotState;
+		const buffered = this.#takeBufferedBatches();
+		this.#settledSnapshotState = null;
+		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
+		if (settled) {
+			this.loadStatus = settled.loadStatus;
+			this.loadError = settled.loadError;
+		}
+		if (!chatId) return;
+		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
+			this.transcriptCache.markStale(chatId);
+		}
+	}
+
+	failSnapshotLoad(chatId: string, epoch: number, message: string): boolean {
+		if (!this.#finishFailedSnapshotLoad(chatId, epoch)) return false;
+		if (this.loadStatus !== 'error') this.#errorEpoch += 1;
+		this.loadStatus = 'error';
+		this.loadError = message;
+		return true;
+	}
+
+	get errorEpoch(): number {
+		return this.#errorEpoch;
+	}
+
+	clearReconnectReplayError(transcriptViewId: string, errorEpoch: number): boolean {
+		if (
+			this.isLoadingMessages
+			|| this.loadStatus !== 'error'
+			|| this.transcriptViewId !== transcriptViewId
+			|| this.#errorEpoch !== errorEpoch
+			|| !this.#hasContinuousView(transcriptViewId)
+		) return false;
+		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
+		this.loadError = null;
+		return true;
+	}
+
+	#hasContinuousView(transcriptViewId: string): boolean {
+		if (!this.activeChatId || this.historyState.kind !== 'complete') return false;
+		const cursor = this.transcriptCache.readAppliedCursor(this.activeChatId);
+		return cursor !== null
+			&& !cursor.stale
+			&& cursor.transcriptViewId === transcriptViewId
+			&& cursor.lastOrdinal === this.lastOrdinal;
 	}
 
 	#finishFailedSnapshotLoad(chatId: string, epoch: number): boolean {
@@ -356,8 +413,12 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		}
 
 		const buffered = this.#takeBufferedBatches();
+		this.#settledSnapshotState = null;
+		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
-		this.#replayBufferedBatches(chatId, buffered);
+		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
+			this.transcriptCache.markStale(chatId);
+		}
 		return true;
 	}
 
@@ -432,7 +493,14 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
 		this.loadError = null;
 		this.isLoadingMessages = false;
-		return this.#replayBufferedBatches(chatId, buffered);
+		const result = this.#replayBufferedBatches(chatId, buffered);
+		if (result === 'applied') {
+			this.#settledSnapshotState = null;
+			this.#snapshotChatId = null;
+		} else {
+			this.transcriptCache.markStale(chatId);
+		}
+		return result;
 	}
 
 	loadMessages(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<ChatMessage[]> {
@@ -505,9 +573,12 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.combineMessages = enabled;
 		this.#loadEpoch += 1;
 		if (this.#commitBuffer?.owner === 'snapshot') {
+			const buffered = this.#takeBufferedBatches();
+			this.#settledSnapshotState = null;
+			this.#snapshotChatId = null;
 			this.isLoadingMessages = false;
 			this.loadStatus = this.transcriptViewId ? 'loaded' : 'idle';
-			if (this.#replayBufferedBatches(chatId, this.#takeBufferedBatches()) !== 'applied') {
+			if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
 				this.transcriptCache.markStale(chatId);
 			}
 		}
@@ -542,6 +613,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.#windowNavigationEpoch += 1;
 		this.#pageLoader.suspend();
 		const buffered = this.#takeBufferedBatches();
+		this.#settledSnapshotState = null;
+		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
 		for (const batch of buffered) {
 			if (batch.transcriptViewId !== this.transcriptViewId) return false;
@@ -575,6 +648,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.#loadEpoch += 1;
 		this.#windowNavigationEpoch += 1;
 		this.#commitBuffer = null;
+		this.#settledSnapshotState = null;
+		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
 	}
 

@@ -3,6 +3,7 @@ export type { ConversationPanelRegistration, ConversationPanelPresentationPort, 
 import type {
 	ActiveTranscriptState,
 	ChatLoadMessagesOptions,
+	ChatSnapshotLoadOptions,
 	SharedTranscriptCommit,
 	ActiveTranscriptStateOptions,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
@@ -73,11 +74,12 @@ interface PendingSurfaceTransfer extends StoredRestoreTarget {
 }
 
 interface SnapshotLoad {
-	readonly options: ChatLoadMessagesOptions;
+	options: ChatLoadMessagesOptions;
 	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
-	readonly minimumLimit: number;
-	readonly purpose: ChatLoadMessagesOptions['purpose'];
+	minimumLimit: number;
+	purpose: ChatLoadMessagesOptions['purpose'];
 	readonly promise: Promise<boolean>;
+	controller: AbortController;
 	refreshRequired: boolean;
 }
 
@@ -182,7 +184,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		for (const restore of restores) restore();
 		for (const [chatId, read] of pending) {
 			const replacement = this.#snapshotLoads.get(chatId);
-			if (replacement && read.refreshRequired) replacement.refreshRequired = true;
+			if (replacement && read.refreshRequired) {
+				replacement.refreshRequired = true;
+				this.#clearSnapshotActivation(replacement);
+			}
 			read.resolve(replacement?.promise ?? false);
 		}
 	}
@@ -393,37 +398,72 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		return [...this.#panels.values()].filter((panel) => panel.chatId === chatId);
 	}
 
-	loadChatSnapshot(chatId: string, options: ChatLoadMessagesOptions = {}): Promise<boolean> {
+	loadChatSnapshot(chatId: string, options: ChatSnapshotLoadOptions = {}): Promise<boolean> {
 		if (!this.#findAdmittedPanel(chatId)) return Promise.resolve(false);
 		const minimumLimit = this.#combineMessages ? 0 : options.minimumLimit ?? 0;
 		const loads = this.#snapshotLoads;
 		const pending = loads.get(chatId);
 		if (pending) {
-			const purposeCovered = options.purpose === undefined || pending.purpose === options.purpose;
-			if (pending.minimumLimit >= minimumLimit && purposeCovered) return pending.promise;
-			return pending.promise.then(() => this.loadChatSnapshot(chatId, options));
+			const demandIncreased = this.#mergeSnapshotDemand(pending, options, minimumLimit);
+			if (options.force || demandIncreased) pending.refreshRequired = true;
+			if (options.force) {
+				this.#clearSnapshotActivation(pending);
+				pending.controller.abort();
+			}
+			return pending.promise;
 		}
 		const { promise, resolve, reject } = Promise.withResolvers<boolean>();
 		const operation: SnapshotLoad = {
-			options,
+			options: {
+				...(options.minimumLimit !== undefined ? { minimumLimit: options.minimumLimit } : {}),
+				...(options.purpose !== undefined ? { purpose: options.purpose } : {}),
+			},
 			minimumLimit,
 			purpose: options.purpose,
 			refreshRequired: false,
+			controller: new AbortController(),
 			promise,
 			resolve,
 		};
 		loads.set(chatId, operation);
 		const isCurrent = () => this.#snapshotLoads.get(chatId) === operation;
-		void this.#performChatSnapshotLoad(chatId, options, isCurrent).finally(() => {
+		void this.#performChatSnapshotLoad(chatId, operation, isCurrent).finally(() => {
 			if (loads.get(chatId) === operation) loads.delete(chatId);
 		}).then(resolve, reject);
 		return operation.promise;
 	}
 
+	#mergeSnapshotDemand(
+		pending: SnapshotLoad,
+		options: ChatSnapshotLoadOptions,
+		minimumLimit: number,
+	): boolean {
+		let increased = false;
+		if (minimumLimit > pending.minimumLimit) {
+			pending.minimumLimit = minimumLimit;
+			pending.options = { ...pending.options, minimumLimit };
+			increased = true;
+		}
+		if (options.purpose !== undefined && pending.purpose !== options.purpose) {
+			pending.purpose = options.purpose;
+			pending.options = { ...pending.options, purpose: options.purpose };
+			increased = true;
+		}
+		return increased;
+	}
+
+	#clearSnapshotActivation(pending: SnapshotLoad): void {
+		pending.purpose = undefined;
+		pending.options = { ...pending.options, purpose: undefined };
+	}
+
 	invalidateChatSnapshot(chatId: string): void {
 		this.options.cache.invalidateSnapshotReads(chatId);
 		const pending = this.#snapshotLoads.get(chatId);
-		if (pending) pending.refreshRequired = true;
+		if (!pending) return;
+		pending.refreshRequired = true;
+		this.#clearSnapshotActivation(pending);
+		pending.controller.abort();
 	}
 
 	async #waitForChatSnapshot(chatId: string, signal: AbortSignal): Promise<void> {
@@ -438,7 +478,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 
 	async #performChatSnapshotLoad(
 		chatId: string,
-		options: ChatLoadMessagesOptions,
+		operation: SnapshotLoad,
 		isCurrent: () => boolean,
 		retryAfterLoaderRemoval = true,
 		recoveringContinuity = false,
@@ -450,8 +490,13 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const loader = this.#findAdmittedPanel(chatId);
 		if (!loader) return incomplete();
 		const handoffs = new Map(this.panelsForChat(chatId).map(panel => [panel, panel.transcript.snapshotHandoffGuard()]));
-		let readOptions = options;
 		for (;;) {
+			const controller = new AbortController();
+			operation.controller = controller;
+			const readOptions: ChatLoadMessagesOptions = {
+				...operation.options,
+				signal: controller.signal,
+			};
 			try {
 				if (this.options.loadTranscriptSnapshot) {
 					await this.options.loadTranscriptSnapshot(loader.transcript, chatId, readOptions);
@@ -461,21 +506,19 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			} catch (error) {
 				if (!isCurrent()) return false;
 				const canRetryRemovedLoader = retryAfterLoaderRemoval && this.#panels.get(loader.surfaceId) !== loader;
-				if (!this.#snapshotLoads.get(chatId)?.refreshRequired && !canRetryRemovedLoader) throw error;
+				if (!operation.refreshRequired && !canRetryRemovedLoader) throw error;
 			}
 			if (!isCurrent()) return false;
-			const pending = this.#snapshotLoads.get(chatId)!;
-			const refreshRequired = pending.refreshRequired;
+			const refreshRequired = operation.refreshRequired;
 			if (refreshRequired) {
-				pending.refreshRequired = false;
+				operation.refreshRequired = false;
 				recoveringContinuity = true;
 				this.markChatStale(chatId);
-				readOptions = { ...options, purpose: undefined };
 			}
 			const loaderWasRemoved = this.#panels.get(loader.surfaceId) !== loader;
 			if (loaderWasRemoved) {
 				return retryAfterLoaderRemoval
-					? this.#performChatSnapshotLoad(chatId, readOptions, isCurrent, false, recoveringContinuity)
+					? this.#performChatSnapshotLoad(chatId, operation, isCurrent, false, recoveringContinuity)
 					: incomplete();
 			}
 			if (!refreshRequired) break;
@@ -574,7 +617,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			this.#discardHiddenPanels(batch.chatId);
 			this.#inactiveWindows.removeChat(batch.chatId);
 			const pending = this.#snapshotLoads.get(batch.chatId);
-			if (pending) pending.refreshRequired = true;
+			if (pending) {
+				pending.refreshRequired = true;
+				this.#clearSnapshotActivation(pending);
+			}
 			return { kind: 'chat-recovery-required', outcome };
 		}
 		const overlayMutation = this.options.overlays.applyCommittedBatch(batch);

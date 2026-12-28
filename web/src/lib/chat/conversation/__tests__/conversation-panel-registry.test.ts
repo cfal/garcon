@@ -53,6 +53,7 @@ function presentation(
 
 function fixture(
 	options: {
+		cache?: ChatTranscriptCache;
 		maxHiddenEntries?: number;
 		combineMessages?: boolean;
 		loadTranscriptSnapshot?: (
@@ -64,7 +65,7 @@ function fixture(
 			getSelectedChatId?: () => string | null;
 	} = {},
 ) {
-	const cache = new ChatTranscriptCache({
+	const cache = options.cache ?? new ChatTranscriptCache({
 		limit: 100,
 		maxHiddenEntries: options.maxHiddenEntries,
 		persistenceDelayMs: 60_000,
@@ -98,6 +99,48 @@ function fixture(
 
 function seed(cache: ChatTranscriptCache, chatId = 'chat-1'): void {
 	cache.replace(chatId, 'view-1', [message(1)], 1, null);
+}
+
+interface ControlledSnapshotAttempt {
+	readonly options: ChatLoadMessagesOptions;
+	succeed(): void;
+	fail(error: unknown): void;
+}
+
+function controlledSnapshotLoader(cache: ChatTranscriptCache) {
+	const attempts: ControlledSnapshotAttempt[] = [];
+	const loadTranscriptSnapshot = (
+		transcript: ActiveTranscriptState,
+		chatId: string,
+		options: ChatLoadMessagesOptions,
+	): Promise<void> => new Promise((resolve, reject) => {
+		const signal = options.signal;
+		if (!signal) {
+			reject(new Error('Expected a per-attempt abort signal'));
+			return;
+		}
+		let settled = false;
+		const finish = (action: () => void) => {
+			if (settled) return;
+			settled = true;
+			signal.removeEventListener('abort', aborted);
+			action();
+		};
+		const aborted = () => finish(() => reject(signal.reason));
+		const attempt: ControlledSnapshotAttempt = {
+			options,
+			succeed: () => finish(() => {
+				seed(cache, chatId);
+				transcript.installCachedSnapshot(chatId);
+				resolve();
+			}),
+			fail: (error) => finish(() => reject(error)),
+		};
+		attempts.push(attempt);
+		signal.addEventListener('abort', aborted, { once: true });
+		if (signal.aborted) aborted();
+	});
+	return { attempts, loadTranscriptSnapshot };
 }
 
 function port(
@@ -1095,7 +1138,7 @@ describe('ConversationPanelRegistry', () => {
 			async (transcript, chatId: string, options: ChatLoadMessagesOptions) => {
 				transcript.transcriptCache.replace(chatId, 'view-1', [message(1)], 1, null);
 				transcript.installCachedSnapshot(chatId);
-				expect(options).toEqual({});
+				expect(options).toEqual({ signal: expect.any(AbortSignal) });
 			},
 		);
 		const { cache, registry } = fixture({ loadTranscriptSnapshot });
@@ -1123,7 +1166,9 @@ describe('ConversationPanelRegistry', () => {
 			expect(left.transcript.entries.map((entry) => entry.ordinal)).toEqual([1]);
 			expect(right.transcript.entries.map((entry) => entry.ordinal)).toEqual([1]);
 		});
-		expect(loadTranscriptSnapshot).toHaveBeenCalledWith(left.transcript, 'chat-1', {});
+		expect(loadTranscriptSnapshot).toHaveBeenCalledWith(left.transcript, 'chat-1', {
+			signal: expect.any(AbortSignal),
+		});
 		expect(left.scroll.isPinnedToBottom).toBe(false);
 		expect(right.scroll.isPinnedToBottom).toBe(true);
 		registry.destroy();
@@ -1174,7 +1219,10 @@ describe('ConversationPanelRegistry', () => {
 			expect(retained.transcript.entries.map((entry) => entry.ordinal)).toEqual([1]);
 		});
 		expect(registry.panel('chat-view:window-right')).toBe(retained);
-		expect(loadTranscriptSnapshot.mock.calls.map((call) => call[2])).toEqual([{}, {}]);
+		expect(loadTranscriptSnapshot.mock.calls.map((call) => call[2])).toEqual([
+			{ signal: expect.any(AbortSignal) },
+			{ signal: expect.any(AbortSignal) },
+		]);
 		registry.destroy();
 		cache.flush();
 	});
@@ -1225,6 +1273,79 @@ describe('ConversationPanelRegistry', () => {
 			expect(registry.panel('chat-view:window-left')?.transcript.entries).toHaveLength(1);
 			expect(registry.panel('chat-view:window-right')?.transcript.entries).toHaveLength(1);
 		});
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('forces one shared retry operation by aborting the active attempt and carrying merged demand', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const initial = registry.loadChatSnapshot('chat-1', { minimumLimit: 1, purpose: 'activation' });
+		const waiter = registry.loadChatSnapshot('chat-1', { minimumLimit: 1 });
+		const retry = registry.loadChatSnapshot('chat-1', {
+			minimumLimit: 2,
+			purpose: 'activation',
+			force: true,
+		});
+
+		expect(waiter).toBe(initial);
+		expect(retry).toBe(initial);
+		expect(attempts[0]?.options.signal?.aborted).toBe(true);
+		await vi.waitFor(() => expect(attempts).toHaveLength(2));
+		expect(attempts[1]?.options.minimumLimit).toBe(2);
+		expect(attempts[1]?.options.purpose).toBeUndefined();
+		expect(attempts[1]?.options.signal?.aborted).toBe(false);
+		attempts[1]?.succeed();
+
+		await expect(Promise.all([initial, waiter, retry])).resolves.toEqual([true, true, true]);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('aborts an invalidated activation and refreshes its shared waiters with an ordinary read', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const initial = registry.loadChatSnapshot('chat-1', { minimumLimit: 1, purpose: 'activation' });
+
+		registry.invalidateChatSnapshot('chat-1');
+		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 2 });
+
+		expect(stronger).toBe(initial);
+		expect(attempts[0]?.options.signal?.aborted).toBe(true);
+		await vi.waitFor(() => expect(attempts).toHaveLength(2));
+		expect(attempts[1]?.options.minimumLimit).toBe(2);
+		expect(attempts[1]?.options.purpose).toBeUndefined();
+		attempts[1]?.succeed();
+
+		await expect(Promise.all([initial, stronger])).resolves.toEqual([true, true]);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('keeps stronger chained demand when the earlier attempt rejects', async () => {
+		const cache = new ChatTranscriptCache({ limit: 100, persistenceDelayMs: 60_000 });
+		const { attempts, loadTranscriptSnapshot } = controlledSnapshotLoader(cache);
+		const { registry } = fixture({ cache, loadTranscriptSnapshot });
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const initial = registry.loadChatSnapshot('chat-1', { minimumLimit: 1 });
+		const stronger = registry.loadChatSnapshot('chat-1', { minimumLimit: 2, purpose: 'activation' });
+
+		expect(stronger).toBe(initial);
+		expect(attempts[0]?.options.signal?.aborted).toBe(false);
+		attempts[0]?.fail(new Error('earlier attempt failed'));
+		await vi.waitFor(() => expect(attempts).toHaveLength(2));
+		expect(attempts[1]?.options.minimumLimit).toBe(2);
+		expect(attempts[1]?.options.purpose).toBe('activation');
+		attempts[1]?.succeed();
+
+		await expect(Promise.all([initial, stronger])).resolves.toEqual([true, true]);
 		registry.destroy();
 		cache.flush();
 	});
@@ -1313,7 +1434,7 @@ describe('ConversationPanelRegistry', () => {
 		registry.invalidateChatSnapshot('chat-1');
 		registry.setCombineMessages(true);
 		await expect(load).resolves.toBe(true);
-		expect(requests.map(request => request.purpose)).toEqual(['activation', 'activation', undefined]);
+		expect(requests.map(request => request.purpose)).toEqual(['activation', undefined, undefined]);
 		held.resolve();
 		registry.destroy();
 		cache.flush();
@@ -1369,13 +1490,17 @@ describe('ConversationPanelRegistry', () => {
 		});
 
 		await vi.waitFor(() => expect(loadTranscriptSnapshot).toHaveBeenCalledOnce());
-		expect(loadTranscriptSnapshot.mock.calls[0]?.[2]).toEqual({ minimumLimit: 100 });
+		expect(loadTranscriptSnapshot.mock.calls[0]?.[2]).toEqual({
+			minimumLimit: 100,
+			signal: expect.any(AbortSignal),
+		});
 		loading.resolve();
 		await expect(selectedLoad).resolves.toHaveLength(1);
 		expect(loadTranscriptSnapshot).toHaveBeenCalledTimes(2);
 		expect(loadTranscriptSnapshot.mock.calls[1]?.[2]).toEqual({
 			minimumLimit: 100,
 			purpose: 'activation',
+			signal: expect.any(AbortSignal),
 		});
 
 		expect(registry.panel('chat-view:window-left')?.transcript.transcriptViewId).toBe('view-2');

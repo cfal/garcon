@@ -23,6 +23,15 @@ import type {
 	TranscriptBufferedBatch,
 	TranscriptReplayApplyResult,
 } from '$lib/chat/transcript/transcript-reconnect-replay.js';
+import type {
+	ActiveTranscriptState,
+	ChatSnapshotLoadOptions,
+} from '$lib/chat/transcript/active-transcript-state.svelte.js';
+
+interface ReconnectPanel {
+	readonly transcript: Pick<ActiveTranscriptState,
+		'clearReconnectReplayError' | 'errorEpoch' | 'loadStatus' | 'transcriptViewId'>;
+}
 
 interface ReconnectWsPort {
 	isConnected: boolean;
@@ -36,11 +45,11 @@ export interface ReconnectPanelRegistryPort {
 	readonly transcriptCache: Pick<ChatTranscriptCache,
 		'readAppliedCursor' | 'markValidated' | 'markStaleExcept' | 'trackReplayValidation'>;
 	visibleChatIds(): readonly string[];
-	panelsForChat(chatId: string): readonly unknown[];
+	panelsForChat(chatId: string): readonly ReconnectPanel[];
 	hasInactiveWindow(chatId: string): boolean;
 	markChatStale(chatId: string): void;
 	handleViewReplacement(chatId: string): void;
-	loadChatSnapshot(chatId: string): Promise<boolean>;
+	loadChatSnapshot(chatId: string, options?: ChatSnapshotLoadOptions): Promise<boolean>;
 	invalidateChatSnapshot(chatId: string): void;
 	beginReconnectReplay(chatId: string, transcriptViewId: string): number;
 	applyReconnectReplayPage(
@@ -96,6 +105,12 @@ interface TranscriptReplayInput {
 	readonly afterOrdinal: number;
 	readonly isCurrent: () => boolean;
 	readonly apply: (message: ChatSubscribedMessage) => Promise<boolean | void> | boolean | void;
+}
+
+interface ReplayErrorCapture {
+	readonly panel: ReconnectPanel;
+	readonly transcriptViewId: string;
+	readonly errorEpoch: number;
 }
 
 export class ChatReconnectCoordinator {
@@ -225,6 +240,7 @@ export class ChatReconnectCoordinator {
 		}
 		const replayToken = panels.beginReconnectReplay(chatId, cursor.transcriptViewId);
 		const validation = panels.transcriptCache.trackReplayValidation(chatId);
+		const erroredPanels = this.#captureReplayErrors(chatId);
 		try {
 			const message = await this.#replayTranscript({
 				chatId,
@@ -253,6 +269,12 @@ export class ChatReconnectCoordinator {
 				return;
 			}
 			panels.transcriptCache.markValidated(chatId);
+			for (const captured of erroredPanels) {
+				captured.panel.transcript.clearReconnectReplayError(
+					captured.transcriptViewId,
+					captured.errorEpoch,
+				);
+			}
 		} catch {
 			panels.abortReconnectReplay(replayToken, chatId);
 			if (epoch === this.#reconnectEpoch) await this.#loadRenderedSnapshot(chatId, epoch);
@@ -260,6 +282,20 @@ export class ChatReconnectCoordinator {
 			validation.release();
 			panels.abortReconnectReplay(replayToken, chatId);
 		}
+	}
+
+	#captureReplayErrors(chatId: string): ReplayErrorCapture[] {
+		const captured: ReplayErrorCapture[] = [];
+		for (const panel of this.options.panels.panelsForChat(chatId)) {
+			const { transcript } = panel;
+			if (transcript.loadStatus !== 'error') continue;
+			captured.push({
+				panel,
+				transcriptViewId: transcript.transcriptViewId,
+				errorEpoch: transcript.errorEpoch,
+			});
+		}
+		return captured;
 	}
 
 	#cacheReachedReplayFrontier(chatId: string, transcriptViewId: string, throughOrdinal: number): boolean {
@@ -274,7 +310,7 @@ export class ChatReconnectCoordinator {
 		if (epoch !== this.#reconnectEpoch) return;
 		panels.invalidateChatSnapshot(chatId);
 		try {
-			await panels.loadChatSnapshot(chatId);
+			await panels.loadChatSnapshot(chatId, { force: true });
 		} catch {
 			if (epoch === this.#reconnectEpoch) panels.markChatStale(chatId);
 		}

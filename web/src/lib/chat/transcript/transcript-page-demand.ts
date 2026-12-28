@@ -41,6 +41,7 @@ type Failure =
 interface Demand {
 	request: PageRequest;
 	isCurrent(): boolean;
+	signal?: AbortSignal;
 	throughOrdinal?: number;
 	knownHeads?: readonly ChatCursor[];
 	isDisjoint?: (page: TranscriptPage) => boolean;
@@ -94,15 +95,22 @@ function forwardRequest(
 	return { chatId, transcriptViewId, limit, beforeOrdinal: after + limit + 1 };
 }
 
+function fetchPage(request: PageRequest, signal?: AbortSignal) {
+	if ('anchorsRemaining' in request) {
+		return signal
+			? getCombinedChatMessages(request, { signal })
+			: getCombinedChatMessages(request);
+	}
+	return signal ? getChatMessages(request, { signal }) : getChatMessages(request);
+}
+
 async function readPage(request: PageRequest, options: Demand): Promise<
 	Failure | { kind: 'complete'; page: CompletePage | TranscriptAnchorPage }
 > {
 	const anchored = 'anchorsRemaining' in request;
 	try {
-		const page = anchored
-			? await getCombinedChatMessages(request)
-			: await getChatMessages(request);
-		if (!options.isCurrent()) return { kind: 'invalidated' };
+		const page = await fetchPage(request, options.signal);
+		if (options.signal?.aborted || !options.isCurrent()) return { kind: 'invalidated' };
 		if (page.transcriptViewId === undefined) return { kind: 'unavailable', response: page };
 		if (request.transcriptViewId && page.transcriptViewId !== request.transcriptViewId) {
 			return { kind: 'view-changed' };
@@ -113,7 +121,8 @@ async function readPage(request: PageRequest, options: Demand): Promise<
 		}
 		return { kind: 'complete', page };
 	} catch (error) {
-		if (anchored && !options.isCurrent()) return { kind: 'invalidated' };
+		if (options.signal?.aborted) throw error;
+		if (!options.isCurrent()) return { kind: 'invalidated' };
 		if (error instanceof ApiError) {
 			if (error.errorCode === 'STALE_TRANSCRIPT_VIEW') return { kind: 'view-changed' };
 			if (anchored && error.errorCode === 'TRANSCRIPT_CURSOR_AHEAD') {
@@ -188,8 +197,9 @@ function validateVisiblePage(chunk: CompletePage, request: PageRequest, options:
 export async function loadTranscriptPageDemand(options: Demand): Promise<DemandResult> {
 	let request = options.request;
 	let accumulated: WindowPage | undefined;
-	while (options.isCurrent()) {
+	while (!options.signal?.aborted && options.isCurrent()) {
 		const result = await readPage(request, options);
+		if (options.signal?.aborted) throw options.signal.reason;
 		if (!options.isCurrent()) return { kind: 'invalidated' };
 		if (result.kind !== 'complete') return result;
 		const chunk = result.page;
@@ -213,6 +223,7 @@ export async function loadTranscriptPageDemand(options: Demand): Promise<DemandR
 			request = next;
 		}
 	}
+	if (options.signal?.aborted) throw options.signal.reason;
 	return { kind: 'invalidated' };
 }
 

@@ -16,6 +16,7 @@ import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage, UserMes
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { WsMessageConsumer } from '$lib/ws/connection-types.js';
 import type { CompleteChatHistoryResponse, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
+import type { TranscriptReplayApplyResult } from '$lib/chat/transcript/transcript-reconnect-replay.js';
 import * as chatsApi from '$lib/api/chats.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
@@ -206,6 +207,13 @@ function createReconnectDeps(
 	const selectedChatId = options.selectedChatId ?? 'chat-1';
 	let selectedCursor = { transcriptViewId: 'generation-selected', lastOrdinal: 2 };
 	const backgroundApplied = new Map((options.backgroundCursors ?? []).map(cursor => [cursor.chatId, cursor]));
+	const renderedTranscript = {
+		loadStatus: 'idle' as 'idle' | 'error',
+		transcriptViewId: selectedCursor.transcriptViewId,
+		errorEpoch: 0,
+		clearReconnectReplayError: vi.fn((_transcriptViewId: string, _errorEpoch: number) => false),
+	};
+	const renderedPanel = { transcript: renderedTranscript };
 	let reconnectReplayToken = 0;
 	const sendRequest = vi.fn(async (request: object) => {
 		if (!('type' in request)) throw new Error('Request is missing a type');
@@ -231,6 +239,7 @@ function createReconnectDeps(
 			lastOrdinal: number,
 		) => {
 			selectedCursor = { transcriptViewId, lastOrdinal };
+			renderedTranscript.transcriptViewId = transcriptViewId;
 			backgroundApplied.set(chatId, { chatId, transcriptViewId, lastOrdinal });
 			return 'applied' as const;
 		},
@@ -252,7 +261,7 @@ function createReconnectDeps(
 				_resendCandidates: ResendCandidate[],
 			) => applyMessages(chatId, transcriptViewId, messages, firstOrdinal, lastOrdinal),
 		),
-		finishReconnectReplay: vi.fn((_token: number, _chatId: string) => 'applied' as const),
+		finishReconnectReplay: vi.fn((_token: number, _chatId: string): TranscriptReplayApplyResult => 'applied'),
 		abortReconnectReplay: vi.fn((_token: number) => undefined),
 		loadMessages: vi.fn(async (_chatId: string) => []),
 		transcriptCache: {
@@ -299,7 +308,7 @@ function createReconnectDeps(
 			trackReplayValidation: vi.fn<ChatTranscriptCache['trackReplayValidation']>(() => ({ isCurrent: () => true, release: vi.fn() })),
 		},
 		visibleChatIds: vi.fn(() => (sessions.selectedChatId ? [sessions.selectedChatId] : [])),
-		panelsForChat: vi.fn((chatId: string) => (chatId === sessions.selectedChatId ? [{}] : [])),
+		panelsForChat: vi.fn((chatId: string) => (chatId === sessions.selectedChatId ? [renderedPanel] : [])),
 		hasInactiveWindow: vi.fn((_chatId: string) => false),
 		discardFullscreenHiddenPanels: vi.fn(),
 		clearResendExclusionsAfterRestart: vi.fn(),
@@ -394,7 +403,7 @@ function createReconnectDeps(
 			return true;
 		}),
 	} satisfies ChatReconnectCoordinatorOptions;
-	return { ...deps, chatState, sendRequest };
+	return { ...deps, chatState, sendRequest, renderedTranscript };
 }
 
 function clearConnectionCalls(deps: ReturnType<typeof createReconnectDeps>): void {
@@ -484,6 +493,120 @@ function snapshotRecoveryFixture(messageCount: number) {
 }
 
 describe('ChatReconnectCoordinator', () => {
+	it.each([
+		{ name: 'zero-delta', messages: [] },
+		{ name: 'non-empty', messages: [messageJson(3, 'replayed row')] },
+	])('clears a captured transient panel error after validated $name replay', async ({ messages }) => {
+		const deps = createReconnectDeps({
+			subscribeResponses: {
+				'chat-1': deltaResponse('chat-1', 'generation-selected', messages),
+			},
+		});
+		deps.renderedTranscript.loadStatus = 'error';
+		deps.renderedTranscript.errorEpoch = 7;
+		deps.renderedTranscript.clearReconnectReplayError.mockImplementation((viewId, errorEpoch) => {
+			if (viewId !== deps.renderedTranscript.transcriptViewId || errorEpoch !== deps.renderedTranscript.errorEpoch) {
+				return false;
+			}
+			deps.renderedTranscript.loadStatus = 'idle';
+			return true;
+		});
+
+		await reconnectAfterFirstConnection(deps);
+
+		expect(deps.renderedTranscript.clearReconnectReplayError).toHaveBeenCalledExactlyOnceWith(
+			'generation-selected',
+			7,
+		);
+		expect(deps.renderedTranscript.loadStatus).toBe('idle');
+	});
+
+	it.each([
+		{ name: 'zero-delta', messages: [] },
+		{ name: 'non-empty', messages: [messageJson(2, 'replayed row')] },
+	])('clears a real errored transcript only after validated $name replay', async ({ messages }) => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockResolvedValue(page(1));
+		const deps = createReconnectDeps();
+		deps.sendRequest.mockImplementation(async request => {
+			if ('type' in request && request.type === 'chat-subscribe') {
+				return deltaResponse('chat-1', 'generation-selected', messages, 1);
+			}
+			return reconnectStateResponse();
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor]);
+			await panels.loadChatSnapshot('chat-1');
+			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
+			const failedEpoch = transcript.beginSnapshotLoad();
+			transcript.failSnapshotLoad('chat-1', failedEpoch, 'transient read failure');
+			const errorEpoch = transcript.errorEpoch;
+			const clearError = vi.spyOn(transcript, 'clearReconnectReplayError');
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			await coordinator.handleConnectionState(true);
+
+			expect(clearError).toHaveBeenCalledExactlyOnceWith('generation-selected', errorEpoch);
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+			expect(transcript.errorEpoch).toBe(errorEpoch);
+			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
+			expect(read).toHaveBeenCalledOnce();
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
+	it.each(['gap-detected', 'view-changed'] as const)('preserves a transient panel error when replay ends with %s', async outcome => {
+		const deps = createReconnectDeps();
+		deps.renderedTranscript.loadStatus = 'error';
+		deps.renderedTranscript.errorEpoch = 3;
+		deps.panels.finishReconnectReplay.mockReturnValue(outcome);
+
+		await reconnectAfterFirstConnection(deps);
+
+		expect(deps.renderedTranscript.clearReconnectReplayError).not.toHaveBeenCalled();
+		expect(deps.renderedTranscript.loadStatus).toBe('error');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
+	});
+
+	it('does not clear a newer error epoch after the captured replay settles', async () => {
+		const replay = Promise.withResolvers<Record<string, unknown>>();
+		const deps = createReconnectDeps();
+		deps.sendRequest.mockImplementation(async request => {
+			if ('type' in request && request.type === 'chat-subscribe') return replay.promise;
+			return reconnectStateResponse();
+		});
+		deps.renderedTranscript.loadStatus = 'error';
+		deps.renderedTranscript.errorEpoch = 4;
+		deps.renderedTranscript.clearReconnectReplayError.mockImplementation((viewId, errorEpoch) => {
+			return viewId === deps.renderedTranscript.transcriptViewId
+				&& errorEpoch === deps.renderedTranscript.errorEpoch;
+		});
+		const coordinator = new ChatReconnectCoordinator(deps);
+		await coordinator.handleConnectionState(true);
+		clearConnectionCalls(deps);
+		await coordinator.handleConnectionState(false);
+		const reconnect = coordinator.handleConnectionState(true);
+		await flushUntil(() => deps.sendRequest.mock.calls.some(([request]) =>
+			'type' in request && request.type === 'chat-subscribe'));
+		deps.renderedTranscript.errorEpoch = 5;
+		replay.resolve(deltaResponse('chat-1'));
+
+		await reconnect;
+
+		expect(deps.renderedTranscript.clearReconnectReplayError).toHaveBeenCalledExactlyOnceWith(
+			'generation-selected',
+			4,
+		);
+		expect(deps.renderedTranscript.loadStatus).toBe('error');
+	});
+
 	it.each([
 		{ name: 'preserves', nextInstance: 'original', actionable: false },
 		{ name: 'clears', nextInstance: 'successor', actionable: true },
@@ -894,7 +1017,7 @@ describe('ChatReconnectCoordinator', () => {
 		await coordinator.handleConnectionState(true);
 
 		expect(loadChatSnapshot).toHaveBeenCalledOnce();
-		expect(loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(markValidated).not.toHaveBeenCalled();
 		panels.destroy();
 		cache.flush();
@@ -1866,7 +1989,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(deps.chatState.transcriptCache.markValidated).not.toHaveBeenCalled();
 	});
 
@@ -1880,7 +2003,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(deps.chatState.transcriptCache.markValidated).not.toHaveBeenCalled();
 	});
 
@@ -2015,7 +2138,7 @@ describe('ChatReconnectCoordinator', () => {
 		expect(deps.chatState.applyMessages.mock.calls[0]?.[2]).toEqual([
 			expect.objectContaining({ ordinal: 3 }),
 		]);
-		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 	});
 
 	it('[TLV5-REPLAY.07-WEB-UNIT-01] discards a partial rendered replay when its transcript view is replaced', async () => {
@@ -2123,7 +2246,7 @@ describe('ChatReconnectCoordinator', () => {
 		await reconnect;
 
 		expect(loadChatSnapshot).toHaveBeenCalledOnce();
-		expect(loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(markValidated).not.toHaveBeenCalled();
 		expect(baseDeps.conversationUi.setTransientFeedFromSnapshot).not.toHaveBeenCalled();
 		expect(
@@ -2559,7 +2682,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(deps.chatState.transcriptCache.markValidated).not.toHaveBeenCalled();
 		expect(deps.chatState.applyMessages).not.toHaveBeenCalled();
 	});
@@ -2573,7 +2696,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1');
+		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
 		expect(deps.chatState.transcriptCache.markValidated).not.toHaveBeenCalled();
 		expect(deps.chatState.applyMessages).not.toHaveBeenCalled();
 	});
