@@ -47,11 +47,9 @@ impl DataStore {
     }
 
     async fn path(&self, id: &str, create: bool) -> Result<PathBuf> {
-        let directory = match super::files::folder(&self.catalog_path, id, create).await? {
-            Some(directory) => directory,
-            None if !create => self.catalog_path.with_file_name("preambles").join(id),
-            None => return Err(invalid("The preamble folder is unavailable.").into()),
-        };
+        let directory = super::files::folder(&self.catalog_path, id, create)
+            .await?
+            .unwrap_or_else(|| super::files::folder_path(&self.catalog_path, id));
         Ok(directory.join("data.json"))
     }
 }

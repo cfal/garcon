@@ -2146,7 +2146,7 @@
 	"preambles_restore_built_in": "Restore built-in preambles",
 	"preambles_restore_none": "No deleted or edited built-in preambles to restore.",
 	"preambles_restore_title": "Restore built-in preambles",
-	"preambles_restore_description": "Choose which shipped preambles to restore. Deleted entries return switched off with their shipped scope. Edited entries lose their edited title and text; their other settings stay.",
+	"preambles_restore_description": "Choose which shipped preambles to restore. Deleted entries return switched off with their shipped scope. Edited entries return to their shipped title, snippet name and text. Their other settings stay.",
 	"preambles_restore_deleted": "Deleted",
 	"preambles_restore_edited": "Edited",
 	"preambles_restore_confirm": "Restore selected",

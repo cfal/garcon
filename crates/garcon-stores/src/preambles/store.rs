@@ -73,6 +73,34 @@ impl Default for PreamblesFile {
 }
 
 impl PreamblesFile {
+    fn retired_ids(&self) -> (&[String], &[String]) {
+        self.retired_preamble_ids
+            .split_at(self.legacy_retired_count.unwrap_or_default())
+    }
+
+    fn restore_id(&mut self, id: &str) {
+        if let Some(index) = self.retired_preamble_ids.iter().position(|item| item == id) {
+            self.retired_preamble_ids.remove(index);
+            if let Some(count) = self.legacy_retired_count
+                && index < count
+            {
+                self.legacy_retired_count = (count > 1).then_some(count - 1);
+            }
+        }
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        if let Some(reason) = &self.read_only {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+                reason.clone(),
+                503,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     fn freeze(&mut self, reason: String) {
         use garcon_base::log::{Logger, create_logger};
         create_logger("preambles").warn(&reason);
@@ -529,9 +557,7 @@ impl PreambleStore {
                 created_at: timestamp.clone(),
                 updated_at: timestamp.clone(),
             })?;
-            if super::bundled::is_shipped_id(&preamble.id) {
-                super::bundled::mark_built_in(&mut preamble);
-            }
+            super::bundled::mark_built_in(&mut preamble);
             normalized.push(preamble);
         }
 
@@ -567,7 +593,6 @@ impl PreambleStore {
                 for entry in &mut file.preambles {
                     if super::bundled::needs_builtin_upgrade(entry) {
                         super::bundled::mark_built_in(entry);
-                        file.broken.remove(&entry.id);
                     }
                 }
                 file.preambles.extend(normalized);
@@ -652,9 +677,6 @@ impl PreambleStore {
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
             current.built_in = super::bundled::matches_shipped_definition(&id, &definition);
             current.definition = definition;
-            if current.built_in {
-                super::bundled::mark_built_in(current);
-            }
             file.broken.remove(&id);
             Ok(())
         })
@@ -699,18 +721,9 @@ impl PreambleStore {
         expected_revision: u64,
         retain: RetainReferences,
     ) -> Result<()> {
-        let count = ids.len();
-        let selected: HashSet<String> = ids.into_iter().collect();
         let (catalog_guard, file) = self.catalog.acquire_revision(expected_revision).await?;
-        if let Some(reason) = file.read_only.clone() {
-            return Err(PreambleDomainError::new(
-                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-                reason,
-                503,
-            )
-            .into());
-        }
-        if selected.is_empty() || selected.len() != count {
+        file.check_writable()?;
+        if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
                 "Preambles to restore must be unique and nonempty",
@@ -721,9 +734,9 @@ impl PreambleStore {
         let candidates: Vec<_> =
             super::bundled::restorable(&file.preambles, &file.retired_preamble_ids)
                 .into_iter()
-                .filter(|entry| selected.contains(entry.id.as_str()))
+                .filter(|entry| ids.contains(&entry.id))
                 .collect();
-        if candidates.len() != selected.len() {
+        if candidates.len() != ids.len() {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
                 "A preamble to restore is not deleted or edited",
@@ -731,66 +744,44 @@ impl PreambleStore {
             )
             .into());
         }
-        let legacy = file
-            .retired_preamble_ids
-            .iter()
-            .take(file.legacy_retired_count.unwrap_or_default())
-            .cloned()
-            .collect::<HashSet<_>>();
+        let (legacy, _) = file.retired_ids();
         drop(catalog_guard);
-        for candidate in &candidates {
-            if !candidate.deleted {
-                continue;
-            }
-            if !legacy.contains(&candidate.id)
-                && let Err(error) = files::retire(&self.path, &candidate.id).await
-            {
-                return Err(PreambleDomainError::new(
+        for candidate in candidates.iter().filter(|entry| entry.deleted) {
+            let id = &candidate.id;
+            let failure = |detail: String| {
+                PreambleDomainError::new(
                     PreambleErrorCode::VALIDATION_FAILED,
                     format!(
-                        "Preamble folder could not be removed: {} ({error})",
-                        files::folder_path(&self.path, &candidate.id).display()
+                        "Preamble folder could not be removed: {}{detail}",
+                        files::folder_path(&self.path, id).display()
                     ),
                     409,
                 )
-                .into());
+            };
+            if !legacy.contains(id) {
+                files::retire(&self.path, id)
+                    .await
+                    .map_err(|error| failure(format!(" ({error})")))?;
             }
-            if let Some(folder) = files::folder(&self.path, &candidate.id, false).await? {
-                return Err(PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    format!("Preamble folder could not be removed: {}", folder.display()),
-                    409,
-                )
-                .into());
+            if files::folder(&self.path, id, false).await?.is_some() {
+                return Err(failure(String::new()).into());
             }
         }
         files::sync_root(&self.path).await?;
         self.mutate(expected_revision, Some(retain), move |file| {
             for candidate in candidates {
-                let Some(bundle) = super::bundled::shipped_definition(&candidate.id) else {
-                    return Err("Missing shipped preamble definition".into());
-                };
                 if candidate.deleted {
-                    if let Some(index) = file
-                        .retired_preamble_ids
-                        .iter()
-                        .position(|id| id == &candidate.id)
-                    {
-                        file.retired_preamble_ids.remove(index);
-                        if let Some(count) = file.legacy_retired_count
-                            && index < count
-                        {
-                            file.legacy_retired_count = (count > 1).then_some(count - 1);
-                        }
-                    }
+                    let bundle = super::bundled::shipped_definition(&candidate.id)
+                        .ok_or("Missing shipped preamble definition")?;
+                    file.restore_id(&candidate.id);
                     file.assert_create_bounds()?;
-                    let entry = super::bundled::make_built_in(
-                        candidate.id.clone(),
-                        bundle.definition.clone(),
-                        created_at.clone(),
-                        created_at.clone(),
-                    );
-                    file.preambles.push(entry);
+                    file.preambles.push(Preamble {
+                        id: candidate.id,
+                        built_in: true,
+                        definition: bundle.definition.clone(),
+                        created_at: created_at.clone(),
+                        updated_at: created_at.clone(),
+                    });
                 } else {
                     let current = file
                         .preambles
@@ -867,14 +858,7 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
-        if let Some(reason) = self.read_only_reason() {
-            return Err(PreambleDomainError::new(
-                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-                reason,
-                503,
-            )
-            .into());
-        }
+        self.catalog.with_state(PreamblesFile::check_writable)?;
         let store = Rc::clone(self);
         self.catalog
             .mutate_with_retention(

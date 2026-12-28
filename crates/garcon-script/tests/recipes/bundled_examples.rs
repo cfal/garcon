@@ -132,25 +132,21 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
             if name != "garcon-amp" || !group.exports.is_empty() {
                 assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
             }
-            if name == "garcon-schedule" {
-                assert_eq!(group.guidance.matches("{{").count(), 1);
-                assert!(group.guidance.contains(r"\{{chat_id}}"));
-            } else if name == "garcon-captain" {
-                assert!(group.guidance.contains("{{chat_id}}"));
-                assert!(group.guidance.contains("{{current_date}}"));
-            } else {
-                assert!(!group.guidance.contains("{{"), "{name}");
+            let mut rendered = render_preamble_content(&group.guidance, &values).unwrap();
+            match name {
+                "garcon-schedule" => {
+                    assert_eq!(group.guidance.matches("{{").count(), 1);
+                    assert!(group.guidance.contains(r"\{{chat_id}}"));
+                    assert!(rendered.contains("{{chat_id}} expands to this chat's ID"));
+                    rendered = rendered.replace("{{chat_id}}", "");
+                }
+                "garcon-captain" => {
+                    assert!(group.guidance.contains("{{chat_id}}"));
+                    assert!(group.guidance.contains("{{current_date}}"));
+                }
+                _ => assert!(!group.guidance.contains("{{"), "{name}"),
             }
-            let rendered = render_preamble_content(&group.guidance, &values).unwrap();
-            if name == "garcon-schedule" {
-                assert!(rendered.contains("{{chat_id}} expands to this chat's ID"));
-            }
-            let without_literal_example = if name == "garcon-schedule" {
-                rendered.replace("{{chat_id}}", "")
-            } else {
-                rendered
-            };
-            assert!(!without_literal_example.contains("{{"), "{name}");
+            assert!(!rendered.contains("{{"), "{name}");
         }
     }
 }
@@ -271,20 +267,26 @@ fn small_guide_calls_match_the_editor_stub() {
     }
 }
 
-#[test]
-fn captain_forwards_discovery_and_search_options_and_keeps_a_wide_first_match() {
+fn captain(block: &str, host: impl FnMut(&ScriptCall) -> ScriptCallResult) -> serde_json::Value {
     let (_, id, source) = PREAMBLES[0];
     let library = parse_library(source)
         .unwrap()
         .select(id, "default")
         .unwrap();
-    let block = r#"catalog(executor_id="local")
-find()
+    let result = run_example(block, library, host);
+    let ScriptReturn::Value(data) = result else {
+        panic!("{result:?}")
+    };
+    json!(data)
+}
+
+#[test]
+fn captain_forwards_discovery_and_search_options_and_keeps_a_wide_first_match() {
+    let block = r#"find()
 search("sample",role="assistant",snippet_limit=7)
 return models("codex","vendor",executor_id="local")"#;
-    let result = run_example(block, library, |call| {
+    let data = captain(block, |call| {
         match call {
-            ScriptCall::ListAgents(args) => assert_eq!(args.executor_id.as_deref(), Some("local")),
             ScriptCall::ListChats(args) => {
                 assert!(args.filter.as_deref().unwrap_or_default().is_empty())
             }
@@ -306,18 +308,13 @@ return models("codex","vendor",executor_id="local")"#;
         }
         example_answer(call)
     });
-    let ScriptReturn::Value(data) = result else {
-        panic!("{result:?}")
-    };
-    assert_eq!(json!(data)["items"][0]["model"], "sample");
-    assert_eq!(json!(data)["next_offset"], 1);
+    assert_eq!(data["items"][0]["model"], "sample");
+    assert_eq!(data["next_offset"], 1);
 }
 
 #[test]
 fn captain_search_example_returns_limits_without_a_usable_snippet() {
-    let (_, id, source) = PREAMBLES[0];
-    let parsed = parse_library(source).unwrap();
-    let library = parsed.select(id, "default").unwrap();
+    let parsed = parse_library(PREAMBLES[0].2).unwrap();
     let example = parsed.groups["default"]
         .guidance
         .split_once("~~~python\n")
@@ -327,7 +324,7 @@ fn captain_search_example_returns_limits_without_a_usable_snippet() {
         .unwrap()
         .0;
     for empty_page in [true, false] {
-        let result = run_example(example, library.clone(), |call| {
+        let data = captain(example, |call| {
             let ScriptCall::SearchTranscripts(request) = call else {
                 panic!("{call:?}")
             };
@@ -343,39 +340,29 @@ fn captain_search_example_returns_limits_without_a_usable_snippet() {
             }
             ScriptCallResult::SearchTranscripts(page)
         });
-        let ScriptReturn::Value(data) = result else {
-            panic!("{result:?}")
-        };
-        assert_eq!(json!(data), json!(["2 chats are still being indexed"]));
+        assert_eq!(data, json!(["2 chats are still being indexed"]));
     }
 }
 
 #[test]
 fn captain_catalog_lists_preambles_only_without_an_executor() {
-    let (_, id, source) = PREAMBLES[0];
-    let library = parse_library(source)
-        .unwrap()
-        .select(id, "default")
-        .unwrap();
-    let result = run_example(
+    let mut executors = Vec::new();
+    let data = captain(
         r#"return [catalog(), catalog(executor_id="local")]"#,
-        library,
-        example_answer,
+        |call| {
+            if let ScriptCall::ListAgents(args) = call {
+                executors.push(args.executor_id.clone());
+            }
+            example_answer(call)
+        },
     );
-    let ScriptReturn::Value(data) = result else {
-        panic!("{result:?}")
-    };
-    assert!(json!(data)[0]["preambles"].is_array());
-    assert!(json!(data)[1].get("preambles").is_none());
+    assert_eq!(executors, [None, Some("local".into())]);
+    assert!(data[0]["preambles"].is_array());
+    assert!(data[1].get("preambles").is_none());
 }
 
 #[test]
 fn captain_find_counts_tags_when_splitting_pages() {
-    let (_, id, source) = PREAMBLES[0];
-    let library = parse_library(source)
-        .unwrap()
-        .select(id, "default")
-        .unwrap();
     let tags: Vec<_> = (0..12)
         .map(|i| format!("tag-{i}-{}", "\u{1f600}".repeat(44)))
         .collect();
@@ -388,17 +375,13 @@ fn captain_find_counts_tags_when_splitting_pages() {
             })
         })
         .collect();
-    let result = run_example("return find()", library, |_| {
+    let data = captain("return find()", |_| {
         workspace_answer(
             ScriptCallResult::ListChats,
             json!({"items":items,"total":18}),
         )
         .0
     });
-    let ScriptReturn::Value(data) = result else {
-        panic!("{result:?}")
-    };
-    let data = json!(data);
     let count = data["items"].as_array().unwrap().len();
     assert!((1..18).contains(&count));
     assert!(serde_json::to_vec(&data).unwrap().len() <= 43000);

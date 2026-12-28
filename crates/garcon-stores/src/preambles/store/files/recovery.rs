@@ -132,10 +132,11 @@ pub(in crate::preambles::store) async fn restore(
     for (index, record) in records.iter_mut().enumerate() {
         let id = file.preambles[index].id.clone();
         if file.preambles[index].built_in {
-            if crate::preambles::bundled::is_shipped_id(&id) {
-                file.preambles[index] = crate::preambles::bundled::resolve(&file.preambles[index]);
+            if crate::preambles::bundled::mark_built_in(&mut file.preambles[index]) {
                 if file.read_only.is_none() {
-                    remove_bodies(path, &id).await.unwrap_or_else(warn);
+                    remove_files(path, &id, body_file)
+                        .await
+                        .unwrap_or_else(warn);
                 }
             } else {
                 file.preambles[index].definition.text_error =
@@ -233,12 +234,8 @@ pub(in crate::preambles::store) async fn inspect(
     let Ok(mut entries) = fs::read_dir(root).await else {
         return occupied;
     };
-    let retired: HashSet<_> = file
-        .retired_preamble_ids
-        .iter()
-        .skip(file.legacy_retired_count.unwrap_or_default())
-        .map(String::as_str)
-        .collect();
+    let (_, retired) = file.retired_ids();
+    let retired: HashSet<_> = retired.iter().map(String::as_str).collect();
     while let Ok(Some(item)) = entries.next_entry().await {
         let name = item.file_name();
         let id = name.to_string_lossy();
@@ -268,7 +265,7 @@ pub(super) async fn abandoned_writes(path: &Path) -> io::Result<Option<Vec<PathB
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !owned_file(&name)
+        if !owned_file(garcon_base::json_file_store::temporary_file_base(&name).unwrap_or(&name))
             || !(name.ends_with(".tmp") || name.ends_with(".new"))
             || !regular(&entry.path()).await?
         {

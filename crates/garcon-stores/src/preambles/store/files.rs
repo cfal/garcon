@@ -69,28 +69,21 @@ async fn regular(path: &Path) -> io::Result<bool> {
 }
 
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
+    if create
+        && let Err(error) = private_file::async_directory_builder().create(path).await
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error);
+    }
     match metadata(path).await? {
         Some(m) if private_file::is_directory(&m) => {}
-        Some(_) => {
+        None if !create => return Ok(false),
+        _ => {
             return Err(io::Error::other(format!(
                 "Expected a directory at {}",
                 path.display()
             )));
         }
-        None if !create => return Ok(false),
-        None => match private_file::async_directory_builder().create(path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if !matches!(metadata(path).await?, Some(meta) if private_file::is_directory(&meta))
-                {
-                    return Err(io::Error::other(format!(
-                        "Expected a directory at {}",
-                        path.display()
-                    )));
-                }
-            }
-            Err(error) => return Err(error),
-        },
     }
     if create {
         OwnerOnly::Directory.restrict_async(path).await?;
@@ -120,41 +113,24 @@ fn warn(error: io::Error) {
     create_logger("preambles").warn(&error.to_string());
 }
 
+fn body_file(name: &str) -> bool {
+    matches!(
+        name,
+        "content.txt" | "script.py" | "content.txt.new" | "script.py.new"
+    )
+}
+
 fn owned_file(name: &str) -> bool {
-    let names = [
-        "content.txt",
-        "script.py",
-        "content.txt.new",
-        "script.py.new",
-        "data.json",
-    ];
-    if names.contains(&name) {
-        return true;
-    }
-    garcon_base::json_file_store::temporary_file_base(name)
-        .is_some_and(|base| names.contains(&base))
+    body_file(name) || name == "data.json"
 }
 
-fn owned_body_file(name: &str) -> bool {
-    if name == "data.json"
-        || garcon_base::json_file_store::temporary_file_base(name) == Some("data.json")
-    {
-        return false;
-    }
-    owned_file(name)
-}
-
-async fn remove_files(path: &Path, id: &str, bodies_only: bool) -> io::Result<()> {
+async fn remove_files(path: &Path, id: &str, owned: fn(&str) -> bool) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         let mut entries = fs::read_dir(&dir).await?;
         while let Some(entry) = entries.next_entry().await? {
             let name = entry.file_name();
-            let owned = if bodies_only {
-                owned_body_file(&name.to_string_lossy())
-            } else {
-                owned_file(&name.to_string_lossy())
-            };
-            if owned {
+            let name = name.to_string_lossy();
+            if owned(garcon_base::json_file_store::temporary_file_base(&name).unwrap_or(&name)) {
                 remove(&entry.path()).await.unwrap_or_else(warn);
             }
         }
@@ -162,12 +138,8 @@ async fn remove_files(path: &Path, id: &str, bodies_only: bool) -> io::Result<()
     Ok(())
 }
 
-async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
-    remove_files(path, id, true).await
-}
-
 pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
-    remove_files(path, id, false).await?;
+    remove_files(path, id, owned_file).await?;
     if let Some(dir) = folder(path, id, false).await? {
         fs::remove_dir(&dir).await?;
         sync_directory(containing_dir(&dir)).await?;
@@ -295,23 +267,22 @@ pub(super) async fn commit(
                 .unwrap_or_else(warn);
         }
     }
-    let built_in_before: HashSet<_> = before
-        .preambles
-        .iter()
-        .filter(|entry| entry.built_in)
-        .map(|entry| &entry.id)
-        .collect();
     for entry in &after.preambles {
-        if entry.built_in && !built_in_before.contains(&entry.id) {
-            remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
+        if entry.built_in
+            && !before
+                .preambles
+                .iter()
+                .any(|old| old.built_in && old.id == entry.id)
+        {
+            remove_files(path, &entry.id, body_file)
+                .await
+                .unwrap_or_else(warn);
         }
     }
-    for id in after
-        .retired_preamble_ids
-        .iter()
-        .filter(|id| !before.retired_preamble_ids.contains(id))
-    {
-        retire(path, id).await.unwrap_or_else(warn);
+    for entry in &before.preambles {
+        if !after.preambles.iter().any(|current| current.id == entry.id) {
+            retire(path, &entry.id).await.unwrap_or_else(warn);
+        }
     }
     Ok(())
 }

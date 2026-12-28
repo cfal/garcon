@@ -34,7 +34,7 @@ Garcon installs focused Python preambles with the server. They are switched off 
 | `Script: garcon-ticket` | Query and change durable tickets. |
 | `Script: garcon-amp` | Consult Oracle, Finder, Librarian and Reporter in separate child chats. |
 
-Shipped entries have a **Built in** mark and follow the installed Garcon version. Editing the title, text or Python source makes the entry your own copy under the same ID; saving the shipped title and source again makes it built in again. Use **Restore built-in preambles** at the bottom of the list to restore deleted entries or replace edited title and source. Deleted entries return switched off with their shipped scope. Edited entries keep their other settings. Restoring never changes a chat's saved selection, so a deleted ID becomes usable again when restored.
+Shipped entries have a **Built in** mark and follow the installed Garcon version. Editing the title, snippet name, text or Python source makes the entry your own copy under the same ID; saving the shipped title, snippet name and source again makes it built in again. Use **Restore built-in preambles** at the bottom of the list to restore deleted entries or replace the edited title, snippet name and source. Deleted entries return switched off with their shipped scope. Edited entries keep their other settings. Restoring never changes a chat's saved selection, so a deleted ID becomes usable again when restored.
 
 Prefer these for new assistant requests. The older `Garcon:` text preambles for identity, messages, delegated agents, schedules, tickets and Captain remain available for existing XML integrations. XML commands and Python calls use the same [Script rules](/permissions/#script-rules).
 
