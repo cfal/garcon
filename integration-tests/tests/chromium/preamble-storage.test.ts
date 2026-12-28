@@ -122,13 +122,16 @@ for (const viewport of viewports) {
       markPhase('editing a key that changed meanwhile');
       await storage.getByRole('button', { name: 'Edit models' }).click();
       await value.fill('{"review":"mine"}');
-      await set('models', { type: 'json', text: '{"review":"theirs"}' }, models);
-      const current = storage.getByText(/Value stored now.*theirs/);
+      const theirs = JSON.stringify({ notes: 'long  value '.repeat(60), review: 'theirs' });
+      await set('models', { type: 'json', text: theirs }, models);
+      const current = storage.getByRole('alert');
       await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 409 .*/], async () => {
         await storage.getByRole('button', { name: 'Save', exact: true }).click();
         await current.waitFor();
       });
       expect(await isInsideScrollBody(current)).toBeTrue();
+      expect(await current.textContent()).toContain(`Value stored now (JSON):\n${theirs}`);
+      expect(await current.evaluate((node) => node.scrollHeight > node.clientHeight)).toBeTrue();
       expect(await value.inputValue()).toBe('{"review":"mine"}');
       await expectFits(storage, viewport.width);
       await storage.getByRole('button', { name: 'Save', exact: true }).click();

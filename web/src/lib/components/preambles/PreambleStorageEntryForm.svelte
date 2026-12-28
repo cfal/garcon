@@ -66,7 +66,7 @@
 	{/if}
 
 	{#if draft.error}
-		<p {@attach reveal} role="alert" class="wrap-anywhere rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+		<p {@attach reveal} role="alert" class="max-h-32 overflow-y-auto rounded-md bg-destructive/10 px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere text-destructive">
 			{draft.error}
 		</p>
 	{/if}
