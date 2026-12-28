@@ -150,7 +150,11 @@ async fn stale_non_strict_reads_refresh_in_background_while_strict_reads_wait_fo
                     let attempts = attempts.clone();
                     move |_| {
                         let attempt = attempts.replace(attempts.get() + 1);
-                        let hold = hold.borrow_mut().take();
+                        let hold = if attempt == 0 {
+                            None
+                        } else {
+                            hold.borrow_mut().take()
+                        };
                         async move {
                             if attempt > 0 {
                                 hold.unwrap().await?;

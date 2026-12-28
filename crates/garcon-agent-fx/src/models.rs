@@ -375,7 +375,7 @@ esac
     }
 
     #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn strict_listing_refreshes_status_and_selects_the_new_connection_key() {
         use crate::config::{FX_BINARY_VARIABLE, FxConfig};
         use garcon_test_doubles::TestEnvironment;

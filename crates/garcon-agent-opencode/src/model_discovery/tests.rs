@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use garcon_interface::{abort_signal::AbortSignal, diagnostics::error_metadata};
 use garcon_js::ManualClock;
 use serde_json::Value;
-use tokio::task::LocalSet;
+use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 use super::*;
@@ -19,6 +19,7 @@ struct CatalogClient {
     configured: bool,
     requests: RefCell<Vec<OpenCodeRequest>>,
     replies: RefCell<VecDeque<Option<Value>>>,
+    release: RefCell<Option<oneshot::Receiver<Value>>>,
 }
 
 #[async_trait(?Send)]
@@ -30,6 +31,10 @@ impl OpenCodeClient for CatalogClient {
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
         self.requests.borrow_mut().push(request);
+        let release = self.release.borrow_mut().take();
+        if let Some(release) = release {
+            return Ok(OpenCodeSdkResult::success(release.await?, 200));
+        }
         let reply = self
             .replies
             .borrow_mut()
@@ -89,6 +94,7 @@ fn fixture(configured: bool, replies: impl IntoIterator<Item = Option<Value>>) -
         configured,
         requests: RefCell::default(),
         replies: RefCell::new(replies.into_iter().collect()),
+        release: RefCell::default(),
     });
     let instance = Rc::new(OpenCodeInstance {
         applied_proxy: Default::default(),
@@ -217,6 +223,8 @@ async fn cold_waiter_cancellation_does_not_cancel_discovery_or_warm_the_server_a
             let Fixture {
                 discovery, client, ..
             } = fixture(true, [Some(catalog())]);
+            let (release, hold) = oneshot::channel();
+            client.release.replace(Some(hold));
             tokio::task::yield_now().await;
             assert!(client.requests.borrow().is_empty());
             let caller = CancellationToken::new();
@@ -228,6 +236,7 @@ async fn cold_waiter_cancellation_does_not_cancel_discovery_or_warm_the_server_a
                 error_metadata(pending.await.unwrap_err().as_ref()).name,
                 "AbortError"
             );
+            release.send(catalog()).unwrap();
             settle_refresh(&discovery).await;
             assert_eq!(discovery.models()[0].value, "fixture/a");
             assert_eq!(client.requests.borrow().len(), 1);

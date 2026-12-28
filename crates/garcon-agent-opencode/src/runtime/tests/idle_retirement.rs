@@ -76,7 +76,15 @@ async fn refresh_model(
     endpoint.request(OpenCodeRequest::ProviderList).await.success(json!({
         "connected":["openai"], "all":[{"id":"openai","name":"OpenAI","models":{(model):{"id":model,"name":model}}}]
     }));
-    let models = models.await.unwrap();
+    let _stale = models.await.unwrap();
+    timeout(Duration::from_secs(1), async {
+        while runtime.models.is_refreshing() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("model refresh did not settle");
+    let models = runtime.get_models().await;
     let [entry] = models.as_slice() else {
         panic!("expected one discovered model")
     };
@@ -97,10 +105,30 @@ async fn retires_each_instance_30_seconds_after_a_catalog_refresh_becomes_idle()
             idle.check_at(30_000).await;
             assert_eq!(first.instance.closed.get(), 1);
 
-            refresh_model(&idle.runtime, &mut second, "model-b").await;
-            idle.check_at(59_999).await;
-            assert_eq!(second.instance.closed.get(), 0);
+            let models = spawn_local({
+                let runtime = idle.runtime.clone();
+                async move { runtime.get_models().await }
+            });
+            let request = second.request(OpenCodeRequest::ProviderList).await;
             idle.check_at(60_000).await;
+            assert_eq!(second.instance.closed.get(), 0);
+            request.success(json!({
+                "connected":["openai"], "all":[{"id":"openai","name":"OpenAI","models":{"model-b":{"id":"model-b","name":"model-b"}}}]
+            }));
+            let stale = models.await.unwrap();
+            assert_eq!(stale[0].value, "openai/model-a");
+            timeout(Duration::from_secs(1), async {
+                while idle.runtime.models.is_refreshing() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("background model refresh did not settle");
+            let refreshed = idle.runtime.get_models().await;
+            assert_eq!(refreshed[0].value, "openai/model-b");
+            idle.check_at(89_999).await;
+            assert_eq!(second.instance.closed.get(), 0);
+            idle.check_at(90_000).await;
             assert_eq!(second.instance.closed.get(), 1);
             idle.runtime.shutdown().await;
         })

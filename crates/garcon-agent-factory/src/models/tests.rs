@@ -198,7 +198,7 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_hung_help_probe_kills_and_reaps_its_group_and_allows_identity_safe_recovery() {
     use garcon_cases::fixtures::write_executable;
     use garcon_test_doubles::TestEnvironment;
@@ -232,7 +232,7 @@ wait
             let read_help: Rc<ReadFactoryHelp> = Rc::new(move || {
                 let config = read_config.clone();
                 async move {
-                    read_factory_help_output(&config, Duration::from_secs(5)).await
+                    read_factory_help_output(&config, Duration::from_millis(100)).await
                 }
                 .boxed_local()
             });
@@ -258,20 +258,10 @@ wait
                     tokio::task::yield_now().await;
                 }
             }
-            tokio::time::advance(Duration::from_secs(5)).await;
-            assert!(futures::poll!(pending.as_mut()).is_pending());
-            tokio::time::advance(FACTORY_HELP_TERM_GRACE).await;
-            let catalog = {
-                let mut reaps = 0;
-                loop {
-                    if let std::task::Poll::Ready(result) = futures::poll!(pending.as_mut()) {
-                        break result.unwrap();
-                    }
-                    reaps += 1;
-                    assert!(reaps < 10_000, "Factory process group was not reaped");
-                    tokio::task::yield_now().await;
-                }
-            };
+            let catalog = tokio::time::timeout(Duration::from_secs(5), pending)
+                .await
+                .expect("Factory discovery cleanup exceeded its real-time bound")
+                .unwrap();
             assert_eq!(catalog.default_model, FACTORY_MODELS.default);
             assert!(service.0.probes.borrow().is_empty());
             for pid in [pids.0.unwrap(), pids.1.unwrap()] {

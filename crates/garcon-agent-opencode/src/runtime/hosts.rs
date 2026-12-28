@@ -52,10 +52,11 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
 
     fn has_pending_work(&self) -> bool {
         let state = self.state.borrow();
-        state
-            .permission_writes
-            .values()
-            .any(|write| write.generation == state.generation && write.keeps_instance_alive())
+        self.models.is_refreshing()
+            || state
+                .permission_writes
+                .values()
+                .any(|write| write.generation == state.generation && write.keeps_instance_alive())
             || !state.turn_waiters.is_empty()
             || !state.pending_session_aborts.is_empty()
             || !state.pending_session_deletions.is_empty()

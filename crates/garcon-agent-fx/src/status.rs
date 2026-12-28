@@ -422,7 +422,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn ordinary_status_reuses_and_revalidates_while_strict_and_auth_reads_stay_fresh() {
         use crate::config::{FX_BINARY_VARIABLE, FxConfig};
         use garcon_test_doubles::TestEnvironment;
