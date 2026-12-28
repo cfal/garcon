@@ -29,11 +29,6 @@
       "count": 1
     }
   },
-  "src/lib/chat/conversation/conversation-panel-registry.svelte.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/lib/chat/sessions/chat-session-records.ts": {
     "complexity": {
       "count": 1
