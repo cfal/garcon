@@ -186,15 +186,14 @@ async fn save_edits(
     if file.revision == crate::revisioned_catalog::MAX_REVISION {
         return Err(PreamblePolicy::revision_exhausted_error());
     }
-    let mut edited = file.clone();
-    edited.revision += 1;
-    let bytes = edited.byte_payload()?;
+    let revision = file.revision + 1;
+    let bytes = encode(file, revision)?;
     if bytes.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Edited preambles.json would exceed the maximum file size".into());
     }
     let result = writer.write_bytes(path, &bytes).await;
     if result.is_ok() || result.as_ref().is_err_and(|failure| failure.renamed) {
-        file.revision = edited.revision;
+        file.revision = revision;
     }
     result.map_err(map_catalog_write_error::<PreamblePolicy>)
 }

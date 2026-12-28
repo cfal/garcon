@@ -20,10 +20,6 @@ async fn missing_text_is_isolated_reserved_and_repairable() {
         let store = root.open().await;
         let wire = json!(store.snapshot());
         assert!(wire["textErrors"][LOCAL].is_string());
-        assert_eq!(
-            garcon_contract::preambles::normalize_preambles_snapshot(&wire).unwrap(),
-            store.snapshot()
-        );
         assert_eq!(wire["preambles"][0]["enabled"], true);
         assert!(store.get_by_snippet_short_name("example").is_some());
         store

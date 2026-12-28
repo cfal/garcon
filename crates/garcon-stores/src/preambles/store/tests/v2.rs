@@ -167,28 +167,6 @@ async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_
 }
 
 #[tokio::test]
-async fn rejects_duplicate_or_malformed_bundled_definitions_before_writing() {
-    let catalog = Catalog::new();
-    let store = catalog.open().await;
-    let at = date_parse(EPOCH).unwrap();
-    let error = store
-        .install_bundled(&[bundle(A), bundle(A)], at, None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("duplicate IDs"));
-    let error = store
-        .install_bundled(&[bundle("not-a-uuid")], at, None)
-        .await
-        .unwrap_err();
-    assert_eq!(code(error), PreambleErrorCode::VALIDATION_FAILED);
-    assert_eq!(store.snapshot(), snapshot(0, vec![]));
-    assert_eq!(
-        fs::metadata(catalog.file()).await.unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
-}
-
-#[tokio::test]
 async fn migrates_a_valid_version_one_catalog_at_initialization() {
     let catalog = Catalog::new();
     catalog

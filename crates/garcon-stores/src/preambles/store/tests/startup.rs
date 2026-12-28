@@ -518,11 +518,9 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             let mut definition = snapshot.preambles[1].definition.clone();
             assert_eq!(definition.script.as_deref(), Some(source.as_str()));
             assert!(definition.script_error().unwrap().contains("combined"));
-            let decoded =
-                garcon_contract::preambles::normalize_preambles_snapshot(&json!(snapshot)).unwrap();
             assert_eq!(
-                decoded.preambles[1].definition.script_error(),
-                definition.script_error()
+                json!(snapshot)["scriptErrors"][REMOTE],
+                definition.script_error().unwrap()
             );
             definition.enabled = shorten;
             let expected = if shorten {
