@@ -109,6 +109,7 @@ async fn run_cursor_models(config: &CursorConfig) -> ExecutorResult<String> {
 }
 
 type RunCursorModels = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>;
+type EnsureCursorBinary = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<()>>;
 
 #[derive(Clone)]
 struct CachedModels {
@@ -162,7 +163,7 @@ fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> 
 }
 
 struct State {
-    config: RefCell<Option<CursorConfig>>,
+    ensure: Rc<EnsureCursorBinary>,
     clock: Rc<dyn Clock>,
     run: Rc<RunCursorModels>,
     logger: Rc<dyn AgentLogger>,
@@ -196,9 +197,12 @@ impl CursorModelCatalogService {
             let config = run_config.clone();
             async move { run_cursor_models(&config).await }.boxed_local()
         });
-        let service = Self::with_runner(clock, logger, run);
-        service.0.config.replace(Some(config));
-        service
+        let ensure_config = config.clone();
+        let ensure = Rc::new(move || {
+            let config = ensure_config.clone();
+            async move { cli_process::ensure_binary(&config).await }.boxed_local()
+        });
+        Self::with_runner_and_ensure(clock, logger, run, ensure)
     }
 
     fn with_runner(
@@ -206,8 +210,22 @@ impl CursorModelCatalogService {
         logger: Rc<dyn AgentLogger>,
         run: Rc<RunCursorModels>,
     ) -> Self {
+        Self::with_runner_and_ensure(
+            clock,
+            logger,
+            run,
+            Rc::new(|| async { Ok(()) }.boxed_local()),
+        )
+    }
+
+    fn with_runner_and_ensure(
+        clock: Rc<dyn Clock>,
+        logger: Rc<dyn AgentLogger>,
+        run: Rc<RunCursorModels>,
+        ensure: Rc<EnsureCursorBinary>,
+    ) -> Self {
         Self(Rc::new(State {
-            config: RefCell::default(),
+            ensure,
             clock,
             run,
             logger,
@@ -229,12 +247,23 @@ impl CursorModelCatalogService {
         })
     }
 
+    fn refresh_with_binary_check(&self) -> SharedProbe<DiscoveryOutcome> {
+        let state = self.0.clone();
+        shared_probe(&self.0.probes, DISCOVERY, || {
+            async move {
+                let outcome = match wait_unless_aborted((state.ensure)(), None).await {
+                    Ok(()) => discover_models((state.run)().await, state.logger.as_ref()),
+                    Err(error) => discover_models(Err(error), state.logger.as_ref()),
+                };
+                state.store_outcome(&outcome);
+                Ok(outcome)
+            }
+            .boxed_local()
+        })
+    }
+
     async fn ensure_binary(&self, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-        let config = self.0.config.borrow().clone();
-        if let Some(config) = config {
-            wait_unless_aborted(cli_process::ensure_binary(&config), signal).await?;
-        }
-        Ok(())
+        wait_unless_aborted((self.0.ensure)(), signal).await
     }
 
     fn available_models(&self, outcome: DiscoveryOutcome) -> Vec<AgentModelOption> {
@@ -257,10 +286,21 @@ impl CursorModelCatalogService {
         force_refresh: bool,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
+        self.get_models_with_policy(force_refresh, force_refresh, signal)
+            .await
+    }
+
+    pub async fn get_models_with_policy(
+        &self,
+        strict: bool,
+        require_native_discovery: bool,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
         check_signal(signal)?;
+        let allow_stale = !strict && !require_native_discovery;
         let now = self.0.clock.now_ms();
         let cached = self.0.cached.borrow().clone();
-        if !force_refresh {
+        if allow_stale {
             if let Some(cached) = cached
                 .as_ref()
                 .filter(|cached| now.saturating_sub(cached.fetched_at) < MODEL_CACHE_TTL_MS)
@@ -278,30 +318,32 @@ impl CursorModelCatalogService {
                     .filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
                     .map_or_else(Vec::new, |cached| cached.models));
             }
+            if let Some(cached) = cached.filter(|cached| {
+                now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS
+                    && !cached.models.is_empty()
+            }) {
+                drop(self.refresh_with_binary_check());
+                return Ok(cached.models);
+            }
         }
         if let Err(error) = self.ensure_binary(signal).await {
+            check_signal(signal)?;
             let outcome = discover_models(Err(error), self.0.logger.as_ref());
             self.0.store_outcome(&outcome);
             return match outcome {
                 DiscoveryOutcome::Healthy(models) => Ok(models),
-                DiscoveryOutcome::Unavailable(error) if force_refresh => Err(error.into()),
+                DiscoveryOutcome::Unavailable(error) if require_native_discovery => {
+                    Err(error.into())
+                }
+                DiscoveryOutcome::Unavailable(_) if strict => Ok(Vec::new()),
                 outcome => Ok(self.available_models(outcome)),
             };
         }
-        if !force_refresh {
-            let refreshing = self.refresh();
-            if let Some(cached) =
-                cached.filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
-            {
-                drop(refreshing);
-                return Ok(cached.models);
-            }
-            let outcome = wait_unless_aborted(refreshing, signal).await?;
-            return Ok(self.available_models(outcome));
-        }
         match wait_unless_aborted(self.refresh(), signal).await? {
             DiscoveryOutcome::Healthy(models) => Ok(models),
-            DiscoveryOutcome::Unavailable(error) => Err(error.into()),
+            DiscoveryOutcome::Unavailable(error) if require_native_discovery => Err(error.into()),
+            DiscoveryOutcome::Unavailable(_) if strict => Ok(Vec::new()),
+            outcome => Ok(self.available_models(outcome)),
         }
     }
 }

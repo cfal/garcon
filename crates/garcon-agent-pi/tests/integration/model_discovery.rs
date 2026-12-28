@@ -200,6 +200,39 @@ async fn long_idle_non_strict_reads_wait_for_fresh_models() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn long_idle_refresh_failure_and_cooldown_both_return_last_known_models() {
+    LocalSet::new()
+        .run_until(async {
+            let attempts = Rc::new(Cell::new(0));
+            let clock = Rc::new(ManualClock::new(0));
+            let catalog = PiModelCatalogService::with_discover(
+                clock.clone(),
+                Rc::new({
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        async move {
+                            if attempt == 0 {
+                                Ok(listing())
+                            } else {
+                                Err("temporarily unavailable".into())
+                            }
+                        }
+                        .boxed_local()
+                    }
+                }),
+            );
+            let expected = catalog.get_models(None).await.unwrap();
+            clock.set(15 * 60 * 1000);
+            assert_eq!(catalog.get_models(None).await.unwrap(), expected);
+            let attempts_after_failure = attempts.get();
+            assert_eq!(catalog.get_models(None).await.unwrap(), expected);
+            assert_eq!(attempts.get(), attempts_after_failure);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn stale_non_strict_reads_refresh_in_background_while_strict_reads_wait_for_fresh_models() {
     LocalSet::new()
         .run_until(async {

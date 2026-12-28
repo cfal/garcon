@@ -202,6 +202,30 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn long_idle_failure_and_cooldown_reads_return_last_known_models() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                client,
+                clock,
+                host,
+            } = fixture(true, [Some(catalog()), None]);
+            let expected = discovery.get_models().await;
+            clock.advance(i64::try_from(MAX_STALE_AGE.as_millis()).unwrap());
+            assert_eq!(discovery.get_models().await, expected);
+            assert_eq!(discovery.get_models().await, expected);
+            assert_eq!(
+                discovery.get_models_fresh_with_signal(None).await.unwrap(),
+                expected
+            );
+            assert!(!host.cooldown.borrow().is_empty());
+            assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn invalidated_and_empty_catalogs_wait_for_fresh_discovery() {
     LocalSet::new()
         .run_until(async {

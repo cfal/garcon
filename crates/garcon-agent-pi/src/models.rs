@@ -450,14 +450,10 @@ impl PiModelCatalogService {
 
 impl State {
     fn stale_models(&self) -> Vec<AgentModelOption> {
-        let now = self.clock.now_ms();
         self.cache
             .borrow()
             .as_ref()
-            .filter(|(until, models)| {
-                now.saturating_sub(*until) < MAX_STALE_AGE_MS - MODEL_CACHE_TTL_MS
-                    && !models.is_empty()
-            })
+            .filter(|(_, models)| !models.is_empty())
             .map_or_else(Vec::new, |(_, models)| models.clone())
     }
 

@@ -65,7 +65,6 @@ struct OpenCodeModelCache {
 #[derive(Clone, Default)]
 struct DiscoveryResult {
     models: Vec<OpenCodeModelOption>,
-    refreshed: bool,
 }
 
 type PendingModels = Shared<LocalBoxFuture<'static, DiscoveryResult>>;
@@ -142,11 +141,7 @@ impl OpenCodeModelDiscovery {
             .host()
             .is_some_and(|host| host.is_temporarily_unavailable())
         {
-            return Ok(if allow_stale {
-                self.models()
-            } else {
-                Vec::new()
-            });
+            return Ok(self.models());
         }
         check_signal(signal)?;
         let has_warm_catalog = allow_stale && self.cache_can_revalidate();
@@ -160,11 +155,7 @@ impl OpenCodeModelDiscovery {
             signal,
         )
         .await?;
-        Ok(if allow_stale || result.refreshed {
-            result.models
-        } else {
-            Vec::new()
-        })
+        Ok(result.models)
     }
 
     fn start_refresh(self: &Rc<Self>) -> PendingModels {
@@ -301,10 +292,7 @@ impl OpenCodeModelDiscovery {
                 if let Some((host, generation)) = self.host().zip(generation) {
                     host.mark_available(generation);
                 }
-                DiscoveryResult {
-                    models,
-                    refreshed: true,
-                }
+                DiscoveryResult { models }
             }
             Err(failure) => {
                 let reason = failure.to_string();
@@ -320,15 +308,7 @@ impl OpenCodeModelDiscovery {
                         Some(&log_fields([("reason", json!(reason))])),
                     );
                 }
-                let models = if self.cache_can_revalidate() {
-                    self.models()
-                } else {
-                    Vec::new()
-                };
-                DiscoveryResult {
-                    models,
-                    refreshed: false,
-                }
+                DiscoveryResult { models }
             }
         }
     }

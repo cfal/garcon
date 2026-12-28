@@ -161,8 +161,9 @@ impl CursorAgentIntegration {
                             shutdown.assert_open()?;
                         }
                         models
-                            .get_models_with_signal(
-                                request.strict || request.require_native_discovery.is_some(),
+                            .get_models_with_policy(
+                                request.strict,
+                                request.require_native_discovery.is_some(),
                                 Some(&request.signal),
                             )
                             .await

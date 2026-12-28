@@ -52,7 +52,7 @@ impl FxHistoryReader {
         project_path: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<Self> {
-        let (command, _) = probes.status(Some(signal)).await?;
+        let (command, _, _) = probes.status(Some(signal)).await?;
         let transport = AcpTransport::new(AcpTransportOptions::default())
             .with_strict_frames()
             .with_shutdown(shutdown);

@@ -490,19 +490,29 @@ impl FactoryModelCatalogService {
             return Ok(None);
         }
         let now = self.0.clock.now_ms();
-        let refresh_required = self.0.cached.borrow().as_ref().is_none_or(|cached| {
-            now.saturating_sub(cached.fetched_at) >= MODEL_CACHE_TTL_MS
-                || cached
-                    .catalog
-                    .metadata
-                    .get(model)
-                    .is_none_or(|metadata| metadata.reasoning_efforts.is_none())
-        });
-        Ok(self
-            .get_catalog_with_signal(refresh_required, None)
-            .await?
-            .metadata
-            .shift_remove(model))
+        if let Some(cached) = self
+            .0
+            .cached
+            .borrow()
+            .as_ref()
+            .filter(|cached| now.saturating_sub(cached.fetched_at) < MODEL_CACHE_TTL_MS)
+        {
+            return Ok(cached.catalog.metadata.get(model).cloned());
+        }
+        let cooling_down = self
+            .0
+            .failure_retry_at
+            .borrow()
+            .as_ref()
+            .is_some_and(|retry_at| now < *retry_at);
+        if cooling_down {
+            return Ok(self
+                .available_catalog(DiscoveryOutcome::Unavailable)
+                .metadata
+                .shift_remove(model));
+        }
+        let outcome = wait_unless_aborted(self.refresh(), None).await?;
+        Ok(self.available_catalog(outcome).metadata.shift_remove(model))
     }
 }
 

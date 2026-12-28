@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
@@ -175,25 +176,41 @@ impl ListingCache {
     }
 }
 
+type RunModels = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<Vec<AgentModelOption>>>;
+
 struct ModelListings {
     probes: Rc<FxProbes>,
     in_flight: InFlightProbes<Vec<AgentModelOption>>,
     cached: Rc<RefCell<ListingCache>>,
     generation: Rc<Cell<u64>>,
+    run_models: Rc<RunModels>,
 }
 
 impl ModelListings {
     fn new(probes: Rc<FxProbes>) -> Self {
+        let config = probes.config.clone();
+        let run_models = Rc::new(move |binary| {
+            let config = config.clone();
+            async move { get_models(&config, &binary).await }.boxed_local()
+        });
+        Self::with_models(probes, run_models)
+    }
+
+    fn with_models(probes: Rc<FxProbes>, run_models: Rc<RunModels>) -> Self {
         Self {
             probes,
             in_flight: Rc::default(),
             cached: Rc::default(),
             generation: Rc::default(),
+            run_models,
         }
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status) = self.probes.cached_status(Some(signal)).await?;
+        let (binary, status, status_generation) = self.probes.cached_status(Some(signal)).await?;
+        if status_generation != self.probes.current_status_generation() {
+            return Box::pin(self.list(signal)).await;
+        }
         let key = listing_key(&binary, &status)?;
         self.select_key(&key);
         let cached = self.cached.borrow_mut().select(&key);
@@ -218,13 +235,13 @@ impl ModelListings {
         signal: &CancellationToken,
         force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status) = self.probes.status(Some(signal)).await?;
+        let (binary, status, _) = self.probes.status(Some(signal)).await?;
         let key = listing_key(&binary, &status)?;
         let key_changed = self.cached.borrow().key != key;
-        if force_models || key_changed {
+        let cached = self.cached.borrow_mut().select(&key);
+        if force_models || key_changed || cached.as_ref().is_none_or(|cached| !cached.recent()) {
             self.advance_generation();
         }
-        let cached = self.cached.borrow_mut().select(&key);
         if !force_models && let Some(cached) = cached.as_ref().filter(|cached| cached.recent()) {
             return cached.result.clone().map_err(Into::into);
         }
@@ -252,12 +269,12 @@ impl ModelListings {
         generation: u64,
     ) -> SharedProbe<Vec<AgentModelOption>> {
         let current_generation = self.generation.clone();
+        let run_models = self.run_models.clone();
         shared_probe(&self.in_flight, &format!("{generation}:{key}"), || {
-            let config = self.probes.config.clone();
             let cached = Rc::clone(&self.cached);
             let key = key.to_owned();
             Box::pin(async move {
-                let result = get_models(&config, &binary).await;
+                let result = run_models(binary).await;
                 if current_generation.get() == generation {
                     cached
                         .borrow_mut()
@@ -493,6 +510,189 @@ esac
                 assert_eq!(listings.list(&signal).await.unwrap()[1].value, "second");
                 assert_eq!(fs::read_to_string(&model_calls).unwrap(), "xxx");
                 assert_eq!(fs::read_to_string(&status_calls).unwrap(), "xxxx");
+            })
+            .await;
+    }
+
+    fn test_status(auth: &str) -> FxStatus {
+        FxStatus {
+            auth: auth.to_owned(),
+            auth_help: None,
+            build_revision: None,
+            model_source: None,
+            provider_endpoint: None,
+            team: None,
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn old_status_cannot_evict_a_newer_strict_listing_key() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use crate::status::RunFxStatus;
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let (release, held) = oneshot::channel();
+                let (started, running) = oneshot::channel();
+                let held = Rc::new(RefCell::new(Some(held)));
+                let started = Rc::new(RefCell::new(Some(started)));
+                let calls = Rc::new(Cell::new(0));
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let calls = calls.clone();
+                    move |_| {
+                        let attempt = calls.replace(calls.get() + 1);
+                        let held = if attempt == 0 {
+                            held.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        let started = if attempt == 0 {
+                            started.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            if attempt == 0 {
+                                if let Some(started) = started {
+                                    let _ = started.send(());
+                                }
+                                return Ok(held.unwrap().await?);
+                            }
+                            Ok(test_status("new"))
+                        }
+                        .boxed_local()
+                    }
+                });
+                let probes = Rc::new(FxProbes::with_status_runner(config, runner));
+                let run_models: Rc<RunModels> = Rc::new(|_| {
+                    async move { panic!("strict cached key must not run fx models") }.boxed_local()
+                });
+                let listings = Rc::new(ModelListings::with_models(probes.clone(), run_models));
+                let signal = CancellationToken::new();
+                let ordinary = tokio::task::spawn_local({
+                    let listings = listings.clone();
+                    let signal = signal.clone();
+                    async move { listings.list(&signal).await }
+                });
+                running.await.unwrap();
+                let (binary, strict, _) = probes.status(None).await.unwrap();
+                let key_b = listing_key(&binary, &strict).unwrap();
+                listings.cached.borrow_mut().select(&key_b);
+                listings.cached.borrow_mut().publish(
+                    &key_b,
+                    Some(Listing {
+                        result: Ok(vec![model("b", "B", None)]),
+                        listed_at: Instant::now(),
+                    }),
+                );
+                release.send(test_status("old")).unwrap();
+                let models = ordinary.await.unwrap().unwrap();
+                assert_eq!(models[0].value, "b");
+                assert_eq!(listings.cached.borrow().key, key_b);
+                assert_eq!(calls.get(), 2);
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn strict_listing_does_not_join_an_expired_background_swr_probe() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use crate::status::RunFxStatus;
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let status_runner: Rc<RunFxStatus> =
+                    Rc::new(|_| async { Ok(test_status("same")) }.boxed_local());
+                let probes = Rc::new(FxProbes::with_status_runner(config, status_runner));
+                let (release, held) = oneshot::channel();
+                let (started, running) = oneshot::channel();
+                let held = Rc::new(RefCell::new(Some(held)));
+                let started = Rc::new(RefCell::new(Some(started)));
+                let calls = Rc::new(Cell::new(0));
+                let runner: Rc<RunModels> = Rc::new({
+                    let calls = calls.clone();
+                    move |_| {
+                        let attempt = calls.replace(calls.get() + 1);
+                        let held = if attempt == 1 {
+                            held.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        let started = if attempt == 1 {
+                            started.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            match attempt {
+                                0 => Ok(vec![model("old", "Old", None)]),
+                                1 => {
+                                    if let Some(started) = started {
+                                        let _ = started.send(());
+                                    }
+                                    Ok(held.unwrap().await?)
+                                }
+                                _ => Ok(vec![model("fresh", "Fresh", None)]),
+                            }
+                        }
+                        .boxed_local()
+                    }
+                });
+                let listings = ModelListings::with_models(probes, runner);
+                let signal = CancellationToken::new();
+                assert_eq!(listings.list(&signal).await.unwrap()[0].value, "old");
+                listings
+                    .cached
+                    .borrow_mut()
+                    .listing
+                    .as_mut()
+                    .unwrap()
+                    .listed_at -= MODEL_LISTING_REUSE;
+                assert_eq!(listings.list(&signal).await.unwrap()[0].value, "old");
+                running.await.unwrap();
+                assert_eq!(
+                    listings.list_strict(&signal, false).await.unwrap()[0].value,
+                    "fresh"
+                );
+                release
+                    .send(vec![model("old-swr", "Old SWR", None)])
+                    .unwrap();
+                let old = listings
+                    .in_flight
+                    .borrow()
+                    .values()
+                    .next()
+                    .cloned()
+                    .unwrap();
+                assert_eq!(old.await.unwrap()[0].value, "old-swr");
+                assert_eq!(listings.list(&signal).await.unwrap()[0].value, "fresh");
+                assert_eq!(calls.get(), 3);
             })
             .await;
     }

@@ -201,6 +201,73 @@ async fn expired_or_missing_launch_metadata_forces_a_fresh_probe() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn fresh_unlisted_metadata_does_not_respawn_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(0));
+            let (service, calls) = scripted_service(clock, [Ok(help("first"))]);
+            service.get_catalog(false).await.unwrap();
+            assert!(
+                service
+                    .get_model_metadata("unlisted")
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(calls.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn metadata_reads_honor_cold_failure_cooldown() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(0));
+            let (service, calls) = scripted_service(
+                clock.clone(),
+                [Err("missing droid".into()), Ok(help("fresh"))],
+            );
+            let model = FACTORY_MODELS.default;
+            service.get_model_metadata(model).await.unwrap();
+            service.get_model_metadata(model).await.unwrap();
+            assert_eq!(calls.get(), 1);
+            clock.set(FAILURE_COOLDOWN_MS);
+            service.get_model_metadata(model).await.unwrap();
+            assert_eq!(calls.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn expired_metadata_refresh_failure_returns_cached_reasoning_efforts() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(0));
+            let (service, calls) = scripted_service(
+                clock.clone(),
+                [Ok(help("first")), Err("temporary failure".into())],
+            );
+            let expected = service
+                .get_model_metadata("first")
+                .await
+                .unwrap()
+                .unwrap()
+                .reasoning_efforts;
+            clock.set(MODEL_CACHE_TTL_MS);
+            let actual = service
+                .get_model_metadata("first")
+                .await
+                .unwrap()
+                .unwrap()
+                .reasoning_efforts;
+            assert_eq!(actual, expected);
+            assert_eq!(calls.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache() {
     LocalSet::new()
         .run_until(async {

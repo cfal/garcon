@@ -141,7 +141,7 @@ struct CachedStatus {
     fetched_at: Instant,
 }
 
-type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
+pub(crate) type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
 
 pub(crate) struct FxProbes {
     pub config: FxConfig,
@@ -169,7 +169,7 @@ impl FxProbes {
         )
     }
 
-    fn with_status_runner(config: FxConfig, run_status: Rc<RunFxStatus>) -> Self {
+    pub(crate) fn with_status_runner(config: FxConfig, run_status: Rc<RunFxStatus>) -> Self {
         Self {
             config,
             version: Rc::default(),
@@ -225,23 +225,32 @@ impl FxProbes {
         })
     }
 
+    pub(crate) fn current_status_generation(&self) -> u64 {
+        self.status_generation.get()
+    }
+
     pub(crate) async fn status(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<(String, FxStatus)> {
+    ) -> ExecutorResult<(String, FxStatus, u64)> {
         let binary = self.version_checked_binary(signal).await?;
         let generation = self.status_generation.get().wrapping_add(1);
         self.status_generation.set(generation);
         self.status_cache.take();
         let probe = self.refresh_status(&binary, generation);
-        Ok((binary, wait_unless_aborted(probe, signal).await?))
+        Ok((
+            binary,
+            wait_unless_aborted(probe, signal).await?,
+            generation,
+        ))
     }
 
     pub(crate) async fn cached_status(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> ExecutorResult<(String, FxStatus)> {
+    ) -> ExecutorResult<(String, FxStatus, u64)> {
         let binary = self.version_checked_binary(signal).await?;
+        let generation = self.status_generation.get();
         let cached = self
             .status_cache
             .borrow()
@@ -252,15 +261,19 @@ impl FxProbes {
             .as_ref()
             .filter(|cached| cached.fetched_at.elapsed() < STATUS_REUSE)
         {
-            return Ok((binary, cached.status.clone()));
+            return Ok((binary, cached.status.clone(), generation));
         }
-        let refreshing = self.refresh_status(&binary, self.status_generation.get());
+        let refreshing = self.refresh_status(&binary, generation);
         if let Some(cached) = cached.filter(|cached| cached.fetched_at.elapsed() < STATUS_MAX_STALE)
         {
             drop(refreshing);
-            return Ok((binary, cached.status));
+            return Ok((binary, cached.status, generation));
         }
-        Ok((binary, wait_unless_aborted(refreshing, signal).await?))
+        Ok((
+            binary,
+            wait_unless_aborted(refreshing, signal).await?,
+            generation,
+        ))
     }
 }
 
@@ -283,7 +296,7 @@ impl AgentAuth for FxAuth {
         check_signal(Some(&signal))?;
         shutdown.assert_open()?;
         Ok(match result {
-            Ok((_, status)) => auth_status(&status),
+            Ok((_, status, _)) => auth_status(&status),
             Err(error) => signed_out(auth_detail(error.as_ref())),
         })
     }
