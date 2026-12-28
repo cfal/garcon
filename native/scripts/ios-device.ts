@@ -28,7 +28,7 @@ export function validateDevice(info: Record<string, unknown>, architectures: str
   const scene = info.UIApplicationSceneManifest as Record<string, unknown> | undefined;
   const family = info.UIDeviceFamily;
   if (info.CFBundleIdentifier !== bundle || info.CFBundleShortVersionString !== version
-    || scene?.UIApplicationSupportsMultipleScenes !== false || Object.keys(scene).length !== 1
+    || scene?.UIApplicationSupportsMultipleScenes !== true || Object.keys(scene).length !== 1
     || info.UIApplicationSupportsIndirectInputEvents !== true
     || info.MinimumOSVersion !== '17.4' || info.CFBundleExecutable !== 'Garcon'
     || info.ITSAppUsesNonExemptEncryption !== false

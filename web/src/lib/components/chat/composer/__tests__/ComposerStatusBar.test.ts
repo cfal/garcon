@@ -137,8 +137,8 @@ describe('ComposerStatusBar', () => {
 		expect(screen.queryByText('Loading Git status...')).toBeNull();
 	});
 
-	const baseSpacing = 'pb-[max(calc(var(--spacing)*2),var(--desktop-safe-area-inset-bottom,0px))]';
-	const wideSpacing = 'lg:pb-[max(calc(var(--spacing)*4),var(--desktop-safe-area-inset-bottom,0px))]';
+	const baseSpacing = 'pb-2';
+	const wideSpacing = 'lg:pb-4';
 	it.each([
 		{ ownsComposer: false, chatMaxWidth: 'none', expected: [baseSpacing], absent: [wideSpacing] },
 		{ ownsComposer: false, chatMaxWidth: 'medium', expected: [baseSpacing, wideSpacing], absent: [] },

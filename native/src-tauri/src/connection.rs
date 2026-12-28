@@ -1,7 +1,9 @@
 use crate::switcher::ServerWindow;
 use serde::Serialize;
+#[cfg(any(desktop, target_os = "ios", test))]
 use url::Url;
 
+#[cfg(any(desktop, test))]
 #[derive(Clone)]
 pub(crate) struct WindowPlacement {
     pub size: tauri::PhysicalSize<u32>,
@@ -12,16 +14,20 @@ pub(crate) struct WindowPlacement {
 #[derive(Clone)]
 pub(crate) struct ConnectionTarget {
     pub server: ServerWindow,
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub url: Url,
+    #[cfg(any(desktop, test))]
     pub placement: Option<WindowPlacement>,
 }
 
 pub(crate) struct ConnectionAttempt {
     pub id: u64,
     pub target: ConnectionTarget,
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub source: Option<u64>,
     pub prepared: bool,
     pub ready: bool,
+    #[cfg(any(desktop, test))]
     pub document: u64,
     pub failure: Option<String>,
     pub timed_out: bool,
@@ -40,6 +46,7 @@ pub(crate) struct ConnectionStatus {
 }
 
 impl ConnectionAttempt {
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn new(id: u64, target: ConnectionTarget, source: Option<u64>) -> Self {
         Self {
             id,
@@ -47,6 +54,7 @@ impl ConnectionAttempt {
             source,
             prepared: false,
             ready: false,
+            #[cfg(any(desktop, test))]
             document: 0,
             failure: None,
             timed_out: false,
@@ -80,6 +88,7 @@ impl ConnectionAttempt {
         self.prepared && self.ready && self.failure.is_none()
     }
 
+    #[cfg(any(desktop, test))]
     pub(crate) fn document_started(&mut self) {
         self.document += 1;
         self.ready = false;
