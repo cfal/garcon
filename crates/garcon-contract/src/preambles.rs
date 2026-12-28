@@ -388,7 +388,7 @@ pub struct Preamble {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreamblesSnapshot {
     pub revision: u64,
     pub preambles: Vec<Preamble>,
@@ -422,7 +422,7 @@ impl Serialize for PreamblesSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PreamblesMutationResponse {
     pub success: bool,
     pub snapshot: PreamblesSnapshot,
