@@ -216,7 +216,7 @@ describe('ExecutorsDialog', () => {
 		const scriptSection = script.closest('section')!;
 		expect(
 			screen.getByText(
-				'Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.',
+				'Ask requires someone to answer. Deny blocks the operation. Allow skips approval for preamble changes only when the agent runs tools in Bypass Permissions.',
 			),
 		).toBeTruthy();
 		expect(screen.queryByLabelText('Get chat ID')).toBeNull();
