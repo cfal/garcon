@@ -60,10 +60,8 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
     }
     expect(lastUserText).not.toContain('add_member');
     const { rules } = await effectiveRules(fixture, added.chat_id);
-    expect(rules).toMatchObject({
-      reply_parent: { value: 'allow' }, run_child_chats: { value: 'deny' }, read_chats: { value: 'deny' },
-      send_message: { value: 'deny' }, preamble_data: { value: 'deny' },
-    });
+    expect(rules.reply_parent.value).toBe('allow');
+    expect(Object.entries(rules).filter(([, rule]) => rule.value !== 'deny').map(([name]) => name)).toEqual(['reply_parent']);
     expect(await lead.value('return member_status(["audit"])'))
       .toMatchObject([{ label: 'audit', status: { chat_id: added.chat_id, phase: 'running' } }]);
 

@@ -122,7 +122,7 @@ return member_status(["storage", "audit"])
 
 ## Uncertain results
 
-Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. If several children have one label, no function chooses between them: read both and ask the user which one to delete. A refused fork leaves the label free. An unknown fork names the new chat in the error: archive it and fork again. If a block failed after its fork, list_chats(filter="source:<chat ID>") finds the new chat: do the same. After an unknown message, read the member's transcript before you send it again.
+Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. If several children have one label, no function chooses between them: read both and ask the user which one to delete. A refused fork leaves the label free. An unknown fork names the new chat in the error: archive it and fork again. If a block failed after its fork, call roster(removed=True) first. list_chats(filter="source:<chat ID>") shows all forks and handoffs of the source, also those of the user. Archive only the one that this block made and that the roster does not name, then fork again. If you are not sure which one it is, ask the user. After an unknown message, read the member's transcript before you send it again.
 
 ## Profiles
 

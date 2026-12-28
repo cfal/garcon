@@ -42,6 +42,7 @@ fn five_members_start_within_the_call_limit() {
     for index in 0..5 {
         let call = script.answer(started(&format!("170000000000001{index}")));
         assert_eq!(call["ref"], format!("manager-m{index}"));
+        assert_eq!(call["script_permissions"], json!({"reply_parent":"allow"}));
     }
     let (members, _) = script.done();
     assert_eq!(members.as_array().unwrap().len(), 5);
