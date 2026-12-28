@@ -109,6 +109,34 @@ fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budge
 }
 
 #[test]
+fn unavailable_shipped_entries_are_not_upgraded() {
+    let bundle = definitions().unwrap().remove(0);
+    let mut entry = make_built_in(
+        bundle.id,
+        bundle.definition,
+        AT.into(),
+        AT.into(),
+    );
+    entry.built_in = false;
+    entry.definition.text_error = Some("Combined limit exceeded".into());
+    assert!(!needs_builtin_upgrade(&entry));
+}
+
+#[test]
+fn generated_marker_recognition_allows_display_setting_edits() {
+    let bundle = script_definition();
+    let mut entry = make_built_in(
+        bundle.id,
+        bundle.definition,
+        AT.into(),
+        AT.into(),
+    );
+    entry.definition.title = "Custom script title".into();
+    entry.definition.snippet_short_name = Some("scripts".into());
+    assert!(is_script_marker(&entry));
+}
+
+#[test]
 fn command_preambles_place_blocks_last_without_stale_edge_advice() {
     let command_entries: Vec<_> = definitions()
         .unwrap()

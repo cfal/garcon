@@ -21,12 +21,12 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
         if fields.contains_key("builtIn") {
             return Err("Invalid preamble".into());
         }
-        let (script, _) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
-            Some("text") => (false, false),
-            Some("script") if !fields.contains_key("snippetShortName") => (true, false),
+        let script = match fields.remove("kind").as_ref().and_then(Value::as_str) {
+            Some("text") => false,
+            Some("script") if !fields.contains_key("snippetShortName") => true,
             Some("built-in") => {
                 fields.insert("builtIn".into(), true.into());
-                (false, true)
+                false
             }
             _ => return Err("Invalid preamble kind or snippet name".into()),
         };

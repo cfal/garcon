@@ -254,7 +254,9 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert_eq!(code(error), PreambleErrorCode::REVISION_CONFLICT);
         assert_eq!(store.snapshot(), before);
 
-        let data_temporary = edited_data.with_file_name(".data.json.123.abc.tmp");
+        let data_temporary = edited_data.with_file_name(
+            ".data.json.123.123e4567-e89b-42d3-a456-426614174000.tmp",
+        );
         fs::write(&data_temporary, "synthetic-pending-data")
             .await
             .unwrap();
@@ -352,6 +354,57 @@ async fn unknown_built_in_stays_editable_and_does_not_block_start() {
         );
         reopened.remove(id.into(), 8, no_references()).await.unwrap();
         assert!(!reopened.snapshot().preambles.iter().any(|entry| entry.id == id));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restore_refuses_an_unconfirmed_delete_before_touching_its_folder() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(0);
+        let store = initialize_preamble_store(root.path(), &clock, None)
+            .await
+            .unwrap();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        let data = root
+            .path()
+            .join("preambles")
+            .join(&deleted.id)
+            .join("data.json");
+        fs::create_dir_all(data.parent().unwrap()).await.unwrap();
+        fs::write(&data, "synthetic-data").await.unwrap();
+        let writer = Rc::new(FaultWriter {
+            rename: true,
+            write_started: Notify::new(),
+            release_write: Notify::new(),
+        });
+        let store = PreambleStore::open_with_writer(root.path(), writer.clone())
+            .await
+            .unwrap();
+        writer.release_write.notify_one();
+        assert!(
+            store
+                .remove(deleted.id.clone(), 1, no_references())
+                .await
+                .is_err()
+        );
+        assert_eq!(store.revision(), 2);
+        assert_eq!(fs::read_to_string(&data).await.unwrap(), "synthetic-data");
+        let before = store.snapshot();
+        let error = store
+            .restore_bundled(
+                vec![deleted.id.clone()],
+                EPOCH.into(),
+                CatalogTimestamp::fixture(EPOCH),
+                2,
+                no_references(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(code(error), PreambleErrorCode::CATALOG_SAVE_UNKNOWN);
+        assert_eq!(store.snapshot(), before);
+        assert_eq!(fs::read_to_string(&data).await.unwrap(), "synthetic-data");
     })
     .await;
 }

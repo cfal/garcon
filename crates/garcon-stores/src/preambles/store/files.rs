@@ -78,7 +78,18 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
             )));
         }
         None if !create => return Ok(false),
-        None => private_file::async_directory_builder().create(path).await?,
+        None => match private_file::async_directory_builder().create(path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if !matches!(metadata(path).await?, Some(meta) if private_file::is_directory(&meta)) {
+                    return Err(io::Error::other(format!(
+                        "Expected a directory at {}",
+                        path.display()
+                    )));
+                }
+            }
+            Err(error) => return Err(error),
+        },
     }
     if create {
         OwnerOnly::Directory.restrict_async(path).await?;
@@ -87,9 +98,13 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     Ok(true)
 }
 
+pub(super) fn folder_path(path: &Path, id: &str) -> PathBuf {
+    path.with_file_name("preambles").join(id)
+}
+
 pub(super) async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
     let root = path.with_file_name("preambles");
-    let dir = root.join(id);
+    let dir = folder_path(path, id);
     Ok((directory(&root, create).await? && directory(&dir, create).await?).then_some(dir))
 }
 
@@ -153,7 +168,8 @@ async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
 pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
     remove_files(path, id, false).await?;
     if let Some(dir) = folder(path, id, false).await? {
-        fs::remove_dir(dir).await?;
+        fs::remove_dir(&dir).await?;
+        sync_directory(containing_dir(&dir)).await?;
     }
     Ok(())
 }

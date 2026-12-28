@@ -119,6 +119,7 @@ pub(super) fn shipped_definition(id: &str) -> Option<&'static BundledPreambleDef
 
 pub(super) fn needs_builtin_upgrade(entry: &Preamble) -> bool {
     !entry.built_in
+        && !entry.definition.unavailable()
         && (is_legacy_script_marker(entry)
             || matches_shipped_definition(&entry.id, &entry.definition))
 }
@@ -193,22 +194,15 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
 }
 
 pub(super) fn is_legacy_script_marker(entry: &Preamble) -> bool {
-    entry.id == SCRIPT_PREAMBLE_ID
+    is_script_marker(entry)
         && entry.definition.title == "Garcon: Script (overlap)"
-        && entry.definition.content == SCRIPT_PREAMBLE_MARKER
         && entry.definition.snippet_short_name.is_none()
         && entry.definition.text_error.is_none()
         && entry.definition.script_error().is_none()
 }
 
 pub(super) fn is_script_marker(entry: &Preamble) -> bool {
-    entry.id == SCRIPT_PREAMBLE_ID
-        && matches!(
-            entry.definition.title.as_str(),
-            "Script: all calls" | "Garcon: Script (overlap)"
-        )
-        && entry.definition.content == SCRIPT_PREAMBLE_MARKER
-        && entry.definition.snippet_short_name.is_none()
+    entry.id == SCRIPT_PREAMBLE_ID && entry.definition.content == SCRIPT_PREAMBLE_MARKER
 }
 
 #[cfg(test)]
