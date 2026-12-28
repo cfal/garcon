@@ -7,6 +7,7 @@
 		DropdownMenuSubTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import { getOptionalTransientLayers } from '$lib/context';
+	import ComposerMenuHeading from './ComposerMenuHeading.svelte';
 	import MenuValueLabel from './MenuValueLabel.svelte';
 
 	let {
@@ -92,6 +93,7 @@
 		}}
 		class="max-h-(--bits-menu-content-available-height) overflow-y-auto {contentClass}"
 	>
+		<ComposerMenuHeading {label} />
 		{@render children()}
 	</DropdownMenuSubContent>
 </DropdownMenuSub>

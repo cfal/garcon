@@ -8,6 +8,7 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import type { PromptActionId } from '$lib/chat/composer/composer-toolbar-layout';
 	import type { ComposerPromptAction } from './composer-prompt-actions';
+	import ComposerMenuHeading from '$lib/components/shared/ComposerMenuHeading.svelte';
 	import MenuValueLabel from '$lib/components/shared/MenuValueLabel.svelte';
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -68,6 +69,7 @@
 		getFocusReturnTarget={() => trigger}
 		onCloseAutoFocus={menu.onCloseAutoFocus}
 	>
+		<ComposerMenuHeading {label} />
 		{#each folded as action (action.id)}
 			<DropdownMenuItem
 				disabled={action.disabled}

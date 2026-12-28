@@ -14,6 +14,7 @@
 	import ComposerModelSelector from '$lib/components/model-selector/ComposerModelSelector.svelte';
 	import type ModelSelectorPopover from '$lib/components/model-selector/ModelSelectorPopover.svelte';
 	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
+	import ComposerMenuHeading from '$lib/components/shared/ComposerMenuHeading.svelte';
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
@@ -289,6 +290,7 @@
 		getFocusReturnTarget={() => menuTrigger}
 		onCloseAutoFocus={menu.onCloseAutoFocus}
 	>
+		<ComposerMenuHeading label={m.chat_composer_more_settings()} />
 		{#each folded as id (id)}{@render control(id, 'menu')}{/each}
 	</DropdownMenuContent>
 </DropdownMenu>

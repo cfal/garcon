@@ -12,6 +12,7 @@
 	import { executorStatus, type ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 	import { cn } from '$lib/utils/cn';
 	import { composerSelectionTriggerClass } from './selection-trigger';
+	import ComposerMenuHeading from './ComposerMenuHeading.svelte';
 	import ComposerSettingSubmenu from './ComposerSettingSubmenu.svelte';
 
 	let {
@@ -162,6 +163,7 @@
 				if (hidden) event.preventDefault();
 			}}
 		>
+			{#if inComposer}<ComposerMenuHeading label={m.executors_label()} />{/if}
 			{@render choices()}
 		</DropdownMenuContent>
 	</DropdownMenu>

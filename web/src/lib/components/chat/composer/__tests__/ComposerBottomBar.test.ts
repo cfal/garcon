@@ -159,6 +159,7 @@ describe('ComposerBottomBar', () => {
 			const { container } = render(ComposerBottomBar, controls());
 			await resize(container, 115);
 			await fireEvent.click(screen.getByRole('button', { name }));
+			expect(screen.getByRole('heading', { name })).toBeTruthy();
 			screen.getByRole('menu').focus();
 			await resize(container, 800);
 			await waitFor(() =>
@@ -191,6 +192,7 @@ describe('ComposerBottomBar', () => {
 		expect(read).not.toHaveBeenCalled();
 		await fireEvent.keyDown(host, { key: 'ArrowRight' });
 		const selected = await screen.findByRole('menuitemradio', { name: /Worker/ });
+		expect(screen.getByRole('heading', { name: 'Executor' })).toBeTruthy();
 		expect(selected.getAttribute('aria-checked')).toBe('true');
 		expect(selected.getAttribute('aria-disabled')).toBe('true');
 		const local = screen.getByRole('menuitemradio', { name: 'Local' });
@@ -250,6 +252,7 @@ describe('ComposerBottomBar', () => {
 			await fireEvent.keyDown(screen.getByRole('menuitem', { name: /^Permission mode:/ }), { key: 'ArrowRight' });
 		}
 		const choice = await screen.findByRole('menuitemradio', { name: /Bypass Permissions/ });
+		expect(screen.getByRole('heading', { name: 'Permission mode' })).toBeTruthy();
 		await rerender({ settingsDisabled: true });
 		expect(choice.getAttribute('aria-disabled')).toBe('true');
 		await fireEvent.click(choice);

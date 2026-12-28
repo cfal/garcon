@@ -114,8 +114,8 @@
 			>
 		</DropdownMenuRadioGroup>
 	{:else}
-		<label for={inputId} class="grid gap-1 p-2 text-sm"
-			>{label}
+		<label for={inputId} class="grid p-2 text-sm">
+			<span class="sr-only">{label}</span>
 			{#if descriptor.type === 'number'}
 				<input
 					id={inputId}
