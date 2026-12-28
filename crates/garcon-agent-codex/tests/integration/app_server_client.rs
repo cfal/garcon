@@ -1033,7 +1033,7 @@ async fn speaks_to_the_original_integration_fake_app_server() {
             );
             let client = CodexAppServerClient::new(options);
             let initialized = client.connect().await.unwrap();
-            assert_eq!(initialized["userAgent"], "garcon/0.179.0 (synthetic)");
+            assert_eq!(initialized["userAgent"], "garcon/0.180.0 (synthetic)");
             let threads = client
                 .request("thread/loaded/list", Some(&json!({})), None)
                 .await
