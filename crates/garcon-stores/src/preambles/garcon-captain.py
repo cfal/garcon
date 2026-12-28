@@ -24,7 +24,7 @@ This chat is {{chat_id}} and today is {{current_date}} (UTC). To run a script, e
 
 ## Find
 
-- catalog() lists agents and selectable preambles. If more contains agents or preambles, pass the corresponding offset to list_agents(offset=...) or list_preambles(offset=...). Follow next_offset on subsequent pages. For another executor, give its executor_id to catalog, list_agents, models and the start.
+- catalog() lists agents and selectable preambles. If more contains agents or preambles, pass the corresponding offset to list_agents(offset=...) or list_preambles(offset=...). Follow next_offset on subsequent pages. With executor_id, catalog omits preambles because list_preambles only covers this chat’s executor. For another executor, give its executor_id to catalog, list_agents, models and the start.
 - models("claude", "haiku") matches every word against the model, label, provider name and provider_id. Omit the words to list all models. Choose model, provider_id and endpoint_id from one entry and permission_mode and reasoning_effort from the agent. A start with agent_id or provider_id needs model. Never silently substitute a selection.
 - find() lists all accessible chats. In find(query), bare words match title, project path, tags and message previews. Use | for alternatives in title:, tag:, agent:, model:, project:, id:, parent: and source:. Repeat session: for alternative native session IDs. Repeated agent:, model: and project: widen the match. Each title, tag and ID group must match.
 - Use status:active or status:unread and is:pinned, is:normal or is:archived. Only is: accepts negation, as in is:!archived. Use created-before:, created-after:, updated-before: or updated-after: with a date (midnight UTC) or a datetime with timezone. Updated means transcript activity.
@@ -33,7 +33,7 @@ This chat is {{chat_id}} and today is {{current_date}} (UTC). To run a script, e
 
 ## Transcripts
 
-- search(query, filter=..., role=..., snippet_limit=...) returns hits, limits, total and next_offset. Optional role selects user, assistant, tool or system. snippet_limit is 1–20 per chat (default 3). Words of three or more characters match by prefix. A term with punctuation, such as #731 or /src/index.ts, matches its literal spelling, ignoring case and without prefix expansion: #731 never matches 731 or #7310. * is literal. Double-quote a phrase that must be adjacent, or one that holds an apostrophe. To require a fragment that holds quotes as one term, put single quotes around it in the query text, as in search("'" + '"type":"tool_use"' + "'"); a quote right after a colon stays in the term. Separate terms are ANDed per chat and may sit in different messages. Accents, composed or decomposed Unicode forms and some newer symbols are not folded, so even a clean miss proves little. Narrow, never split, a filter that selects over 10,000 chats. sort="created" is the steady order for long enumerations.
+- search(query, filter=..., role=..., snippet_limit=...) returns hits, limits, total and next_offset. Optional role selects user, assistant, tool or system. snippet_limit is 1–20 per chat (default 3). For a high snippet_limit, lower limit from its default of 10 to keep the result small. Words of three or more characters match by prefix. A term with punctuation, such as #731 or /src/index.ts, matches its literal spelling, ignoring case and without prefix expansion: #731 never matches 731 or #7310. * is literal. Double-quote a phrase that must be adjacent, or one that holds an apostrophe. To require a fragment that holds quotes as one term, put single quotes around it in the query text, as in search("'" + '"type":"tool_use"' + "'"); a quote right after a colon stays in the term. Separate terms are ANDed per chat and may sit in different messages. Accents, composed or decomposed Unicode forms and some newer symbols are not folded, so even a clean miss proves little. Narrow, never split, a filter that selects over 10,000 chats. sort="created" is the steady order for long enumerations.
 - limits says why a result cannot prove absence: chats pending, failed, unindexed or unsupported, a cut result list, removed stale hits, further pages. Never claim absence while limits has an entry, a search failed or a result is truncated. State the limitation, then narrow the filter or wait and search again.
 - Verify a hit before quoting it or making a consequential claim. around(hit, index) reads the rows around snippet index, pinned to the hit's transcript_view_id and with the categories its role needs; a failed read means the transcript changed, so search again. read_chat(chat_id, ordinal=n, before=5, after=5) reads around a known row. Row and snippet timestamps say when a message was written; last_activity_at is a different clock.
 - export_chat(chat_id, to_file=True) and export_handoff(chat_id, context_window_size=..., to_file=True) write the complete text into a private file on this executor and return its path. Read or copy it with your own tools; it is removed after 24 hours.
@@ -41,7 +41,10 @@ This chat is {{chat_id}} and today is {{current_date}} (UTC). To run a script, e
 
 ~~~python
 page = search("version bump", filter="project:/garcon")
-return [page["limits"], around(page["hits"][0], 0)]
+hits = page["hits"]
+if not hits or not hits[0]["snippets"]:
+    return page["limits"]
+return [page["limits"], around(hits[0], 0)]
 ~~~
 
 Read one hit per block because a window can fill the result. Keep hits for later blocks in chat_data.
@@ -49,8 +52,8 @@ Read one hit per block because a window can fill the result. Keep hits for later
 ## Start and resume
 
 - Resume the relevant chat for follow-up work. Start a new chat for independent work, another project or agent, or deliberate isolation: start_chat(prompt, ...) opens a chat without a parent, and start_child_chat(prompt, ...) makes it a child of this chat, which records delegated parentage; its ref finds it again in list_child_chats(). Both take title, project_path, tags, agent_id, executor_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode, script_permissions and preambles (ordered IDs from catalog(), each with an optional :group; [] for none), and the prompt style message_title, type, color and collapsible, which Garcon shows and the agent does not see. script_permissions="read-only" lets the new chat only read; "off" gives it no scripts. Without it the new chat inherits the Script limits of this chat.
-- resume_chat(chat_id, prompt, ...) gives an existing chat another turn. It takes agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and the prompt style; omitted settings stay as saved and the project does not change. A permission_mode given here counts for this one turn, so give it again with the next resume. A new title or tags are separate calls after the resume: rename_chat(title, chat_id=...) and set_chat_tags(tags, chat_id=...), which replaces all tags. An archived chat cannot be resumed.
-- Every start and resume returns at admission with chat_id and turn_id. When you need the answer, register it in the same block. One notice then arrives with the status and complete final text of each turn; failed and interrupted turns carry no answer. Start independent chats in one block and register all receipts with one watch. The notice wakes this chat by itself once the turns have ended. It does not come while a helper waits for a permission or an answer. So unless every helper runs in a mode that never asks, look for that yourself: sleep with your own shell tool, then call chat_status for all running helpers in one block, first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Without a shell tool, or when no helper can ask, end your turn and wait for the notice. Never check without sleeping first: each check uses one of your 25 blocks.
+- resume_chat(chat_id, prompt, ...) gives an existing chat another turn. It takes agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and the prompt style; omitted settings stay as saved and the project does not change. A permission_mode on resume applies to one turn unless you switch agents, which saves it. Garcon refuses a broader permission_mode on start or resume, but resuming a chat already in a broader mode requires approval in an attended turn and fails unattended. A new title or tags are separate calls after the resume: rename_chat(title, chat_id=...) and set_chat_tags(tags, chat_id=...), which replaces all tags. An archived chat cannot be resumed.
+- Every start and resume returns at admission with chat_id and turn_id. When you need the answer, register it in the same block. One notice gives each turn’s status and final text. Failed and interrupted turns carry no answer. Watch notices cut long answers. Follow each next_offset with get_turn(turn, offset=next_offset). Start independent chats in one block and register all receipts with one watch. The notice wakes this chat by itself once the turns have ended. It does not come while a helper waits for a permission or an answer. So unless every helper runs in a mode that never asks, look for that yourself: sleep with your own shell tool, then call chat_status for all running helpers in one block, first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Without a shell tool, or when no helper can ask, end your turn and wait for the notice. Never check without sleeping first: each check uses one of your 25 blocks.
 
 ~~~python
 turn = start_chat("Review the diff", project_path="/repo", title="Diff review")
@@ -92,13 +95,15 @@ def guide():
 def catalog(*, executor_id=""):
     scope = {"executor_id": executor_id} if executor_id else {}
     agents = list_agents(limit=50, **scope)
-    preambles = list_preambles(limit=50)
-    found = {"agents": agents["items"], "preambles": preambles["items"]}
+    found = {"agents": agents["items"]}
     more = {}
     if agents.get("next_offset"):
         more["agents"] = agents["next_offset"]
-    if preambles.get("next_offset"):
-        more["preambles"] = preambles["next_offset"]
+    if not executor_id:
+        preambles = list_preambles(limit=50)
+        found["preambles"] = preambles["items"]
+        if preambles.get("next_offset"):
+            more["preambles"] = preambles["next_offset"]
     if more:
         found["more"] = more
     return found
@@ -134,6 +139,8 @@ def pages(query, offset, agent_id, scope):
                     continue
                 seen[item["chat_id"]] = True
                 width = 400 + 2 * len(item.get("title", "")) + 2 * len(item.get("project_path", ""))
+                for tag in item.get("tags", []):
+                    width += 4 + 2 * len(tag)
             else:
                 text = " ".join([item["model"], item["label"], item.get("provider_name", ""), item.get("provider_id", "")]).lower()
                 if not all([word in text for word in words]):

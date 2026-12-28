@@ -23,7 +23,7 @@ tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, i
 
 For list, pass next_before_number as before_number. For read, pass comments.next_before_sequence as before_comment_sequence. Both need the previous collection_revision as expected_collection_revision. Restart if it changes. For history pass next_before_sequence as before_sequence without a revision. Reduce a large read with include_description=False, comment_limit=0.
 
-Status is "open", "in-progress", "in-review" or "closed". Lists omit closed tickets by default. Priority is 0 Urgent, 1 High, 2 Normal or 3 Low. Assignee takes {"kind": "chat", "chat_id": ...}, {"kind": "executor", "executor_id": ...} or {"kind": "user", "owner_key": ...}. Use "unassigned" only in list.
+Status is "open", "in-progress", "in-review" or "closed". Lists omit closed tickets by default. Priority is 0 Urgent, 1 High, 2 Normal or 3 Low. Assign only to {"kind": "chat", "chat_id": ...}. Only tickets.list also accepts {"kind": "executor", "executor_id": ...}, {"kind": "user", "owner_key": ...} or "unassigned" as assignee filters.
 
 Ready means Open, unassigned and unblocked. Claim assigns this chat and moves Open to In progress. Release clears only this chat’s claim. Claims do not lock tickets. A "blocks" link points from blocker to target. A canceled blocker stays unresolved. "related" works both ways.
 

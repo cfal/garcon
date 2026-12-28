@@ -23,7 +23,7 @@ return create_schedule(after="15m", body="Check whether the build finished.")
 return create_schedule(at="2030-01-01T09:00:00Z", body="Review the release checklist.")
 ~~~
 
-Each run uses the chat’s settings at execution time. The receipt confirms creation, not execution. Schedules survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped rather than replayed.
+A schedule remembers this chat’s agent and model. If either changes or the chat is handed off, runs fail and list_schedules no longer shows the schedule. Create it again. Each run uses the other chat settings in effect at run time. The receipt confirms creation, not execution. Schedules survive restart, but Garcon must be running at the execution minute: missed one-offs are removed and missed recurring occurrences are skipped rather than replayed.
 
 Use list_schedules and get_schedule to inspect current definitions. update_schedule replaces the entire definition, so omitted fields take their defaults. enable_schedule, disable_schedule and delete_schedule manage the current chat's definitions. Pass a returned collection revision as expected_revision to guard a write against concurrent changes; after a conflict, read the schedules again.
 

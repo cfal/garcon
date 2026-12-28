@@ -299,3 +299,94 @@ return models("codex","vendor",executor_id="local")"#;
     assert_eq!(json!(data)["items"][0]["model"], "sample");
     assert_eq!(json!(data)["next_offset"], 1);
 }
+
+#[test]
+fn captain_search_example_returns_limits_without_a_usable_snippet() {
+    let (_, id, source) = PREAMBLES[0];
+    let parsed = parse_library(source).unwrap();
+    let library = parsed.select(id, "default").unwrap();
+    let example = parsed.groups["default"]
+        .guidance
+        .split_once("~~~python\n")
+        .unwrap()
+        .1
+        .split_once("\n~~~")
+        .unwrap()
+        .0;
+    for empty_page in [true, false] {
+        let result = run_example(example, library.clone(), |call| {
+            let ScriptCall::SearchTranscripts(request) = call else {
+                panic!("{call:?}")
+            };
+            let ScriptCallResult::SearchTranscripts(mut page) = search_answer(request) else {
+                unreachable!()
+            };
+            page.index.pending_chat_count = 2;
+            if empty_page {
+                page.results.clear();
+                page.page.total = 0;
+            } else {
+                page.results[0].snippets.clear();
+            }
+            ScriptCallResult::SearchTranscripts(page)
+        });
+        let ScriptReturn::Value(data) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(json!(data), json!(["2 chats are still being indexed"]));
+    }
+}
+
+#[test]
+fn captain_catalog_lists_preambles_only_without_an_executor() {
+    let (_, id, source) = PREAMBLES[0];
+    let library = parse_library(source)
+        .unwrap()
+        .select(id, "default")
+        .unwrap();
+    let result = run_example(
+        r#"return [catalog(), catalog(executor_id="local")]"#,
+        library,
+        example_answer,
+    );
+    let ScriptReturn::Value(data) = result else {
+        panic!("{result:?}")
+    };
+    assert!(json!(data)[0]["preambles"].is_array());
+    assert!(json!(data)[1].get("preambles").is_none());
+}
+
+#[test]
+fn captain_find_counts_tags_when_splitting_pages() {
+    let (_, id, source) = PREAMBLES[0];
+    let library = parse_library(source)
+        .unwrap()
+        .select(id, "default")
+        .unwrap();
+    let tags: Vec<_> = (0..12)
+        .map(|i| format!("tag-{i}-{}", "x".repeat(44)))
+        .collect();
+    let items: Vec<_> = (0..40)
+        .map(|i| {
+            json!({
+                "chat_id":format!("17000000000000{i:02}"),"executor_id":"local","title":"Synthetic",
+                "agent_id":"codex","project_path":"/work","tags":tags,"pinned":false,"unread":false,
+                "archived":false,"phase":"idle"
+            })
+        })
+        .collect();
+    let result = run_example("return find()", library, |_| {
+        workspace_answer(
+            ScriptCallResult::ListChats,
+            json!({"items":items,"total":40}),
+        )
+        .0
+    });
+    let ScriptReturn::Value(data) = result else {
+        panic!("{result:?}")
+    };
+    let data = json!(data);
+    let count = data["items"].as_array().unwrap().len();
+    assert!((1..40).contains(&count));
+    assert_eq!(data["next_offset"], count);
+}

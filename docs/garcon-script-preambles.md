@@ -35,6 +35,8 @@ argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
 `get_turn(turn, offset=0, limit_bytes=4096)`. Captain also provides `find()` for
 all accessible chats and `guide()` to recover its instructions. For a remote
 start, pass the same `executor_id` to `catalog`, `models` and the start call.
+With an explicit executor, `catalog` omits preambles because `list_preambles`
+only covers the current chat’s executor.
 
 The [preamble guide](https://docs.garconcode.com/preambles/) has the same catalog and explains how to choose an ordered selection for a chat.
 

@@ -20,7 +20,9 @@ Set project_path to the exact working directory and tell the helper to stay insi
 
 start_chat and resume_chat return admission receipts with chat_id and turn_id, not the helper's answer. Keep these IDs. Register watch_turns with the receipts in the same block when you need the answers. A watch stays silent while a helper waits for a permission or an answer. Unless every helper runs without questions, sleep with your own shell tool before checking chat_status: first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Without a shell tool, end the turn and wait for the notice.
 
-Use the returned turn with get_turn(turn) for its status and text. Continue with offset=next_offset while present. For prompt and watch styles, type is "notice", "info" or "error". Use either type or color.
+Use script_permissions="read-only", "off" or a dictionary of rules.
+
+Use the returned turn with get_turn(turn) for its status and text. Watch notices cut long answers. Follow each next_offset with get_turn(turn, offset=next_offset). For prompt and watch styles, type is "notice", "info" or "error". Use either type or color.
 
 ~~~python
 turn = start_chat(
@@ -34,7 +36,7 @@ watch_turns([turn])
 return turn
 ~~~
 
-resume_chat keeps omitted settings and project_path. A permission_mode supplied on resume applies to that one turn only; supply it again when needed. A helper in Default may stop to ask for a permission or an answer, and a mode broader than this chat's own is refused. A busy chat fails with BUSY and queues nothing. Use allow_steer=True only when steering the active turn is intended, without new settings.
+resume_chat keeps omitted settings and project_path. A permission_mode on resume applies to one turn unless you switch agents, which saves it. Garcon refuses a broader permission_mode on start or resume, but resuming a chat already in a broader mode requires approval in an attended turn and fails unattended. A busy chat fails with BUSY and queues nothing. Use allow_steer=True only when steering the active turn is intended, without new settings.
 
 ~~~python
 turn = resume_chat(
