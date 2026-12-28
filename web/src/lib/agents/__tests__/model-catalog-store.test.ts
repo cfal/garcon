@@ -545,7 +545,8 @@ describe('ModelCatalogStore', () => {
 		expect(store.isValidated).toBe(true);
 	});
 
-	it('skips validation while the catalog is inside the requested TTL', async () => {
+	it('revalidates on reload and then skips validation inside the requested TTL', async () => {
+		vi.useFakeTimers();
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
@@ -557,16 +558,21 @@ describe('ModelCatalogStore', () => {
 			}),
 		);
 		vi.mocked(clientApi.apiFetch).mockResolvedValue(
-			mockResponse(catalogBody([agentEntry('sample')])),
+			mockResponse(catalogBody([agentEntry('sample')]), 200, {
+				'X-Garcon-Executor-Instance': localExecutor.instanceId,
+			}),
 		);
 		const store = createModelCatalogStore();
 
 		store.reconcileExecutors([localExecutor]);
 		await store.refreshIfStale(60_000);
-		expect(clientApi.apiFetch).not.toHaveBeenCalled();
-
-		await store.refreshIfStale(0);
 		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
+		await store.refreshIfStale(60_000);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(1);
+
+		await vi.advanceTimersByTimeAsync(30_000);
+		await store.refreshIfStale(0);
+		expect(clientApi.apiFetch).toHaveBeenCalledTimes(2);
 	});
 
 	it('treats the server catalog as authoritative for integrations and capabilities', async () => {

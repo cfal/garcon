@@ -241,7 +241,7 @@ describe('ModelSelectorPopover', () => {
 		expect(content).not.toBeNull();
 		const contentClass = content?.className;
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		await screen.findByText('Model 0');
+		await within(content as HTMLElement).findByText('Model 0');
 		expect(screen.queryByText('Loading models...')).toBeNull();
 		expect(content?.className).toBe(contentClass);
 	});
@@ -276,7 +276,9 @@ describe('ModelSelectorPopover', () => {
 		});
 		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
-		expect(await screen.findByText('Acme: Endpoint Model')).toBeTruthy();
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		expect(await within(content as HTMLElement).findByText('Endpoint Model')).toBeTruthy();
 		if (compact) await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 		else await closePopoverByOutsideClick();
 		expect(onChange).not.toHaveBeenCalled();
