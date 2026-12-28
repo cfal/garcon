@@ -208,20 +208,19 @@ impl ModelListings {
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        for _ in 0..STATUS_GENERATION_ATTEMPTS {
-            let (binary, status, status_generation) =
-                self.probes.cached_status(Some(signal)).await?;
+        let mut attempt = 0;
+        let mut observation = self.probes.cached_status(Some(signal)).await?;
+        loop {
+            let (binary, status, status_generation) = observation;
             if status_generation == self.probes.current_status_generation() {
                 return self.list_current(binary, status, signal).await;
             }
+            attempt += 1;
+            if attempt == STATUS_GENERATION_ATTEMPTS {
+                return wait_unless_aborted((self.run_models)(binary), signal).await;
+            }
+            observation = self.probes.cached_status(Some(signal)).await?;
         }
-        Err(AgentIntegrationError::new(
-            Code::UNAVAILABLE,
-            "Vercel fx model discovery changed repeatedly during catalog read. Try again.",
-            true,
-            None,
-        )
-        .into())
     }
 
     async fn list_current(
@@ -254,21 +253,21 @@ impl ModelListings {
         signal: &CancellationToken,
         force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        for _ in 0..STATUS_GENERATION_ATTEMPTS {
-            let (binary, status, status_generation) = self.probes.status(Some(signal)).await?;
+        let mut attempt = 0;
+        let mut observation = self.probes.status(Some(signal)).await?;
+        loop {
+            let (binary, status, status_generation) = observation;
             if status_generation == self.probes.current_status_generation() {
                 return self
                     .list_strict_current(binary, status, signal, force_models)
                     .await;
             }
+            attempt += 1;
+            if attempt == STATUS_GENERATION_ATTEMPTS {
+                return wait_unless_aborted((self.run_models)(binary), signal).await;
+            }
+            observation = self.probes.cached_status(Some(signal)).await?;
         }
-        Err(AgentIntegrationError::new(
-            Code::UNAVAILABLE,
-            "Vercel fx model discovery changed repeatedly during catalog read. Try again.",
-            true,
-            None,
-        )
-        .into())
     }
 
     async fn list_strict_current(
@@ -670,30 +669,38 @@ esac
                     binary.to_string_lossy().into_owned(),
                 )]);
                 let config = FxConfig::new(Rc::new(environment));
-                let (release, held) = oneshot::channel();
-                let (started, running) = oneshot::channel();
-                let held = Rc::new(RefCell::new(Some(held)));
-                let started = Rc::new(RefCell::new(Some(started)));
+                let (release_a, held_a) = oneshot::channel();
+                let (release_b, held_b) = oneshot::channel();
+                let (started_a, running_a) = oneshot::channel();
+                let (started_b, running_b) = oneshot::channel();
+                let held_a = Rc::new(RefCell::new(Some(held_a)));
+                let held_b = Rc::new(RefCell::new(Some(held_b)));
+                let started_a = Rc::new(RefCell::new(Some(started_a)));
+                let started_b = Rc::new(RefCell::new(Some(started_b)));
                 let calls = Rc::new(Cell::new(0));
                 let runner: Rc<RunFxStatus> = Rc::new({
                     let calls = calls.clone();
                     move |_| {
                         let attempt = calls.replace(calls.get() + 1);
                         let held = if attempt == 0 {
-                            held.borrow_mut().take()
+                            held_a.borrow_mut().take()
+                        } else if attempt == 1 {
+                            held_b.borrow_mut().take()
                         } else {
                             None
                         };
                         let started = if attempt == 0 {
-                            started.borrow_mut().take()
+                            started_a.borrow_mut().take()
+                        } else if attempt == 1 {
+                            started_b.borrow_mut().take()
                         } else {
                             None
                         };
                         async move {
-                            if attempt == 0 {
-                                if let Some(started) = started {
-                                    let _ = started.send(());
-                                }
+                            if let Some(started) = started {
+                                let _ = started.send(());
+                            }
+                            if attempt < 2 {
                                 return Ok(held.unwrap().await?);
                             }
                             Ok(test_status("new"))
@@ -717,23 +724,29 @@ esac
                     let signal = signal.clone();
                     async move { listings.list_strict(&signal, false).await }
                 });
-                running.await.unwrap();
-                assert_eq!(
-                    listings.list_strict(&signal, false).await.unwrap()[0].value,
-                    "b"
-                );
-                release.send(test_status("old")).unwrap();
+                running_a.await.unwrap();
+                let newer = tokio::task::spawn_local({
+                    let listings = listings.clone();
+                    let signal = signal.clone();
+                    async move { listings.list_strict(&signal, false).await }
+                });
+                running_b.await.unwrap();
+                release_a.send(test_status("old")).unwrap();
+                tokio::task::yield_now().await;
+                release_b.send(test_status("new")).unwrap();
+                assert_eq!(newer.await.unwrap().unwrap()[0].value, "b");
                 assert_eq!(older.await.unwrap().unwrap()[0].value, "b");
                 let key_b = listing_key(&binary.to_string_lossy(), &test_status("new")).unwrap();
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(model_calls.get(), 1);
+                assert_eq!(calls.get(), 2);
             })
             .await;
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn repeated_status_generation_changes_hit_the_bounded_retry_error() {
+    async fn repeated_status_generation_changes_fall_back_without_mutating_listing_cache() {
         use crate::config::{FX_BINARY_VARIABLE, FxConfig};
         use crate::status::RunFxStatus;
         use garcon_test_doubles::TestEnvironment;
@@ -764,9 +777,13 @@ esac
                 });
                 let probes = Rc::new(FxProbes::with_status_runner(config, runner));
                 owner.replace(Some(probes.clone()));
-                let run_models: Rc<RunModels> = Rc::new(|_| {
-                    async move { panic!("generation retries must not reach fx models") }
-                        .boxed_local()
+                let model_calls = Rc::new(Cell::new(0));
+                let run_models: Rc<RunModels> = Rc::new({
+                    let model_calls = model_calls.clone();
+                    move |_| {
+                        model_calls.set(model_calls.get() + 1);
+                        async { Ok(vec![model("b", "B", None)]) }.boxed_local()
+                    }
                 });
                 let listings = ModelListings::with_models(probes.clone(), run_models);
                 let key_b = listing_key(&binary.to_string_lossy(), &test_status("same")).unwrap();
@@ -778,14 +795,13 @@ esac
                         listed_at: Instant::now(),
                     }),
                 );
-                let error = listings
+                let models = listings
                     .list_strict(&CancellationToken::new(), false)
                     .await
-                    .unwrap_err();
-                let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
-                assert!(error.retryable);
-                assert_eq!(error.code, Code::UNAVAILABLE);
+                    .unwrap();
+                assert_eq!(models[0].value, "b");
                 assert_eq!(calls.get(), STATUS_GENERATION_ATTEMPTS);
+                assert_eq!(model_calls.get(), 1);
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(
                     listings

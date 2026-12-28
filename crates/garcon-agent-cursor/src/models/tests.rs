@@ -461,6 +461,17 @@ async fn stalled_background_binary_lookup_times_out_and_releases_the_shared_prob
                 DiscoveryOutcome::Unavailable(_)
             ));
             assert!(service.0.probes.borrow().is_empty());
+            assert_eq!(
+                values(
+                    &service
+                        .get_models_with_policy(false, false, None)
+                        .await
+                        .unwrap()
+                ),
+                ["first"]
+            );
+            assert_eq!(ensure_calls.get(), 2);
+            assert_eq!(run_calls.get(), 1);
             clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
             assert_eq!(
                 values(

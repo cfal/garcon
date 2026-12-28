@@ -269,6 +269,14 @@ async fn expired_metadata_refresh_failure_returns_cached_reasoning_efforts() {
                 Some(vec!["low".to_owned(), "high".to_owned()])
             );
             assert_eq!(actual, expected);
+            clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS - 1);
+            let during_cooldown = service
+                .get_model_metadata("first")
+                .await
+                .unwrap()
+                .unwrap()
+                .reasoning_efforts;
+            assert_eq!(during_cooldown, expected);
             assert_eq!(calls.get(), 2);
         })
         .await;
