@@ -98,21 +98,6 @@ fn host_decides_which_agents_models_and_efforts_exist() {
     assert!(matches!(script.reply, ScriptStepReply::Failed { .. }));
 }
 
-#[test]
-fn chats_write_only_their_chosen_profile() {
-    for name in ["medium", "ultra"] {
-        let mut script = amp(&format!(
-            "amp_save('profile:{name}', {{'oracle':['fable']}})\nreturn amp_configure(profile='{name}')"
-        ));
-        record(
-            &mut script,
-            json!({"kind":"set_preamble_data","id":PANEL,"key":format!("profile:{name}"),"value":{"oracle":["fable"]}}),
-            json!({"kind":"preamble_data"}),
-        );
-        assert_eq!(value(&script)["oracle"][0]["model"], "fable");
-    }
-}
-
 fn answer_call(script: &mut Evaluation, fail: bool) -> Value {
     let ScriptStepReply::Need {
         index,
@@ -483,4 +468,59 @@ fn collection_skips_archives_and_unbound_children() {
     );
     script.change(|request| request.source = "return amp_delete('amp-finder-1')".into());
     assert_eq!(value(&script), json!([]));
+}
+
+fn reporter_read(script: &mut Evaluation, texts: &[&str], clipped: bool) {
+    let ScriptCall::ReadChat(read) = script.call() else {
+        panic!("{:?}", script.reply)
+    };
+    if clipped {
+        assert_eq!(read.text_limit, Some(24000));
+    }
+    let messages:Vec<_>=texts.iter().enumerate().map(|(i,text)|json!({
+        "ordinal":read.ordinal.unwrap_or(i as u64+1),"textTruncated":clipped,
+        "message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":text}
+    })).collect();
+    script.settle(ScriptOutcome::Success(
+        garcon_contract::script::ScriptCallResult::ReadChat(serde_json::from_value(json!({
+            "chatId":CHILD,"transcriptViewId":"synthetic-view","messages":messages,"truncated":false
+        })).unwrap())));
+}
+
+#[test]
+fn reporter_outline_advances_past_a_wide_first_row() {
+    let mut script = request(
+        &format!("return outline('{CHILD}', width=30000)"),
+        vec![selected(SOURCE, PANEL, "reporter")],
+    );
+    reporter_read(&mut script, &["older", &"x".repeat(25000)], false);
+    assert_eq!(value(&script)["before"], 2);
+}
+
+#[test]
+fn reporter_pages_four_byte_text_in_both_views() {
+    let text = "\u{1f600}".repeat(6000);
+    let mut script = request(
+        &format!("return outline('{CHILD}', width=6000)"),
+        vec![selected(SOURCE, PANEL, "reporter")],
+    );
+    reporter_read(&mut script, &[&text, &text], false);
+    assert_eq!(value(&script)["before"], 2);
+    let mut script = request(
+        &format!("return read_rows('{CHILD}',[1,2])"),
+        vec![selected(SOURCE, PANEL, "reporter")],
+    );
+    reporter_read(&mut script, &[&text], false);
+    reporter_read(&mut script, &[&text], false);
+    assert_eq!(value(&script)["not_read"], json!([2]));
+}
+
+#[test]
+fn reporter_limits_the_host_read_and_marks_truncated_text() {
+    let mut script = request(
+        &format!("return read_rows('{CHILD}',[1])"),
+        vec![selected(SOURCE, PANEL, "reporter")],
+    );
+    reporter_read(&mut script, &["partial"], true);
+    assert_eq!(value(&script)["rows"][0][2], "partial [clipped]");
 }

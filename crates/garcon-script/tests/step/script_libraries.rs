@@ -10,7 +10,13 @@ use serde_json::{Value, json};
 
 pub(super) const MANAGER: &str =
     include_str!("../../../garcon-stores/src/preambles/garcon-manager.py");
-const AMP: &str = include_str!("../../../../docs/examples/garcon-amp.py");
+const PANEL_SOURCE: &str = r#"def specialist(task):
+    return start_child_chat(task)
+
+def consult(task):
+    return specialist(task)
+
+preamble(name="Panel", groups={"default":{"exports":[consult]}})"#;
 pub(super) const TEAM: &str = "11111111-1111-4111-8111-111111111111";
 const PANEL: &str = "22222222-2222-4222-8222-222222222222";
 pub(super) const CHILD: &str = "1700000000000001";
@@ -142,64 +148,22 @@ fn with_chat_data(request: &mut ScriptStepRequest) {
 }
 
 #[test]
-fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
+fn private_helper_resists_shadowing_and_reports_refusals_at_its_call_site() {
     let mut script = request(
-        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0], offset=0)",
-        vec![
-            selected(MANAGER, TEAM, "member"),
-            selected(AMP, PANEL, "default"),
-        ],
-    );
-    let other = "1700000000000002";
-    for (role, id, turn) in [("design", CHILD, "a"), ("testing", other, "b")] {
-        record(
-            &mut script,
-            json!({"kind":"start_child_chat","prompt":format!("{role}: Assess"),"title":role,"ref":format!("audit7-{role}")}),
-            json!({"kind":"start_child_chat","chat_id":id,"turn_id":turn}),
-        );
-    }
-    record(
-        &mut script,
-        json!({"kind":"watch_child_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","type":"info","title":"Amp results","collapsible":true}),
-        json!({"kind":"watch_child_turns","watch_id":"w"}),
+        "def specialist(task):\n    return 0\nreturn consult('Assess')",
+        vec![selected(PANEL_SOURCE, PANEL, "default")],
     );
     record(
         &mut script,
-        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
-        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","incomplete":false}),
+        json!({"kind":"start_child_chat","prompt":"Assess"}),
+        json!({"kind":"start_child_chat","chat_id":CHILD,"turn_id":"a"}),
     );
-    let (answer, chat_data) = script.done();
-    assert_eq!(answer["text"], "ok");
-    assert!(chat_data.is_null());
     script.change(|request| {
         request.answers[0].outcome = ScriptOutcome::Refused {
             message: "sensitive".into(),
         };
     });
-    location(&script, ScriptErrorCode::HostRefused, PANEL, 3);
-}
-
-#[test]
-fn amp_cleanup_deletes_only_the_specialists_of_its_batch() {
-    let other = "1700000000000002";
-    let mut script = request(
-        "return cleanup([{'chat_id':'1700000000000002','turn_id':'b'}, {'chat_id':'1700000000000001','turn_id':'a'}])",
-        vec![selected(AMP, PANEL, "default")],
-    );
-    for id in [other, CHILD] {
-        record(
-            &mut script,
-            json!({"kind":"delete_child_chat","chat_id":id}),
-            json!({"kind":"delete_child_chat","chat_id":id}),
-        );
-    }
-    assert_eq!(
-        script.reply,
-        ScriptStepReply::Done {
-            result: ScriptReturn::Value(serde_json::from_value(json!([other, CHILD])).unwrap()),
-            chat_data: None,
-        }
-    );
+    location(&script, ScriptErrorCode::HostRefused, PANEL, 2);
 }
 
 #[test]
@@ -208,7 +172,7 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
         "return report('ready')",
         vec![
             selected(MANAGER, TEAM, "member"),
-            selected(AMP, PANEL, "default"),
+            selected(PANEL_SOURCE, PANEL, "default"),
         ],
     );
     record(
@@ -228,7 +192,7 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
     script.change(|request| request.answers.clear());
     for source in [
         "return roster()",
-        "return specialist('x','y','z')",
+        "return specialist('x')",
         "return chat_data",
     ] {
         script.change(|request| request.source = source.into());
@@ -289,7 +253,7 @@ fn manager_diagnostics_use_the_original_file_after_role_filtering() {
     let mut script = request(
         "return message_member('sensitive', 'check')",
         vec![
-            selected(AMP, PANEL, "default"),
+            selected(PANEL_SOURCE, PANEL, "default"),
             selected(MANAGER, TEAM, "default"),
         ],
     );

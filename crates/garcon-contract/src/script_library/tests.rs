@@ -368,27 +368,13 @@ fn shipped_manager_isolates_the_member_from_roster_and_parent_operations() -> Re
 }
 
 #[test]
-fn amp_example_uses_a_private_specialist_and_cleans_up_after_the_results() -> Result<(), String> {
-    let library = parse_library(include_str!("../../../../docs/examples/garcon-amp.py"))?;
-    assert_eq!(library.name, "Garcon Amp");
+fn shipped_amp_keeps_consult_private() -> Result<(), String> {
+    let library = parse_library(include_str!(
+        "../../../garcon-stores/src/preambles/garcon-amp.py"
+    ))?;
     let amp = library.select("amp", "default")?;
-    assert_eq!(amp.exports, ["consult", "read_answer", "cleanup"]);
-    assert_eq!(
-        library.groups["default"].signatures,
-        [
-            "consult(batch, task)",
-            "read_answer(turn, *, offset=...)",
-            "cleanup(turns)"
-        ]
-    );
-    for included in [
-        "def specialist(",
-        "watch_child_turns(",
-        "get_child_turn(",
-        "delete_child_chat(",
-    ] {
-        assert!(amp.source.contains(included), "{included}");
-    }
+    assert!(amp.source.contains("def consult("));
+    assert!(!amp.exports.iter().any(|name| name == "consult"));
     assert!(!amp.source.contains("preamble("));
     Ok(())
 }
