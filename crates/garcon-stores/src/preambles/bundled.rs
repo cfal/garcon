@@ -48,7 +48,8 @@ const PYTHON: [(&str, &str, &str); 6] = [
 
 static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> = LazyLock::new(|| {
     let mut definitions: Vec<BundledPreambleDefinition> =
-        garcon_js::json::from_str(include_str!("bundled.json")).map_err(|error| error.to_string())?;
+        garcon_js::json::from_str(include_str!("bundled.json"))
+            .map_err(|error| error.to_string())?;
     definitions.extend(PYTHON.map(|(id, title, source)| python_definition(id, title, source)));
     definitions.push(script_definition());
     Ok(definitions)
@@ -58,7 +59,12 @@ pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, String> {
     BUNDLED.clone()
 }
 
-fn definition(id: &str, title: &str, content: &str, source: Option<&str>) -> BundledPreambleDefinition {
+fn definition(
+    id: &str,
+    title: &str,
+    content: &str,
+    source: Option<&str>,
+) -> BundledPreambleDefinition {
     BundledPreambleDefinition {
         id: id.to_owned(),
         definition: PreambleDefinition {
@@ -82,10 +88,7 @@ fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefi
     definition(id, title, "", Some(source))
 }
 
-pub(super) fn restorable(
-    entries: &[Preamble],
-    retired: &[String],
-) -> Vec<RestorablePreamble> {
+pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<RestorablePreamble> {
     BUNDLED
         .as_ref()
         .ok()
@@ -110,11 +113,7 @@ pub(super) fn is_shipped_id(id: &str) -> bool {
 }
 
 pub(super) fn shipped_definition(id: &str) -> Option<&'static BundledPreambleDefinition> {
-    BUNDLED
-        .as_ref()
-        .ok()?
-        .iter()
-        .find(|entry| entry.id == id)
+    BUNDLED.as_ref().ok()?.iter().find(|entry| entry.id == id)
 }
 
 pub(super) fn needs_builtin_upgrade(entry: &Preamble) -> bool {
@@ -190,7 +189,12 @@ pub(crate) const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c34
 const SCRIPT_PREAMBLE_MARKER: &str = "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.";
 
 pub(super) fn script_definition() -> BundledPreambleDefinition {
-    definition(SCRIPT_PREAMBLE_ID, "Script: all calls", SCRIPT_PREAMBLE_MARKER, None)
+    definition(
+        SCRIPT_PREAMBLE_ID,
+        "Script: all calls",
+        SCRIPT_PREAMBLE_MARKER,
+        None,
+    )
 }
 
 pub(super) fn is_legacy_script_marker(entry: &Preamble) -> bool {

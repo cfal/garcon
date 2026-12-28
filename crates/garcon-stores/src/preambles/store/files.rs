@@ -81,7 +81,8 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
         None => match private_file::async_directory_builder().create(path).await {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                if !matches!(metadata(path).await?, Some(meta) if private_file::is_directory(&meta)) {
+                if !matches!(metadata(path).await?, Some(meta) if private_file::is_directory(&meta))
+                {
                     return Err(io::Error::other(format!(
                         "Expected a directory at {}",
                         path.display()
@@ -170,6 +171,14 @@ pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         fs::remove_dir(&dir).await?;
         sync_directory(containing_dir(&dir)).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn sync_root(path: &Path) -> io::Result<()> {
+    let root = path.with_file_name("preambles");
+    if directory(&root, false).await? {
+        sync_directory(&root).await?;
     }
     Ok(())
 }

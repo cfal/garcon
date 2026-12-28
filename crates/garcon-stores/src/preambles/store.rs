@@ -718,13 +718,11 @@ impl PreambleStore {
             )
             .into());
         }
-        let candidates: Vec<_> = super::bundled::restorable(
-            &file.preambles,
-            &file.retired_preamble_ids,
-        )
-        .into_iter()
-        .filter(|entry| selected.contains(entry.id.as_str()))
-        .collect();
+        let candidates: Vec<_> =
+            super::bundled::restorable(&file.preambles, &file.retired_preamble_ids)
+                .into_iter()
+                .filter(|entry| selected.contains(entry.id.as_str()))
+                .collect();
         if candidates.len() != selected.len() {
             return Err(PreambleDomainError::new(
                 PreambleErrorCode::VALIDATION_FAILED,
@@ -766,6 +764,7 @@ impl PreambleStore {
                 .into());
             }
         }
+        files::sync_root(&self.path).await?;
         self.mutate(expected_revision, Some(retain), move |file| {
             for candidate in candidates {
                 let Some(bundle) = super::bundled::shipped_definition(&candidate.id) else {

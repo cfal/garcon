@@ -157,9 +157,13 @@ async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes(
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
         assert_eq!(store.snapshot(), before);
-        assert!(store.snapshot().restorable_preambles.iter().any(|entry| {
-            entry.id == deleted.id && entry.deleted
-        }));
+        assert!(
+            store
+                .snapshot()
+                .restorable_preambles
+                .iter()
+                .any(|entry| { entry.id == deleted.id && entry.deleted })
+        );
     })
     .await;
 }
@@ -192,7 +196,10 @@ async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
             .unwrap_err();
         assert!(error.to_string().contains(&folder.display().to_string()));
         assert_eq!(store.snapshot(), before);
-        assert_eq!(fs::read_to_string(&foreign).await.unwrap(), "synthetic-data");
+        assert_eq!(
+            fs::read_to_string(&foreign).await.unwrap(),
+            "synthetic-data"
+        );
         fs::remove_dir_all(&folder).await.unwrap();
         store
             .restore_bundled(
@@ -204,14 +211,32 @@ async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
             )
             .await
             .unwrap();
-        assert!(store.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+        assert!(
+            store
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
         let reopened = catalog.open().await;
-        assert!(reopened.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+        assert!(
+            reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
         reopened
             .remove(deleted.id.clone(), reopened.revision(), no_references())
             .await
             .unwrap();
-        assert!(!reopened.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+        assert!(
+            !reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
     })
     .await;
 }

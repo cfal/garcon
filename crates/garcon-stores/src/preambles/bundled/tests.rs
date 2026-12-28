@@ -83,40 +83,41 @@ fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budge
             .len(),
         entries.len()
     );
-    let enabled: Vec<_> = entries.into_iter().map(|entry| {
-        let definition = serde_json::to_value(&entry.definition).unwrap();
-        let mut expected = json!({
-            "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
-            "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
-        });
-        if let Some(source) = &entry.definition.script {
-            expected["content"] = json!("");
-            expected["script"] = json!(source);
-        }
-        assert_eq!(definition, expected);
-        assert_eq!(normalize_preamble_definition_input(&definition), Some(entry.definition.clone()));
-        let mut payload = definition;
-        payload["id"] = json!(entry.id);
-        payload["createdAt"] = json!(AT);
-        payload["updatedAt"] = json!(AT);
-        let mut parsed = normalize_preamble(&payload).unwrap();
-        assert_eq!(parsed.definition, entry.definition);
-        assert_eq!(parsed.id, entry.id);
-        parsed.definition.enabled = true;
-        parsed
-    }).collect();
+    let enabled: Vec<_> = entries
+        .into_iter()
+        .map(|entry| {
+            let definition = serde_json::to_value(&entry.definition).unwrap();
+            let mut expected = json!({
+                "enabled":false, "title":entry.definition.title, "content":entry.definition.content,
+                "scope":{"type":"global"}, "agentIds":[], "tagFilter":{"mode":"any","tags":[]},
+            });
+            if let Some(source) = &entry.definition.script {
+                expected["content"] = json!("");
+                expected["script"] = json!(source);
+            }
+            assert_eq!(definition, expected);
+            assert_eq!(
+                normalize_preamble_definition_input(&definition),
+                Some(entry.definition.clone())
+            );
+            let mut payload = definition;
+            payload["id"] = json!(entry.id);
+            payload["createdAt"] = json!(AT);
+            payload["updatedAt"] = json!(AT);
+            let mut parsed = normalize_preamble(&payload).unwrap();
+            assert_eq!(parsed.definition, entry.definition);
+            assert_eq!(parsed.id, entry.id);
+            parsed.definition.enabled = true;
+            parsed
+        })
+        .collect();
     assert!(composition_violation(&enabled).unwrap().is_none());
 }
 
 #[test]
 fn unavailable_shipped_entries_are_not_upgraded() {
     let bundle = definitions().unwrap().remove(0);
-    let mut entry = make_built_in(
-        bundle.id,
-        bundle.definition,
-        AT.into(),
-        AT.into(),
-    );
+    let mut entry = make_built_in(bundle.id, bundle.definition, AT.into(), AT.into());
     entry.built_in = false;
     entry.definition.text_error = Some("Combined limit exceeded".into());
     assert!(!needs_builtin_upgrade(&entry));
@@ -125,12 +126,7 @@ fn unavailable_shipped_entries_are_not_upgraded() {
 #[test]
 fn generated_marker_recognition_allows_display_setting_edits() {
     let bundle = script_definition();
-    let mut entry = make_built_in(
-        bundle.id,
-        bundle.definition,
-        AT.into(),
-        AT.into(),
-    );
+    let mut entry = make_built_in(bundle.id, bundle.definition, AT.into(), AT.into());
     entry.definition.title = "Custom script title".into();
     entry.definition.snippet_short_name = Some("scripts".into());
     assert!(is_script_marker(&entry));
