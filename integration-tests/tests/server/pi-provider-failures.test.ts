@@ -40,6 +40,7 @@ describe('scripted Pi provider failures', () => {
 
   test.each([
     'server_busy',
+    'schema_enforcement_failed',
     'servers are currently busy',
     'The pending stream has been canceled',
     'upstream_stream_read_error',

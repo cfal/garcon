@@ -47,6 +47,28 @@ it('discovers configured legacy, native, and virtual extension models through th
   expect(models).toContainEqual({ value: 'garcon-router/auto', label: 'garcon-router: auto', supportsImages: true });
 }, 30_000);
 
+it('lists only chat models from a mixed models.json provider', async () => {
+  const models = await discover('pi-mixed-models', {
+    prepare: async home => {
+      const agentDir = join(home, '.pi', 'agent');
+      await mkdir(agentDir, { recursive: true });
+      await writeFile(join(agentDir, 'models.json'), JSON.stringify({
+        providers: {
+          mixed: {
+            baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'synthetic-key', api: 'openai-completions',
+            models: [
+              { id: 'shared', input: ['text', 'image'] },
+              { type: 'classifier', id: 'shared', api: 'typesafe-system-one', contextWindow: 8192 },
+              { type: 'image', id: 'image-only', api: 'openrouter-images' },
+            ],
+          },
+        },
+      }));
+    },
+  });
+  expect(models).toEqual([{ value: 'mixed/shared', label: 'mixed: shared', supportsImages: true }]);
+}, 30_000);
+
 it('discovers the renamed Azure provider without duplicating classifier variants through the CLI', async () => {
   const models = await discover('pi-azure-models', { env: {
     AZURE_OPENAI_API_KEY: 'synthetic-key', OPENAI_API_KEY: 'synthetic-key', GEMINI_API_KEY: 'synthetic-key',
