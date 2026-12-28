@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isIosWebKit } from '$lib/layout/apple-touch-webkit.js';
 	import { onDestroy, untrack } from 'svelte';
 	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
 	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
@@ -219,6 +220,11 @@
 		if (direction) onUserScrollIntent?.(direction);
 	}
 
+	function passiveScrollbarWheel(node: HTMLElement) {
+		node.addEventListener('wheel', handleScrollbarWheel, { passive: true });
+		return () => node.removeEventListener('wheel', handleScrollbarWheel);
+	}
+
 	function handleScrollbarWheel(event: WheelEvent): void {
 		const direction = conversationWheelScrollDirection(event.deltaY);
 		if (direction) onUserScrollIntent?.(direction);
@@ -232,10 +238,23 @@
 	const feedScrollAreaClass = 'relative h-full min-h-0 overflow-hidden';
 	const feedViewportClass = $derived(
 		cn(
-			'h-full overflow-y-auto overflow-x-hidden relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
+			'h-full overflow-y-auto overscroll-y-contain overflow-x-hidden relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
 			CHAT_MAX_WIDTH_FEED_VIEWPORT_CLASS[localSettings.chatMaxWidth],
 		),
 	);
+	const viewportAttributes = $derived({
+		onscroll,
+		tabindex: -1,
+		role: 'region',
+		'aria-busy': chatState.isLoadingMessages || isPreparingInitialScroll ||
+			chatState.pageStates.earlier.status === 'loading' || chatState.pageStates.later.status === 'loading',
+		'aria-live': 'off',
+		'aria-label': m.chat_messages_region(),
+		'data-chat-scroll-viewport': '',
+		'data-chat-pinned-to-bottom': pinnedToBottom,
+		'data-chat-user-scrolled-up': chatState.isUserScrolledUp,
+		class: feedViewportClass,
+	} as const);
 	const feedContentClass = $derived(
 		cn(
 			CHAT_FEED_CONTENT_BASE_CLASS,
@@ -596,11 +615,7 @@
 	/>
 {/if}
 
-<ScrollAreaPrimitive.Root
-	type={localSettings.autoHideChatScrollbar ? 'scroll' : 'auto'}
-	class={feedScrollAreaClass}
-	data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}
->
+{#snippet loadingIndicator()}
 	{#if showInitialLoading() || showEarlierLoadingStatus}
 		<div
 			class={cn(
@@ -618,42 +633,17 @@
 			</span>
 		</div>
 	{/if}
-	<ScrollAreaPrimitive.Viewport
-		bind:ref={scrollContainer}
-		{onscroll}
-		tabindex={-1}
-		role="region"
-		aria-busy={chatState.isLoadingMessages ||
-			isPreparingInitialScroll ||
-			chatState.pageStates.earlier.status === 'loading' ||
-			chatState.pageStates.later.status === 'loading'}
-		aria-live="off"
-		aria-label={m.chat_messages_region()}
-		data-chat-scroll-viewport
-		data-chat-pinned-to-bottom={pinnedToBottom}
-		data-chat-user-scrolled-up={chatState.isUserScrolledUp}
-		class={feedViewportClass}
-		{@attach virtualController.viewport}
-	>
+{/snippet}
+
+{#snippet viewportContent()}
 		<div class={feedContentClass} data-chat-feed-content>
 			{#if !waitingForMessages}
 				{@render feedContent()}
 			{/if}
 		</div>
-	</ScrollAreaPrimitive.Viewport>
-	<Scrollbar
-		orientation="vertical"
-		forceMount={localSettings.autoHideChatScrollbar}
-		class={cn('w-1.5 pointer-fine:w-3', isPreparingInitialScroll && 'invisible')}
-		data-chat-feed-scrollbar
-		onpointerdowncapture={handleScrollbarPointerDownCapture}
-		onwheel={handleScrollbarWheel}
-		onpointermove={handleScrollbarPointerMove}
-		onpointerup={finishScrollbarPointerIntent}
-		onpointercancel={finishScrollbarPointerIntent}
-		onlostpointercapture={finishScrollbarPointerIntent}
-	/>
-	<ScrollAreaPrimitive.Corner />
+{/snippet}
+
+{#snippet announcements()}
 	<div
 		class="sr-only"
 		role={announcementsEnabled ? 'status' : undefined}
@@ -670,7 +660,50 @@
 			{/if}
 		</div>
 	{/if}
-</ScrollAreaPrimitive.Root>
+{/snippet}
+
+{#if isIosWebKit()}
+	<div class={feedScrollAreaClass} data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}>
+		{@render loadingIndicator()}
+		<div
+			bind:this={scrollContainer}
+			{...viewportAttributes}
+			{@attach virtualController.viewport}
+		>
+			{@render viewportContent()}
+		</div>
+		{@render announcements()}
+	</div>
+{:else}
+	<ScrollAreaPrimitive.Root
+		type={localSettings.autoHideChatScrollbar ? 'scroll' : 'auto'}
+		class={feedScrollAreaClass}
+		data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}
+	>
+		{@render loadingIndicator()}
+		<ScrollAreaPrimitive.Viewport
+			bind:ref={scrollContainer}
+			{...viewportAttributes}
+			{@attach virtualController.viewport}
+		>
+			{@render viewportContent()}
+		</ScrollAreaPrimitive.Viewport>
+		<Scrollbar
+			orientation="vertical"
+			forceMount={localSettings.autoHideChatScrollbar}
+			class={cn('w-1.5 pointer-fine:w-3', isPreparingInitialScroll && 'invisible')}
+			data-chat-feed-scrollbar
+			onpointerdowncapture={handleScrollbarPointerDownCapture}
+			{@attach passiveScrollbarWheel}
+			onpointermove={handleScrollbarPointerMove}
+			onpointerup={finishScrollbarPointerIntent}
+			onpointercancel={finishScrollbarPointerIntent}
+			onlostpointercapture={finishScrollbarPointerIntent}
+		/>
+		<ScrollAreaPrimitive.Corner />
+		{@render announcements()}
+	</ScrollAreaPrimitive.Root>
+{/if}
 
 {#if scriptPolicyTargetCurrent && scriptPolicy}
 	{#key scriptPolicy}

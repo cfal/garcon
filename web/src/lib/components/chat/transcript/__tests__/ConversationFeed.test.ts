@@ -94,6 +94,7 @@ describe('ConversationFeed', () => {
 	afterAll(() => restoreResizeObserver());
 
 	beforeEach(() => {
+		vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports').mockReturnValue(false);
 		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify({ combineToolUseMessages: false }));
 		vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
 			this: HTMLElement,
@@ -132,6 +133,21 @@ describe('ConversationFeed', () => {
 				return originalClientHeight?.get?.call(this) ?? 0;
 			},
 		});
+	});
+
+	it('uses a contained iOS viewport without document wheel interception', async () => {
+		const supports = vi.spyOn(Object.getPrototypeOf(CSS) as typeof CSS, 'supports').mockReturnValue(true);
+		const events = vi.spyOn(document, 'addEventListener');
+		try {
+			const { container } = render(ConversationFeedTestHost);
+			await waitFor(() => expect(container.querySelector('[data-chat-scroll-viewport]')?.classList.contains('overscroll-y-contain')).toBe(true));
+			expect(container.querySelector('[data-scroll-area-viewport]')).toBeNull();
+			expect(events.mock.calls.filter(([name, , options]) =>
+				name === 'wheel' && !(typeof options === 'object' && options?.passive))).toEqual([]);
+		} finally {
+			events.mockRestore();
+			supports.mockRestore();
+		}
 	});
 
 	it('does not recenter the sidebar when the message feed receives focus', async () => {

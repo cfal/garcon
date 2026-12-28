@@ -6,6 +6,7 @@ import {
 	type VirtualIndexScrollResult,
 	type VirtualItem,
 	type VirtualListSnapshot,
+	type VirtualScrollActivity,
 } from '$lib/virt/virtual-list-types.js';
 import {
 	DEFAULT_CHAT_ROW_OVERSCAN,
@@ -126,6 +127,10 @@ export class SidebarVirtualChatListController {
 
 	scrollToIndex(index: number): VirtualIndexScrollResult {
 		return this.#virt.scrollToIndex(index, { align: 'center' });
+	}
+
+	setScrollActivity(activity: VirtualScrollActivity): void {
+		this.#virt.setScrollActivity(activity);
 	}
 
 	destroy(): void {
