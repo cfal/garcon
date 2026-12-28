@@ -112,8 +112,8 @@
 
 <Dialog.Root
 	open={true}
-	onOpenChange={(open) => {
-		if (!open) close();
+	requestClose={() => {
+		if (editor.mutation === 'idle') close();
 	}}
 >
 	<Dialog.Content

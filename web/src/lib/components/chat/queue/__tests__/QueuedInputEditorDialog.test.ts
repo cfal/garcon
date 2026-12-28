@@ -183,6 +183,9 @@ describe('QueuedInputEditorDialog', () => {
 		}) as HTMLTextAreaElement;
 		expect(pendingTextarea.disabled).toBe(true);
 
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.getByRole('textbox')).toBe(pendingTextarea);
+
 		pendingCreate.resolve();
 		await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
 	});
@@ -291,7 +294,7 @@ describe('QueuedInputEditorDialog', () => {
 		});
 	});
 
-	it('locks the editor while a replacement is pending', async () => {
+	it('locks the editor while saving and preserves the draft on failure after Escape', async () => {
 		const pendingSave = Promise.withResolvers<void>();
 		const { onReplace } = renderDialog(queue([entry(0)]));
 		onReplace.mockReturnValueOnce(pendingSave.promise);
@@ -306,7 +309,14 @@ describe('QueuedInputEditorDialog', () => {
 			(screen.getByRole('button', { name: m.common_cancel() }) as HTMLButtonElement).disabled,
 		).toBe(true);
 
-		pendingSave.resolve();
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		expect(screen.getByRole('textbox')).toBe(textarea);
+
+		pendingSave.reject(new Error('Save failed'));
+		expect((await screen.findByRole('alert')).textContent).toBe('Save failed');
+		expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Captured replacement');
+
+		await fireEvent.click(screen.getByRole('button', { name: m.chat_queue_save_edit() }));
 		await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
 	});
 
