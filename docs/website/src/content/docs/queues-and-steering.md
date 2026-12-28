@@ -9,6 +9,8 @@ Queueing, steering and stopping solve different problems. Choose the control acc
 
 Send another instruction while the agent is busy to retain it for a later turn. The queue shows pending entries and controls for editing, deleting and reordering them. Keep dependencies in order: a test instruction should follow the change it tests.
 
+If a turn starts in another tab just as you send a message, Garcon queues the message and its attachments. If Garcon asks you to re-select a permission mode, choose the mode before sending again. If the queue also refuses the message, Garcon restores the draft unless you have already edited it. If you send a slash command, switch agents, override the model or send while settings are being saved, a busy response restores the draft instead.
+
 Pause the queue when you want to inspect the current result before any follow-up starts. Resuming allows pending work to proceed; it is not a request to rerun the completed turn.
 
 Queue controls display why dispatch paused, including manual pause, turn failure and uncertain completion. Resolve the stated condition rather than repeatedly clicking Send. An entry with an uncertain outcome may already have reached the executor.

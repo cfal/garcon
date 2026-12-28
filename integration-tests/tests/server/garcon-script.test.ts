@@ -11,7 +11,8 @@ import { parseGarconScriptResultContent } from '../../../contract/chat-types.js'
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, runAfterScript, waitForApproval } from '../../support/garcon-script.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executorLaunch, remoteBackendsForTrace } from '../../support/execution-backend.js';
@@ -597,6 +598,19 @@ const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script
 const LIMIT_RESULT_CODE = 'COMMAND_LIMIT_REACHED';
 const LIMIT_RESULT_MESSAGE = 'Not run: 25 commands used since the last message. Sum up what is done, name open helper chats, and wait for a new message. Further blocks get no answer. Watch notices and workflow reports still arrive, but allow no further blocks.';
 
+test('a non-retryable busy refusal after a script reaches the caller', async () => {
+  const refusal = new GarconApiError(409, {
+    success: false, errorCode: 'SESSION_BUSY', retryable: false, error: 'Re-select the permission mode',
+  }, 'POST', '/api/v1/chats/run');
+  const client = {
+    markEvents: () => 0,
+    runChat: async () => { throw refusal; },
+    waitForProcessing: async () => { throw new Error('Unexpected wait after a settings refusal'); },
+  };
+  const request = { chatId: 'chat', command: 'continue', clientRequestId: 'request', clientMessageId: 'message' };
+  expect(await rejectionOf(runAfterScript(client, request))).toBe(refusal);
+});
+
 test('25 script results reach the agent, the 26th gets one limit answer and notice, later blocks stay silent, a watch still arrives without resetting the limit and a new message restores 25', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
@@ -626,11 +640,14 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
           notices: all.filter(message => message.type === 'transcript-notice' && message.title === 'Agent commands'),
         };
       };
-      const waitForText = (text: string, afterIndex: number, timeoutMs = 90_000) => client.waitForEvent(
-        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content.includes(text)),
-        text, { afterIndex, timeoutMs },
-      );
+      const waitForTextAndIdle = async (text: string, afterIndex: number, timeoutMs = 90_000) => {
+        const reply = await client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+            && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content.includes(text)),
+          text, { afterIndex, timeoutMs },
+        );
+        await client.waitForProcessing(chatId, false, { afterIndex: client.events().indexOf(reply) + 1 });
+      };
 
       let received = 0;
       let delivered: Array<Record<string, unknown>> = [];
@@ -679,8 +696,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
         ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Evaluate the synthetic chain.', permissionMode: 'bypassPermissions' }),
         model: 'haiku',
       });
-      await waitForText('Silent blocks confirmed', chainCursor);
-      await client.waitForProcessing(chatId, false);
+      await waitForTextAndIdle('Silent blocks confirmed', chainCursor);
       expect(received).toBeGreaterThan(0);
 
       expect(delivered).toHaveLength(25);
@@ -722,8 +738,7 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
       await withTimeout(childRequest.received, 15_000, () => 'Missing child request');
       const watchCursor = client.markEvents();
       expect(childRequest.releaseText('Synthetic child result for watch')).toBe(true);
-      await waitForText('Later block after watch silent', watchCursor, 60_000);
-      await client.waitForProcessing(chatId, false);
+      await waitForTextAndIdle('Later block after watch silent', watchCursor, 60_000);
       expect(watchInputText).toContain('<garcon-script-result>');
       expect(watchResults.at(-1)).toMatchObject({ status: 'ok', value: { watch_id: watchId } });
       expect((watchResults.at(-1)!.value as { turns: Array<Record<string, unknown>> }).turns).toEqual([
@@ -745,13 +760,11 @@ test('25 script results reach the agent, the 26th gets one limit answer and noti
         return [claudeText('Second chain complete')];
       });
       const secondCursor = client.markEvents();
-      await client.waitForProcessing(chatId, false);
-      await client.runChat({
+      await runAfterScript(client, {
         ...liveClaudeRunRequest({ chatId, command: 'Run a second synthetic chain.', permissionMode: 'bypassPermissions' }),
         model: 'haiku',
       });
-      await waitForText('Second chain complete', secondCursor);
-      await client.waitForProcessing(chatId, false);
+      await waitForTextAndIdle('Second chain complete', secondCursor);
       expect(secondChain.map(result => result.value)).toEqual(Array.from({ length: 25 }, (_, index) => index + 101));
       expect(secondChain.every(result => result.status === 'ok')).toBe(true);
       expect(environment.model.requests()).toHaveLength(59);
@@ -976,7 +989,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
           reply = resultFromModelInput(request.lastUserText);
           return [claudeText('Synthetic deletion receipt received.')];
         });
-        const turn = await fixture.client.runChat({
+        const turn = await runAfterScript(fixture.client, {
           ...liveClaudeRunRequest({ chatId: parent, command: 'Attempt to remove the child.' }),
           model: 'haiku',
         });
@@ -1317,9 +1330,9 @@ test('start_child_chat inherits a non-default provider route while provider_id a
     const receiptFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
     const childRequest = model.holdNext({ lastUserText: childPrompt });
     const launchCursor = client.markEvents();
-    const resumed = await client.runDirectChat({
+    const resumed = await runAfterScript(client, client.directRunRequest({
       chatId: parent, content: 'Launch inherited child.', agent: route,
-    });
+    }));
     expect((await launchRequest.received).body.model).toBe(route.provider.model);
     expect(launchRequest.releaseText(
       `<garcon-script>return start_child_chat("${childPrompt}", ref="inherited-child")</garcon-script>`,
