@@ -4,6 +4,7 @@ import type { NativeAppearance, NativeKeyboard } from './native-keyboard';
 
 export interface NativeServerChooser {
 	requestServerChooser(): void;
+	closeWindow?(): void;
 }
 
 interface NativeHost extends NativeServerChooser {
@@ -24,5 +25,7 @@ export function getNativeServerChooser(): NativeServerChooser | null {
 	if (typeof window === 'undefined') return null;
 	const host = window.__GARCON_NATIVE__;
 	if (host?.version !== 1 || typeof host.requestServerChooser !== 'function') return null;
-	return { requestServerChooser: () => host.requestServerChooser() };
+	const chooser: NativeServerChooser = { requestServerChooser: () => host.requestServerChooser() };
+	if (typeof host.closeWindow === 'function') chooser.closeWindow = host.closeWindow.bind(host);
+	return chooser;
 }
