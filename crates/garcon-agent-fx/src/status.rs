@@ -502,7 +502,7 @@ esac
                     binary.to_string_lossy().into_owned(),
                 )]);
                 let probes = Rc::new(FxProbes::new(FxConfig::new(Rc::new(environment))));
-                let (_, first) = probes.cached_status(None).await.unwrap();
+                let (_, first, _) = probes.cached_status(None).await.unwrap();
                 assert_eq!(first.auth, "AI_GATEWAY_API_KEY");
                 assert_eq!(probes.cached_status(None).await.unwrap().1, first);
                 assert_eq!(fs::read_to_string(&calls).unwrap(), "x");

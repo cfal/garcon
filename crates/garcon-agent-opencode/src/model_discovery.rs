@@ -308,7 +308,9 @@ impl OpenCodeModelDiscovery {
                         Some(&log_fields([("reason", json!(reason))])),
                     );
                 }
-                DiscoveryResult { models }
+                DiscoveryResult {
+                    models: self.models(),
+                }
             }
         }
     }

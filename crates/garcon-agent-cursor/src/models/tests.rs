@@ -38,7 +38,12 @@ fn scripted_service(
     let clock = Rc::new(ManualClock::new(0));
     let logger = Rc::new(RecordingLogger::default());
     (
-        CursorModelCatalogService::with_runner(clock.clone(), logger.clone(), run),
+        CursorModelCatalogService::with_runner_and_ensure(
+            clock.clone(),
+            logger.clone(),
+            run,
+            Rc::new(|| async { Ok(()) }.boxed_local()),
+        ),
         clock,
         calls,
         logger,
@@ -440,10 +445,11 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
                 }
                 .boxed_local()
             });
-            let service = CursorModelCatalogService::with_runner(
+            let service = CursorModelCatalogService::with_runner_and_ensure(
                 Rc::new(ManualClock::new(0)),
                 Rc::new(RecordingLogger::default()),
                 run,
+                Rc::new(|| async { Ok(()) }.boxed_local()),
             );
             let caller = CancellationToken::new();
             let pending = service.get_models_with_signal(false, Some(&caller));

@@ -205,19 +205,6 @@ impl CursorModelCatalogService {
         Self::with_runner_and_ensure(clock, logger, run, ensure)
     }
 
-    fn with_runner(
-        clock: Rc<dyn Clock>,
-        logger: Rc<dyn AgentLogger>,
-        run: Rc<RunCursorModels>,
-    ) -> Self {
-        Self::with_runner_and_ensure(
-            clock,
-            logger,
-            run,
-            Rc::new(|| async { Ok(()) }.boxed_local()),
-        )
-    }
-
     fn with_runner_and_ensure(
         clock: Rc<dyn Clock>,
         logger: Rc<dyn AgentLogger>,

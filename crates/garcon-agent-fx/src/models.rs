@@ -189,7 +189,7 @@ struct ModelListings {
 impl ModelListings {
     fn new(probes: Rc<FxProbes>) -> Self {
         let config = probes.config.clone();
-        let run_models = Rc::new(move |binary| {
+        let run_models = Rc::new(move |binary: String| {
             let config = config.clone();
             async move { get_models(&config, &binary).await }.boxed_local()
         });
