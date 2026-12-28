@@ -226,6 +226,7 @@ async fn held_warm_refresh_is_deduplicated_and_publishes_distinct_models() {
             };
             assert_eq!(second, expected);
             assert!(discovery.pending.borrow().is_some());
+            tokio::task::yield_now().await;
             assert_eq!(client.requests.borrow().len(), 2);
             release
                 .send(json!({"providers":[{"id":"fixture","models":{"b":{}}}]}))
