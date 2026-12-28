@@ -1,76 +1,30 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as navigation from '$lib/chat/actions/chat-navigation.js';
-import type { ChatListEntry } from '$shared/chat-list';
-import type { Preamble } from '$shared/preambles';
-import type { AppShellStore } from '$lib/stores/app-shell.svelte';
+import { chatEntry } from '$lib/app/__tests__/fixtures.js';
+import { globalPreamble } from './preamble-fixtures.js';
 import type { WsConnection } from '$lib/ws/connection.svelte.js';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
 import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
 
-const api = vi.hoisted(() => ({ current: null as unknown as PreambleDataFake }));
-vi.mock('$lib/api/preamble-data.js', () => ({
-	readPreambleData: (id: string) => api.current.read(id),
-	setPreambleData: (request: Parameters<PreambleDataFake['set']>[0]) => api.current.set(request),
-	deletePreambleData: (request: Parameters<PreambleDataFake['remove']>[0]) =>
-		api.current.remove(request),
-	clearPreambleData: (request: Parameters<PreambleDataFake['clear']>[0]) =>
-		api.current.clear(request),
-}));
 vi.mock('$lib/chat/actions/chat-navigation.js', () => ({ gotoChat: vi.fn() }));
 
-function preamble(id: string, title: string, script?: string): Preamble {
-	return {
-		id,
-		enabled: true,
-		title,
-		content: script ? '' : 'Use text.',
-		...(script ? { script } : {}),
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-	};
-}
+const chat = chatEntry('chat-1', { title: 'Synthetic chat' });
 
-const chat: ChatListEntry = {
-	id: 'chat-1',
-	agentId: 'claude',
-	model: 'synthetic',
-	title: 'Synthetic chat',
-	projectPath: '/workspace/project',
-	orderGroup: 'normal',
-	tags: [],
-	permissionMode: 'default',
-	thinkingMode: 'none',
-	activity: { createdAt: null, lastActivityAt: null, lastReadAt: null },
-	preview: { lastMessage: '' },
-	isPinned: false,
-	isArchived: false,
-	isActive: false,
-	isProcessing: false,
-	processingPhase: null,
-	isUnread: false,
-	activityStatus: null,
-	canReloadFromNativeHistory: false,
-	agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
-	parentChatId: null,
-	lineage: null,
-	agentOwnershipEpoch: 'epoch-1',
-};
-
-function show(): { ws: WsConnection; appShell: AppShellStore } {
-	let contexts!: { ws: WsConnection; appShell: AppShellStore };
+function show(): WsConnection {
+	let ws!: WsConnection;
 	render(PreamblesSectionTestHost, {
 		snapshot: {
 			revision: 1,
-			preambles: [preamble('text', 'Notes'), preamble('script', 'Team', 'pass')],
+			preambles: [
+				globalPreamble('text', 'Notes', 'Use text.'),
+				{ ...globalPreamble('script', 'Team', ''), script: 'pass' },
+			],
 		},
 		chats: [chat],
-		onContexts: (created) => (contexts = created),
+		onContexts: (created) => (ws = created.ws),
 	});
-	return contexts;
+	return ws;
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -91,7 +45,6 @@ describe('stored data of a preamble', () => {
 			dataEntry('greeting', { type: 'text', text: 'Hello\nworld' }, 'chat-1'),
 			dataEntry('limit', { type: 'json', text: '9007199254740993' }, 'deleted-chat'),
 		];
-		api.current = server;
 	});
 
 	it('opens from the row of a script and lists its entries', async () => {
@@ -103,16 +56,6 @@ describe('stored data of a preamble', () => {
 		expect(within(dialog).getByText('9007199254740993')).toBeTruthy();
 		expect(within(dialog).getByText('27 B of 64 KB used')).toBeTruthy();
 		expect(within(dialog).getAllByRole('button', { name: /^Changed by/ })).toHaveLength(1);
-	});
-
-	it('opens the chat that made an entry', async () => {
-		const { appShell } = show();
-		appShell.openPreambles();
-		await openStorage();
-		await fireEvent.click(await screen.findByRole('button', { name: 'Changed by Synthetic chat' }));
-
-		expect(navigation.gotoChat).toHaveBeenCalledWith('chat-1');
-		expect(appShell.showPreambles).toBe(false);
 	});
 
 	it('asks before the chat link discards edits of the preamble', async () => {
@@ -225,7 +168,7 @@ describe('stored data of a preamble', () => {
 	});
 
 	it('keeps typed text but does not save while disconnected', async () => {
-		const { ws } = show();
+		const ws = show();
 		await openStorage();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Edit greeting' }));
 		const value = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Value' });

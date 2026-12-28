@@ -673,11 +673,8 @@ impl ScriptInvocationPorts for Ports {
             )
         })?;
         Ok(Some(PreambleSnapshot {
-            title: access.title,
-            reads: access.reads,
-            sets: access.sets,
-            deletes: access.deletes,
-            values,
+            access,
+            current_values: values,
         }))
     }
 

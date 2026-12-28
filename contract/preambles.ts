@@ -225,8 +225,11 @@ export interface PreambleDefinition {
   readonly tagFilter: PreambleTagFilter;
 }
 
+type PreambleKind = 'text' | 'script' | 'built-in';
+
 export interface Preamble extends PreambleDefinition {
   readonly id: string;
+  readonly kind?: PreambleKind;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -242,9 +245,16 @@ export interface PreambleDefinitionInput {
   readonly tagFilter?: PreambleTagFilter;
 }
 
+export interface RestorablePreamble {
+  readonly id: PreambleId;
+  readonly title: string;
+  readonly deleted: boolean;
+}
+
 export interface PreamblesSnapshot {
   readonly revision: number;
   readonly preambles: readonly Preamble[];
+  readonly restorablePreambles?: readonly RestorablePreamble[];
   readonly textErrors?: Readonly<Record<string, string>>;
   readonly scriptErrors?: Readonly<Record<string, string>>;
 }
@@ -261,6 +271,11 @@ export interface UpdatePreambleRequest extends CreatePreambleRequest {
 export interface RemovePreambleRequest {
   readonly expectedRevision: number;
   readonly id: string;
+}
+
+export interface RestorePreamblesRequest {
+  readonly expectedRevision: number;
+  readonly ids: readonly PreambleId[];
 }
 
 export interface ReorderPreamblesRequest {
@@ -498,55 +513,11 @@ function normalizePreambleTagFilter(value: unknown): PreambleTagFilter | null {
   return { mode: raw.mode, tags };
 }
 
-function normalizePreambleDefinitionInput(value: unknown, unavailable: boolean): PreambleDefinition | null {
-  const raw = asRecord(value);
-  if (!raw || !hasOnlyKeys(raw, [
-    'enabled',
-    'title',
-    'snippetShortName',
-    'content',
-    'script',
-    'scope',
-    'agentIds',
-    'tagFilter',
-  ])) return null;
-  const title = normalizePreambleTitle(raw.title);
-  const snippetShortName = raw.snippetShortName;
-  const scope = normalizePreambleScope(raw.scope);
-  const agentIds = normalizePreambleAgentIds(raw.agentIds);
-  const tagFilter = normalizePreambleTagFilter(raw.tagFilter);
-  if (
-    typeof raw.enabled !== 'boolean'
-    || !title
-    || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
-    || typeof raw.content !== 'string'
-    || (unavailable
-      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
-      : raw.script === undefined
-        ? raw.content.trim().length === 0
-        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
-    || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
-    || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
-    || !scope
-    || !agentIds
-    || !tagFilter
-  ) return null;
-  return {
-    enabled: raw.enabled,
-    title,
-    ...(snippetShortName === undefined ? {} : { snippetShortName }),
-    content: raw.content,
-    ...(typeof raw.script === 'string' ? { script: raw.script } : {}),
-    scope,
-    agentIds,
-    tagFilter,
-  };
-}
-
 function normalizePreamble(value: unknown, unavailable: boolean): Preamble | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'id',
+    'kind',
     'enabled',
     'title',
     'snippetShortName',
@@ -561,33 +532,78 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     return null;
   }
   const id = isPreambleId(raw.id) ? raw.id : null;
-  const definition = normalizePreambleDefinitionInput({
-    enabled: raw.enabled,
-    title: raw.title,
-    snippetShortName: raw.snippetShortName,
-    content: raw.content,
-    script: raw.script,
-    scope: raw.scope,
-    agentIds: raw.agentIds,
-    tagFilter: raw.tagFilter,
-  }, unavailable);
+  const kind = raw.kind;
+  if ((kind !== undefined && kind !== 'text' && kind !== 'script' && kind !== 'built-in')
+    || (kind === 'built-in' && raw.snippetShortName !== undefined)
+    || (kind === 'script' && typeof raw.script !== 'string')
+    || (kind === 'text' && raw.script !== undefined)) return null;
   const createdAt = timestamp(raw.createdAt);
   const updatedAt = timestamp(raw.updatedAt);
-  return id && definition && createdAt && updatedAt
-    ? { id, ...definition, createdAt, updatedAt }
-    : null;
+  const title = normalizePreambleTitle(raw.title);
+  const snippetShortName = raw.snippetShortName;
+  const scope = normalizePreambleScope(raw.scope);
+  const agentIds = normalizePreambleAgentIds(raw.agentIds);
+  const tagFilter = normalizePreambleTagFilter(raw.tagFilter);
+  if (
+    !id || !createdAt || !updatedAt
+    || typeof raw.enabled !== 'boolean'
+    || !title
+    || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
+    || typeof raw.content !== 'string'
+    || (unavailable || (kind === 'built-in' && raw.content === '' && raw.script === undefined)
+      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      : raw.script === undefined
+        ? raw.content.trim().length === 0
+        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
+    || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
+    || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
+    || !scope
+    || !agentIds
+    || !tagFilter
+  ) return null;
+  return {
+    id, createdAt, updatedAt,
+    ...(kind === undefined ? {} : { kind }),
+    enabled: raw.enabled,
+    title,
+    ...(snippetShortName === undefined ? {} : { snippetShortName }),
+    content: raw.content,
+    ...(typeof raw.script === 'string' ? { script: raw.script } : {}),
+    scope,
+    agentIds,
+    tagFilter,
+  };
+}
+
+function normalizeRestorablePreambles(value: unknown): readonly RestorablePreamble[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: RestorablePreamble[] = [];
+  const ids = new Set<string>();
+  for (const item of value) {
+    const raw = asRecord(item);
+    const title = raw ? nonEmptyString(raw.title) : null;
+    if (!raw || !hasOnlyKeys(raw, ['id', 'title', 'deleted']) || !isPreambleId(raw.id)
+      || !title || typeof raw.deleted !== 'boolean' || ids.has(raw.id)) return null;
+    ids.add(raw.id);
+    result.push({ id: raw.id, title, deleted: raw.deleted });
+  }
+  return result;
 }
 
 export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | null {
   const raw = asRecord(value);
   if (
     !raw
-    || !hasOnlyKeys(raw, ['revision', 'preambles', 'scriptErrors', 'textErrors'])
+    || !hasOnlyKeys(raw, ['revision', 'preambles', 'restorablePreambles', 'scriptErrors', 'textErrors'])
     || !Number.isSafeInteger(raw.revision)
     || (raw.revision as number) < 0
     || !Array.isArray(raw.preambles)
     || raw.preambles.length > PREAMBLE_MAX_COUNT
   ) return null;
+  const restorablePreambles = raw.restorablePreambles === undefined
+    ? []
+    : normalizeRestorablePreambles(raw.restorablePreambles);
+  if (!restorablePreambles) return null;
   const textErrors = raw.textErrors === undefined ? {} : asRecord(raw.textErrors);
   const errors = raw.scriptErrors === undefined ? {} : asRecord(raw.scriptErrors);
   if (!textErrors || !Object.values(textErrors).every(nonEmptyString)
@@ -617,6 +633,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   return {
     revision: raw.revision as number,
     preambles,
+    ...(raw.restorablePreambles === undefined ? {} : { restorablePreambles }),
     ...(raw.textErrors === undefined ? {} : { textErrors: textErrors as Record<string, string> }),
     ...(raw.scriptErrors === undefined
       ? {}

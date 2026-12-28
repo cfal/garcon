@@ -31,7 +31,13 @@ const BUNDLED_PREAMBLES = [
   { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
   { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
   { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
-  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Garcon: Script (overlap)' },
+  { id: 'cd0161e4-f5ab-4f2e-ab25-1db7347d742b', title: 'Script: garcon-captain' },
+  { id: 'f12a27a5-3ae9-455e-acfe-058123a61a5c', title: 'Script: garcon-agent' },
+  { id: 'e553cc77-d8e1-4694-be4a-79b9eacb688e', title: 'Script: garcon-task' },
+  { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'Script: garcon-message' },
+  { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'Script: garcon-schedule' },
+  { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'Script: garcon-ticket' },
+  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Script: all calls' },
 ] as const;
 
 async function createPreamble(
@@ -115,6 +121,17 @@ async function expectPreambleSlashBlocked(request: Promise<unknown>): Promise<vo
 
 const MINUTE_MS = 60_000;
 
+function scheduledTarget(fixture: IntegrationFixture, projectPath: string) {
+  const agent = fixture.directAgents.openAi;
+  return {
+    type: 'new-chat', executorId: fixture.client.executorId, agentId: agent.agentId,
+    projectPath, model: agent.provider.model, apiProviderId: agent.provider.providerId,
+    modelEndpointId: agent.provider.endpointId, modelProtocol: agent.provider.protocol,
+    permissionMode: 'default', thinkingMode: 'none',
+    agentSettingsById: { [agent.agentId]: agent.agentSettings },
+  } as const;
+}
+
 function nextScheduledRun(now = Date.now()): string {
   let nextRunAt = Math.floor(now / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
   if (nextRunAt - now < 10_000) nextRunAt += MINUTE_MS;
@@ -177,6 +194,71 @@ describe('preambles', () => {
       await fixture.client.waitForTurnTerminal(explicitChatId, explicit.turnId);
       expect(applicationTitles(await fixture.client.getMessages(explicitChatId)))
         .toEqual([['Garcon: Chat identity']]);
+    });
+  });
+
+  test('restores deleted and edited built-ins atomically and revives a saved chat selection', async () => {
+    await withIntegrationFixture('restore-built-in-preambles', async (fixture) => {
+      const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const deleted = preambleByTitle(catalog, 'Script: garcon-captain');
+      const edited = preambleByTitle(catalog, 'Script: garcon-agent');
+      const chatId = fixture.newChatId();
+      const held = fixture.fakeProviders.openAi.holdNext({
+        model: fixture.directAgents.openAi.provider.model,
+      });
+      const started = await fixture.client.startDirectChat({
+        chatId,
+        content: 'Synthetic restore selection prompt',
+        projectPath: fixture.dirs.project,
+        agent: fixture.directAgents.openAi,
+        orderedPreambleIds: [deleted.id],
+      });
+      await held.received;
+      expect(held.releaseText('Synthetic restore response')).toBeTrue();
+      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+
+      const removed = await fixture.client.delete<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: catalog.revision,
+        id: deleted.id,
+      });
+      const updated = await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: removed.snapshot.revision,
+        id: edited.id,
+        preamble: {
+          enabled: edited.enabled,
+          title: 'Custom agent',
+          content: edited.content,
+          script: edited.script,
+          scope: edited.scope,
+          agentIds: edited.agentIds,
+          tagFilter: edited.tagFilter,
+        },
+      });
+      expect(updated.snapshot.restorablePreambles).toEqual([
+        { id: deleted.id, title: deleted.title, deleted: true },
+        { id: edited.id, title: edited.title, deleted: false },
+      ]);
+      const selection = selectionApi(fixture, chatId);
+      expect((await selection.target()).projection.unavailable)
+        .toEqual([{ id: deleted.id, reason: 'missing' }]);
+
+      expect(await rejectionOf(fixture.client.post('/api/v1/preambles/restore', {
+        expectedRevision: removed.snapshot.revision,
+        ids: [deleted.id, edited.id],
+      }))).toMatchObject({ status: 409, body: { errorCode: 'PREAMBLE_REVISION_CONFLICT' } });
+      const restored = await fixture.client.post<PreamblesMutationResponse>('/api/v1/preambles/restore', {
+        expectedRevision: updated.snapshot.revision,
+        ids: [deleted.id, edited.id],
+      });
+      expect(restored.snapshot.restorablePreambles ?? []).toEqual([]);
+      for (const entry of restored.snapshot.preambles.filter(({ id }) => id === deleted.id || id === edited.id)) {
+        expect(entry.kind).toBe('built-in');
+        expect(entry.title).toBe(entry.id === deleted.id ? deleted.title : edited.title);
+      }
+      const revived = await selection.target();
+      expect(revived.projection.unavailable).toEqual([]);
+      expect(revived.projection.eligiblePreambles)
+        .toEqual([{ id: deleted.id, title: deleted.title }]);
     });
   });
 
@@ -329,11 +411,8 @@ describe('preambles', () => {
       const schedule: ScheduledPromptDefinitionInput = {
         schedule: { type: 'once', runAtUtc: nextScheduledRun(Date.now() + 600_000) },
         target: {
-          type: 'new-chat', executorId: fixture.client.executorId, agentId: agent.agentId,
-          projectPath: fixture.executionDirs.project, model: agent.provider.model,
-          apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
-          modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none',
-          agentSettingsById: { [agent.agentId]: agent.agentSettings }, tags: [],
+          ...scheduledTarget(fixture, fixture.executionDirs.project),
+          tags: [],
           preambleChoice: { mode: 'explicit', orderedPreambleIds },
         },
         prompt: 'Scheduled turn',
@@ -943,16 +1022,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-default-preambles'],
             preambleChoice: { mode: 'defaults' },
           },
@@ -964,16 +1034,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-explicit-preambles'],
             preambleChoice: { mode: 'explicit', orderedPreambleIds: [secondId!, firstId!] },
           },

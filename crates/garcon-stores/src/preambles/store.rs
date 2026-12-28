@@ -15,7 +15,8 @@ use garcon_contract::executor_path::is_canonical_executor_path;
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
     ChatPreambleSelection, PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT,
-    PREAMBLES_FILE_MAX_BYTES, Preamble, PreambleDefinition, PreambleErrorCode, PreambleScope,
+    PREAMBLES_FILE_MAX_BYTES, Preamble, PreambleDefinition, PreambleErrorCode, PreambleKind,
+    PreambleScope,
     PreamblesSnapshot, is_preamble_id, normalize_preamble, normalize_stored_preamble,
 };
 use garcon_contract::script_library::ScriptLibrary;
@@ -47,7 +48,7 @@ const FILE_VERSION: u8 = 3;
 #[serde(rename_all = "camelCase")]
 struct PreamblesFile {
     #[serde(skip)]
-    broken: std::collections::HashMap<String, files::Broken>,
+    broken: std::collections::HashMap<String, String>,
     version: u8,
     revision: u64,
     preambles: Vec<Preamble>,
@@ -157,7 +158,10 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
         .and_then(JsSafeU64::from_f64)
         .ok_or("preambles.json is invalid")?
         .get();
-    let preambles = parse_active(&value["preambles"])?;
+    let preambles = parse_active(
+        &value["preambles"],
+        version.and_then(json::as_number) == Some(3.0),
+    )?;
     let retired_preamble_ids = if migrated {
         Vec::new()
     } else {
@@ -191,7 +195,7 @@ fn parse_file(value: &Value) -> Result<PreamblesFile> {
     Ok(file)
 }
 
-fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
+fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
     const INVALID_PATH: &str = "preambles.json contains a non-canonical project path";
     let items = raw
         .as_array()
@@ -200,9 +204,19 @@ fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
     let mut ids = HashSet::new();
     let mut preambles = Vec::with_capacity(items.len());
     for item in items {
-        let preamble = normalize_stored_preamble(item)
-            .filter(|preamble| !ids.contains(&preamble.id))
-            .ok_or("preambles.json contains an invalid preamble")?;
+        let preamble = if metadata {
+            garcon_contract::preambles::normalize_preamble_metadata(item)
+        } else {
+            normalize_stored_preamble(item)
+        }
+        .filter(|preamble| !ids.contains(&preamble.id))
+        .filter(|preamble| {
+            preamble.kind != PreambleKind::BuiltIn
+                || (preamble.definition.content.is_empty()
+                    && preamble.definition.script.is_none()
+                    && super::bundled::is_shipped_id(&preamble.id))
+        })
+        .ok_or("preambles.json contains an invalid preamble")?;
         super::scripts::validate_definition(&preamble.definition)?;
         if let PreambleScope::ProjectPaths { rules } = &preamble.definition.scope {
             for (index, rule) in rules.iter().enumerate() {
@@ -369,27 +383,31 @@ impl PreambleStore {
                     return Err("preambles.json exceeds the maximum file size".into());
                 }
                 let mut value = parse_stored_json(raw, "preambles.json")?.into_value();
-                let mut file = if json::as_number(&value["version"]) == Some(3.0) {
-                    files::restore(&path, &mut value, writer.as_ref()).await?
-                } else {
-                    parse_file(&value)?
-                };
-                if composition_violation(&file.preambles)?.is_some() {
-                    return Err(
-                        "preambles.json contains an invalid combined preamble composition".into(),
-                    );
-                }
-                if let Some(version @ (1.0 | 2.0)) = json::as_number(&value["version"])
-                    && let Err(error) =
-                        files::convert(writer.as_ref(), &path, version as u8, raw.as_bytes(), &file)
-                            .await
-                {
-                    if matches!(error, StoreError::Message(_)) {
-                        return Err(error);
+                match json::as_number(&value["version"]) {
+                    Some(3.0) => files::restore(&path, &mut value, writer.as_ref()).await?,
+                    Some(version @ (1.0 | 2.0)) => {
+                        let mut file = parse_file(&value)?;
+                        if composition_violation(&super::bundled::resolve_entries(&file.preambles))?.is_some() {
+                            return Err(
+                                "preambles.json contains an invalid combined preamble composition"
+                                    .into(),
+                            );
+                        }
+                        if let Err(error) = files::convert(
+                            writer.as_ref(),
+                            &path,
+                            version as u8,
+                            raw.as_bytes(),
+                            &file,
+                        )
+                        .await
+                        {
+                            file.freeze(format!("Cannot convert {}. {error}", path.display()));
+                        }
+                        file
                     }
-                    file.freeze(format!("Cannot convert {}. {error}", path.display()));
+                    _ => parse_file(&value)?,
                 }
-                file
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => PreamblesFile::default(),
             Err(error) => return Err(error.into()),
@@ -425,7 +443,7 @@ impl PreambleStore {
         self.catalog.with_state(|file| {
             super::selection::script_libraries_for_entries(
                 selection,
-                &file.preambles,
+                &super::bundled::resolve_entries(&file.preambles),
                 path,
                 executor,
             )
@@ -442,7 +460,8 @@ impl PreambleStore {
             return true;
         }
         self.catalog.with_state(|file| {
-            let by_id = super::selection::preamble_lookup(&file.preambles, libraries.len());
+            let resolved = super::bundled::resolve_entries(&file.preambles);
+            let by_id = super::selection::preamble_lookup(&resolved, libraries.len());
             libraries.iter().all(|library| {
                 by_id(&library.id).is_some_and(|entry| {
                     super::matching::preamble_scope_matches(entry, path, executor)
@@ -462,28 +481,12 @@ impl PreambleStore {
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
-            text_errors: file
-                .broken
-                .iter()
-                .filter_map(|(id, issue)| {
-                    issue
-                        .text_error
-                        .as_ref()
-                        .map(|message| (id.clone(), message.clone()))
-                })
-                .collect(),
+            restorable_preambles: super::bundled::restorable(
+                &file.preambles,
+                &file.retired_preamble_ids,
+            ),
             revision: file.revision,
-            preambles: file
-                .preambles
-                .iter()
-                .cloned()
-                .map(|mut entry| {
-                    if let Some(issue) = file.broken.get(&entry.id) {
-                        entry.definition.content.clone_from(&issue.preserved);
-                    }
-                    entry
-                })
-                .collect(),
+            preambles: super::bundled::resolve_entries(&file.preambles),
         })
     }
 
@@ -521,15 +524,24 @@ impl PreambleStore {
                 )
                 .into());
             }
-            normalized.push(normalize_created(Preamble {
+            let mut preamble = normalize_created(Preamble {
                 id: definition.id.clone(),
+                kind: if definition.definition.script.is_some() {
+                    PreambleKind::Script
+                } else {
+                    PreambleKind::Text
+                },
                 definition: definition.definition.clone(),
                 created_at: timestamp.clone(),
                 updated_at: timestamp.clone(),
-            })?);
+            })?;
+            if super::bundled::is_shipped_id(&preamble.id) {
+                super::bundled::mark_built_in(&mut preamble);
+            }
+            normalized.push(preamble);
         }
 
-        let (revision, missing, install) = self.catalog.with_state(|file| {
+        let (revision, missing, install, upgrades) = self.catalog.with_state(|file| {
             let known: HashSet<_> = file
                 .preambles
                 .iter()
@@ -542,11 +554,36 @@ impl PreambleStore {
             });
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            (file.revision, normalized.len(), normalized.len().min(slots))
+            let install = if file.revision == JsSafeU64::MAX.get() {
+                0
+            } else {
+                normalized.len().min(slots)
+            };
+            let upgrades = file
+                .preambles
+                .iter()
+                .filter(|_| file.revision != JsSafeU64::MAX.get())
+                .filter(|entry| {
+                    entry.kind != PreambleKind::BuiltIn
+                        && (super::bundled::is_script_marker(entry)
+                            || super::bundled::matches_shipped_definition(
+                                &entry.id,
+                                &entry.definition,
+                            ))
+                })
+                .map(|entry| entry.id.clone())
+                .collect::<Vec<_>>();
+            (file.revision, normalized.len(), install, upgrades)
         });
         normalized.truncate(install);
-        if install > 0 {
+        if install > 0 || !upgrades.is_empty() {
             self.mutate(revision, retain, move |file| {
+                for entry in &mut file.preambles {
+                    if upgrades.contains(&entry.id) {
+                        super::bundled::mark_built_in(entry);
+                        file.broken.remove(&entry.id);
+                    }
+                }
                 file.preambles.extend(normalized);
                 Ok(())
             })
@@ -627,8 +664,107 @@ impl PreambleStore {
                 .ok_or_else(not_found)?;
             validate_short_name()?;
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
+            current.kind = if super::bundled::matches_shipped_definition(&id, &definition) {
+                PreambleKind::BuiltIn
+            } else if definition.script.is_some() {
+                PreambleKind::Script
+            } else {
+                PreambleKind::Text
+            };
             current.definition = definition;
+            if current.kind == PreambleKind::BuiltIn {
+                super::bundled::mark_built_in(current);
+            }
             file.broken.remove(&id);
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn restore_bundled(
+        self: &Rc<Self>,
+        ids: Vec<String>,
+        created_at: String,
+        updated_at: CatalogTimestamp,
+        expected_revision: u64,
+        retain: RetainReferences,
+    ) -> Result<()> {
+        let count = ids.len();
+        let selected: HashSet<String> = ids.into_iter().collect();
+        self.mutate(expected_revision, Some(retain), move |file| {
+            if selected.is_empty() || selected.len() != count {
+                return Err(PreambleDomainError::new(
+                    PreambleErrorCode::VALIDATION_FAILED,
+                    "Preambles to restore must be unique and nonempty",
+                    400,
+                )
+                .into());
+            }
+            let candidates: Vec<_> = super::bundled::restorable(
+                &file.preambles,
+                &file.retired_preamble_ids,
+            )
+            .into_iter()
+            .filter(|entry| selected.contains(entry.id.as_str()))
+            .collect();
+            if candidates.len() != selected.len() {
+                return Err(PreambleDomainError::new(
+                    PreambleErrorCode::VALIDATION_FAILED,
+                    "A preamble to restore is not deleted or edited",
+                    400,
+                )
+                .into());
+            }
+            let deleted = candidates.iter().filter(|entry| entry.deleted).count();
+            if deleted > PREAMBLE_MAX_COUNT - file.preambles.len() {
+                return Err(PreambleDomainError::new(
+                    PreambleErrorCode::LIMIT_REACHED,
+                    format!("A maximum of {PREAMBLE_MAX_COUNT} preambles is allowed"),
+                    409,
+                )
+                .into());
+            }
+            let mut restored = Vec::new();
+            for candidate in candidates {
+                let Some(bundle) = super::bundled::shipped_definition(&candidate.id) else {
+                    return Err("Missing shipped preamble definition".into());
+                };
+                if candidate.deleted {
+                    let mut entry = Preamble {
+                        id: candidate.id.clone(),
+                        kind: if bundle.definition.script.is_some() {
+                            PreambleKind::Script
+                        } else {
+                            PreambleKind::Text
+                        },
+                        definition: bundle.definition,
+                        created_at: created_at.clone(),
+                        updated_at: created_at.clone(),
+                    };
+                    super::bundled::mark_built_in(&mut entry);
+                    restored.push(entry);
+                    file.retired_preamble_ids.retain(|id| id != &candidate.id);
+                } else {
+                    let current = file
+                        .preambles
+                        .iter_mut()
+                        .find(|entry| entry.id == candidate.id)
+                        .ok_or_else(not_found)?;
+                    current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
+                    current.definition.title = bundle.definition.title;
+                    current.definition.snippet_short_name = bundle.definition.snippet_short_name;
+                    current.definition.content = bundle.definition.content;
+                    current.definition.script = bundle.definition.script;
+                    current.kind = if current.definition.script.is_some() {
+                        PreambleKind::Script
+                    } else {
+                        PreambleKind::Text
+                    };
+                    super::bundled::mark_built_in(current);
+                    file.broken.remove(&candidate.id);
+                }
+            }
+            file.preambles.extend(restored);
             Ok(())
         })
         .await
@@ -719,7 +855,7 @@ impl PreambleStore {
                     if draft.lifetime_id_count() > PREAMBLE_ID_LIFETIME_MAX_COUNT {
                         return Err(lifetime_limit().into());
                     }
-                    assert_catalog_composition(&draft.preambles)?;
+                    assert_catalog_composition(&super::bundled::resolve_entries(&draft.preambles))?;
                     Ok(())
                 },
                 move |draft, before| {

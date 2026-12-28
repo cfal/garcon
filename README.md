@@ -162,7 +162,7 @@ When starting a delegated chat, pass `--parent <id>` to nest it under its parent
 
 The [CLI](https://docs.garconcode.com/cli/) can start chats, search transcripts and steer work. Chats stay visible in the browser. See the [command reference](https://docs.garconcode.com/cli-reference/) and [companion skills](https://github.com/cfal/garcon-skills).
 
-When the executor's Script rules allow it, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [executor Script and CLI rules](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
+When the executor's Script rules allow it, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Select a shipped `Script:` preamble in **New Chat**, or in an existing chat through **More actions > Configure preambles**. Use `Script: all calls` for the complete currently allowed API, or a focused Captain, agent, task, message, schedule or ticket preamble. Built-in entries follow the installed Garcon version until you edit their title or source; **Restore built-in preambles** restores deleted entries or replaces edited title and source. Review [executor Script and CLI rules](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
 
 ## Tickets
 

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use super::{PreambleDomainError, PreambleStore, Result, not_found};
-use crate::persistence::DetachedWrites;
+use crate::{error::StoreError, persistence::DetachedWrites};
 
 const VALUE_LIMIT: usize = 32 * 1024;
 const TOTAL_LIMIT: usize = 64 * 1024;
@@ -59,7 +59,7 @@ impl DataStore {
 struct File {
     version: u32,
     revision: JsSafeU64,
-    #[serde(deserialize_with = "unique_entries")]
+    #[serde(deserialize_with = "garcon_js::json::unique_entries")]
     entries: BTreeMap<String, Entry>,
 }
 
@@ -69,33 +69,6 @@ struct Entry {
     value: ScriptValue,
     updated_at: String,
     chat_id: Option<ChatId>,
-}
-
-fn unique_entries<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> std::result::Result<BTreeMap<String, Entry>, D::Error> {
-    struct Entries;
-    impl<'de> serde::de::Visitor<'de> for Entries {
-        type Value = BTreeMap<String, Entry>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("unique preamble keys")
-        }
-
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> std::result::Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry()? {
-                if entries.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom("Duplicate preamble key"));
-                }
-            }
-            Ok(entries)
-        }
-    }
-    decoder.deserialize_map(Entries)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
@@ -153,7 +126,17 @@ fn invalid(message: &str) -> PreambleDomainError {
     PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED, message, 400)
 }
 
-fn changed(message: impl Into<String>) -> PreambleDomainError {
+pub fn write_uncertain(cause: &StoreError) -> bool {
+    match cause {
+        StoreError::Join(_) => true,
+        StoreError::Write(error) => {
+            matches!(error.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(write) if write.renamed)
+        }
+        _ => false,
+    }
+}
+
+pub fn changed(message: impl Into<String>) -> PreambleDomainError {
     PreambleDomainError::new(PreambleErrorCode::DATA_CHANGED, message, 409)
 }
 
@@ -171,14 +154,11 @@ pub fn check_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn check_value(value: &ScriptValue) -> Result<usize> {
-    let bytes = serde_json::to_vec(value)?;
-    if bytes.len() > VALUE_LIMIT {
+pub fn check_value(value: &ScriptValue) -> Result<()> {
+    if !garcon_contract::script::script_fits_encoded(value, VALUE_LIMIT) {
         return Err(invalid("A preamble value exceeds 32 KiB.").into());
     }
-    json::from_strict_slice::<ScriptValue>(&bytes)
-        .map_err(|_| invalid("The value contains null or exceeds the script data limits."))?;
-    Ok(bytes.len())
+    Ok(())
 }
 
 impl File {
@@ -319,7 +299,7 @@ impl PreambleStore {
                 .ok_or_else(|| format!("Preamble {} was deleted.", library.id))?;
             let changed = || {
                 format!(
-                    "Preamble {:?} has changed. Run the block again.",
+                    "Preamble {:?} has changed. Check completed effects before retrying.",
                     entry.definition.title
                 )
             };

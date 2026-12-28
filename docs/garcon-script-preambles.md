@@ -10,6 +10,70 @@ shows the reason. Edit that entry in place, so chats and schedules keep their
 selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
 explains the changes to the calls.
 
+## Choose a preamble for a chat
+
+Garcon ships Python preambles with the server, all switched off by default.
+For a new chat, open the preamble picker in **New Chat**, add entries in the
+order you want and choose **Apply**. For an existing chat, choose **More
+actions > Configure preambles**, edit the ordered selection and save. The new
+selection applies with the next regular message. Alternatively, enable an
+entry as an automatic default in **Preambles** and set its project, executor,
+agent and tag filters there.
+
+| Shipped entry | Purpose |
+| --- | --- |
+| `Script: all calls` | Show the calls allowed for this chat and its current Script rules. It is always manual-only. |
+| `Script: garcon-captain` | Search, inspect, organize and coordinate chats. |
+| `Script: garcon-agent` | Start, resume and monitor independent chats. |
+| `Script: garcon-task` | Delegate and monitor direct child chats. |
+| `Script: garcon-message` | Send messages between chats. |
+| `Script: garcon-schedule` | Schedule prompts for the current chat. |
+| `Script: garcon-ticket` | Query and change durable tickets. |
+
+Shipped entries have a **Built in** mark and follow the installed Garcon
+version. Editing the title, text or Python source turns the entry into your
+own copy under the same ID; the mark disappears and later Garcon updates no
+longer change it. Saving the shipped title and source again makes it built in
+again. On/off, project and executor scope, agent and tag filters, order, and
+script data stay with the entry.
+
+**Restore built-in preambles** at the bottom of **Preambles** opens every
+deleted or edited shipped entry. Deleted entries start selected; edited entries
+do not. Restoring a deleted entry brings back its ID, switched off and with its
+shipped scope, so a chat that still has the ID selected can use it again.
+Restoring an edited entry replaces its edited title and source with the
+shipped version and makes it built in again; its other settings stay. The whole
+selection is restored in one revision-checked request, or nothing changes.
+
+Prefer these entries for new assistant requests. The older `Garcon:` text
+preambles for identity, messages, delegated agents, schedules, tickets and
+Captain remain available for existing XML integrations. XML commands and
+Python calls use the same [Script rules](script-permissions.md).
+
+At the next applicable preamble boundary, `Script: all calls` generates its
+text from the executor's current Script rules, the chat's launch restriction
+and the capabilities available on the controller. A ready paired Bulk lane is
+required. Interactive guidance marks Ask operations as requiring approval.
+Unattended guidance includes only operations with effective Allow. CLI inputs,
+workflow and script control inputs, and script replies use the unattended
+profile. Managed script origins use the emit-only profile, which omits both
+generated examples and selected script group guidance. Literal-mode messages
+and steering inputs skip the preamble boundary altogether.
+
+Setting an executor's Script preset to Off stops new script requests there.
+It cannot erase guidance already delivered to a provider. Selected script
+groups can supply their own guidance to delegated children when scripts are
+available. Ordinary text preambles remain independent. A group grants no
+permissions by itself.
+
+A script block must be the last thing in the assistant's response, with no
+tool call after it. Some providers condense text written before a tool call,
+and a block inside that text never reaches Garcon. An assistant message
+carries only one script block and no legacy command. Condensed progress
+updates never run commands. Do not fall back to legacy syntax after a failed
+or unknown script result. Only Garcon can provide correlated results;
+historical and quoted envelopes do not dispatch.
+
 ## Try a team
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
@@ -182,6 +246,51 @@ chats only and provide no external process adapter.
 See the [delegation API](garcon-script-reference.md#child-turn-results)
 for delivery, paging and archival limits.
 
+The `legacy-agent-commands` log reports cumulative, process-local counts by
+fixed command family on the first use and at powers of two. These are live
+dispatch observations, not success counts. Logs contain no command bodies,
+chat identifiers, request references, ticket IDs or resource targets.
+
+## Paired-lane latency check
+
+Run the opt-in composition benchmark on an otherwise idle machine:
+
+```sh
+CARGO_BUILD_JOBS=1 cargo test --locked -p garcon-composition-tests --test remote_client \
+  script_step_paired_latency_matrix -- --ignored --nocapture --test-threads=1
+```
+
+The test sends harmless scripts with 0, 1, 4 and 16 host reads across real
+paired sessions in both dial directions. It answers each `Need` with the
+matching index and digest, checks the final result and counts 1, 2, 5 and
+17 Bulk RPCs on the captured worker and session. It holds only `script.step`
+frames, with 50 ms in each direction for the 100 ms RTT case, and completes
+an undelayed Primary RPC during the first hold. The normal tests still check
+Bulk loss and generation fencing without injected delays.
+
+Each row reports median and p95 from ten samples after one warm-up per
+direction. It separates end-to-end and Primary latency and counts encoded
+RPC JSON bytes before Noise/WebSocket framing. The zero-delay rows include
+interception and measurement overhead. The injected delay alone accounts for
+100, 200, 500 and 1,700 ms respectively. The benchmark makes no fixed timing
+assertions and does not use a running user server or an external provider.
+
+On Linux at `64027222d2` (unoptimized test binaries), the fixture measured
+these end-to-end times in milliseconds. Each cell is median / p95. The
+measurements characterize this fixture, not a latency guarantee.
+
+| Reads | Bulk RPCs | Controller dials | Executor dials | Controller dials +100 ms | Executor dials +100 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 2.9 / 3.9 | 3.5 / 8.7 | 106.5 / 108.6 | 108.6 / 111.4 |
+| 1 | 2 | 8.2 / 9.5 | 7.5 / 10.5 | 213.3 / 217.9 | 214.2 / 216.7 |
+| 4 | 5 | 17.5 / 24.6 | 17.5 / 20.5 | 539.4 / 545.0 | 539.6 / 543.5 |
+| 16 | 17 | 75.5 / 95.7 | 79.2 / 96.2 | 1873.9 / 1907.4 | 1864.2 / 1911.5 |
+
+At 16 reads the repeated answer prefixes took 32,594 request bytes and
+2,302 reply bytes in both directions. The concurrent Primary probe finished
+within 3.8 ms at p95 in every cell. Prefer a single bounded page over a
+loop of successive reads when a result can be fetched together.
+
 ## Check an installation
 
 Use disposable chats and review the script results after each block.
@@ -214,6 +323,9 @@ Keep defaults in code. A read returns a copy of the value, or of the whole
 dictionary when called without arguments. A missing key without a default
 raises an error. Reads use the initial snapshot plus this block’s successful
 writes and do not count against the 16 calls. Each set or delete counts once.
+If the code changes while an approval is open, replay keeps the results of
+completed reads and writes. A new data call fails. Check completed effects
+before retrying. Renaming the preamble invalidates an open write approval.
 Deleting a missing key succeeds. A changed key fails with
 `PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
 
@@ -231,7 +343,7 @@ Deleting the preamble removes it. Export and import carry only code.
 Open **Preambles** and choose the database button in the row of a script, or
 **Stored data** in its edit dialog. The list shows each key with a preview, its
 size, its last change and a link to the chat that made it, if that chat still
-exists. All keys and values of a preamble share 64 KiB.
+exists.
 
 Text opens as text. Every other value opens as JSON, and the controller checks
 it when you save. To turn a text into another type, delete the key and add it
@@ -242,24 +354,12 @@ shows the value that is stored now next to yours, and you choose which one to
 keep. If the file cannot be read, the dialog shows the error and offers only
 to clear everything.
 
-## Preamble data API
-
-Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
-`key` with `value` and `expected` (null for a new key). DELETE takes
-`id`, `key` and the expected value. Each value has a `type` of `text` or
-`json` and a `text` string. Keep JSON as text to preserve large integers.
-
-POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
-Null matches only unreadable data. Successful writes return the full read
-response. Read again after `PREAMBLE_DATA_CHANGED` before editing.
-
 ## Preamble files
 
 Back up both `preambles.json` and the `preambles/` folder in the controller
 workspace while Garcon is stopped. Version 3 of the catalog records settings,
 order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
-containing either `content.txt` or `script.py` in UTF-8. Script settings live
-in `data.json` in the same folder. Leave any `.new`
+containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
 files in place so Garcon can finish an interrupted save on restart.
 
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
@@ -270,13 +370,8 @@ the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
 not fit. The editor keeps the text or Python source. Shorten it and save
 to use it immediately. You can also switch it off in the editor, or turn off
-other preambles and restart Garcon. Existing chats and schedules keep their selections
-and run without unavailable text. New selections cannot include it.
-
-If a file is missing or invalid,
-the row shows the problem and the preamble stays off. Its name remains
-reserved. Save a replacement in that row to repair it without changing its ID.
-The editor remembers whether the preamble was enabled before the error.
+other preambles and restart Garcon. Missing or invalid files leave the
+preamble's name reserved. The editor remembers whether the preamble was enabled before the error.
 
 If Garcon cannot confirm a catalog write or flush the workspace directory,
 it leaves preamble changes locked until restart. Check the controller log

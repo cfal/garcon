@@ -13,13 +13,6 @@ import type {
 	PreambleDataValue,
 } from '$shared/preamble-data';
 
-const API = {
-	read: readPreambleData,
-	set: setPreambleData,
-	remove: deletePreambleData,
-	clear: clearPreambleData,
-};
-
 export function preambleDataPreview(value: PreambleDataValue): string {
 	return value.text.slice(0, 300).replace(/\s+/gu, ' ');
 }
@@ -51,7 +44,7 @@ export class PreambleStorageDraft {
 	}
 
 	get hasChanges(): boolean {
-		return !this.original || !sameValue(this.original.value, this.value);
+		return this.original ? !sameValue(this.original.value, this.value) : !!(this.key || this.text);
 	}
 }
 
@@ -61,14 +54,10 @@ export class PreambleStorageState {
 	loadError = $state<string | null>(null);
 	writing = $state(false);
 	draft = $state.raw<PreambleStorageDraft | null>(null);
-	deleteTarget = $state.raw<PreambleDataEntry | null>(null);
-	clearTarget = $state.raw<{ revision: number | null } | null>(null);
+	confirmation = $state.raw<PreambleDataEntry | { revision: number | null } | null>(null);
 	confirmError = $state<string | null>(null);
 
-	constructor(
-		private readonly id: string,
-		private readonly api: typeof API = API,
-	) {}
+	constructor(private readonly id: string) {}
 
 	get entries(): readonly PreambleDataEntry[] {
 		return this.data?.state === 'ready' ? this.data.entries : [];
@@ -100,7 +89,7 @@ export class PreambleStorageState {
 		this.loading = true;
 		this.loadError = null;
 		try {
-			this.data = await this.api.read(this.id);
+			this.data = await readPreambleData(this.id);
 		} catch (error) {
 			this.loadError = errorMessage(error);
 		} finally {
@@ -132,70 +121,49 @@ export class PreambleStorageState {
 
 	askDelete(entry: PreambleDataEntry): void {
 		this.confirmError = null;
-		this.deleteTarget = entry;
+		this.confirmation = entry;
 	}
 
 	askClear(): void {
 		if (!this.data) return;
 		this.confirmError = null;
-		this.clearTarget = { revision: this.data.state === 'ready' ? this.data.revision : null };
+		this.confirmation = { revision: this.data.state === 'ready' ? this.data.revision : null };
 	}
 
 	leaveConfirmation(): void {
 		if (this.writing) return;
-		this.deleteTarget = null;
-		this.clearTarget = null;
-	}
-
-	async confirmDelete(): Promise<void> {
-		const target = this.deleteTarget;
-		if (!target) return;
-		await this.#confirm(
-			() => this.api.remove({ id: this.id, key: target.key, expected: target.value }),
-			() => {
-				const current = this.#entry(target.key);
-				this.deleteTarget = current;
-				if (current) {
-					this.confirmError = m.preamble_storage_delete_changed({
-						value: preambleDataPreview(current.value),
-					});
-				}
-			},
-		);
-	}
-
-	async confirmClear(): Promise<void> {
-		const target = this.clearTarget;
-		if (!target) return;
-		await this.#confirm(
-			() => this.api.clear({ id: this.id, expectedRevision: target.revision }),
-			() => {
-				this.askClear();
-				this.confirmError = m.preamble_storage_clear_changed();
-			},
-		);
+		this.confirmation = null;
 	}
 
 	#entry(key: string): PreambleDataEntry | null {
 		return this.entries.find((entry) => entry.key === key) ?? null;
 	}
 
-	async #confirm(write: () => Promise<PreambleDataResponse>, askAgain: () => void): Promise<void> {
-		if (this.busy) return;
+	async confirm(): Promise<void> {
+		const target = this.confirmation;
+		if (!target || this.busy) return;
 		this.writing = true;
 		this.confirmError = null;
 		try {
-			this.data = await write();
-			this.deleteTarget = null;
-			this.clearTarget = null;
+			this.data = 'key' in target
+				? await deletePreambleData({ id: this.id, key: target.key, expected: target.value })
+				: await clearPreambleData({ id: this.id, expectedRevision: target.revision });
+			this.confirmation = null;
 		} catch (error) {
-			if (!isChanged(error)) {
-				this.confirmError = errorMessage(error);
-				return;
+			this.confirmError = isChanged(error) ? await this.#readAgain() : errorMessage(error);
+			if (this.confirmError !== null) return;
+			if ('key' in target) {
+				const current = this.#entry(target.key);
+				this.confirmation = current;
+				if (current) {
+					this.confirmError = m.preamble_storage_delete_changed({
+						value: preambleDataPreview(current.value),
+					});
+				}
+			} else {
+				this.askClear();
+				this.confirmError = m.preamble_storage_clear_changed();
 			}
-			const failure = await this.#readAgain();
-			if (failure) this.confirmError = failure;
-			else askAgain();
 		} finally {
 			this.writing = false;
 		}
@@ -209,7 +177,7 @@ export class PreambleStorageState {
 		draft.error = null;
 		const value = draft.value;
 		try {
-			this.data = await this.api.set({ id: this.id, key: draft.key, value, expected });
+			this.data = await setPreambleData({ id: this.id, key: draft.key, value, expected });
 			this.draft = null;
 		} catch (error) {
 			if (isChanged(error)) await this.#showConflict(draft, value);
@@ -230,7 +198,7 @@ export class PreambleStorageState {
 
 	async #readAgain(): Promise<string | null> {
 		try {
-			this.data = await this.api.read(this.id);
+			this.data = await readPreambleData(this.id);
 			return null;
 		} catch (error) {
 			return m.preamble_storage_reload_error({ detail: errorMessage(error) });

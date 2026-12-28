@@ -57,6 +57,11 @@ pub(crate) struct NullableValue(
     #[serde(deserialize_with = "nullable_value")] pub(crate) ScriptValue,
 );
 
+pub fn object_is_valid(object: &ScriptObject) -> bool {
+    object_depth_is_valid(object)
+        && super::script_fits_encoded(object, super::SCRIPT_MAX_VALUE_BYTES)
+}
+
 pub fn object_depth_is_valid(object: &ScriptObject) -> bool {
     object.values().all(|value| value.depth_is_valid(0))
 }

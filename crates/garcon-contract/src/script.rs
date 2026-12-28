@@ -27,7 +27,9 @@ pub use operations::*;
 pub use rows::*;
 pub use schedules::*;
 pub(crate) use value::NullableValue;
-pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
+pub use value::{
+    ScriptObject, ScriptValue, object_depth_is_valid, object_is_valid, returned_value,
+};
 pub use workflow::*;
 
 pub fn valid_data_key(key: &str) -> bool {
@@ -60,6 +62,74 @@ pub struct ScriptStepRequest {
 }
 
 impl ScriptStepRequest {
+    pub fn accepts(&self, reply: &ScriptStepReply) -> bool {
+        use crate::garcon_workflow_signal::{
+            WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
+            is_signal_name,
+        };
+        match (&self.profile, reply) {
+            (
+                _,
+                ScriptStepReply::Failed {
+                    library_id,
+                    line,
+                    message,
+                    detail,
+                    ..
+                },
+            ) => {
+                self.accepts_diagnostic_location(library_id.as_deref(), *line)
+                    && !message.is_empty()
+                    && message.len() <= crate::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES
+                    && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
+            }
+            (
+                ScriptProfile::Interactive {
+                    chat_data: initial, ..
+                },
+                ScriptStepReply::Need {
+                    index,
+                    call,
+                    chat_data,
+                },
+            ) => {
+                (initial.is_some() && call.changes_state()) == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(object_is_valid)
+                    && self.answers.len() < SCRIPT_MAX_CALLS
+                    && *index as usize == self.answers.len()
+                    && call.is_valid()
+            }
+            (
+                ScriptProfile::Interactive {
+                    chat_data: initial, ..
+                },
+                ScriptStepReply::Done { result, chat_data },
+            ) => {
+                initial.is_some() == chat_data.is_some()
+                    && chat_data.as_ref().is_none_or(object_is_valid)
+                    && match result {
+                        ScriptReturn::Value(value) => {
+                            !matches!(value, ScriptValue::Null)
+                                && value.depth_is_valid(0)
+                                && script_fits_encoded(result, SCRIPT_MAX_VALUE_BYTES)
+                        }
+                        ScriptReturn::Silent | ScriptReturn::Null => true,
+                    }
+            }
+            (ScriptProfile::EmitOnly, ScriptStepReply::Emitted { items }) => {
+                items.len() <= WORKFLOW_SIGNALS_PER_MESSAGE_MAX
+                    && script_fits_encoded(items, SCRIPT_MAX_EMITTED_BYTES)
+                    && items.iter().all(|item| {
+                        is_signal_name(&item.name)
+                            && is_item_key(&item.key)
+                            && object_depth_is_valid(&item.data)
+                            && script_fits_encoded(&item.data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     const ENCODED_LIMIT: (ScriptErrorCode, &'static str) = (
         ScriptErrorCode::InvalidArgument,
         "Script request exceeds the encoded size limit.",
@@ -147,9 +217,7 @@ impl ScriptStepRequest {
         match &self.profile {
             ScriptProfile::Interactive { chat_data, args } => {
                 for object in chat_data.iter().chain(args) {
-                    if !object_depth_is_valid(object)
-                        || !script_fits_encoded(object, SCRIPT_MAX_VALUE_BYTES)
-                    {
+                    if !object_is_valid(object) {
                         return Err((
                             ScriptErrorCode::InvalidArgument,
                             "Script state or arguments exceed the data limits.",
