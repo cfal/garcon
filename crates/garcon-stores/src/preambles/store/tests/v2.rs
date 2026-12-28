@@ -145,14 +145,7 @@ async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes(
             .await;
         let store = catalog.open().await;
         let before = store.snapshot();
-        let error = store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                7,
-                no_references(),
-            )
+        let error = restore(&store, vec![deleted.id.clone()], 7)
             .await
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
@@ -184,14 +177,7 @@ async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
         fs::write(&foreign, "synthetic-data").await.unwrap();
         let store = catalog.open().await;
         let before = store.snapshot();
-        let error = store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                7,
-                no_references(),
-            )
+        let error = restore(&store, vec![deleted.id.clone()], 7)
             .await
             .unwrap_err();
         assert!(error.to_string().contains(&folder.display().to_string()));
@@ -201,16 +187,7 @@ async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
             "synthetic-data"
         );
         fs::remove_dir_all(&folder).await.unwrap();
-        store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                7,
-                no_references(),
-            )
-            .await
-            .unwrap();
+        restore(&store, vec![deleted.id.clone()], 7).await.unwrap();
         assert!(
             store
                 .snapshot()
@@ -527,13 +504,7 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         retired.push(active);
         assert_eq!(catalog.disk().await, json!({"version":3,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
-        full.restore_bundled(
-            vec![deleted.id.clone()],
-            EPOCH.into(),
-            CatalogTimestamp::fixture(EPOCH),
-            2,
-            no_references(),
-        )
+        restore(&full, vec![deleted.id.clone()], 2)
         .await
         .unwrap();
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
