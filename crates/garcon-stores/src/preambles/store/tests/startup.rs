@@ -354,7 +354,13 @@ async fn bundled_installation_needs_no_body_files() {
             .await
             .unwrap();
         assert_eq!(store.snapshot().preambles.len(), bundles.len());
-        assert!(store.snapshot().preambles.iter().all(|entry| entry.built_in));
+        assert!(
+            store
+                .snapshot()
+                .preambles
+                .iter()
+                .all(|entry| entry.built_in)
+        );
         assert!(!root.path().join("preambles").exists());
     })
     .await;
@@ -512,7 +518,13 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             let snapshot = store.snapshot();
             let mut definition = snapshot.preambles[1].definition.clone();
             assert_eq!(definition.script.as_deref(), Some(source.as_str()));
-            assert!(definition.text_error.as_deref().unwrap().contains("combined"));
+            assert!(
+                definition
+                    .text_error
+                    .as_deref()
+                    .unwrap()
+                    .contains("combined")
+            );
             let decoded =
                 garcon_contract::preambles::normalize_preambles_snapshot(&json!(snapshot)).unwrap();
             assert_eq!(
