@@ -425,7 +425,7 @@ impl Operations {
             ScriptApprovalMode::Policy
         };
         let permit = self
-            .ask_with_mode(request, &source, &operation, approval_mode)
+            .authorize_and_save_chat_data(request, &source, &operation, approval_mode)
             .await?;
         if start.project_path.is_some()
             && resolve_project()

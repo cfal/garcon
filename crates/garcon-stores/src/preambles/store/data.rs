@@ -59,7 +59,7 @@ impl DataStore {
 struct File {
     version: u32,
     revision: JsSafeU64,
-    #[serde(deserialize_with = "unique_entries")]
+    #[serde(deserialize_with = "garcon_js::json::unique_entries")]
     entries: BTreeMap<String, Entry>,
 }
 
@@ -69,33 +69,6 @@ struct Entry {
     value: ScriptValue,
     updated_at: String,
     chat_id: Option<ChatId>,
-}
-
-fn unique_entries<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> std::result::Result<BTreeMap<String, Entry>, D::Error> {
-    struct Entries;
-    impl<'de> serde::de::Visitor<'de> for Entries {
-        type Value = BTreeMap<String, Entry>;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("unique preamble keys")
-        }
-
-        fn visit_map<A: serde::de::MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> std::result::Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some((key, value)) = map.next_entry()? {
-                if entries.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom("Duplicate preamble key"));
-                }
-            }
-            Ok(entries)
-        }
-    }
-    decoder.deserialize_map(Entries)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
@@ -163,7 +136,7 @@ pub fn write_uncertain(cause: &StoreError) -> bool {
     }
 }
 
-fn changed(message: impl Into<String>) -> PreambleDomainError {
+pub fn changed(message: impl Into<String>) -> PreambleDomainError {
     PreambleDomainError::new(PreambleErrorCode::DATA_CHANGED, message, 409)
 }
 
@@ -181,14 +154,11 @@ pub fn check_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn check_value(value: &ScriptValue) -> Result<usize> {
-    let bytes = serde_json::to_vec(value)?;
-    if bytes.len() > VALUE_LIMIT {
+pub fn check_value(value: &ScriptValue) -> Result<()> {
+    if !garcon_contract::script::script_fits_encoded(value, VALUE_LIMIT) {
         return Err(invalid("A preamble value exceeds 32 KiB.").into());
     }
-    json::from_strict_slice::<ScriptValue>(&bytes)
-        .map_err(|_| invalid("The value contains null or exceeds the script data limits."))?;
-    Ok(bytes.len())
+    Ok(())
 }
 
 impl File {
@@ -390,15 +360,7 @@ impl PreambleStore {
         id: String,
         change: DataChange,
     ) -> Result<PreambleDataResponse> {
-        self.guarded_data(id, change, Rc::new(|| true))
-            .await
-            .map_err(|error| {
-                if write_uncertain(&error) {
-                    changed("The data may have been saved. Read it again.").into()
-                } else {
-                    error
-                }
-            })
+        self.guarded_data(id, change, Rc::new(|| true)).await
     }
 
     pub async fn guarded_data(

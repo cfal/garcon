@@ -16,7 +16,7 @@ use garcon_stores::preambles::{
     service::PreambleService,
     store::{
         PreambleStore,
-        data::{DataChange, parse_value},
+        data::{DataChange, changed, parse_value, write_uncertain},
     },
 };
 use http::{Method, StatusCode};
@@ -130,87 +130,28 @@ async fn preview(request: HttpRequest) -> RouteResult {
     )?)
 }
 
-#[derive(Clone, Copy)]
-enum DataAction {
-    Read,
-    Set,
-    Delete,
-    Clear,
-}
-
-fn data_route(service: &PreambleService, action: DataAction) -> Route {
+fn data_route<T: serde::de::DeserializeOwned + 'static>(
+    service: &PreambleService,
+    action: fn(T) -> garcon_stores::error::StoreResult<(String, DataChange)>,
+) -> Route {
     let store = service.store.clone();
     Route::new(Default::default(), move |request, _, _| {
         let store = store.clone();
         async move {
-            let (id, change) = match data_request(request, action).await {
+            let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+            let input = read_json_request(request, code).await?;
+            let (id, change) = match action(input) {
                 Ok(request) => request,
-                Err(error) => return error.into_response(),
+                Err(error) => return route_failure(error.into()).into_response(),
             };
             match store.preamble_data(id, change).await {
                 Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
+                Err(error) if write_uncertain(&error) => {
+                    route_failure(changed("The data may have been saved. Read it again.").into())
+                        .into_response()
+                }
                 Err(error) => route_failure(error.into()).into_response(),
             }
-        }
-    })
-}
-
-async fn data_request(
-    request: HttpRequest,
-    action: DataAction,
-) -> Result<(String, DataChange), Box<RouteError>> {
-    let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
-    Ok(match action {
-        DataAction::Read => {
-            let input: ReadPreambleDataRequest = read_json_request(request, code)
-                .await
-                .map_err(RouteError::from)?;
-            (input.id.into_string(), DataChange::Read)
-        }
-        DataAction::Set => {
-            let input: SetPreambleDataRequest = read_json_request(request, code)
-                .await
-                .map_err(RouteError::from)?;
-            (
-                input.id.into_string(),
-                DataChange::Write {
-                    key: input.key,
-                    expected: input
-                        .expected
-                        .map(parse_value)
-                        .transpose()
-                        .map_err(|error| route_failure(error.into()))?,
-                    value: Some(
-                        parse_value(input.value).map_err(|error| route_failure(error.into()))?,
-                    ),
-                    chat_id: None,
-                },
-            )
-        }
-        DataAction::Delete => {
-            let input: DeletePreambleDataRequest = read_json_request(request, code)
-                .await
-                .map_err(RouteError::from)?;
-            (
-                input.id.into_string(),
-                DataChange::Write {
-                    key: input.key,
-                    expected: Some(
-                        parse_value(input.expected).map_err(|error| route_failure(error.into()))?,
-                    ),
-                    value: None,
-                    chat_id: None,
-                },
-            )
-        }
-        DataAction::Clear => {
-            let input: ClearPreambleDataRequest = read_json_request(request, code)
-                .await
-                .map_err(RouteError::from)?;
-            (
-                input.id.into_string(),
-                DataChange::Clear(input.expected_revision),
-            )
         }
     })
 }
@@ -233,14 +174,41 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         (
             "/api/v1/preambles/data".into(),
             [
-                (Method::POST, data_route(preambles, DataAction::Read)),
+                (
+                    Method::POST,
+                    data_route(preambles, |input: ReadPreambleDataRequest| {
+                        Ok((input.id.into_string(), DataChange::Read))
+                    }),
+                ),
                 (
                     Method::PUT,
-                    data_route(preambles, DataAction::Set).workspace_mutation(),
+                    data_route(preambles, |input: SetPreambleDataRequest| {
+                        Ok((
+                            input.id.into_string(),
+                            DataChange::Write {
+                                key: input.key,
+                                expected: input.expected.map(parse_value).transpose()?,
+                                value: Some(parse_value(input.value)?),
+                                chat_id: None,
+                            },
+                        ))
+                    })
+                    .workspace_mutation(),
                 ),
                 (
                     Method::DELETE,
-                    data_route(preambles, DataAction::Delete).workspace_mutation(),
+                    data_route(preambles, |input: DeletePreambleDataRequest| {
+                        Ok((
+                            input.id.into_string(),
+                            DataChange::Write {
+                                key: input.key,
+                                expected: Some(parse_value(input.expected)?),
+                                value: None,
+                                chat_id: None,
+                            },
+                        ))
+                    })
+                    .workspace_mutation(),
                 ),
             ]
             .into(),
@@ -249,7 +217,13 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
             "/api/v1/preambles/data/clear".into(),
             [(
                 Method::POST,
-                data_route(preambles, DataAction::Clear).workspace_mutation(),
+                data_route(preambles, |input: ClearPreambleDataRequest| {
+                    Ok((
+                        input.id.into_string(),
+                        DataChange::Clear(input.expected_revision),
+                    ))
+                })
+                .workspace_mutation(),
             )]
             .into(),
         ),

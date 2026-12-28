@@ -65,12 +65,29 @@ fn approval_mode(
     if sender.comparison_mode == PermissionMode::BypassPermissions {
         Ok(ScriptApprovalMode::Policy)
     } else if profile == ScriptTurnProfile::Interactive {
-        Ok(ScriptApprovalMode::Once)
+        Ok(ScriptApprovalMode::Ask)
     } else {
         Err(ScriptPolicyError::PermissionDenied(Some(
             DenialCause::TurnProfile,
         )))
     }
+}
+
+fn current_title(
+    scope: &Scope,
+    origin: &ScriptInvocationOrigin,
+    id: &str,
+) -> Result<String, String> {
+    let library = origin
+        .libraries
+        .as_ref()
+        .and_then(|libraries| libraries.iter().find(|library| library.id == id))
+        .ok_or("The preamble is no longer selected.")?;
+    scope
+        .preambles
+        .data_access(library)?
+        .map(|access| access.title)
+        .ok_or_else(|| "The preamble no longer uses stored data.".into())
 }
 
 impl Operations {
@@ -91,7 +108,7 @@ impl Operations {
             )
         };
         let snapshot = request.preamble.ok_or_else(refuse)?;
-        let expected = snapshot.values.get(key);
+        let expected = snapshot.current_values.get(key);
         let rules = vec![ScriptPermissionKey::PreambleData];
         let source = self.preflight(request, &rules)?;
         let sender = MessageSender::capture(&self.scope, &source.chat_id).ok_or_else(refuse)?;
@@ -143,7 +160,7 @@ impl Operations {
             },
         };
         let permit = self
-            .ask_with_mode(request, &source, &operation, mode)
+            .authorize_and_save_chat_data(request, &source, &operation, mode)
             .await?;
         self.check_request(request)?;
         let disclosure = self.recheck_approval(request, permit, &operation)?;
@@ -195,27 +212,14 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         id: &str,
     ) -> Result<String, ScriptResultError> {
-        let changed = |message: &str| {
+        current_title(&self.scope, &request.invocation.origin, id).map_err(|message| {
             error(
                 request.index,
                 function_name(&request.call),
                 "PREAMBLE_DATA_CHANGED",
-                message,
+                &message,
             )
-        };
-        let library = request
-            .invocation
-            .origin
-            .libraries
-            .as_ref()
-            .and_then(|libraries| libraries.iter().find(|library| library.id == id))
-            .ok_or_else(|| changed("The preamble is no longer selected."))?;
-        self.scope
-            .preambles
-            .data_access(library)
-            .map_err(|message| changed(&message))?
-            .map(|access| access.title)
-            .ok_or_else(|| changed("The preamble no longer uses stored data."))
+        })
     }
 
     fn preamble_guard(
@@ -231,7 +235,6 @@ impl Operations {
         let deadline = request.budget.deadline();
         let prior = request.prior_disclosure.clone();
         let origin = request.invocation.origin.clone();
-        let setting = matches!(request.call, ScriptCall::SetPreambleData { .. });
         Rc::new(move || {
             !signal.is_cancelled()
                 && Instant::now() < deadline
@@ -239,16 +242,7 @@ impl Operations {
                 && disclosure()
                 && scope.is_current(&origin)
                 && MessageSender::capture(&scope, &sender.chat_id).as_ref() == Some(&sender)
-                && origin.libraries.as_ref().is_some_and(|libraries| {
-                    libraries
-                        .iter()
-                        .find(|library| library.id == id)
-                        .and_then(|library| scope.preambles.data_access(library).ok().flatten())
-                        .is_some_and(|access| {
-                            access.title == title
-                                && if setting { access.sets } else { access.deletes }
-                        })
-                })
+                && current_title(&scope, &origin, &id).is_ok_and(|current| current == title)
         })
     }
 }
@@ -308,13 +302,13 @@ mod tests {
         use PermissionMode::*;
         use garcon_contract::agents::DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID;
         for (agent, mode, expected) in [
-            ("claude", Default, ScriptApprovalMode::Once),
-            ("claude", Plan, ScriptApprovalMode::Once),
+            ("claude", Default, ScriptApprovalMode::Ask),
+            ("claude", Plan, ScriptApprovalMode::Ask),
             ("claude", BypassPermissions, ScriptApprovalMode::Policy),
             (
                 DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,
                 BypassPermissions,
-                ScriptApprovalMode::Once,
+                ScriptApprovalMode::Ask,
             ),
         ] {
             let sender = MessageSender {

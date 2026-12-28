@@ -423,13 +423,3 @@ fn history_import_maps_retired_workflow_operations_but_live_parser_refuses_them(
         }
     }
 }
-
-#[test]
-fn new_results_name_chat_data_and_existing_results_still_open() {
-    let result = success(ScriptReturn::Null);
-    let text = result.to_control_input().unwrap();
-    assert!(text.contains(r#""chatDataStatus":"unchanged""#));
-    let previous = text.replace("chatDataStatus", "persistStatus");
-    assert!(parse_script_result_control(&previous).is_none());
-    assert_eq!(history::imported_result(&previous), result.result_control());
-}

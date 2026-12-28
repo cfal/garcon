@@ -16,14 +16,13 @@ use garcon_contract::{
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
         ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
         ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
-        object_depth_is_valid, script_encoded_len, script_fits_encoded,
+        script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
     script_result::{
-        MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptChatDataStatus, ScriptEffect,
-        ScriptEffectStatus, ScriptErrorPhase, ScriptResultEnvelope, ScriptResultError,
-        script_tool_id,
+        SCRIPT_EFFECT_BYTES, ScriptChatDataStatus, ScriptEffect, ScriptEffectStatus,
+        ScriptErrorPhase, ScriptResultEnvelope, ScriptResultError, script_tool_id,
     },
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
@@ -274,17 +273,15 @@ impl ScriptHostRequest<'_> {
 }
 
 pub struct PreambleSnapshot {
-    pub title: String,
-    pub reads: bool,
-    pub sets: bool,
-    pub deletes: bool,
-    pub values: ScriptObject,
+    pub access: garcon_stores::preambles::store::data::DataAccess,
+    pub current_values: ScriptObject,
 }
 
+type PreambleSnapshots = HashMap<String, Result<PreambleSnapshot, ScriptResultError>>;
 type PreambleWrite<'a> = (&'a mut PreambleSnapshot, String, Option<ScriptValue>);
 
 fn preamble_write<'a>(
-    snapshots: &'a mut HashMap<String, PreambleSnapshot>,
+    snapshots: &'a mut PreambleSnapshots,
     call: &ScriptCall,
 ) -> Result<Option<PreambleWrite<'a>>, ScriptResultError> {
     let (id, key, value) = match call {
@@ -294,11 +291,12 @@ fn preamble_write<'a>(
     };
     let snapshot = snapshots
         .get_mut(id)
+        .and_then(|entry| entry.as_mut().ok())
         .filter(|snapshot| {
             if value.is_some() {
-                snapshot.sets
+                snapshot.access.sets
             } else {
-                snapshot.deletes
+                snapshot.access.deletes
             }
         })
         .ok_or_else(invalid_reply)?;
@@ -985,71 +983,96 @@ impl ScriptInvocations {
     ) {
         let origin = &invocation.origin;
         let budget = ScriptBudget::new(deadline);
-        let Some(store) = self
+        let state = if let Some(store) = self
             .chat_data
             .as_ref()
             .filter(|_| self.ports.allows_chat_data(origin))
-        else {
-            let evaluated = self
-                .evaluate(invocation, source, signal, &budget, None, evidence)
-                .await;
-            return (
-                evaluated.map(|(result, _)| result),
-                ScriptChatDataStatus::Unchanged,
-            );
-        };
-        let state_error = |error: crate::script_state::ScriptStateError| {
-            (
-                Err(diagnostic(
-                    ScriptErrorPhase::ChatData,
-                    error.code(),
-                    &error.to_string(),
-                )),
-                error.chat_data_status(),
-            )
-        };
-        if Instant::now() >= deadline {
-            return (Err(deadline_error()), ScriptChatDataStatus::Unchanged);
-        }
-        let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.usage.chat_data_failure(ScriptChatDataFailure::Load);
-                return state_error(error);
-            }
-        };
-        let state = ChatData {
-            scripts: self,
-            store,
-            origin,
-            signal,
-            budget: &budget,
-            saved: RefCell::new(snapshot),
-            status: Cell::new(ScriptChatDataStatus::Unchanged),
-        };
-        let result = match self
-            .evaluate(invocation, source, signal, &budget, Some(&state), evidence)
-            .await
         {
-            Ok((value, Some(data))) => {
-                let disclosures = evidence.disclosures.clone();
-                state
-                    .save(
-                        data,
-                        Rc::new(move || disclosures.iter().all(|guard| guard())),
-                    )
-                    .await
-                    .map(|()| value)
+            if Instant::now() >= deadline {
+                return (Err(deadline_error()), ScriptChatDataStatus::Unchanged);
             }
-            Ok(_) => Err(invalid_reply()),
-            Err(error) => Err(error),
+            let snapshot = match store.load(&origin.ledger_key, &origin.view_id).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    self.usage.chat_data_failure(ScriptChatDataFailure::Load);
+                    return (
+                        Err(diagnostic(
+                            ScriptErrorPhase::ChatData,
+                            error.code(),
+                            &error.to_string(),
+                        )),
+                        error.chat_data_status(),
+                    );
+                }
+            };
+            Some(ChatData {
+                scripts: self,
+                store,
+                origin,
+                signal,
+                budget: &budget,
+                saved: RefCell::new(snapshot),
+                status: Cell::new(ScriptChatDataStatus::Unchanged),
+            })
+        } else {
+            None
         };
-        let status = match (result.is_err(), state.status.get()) {
-            (true, ScriptChatDataStatus::Committed) => ScriptChatDataStatus::PartlySaved,
-            (true, ScriptChatDataStatus::Unchanged) => ScriptChatDataStatus::Discarded,
-            (_, status) => status,
+        let result = self
+            .evaluate(
+                invocation,
+                source,
+                signal,
+                &budget,
+                state.as_ref(),
+                evidence,
+            )
+            .await;
+        let status = match state.map(|state| state.status.get()) {
+            Some(ScriptChatDataStatus::Unchanged) if result.is_err() => {
+                ScriptChatDataStatus::Discarded
+            }
+            Some(status) => status,
+            None => ScriptChatDataStatus::Unchanged,
         };
         (result, status)
+    }
+
+    async fn preamble_snapshots(
+        &self,
+        libraries: &mut [garcon_contract::script_library::ScriptLibrary],
+    ) -> PreambleSnapshots {
+        let mut snapshots = HashMap::new();
+        let mut remaining = garcon_contract::script::PREAMBLE_DATA_MAX_BYTES;
+        for library in libraries {
+            let snapshot = match self.ports.preamble_snapshot(library).await {
+                Ok(None) => continue,
+                Ok(Some(snapshot)) if !snapshot.access.reads => Ok(snapshot),
+                Ok(Some(snapshot)) => {
+                    if let Some(size) = script_encoded_len(&snapshot.current_values, remaining) {
+                        remaining -= size;
+                        library.data = Some(snapshot.current_values.clone());
+                        Ok(snapshot)
+                    } else {
+                        Err(diagnostic(
+                            ScriptErrorPhase::Limit,
+                            "PREAMBLE_DATA_LIMIT",
+                            &format!(
+                                "Data for preamble {:?} exceeds the remaining share of 128 KiB.",
+                                snapshot.access.title
+                            ),
+                        ))
+                    }
+                }
+                Err(message) => Err(diagnostic(
+                    ScriptErrorPhase::Runtime,
+                    "PREAMBLE_DATA_UNAVAILABLE",
+                    &message,
+                )),
+            };
+            library.data_unavailable = snapshot.is_err();
+            snapshots.insert(library.id.clone(), snapshot);
+        }
+        snapshots
     }
 
     async fn evaluate(
@@ -1060,10 +1083,9 @@ impl ScriptInvocations {
         budget: &ScriptBudget,
         state: Option<&ChatData<'_>>,
         evidence: &mut HostEvidence,
-    ) -> Result<(ScriptReturn, Option<ScriptObject>), ScriptResultError> {
+    ) -> Result<ScriptReturn, ScriptResultError> {
         let origin = &invocation.origin;
         let chat_data = state.map(|state| state.saved.borrow().data.clone());
-        let chat_data_enabled = chat_data.is_some();
         let mut request = ScriptStepRequest {
             libraries: origin.libraries.as_deref().ok_or_else(|| diagnostic(
                 ScriptErrorPhase::Compile,
@@ -1078,43 +1100,7 @@ impl ScriptInvocations {
             },
             answers: Vec::new(),
         };
-        let mut snapshots = HashMap::new();
-        let mut data_errors = HashMap::new();
-        let mut remaining = garcon_contract::script::PREAMBLE_DATA_MAX_BYTES;
-        for library in &mut request.libraries {
-            let problem = match self.ports.preamble_snapshot(library).await {
-                Ok(Some(snapshot)) => {
-                    if let Some(size) = if snapshot.reads {
-                        script_encoded_len(&snapshot.values, remaining)
-                    } else {
-                        Some(0)
-                    } {
-                        remaining -= size;
-                        if snapshot.reads {
-                            library.data = Some(snapshot.values.clone());
-                        }
-                        snapshots.insert(library.id.clone(), snapshot);
-                        continue;
-                    }
-                    diagnostic(
-                        ScriptErrorPhase::Limit,
-                        "PREAMBLE_DATA_LIMIT",
-                        &format!(
-                            "Data for preamble {:?} exceeds the remaining share of 128 KiB.",
-                            snapshot.title
-                        ),
-                    )
-                }
-                Ok(None) => continue,
-                Err(message) => diagnostic(
-                    ScriptErrorPhase::Runtime,
-                    "PREAMBLE_DATA_UNAVAILABLE",
-                    &message,
-                ),
-            };
-            library.data_unavailable = true;
-            data_errors.insert(library.id.clone(), problem);
-        }
+        let mut snapshots = self.preamble_snapshots(&mut request.libraries).await;
         loop {
             let deadline = budget.deadline();
             if signal.is_cancelled()
@@ -1144,15 +1130,15 @@ impl ScriptInvocations {
                 return Err(too_large());
             }
             for library in &mut request.libraries {
-                if snapshots.contains_key(&library.id)
+                if let Some(snapshot @ Ok(_)) = snapshots.get_mut(&library.id)
                     && let Some(message) = self.ports.preamble_change(library)
                 {
                     library.data_unavailable = true;
-                    snapshots.remove(&library.id);
-                    data_errors.insert(
-                        library.id.clone(),
-                        diagnostic(ScriptErrorPhase::Runtime, "PREAMBLE_DATA_CHANGED", &message),
-                    );
+                    *snapshot = Err(diagnostic(
+                        ScriptErrorPhase::Runtime,
+                        "PREAMBLE_DATA_CHANGED",
+                        &message,
+                    ));
                 }
             }
             let request_bytes =
@@ -1205,26 +1191,15 @@ impl ScriptInvocations {
             if !evidence.disclosed() {
                 return Err(disclosure_revoked());
             }
+            if !request.accepts(&reply) {
+                return Err(invalid_reply());
+            }
             match reply {
                 ScriptStepReply::Need {
                     index,
                     call,
                     chat_data,
                 } => {
-                    if chat_data.is_some() != (chat_data_enabled && call.changes_state())
-                        || chat_data.as_ref().is_some_and(|data| {
-                            !object_depth_is_valid(data)
-                                || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
-                        })
-                    {
-                        return Err(invalid_reply());
-                    }
-                    if index as usize != request.answers.len()
-                        || (index as usize) >= SCRIPT_MAX_CALLS
-                        || !call.is_valid()
-                    {
-                        return Err(invalid_reply());
-                    }
                     let digest = call.digest().map_err(|_| invalid_reply())?;
                     let answer = match call {
                         ScriptCall::ChatId if self.ports.allows_chat_id(origin) => {
@@ -1282,7 +1257,6 @@ impl ScriptInvocations {
                                     preamble: change.as_ref().map(|(snapshot, _, _)| &**snapshot),
                                     pending_chat_data: state
                                         .zip(chat_data)
-                                        .filter(|_| other.changes_state())
                                         .map(|(state, data)| PendingChatData { state, data }),
                                     invocation,
                                     call: other,
@@ -1319,9 +1293,9 @@ impl ScriptInvocations {
                             let answer = outcome.answer?;
                             if let Some((snapshot, key, value)) = change {
                                 if let Some(value) = value {
-                                    snapshot.values.insert(key, value);
+                                    snapshot.current_values.insert(key, value);
                                 } else {
-                                    snapshot.values.remove(&key);
+                                    snapshot.current_values.remove(&key);
                                 }
                             }
                             answer
@@ -1343,40 +1317,27 @@ impl ScriptInvocations {
                     }
                 }
                 ScriptStepReply::Done { result, chat_data } => {
-                    if chat_data.is_some() != chat_data_enabled
-                        || chat_data.as_ref().is_some_and(|data| {
-                            !object_depth_is_valid(data)
-                                || !script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
-                        })
-                    {
-                        return Err(invalid_reply());
+                    if let Some((state, data)) = state.zip(chat_data) {
+                        let disclosures = evidence.disclosures.clone();
+                        state
+                            .save(
+                                data,
+                                Rc::new(move || disclosures.iter().all(|guard| guard())),
+                            )
+                            .await?;
                     }
-                    if let ScriptReturn::Value(value) = &result
-                        && (matches!(value, ScriptValue::Null)
-                            || !value.depth_is_valid(0)
-                            || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
-                    {
-                        return Err(invalid_reply());
-                    }
-                    return Ok((result, chat_data));
+                    return Ok(result);
                 }
                 ScriptStepReply::Failed {
                     code,
                     library_id,
                     line,
-                    message,
                     detail,
+                    ..
                 } => {
-                    if !request.accepts_diagnostic_location(library_id.as_deref(), line)
-                        || message.is_empty()
-                        || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
-                        || detail.as_ref().is_some_and(|detail| !detail.is_valid())
-                    {
-                        return Err(invalid_reply());
-                    }
                     if detail == Some(ScriptFailureDetail::UnavailablePreambleData) {
                         return Err(library_id
-                            .and_then(|id| data_errors.remove(&id))
+                            .and_then(|id| snapshots.remove(&id)?.err())
                             .unwrap_or_else(invalid_reply));
                     }
                     return Err(step_failure(
