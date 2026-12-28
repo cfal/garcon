@@ -195,6 +195,43 @@
                 "updatedAt": "{{timestamp}}"
               }
             ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
+              }
+            ],
             "revision": 9007199254740991
           }
         },
@@ -364,6 +401,43 @@
                 },
                 "title": "Original preamble",
                 "updatedAt": "{{timestamp}}"
+              }
+            ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
               }
             ],
             "revision": 9007199254740991
@@ -2253,7 +2327,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "322",
+          "content-length": "994",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2307,6 +2381,43 @@
                 },
                 "title": "Original preamble",
                 "updatedAt": "{{timestamp}}"
+              }
+            ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
               }
             ],
             "revision": 9007199254740991
@@ -2388,6 +2499,43 @@
                 },
                 "title": "Original preamble",
                 "updatedAt": "{{timestamp}}"
+              }
+            ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
               }
             ],
             "revision": 9007199254740991
@@ -2986,7 +3134,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "322",
+          "content-length": "994",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3040,6 +3188,43 @@
                 },
                 "title": "Original preamble",
                 "updatedAt": "{{timestamp}}"
+              }
+            ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
               }
             ],
             "revision": 9007199254740991
@@ -3121,6 +3306,43 @@
                 },
                 "title": "Original preamble",
                 "updatedAt": "{{timestamp}}"
+              }
+            ],
+            "restorablePreambles": [
+              {
+                "deleted": true,
+                "id": "{{uuid2}}",
+                "title": "Garcon: Chat identity"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid3}}",
+                "title": "Garcon: Inter-chat messages"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid4}}",
+                "title": "Garcon: Delegated agents"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid5}}",
+                "title": "Garcon: Scheduled prompts"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid6}}",
+                "title": "Garcon: Tickets"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid7}}",
+                "title": "Garcon: Captain"
+              },
+              {
+                "deleted": true,
+                "id": "{{uuid8}}",
+                "title": "Script: all calls"
               }
             ],
             "revision": 9007199254740991
@@ -7067,8 +7289,8 @@
             }
           },
           "workspace/preambles.json": {
-            "mode": "0600",
             "kind": "json",
+            "mode": "0600",
             "value": {
               "legacyRetiredCount": 7,
               "preambles": [
@@ -7104,8 +7326,8 @@
             }
           },
           "workspace/preambles.v2.json": {
-            "mode": "0600",
             "kind": "json",
+            "mode": "0600",
             "value": {
               "preambles": [
                 {
@@ -7139,8 +7361,8 @@
             }
           },
           "workspace/preambles/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/content.txt": {
-            "mode": "0600",
             "kind": "text",
+            "mode": "0600",
             "value": "Original preamble text"
           },
           "workspace/project-settings.json": {
