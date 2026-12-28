@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::LazyLock, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+    sync::LazyLock,
+    time::Duration,
+};
 
 use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::{
@@ -20,6 +26,7 @@ const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
 const MAX_STALE_AGE_MS: i64 = 15 * 60 * 1000;
 const FAILURE_COOLDOWN_MS: i64 = 15_000;
 const DISCOVERY: &str = "catalog";
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn title_case(value: &str) -> String {
     if value == "auto" {
@@ -90,7 +97,7 @@ pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
 }
 
 async fn run_cursor_models(config: &CursorConfig) -> ExecutorResult<String> {
-    let output = cli_process::output(config, &["models"], Duration::from_secs(10)).await?;
+    let output = cli_process::output(config, &["models"], DISCOVERY_TIMEOUT).await?;
     let code = output.exit?;
     if code != 0 {
         let detail = trim(if output.stderr.is_empty() {
@@ -164,6 +171,7 @@ fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> 
 
 struct State {
     ensure: Rc<EnsureCursorBinary>,
+    validation_timeout: Cell<Duration>,
     clock: Rc<dyn Clock>,
     run: Rc<RunCursorModels>,
     logger: Rc<dyn AgentLogger>,
@@ -213,6 +221,7 @@ impl CursorModelCatalogService {
     ) -> Self {
         Self(Rc::new(State {
             ensure,
+            validation_timeout: Cell::new(DISCOVERY_TIMEOUT),
             clock,
             run,
             logger,
@@ -238,9 +247,18 @@ impl CursorModelCatalogService {
         let state = self.0.clone();
         shared_probe(&self.0.probes, DISCOVERY, || {
             async move {
-                let outcome = match wait_unless_aborted((state.ensure)(), None).await {
-                    Ok(()) => discover_models((state.run)().await, state.logger.as_ref()),
-                    Err(error) => discover_models(Err(error), state.logger.as_ref()),
+                let validated =
+                    tokio::time::timeout(state.validation_timeout.get(), (state.ensure)()).await;
+                let outcome = match validated {
+                    Ok(Ok(())) => discover_models((state.run)().await, state.logger.as_ref()),
+                    Ok(Err(error)) => discover_models(Err(error), state.logger.as_ref()),
+                    Err(_) => discovery_failure(
+                        format!(
+                            "Cursor binary validation timed out after {} ms",
+                            state.validation_timeout.get().as_millis()
+                        ),
+                        state.logger.as_ref(),
+                    ),
                 };
                 state.store_outcome(&outcome);
                 Ok(outcome)

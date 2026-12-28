@@ -246,7 +246,10 @@ async fn expired_metadata_refresh_failure_returns_cached_reasoning_efforts() {
             let clock = Rc::new(ManualClock::new(0));
             let (service, calls) = scripted_service(
                 clock.clone(),
-                [Ok(help("first")), Err("temporary failure".into())],
+                [
+                    Ok("Available Models:\n  first  First (default)\n\nModel details:\n  - First: supports reasoning: Yes; supported: [low, high]; default: high\n".to_owned()),
+                    Err("temporary failure".into()),
+                ],
             );
             let expected = service
                 .get_model_metadata("first")
@@ -261,6 +264,10 @@ async fn expired_metadata_refresh_failure_returns_cached_reasoning_efforts() {
                 .unwrap()
                 .unwrap()
                 .reasoning_efforts;
+            assert_eq!(
+                actual,
+                Some(vec!["low".to_owned(), "high".to_owned()])
+            );
             assert_eq!(actual, expected);
             assert_eq!(calls.get(), 2);
         })

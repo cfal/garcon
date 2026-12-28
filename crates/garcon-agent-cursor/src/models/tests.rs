@@ -2,6 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
+    time::Duration,
 };
 
 use futures::FutureExt;
@@ -396,6 +397,82 @@ async fn warm_stale_reads_do_not_wait_for_the_shared_background_binary_lookup() 
                 ),
                 ["fresh"]
             );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_background_binary_lookup_times_out_and_releases_the_shared_probe() {
+    LocalSet::new()
+        .run_until(async {
+            let ensure_calls = Rc::new(Cell::new(0));
+            let ensure: Rc<EnsureCursorBinary> = Rc::new({
+                let ensure_calls = ensure_calls.clone();
+                move || {
+                    let attempt = ensure_calls.replace(ensure_calls.get() + 1);
+                    async move {
+                        if attempt == 1 {
+                            std::future::pending().await;
+                        }
+                        Ok(())
+                    }
+                    .boxed_local()
+                }
+            });
+            let run_calls = Rc::new(Cell::new(0));
+            let run: Rc<RunCursorModels> = Rc::new({
+                let run_calls = run_calls.clone();
+                move || {
+                    let attempt = run_calls.replace(run_calls.get() + 1);
+                    async move {
+                        if attempt == 0 {
+                            Ok("first\n".to_owned())
+                        } else {
+                            Ok("fresh\n".to_owned())
+                        }
+                    }
+                    .boxed_local()
+                }
+            });
+            let clock = Rc::new(ManualClock::new(0));
+            let service = CursorModelCatalogService::with_runner_and_ensure(
+                clock.clone(),
+                Rc::new(RecordingLogger::default()),
+                run,
+                ensure,
+            );
+            service.0.validation_timeout.set(Duration::from_millis(5));
+            service
+                .get_models_with_policy(false, false, None)
+                .await
+                .unwrap();
+            clock.set(MODEL_CACHE_TTL_MS);
+            assert_eq!(
+                values(
+                    &service
+                        .get_models_with_policy(false, false, None)
+                        .await
+                        .unwrap()
+                ),
+                ["first"]
+            );
+            assert!(matches!(
+                running(&service).await.unwrap(),
+                DiscoveryOutcome::Unavailable(_)
+            ));
+            assert!(service.0.probes.borrow().is_empty());
+            clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
+            assert_eq!(
+                values(
+                    &service
+                        .get_models_with_policy(true, false, None)
+                        .await
+                        .unwrap()
+                ),
+                ["fresh"]
+            );
+            assert_eq!(ensure_calls.get(), 3);
+            assert_eq!(run_calls.get(), 2);
         })
         .await;
 }

@@ -29,6 +29,7 @@ const DEFAULT_MODEL: &str = "default";
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
 const MODEL_LISTING_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
+const STATUS_GENERATION_ATTEMPTS: usize = 3;
 pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
     ThinkingMode::Low,
@@ -207,10 +208,28 @@ impl ModelListings {
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status, status_generation) = self.probes.cached_status(Some(signal)).await?;
-        if status_generation != self.probes.current_status_generation() {
-            return Box::pin(self.list(signal)).await;
+        for _ in 0..STATUS_GENERATION_ATTEMPTS {
+            let (binary, status, status_generation) =
+                self.probes.cached_status(Some(signal)).await?;
+            if status_generation == self.probes.current_status_generation() {
+                return self.list_current(binary, status, signal).await;
+            }
         }
+        Err(AgentIntegrationError::new(
+            Code::UNAVAILABLE,
+            "Vercel fx model discovery changed repeatedly during catalog read. Try again.",
+            true,
+            None,
+        )
+        .into())
+    }
+
+    async fn list_current(
+        &self,
+        binary: String,
+        status: FxStatus,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
         let key = listing_key(&binary, &status)?;
         self.select_key(&key);
         let cached = self.cached.borrow_mut().select(&key);
@@ -235,7 +254,30 @@ impl ModelListings {
         signal: &CancellationToken,
         force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status, _) = self.probes.status(Some(signal)).await?;
+        for _ in 0..STATUS_GENERATION_ATTEMPTS {
+            let (binary, status, status_generation) = self.probes.status(Some(signal)).await?;
+            if status_generation == self.probes.current_status_generation() {
+                return self
+                    .list_strict_current(binary, status, signal, force_models)
+                    .await;
+            }
+        }
+        Err(AgentIntegrationError::new(
+            Code::UNAVAILABLE,
+            "Vercel fx model discovery changed repeatedly during catalog read. Try again.",
+            true,
+            None,
+        )
+        .into())
+    }
+
+    async fn list_strict_current(
+        &self,
+        binary: String,
+        status: FxStatus,
+        signal: &CancellationToken,
+        force_models: bool,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
         let key = listing_key(&binary, &status)?;
         let key_changed = self.cached.borrow().key != key;
         let cached = self.cached.borrow_mut().select(&key);
@@ -604,6 +646,160 @@ esac
                 assert_eq!(models[0].value, "b");
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(calls.get(), 2);
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn superseded_strict_status_cannot_evict_a_newer_strict_key() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use crate::status::RunFxStatus;
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let (release, held) = oneshot::channel();
+                let (started, running) = oneshot::channel();
+                let held = Rc::new(RefCell::new(Some(held)));
+                let started = Rc::new(RefCell::new(Some(started)));
+                let calls = Rc::new(Cell::new(0));
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let calls = calls.clone();
+                    move |_| {
+                        let attempt = calls.replace(calls.get() + 1);
+                        let held = if attempt == 0 {
+                            held.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        let started = if attempt == 0 {
+                            started.borrow_mut().take()
+                        } else {
+                            None
+                        };
+                        async move {
+                            if attempt == 0 {
+                                if let Some(started) = started {
+                                    let _ = started.send(());
+                                }
+                                return Ok(held.unwrap().await?);
+                            }
+                            Ok(test_status("new"))
+                        }
+                        .boxed_local()
+                    }
+                });
+                let probes = Rc::new(FxProbes::with_status_runner(config, runner));
+                let model_calls = Rc::new(Cell::new(0));
+                let run_models: Rc<RunModels> = Rc::new({
+                    let model_calls = model_calls.clone();
+                    move |_| {
+                        model_calls.set(model_calls.get() + 1);
+                        async { Ok(vec![model("b", "B", None)]) }.boxed_local()
+                    }
+                });
+                let listings = Rc::new(ModelListings::with_models(probes, run_models));
+                let signal = CancellationToken::new();
+                let older = tokio::task::spawn_local({
+                    let listings = listings.clone();
+                    let signal = signal.clone();
+                    async move { listings.list_strict(&signal, false).await }
+                });
+                running.await.unwrap();
+                assert_eq!(
+                    listings.list_strict(&signal, false).await.unwrap()[0].value,
+                    "b"
+                );
+                release.send(test_status("old")).unwrap();
+                assert_eq!(older.await.unwrap().unwrap()[0].value, "b");
+                let key_b = listing_key(&binary.to_string_lossy(), &test_status("new")).unwrap();
+                assert_eq!(listings.cached.borrow().key, key_b);
+                assert_eq!(model_calls.get(), 1);
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repeated_status_generation_changes_hit_the_bounded_retry_error() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use crate::status::RunFxStatus;
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let owner = Rc::new(RefCell::new(None));
+                let calls = Rc::new(Cell::new(0));
+                let runner: Rc<RunFxStatus> = Rc::new({
+                    let owner = owner.clone();
+                    let calls = calls.clone();
+                    move |_| {
+                        calls.set(calls.get() + 1);
+                        let probes = owner.borrow().as_ref().unwrap().clone();
+                        probes.advance_status_generation();
+                        async { Ok(test_status("same")) }.boxed_local()
+                    }
+                });
+                let probes = Rc::new(FxProbes::with_status_runner(config, runner));
+                owner.replace(Some(probes.clone()));
+                let run_models: Rc<RunModels> = Rc::new(|_| {
+                    async move { panic!("generation retries must not reach fx models") }
+                        .boxed_local()
+                });
+                let listings = ModelListings::with_models(probes.clone(), run_models);
+                let key_b = listing_key(&binary.to_string_lossy(), &test_status("same")).unwrap();
+                listings.cached.borrow_mut().select(&key_b);
+                listings.cached.borrow_mut().publish(
+                    &key_b,
+                    Some(Listing {
+                        result: Ok(vec![model("b", "B", None)]),
+                        listed_at: Instant::now(),
+                    }),
+                );
+                let error = listings
+                    .list_strict(&CancellationToken::new(), false)
+                    .await
+                    .unwrap_err();
+                let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert!(error.retryable);
+                assert_eq!(error.code, Code::UNAVAILABLE);
+                assert_eq!(calls.get(), STATUS_GENERATION_ATTEMPTS);
+                assert_eq!(listings.cached.borrow().key, key_b);
+                assert_eq!(
+                    listings
+                        .cached
+                        .borrow()
+                        .listing
+                        .as_ref()
+                        .unwrap()
+                        .result
+                        .as_ref()
+                        .unwrap()[0]
+                        .value,
+                    "b"
+                );
             })
             .await;
     }

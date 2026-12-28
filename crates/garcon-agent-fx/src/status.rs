@@ -187,9 +187,7 @@ impl FxProbes {
     ) -> ExecutorResult<String> {
         let binary = wait_unless_aborted(self.config.binary_async(), signal).await?;
         if self.version_checked_path.borrow().as_deref() != Some(binary.as_str()) {
-            self.status_generation
-                .set(self.status_generation.get().wrapping_add(1));
-            self.status_cache.take();
+            self.advance_status_generation();
             let probe = shared_probe(&self.version, &binary, || {
                 let config = self.config.clone();
                 let binary = binary.clone();
@@ -229,14 +227,19 @@ impl FxProbes {
         self.status_generation.get()
     }
 
+    pub(crate) fn advance_status_generation(&self) -> u64 {
+        let generation = self.status_generation.get().wrapping_add(1);
+        self.status_generation.set(generation);
+        self.status_cache.take();
+        generation
+    }
+
     pub(crate) async fn status(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<(String, FxStatus, u64)> {
         let binary = self.version_checked_binary(signal).await?;
-        let generation = self.status_generation.get().wrapping_add(1);
-        self.status_generation.set(generation);
-        self.status_cache.take();
+        let generation = self.advance_status_generation();
         let probe = self.refresh_status(&binary, generation);
         Ok((
             binary,
