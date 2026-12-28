@@ -784,13 +784,15 @@ describe('native passthrough geometry', () => {
 		}
 	});
 
-	it.each(['textarea', 'parent', 'unrelated'] as const)('preserves stationary coverage at the limit when scrolling %s', target => {
+	it.each(['textarea', 'parent', 'child-first', 'parent-first', 'equal', 'unrelated'] as const)('preserves stationary coverage at the limit when scrolling %s', target => {
 		const pane = attach('<section><textarea></textarea></section>');
 		const textarea = pane.querySelector('textarea')!;
 		const unrelated = attach('<section></section>');
 		const links = Array.from({ length: 63 }, () => attach('<a href="/"></a>'));
 		vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 80, 80));
-		vi.spyOn(textarea, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 40, 40));
+		vi.spyOn(textarea, 'getBoundingClientRect').mockReturnValue(
+			target === 'equal' ? new DOMRect(0, 0, 80, 80) : new DOMRect(10, 10, 40, 40),
+		);
 		vi.spyOn(unrelated, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 80, 80));
 		links.forEach((link, i) => {
 			vi.spyOn(link, 'getClientRects').mockReturnValue([new DOMRect(100, i * 4, 20, 4)] as unknown as DOMRectList);
@@ -800,12 +802,16 @@ describe('native passthrough geometry', () => {
 		try {
 			const initial = policy.flush();
 			expect(initial).toHaveLength(64);
-			const scroller = { textarea, parent: pane, unrelated }[target];
-			scroller.dispatchEvent(new Event('scroll'));
+			const scrollers = {
+				textarea: [textarea], parent: [pane], unrelated: [unrelated],
+				'child-first': [textarea, pane], 'parent-first': [pane, textarea], equal: [textarea, pane],
+			}[target];
+			for (const scroller of scrollers) scroller.dispatchEvent(new Event('scroll'));
 			const result = policy.setPointerPolicy.mock.calls.at(-1)?.[0];
 			if (target === 'unrelated') expect(result).toBeNull();
 			else {
 				expect(result).toHaveLength(64);
+				expect(result[0]).toEqual(target === 'textarea' ? initial[0] : { x: 0, y: 0, width: 80, height: 80 });
 				expect(result.slice(1)).toEqual(initial.slice(1));
 			}
 		} finally {

@@ -190,6 +190,12 @@ function publishPointerPolicy(): NativePointerRect[] {
 	return rects;
 }
 
+function containsRect(container: NativePointerRect, rect: NativePointerRect): boolean {
+	return rect.x >= container.x && rect.y >= container.y &&
+		rect.x + rect.width <= container.x + container.width &&
+		rect.y + rect.height <= container.y + container.height;
+}
+
 function bindPointerPolicy() {
 	const controller = new AbortController();
 	const { signal } = controller;
@@ -231,15 +237,14 @@ function bindPointerPolicy() {
 		} else if (published && !scrolled.has(target)) {
 			scrolled.add(target);
 			const clip = createPointerClipper();
-			const scrollRects: NativePointerRect[] = [];
+			let scrollRects: NativePointerRect[] = [];
 			for (const element of scrolled) {
 				const rect = clip(element.getBoundingClientRect(), element.parentElement);
-				if (rect) scrollRects.push(rect);
+				if (!rect || scrollRects.some(container => containsRect(container, rect))) continue;
+				scrollRects = scrollRects.filter(existing => !containsRect(rect, existing));
+				scrollRects.push(rect);
 			}
-			const remaining = published.filter(rect => !scrollRects.some(container =>
-				rect.x >= container.x && rect.y >= container.y &&
-				rect.x + rect.width <= container.x + container.width &&
-				rect.y + rect.height <= container.y + container.height));
+			const remaining = published.filter(rect => !scrollRects.some(container => containsRect(container, rect)));
 			setNativePointerPolicy(scrollRects.length + remaining.length > RECT_LIMIT ? null : [...scrollRects, ...remaining]);
 		}
 		throttle();
