@@ -405,7 +405,7 @@ export class ModelSelectorState {
 			agentId,
 			modelValue,
 			modelEndpointId: useCommittedTarget ? this.value.modelEndpointId : null,
-			sourceKey: this.activeSourceKey,
+			sourceKey: useCommittedTarget ? null : this.activeSourceKey,
 		});
 	});
 

@@ -34,9 +34,9 @@
 		if (selector.isRecentsPaneActive) return;
 		if (showColdCatalogLoading) return;
 		const frame = requestAnimationFrame(() => {
+			selector.resetActiveModelIndex();
 			const activeElement = inputRef?.ownerDocument.activeElement ?? document.activeElement;
 			if (activeElement instanceof Element && activeElement.closest('[data-slot="model-selector-executors"]')) return;
-			selector.resetActiveModelIndex();
 			inputRef?.focus({ preventScroll: true });
 		});
 		return () => cancelAnimationFrame(frame);

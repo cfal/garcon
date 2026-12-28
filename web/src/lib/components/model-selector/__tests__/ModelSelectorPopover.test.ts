@@ -241,6 +241,7 @@ describe('ModelSelectorPopover', () => {
 		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
 		expect(content).not.toBeNull();
 		if (!compact) expect(content?.className).toContain('h-[26rem]');
+		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 		await view.rerender({
 			catalogValidated: true,
 			catalogEmpty: false,
@@ -257,6 +258,47 @@ describe('ModelSelectorPopover', () => {
 			await fireEvent.keyDown(input as HTMLInputElement, { key: 'Enter' });
 			expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'claude', model: 'model-1' }));
 		}
+	});
+
+	it('resets the active row after cold hydration without stealing executor focus', async () => {
+		installMatchMedia(false);
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-5' },
+			mode: { executor: 'select', agent: 'select', source: 'select', surface: 'composer' },
+			executors: [localExecutor, remoteExecutor],
+			catalogValidated: false,
+			catalogEmpty: true,
+			onChange: vi.fn(),
+		});
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		const executorButton = await screen.findByRole('button', { name: 'Local' });
+		executorButton.focus();
+		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		const input = content?.querySelector('[data-slot="model-selector-search-input"]');
+		expect(input).not.toBeNull();
+		await waitFor(() => expect(input?.getAttribute('aria-activedescendant')).toMatch(/-option-5$/));
+		expect(document.activeElement).toBe(executorButton);
+	});
+
+	it('keeps fixed composer height stable through cold-to-warm hydration', async () => {
+		installMatchMedia(false);
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'fixed', source: 'hidden', surface: 'composer' },
+			catalogValidated: false,
+			catalogEmpty: true,
+			onChange: vi.fn(),
+		});
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		expect(content?.className).toContain('h-[26rem]');
+		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		await within(content as HTMLElement).findByText('Model 0');
+		expect(content?.className).toContain('h-[26rem]');
 	});
 
 	it('keeps cached models browsable during an unvalidated warm refresh', async () => {
@@ -323,6 +365,32 @@ describe('ModelSelectorPopover', () => {
 			modelEndpointId: 'acme-claude',
 			modelProtocol: 'anthropic-messages',
 			thinkingMode: 'high',
+		}));
+	});
+
+	it('derives the source from a live native-to-endpoint value update while untouched', async () => {
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0', thinkingMode: 'none' },
+			mode: { agent: 'fixed', source: 'select', surface: 'settings', effort: 'select' },
+			includeEndpointModel: true,
+			onChange,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await view.rerender({ value: {
+			agentId: 'claude', model: 'endpoint-model', apiProviderId: 'acme',
+			modelEndpointId: 'acme-claude', modelProtocol: 'anthropic-messages', thinkingMode: 'none',
+		} });
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		const acme = await within(content as HTMLElement).findByRole('button', { name: 'Acme' });
+		expect(acme.getAttribute('aria-pressed')).toBe('true');
+		await within(content as HTMLElement).findByText('Endpoint Model');
+		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			agentId: 'claude', modelValue: 'acme-claude:endpoint-model', model: 'endpoint-model',
+			apiProviderId: 'acme', modelEndpointId: 'acme-claude',
+			modelProtocol: 'anthropic-messages', thinkingMode: 'high',
 		}));
 	});
 
