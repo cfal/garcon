@@ -1,7 +1,9 @@
 use garcon_contract::chat_types::{
     ChatMessage, ToolUseChatMessage, is_tool_use_message, parse_chat_message,
 };
-use garcon_contract::transcript_seed::{project_tool_use_summary, render_transcript_seed};
+use garcon_contract::transcript_seed::{
+    create_carryover_transcript, project_tool_use_summary, render_transcript_seed,
+};
 use serde_json::{Value, json};
 
 fn round_trip(message: Value) -> ChatMessage {
@@ -214,6 +216,77 @@ mod fx {
                 project_tool_use_summary(tool(&round_trip(call)), None).text,
                 expected
             );
+        }
+    }
+}
+
+mod opencode {
+    use super::*;
+
+    const JOB_ID: &str = "job_019c45f7853bXyZa1B2c3D4eF";
+    const SESSION_ID: &str = "ses_019c45f7853aK3mZ9pQwErTyUi";
+
+    fn cancel(ids: Value) -> Value {
+        json!({"type": "opencode-cancel-tool-use", "timestamp": "", "toolId": "cancel", "ids": ids})
+    }
+
+    #[test]
+    fn round_trips_background_work_controls_and_keeps_every_id() {
+        for call in [
+            json!({"type": "opencode-wait-tool-use", "timestamp": "", "toolId": "wait"}),
+            cancel(json!([JOB_ID])),
+            cancel(json!([SESSION_ID, JOB_ID, SESSION_ID])),
+        ] {
+            let kind = call["type"].as_str().unwrap().to_owned();
+            let parsed = round_trip(call);
+            assert!(is_tool_use_message(&parsed));
+            assert_eq!(tool(&parsed).message_type(), kind);
+        }
+    }
+
+    #[test]
+    fn refuses_cancel_calls_with_missing_blank_or_non_text_ids() {
+        for ids in [
+            None,
+            Some(json!([])),
+            Some(json!(JOB_ID)),
+            Some(json!({})),
+            Some(json!([""])),
+            Some(json!([" "])),
+            Some(json!([JOB_ID, ""])),
+            Some(json!([JOB_ID, 7])),
+            Some(json!([JOB_ID, null])),
+        ] {
+            let mut call =
+                json!({"type": "opencode-cancel-tool-use", "timestamp": "", "toolId": "cancel"});
+            if let Some(ids) = ids {
+                call["ids"] = ids;
+            }
+            assert_eq!(parse_chat_message(&call), Ok(None), "{call}");
+        }
+    }
+
+    #[test]
+    fn carries_background_work_and_cancelled_ids_into_seed_summaries() {
+        for (call, content) in [
+            (
+                json!({"type": "opencode-wait-tool-use", "timestamp": "", "toolId": "wait"}),
+                "opencode-wait: Background work",
+            ),
+            (
+                cancel(json!([JOB_ID, SESSION_ID])),
+                "opencode-cancel: job_019c45f7853bXyZa1B2c3D4eF, ses_019c45f7853aK3mZ9pQwErTyUi",
+            ),
+        ] {
+            let message = round_trip(call);
+            let summary = project_tool_use_summary(tool(&message), None);
+            assert_eq!(summary.text, content.split_once(": ").unwrap().1);
+            assert!(!summary.abridged);
+            let expected = format!("<assistant><tool-use>{content}</tool-use></assistant>");
+            let carried = create_carryover_transcript(std::slice::from_ref(&message), 0.0, None)
+                .unwrap()
+                .unwrap();
+            assert!(carried.prefix.contains(&expected), "{}", carried.prefix);
         }
     }
 }

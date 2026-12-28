@@ -20,6 +20,8 @@ import {
 	FxVisionToolUseMessage,
 	FxInstallSkillToolUseMessage,
 	ExecToolUseMessage,
+	OpenCodeWaitToolUseMessage,
+	OpenCodeCancelToolUseMessage,
 	CodexSubagentToolUseMessage,
 	ExternalToolUseMessage,
 	ExitPlanModeToolUseMessage,
@@ -29,6 +31,15 @@ import {
 } from '$shared/chat-types';
 
 describe('TOOL_DISPLAY_REGISTRY', () => {
+	it('shows OpenCode background controls by type', () => {
+		const wait = new OpenCodeWaitToolUseMessage('', 'wait');
+		const cancel = new OpenCodeCancelToolUseMessage('', 'cancel', ['job-a', 'job-b']);
+		expect(getToolDisplayLabel(wait)).toBe('Wait');
+		expect(getToolDisplayLabel(cancel)).toBe('Cancel');
+		expect(TOOL_DISPLAY_REGISTRY[cancel.type].input.getValue?.(getToolDisplayDetails(cancel)))
+			.toBe('job-a, job-b');
+	});
+
 	it('contains a default entry', () => {
 		expect(TOOL_DISPLAY_REGISTRY.default).toBeDefined();
 		expect(TOOL_DISPLAY_REGISTRY.default.input.mode).toBe('collapsible');

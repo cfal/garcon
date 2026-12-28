@@ -17,8 +17,22 @@ use garcon_js::OptionalNullable;
 use super::{request_control::OpenCodeTimeoutError, sdk_result::OpenCodeSdkResultError};
 use crate::errors::error_of;
 
-const DESTINATION_PROJECT_MISMATCH: &str = "Destination directory belongs to another project";
+pub(super) const DESTINATION_PROJECT_MISMATCH: &str =
+    "Destination directory belongs to another project";
 const SESSION_NOT_FOUND_PREFIX: &str = "Session not found:";
+
+pub(super) fn same_directory(stored: &str, directory: &str) -> ExecutorResult<bool> {
+    if stored.is_empty() || directory.is_empty() {
+        return Ok(false);
+    }
+    let cwd = std::env::current_dir()?;
+    #[cfg(not(windows))]
+    use garcon_js::path::posix as path;
+    #[cfg(windows)]
+    use garcon_js::path::win32 as path;
+    Ok(path::resolve(&cwd.to_string_lossy(), &[stored])
+        == path::resolve(&cwd.to_string_lossy(), &[directory]))
+}
 
 #[async_trait(?Send)]
 pub trait OpenCodeProjectPathRuntime {

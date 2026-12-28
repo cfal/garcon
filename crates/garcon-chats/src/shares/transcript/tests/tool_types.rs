@@ -18,6 +18,16 @@ fn tool(kind: &str, fields: Value) -> Value {
 fn new_renderings() -> Vec<(Value, &'static str, &'static str)> {
     vec![
         (
+            tool("opencode-wait-tool-use", json!({})),
+            "Tool Call",
+            "Wait for background work",
+        ),
+        (
+            tool("opencode-cancel-tool-use", json!({"ids":[INTERNAL_ID]})),
+            "Tool Call",
+            "Cancel background work",
+        ),
+        (
             tool(
                 "ask-user-question-tool-use",
                 json!({"title":"Release scope","questions":[

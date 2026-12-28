@@ -49,7 +49,7 @@ For a shared custom profile, choose **Edit** and open **Configure proxy** at the
 - **Direct** clears both cases of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for the child and disables proxying for direct API requests.
 - **Custom** replaces those variables. Enter an HTTP proxy origin such as `http://proxy.example:3128` for HTTP destinations, HTTPS destinations or both. A blank address leaves that scheme direct. HTTPS uses CONNECT. Credentials, paths, SOCKS and TLS to the proxy are unsupported. The bypass list defaults to `localhost,127.0.0.1` and can be cleared.
 
-Direct generation and discovery take the policy per request. Existing agent processes keep their launch environment. OpenCode can share one busy server across chats and refreshes the policy on idle acquisition. CLI behavior depends on the provider. Child tools can inherit these variables. Login, updates and separate discovery probes keep their normal environment.
+Direct generation and discovery take the policy per request. Existing agent processes keep their launch environment. OpenCode uses the executor user's shared background service. Inherit uses that service's proxy settings. Direct and Custom block launch because Garcon cannot enforce a separate proxy on an existing service. CLI behavior depends on the provider. Child tools can inherit these variables. Login, updates and separate discovery probes keep their normal environment.
 
 A proxy can read HTTP traffic. Saving a profile change authorizes the new route for future requests with that profile's key. To test a different draft proxy, enter an explicit key or save the change first. Test and Fetch Models refuse to send a saved key through a mismatched draft.
 

@@ -1080,14 +1080,10 @@ async fn finish(fixture: &mut Fixture, events: &Operation) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn routes_an_open_code_question_and_retains_its_capability_after_a_failed_reply() {
+async fn routes_an_open_code_question_and_retains_its_capability_after_invalid_input() {
     LocalSet::new()
         .run_until(async {
             let mut fixture = fixture(&["session-1"]).await;
-            fixture.client().answer(
-                OpenCodeRequest::QuestionReply,
-                Answer::Reject("question reply failed".to_owned()),
-            );
             let events = Operation::default();
             questioning(&mut fixture, &events, PermissionMode::BypassPermissions, "Preparing a question.").await;
             fixture
@@ -1114,6 +1110,11 @@ async fn routes_an_open_code_question_and_retains_its_capability_after_a_failed_
                                     {"label": "Unit", "description": "Run unit tests."},
                                     {"label": "Integration", "description": "Run integration tests."},
                                 ],
+                            },
+                            {
+                                "header": "Optional",
+                                "question": "Additional check?",
+                                "options": [{"label": "Lint", "description": "Lint the code."}],
                             },
                         ],
                         "tool": {"callID": "call-question", "messageID": "assistant-a"},
@@ -1153,6 +1154,7 @@ async fn routes_an_open_code_question_and_retains_its_capability_after_a_failed_
                             "prompt": "Which checks?",
                             "allowMultiple": true,
                         },
+                        {"id":"question-3","prompt":"Additional check?"},
                     ],
                 }),
             );
@@ -1169,20 +1171,28 @@ async fn routes_an_open_code_question_and_retains_its_capability_after_a_failed_
             assert_eq!(
                 request
                     .decision
-                    .respond(decision.clone())
+                    .respond(question(json!({
+                        "type": "ask-user-question-response",
+                        "outcome": "answered",
+                        "answers": [{
+                            "questionId": "question-1",
+                            "selectedOptionIds": ["invalid"]
+                        }]
+                    })))
                     .await
                     .unwrap_err()
                     .to_string(),
-                "question reply failed"
+                "OpenCode question decision contains an unknown option ID"
             );
             request.decision.respond(decision).await.unwrap();
             let client = fixture.client();
-            assert_eq!(called(&[client], OpenCodeRequest::QuestionReply), 2);
+            assert_eq!(called(&[client], OpenCodeRequest::QuestionReply), 1);
+            assert_eq!(parameters(client, OpenCodeRequest::QuestionReply, 0)["answer"],json!({"q0":"Careful","q1":["Unit","Integration"]}));
             assert_matches(
-                &Value::Object(parameters(client, OpenCodeRequest::QuestionReply, 1)),
+                &Value::Object(parameters(client, OpenCodeRequest::QuestionReply, 0)),
                 &json!({
                     "requestID": "provider-question-request",
-                    "answers": [["Careful"], ["Unit", "Integration"]],
+                    "sessionID":"session-1","answer":{"q0":"Careful","q1":["Unit","Integration"]},
                 }),
             );
             assert_eq!(called(&[client], OpenCodeRequest::QuestionReject), 0);
@@ -1297,47 +1307,50 @@ async fn rejects_an_owned_question_that_has_no_renderable_prompts() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn treats_a_missing_unrenderable_question_request_as_already_settled() {
+async fn treats_missing_and_conflicting_unrenderable_question_requests_as_settled() {
     LocalSet::new()
         .run_until(async {
-            let mut fixture = fixture(&["session-1"]).await;
-            fixture.client().answer(
-                OpenCodeRequest::QuestionReject,
-                Answer::Failure(missing_request()),
-            );
-            let events = Operation::default();
-            questioning(
-                &mut fixture,
-                &events,
-                PermissionMode::BypassPermissions,
-                "Preparing a question.",
-            )
-            .await;
-            fixture
-                .push(event(
-                    "question.asked",
-                    "event-question-missing",
-                    json!({
-                        "id": "provider-question-missing",
-                        "sessionID": "session-1",
-                        "questions": [],
-                        "tool": {"callID": "call-question-missing", "messageID": "assistant-a"},
-                    }),
-                ))
-                .await;
-            wait_for(|| {
+            for failure in [
+                missing_request(),
+                OpenCodeSdkResult::failure(json!({"message":"already settled"}), 409),
+            ] {
+                let mut fixture = fixture(&["session-1"]).await;
                 fixture
-                    .diagnostics
-                    .debug_count("Ignoring an OpenCode rejection for a missing question request")
-                    > 0
-                    || events.ended()
-            })
-            .await;
-            assert!(!events.ended());
+                    .client()
+                    .answer(OpenCodeRequest::QuestionReject, Answer::Failure(failure));
+                let events = Operation::default();
+                questioning(
+                    &mut fixture,
+                    &events,
+                    PermissionMode::BypassPermissions,
+                    "Preparing a question.",
+                )
+                .await;
+                fixture
+                    .push(event(
+                        "question.asked",
+                        "event-question-missing",
+                        json!({
+                            "id": "provider-question-missing",
+                            "sessionID": "session-1",
+                            "questions": [],
+                            "tool": {"callID": "call-question-missing", "messageID": "assistant-a"},
+                        }),
+                    ))
+                    .await;
+                wait_for(|| {
+                    fixture.diagnostics.debug_count(
+                        "Ignoring an OpenCode rejection for a missing question request",
+                    ) > 0
+                        || events.ended()
+                })
+                .await;
+                assert!(!events.ended());
 
-            finish(&mut fixture, &events).await;
-            assert_finished(&events, "run-a");
-            fixture.runtime.shutdown().await;
+                finish(&mut fixture, &events).await;
+                assert_finished(&events, "run-a");
+                fixture.runtime.shutdown().await;
+            }
         })
         .await;
 }
@@ -1558,7 +1571,7 @@ async fn routes_a_task_child_question_through_its_exact_parent_operation() {
                     OpenCodeRequest::QuestionReply,
                     0,
                 )),
-                &json!({"requestID": "provider-child-question", "answers": [["Alpha"]]}),
+                &json!({"requestID": "provider-child-question", "sessionID":"session-child","answer":{"q0":"Alpha"}}),
             );
 
             finish(&mut fixture, &events).await;
@@ -1973,24 +1986,6 @@ async fn prompted(fixture: &mut Fixture, events: &Operation) {
         .await;
 }
 
-async fn compacted_barrier(fixture: &mut Fixture) {
-    fixture
-        .push(event(
-            "session.compacted",
-            "event-barrier",
-            json!({"sessionID": "session-1"}),
-        ))
-        .await;
-    wait_for(|| {
-        fixture
-            .diagnostics
-            .of("debug")
-            .iter()
-            .any(|(_, fields)| fields["eventId"] == "event-barrier")
-    })
-    .await;
-}
-
 #[tokio::test(start_paused = true)]
 async fn publishes_separate_automatic_boundaries_while_hiding_compaction_summary_chains() {
     LocalSet::new()
@@ -2057,7 +2052,6 @@ async fn publishes_separate_automatic_boundaries_while_hiding_compaction_summary
                     "session-1",
                 )
                 .await;
-            compacted_barrier(&mut fixture).await;
 
             assert_eq!(events.types(), ["rows", "rows"]);
             for (row, summary) in events
@@ -2113,7 +2107,6 @@ async fn keeps_an_automatic_summary_failure_internal_when_the_prompt_fails() {
                     }}),
                 ))
                 .await;
-            compacted_barrier(&mut fixture).await;
             fixture
                 .stream
                 .fail_prompt("user-prompt", "visible prompt failure");
@@ -2578,4 +2571,366 @@ impl Diagnostics for RecordingLogger {
     fn json(&self, level: &str) -> String {
         serde_json::to_string(&self.of(level)).unwrap()
     }
+}
+
+async fn pending_question(fixture: &mut Fixture, events: &Operation, source: &str) -> Requested {
+    questioning(fixture, events, PermissionMode::Default, "Question.").await;
+    fixture
+        .push_task_child("session-child", "evt-child", "assistant-a", "session-1")
+        .await;
+    fixture.push(event("question.asked", "evt-question", json!({
+        "id":"form-1", "sessionID":source,
+        "questions":[{"header":"Mode","question":"Continue?","options":[{"label":"Yes","description":"Continue"}]}],
+        "tool":{"callID":"call","messageID":"assistant-a"}
+    }))).await;
+    wait_for(|| !events.permissions().is_empty()).await;
+    events.permissions().remove(0)
+}
+
+fn question_cancellations(events: &Operation, request: &Requested) -> usize {
+    events
+        .events
+        .borrow()
+        .iter()
+        .map(event_json)
+        .filter(|event| {
+            event["lifecycle"]["kind"] == "cancelled"
+                && event["lifecycle"]["permissionOccurrenceId"] == request.occurrence_id()
+        })
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn external_form_settlement_only_retires_the_matching_question() {
+    LocalSet::new()
+        .run_until(async {
+            for (source, kind) in [
+                ("session-1", "form.replied"),
+                ("session-child", "form.cancelled"),
+            ] {
+                let mut fixture = fixture(&["session-1"]).await;
+                let events = Operation::default();
+                let request = pending_question(&mut fixture, &events, source).await;
+                fixture
+                    .push(event(
+                        kind,
+                        "evt-other",
+                        json!({"id":"form-1","sessionID":"session-other"}),
+                    ))
+                    .await;
+                fixture
+                    .push(event(
+                        kind,
+                        "evt-different",
+                        json!({"id":"form-2","sessionID":source}),
+                    ))
+                    .await;
+                assert_eq!(question_cancellations(&events, &request), 0);
+                fixture
+                    .push(event(
+                        kind,
+                        "evt-settled",
+                        json!({"id":"form-1","sessionID":source}),
+                    ))
+                    .await;
+                fixture
+                    .push(event(
+                        kind,
+                        "evt-again",
+                        json!({"id":"form-1","sessionID":source}),
+                    ))
+                    .await;
+                assert_eq!(question_cancellations(&events, &request), 1);
+                assert!(request.decision.respond(deny()).await.is_err());
+                assert_eq!(
+                    called(&[fixture.client()], OpenCodeRequest::QuestionReject),
+                    0
+                );
+                finish(&mut fixture, &events).await;
+                fixture.runtime.shutdown().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn form_cancellation_racing_a_local_denial_only_publishes_if_another_client_won() {
+    LocalSet::new()
+        .run_until(async {
+            for won in [true, false] {
+                let mut fixture = fixture(&["session-1"]).await;
+                let events = Operation::default();
+                let request = pending_question(&mut fixture, &events, "session-1").await;
+                let slot = Cell::new(None);
+                let response = HeldReply::install(&slot);
+                fixture.client().answer(
+                    OpenCodeRequest::QuestionReject,
+                    Answer::Held(slot.take().unwrap()),
+                );
+                let action = request.decision.clone();
+                let denial = spawn_local(async move { action.respond(deny()).await });
+                wait_for(|| called(&[fixture.client()], OpenCodeRequest::QuestionReject) == 1)
+                    .await;
+                let params = parameters(fixture.client(), OpenCodeRequest::QuestionReject, 0);
+                assert_eq!(params["message"], "Question declined");
+                fixture
+                    .push(event(
+                        "form.cancelled",
+                        "evt-cancel",
+                        json!({"id":"form-1","sessionID":"session-1"}),
+                    ))
+                    .await;
+                assert_eq!(question_cancellations(&events, &request), 0);
+                if won {
+                    response.success(json!({})).await;
+                } else {
+                    response
+                        .send(Ok(OpenCodeSdkResult::failure(
+                            json!({"message":"already settled"}),
+                            409,
+                        )))
+                        .await;
+                }
+                assert_eq!(denial.await.unwrap().is_ok(), won);
+                assert_eq!(question_cancellations(&events, &request), usize::from(!won));
+                finish(&mut fixture, &events).await;
+                fixture.runtime.shutdown().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_settled_form_without_an_event_rejects_the_occurrence_once() {
+    LocalSet::new()
+        .run_until(async {
+            for status in [404, 409] {
+                let mut fixture = fixture(&["session-1"]).await;
+                let events = Operation::default();
+                let request = pending_question(&mut fixture, &events, "session-1").await;
+                fixture.client().answer(
+                    OpenCodeRequest::QuestionReject,
+                    Answer::Failure(OpenCodeSdkResult::failure(
+                        json!({"message":"settled"}),
+                        status,
+                    )),
+                );
+                for _ in 0..2 {
+                    let err = request.decision.respond(deny()).await.unwrap_err();
+                    assert_eq!(
+                        err.downcast_ref::<AgentCallError>().unwrap().outcome,
+                        AgentDeliveryOutcome::Rejected
+                    );
+                }
+                assert_eq!(question_cancellations(&events, &request), 1);
+                assert_eq!(
+                    called(&[fixture.client()], OpenCodeRequest::QuestionReject),
+                    1
+                );
+                finish(&mut fixture, &events).await;
+                fixture.runtime.shutdown().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn ambiguous_form_delivery_retires_the_request_and_cancels_only_a_competing_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            for (operation, expected, opposing) in [
+                (
+                    OpenCodeRequest::QuestionReply,
+                    "form.replied",
+                    "form.cancelled",
+                ),
+                (
+                    OpenCodeRequest::QuestionReject,
+                    "form.cancelled",
+                    "form.replied",
+                ),
+            ] {
+                for (settlement, late) in [
+                    (Some(expected), false),
+                    (Some(expected), true),
+                    (None, true),
+                    (Some(opposing), false),
+                ] {
+                    let mut fixture = fixture(&["session-1"]).await;
+                    let events = Operation::default();
+                    let request = pending_question(&mut fixture, &events, "session-1").await;
+                    let slot = Cell::new(None);
+                    let response = HeldReply::install(&slot);
+                    fixture
+                        .client()
+                        .answer(operation, Answer::Held(slot.take().unwrap()));
+                    let action = request.decision.clone();
+                    let payload = if operation == OpenCodeRequest::QuestionReply {
+                        question(json!({
+                            "type": "ask-user-question-response",
+                            "outcome": "answered",
+                            "answers": [{
+                                "questionId": "question-1",
+                                "selectedOptionIds": ["question-1-option-1"]
+                            }]
+                        }))
+                    } else {
+                        deny()
+                    };
+                    let result = spawn_local(async move { action.respond(payload).await });
+                    wait_for(|| called(&[fixture.client()], operation) == 1).await;
+                    let frame = |kind: &str| {
+                        event(
+                            kind,
+                            "evt-settle",
+                            json!({"id":"form-1","sessionID":"session-1"}),
+                        )
+                    };
+                    if !late && let Some(kind) = settlement {
+                        fixture.push(frame(kind)).await;
+                    }
+                    if late {
+                        response.send(Err(error("Error", "dropped response"))).await;
+                    } else {
+                        response
+                            .send(Ok(OpenCodeSdkResult::failure(
+                                json!({"message":"server error"}),
+                                500,
+                            )))
+                            .await;
+                    }
+                    assert!(result.await.unwrap().is_err());
+                    if late && let Some(kind) = settlement {
+                        fixture.push(frame(kind)).await;
+                    }
+                    let err = request.decision.respond(deny()).await.unwrap_err();
+                    assert_eq!(
+                        err.downcast_ref::<AgentCallError>().unwrap().outcome,
+                        AgentDeliveryOutcome::Rejected
+                    );
+                    finish(&mut fixture, &events).await;
+                    assert_eq!(
+                        question_cancellations(&events, &request),
+                        usize::from(settlement == Some(opposing))
+                    );
+                    assert_eq!(called(&[fixture.client()], operation), 1);
+                    fixture.runtime.shutdown().await;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn declines_only_owned_unsupported_forms_without_showing_a_question() {
+    LocalSet::new().run_until(unsupported_form_routing()).await;
+}
+
+async fn unsupported_form_routing() {
+    let mut fixture = fixture(&["session-1"]).await;
+    let events = Operation::default();
+    questioning(&mut fixture, &events, PermissionMode::Default, "working").await;
+    let feed = Rc::new(crate::session_feed::SessionFeed::default());
+    let _submission = feed
+        .register("session-1", "user-a", fixture.part_id(0), false, None)
+        .unwrap();
+    let project = |kind: &str, mut data: Value| {
+        data["sessionID"] = json!("session-1");
+        feed.project(json!({
+            "id":format!("evt_{kind}"), "type":format!("session.{kind}"), "data":data
+        }))
+        .unwrap()
+    };
+    project("execution.started", json!({}));
+    project("inbox.delivered", json!({"inboxID":"user-a"}));
+    project("step.started", json!({"assistantMessageID":"assistant-a"}));
+    let form = |id: &str, metadata: Value| {
+        let field = json!({"key":"q0","type":"string","description":"private","options":[{"label":"a","value":"a"}]});
+        let form = json!({"sessionID":"session-1","id":id,"metadata":metadata,"fields":[field]});
+        feed.project(json!({"id":format!("evt_{id}"),"type":"form.created","data":{"form":form}}))
+            .unwrap()
+    };
+    let search = json!({"kind":"websearch.provider"});
+    assert!(form("unrelated", search.clone()).is_empty());
+    project(
+        "tool.input.started",
+        json!({"id":"call","name":"websearch","assistantMessageID":"assistant-a"}),
+    );
+    project(
+        "tool.called",
+        json!({"id":"call","input":{"query":"topic"},"assistantMessageID":"assistant-a"}),
+    );
+    let secret = json!({"kind":"env-secret","tool":{"messageID":"assistant-a","id":"tool-secret"}});
+    for (index, (id, metadata)) in [("secret", secret), ("search", search)]
+        .into_iter()
+        .enumerate()
+    {
+        let projected = form(id, metadata);
+        assert_eq!(projected.len(), 1);
+        let request = projected.into_iter().next().unwrap();
+        assert!(!request.to_string().contains("private"));
+        fixture.push(request).await;
+        wait_for(|| called(&[fixture.client()], OpenCodeRequest::QuestionReject) == index + 1)
+            .await;
+        assert_eq!(
+            parameters(fixture.client(), OpenCodeRequest::QuestionReject, index)["requestID"],
+            id
+        );
+    }
+    assert!(events.permissions().is_empty());
+    assert_eq!(
+        called(&[fixture.client()], OpenCodeRequest::QuestionReply),
+        0
+    );
+    finish(&mut fixture, &events).await;
+    fixture.runtime.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn automatic_compaction_before_the_first_step_cannot_mask_execution_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let mut fixture = fixture(&["session-1"]).await;
+            let events = Operation::default();
+            fixture
+                .start(&events, "run-a", "first", "chat-1", PermissionMode::Default)
+                .await
+                .unwrap();
+            let feed = Rc::new(crate::session_feed::SessionFeed::default());
+            let submission = feed
+                .register("session-1", "msg_input", fixture.part_id(0), false, None)
+                .unwrap();
+            for (index, (kind, mut data)) in [
+                ("execution.started", json!({})),
+                ("inbox.delivered", json!({"inboxID":"msg_input"})),
+                ("compaction.started", json!({"reason":"auto"})),
+                ("compaction.ended", json!({"reason":"auto"})),
+                ("execution.failed", json!({"error":{"message":"context failed"}})),
+            ].into_iter().enumerate() {
+                data["sessionID"] = json!("session-1");
+                let frame = json!({"id":format!("evt_{index}"),"type":format!("session.{kind}"),"created":1234,"data":data});
+                for event in feed.project(frame).unwrap() {
+                    fixture.push_without_completing(event).await;
+                }
+            }
+            let result = submission.wait(&garcon_interface::abort_signal::AbortSignal::new()).await.unwrap();
+            fixture.stream.resolve_prompt(&result["data"]["info"], Vec::new());
+            fixture.settle().await;
+            wait_for(|| events.ended()).await;
+            assert_eq!(events.terminal(), Some(Terminal::Failed {
+                run: "run-a".to_owned(),
+                error: Some(AgentRunFailureDetail {
+                    code: "PROVIDER_FAILURE".to_owned(),
+                    message: Some("context failed".to_owned()),
+                }),
+            }));
+            let rows = events.rows();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["message"]["type"], "compaction");
+            assert_eq!(rows[0]["providerMeta"]["entryId"], "msg_2");
+            assert_eq!(rows[1]["message"]["content"], "context failed");
+            assert_eq!(rows[1]["providerMeta"]["entryId"], "msg_input");
+            fixture.runtime.shutdown().await;
+        })
+        .await;
 }

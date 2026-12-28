@@ -18,8 +18,25 @@ fn rule(permission: &'static str, action: &'static str) -> PermissionRule {
 fn ask_rules() -> Vec<PermissionRule> {
     vec![
         rule("edit", "ask"),
-        rule("bash", "ask"),
+        rule("shell", "ask"),
+        rule("external_directory", "ask"),
         rule("webfetch", "ask"),
+        rule("opencode_session_create", "deny"),
+        rule("opencode_session_prompt", "deny"),
+        rule("opencode_session_interrupt", "deny"),
+        rule("opencode_session_rename", "deny"),
+        rule("opencode_session_read", "deny"),
+        rule("opencode_session_search", "deny"),
+        rule("opencode_session_move", "deny"),
+        rule("opencode_worktree_create", "deny"),
+        rule("automation_create", "deny"),
+        rule("automation_update", "deny"),
+        rule("automation_list", "deny"),
+        rule("automation_pause", "deny"),
+        rule("automation_resume", "deny"),
+        rule("automation_delete", "deny"),
+        rule("opencode_artifact_delete", "deny"),
+        rule("machine_unforward", "deny"),
     ]
 }
 
@@ -233,19 +250,12 @@ fn uses_unknown_tool_use_message_only_when_permission_identity_is_missing() {
 #[test]
 fn maps_bypass_permissions_across_all_opencode_permission_keys() {
     let rules = map_permission_mode("bypassPermissions");
-    assert_eq!(rules.len(), OPENCODE_PERMISSION_KEYS.len());
     assert_eq!(
         rules,
         OPENCODE_PERMISSION_KEYS
             .iter()
-            .map(|permission| rule(
-                permission,
-                if matches!(*permission, "plan_enter" | "plan_exit") {
-                    "deny"
-                } else {
-                    "allow"
-                }
-            ))
+            .map(|permission| rule(permission, "allow"))
+            .chain([rule("opencode_session_move", "deny")])
             .collect::<Vec<_>>()
     );
 }
@@ -258,10 +268,10 @@ fn includes_external_directory_in_bypass_permissions() {
 }
 
 #[test]
-fn denies_native_plan_transitions_in_bypass_permissions() {
+fn bypass_leaves_dynamic_tools_to_the_agent_and_covers_explicit_publish() {
     let rules = map_permission_mode("bypassPermissions");
-    assert!(rules.contains(&rule("plan_enter", "deny")));
-    assert!(rules.contains(&rule("plan_exit", "deny")));
+    assert!(!rules.contains(&rule("*", "allow")));
+    assert!(rules.contains(&rule("artifact_publish", "allow")));
 }
 
 #[test]
@@ -283,4 +293,39 @@ fn falls_back_to_default_mode_for_unknown_mode() {
         map_permission_mode("unknown-mode"),
         map_permission_mode("default")
     );
+}
+
+#[test]
+fn denies_unchecked_tools_in_asking_modes_and_moves_in_every_mode() {
+    for mode in ["default", "acceptEdits", "manualBypass"] {
+        let rules = map_permission_mode(mode);
+        for key in ["opencode_session_*", "automation_*"] {
+            assert!(!rules.contains(&rule(key, "deny")));
+        }
+        for key in ask_rules().into_iter().filter(|r| r.action == "deny") {
+            assert!(rules.contains(&key));
+            assert!(!OPENCODE_PERMISSION_KEYS.contains(&key.permission));
+        }
+        assert!(!OPENCODE_PERMISSION_KEYS.contains(&"opencode_models"));
+        assert!(!OPENCODE_PERMISSION_KEYS.contains(&"opencode_worktree_list"));
+    }
+    assert_eq!(
+        map_permission_mode("bypassPermissions").last(),
+        Some(&rule("opencode_session_move", "deny"))
+    );
+}
+
+#[test]
+fn scopes_accept_edits_and_denies_unchecked_flagged_tools() {
+    for mode in ["default", "manualBypass", "acceptEdits"] {
+        for key in ["opencode_artifact_delete", "machine_unforward"] {
+            assert!(map_permission_mode(mode).contains(&rule(key, "deny")));
+        }
+    }
+    let edits: Vec<_> = map_permission_mode("acceptEdits")
+        .into_iter()
+        .filter(|r| r.permission == "edit")
+        .map(|r| (r.pattern, r.action))
+        .collect();
+    assert_eq!(edits, [("*", "allow"), ("/*", "ask"), ("?:/*", "ask")]);
 }

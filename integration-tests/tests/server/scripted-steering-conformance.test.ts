@@ -10,6 +10,7 @@ import { geminiText } from '../../support/fake-gemini-model.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
+  type IntegrationFixture,
   type IntegrationFixtureOptions,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
@@ -38,6 +39,7 @@ import {
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import {
+  holdOpenCodeTurnAfterTool,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -64,7 +66,7 @@ interface SteeringContractDriver {
   readonly extraDiagnostics?: (
     directories: IntegrationDirectories,
   ) => Record<string, unknown>;
-  readonly emitsTurnTerminalOnStop?: boolean;
+  readonly holdLateSteerReply?: (reply: string) => HeldModelTurn;
   readonly releaseHeldAfterNextRequest?: (held: HeldModelTurn) => Promise<void>;
   startChat(client: GarconTestClient, input: {
     chatId: string;
@@ -72,7 +74,7 @@ interface SteeringContractDriver {
     command: string;
   }): Promise<StartChatCommandResponse>;
   runRequest(input: { chatId: string; command: string }): Omit<AgentRunCommandRequest, 'transcriptViewId'>;
-  holdReply(reply: string): HeldModelTurn;
+  holdReply(reply: string, fixture: IntegrationFixture, chatId: string): HeldModelTurn;
   scriptReply(reply: string): void;
   markRequests(): number;
   userTextsSince(cursor: number): readonly string[];
@@ -120,13 +122,14 @@ function defineSteeringConformance(
       const firstReply = marker(driver.id, 'QUEUE_FIRST_REPLY');
       const steerReply = marker(driver.id, 'QUEUE_STEER_REPLY');
       const futureReply = marker(driver.id, 'QUEUE_FUTURE_REPLY');
-      const held = driver.holdReply(firstReply);
-      driver.scriptReply(steerReply);
-      driver.scriptReply(futureReply);
+      let held: HeldModelTurn | undefined;
 
       try {
         await withIntegrationFixture(`${driver.id}-scripted-queue-steering`, async (fixture) => {
           const chatId = fixture.newChatId();
+          held = driver.holdReply(firstReply, fixture, chatId);
+          driver.scriptReply(steerReply);
+          driver.scriptReply(futureReply);
           const activeCursor = fixture.client.markEvents();
           const active = await driver.startChat(fixture.client, {
             chatId,
@@ -214,7 +217,7 @@ function defineSteeringConformance(
           extraDiagnostics: driver.extraDiagnostics,
         });
       } finally {
-        held.release();
+        held?.release();
         driver.reset();
       }
     }, 120_000);
@@ -229,14 +232,14 @@ function defineSteeringConformance(
       const recoveryPrompt = marker(driver.id, 'STOP_RECOVERY_PROMPT');
       const recoveryReply = marker(driver.id, 'STOP_RECOVERY_REPLY');
       const requestCursor = driver.markRequests();
-      const held = driver.holdReply(cancelledReply);
-      const lateSteerHeld = driver.emitsTurnTerminalOnStop === false
-        ? driver.holdReply(lateSteerReply)
-        : undefined;
+      let held: HeldModelTurn | undefined;
+      let lateSteerHeld: HeldModelTurn | undefined;
 
       try {
         await withIntegrationFixture(`${driver.id}-scripted-steering-stop`, async (fixture) => {
           const chatId = fixture.newChatId();
+          held = driver.holdReply(cancelledReply, fixture, chatId);
+          lateSteerHeld = driver.holdLateSteerReply?.(lateSteerReply);
           const active = await driver.startChat(fixture.client, {
             chatId,
             projectPath: fixture.dirs.project,
@@ -277,7 +280,7 @@ function defineSteeringConformance(
             afterIndex: stopCursor,
             timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
-          if (driver.emitsTurnTerminalOnStop === false) {
+          if (lateSteerHeld) {
             await fixture.client.waitForEvent(
               (event): event is ChatSessionStoppedMessage =>
                 event.type === 'chat-session-stopped'
@@ -342,7 +345,7 @@ function defineSteeringConformance(
           extraDiagnostics: driver.extraDiagnostics,
         });
       } finally {
-        held.release();
+        held?.release();
         lateSteerHeld?.release();
         driver.reset();
       }
@@ -401,10 +404,10 @@ if (process.platform === 'linux') {
         ...environment,
         id: 'opencode',
         acknowledgement: 'confirmed',
-        emitsTurnTerminalOnStop: false,
+        holdLateSteerReply: (reply) => environment.model.scriptHeldTurn([chatCompletionsText(reply)]),
         startChat: (client, input) => client.startChat(scriptedOpenCodeStartRequest(input)),
         runRequest: scriptedOpenCodeRunRequest,
-        holdReply: (reply) => environment.model.scriptHeldTurn([chatCompletionsText(reply)]),
+        holdReply: (reply, fixture, chatId) => holdOpenCodeTurnAfterTool(fixture, environment.model, [chatCompletionsText(reply)], chatId),
         scriptReply: (reply) => environment.model.scriptTurn([chatCompletionsText(reply)]),
         markRequests: () => environment.model.markRequests(),
         userTextsSince: (cursor) => environment.model.requestsSince(cursor)

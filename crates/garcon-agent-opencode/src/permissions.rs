@@ -20,12 +20,13 @@ use super::{
     operation_routes::{OpenCodeOperationEventSource, Route},
     permission_tool_converter::convert_opencode_permission_tool,
     questions::{
-        OpenCodeAutomaticDecision, OpenCodeQuestionController, OpenCodeQuestionControllerOptions,
-        PendingOpenCodeDecision,
+        ApprovalFailure, OpenCodeAutomaticDecision, OpenCodeQuestionController,
+        OpenCodeQuestionControllerOptions, PendingOpenCodeDecision,
     },
     sdk_client::{OpenCodeClient, OpenCodeRequest},
-    sdk_result::throw_open_code_result_error,
+    sdk_result::{OpenCodeRequestScope, throw_open_code_result_error},
     sse_events::SseEvent,
+    turn_events::SessionStatus,
 };
 use crate::logging::log_fields;
 
@@ -34,24 +35,25 @@ pub const OPENCODE_PERMISSION_KEYS: &[&str] = &[
     "edit",
     "glob",
     "grep",
-    "list",
-    "bash",
-    "task",
+    "shell",
+    "subagent",
     "skill",
-    "lsp",
-    "todoread",
     "todowrite",
+    "request_secret",
     "webfetch",
     "websearch",
-    "codesearch",
     "external_directory",
-    "doom_loop",
     "question",
-    "plan_enter",
-    "plan_exit",
+    "execute",
+    "generate_image",
+    "generate_video",
+    "machine_forward",
+    "artifact_publish",
+    "opencode_watch_mcp_event",
+    "opencode_list_mcp_events",
+    "opencode_list_mcp_resources",
+    "opencode_read_mcp_resource",
 ];
-
-const OPENCODE_NATIVE_PLAN_PERMISSIONS: &[&str] = &["plan_enter", "plan_exit"];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PermissionRule {
@@ -66,31 +68,47 @@ pub fn map_permission_mode(mode: &str) -> Vec<PermissionRule> {
         pattern: "*",
         action,
     };
-    match mode {
-        "acceptEdits" => vec![
-            rule("edit", "allow"),
-            rule("bash", "ask"),
-            rule("webfetch", "allow"),
-        ],
-        "bypassPermissions" => OPENCODE_PERMISSION_KEYS
+    if mode == "bypassPermissions" {
+        return OPENCODE_PERMISSION_KEYS
             .iter()
-            .map(|permission| {
-                rule(
-                    permission,
-                    if OPENCODE_NATIVE_PLAN_PERMISSIONS.contains(permission) {
-                        "deny"
-                    } else {
-                        "allow"
-                    },
-                )
-            })
-            .collect(),
-        _ => vec![
-            rule("edit", "ask"),
-            rule("bash", "ask"),
-            rule("webfetch", "ask"),
-        ],
+            .map(|permission| rule(permission, "allow"))
+            .chain([rule("opencode_session_move", "deny")])
+            .collect();
     }
+    let edit_and_fetch = if mode == "acceptEdits" {
+        "allow"
+    } else {
+        "ask"
+    };
+    let mut rules = vec![
+        rule("edit", edit_and_fetch),
+        rule("shell", "ask"),
+        rule("external_directory", "ask"),
+        rule("webfetch", edit_and_fetch),
+        rule("opencode_session_create", "deny"),
+        rule("opencode_session_prompt", "deny"),
+        rule("opencode_session_interrupt", "deny"),
+        rule("opencode_session_rename", "deny"),
+        rule("opencode_session_read", "deny"),
+        rule("opencode_session_search", "deny"),
+        rule("opencode_session_move", "deny"),
+        rule("opencode_worktree_create", "deny"),
+        rule("automation_create", "deny"),
+        rule("automation_update", "deny"),
+        rule("automation_list", "deny"),
+        rule("automation_pause", "deny"),
+        rule("automation_resume", "deny"),
+        rule("automation_delete", "deny"),
+        rule("opencode_artifact_delete", "deny"),
+        rule("machine_unforward", "deny"),
+    ];
+    if mode == "acceptEdits" {
+        rules.extend(["/*", "?:/*"].map(|pattern| PermissionRule {
+            pattern,
+            ..rule("edit", "ask")
+        }));
+    }
+    rules
 }
 
 pub fn map_permission_decision(decision: Option<&Value>) -> &'static str {
@@ -107,11 +125,21 @@ fn permission_reply(allow: bool, always_allow: bool) -> &'static str {
     }
 }
 
+fn reply_reason(reply: &str) -> &'static str {
+    match reply {
+        "reject" => "provider-replied-reject",
+        "always" => "provider-replied-always",
+        "once" => "provider-replied-once",
+        _ => "cancelled",
+    }
+}
+
 pub type OpenCodeDecisionControllerOptions = OpenCodeQuestionControllerOptions;
 
 pub struct OpenCodeDecisionController {
     options: Rc<OpenCodeDecisionControllerOptions>,
     pending: RefCell<IndexMap<String, Rc<PendingPermission>>>,
+    automatic: RefCell<std::collections::HashSet<(String, String)>>,
     questions: Rc<OpenCodeQuestionController>,
 }
 
@@ -122,10 +150,32 @@ struct PendingPermission {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AnswerState {
+pub(crate) enum AnswerState {
     Pending,
-    Answering,
-    Replied(&'static str),
+    Answering(&'static str),
+    Replied {
+        expected: &'static str,
+        reason: &'static str,
+    },
+}
+
+impl AnswerState {
+    pub(crate) fn record_reply(answer: &Cell<Self>, reason: &'static str) -> bool {
+        match answer.get() {
+            Self::Pending => return false,
+            Self::Answering(expected) => answer.set(Self::Replied { expected, reason }),
+            Self::Replied { .. } => {}
+        }
+        true
+    }
+
+    pub(crate) fn cancellation(self, unanswered: Option<&str>) -> Option<&str> {
+        match self {
+            Self::Pending => unanswered,
+            Self::Replied { expected, reason } if expected != reason => Some(reason),
+            _ => None,
+        }
+    }
 }
 
 fn not_pending() -> AgentCallError {
@@ -142,6 +192,7 @@ impl OpenCodeDecisionController {
             questions: OpenCodeQuestionController::new(options.clone()),
             options,
             pending: RefCell::default(),
+            automatic: RefCell::default(),
         })
     }
 
@@ -182,18 +233,117 @@ impl OpenCodeDecisionController {
             return true;
         };
         if route.approval_mode.get() == PermissionMode::ManualBypass {
+            let key = (
+                source.session_id().to_owned(),
+                permission.request_id.clone(),
+            );
+            if !self.automatic.borrow_mut().insert(key.clone()) {
+                return true;
+            }
+            let cleanup = garcon_base::panic_containment::defer({
+                let controller = self.clone();
+                let key = key.clone();
+                move || {
+                    controller.automatic.borrow_mut().remove(&key);
+                }
+            });
+            let reconcile = {
+                let controller = self.clone();
+                let client = client.clone();
+                let route = route.clone();
+                let key = key.clone();
+                move |outcome| {
+                    async move {
+                        let _cleanup = cleanup;
+                        if !controller.automatic.borrow().contains(&key) {
+                            return;
+                        }
+                        match outcome {
+                            ApprovalFailure::NotSent => {
+                                controller.ask(&route, Some(key.0), permission)
+                            }
+                            ApprovalFailure::Unconfirmed => {
+                                controller.reconcile_approval(client, &route, &key).await
+                            }
+                        }
+                    }
+                    .boxed_local()
+                }
+            };
             self.options.run_automatic_decision(
                 client,
                 route,
-                permission.request_id,
-                OpenCodeAutomaticDecision::ManualBypass,
+                &key.0,
+                key.1,
+                OpenCodeAutomaticDecision::ManualBypass(Box::new(reconcile)),
             );
             return true;
         }
+        self.ask(
+            route,
+            event.property("sessionID").as_str().map(str::to_owned),
+            permission,
+        );
+        true
+    }
+
+    async fn reconcile_approval(
+        self: &Rc<Self>,
+        client: Rc<dyn OpenCodeClient>,
+        route: &Route,
+        key: &(String, String),
+    ) {
+        let result = self
+            .options
+            .run_request(
+                client,
+                "OpenCode pending permissions",
+                OpenCodeRequest::PermissionList,
+                Map::from_iter([("sessionID".to_owned(), json!(key.0))]),
+                &OpenCodeRequestScope {
+                    directory: route.directory.clone(),
+                },
+                Some(route.request_abort_controller.clone()),
+            )
+            .await;
+        if !self.automatic.borrow().contains(key)
+            || route.request_abort_controller.aborted()
+            || !(self.options.get_session)(&route.session_id).is_some_and(|session| {
+                let data = session.borrow();
+                data.turn == route.turn
+                    && data.status == SessionStatus::Running
+                    && data.aborting != Some(true)
+            })
+        {
+            return;
+        }
+        let pending = result
+            .as_ref()
+            .ok()
+            .filter(|result| result["response"]["status"] == 200)
+            .and_then(|result| result["data"].as_array())
+            .filter(|requests| {
+                requests.iter().all(|request| {
+                    request["sessionID"] == key.0
+                        && request["id"].as_str().is_some_and(|id| !id.is_empty())
+                })
+            })
+            .map(|requests| requests.iter().any(|request| request["id"] == key.1));
+        if pending != Some(false) {
+            (self.options.stop_unconfirmed_approval)(&route.session_id);
+        }
+    }
+
+    fn ask(
+        self: &Rc<Self>,
+        route: &Route,
+        native_session_id: Option<String>,
+        permission: OpenCodePermissionRequest,
+    ) {
         let id = (self.options.new_id)();
         let pending = Rc::new(PendingPermission {
             decision: PendingOpenCodeDecision::new(route, id.clone(), permission.request_id),
-            native_session_id: event.property("sessionID").as_str().map(str::to_owned),
+            native_session_id,
             answer: Cell::new(AnswerState::Pending),
         });
         self.pending
@@ -221,16 +371,22 @@ impl OpenCodeDecisionController {
                 }
             }),
         );
-        true
     }
 
     pub fn handle_reply(&self, event: &SseEvent) {
+        if event.kind != "permission.replied" {
+            self.questions.handle_settlement(event);
+            return;
+        }
         let (Some(native_session_id), Some(request_id)) = (
             event.property("sessionID").as_str(),
             event.property("requestID").as_str(),
         ) else {
             return;
         };
+        self.automatic
+            .borrow_mut()
+            .remove(&(native_session_id.to_owned(), request_id.to_owned()));
         let pending = self
             .pending
             .borrow()
@@ -241,16 +397,9 @@ impl OpenCodeDecisionController {
             })
             .cloned();
         let Some(pending) = pending else { return };
-        let reason = match event.property("reply").as_str() {
-            Some("reject") => "provider-replied-reject",
-            Some("always") => "provider-replied-always",
-            Some("once") => "provider-replied-once",
-            _ => "cancelled",
-        };
-        match pending.answer.get() {
-            AnswerState::Pending => self.cancel(&pending, reason),
-            AnswerState::Answering => pending.answer.set(AnswerState::Replied(reason)),
-            AnswerState::Replied(_) => {}
+        let reason = reply_reason(event.property("reply").as_str().unwrap_or_default());
+        if !AnswerState::record_reply(&pending.answer, reason) {
+            self.cancel(&pending, reason);
         }
     }
 
@@ -265,6 +414,14 @@ impl OpenCodeDecisionController {
         }
         entries.shift_remove(id);
         true
+    }
+
+    fn retire(&self, pending: &PendingPermission, unanswered: Option<&str>) {
+        if let Some(reason) = pending.answer.get().cancellation(unanswered) {
+            self.cancel(pending, reason);
+        } else {
+            self.remove(pending);
+        }
     }
 
     fn cancel(&self, pending: &PendingPermission, reason: &str) {
@@ -282,7 +439,7 @@ impl OpenCodeDecisionController {
             .cloned()
             .collect();
         for pending in matching {
-            self.cancel(&pending, reason);
+            self.retire(&pending, Some(reason));
         }
         self.questions.cancel_for_session(agent_session_id, reason);
     }
@@ -306,18 +463,27 @@ impl OpenCodeDecisionController {
         {
             return Err(not_pending().into());
         }
-        pending.answer.set(AnswerState::Answering);
-        let dispatched = Cell::new(false);
-        let _finish = garcon_base::panic_containment::defer(|| {
-            if !dispatched.get() && pending.answer.get() == AnswerState::Answering {
-                pending.answer.set(AnswerState::Pending);
-            } else {
-                self.remove(&pending);
-            }
-        });
         let reply = permission_reply(decision.allow, decision.always_allow == Some(true));
         let client = (self.options.get_client)().await?;
+        if pending.answer.get() != AnswerState::Pending
+            || !self
+                .pending
+                .borrow()
+                .get(&pending.decision.occurrence_id)
+                .is_some_and(|current| Rc::ptr_eq(&pending, current))
+        {
+            return Err(not_pending().into());
+        }
         let mut body = Map::from_iter([
+            (
+                "sessionID".into(),
+                json!(
+                    pending
+                        .native_session_id
+                        .as_ref()
+                        .unwrap_or(&pending.decision.session_id)
+                ),
+            ),
             (
                 "requestID".to_owned(),
                 Value::from(pending.decision.original_request_id.clone()),
@@ -327,7 +493,9 @@ impl OpenCodeDecisionController {
         if !decision.allow {
             body.insert("message".to_owned(), Value::from("User denied tool use"));
         }
-        dispatched.set(true);
+        let expected = reply_reason(reply);
+        pending.answer.set(AnswerState::Answering(expected));
+        let _finish = garcon_base::panic_containment::defer(|| self.retire(&pending, None));
         let result = self
             .options
             .run_request(
@@ -336,11 +504,12 @@ impl OpenCodeDecisionController {
                 OpenCodeRequest::PermissionReply,
                 body,
                 &pending.decision.scope,
+                None,
             )
             .await?;
         if result["response"]["status"].as_u64() == Some(404) {
             let reason = match pending.answer.get() {
-                AnswerState::Replied(reason) => reason,
+                AnswerState::Replied { reason, .. } => reason,
                 _ => "cancelled",
             };
             self.cancel(&pending, reason);

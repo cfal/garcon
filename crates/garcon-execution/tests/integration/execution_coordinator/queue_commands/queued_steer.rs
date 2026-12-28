@@ -22,8 +22,12 @@ struct QueuedSteer {
 
 impl QueuedSteer {
     async fn new() -> Self {
+        Self::with_scenario("held-queued-steer").await
+    }
+
+    async fn with_scenario(scenario: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let (queue, ports) = fixture("held-queued-steer");
+        let (queue, ports) = fixture(scenario);
         let session = commands(root.path(), queue.clone()).await;
         let steers = SteerCommands::new(SteerCommandOptions {
             ownership_transfer_pending: session.ownership_transfer_pending.clone(),
@@ -120,7 +124,7 @@ async fn delivered_queue_entry_replays_after_chat_removal_without_delivering_aga
                 accepted["control"]["queue"]["recentlyDispatched"],
                 json!([{
                     "entryId": f.request.entry_id, "revision": f.request.expected_revision,
-                    "dispatchedAt": crate::execution_coordinator::TIME,
+                    "dispatchedAt": crate::execution_coordinator::TIME, "steerOutcome": "confirmed",
                 }])
             );
             let replay = json!(
@@ -165,6 +169,38 @@ async fn delivered_queue_entry_replays_after_chat_removal_without_delivering_aga
                     json!(["acknowledged"])
                 ]
             );
+            f.session.support.chats.flush().await.unwrap();
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_refused_queue_entry_steer_reports_not_sent_in_every_receipt() {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(Duration::from_secs(10), async {
+            let f = QueuedSteer::with_scenario("manual-steer-refused").await;
+            f.ports.steerable.set(true);
+            let refused = f
+                .steers
+                .submit_queue_entry(f.request.clone())
+                .await
+                .unwrap_err();
+            let error = error_response(refused.as_ref());
+            assert_eq!(error["error"]["code"], "STEER_TURN_NOT_STEERABLE");
+            assert_eq!(error["error"]["deliveryOutcome"], "not-sent");
+            let receipt = json!([{
+                "entryId": f.request.entry_id, "revision": f.request.expected_revision,
+                "dispatchedAt": crate::execution_coordinator::TIME, "steerOutcome": "not-sent",
+            }]);
+            let returned = &error["error"]["control"]["queue"];
+            assert_eq!(returned["entries"], json!([]));
+            assert_eq!(returned["recentlyDispatched"], receipt);
+            let control = f.queue.read_chat_execution_control(CHAT).await.unwrap();
+            let published = json!(to_client_chat_execution_control_state(&control));
+            assert_eq!(published["queue"]["entries"], json!([]));
+            assert_eq!(published["queue"]["recentlyDispatched"], receipt);
+            assert_eq!(f.provider_events(), [json!(["steer"])]);
             f.session.support.chats.flush().await.unwrap();
         }))
         .await

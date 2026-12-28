@@ -1,7 +1,11 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
-import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../../contract/ws-events.js';
+import type {
+  ChatExecutionControlUpdatedMessage,
+  ChatMessagesMessage,
+  ChatOperationalNoticeMessage,
+} from '../../../contract/ws-events.js';
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../support/ledger-fixture.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
@@ -15,6 +19,7 @@ import type { OpenCodeRequestObservation } from '../../support/opencode-process-
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
+  holdOpenCodeTurnAfterTool,
   openCodeNativeSession,
   readExecutionSupervisorStates,
   readOpenCodeSessionRows,
@@ -78,8 +83,8 @@ function replaceNativeOpenCodeReply(native: OpenCodeNativeSession, before: strin
   if (!part) throw new Error('Reply was not persisted by OpenCode.');
   const db = new Database(native.databasePath);
   try {
-    const { changes } = db.query('UPDATE part SET data = ? WHERE id = ? AND session_id = ?')
-      .run(JSON.stringify({ ...part.data, text: after }), part.id, native.agentSessionId);
+    const { changes } = db.query("UPDATE session_part SET data = json_set(data, '$.text', ?) WHERE message_id = ? AND session_id = ? AND json_extract(data, '$.text') = ?")
+      .run(after, part.message_id, native.agentSessionId, before);
     expect(changes).toBe(1);
   } finally {
     db.close();
@@ -181,11 +186,11 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
           const processGeneration = processes[0]!.generationId;
           const before = await client.getMessages(chatId);
 
-          await transport.refuseNextSessionCreation(refusal);
+          await transport.refuseNextPost('/session', refusal);
           const failed = await rejectionOf(client.startChat(request(refusedChat, 'Synthetic refused input'), 'refusedOpenCodeStart'));
           expect(failed).toBeInstanceOf(GarconApiError);
           expect(failed).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
-          expect(await transport.waitForRefusedSessionCreation()).toMatchObject({ method: 'POST', path: '/session' });
+          expect(await transport.waitForRefusedPost()).toMatchObject({ method: 'POST', path: '/session' });
           expect((await client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [{ chatId, phase: 'running' }] });
           expect(await client.getMessages(chatId)).toEqual(before);
           expect(model.requests()).toHaveLength(1);
@@ -220,7 +225,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const initial = 'Synthetic initial OpenCode ledger input';
       const reply = 'Synthetic initial OpenCode ledger reply';
       const toolOutput = 'synthetic-opencode-cts-tool';
-      model.scriptTurn([chatCompletionsToolUse('opencode_cts_tool', 'bash', { command: `printf %s ${toolOutput}` })]);
+      model.scriptTurn([chatCompletionsToolUse('opencode_cts_tool', 'shell', { command: `printf %s ${toolOutput}` })]);
       model.scriptTurn([chatCompletionsText(reply)]);
       const start = scriptedOpenCodeStartRequest({ chatId, projectPath: fixture.dirs.project, command: initial });
       const firstCursor = fixture.client.markEvents();
@@ -229,7 +234,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const session = await transport.waitForRequest('POST', '/session');
       expect(session.path).toBe('/session');
       assertCommittedInput(session, start.clientMessageId, initial, false);
-      const messagePath = `/session/${agentSessionId}/message`;
+      const messagePath = `/session/${agentSessionId}/prompt`;
       assertCommittedInput(await transport.waitForRequest('POST', messagePath), start.clientMessageId, initial, false);
 
       await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: reply, afterIndex: firstCursor });
@@ -269,9 +274,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const chatId = fixture.newChatId();
       const transport = OpenCodeTransportController.forFixture(fixture);
       await transport.observeDispatchLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId));
-      const held = model.scriptHeldTurn([
-        chatCompletionsToolUse('opencode_steer_tool', 'bash', { command: 'printf %s synthetic-steer-output' }),
-      ]);
+      const held = holdOpenCodeTurnAfterTool(fixture, model, [
+        chatCompletionsToolUse('opencode_steer_tool', 'shell', { command: 'printf %s synthetic-steer-output' }),
+      ], chatId);
       const cursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId, projectPath: fixture.dirs.project, command: 'Synthetic held OpenCode ledger input',
@@ -285,7 +290,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
         await held.requested;
         const { agentSessionId } = await openCodeNativeSession(fixture, chatId);
         expect(await fixture.client.steer(steer)).toMatchObject({ status: 'accepted', turnId: first.turnId });
-        const attempt = await transport.waitForRequest('POST', `/session/${agentSessionId}/prompt_async`);
+        const attempt = await transport.waitForRequest('POST', `/session/${agentSessionId}/prompt`, 1);
         assertCommittedInput(attempt, steer.clientMessageId, steer.content, true);
         expect(dispatchRows(attempt).some(({ kind }) => kind === 'run-ended')).toBe(false);
         model.scriptTurn([chatCompletionsText(reply)]);
@@ -293,12 +298,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
         held.release();
       }
       await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: reply, afterIndex: cursor });
-      expect(model.requests()).toHaveLength(2);
-      expect(model.requests()[1]?.lastUserText).toBe(steer.content);
+      expect(model.requests()).toHaveLength(3);
+      expect(model.requests()[2]?.lastUserText).toBe(steer.content);
     });
   }, 120_000);
 
-  test('[TLV5-L05.05-OPENCODE-SCRIPTED-01] does not recover a model delta lost before OpenCode persisted it', async () => {
+  test('[TLV5-L05.05-OPENCODE-SCRIPTED-01] keeps a native delta flushed during shutdown out of the Garcon ledger', async () => {
     await withLedgerFixture('opencode-crash-before-persist', async (fixture, { model }) => {
       const chatId = fixture.newChatId();
       const firstReply = 'Synthetic settled OpenCode reply';
@@ -333,7 +338,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect(supervisors).toHaveLength(1);
       await fixture.crashAndRestartGarcon({ beforeStart: () => waitForSupervisorExit(supervisors) });
       expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
-      expect(JSON.stringify(readOpenCodeSessionRows(native).parts)).not.toContain(lostDelta);
+      expect(JSON.stringify(readOpenCodeSessionRows(native).parts)).toContain(lostDelta);
       expect(probeTranscriptLedger(ledger)).toEqual(before);
       const page = await fixture.client.getMessages(chatId);
       expect(assistantContents(page.messages)).toEqual([firstReply]);
@@ -524,7 +529,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const persistedReply = () => {
         const rows = readOpenCodeSessionRows(native);
         const part = rows.parts.find(({ data }) => data.text === lostReply);
-        return rows.messages.find(({ id, data }) => id === part?.message_id && data.role === 'assistant');
+        return rows.messages.find(({ id, data }) => id === part?.message_id && data.type === 'assistant');
       };
       const until = Date.now() + LIVE_TURN_TIMEOUT_MS;
       while (!persistedReply() && Date.now() < until) await Bun.sleep(25);
@@ -770,9 +775,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
         const connection = await transport.activeGlobalConnectionId();
         const nativeLaunches = async () => (await transport.requests())
           .filter(({ method, path }) => method === 'POST'
-            && (path === '/session' || /\/session\/[^/]+\/(message|prompt_async)$/.test(path)));
+            && (path === '/session' || /\/session\/[^/]+\/prompt$/.test(path)));
         const calls = await nativeLaunches();
-        expect(calls.map(({ path }) => path)).toEqual(['/session', `/session/${native.agentSessionId}/message`]);
+        expect(calls.map(({ path }) => path)).toEqual(['/session', `/session/${native.agentSessionId}/prompt`]);
         const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
         const pending = probeTranscriptLedger(ledger);
         expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
@@ -800,6 +805,67 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       } finally {
         hold.release();
       }
+    });
+  }, 120_000);
+
+  test('a refused recorded steer leaves the next queued command runnable', async () => {
+    await withLedgerFixture('opencode-refused-queue-steer', async (fixture, { model }) => {
+      const { client } = fixture;
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const chatId = fixture.newChatId();
+      const initial = 'Synthetic original prompt';
+      const refused = 'Synthetic rejected guidance';
+      const queued = 'Synthetic next command';
+      const held = holdOpenCodeTurnAfterTool(fixture, model, [chatCompletionsText('Initial reply')], chatId);
+      model.scriptTurn([chatCompletionsText('Next reply')]);
+      const cursor = client.markEvents();
+      const first = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command: initial,
+      }));
+      await held.requested;
+      await client.enqueueNew(chatId, refused);
+      await client.enqueueNew(chatId, queued);
+      const { control: { queue } } = await client.pauseQueue(chatId);
+      const [entry, next] = queue.entries;
+      if (!queue.pause || !entry || !next) throw new Error('Expected two paused commands.');
+      try {
+        const { agentSessionId } = await openCodeNativeSession(fixture, chatId);
+        await transport.refuseNextPost(`/session/${agentSessionId}/prompt`, 'Synthetic refused steer');
+        const beforeSteer = client.markEvents();
+        const error = await rejectionOf(client.steerQueued({
+          chatId, entryId: entry.id, clientRequestId: crypto.randomUUID(),
+          expectedRevision: entry.revision, expectedReorderRevision: queue.reorderRevision,
+        }));
+        expect(error).toMatchObject({
+          status: 409, body: { errorCode: 'STEER_PROVIDER_REJECTED', deliveryOutcome: 'not-sent' },
+        });
+        const { queue: after } = await client.getExecutionControl(chatId);
+        expect(after.entries).toEqual([next]);
+        expect(after.recentlyDispatched).toContainEqual(expect.objectContaining({
+          entryId: entry.id, revision: entry.revision, steerOutcome: 'not-sent',
+        }));
+        const receipt = await client.waitForEvent(
+          (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
+            && event.chatId === chatId
+            && event.control.queue.recentlyDispatched.some((dispatched) =>
+              dispatched.entryId === entry.id && dispatched.steerOutcome === 'not-sent'),
+          'refused steer reported as not sent to every browser', { afterIndex: beforeSteer, timeoutMs: 5_000 },
+        );
+        expect(receipt.control.queue.entries.map((queuedEntry) => queuedEntry.id)).toEqual([next.id]);
+      } finally {
+        held.release();
+      }
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: 'Initial reply', afterIndex: cursor });
+      const afterIndex = client.markEvents();
+      await client.resumeQueue(chatId, queue.pause.id);
+      const terminal = await client.waitForTurnTerminal(chatId, undefined, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS });
+      expect(terminal.type).toBe('agent-run-finished');
+      expect(terminal.turnId).not.toBe(first.turnId);
+      expect(userContents((await client.getMessages(chatId)).messages)).toEqual([initial, refused, queued]);
+      expect(model.requests().filter(request => request.userTexts.includes(refused))).toHaveLength(0);
+      expect(model.requests().filter(request => request.userTexts.includes(queued))).toHaveLength(1);
+      expect((await client.getExecutionControl(chatId)).queue.entries).toHaveLength(0);
+      model.assertSettled();
     });
   }, 120_000);
 });

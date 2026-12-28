@@ -111,6 +111,12 @@ struct StoredMessageVisibility {
 impl StoredMessageVisibility {
     fn includes(&mut self, message: &Value) -> bool {
         let info = &message["info"];
+        if info["hidden"] == true {
+            return false;
+        }
+        if info["compactionReason"].is_string() {
+            return info["finish"] == "stop" || !info["error"].is_null();
+        }
         match info["role"].as_str() {
             Some("user") => {
                 if let Some(control) = parts(message)
@@ -311,14 +317,7 @@ async fn request_scoped_stored_messages(
                     "OpenCode session fetch returned a session without a directory",
                 )
             })?;
-        let cwd = std::env::current_dir()?;
-        #[cfg(not(windows))]
-        use garcon_js::path::posix as path;
-        #[cfg(windows)]
-        use garcon_js::path::win32 as path;
-        if path::resolve(&cwd.to_string_lossy(), &[stored])
-            != path::resolve(&cwd.to_string_lossy(), &[directory])
-        {
+        if !crate::project_path::same_directory(stored, directory)? {
             return Ok(None);
         }
     }
@@ -413,7 +412,11 @@ fn append_stored_message(
                     push(
                         ChatMessage::Compaction(CompactionMessage {
                             timestamp: date_to_iso(Some(completed)).unwrap_or(ts),
-                            trigger: CompactionTrigger::Manual,
+                            trigger: if info["compactionReason"] == "auto" {
+                                CompactionTrigger::Auto
+                            } else {
+                                CompactionTrigger::Manual
+                            },
                             summary: String::new(),
                             pre_tokens: None,
                             post_tokens: None,

@@ -122,8 +122,8 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           await writeFile(pngPath, Buffer.from(png, 'base64'));
           await writeFile(gifPath, Buffer.from(gif, 'base64'));
           testEnvironment.model.scriptTurn([
-            chatCompletionsToolUse(pngCall, 'read', { filePath: pngPath }),
-            chatCompletionsToolUse(gifCall, 'read', { filePath: gifPath }),
+            chatCompletionsToolUse(pngCall, 'read', { path: pngPath }),
+            chatCompletionsToolUse(gifCall, 'read', { path: gifPath }),
           ]);
           testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
 
@@ -156,8 +156,8 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           const requests = testEnvironment.model.requests();
           expect(requests).toHaveLength(2);
           expect(requests[1].toolResults).toEqual([
-            { toolCallId: pngCall, content: 'Image read successfully' },
-            { toolCallId: gifCall, content: 'Image read successfully' },
+            { toolCallId: pngCall, content: `Image read successfully: ${pngPath} [image/png]` },
+            { toolCallId: gifCall, content: `Image read successfully: ${gifPath} [image/gif]` },
           ]);
           const transcript = await fixture.client.getMessages(chatId);
           const reads = messagesOfType(transcript.messages, 'read-tool-use');
@@ -249,7 +249,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           }),
         },
       );
-      responses.assertSettled();
+      responses.assertSettled(1);
     } finally {
       held.release();
       responses.stop();
@@ -273,7 +273,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
       for (const { bytes, callId } of images) {
         const filePath = join(fixture.dirs.project, `${callId}.png`);
         await writeFile(filePath, bytes);
-        testEnvironment.model.scriptTurn([chatCompletionsToolUse(callId, 'read', { filePath })]);
+        testEnvironment.model.scriptTurn([chatCompletionsToolUse(callId, 'read', { path: filePath })]);
       }
       testEnvironment.model.scriptTurn([chatCompletionsText(answer)]);
 
@@ -290,20 +290,19 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
 
       const requests = testEnvironment.model.requests();
       const [oldest, middle, newest] = images;
-      const mediaPrompt = 'Attached media from tool result:';
-      const removedMedia = expect.stringContaining(
-        `${mediaPrompt}\n[This image was removed to reduce the request size`,
-      );
+      const paths = images.map(({ callId }) => join(fixture.dirs.project, `${callId}.png`));
+
       expect(requests).toHaveLength(4);
       expect(imageFingerprints(requests[1])).toEqual([oldest.fingerprint]);
-      expect(requests[1].userTexts).toEqual([prompt, mediaPrompt]);
+      expect(requests[1].userTexts).toEqual([prompt, paths[0]]);
       expect(imageFingerprints(requests[2])).toEqual([oldest.fingerprint, middle.fingerprint]);
-      expect(requests[2].userTexts).toEqual([prompt, mediaPrompt, mediaPrompt]);
+      expect(requests[2].userTexts).toEqual([prompt, paths[0], paths[1]]);
       expect(imageFingerprints(requests[3])).toEqual([newest.fingerprint]);
-      expect(requests[3].userTexts).toEqual([prompt, removedMedia, removedMedia, mediaPrompt]);
-      expect(requests[3].toolResults).toEqual(images.map(({ callId }) => ({
+      expect(requests[3].userTexts).toEqual([prompt, paths[2]]);
+      expect(requests[3].toolResults).toEqual(images.map(({ callId }, i) => ({
         toolCallId: callId,
-        content: 'Image read successfully',
+        content: i === 2 ? `Image read successfully: ${paths[i]} [image/png]`
+          : expect.stringContaining(`Image read successfully: ${paths[i]} [image/png]\n[This image was removed to reduce the request size`),
       })));
 
       const { messages } = await fixture.client.getMessages(chatId);
@@ -314,16 +313,16 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
 
       const native = await openCodeNativeSession(fixture, chatId);
       const nativeTools = readOpenCodeSessionRows(native).parts.flatMap(({ data }) => {
-        if (data.type !== 'tool' || !isRecord(data.state) || !Array.isArray(data.state.attachments)) {
+        if (data.type !== 'tool' || !isRecord(data.state) || !Array.isArray(data.state.content)) {
           return [];
         }
-        const attachments = data.state.attachments.flatMap((attachment) => (
-          isRecord(attachment) && typeof attachment.url === 'string'
-            ? [imageFingerprint(attachment.url)]
+        const attachments = data.state.content.flatMap((attachment) => (
+          isRecord(attachment) && attachment.type === 'file' && typeof attachment.uri === 'string'
+            ? [imageFingerprint(attachment.uri)]
             : []
         ));
         return [{
-          callId: data.callID,
+          callId: data.id,
           status: data.state.status,
           compactedAt: isRecord(data.state.time) ? data.state.time.compacted : undefined,
           attachments,

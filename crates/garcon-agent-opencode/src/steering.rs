@@ -17,9 +17,10 @@ use tokio::sync::oneshot;
 
 use super::{
     endpoint_coordinator::{OpenCodeEndpointRequest, OpenCodeRequestControl},
+    errors::error_of,
     prompt::build_prompt_body,
     request_control::{await_promise, with_abortable_timeout},
-    sdk_client::{OpenCodeClient, OpenCodeRequest},
+    sdk_client::{OpenCodeClient, OpenCodeRequest, SteerNotSent},
     sdk_result::{
         OpenCodeRequestScope, OpenCodeSdkResult, has_open_code_result_error,
         open_code_result_error_message, throw_open_code_result_error, with_open_code_request_scope,
@@ -280,6 +281,15 @@ impl OpenCodeSteeringController {
         }
         let result = match (self.options.run_scoped_request)(request).await {
             Ok(result) => result,
+            Err(failure) if error_of::<SteerNotSent>(failure.as_ref()).is_some() => {
+                return (
+                    Ok(AgentSteerResult::Failed {
+                        outcome: AgentSteerFailureOutcome::NotSent,
+                        message: failure.to_string(),
+                    }),
+                    false,
+                );
+            }
             Err(_) => return (Ok(mark_unconfirmed(target)), true),
         };
         if has_open_code_result_error(&result) {
@@ -323,21 +333,9 @@ impl OpenCodeSteeringController {
 
     pub fn stage_pending_cleanup(&self, session: &OpenCodeSession) {
         let mut data = session.borrow_mut();
-        let earliest = data
-            .turn
-            .borrow()
-            .pending_steering_message_ids
-            .iter()
-            .min_by(|a, b| garcon_js::utf16::cmp(a, b))
-            .cloned();
-        if let Some(earliest) = earliest.filter(|id| !id.is_empty())
-            && data
-                .pending_steering_revert_message_id
-                .as_deref()
-                .is_none_or(|id| id.is_empty() || garcon_js::utf16::cmp(&earliest, id).is_lt())
-        {
-            data.pending_steering_revert_message_id = Some(earliest);
-        }
+        let turn = data.turn.clone();
+        data.pending_steering_cancellations
+            .extend(turn.borrow().pending_steering_message_ids.iter().cloned());
     }
 
     pub async fn remove_unconsumed(
@@ -353,13 +351,13 @@ impl OpenCodeSteeringController {
         ]);
         let result = (self.options.run_scoped_request)(OpenCodeEndpointRequest {
             client,
-            label: "OpenCode unconsumed steering revert",
-            operation: OpenCodeRequest::SessionRevert,
+            label: "OpenCode pending steer cancellation",
+            operation: OpenCodeRequest::SessionCancelInput,
             parameters: with_open_code_request_scope(parameters, scope),
             control: OpenCodeRequestControl::default(),
         })
         .await?;
-        throw_open_code_result_error(&result, "OpenCode unconsumed steering revert failed")?;
+        throw_open_code_result_error(&result, "OpenCode pending steer cancellation failed")?;
         Ok(())
     }
 

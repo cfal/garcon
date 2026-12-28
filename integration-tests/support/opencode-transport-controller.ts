@@ -146,19 +146,39 @@ export class OpenCodeTransportController {
     );
   }
 
-  async refuseNextSessionCreation(refusal: string): Promise<void> {
-    const seq = await this.#append({ action: 'refuse-session-creation', refusal });
+  async refuseNextPost(path: string, refusal: string): Promise<void> {
+    await this.#armFailure('refuse-post', path, refusal);
+  }
+
+  async refuseNextPatch(path: string, refusal: string): Promise<void> {
+    await this.#armFailure('refuse-patch', path, refusal);
+  }
+
+  async dropNextPatch(path: string): Promise<void> {
+    await this.#armFailure('drop-patch', path);
+  }
+
+  async stallNextPost(prefix: string): Promise<void> {
+    await this.#armFailure('stall-post', prefix);
+  }
+
+  async releasePost(): Promise<void> {
+    await this.#armFailure('release-post', '');
+  }
+
+  async #armFailure(action: 'refuse-post' | 'refuse-patch' | 'drop-patch' | 'stall-post' | 'release-post', path: string, refusal?: string): Promise<void> {
+    const seq = await this.#append({ action, path, refusal });
     await this.#waitForObservation(
       (observations) => observations.appliedSeq >= seq ? observations.appliedSeq : null,
-      `session refusal directive ${seq} was never applied`,
+      `Request failure directive ${seq} was never applied`,
       DEFAULT_TIMEOUT_MS,
     );
   }
 
-  async waitForRefusedSessionCreation(): Promise<OpenCodeRequestObservation> {
+  async waitForRefusedPost(): Promise<OpenCodeRequestObservation> {
     return this.#waitForObservation(
       (observations) => observations.requests.find(request => request.refused),
-      'no session creation was refused',
+      'no POST was refused',
       DEFAULT_TIMEOUT_MS,
     );
   }
@@ -229,11 +249,11 @@ export class OpenCodeTransportController {
     return (await this.#observations())?.requests ?? [];
   }
 
-  async waitForRequest(method: string, pathPrefix: string): Promise<OpenCodeRequestObservation> {
+  async waitForRequest(method: string, pathPrefix: string, index = 0): Promise<OpenCodeRequestObservation> {
     return this.#waitForObservation(
-      (observations) => observations.requests.find(
+      (observations) => observations.requests.filter(
         (request) => request.method === method && request.path.startsWith(pathPrefix),
-      ),
+      )[index],
       `${method} request below ${pathPrefix} was never observed`,
       DEFAULT_TIMEOUT_MS,
     );
