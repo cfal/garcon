@@ -79,18 +79,21 @@ test('a member starts, reports, takes a follow-up, is read, removed and restored
       .toMatchObject([{ label: 'audit', status: { chat_id: added.chat_id, phase: 'running' } }]);
 
     const delivery = openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic finding') });
-    const reported = await completeScript(fixture, added.chat_id, added.turn_id, task, 'return report("Synthetic finding")');
-    expect(reported).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
-    await finish(fixture, { chat_id: lead.chatId, turn_id: (reported.value as Turn).turn_id }, delivery, 'Report noted.');
+    expect(task.releaseText('<garcon-script>\nreport("Synthetic finding")\n</garcon-script>')).toBe(true);
+    expect((await client.waitForTurnTerminal(added.chat_id, added.turn_id)).type).toBe('agent-run-finished');
+    await withTimeout(delivery.received, 15_000, () => 'Missing report');
+    const reported = client.markEvents();
+    expect(delivery.releaseText('Report noted.')).toBe(true);
+    await client.waitForTurnTerminal(lead.chatId, undefined, { afterIndex: reported });
 
     const followUp = holdTask(fixture, 'Synthetic follow-up');
     const next = await lead.value('return message_member("audit", "Synthetic follow-up")') as Turn;
     const notice = openAi.holdNext({ matchesLastUserText: text => text.includes('"turns":') });
-    expect(await lead.value('return watch_members(["audit"])')).toHaveProperty('watch_id');
+    const { watch_id: watchId } = await lead.value('return watch_members(["audit"])') as { watch_id: string };
     await finish(fixture, next, followUp, 'Synthetic second answer');
     const noticed = await withTimeout(notice.received, 45_000, () => 'Missing watch notice');
     expect(resultFromModelInput(noticed.lastUserText)).toMatchObject({
-      value: { turns: [{ chat_id: added.chat_id, status: 'completed', text: 'Synthetic second answer' }] },
+      value: { watch_id: watchId, turns: [{ chat_id: added.chat_id, turn_id: next.turn_id, status: 'completed', text: 'Synthetic second answer' }] },
     });
     const cursor = client.markEvents();
     notice.releaseText('Notice noted.');
@@ -123,9 +126,10 @@ test('a start whose block fails later is found by its reference and never repeat
     expect(await lead.value('return chat_data["manager:members"]["storage"]["state"]')).toBe('starting');
     expect(await lead.value('return add_member("storage", "Synthetic single task")'))
       .toMatchObject({ error: 'This label is taken', chat_id: chatId });
-    expect(await lead.value('chat_data.pop("manager:members")\nreturn roster()')).toMatchObject({
-      members: [{ label: 'storage', chat_id: chatId, turn_id: turnId, state: 'active', description: 'Owns storage' }],
-    });
+    const { members } = await lead.value('chat_data.pop("manager:members")\nreturn roster()') as { members: object[] };
+    expect(members).toMatchObject([{ label: 'storage', chat_id: chatId, state: 'active', description: 'Owns storage' }]);
+    expect(members[0]).not.toHaveProperty('turn_id');
+    expect(await lead.value('return read_member("storage")')).toMatchObject({ error: expect.stringContaining('unknown') });
     expect((await fixture.client.listChats()).sessions.filter(chat => chat.parentChatId === lead.chatId)).toHaveLength(1);
   });
 }, 120_000);
@@ -174,16 +178,21 @@ test('a fork of a member works on its own assignment and is watched as an indepe
     const task = holdTask(fixture, 'Synthetic original task');
     const original = await lead.value('return add_member("storage", "Synthetic original task")') as Turn;
     await finish(fixture, original, task, 'Synthetic original answer');
-    const forkTask = holdTask(fixture, 'Synthetic fork task');
-    const fork = await lead.value(
-      'return fork_member("copy", "storage", task="Synthetic fork task", allow_handoff_fork=True)',
-    ) as Turn;
+    expect(await lead.value('return fork_member("copy", chat_id())')).toMatchObject({ error: expect.stringContaining('cannot be forked') });
+    const fork = await lead.value('return fork_member("copy", "storage", allow_handoff_fork=True)') as { chat_id: string };
     expect(fork.chat_id).not.toBe(original.chat_id);
-    expect(await finish(fixture, fork, forkTask, 'Synthetic fork answer')).toContain('This chat is a copy');
+    const forkTask = holdTask(fixture, 'Synthetic fork task');
+    const work = await lead.value('return message_member("copy", "Synthetic fork task")') as Turn;
+    expect(work.chat_id).toBe(fork.chat_id);
+    expect(await finish(fixture, work, forkTask, 'Synthetic fork answer')).toContain('This chat is a copy');
     expect(await lead.value('return read_member("copy")')).toMatchObject({ text: 'Synthetic fork answer' });
     expect(await lead.value('return roster()')).toMatchObject({
       members: [{ label: 'copy', source: original.chat_id, state: 'active', phase: 'idle' }, { label: 'storage' }],
     });
+    const running = holdTask(fixture, 'Synthetic longer fork task');
+    const longer = await lead.value('return message_member("copy", "Synthetic longer fork task")') as Turn;
+    expect(await lead.value('return remove_member("copy")')).toMatchObject({ error: expect.stringContaining('working') });
+    await finish(fixture, longer, running, 'Synthetic longer answer');
     expect(await lead.value('return remove_member("copy")')).toMatchObject({ archived: true });
     expect(await lead.value('return restore_member("copy")')).toMatchObject({ chat_id: fork.chat_id });
   });

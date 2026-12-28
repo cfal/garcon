@@ -3,6 +3,7 @@ PREFIX = "manager-"
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 FIELDS = ["spec", "provider", "endpoint", "prompt", "reply", "common"]
 EFFORTS = ["default", "none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+UNSETTLED = ["starting", "duplicate"]
 
 COMMON = """Complete the assigned work yourself with your ordinary tools. Never invoke a skill. Never create, invoke, resume or delegate to another agent or subagent. Never use an agent, task, orchestration or delegation tool, and never launch another coding agent.
 
@@ -106,16 +107,16 @@ Lead a small team of persistent child chats. You own the outcome, the integratio
 
 ## Calls
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing. Each start, message, status or removal of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. A result holds 64 KiB; use smaller groups when it gets too large.
 
-- add_member(label, task, description="...", profile="review", reply=False) starts a member. Labels are unique for good, also after removal: 1 to 56 letters, digits or dashes, not only digits. The label names the member, the profile its role. The description is one line about the responsibility.
+- add_member(label, task, description="...", profile="review") starts a member. Labels are unique for good, also after removal: 1 to 56 letters, digits or dashes, not only digits. The label names the member, the profile its role. The description is one line about the responsibility. The profile decides whether the member can report; reply=True or reply=False overrides it.
 - message_member(label, body) starts a new turn or steers the running one. It never queues: BUSY means the agent cannot be steered, so wait for the end of the turn.
 - watch_members(labels) sends one notice with the complete final answers once the current turns of these members have ended. It also tells you about failed turns, which no member reports. Register it in the same block as the work, then go on or end your turn.
-- read_member(label, offset=0) reads the answer of the current turn; pass next_offset on while it is present. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
-- member_status(labels) shows phase, waiting messages and pending_requests of up to 16 members.
+- read_member(label, offset=0) reads the answer of the last turn that you started; pass next_offset on while it is present. If that turn is unknown, or the user wrote to the member, read_chat(chat_id, limit=1) shows the last message. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
+- member_status(labels) shows phase, waiting messages and pending_requests of up to 14 members.
 - roster() lists the team with chat IDs and checks it against the real chats; roster(removed=True) adds removed members. Call it first after a compaction or when unsure. describe_member(label, description) changes only the roster, not the assignment.
 - remove_member(label) archives an idle member and keeps its transcript; restore_member(label) brings it back. A working member must end or be stopped first with stop_child_chat(chat_id).
-- fork_member(label, source, task="...", description="...") copies the history and settings of a member or of any chat ID into a new chat. A fork is not a child: it cannot report, so watch it, and only the roster knows it. Pass allow_handoff_fork=True only when a copied transcript in a new native session is acceptable. Stop a fork with stop_chat(chat_id).
+- fork_member(label, source, description="...") copies the history and settings of a member or of any other chat ID into a new chat that waits for work; send the assignment with message_member in the next block. The fork keeps the preambles and script rights of its source. It is not a child: it cannot report, so watch it, and only the roster knows it. Pass allow_handoff_fork=True only when a copied transcript in a new native session is acceptable. Stop a fork with stop_chat(chat_id).
 - manager_guide() returns this text.
 
 ~~~python
@@ -126,7 +127,7 @@ return watch_members(["storage", "audit"])
 
 ## Waiting
 
-Members with replies on call report(body) themselves, which starts or steers a turn of this chat. A watch waits up to an hour and then names the turns that still run: watch them again. It stays silent while a member waits for a permission or an answer. So unless every member runs in a mode that never asks, look yourself: sleep with your own shell tool, then call member_status for all working members in one block, first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Never check without sleeping first. Without a shell tool, end your turn and wait. Tell the user about a pending request, or answer it with answer_permission(chat_id, request_id, "allow") or answer_question(chat_id, request_id, answers) if that is yours to decide.
+Members with replies on call report(body) themselves, which starts or steers a turn of this chat. A turn started by a report has no one to approve calls: under Ask, starts, messages, forks, restores and changes of profiles are refused there. Tell the user. A watch waits up to an hour and then names the turns that still run: watch them again. It stays silent while a member waits for a permission or an answer. So unless every member runs in a mode that never asks, look yourself: sleep with your own shell tool, then call member_status for all working members in one block, first after about 30 seconds, then after 2, 5 and 10 minutes, and then every 10 minutes. Never check without sleeping first. Without a shell tool, end your turn and wait. Tell the user about a pending request, or answer it with answer_permission(chat_id, request_id, "allow") or answer_question(chat_id, request_id, [{"question_id": "...", "option_ids": ["..."]}]) if that is yours to decide. Answer every question of the request; with free_text you can give "text" and an empty option_ids.
 
 ~~~python
 return member_status(["storage", "audit"])
@@ -134,7 +135,7 @@ return member_status(["storage", "audit"])
 
 ## Uncertain results
 
-Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. An unknown fork names the new chat in the error: confirm_fork(label, fork_id) checks and registers it. After an unknown message, read the member's transcript before you send it again.
+Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. If several children have one label, no function chooses between them: read both and ask the user which one to delete. A refused fork leaves the label free. An unknown fork names the new chat in the error: confirm_fork(label, fork_id, source) checks and registers it. If a block failed after its fork, list_chats(filter="source:<chat ID>") finds the new chat. After an unknown message, read the member's transcript before you send it again.
 
 ## Profiles
 
@@ -142,9 +143,9 @@ default, find, report, review, architect and implement ship with Garcon and use 
 
 - member_profiles() lists profiles and aliases. show_member_profile(name) shows the shipped and the stored part of one.
 - save_member_profile(name, prompt=..., spec=..., provider=..., endpoint=..., reply=..., common=...) stores only the given fields, on top of a shipped profile or as a new one. common=False leaves out the general rules against delegation. delete_member_profile(name) deletes the stored part, so a shipped profile is as before.
-- spec is "inherit", "agent:model", "agent:model:effort", "alias" or "alias:effort". save_member_alias("fast", "claude:haiku") and delete_member_alias("fast") manage aliases. provider and endpoint are the provider_id and endpoint_id of list_models(agent_id).
+- spec is "inherit", "agent:model", "agent:model:effort", "alias" or "alias:effort". save_member_alias("fast", "claude:haiku") and delete_member_alias("fast") manage aliases; an alias cannot have the name of an agent. provider and endpoint are the provider_id and endpoint_id of list_models(agent_id).
 
-Profiles and aliases hold for every chat with this preamble. Change them, or choose one with another model than this chat's, only when the user asked for it. If add_member fails inside this preamble's code without a call, a stored value has the wrong form: look at it with show_member_profile and tell the user.
+Profiles and aliases are shared by all chats with this preamble, so never store secrets in them. Change them, or choose one with another model than this chat's, only when the user asked for it. If add_member fails inside this preamble's code without a call, a stored value has the wrong form: look at it with show_member_profile and tell the user.
 
 ## Not possible
 
@@ -157,7 +158,7 @@ MEMBER_GUIDE = """You work for a manager in another chat. Call report(body) once
 To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 ~~~python
-return report("Done. Changed storage.py. The focused tests pass. No blockers.")
+report("Done. Changed storage.py. The focused tests pass. No blockers.")
 ~~~"""
 
 
@@ -180,62 +181,98 @@ def describe_error(description):
 def sync_members():
     team = chat_data.get(MEMBERS, {})
     chat_data[MEMBERS] = team
-    phases = {}
-    duplicates = []
+    found = {}
     offset = 0
-    for step in range(10):
+    while True:
         page = list_child_chats(limit=100, offset=offset)
         for child in page["items"]:
             ref = child.get("ref", "")
-            if not ref.startswith(PREFIX):
-                continue
-            label = ref[len(PREFIX):]
-            entry = team.get(label)
-            if entry is None:
-                entry = {"description": child["title"].replace(label + ": ", "", 1)}
-                team[label] = entry
-            if entry.get("chat_id", child["chat_id"]) != child["chat_id"]:
-                duplicates.append({"label": label, "chat_id": child["chat_id"]})
-                continue
-            entry["chat_id"] = child["chat_id"]
-            entry["state"] = "removed" if child["archived"] else "active"
-            if "turn_id" not in entry and "turn_id" in child:
-                entry["turn_id"] = child["turn_id"]
-            phases[label] = child["phase"]
+            if ref.startswith(PREFIX):
+                same = found.get(ref[len(PREFIX):], {})
+                same[child["chat_id"]] = child
+                found[ref[len(PREFIX):]] = same
         if "next_offset" not in page:
-            return {"phases": phases, "duplicates": duplicates, "complete": True}
+            break
         offset = page["next_offset"]
-    return {"phases": phases, "duplicates": duplicates, "complete": False}
+    phases = {}
+    for label in found:
+        children = list(found[label].values())
+        entry = team.get(label, {"description": children[0]["title"].replace(label + ": ", "", 1)})
+        team[label] = entry
+        if len(children) > 1:
+            entry["state"] = "duplicate"
+            entry["chat_ids"] = list(found[label])
+            entry.pop("chat_id", "")
+            entry.pop("turn_id", "")
+            phases[label] = "unknown"
+        else:
+            entry["state"] = "removed" if children[0]["archived"] else "active"
+            entry["chat_id"] = children[0]["chat_id"]
+            entry.pop("chat_ids", "")
+            phases[label] = children[0]["phase"]
+    return phases
+
+
+def live_phases():
+    phases = sync_members()
+    team = chat_data[MEMBERS]
+    forks = {team[label]["chat_id"]: label for label in team if "source" in team[label] and "chat_id" in team[label]}
+    offset = 0
+    while forks:
+        page = list_chats(filter="id:" + "|".join(list(forks)), limit=100, offset=offset)
+        for chat in page["items"]:
+            label = forks[chat["chat_id"]]
+            team[label]["state"] = "removed" if chat["archived"] else "active"
+            phases[label] = chat["phase"]
+        if "next_offset" not in page:
+            break
+        offset = page["next_offset"]
+    return phases
+
+
+def entry_error(label, entry):
+    if entry is None:
+        return {"error": "No member has this label", "label": label}
+    if entry["state"] == "starting":
+        return {"error": "The start of this member has an unknown outcome", "label": label}
+    if entry["state"] == "duplicate":
+        return {"error": "Several child chats have this label. Ask the user which one to delete", "label": label, "chat_ids": entry["chat_ids"]}
+    if entry["state"] == "removed":
+        return {"error": "This member is removed", "label": label}
+    return {}
 
 
 def reserve_error(label, description):
     problem = name_error(label) or describe_error(description)
     if problem:
         return {"error": problem, "label": label}
-    complete = True
-    if MEMBERS not in chat_data or chat_data[MEMBERS].get(label, {}).get("state") == "starting":
-        complete = sync_members()["complete"]
-    entry = chat_data[MEMBERS].get(label)
-    if entry is None and complete:
-        return {}
-    if entry is None:
-        return {"error": "This chat has too many children to check the label", "label": label}
-    if entry["state"] == "starting":
-        return {"error": "An earlier start of this label has an unknown outcome and is not repeated", "label": label}
-    return {"error": "This label is taken", "label": label, "chat_id": entry.get("chat_id", "")}
-
-
-def member(label):
-    if MEMBERS not in chat_data or chat_data[MEMBERS].get(label, {}).get("state") == "starting":
+    if MEMBERS not in chat_data or chat_data[MEMBERS].get(label, {}).get("state") in UNSETTLED:
         sync_members()
     entry = chat_data[MEMBERS].get(label)
     if entry is None:
-        return {"error": "No member has this label", "label": label}
+        return {}
     if entry["state"] == "starting":
-        return {"error": "The start of this member has an unknown outcome", "label": label}
-    if entry["state"] == "removed":
-        return {"error": "This member is removed", "label": label}
-    return entry
+        return {"error": "An earlier start of this label has an unknown outcome and is not repeated", "label": label}
+    if entry["state"] == "duplicate":
+        return entry_error(label, entry)
+    return {"error": "This label is taken", "label": label, "chat_id": entry.get("chat_id", "")}
+
+
+def find_members(labels):
+    team = chat_data.get(MEMBERS)
+    if team is None or any([team.get(label, {}).get("state") in UNSETTLED for label in labels]):
+        sync_members()
+    entries = [chat_data[MEMBERS].get(label) for label in labels]
+    return [entry_error(labels[index], entries[index]) or entries[index] for index in range(len(labels))]
+
+
+def turn_error(label, entry):
+    if "turn_id" not in entry:
+        status = chat_status(entry["chat_id"])
+        if "active_turn_id" not in status:
+            return {"error": "The latest turn of this member is unknown. read_chat(chat_id, limit=1) shows its last message", "label": label, "chat_id": entry["chat_id"]}
+        entry["turn_id"] = status["active_turn_id"]
+    return {}
 
 
 def model_options(fields):
@@ -245,9 +282,12 @@ def model_options(fields):
     if spec == "inherit":
         return {"error": "provider and endpoint need a spec with a model"} if options else {}
     parts = spec.split(":")
-    target = get_preamble_data("alias:" + parts[0], default="")
-    if target:
-        parts = target.split(":") + parts[1:]
+    if len(parts) == 1 or (len(parts) == 2 and parts[1] in EFFORTS):
+        target = get_preamble_data("alias:" + parts[0], default="").split(":")
+        if len(parts) == 2 and len(target) > 2 and target[-1] in EFFORTS:
+            target = target[:-1]
+        if len(target) > 1:
+            parts = target + parts[1:]
     if len(parts) > 2 and parts[-1] in EFFORTS:
         if parts[-1] != "default":
             options["reasoning_effort"] = parts[-1]
@@ -305,92 +345,93 @@ def add_member(label, task, *, description="", profile="default", reply=None):
     return {"label": label, "chat_id": turn["chat_id"], "turn_id": turn["turn_id"]}
 
 
-def deliver(entry, body):
+def message_member(label, body):
+    entry = find_members([label])[0]
+    if "error" in entry:
+        return entry
+    entry.pop("turn_id", "")
     if "source" in entry:
-        text = body if "turn_id" in entry else FORKED + body
-        turn = resume_chat(entry["chat_id"], text, allow_steer=True)
+        turn = resume_chat(entry["chat_id"], FORKED + body if "unused" in entry else body, allow_steer=True)
+        entry.pop("unused", "")
     else:
         turn = resume_child_chat(entry["chat_id"], body, allow_steer=True)
     entry["turn_id"] = turn["turn_id"]
     return turn
 
 
-def message_member(label, body):
-    entry = member(label)
-    if "error" in entry:
-        return entry
-    return deliver(entry, body)
+def source_chat(source):
+    return chat_data[MEMBERS].get(source, {}).get("chat_id", source)
 
 
-def fork_member(label, source, *, task="", description="", allow_handoff_fork=False):
+def fork_member(label, source, *, description="", allow_handoff_fork=False):
     problem = reserve_error(label, description)
     if problem:
         return problem
-    origin = chat_data[MEMBERS].get(source, {}).get("chat_id", source)
+    origin = source_chat(source)
     if not origin.isdigit():
         return {"error": "The source is neither a member with a chat nor a chat ID", "source": source}
-    entry = {"state": "starting", "description": description, "source": origin, "reply": False}
-    chat_data[MEMBERS][label] = entry
-    entry["chat_id"] = fork_chat(origin, allow_handoff_fork=allow_handoff_fork)["chat_id"]
-    entry["state"] = "active"
-    if task:
-        deliver(entry, task)
-    return {"label": label, "chat_id": entry["chat_id"], "turn_id": entry.get("turn_id", "")}
+    if origin == chat_id():
+        return {"error": "This chat cannot be forked as a member: the copy would get the manager's instructions", "source": source}
+    fork_id = fork_chat(origin, allow_handoff_fork=allow_handoff_fork)["chat_id"]
+    chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
+    return {"label": label, "chat_id": fork_id}
 
 
-def confirm_fork(label, fork_id):
-    entry = chat_data.get(MEMBERS, {}).get(label, {})
-    if entry.get("state") != "starting" or "source" not in entry:
-        return {"error": "This label has no fork with an unknown outcome", "label": label}
-    found = list_chats(filter="id:" + fork_id + " source:" + entry["source"], limit=1)
-    if not found["items"]:
-        return {"error": "This chat is not a fork of the recorded source", "chat_id": fork_id}
-    entry["chat_id"] = fork_id
-    entry["state"] = "active"
+def confirm_fork(label, fork_id, source, *, description=""):
+    problem = reserve_error(label, description)
+    if problem:
+        return problem
+    origin = source_chat(source)
+    if not fork_id.isdigit() or not origin.isdigit() or not list_chats(filter="id:" + fork_id + " source:" + origin, limit=1)["items"]:
+        return {"error": "This chat is not a fork of the source", "chat_id": fork_id}
+    chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
     return {"label": label, "chat_id": fork_id}
 
 
 def watch_members(labels):
-    entries = [member(label) for label in labels]
+    entries = find_members(labels)
     for index in range(len(entries)):
-        if "error" in entries[index]:
-            return entries[index]
-        if "turn_id" not in entries[index]:
-            return {"error": "This member has no turn yet", "label": labels[index]}
+        problem = entries[index] if "error" in entries[index] else turn_error(labels[index], entries[index])
+        if problem:
+            return problem
     if any(["source" in entry for entry in entries]):
         return watch_turns(entries, type="info", title="Team results", collapsible=True)
     return watch_child_turns(entries, type="info", title="Team results", collapsible=True)
 
 
 def read_member(label, *, offset=0):
-    entry = member(label)
+    entry = find_members([label])[0]
     if "error" in entry:
         return entry
-    if "turn_id" not in entry:
-        return {"error": "This member has no turn yet", "label": label}
+    problem = turn_error(label, entry)
+    if problem:
+        return problem
     if "source" in entry:
         return get_turn(entry, offset=offset)
     return get_child_turn(entry, offset=offset)
 
 
 def member_status(labels):
+    phases = live_phases()
     rows = []
     for label in labels:
-        entry = member(label)
-        rows.append(entry if "error" in entry else {"label": label, "status": chat_status(entry["chat_id"])})
+        entry = chat_data[MEMBERS].get(label)
+        problem = entry_error(label, entry)
+        if problem:
+            rows.append(problem)
+        elif label not in phases:
+            rows.append({"error": "The chat of this member was not found", "label": label})
+        else:
+            status = chat_status(entry["chat_id"])
+            if "active_turn_id" in status:
+                entry["turn_id"] = status["active_turn_id"]
+            rows.append({"label": label, "status": status})
     return rows
 
 
 def roster(*, removed=False):
-    live = sync_members()
-    phases = live["phases"]
+    phases = live_phases()
     team = chat_data[MEMBERS]
-    forks = {team[label]["chat_id"]: label for label in team if "source" in team[label] and "chat_id" in team[label]}
-    if forks:
-        for chat in list_chats(filter="id:" + "|".join(list(forks)), limit=100)["items"]:
-            label = forks[chat["chat_id"]]
-            team[label]["state"] = "removed" if chat["archived"] else "active"
-            phases[label] = chat["phase"]
     rows = []
     for label in sorted(team):
         row = {"label": label}
@@ -401,14 +442,11 @@ def roster(*, removed=False):
             row["state"] = "not found"
         if removed or row["state"] != "removed":
             rows.append(row)
-    result = {"members": rows, "complete": live["complete"]}
-    if live["duplicates"]:
-        result["duplicates"] = live["duplicates"]
-    return result
+    return {"members": rows}
 
 
 def describe_member(label, description):
-    entry = member(label)
+    entry = find_members([label])[0]
     if "error" in entry:
         return entry
     problem = describe_error(description)
@@ -419,21 +457,22 @@ def describe_member(label, description):
 
 
 def remove_member(label):
-    live = sync_members()
+    phases = live_phases()
     entry = chat_data[MEMBERS].get(label)
-    if entry is None:
-        return {"error": "No member has this label", "label": label}
-    if entry["state"] == "removed":
-        return {"error": "This member is removed", "label": label}
-    if "source" in entry and "chat_id" in entry:
-        archive_chat(entry["chat_id"])
-    elif label in live["phases"]:
-        archive_child_chat(entry["chat_id"])
-    elif not live["complete"]:
-        return {"error": "This chat has too many children to find this member", "label": label}
-    else:
+    if entry is None or entry["state"] == "removed":
+        return entry_error(label, entry)
+    if label not in phases:
         entry["state"] = "removed"
+        entry.pop("chat_id", "")
         return {"label": label, "archived": False, "note": "No chat was found. The entry is hidden and the label stays reserved."}
+    if entry["state"] == "duplicate":
+        return entry_error(label, entry)
+    if phases[label] != "idle":
+        return {"error": "This member is working. Wait for the end of its turn or stop it first", "label": label, "chat_id": entry["chat_id"]}
+    if "source" in entry:
+        archive_chat(entry["chat_id"])
+    else:
+        archive_child_chat(entry["chat_id"])
     entry["state"] = "removed"
     return {"label": label, "archived": True}
 
@@ -490,6 +529,8 @@ def save_member_alias(name, target):
     problem = name_error(name)
     if problem or len(target.split(":")) < 2 or not all(target.split(":")):
         return {"error": problem or "Use agent:model or agent:model:effort as the target", "alias": name}
+    if name in [item["agent_id"] for item in list_agents(limit=100)["items"]]:
+        return {"error": "An agent has this name", "alias": name}
     set_preamble_data("alias:" + name, target)
     return {"alias": name, "target": target}
 

@@ -70,13 +70,18 @@ fn read_answer(request: &garcon_contract::workspace_reads::ReadChatRequest) -> S
     )
 }
 
-fn run_example(source: &str, library: garcon_contract::script_library::ScriptLibrary) {
+fn run_example(
+    source: &str,
+    library: garcon_contract::script_library::ScriptLibrary,
+    chat_data: ScriptObject,
+    children: &mut Vec<Value>,
+) -> ScriptObject {
     let mut request = ScriptStepRequest {
         version: SCRIPT_VERSION,
         libraries: vec![library],
         source: source.to_owned(),
         profile: ScriptProfile::Interactive {
-            chat_data: Some(ScriptObject::new()),
+            chat_data: Some(chat_data),
             args: None,
         },
         answers: Vec::new(),
@@ -92,12 +97,27 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
                 let answer = match &call {
                     ScriptCall::SearchTranscripts(search) => search_answer(search),
                     ScriptCall::ReadChat(read) if read.ordinal.is_some() => read_answer(read),
-                    ScriptCall::StartChildChat(_) => {
+                    ScriptCall::StartChildChat(start) => {
+                        let chat_id = format!("17000000000000{index:02}");
+                        children.push(json!({
+                            "chat_id":chat_id,"ref":start.reference,"title":start.title,"phase":"running",
+                            "executor_id":"local","agent_id":"codex","project_path":"/synthetic",
+                            "tags":[],"pinned":false,"unread":false,"archived":false
+                        }));
                         ScriptCallResult::StartChildChat(garcon_contract::script::ScriptChatTurn {
-                            chat_id: format!("17000000000000{index:02}").parse().unwrap(),
+                            chat_id: chat_id.parse().unwrap(),
                             turn_id: "synthetic-turn".into(),
                             delivery: None,
                         })
+                    }
+                    ScriptCall::ListChildChats { .. } => serde_json::from_value(json!({
+                        "kind":"list_child_chats","items":children,"total":children.len()
+                    }))
+                    .unwrap(),
+                    ScriptCall::ChatStatus(_) => {
+                        let mut status = json!(fake_host(&call).0);
+                        status["chat_id"] = json!(call)["chat_id"].clone();
+                        serde_json::from_value(status).unwrap()
                     }
                     _ => fake_host(&call).0,
                 };
@@ -109,11 +129,17 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
                 calls += 1;
                 assert!(calls <= 16, "{source}");
             }
-            ScriptStepReply::Done { .. } => break,
+            ScriptStepReply::Done { result, chat_data } => {
+                assert!(calls > 0, "{source}");
+                assert!(
+                    !json!(result).to_string().contains("\"error\""),
+                    "{source}: {result:?}"
+                );
+                return chat_data.unwrap();
+            }
             other => panic!("{source}: {other:?}"),
         }
     }
-    assert!(calls > 0, "{source}");
 }
 
 const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.";
@@ -174,8 +200,10 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
                 })
                 .collect();
             assert!(!group_examples.is_empty(), "{name} has no example");
+            let mut chat_data = ScriptObject::new();
+            let mut children = Vec::new();
             for example in group_examples {
-                run_example(example, library.clone());
+                chat_data = run_example(example, library.clone(), chat_data, &mut children);
                 examples += 1;
             }
         }
