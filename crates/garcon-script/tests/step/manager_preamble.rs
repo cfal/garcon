@@ -594,37 +594,35 @@ fn an_unsettled_source_is_checked_before_it_is_forked() {
 #[test]
 fn a_child_with_the_label_of_a_fork_never_replaces_it() {
     let other = "1700000000000002";
-    let fork = json!({"state":"active","chat_id":CHILD,"source":SOURCE_CHAT});
-    let members = team(json!({ "copy": fork }));
+    let members = team(json!({
+        "copy":{"state":"active","chat_id":CHILD,"source":SOURCE_CHAT}
+    }));
     let mut script = block("return roster()", members.clone(), json!({}));
     script.answer(children(&[child("copy", other, false)]));
+    let mut fork = child("copy", CHILD, false);
+    fork.as_object_mut().unwrap().remove("ref");
+    fork.as_object_mut().unwrap().remove("turn_id");
+    script.answer(json!({"kind":"list_chats","items":[fork],"total":1}));
     let (result, state) = script.done();
-    assert_eq!(result["members"][0]["state"], "duplicate");
-    assert_eq!(result["members"][0]["chat_ids"], json!([CHILD, other]));
-
-    let message = "return message_member('copy', 'Go on')";
-    let mut refused = block(message, state.clone(), json!({}));
-    refused.answer(children(&[child("copy", other, false)]));
-    assert_eq!(refused.done().0["chat_ids"], json!([CHILD, other]));
-
-    let mut settled = block(message, state, json!({}));
-    settled.answer(children(&[]));
-    assert_eq!(json!(settled.call())["chat_id"], CHILD);
-    assert_eq!(settled.saved(), members);
+    assert_eq!(result["members"][0]["chat_id"], CHILD);
+    assert_eq!(state, members);
 }
 
 #[test]
 fn a_source_with_a_duplicate_label_is_not_forked() {
     let other = "1700000000000002";
     let members = team(json!({
-        "audit":{"state":"duplicate","chat_id":CHILD,"source":SOURCE_CHAT,"chat_ids":[CHILD,other]}
+        "audit":{"state":"duplicate","chat_ids":[CHILD,other]}
     }));
     for source in [
         "return fork_member('copy', 'audit')",
         "return confirm_fork('copy', '1700000000000003', 'audit')",
     ] {
         let mut script = block(source, members.clone(), json!({}));
-        script.answer(children(&[child("audit", other, false)]));
+        script.answer(children(&[
+            child("audit", CHILD, false),
+            child("audit", other, false),
+        ]));
         let (result, _) = script.done();
         assert_eq!(result["label"], "audit", "{source}");
         assert_eq!(result["chat_ids"], json!([CHILD, other]), "{source}");
