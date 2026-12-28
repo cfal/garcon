@@ -138,6 +138,11 @@ fn generated_marker_recognition_allows_display_setting_edits() {
         created_at: AT.into(),
         updated_at: AT.into(),
     };
+    entry.definition.snippet_short_name = Some("scripts".into());
+    assert!(is_script_marker(&entry));
+    assert!(!needs_builtin_upgrade(&entry));
+
+    entry.definition.snippet_short_name = None;
     entry.definition.title = "Custom script title".into();
     assert!(!needs_builtin_upgrade(&entry));
     assert!(is_script_marker(&entry));
