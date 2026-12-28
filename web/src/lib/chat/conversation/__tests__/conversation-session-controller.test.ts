@@ -223,6 +223,23 @@ describe('ConversationSessionController', () => {
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
+	it('withdraws native recovery confirmation when only catalog validation is lost', async () => {
+		const { deps, recovery } = createRecoveryFixture();
+		deps.canSubmitToExecutor.mockReturnValue(true);
+		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
+		await recovery.check('chat-1', 'view');
+		recovery.menuAction('chat-1')?.();
+		expect(recovery.confirming).toBe(true);
+
+		deps.modelCatalog.isValidated = false;
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
+		recovery.cancelIfIneligible();
+		expect(recovery.confirming).toBe(false);
+		deps.modelCatalog.isValidated = true;
+		recovery.confirm();
+		expect(freshSession).not.toHaveBeenCalled();
+	});
+
 	it('withdraws manual recovery immediately on selection or owner change', async () => {
 		const { deps, recovery } = createRecoveryFixture();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });

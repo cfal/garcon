@@ -156,7 +156,7 @@
 		},
 		forceRefresh: async () => onRetryCatalog(),
 		getSelectableAgents: () => catalogEmpty ? [] : selectableAgents,
-		getAgent: (agentId: string) => ({
+		getAgent: (agentId: string) => catalogEmpty ? null : ({
 			id: agentId,
 			label: agentId === 'codex' ? 'Codex' : agentId === 'amp' ? 'Amp' : 'Claude',
 			description: '',
@@ -176,7 +176,7 @@
 		getAgentLabel: (agentId: string) =>
 			agentLabelFor(agentId, agentId === 'amp' ? 'Amp' : 'Claude'),
 		getModels: (agentId: string) => catalogEmpty ? [] : modelsFor(agentId),
-		getThinkingModes: (agentId: string, model?: string) => agentId === 'amp' ? [] :
+		getThinkingModes: (agentId: string, model?: string) => catalogEmpty || agentId === 'amp' ? [] :
 			THINKING_MODE_VALUES.filter((mode) => mode !== 'persistent' || model === 'model-0'),
 		getDefaultModel: (agentId: string) => catalogEmpty ? '' : modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,

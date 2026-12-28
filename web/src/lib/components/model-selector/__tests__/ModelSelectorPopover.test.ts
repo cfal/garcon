@@ -334,8 +334,14 @@ describe('ModelSelectorPopover', () => {
 		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
 		expect(content).not.toBeNull();
 		expect(await within(content as HTMLElement).findByText('Endpoint Model')).toBeTruthy();
-		if (compact) await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-		else await closePopoverByOutsideClick();
+		if (compact) {
+			const doneButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Done' });
+			expect(doneButton.disabled).toBe(false);
+			await fireEvent.click(doneButton);
+		} else await closePopoverByOutsideClick();
+		await waitFor(() => {
+			expect(document.querySelector('[data-popover-content], [data-dialog-content], [data-slot="dialog-content"]')).toBeNull();
+		});
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
@@ -353,11 +359,13 @@ describe('ModelSelectorPopover', () => {
 			onChange,
 		});
 		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		expect(screen.queryByRole('button', { name: /High Thorough reasoning/ })).toBeNull();
 		await view.rerender({ catalogValidated: true, catalogEmpty: false });
 		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
 		expect(content).not.toBeNull();
 		await within(content as HTMLElement).findByText('Endpoint Model');
-		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
+		const high = await screen.findByRole('button', { name: /High Thorough reasoning/ });
+		await fireEvent.click(high);
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
 			modelValue: 'acme-claude:endpoint-model',
 			model: 'endpoint-model',
