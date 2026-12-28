@@ -43,8 +43,6 @@
 		isCurrent,
 		isVisible,
 		retainFullscreenChats = false,
-		hasLeftSeparator = false,
-		hasRightSeparator = false,
 		presentations,
 		style,
 		labelFor,
@@ -62,8 +60,6 @@
 		isCurrent: boolean;
 		isVisible: boolean;
 		retainFullscreenChats?: boolean;
-		hasLeftSeparator?: boolean;
-		hasRightSeparator?: boolean;
 		presentations: readonly RenderedPortablePresentation[];
 		style: string;
 		labelFor: (surfaceId: string) => string;
@@ -300,14 +296,8 @@
 			{titlebarMetrics}
 		/>
 		<div
-			class={cn(
-				'relative min-h-0 flex-1 overflow-hidden',
-				hasLeftSeparator && 'any-pointer-coarse:ml-3',
-				hasRightSeparator && 'any-pointer-coarse:mr-3',
-			)}
+			class="relative min-h-0 flex-1 overflow-hidden"
 			data-workspace-window-content={workspaceWindow.id}
-			data-workspace-left-separator={hasLeftSeparator ? 'true' : undefined}
-			data-workspace-right-separator={hasRightSeparator ? 'true' : undefined}
 		>
 			{#if chatSurface}
 				<div

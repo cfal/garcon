@@ -428,6 +428,8 @@ The injected adapter is installed only in the top frame. All remote IPC remains
 denied by the local-only `main` and `ios-*` launcher capability. This avoids wildcard remote ACLs and
 does not depend on caller-supplied origin strings or Tauri detection as authority.
 
+The WebView scroll view defaults to `.automatic` for `contentInsetAdjustmentBehavior` and resets to it on each document commit and content process termination. The launcher and older `viewport-fit=auto` servers keep automatic safe-area insets. A trusted, committed remote main frame using `viewport-fit=cover` can call `host.appearance.setEdgeToEdge(true)` to select `.never` and manage safe areas in CSS. Passing `false` restores `.automatic`.
+
 The caller model was checked against the pinned Tauri 2.12.5 source:
 [navigation callbacks are attached to the WebView](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/webview_window.rs#L266),
 while [IPC independently checks the native-delivered request URL and window/WebView labels](https://github.com/tauri-apps/tauri/blob/993038c49185307dfc895ab7657d77ca0d5ed7c7/crates/tauri/src/webview/mod.rs#L2010).

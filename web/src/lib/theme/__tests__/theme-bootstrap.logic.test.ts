@@ -33,7 +33,7 @@ function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = 
 	const attributes = new Map<string, string>();
 	const properties = new Map<string, string>();
 	const root = {
-		dataset: { theme: '', themeAppearance: '' },
+		dataset: { theme: '', themeAppearance: '', nativeIos: undefined as string | undefined },
 		style: {
 			colorScheme: '',
 			setProperty: (name: string, value: string) => properties.set(name, value),
@@ -64,12 +64,24 @@ function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = 
 
 it('uses edge-to-edge geometry only for the iOS host', () => {
 	const colors: string[] = [];
-	const host = { version: 1, appearance: { setBackgroundColor: (hex: string) => colors.push(hex) } };
-	for (const browser of [undefined, {}, host]) {
-		expect(bootstrap({}, false, {}, browser).viewport).toContain('viewport-fit=auto');
+	const edgeToEdge: boolean[] = [];
+	const host = {
+		version: 1,
+		appearance: {
+			setBackgroundColor: (hex: string) => colors.push(hex),
+			setEdgeToEdge: (enabled: boolean) => edgeToEdge.push(enabled),
+		},
+	};
+	for (const browser of [undefined, {}, host, { ...host, version: 2, keyboard: {} }]) {
+		const result = bootstrap({}, false, {}, browser);
+		expect(result.viewport).toContain('viewport-fit=auto');
+		expect(result.root.dataset.nativeIos).toBeUndefined();
 	}
 	expect(colors).toEqual([]);
+	expect(edgeToEdge).toEqual([]);
 	const result = bootstrap({}, false, {}, { ...host, keyboard: {} });
+	expect(result.root.dataset.nativeIos).toBe('true');
+	expect(edgeToEdge).toEqual([true]);
 	expect(result.viewport).toBe('width=device-width, viewport-fit=cover');
 	expect(colors).toEqual([result.attributes.get('content')]);
 });
@@ -82,6 +94,9 @@ describe('inline theme metadata matches the live theme contracts', () => {
 		expect(root.dataset.theme).toBe(profile.id);
 		expect(root.style.colorScheme).toBe(profile.colorScheme);
 		expect(attributes.get('content')).toBe(profile.browserThemeColor);
+		if (profile.id === 'classic-dark' || profile.id === 'colorblind-dark') {
+			expect(profile.browserThemeColor).toBe('#1a1a1a');
+		}
 	});
 
 	it.each([false, true])(

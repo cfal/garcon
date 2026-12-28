@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { chatRowStatusOverlayClass } from '../sidebar/sidebar-row-menu';
 	import type { Snippet } from 'svelte';
 	import Network from '@lucide/svelte/icons/network';
 	import * as m from '$lib/paraglide/messages.js';
@@ -77,8 +78,7 @@
 	let headerStatusClass = $derived(
 		cn(
 			'ml-auto shrink-0',
-			hasDesktopOverlayMenu &&
-				'mr-6 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:mr-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-0',
+			hasDesktopOverlayMenu && chatRowStatusOverlayClass,
 		),
 	);
 	let displayProjectPath = $derived(formatCompactProjectPath(projectPath));

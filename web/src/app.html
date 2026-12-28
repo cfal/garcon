@@ -50,11 +50,11 @@
 			(() => {
 				const profiles = {
 					'classic-light': { colorScheme: 'light', themeColor: '#ffffff' },
-					'classic-dark': { colorScheme: 'dark', themeColor: '#0c1117' },
+					'classic-dark': { colorScheme: 'dark', themeColor: '#1a1a1a' },
 					'phosphor-light': { colorScheme: 'light', themeColor: '#f4f6f9' },
 					'phosphor-dark': { colorScheme: 'dark', themeColor: '#090b11' },
 					'colorblind-light': { colorScheme: 'light', themeColor: '#ffffff' },
-					'colorblind-dark': { colorScheme: 'dark', themeColor: '#0c1117' },
+					'colorblind-dark': { colorScheme: 'dark', themeColor: '#1a1a1a' },
 					'owl-light': { colorScheme: 'light', themeColor: '#fbfbfb' },
 					'owl-dark': { colorScheme: 'dark', themeColor: '#011627' },
 					'neko-light': { colorScheme: 'light', themeColor: '#eff1f5' },
@@ -205,12 +205,14 @@
 					?.setAttribute('content', profile.themeColor);
 				const host = typeof window !== 'undefined' && window.__GARCON_NATIVE__;
 				if (host?.version === 1 && host.keyboard) {
+					root.dataset.nativeIos = 'true';
 					const viewport = document.querySelector('meta[name="viewport"]');
 					if (typeof viewport?.getAttribute === 'function') {
 						const content = viewport.getAttribute('content');
 						if (content) viewport.setAttribute('content', content.replace('viewport-fit=auto', 'viewport-fit=cover'));
 					}
 					host.appearance?.setBackgroundColor?.(profile.themeColor);
+					host.appearance?.setEdgeToEdge?.(true);
 				}
 			})();
 		</script>

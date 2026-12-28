@@ -6,9 +6,9 @@
 
 	const KEYBOARD_RESIZE_STEP = 24;
 	const HORIZONTAL_RESIZE_HIT_AREA_CLASS = cn(
-		'-left-2.5 bottom-0 w-6',
+		'-left-1.5 bottom-0 w-4',
 		'pointer-fine:inset-x-0 pointer-fine:w-auto',
-		'any-pointer-coarse:-left-2.5 any-pointer-coarse:right-auto any-pointer-coarse:w-6',
+		'any-pointer-coarse:-left-1.5 any-pointer-coarse:right-auto any-pointer-coarse:w-4',
 	);
 	const VERTICAL_RESIZE_HIT_AREA_CLASS = cn(
 		'inset-x-0 bottom-0 h-6',

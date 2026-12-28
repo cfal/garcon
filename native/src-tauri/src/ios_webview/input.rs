@@ -19,6 +19,7 @@ pub(super) fn reset_input(ctx: &IosWindowState) {
 
 pub(super) fn reset_document(ctx: &IosWindowState, local: bool) {
     ctx.remote_document.set(false);
+    set_edge_to_edge(&ctx.view, false);
     reset_input(ctx);
     ctx.pointer_passthrough_rects.replace(None);
     ctx.suppress_context_menu_until.set(None);
@@ -123,16 +124,20 @@ fn handle_bridge_message(ctx: &IosWindowState, message: &WKScriptMessage) {
             {
                 close_window(ctx, app)
             }
-            APPEARANCE_MESSAGE_HANDLER => {
-                if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload) {
-                    let color = opaque_color(
-                        f64::from(r) / 255.0,
-                        f64::from(g) / 255.0,
-                        f64::from(b) / 255.0,
-                    );
-                    apply_background(&ctx.view, &color);
+            APPEARANCE_MESSAGE_HANDLER => match payload.as_str() {
+                "edge-to-edge:on" => set_edge_to_edge(&ctx.view, true),
+                "edge-to-edge:off" => set_edge_to_edge(&ctx.view, false),
+                _ => {
+                    if let Some([r, g, b]) = crate::switcher::parse_background_color(&payload) {
+                        let color = opaque_color(
+                            f64::from(r) / 255.0,
+                            f64::from(g) / 255.0,
+                            f64::from(b) / 255.0,
+                        );
+                        apply_background(&ctx.view, &color);
+                    }
                 }
-            }
+            },
             POINTER_POLICY_MESSAGE_HANDLER => update_pointer_policy(ctx, &payload),
             KEYBOARD_MESSAGE_HANDLER => publish_environment(ctx, None, true),
             _ => {}

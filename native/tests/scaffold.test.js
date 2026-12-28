@@ -136,7 +136,14 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('244.0 / 255.0');
   expect(ios).toContain('20.0 / 255.0');
   expect(ios).toContain('parent.setBackgroundColor');
-  expect(ios).not.toContain('contentInsetAdjustmentBehavior');
+  const install = body('install');
+  expect(install).toContain('setBounces(true)');
+  expect(install).not.toMatch(/set_edge_to_edge|setContentInsetAdjustmentBehavior/);
+  expect(body('reset_document')).toContain('set_edge_to_edge(&ctx.view, false)');
+  const handler = body('handle_bridge_message');
+  expect(handler).toMatch(/is_trusted_active_message\(main_frame,[\s\S]*if !trusted[\s\S]*return;[\s\S]*APPEARANCE_MESSAGE_HANDLER[\s\S]*"edge-to-edge:on" => set_edge_to_edge\(&ctx.view, true\)/);
+  expect(handler).toContain('"edge-to-edge:off" => set_edge_to_edge(&ctx.view, false)');
+  expect(body('set_edge_to_edge')).toMatch(/setContentInsetAdjustmentBehavior\(if enabled \{\s*UIScrollViewContentInsetAdjustmentBehavior::Never\s*\} else \{\s*UIScrollViewContentInsetAdjustmentBehavior::Automatic/);
   expect(read(root + 'mod.rs')).toContain('include_str!("../../bridge.js")');
   expect(body('handle_navigation')).toMatch(/if (?:crate::platform::)?is_local_launcher_url\([^)]*\)\s*\{\s*None\s*\}\s*else\s*\{\s*current_webview_url\(/);
   const termination = body('handle_content_process_terminate');

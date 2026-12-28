@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { workflowRowStatusOverlayClass } from './sidebar-row-menu';
 	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp.js';
 	import { formatCompactProjectPath } from '$lib/project-paths/compact-project-path';
 	import Ban from '@lucide/svelte/icons/ban';
@@ -338,8 +339,7 @@
 				<span
 					class={cn(
 						'col-start-3 row-start-1 inline-flex items-center justify-self-end gap-1.5 whitespace-nowrap',
-						!isMobile &&
-							'mr-6 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:mr-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-has-focus-visible:opacity-0',
+						!isMobile && workflowRowStatusOverlayClass,
 					)}
 					data-slot="sidebar-workflow-run-status-slot"
 				>

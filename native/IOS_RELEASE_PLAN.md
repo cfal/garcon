@@ -12,7 +12,9 @@ The iOS app uses one WKWebView per scene. The bundled local launcher has a narro
 
 The switcher tracks committed and provisional documents, connection attempts, reload generations and desired keyboard state. Cancellation, Retry, stale page-load callbacks and redirect settlement are generation-fenced. A terminated remote page reloads its allowed route. A failed recovery dispatch, ten seconds without a remote commit, or a second termination within 15 seconds even after a finished load returns only that scene to the launcher. Its saved binding survives recovery. The simulator gate covers cold restore, iPhone chooser return, iPad chooser cancellation and explicit last-window close. Verify scene disconnect and restoration on a physical iPad.
 
-The 520 by 720 launcher window size applies only to desktop builds. The launcher viewport uses `width=device-width, initial-scale=1`. Dynamic public UIKit colors match the launcher background in light and dark appearances. Launcher CSS owns document sizing and short landscape layout. The app does not globally disable content inset adjustment because an older remote server can still use `viewport-fit=auto`.
+The 520 by 720 launcher window size applies only to desktop builds. The launcher viewport uses `width=device-width, initial-scale=1`. Dynamic public UIKit colors match the launcher background in light and dark appearances. Launcher CSS owns document sizing and short landscape layout.
+
+The WebView scroll view defaults to `.automatic` for `contentInsetAdjustmentBehavior` and resets to it on each document commit and content process termination. The launcher and older `viewport-fit=auto` servers keep automatic safe-area insets. A trusted, committed remote main frame using `viewport-fit=cover` can call `host.appearance.setEdgeToEdge(true)` to select `.never` and manage safe areas in CSS. Passing `false` restores `.automatic`.
 
 ## Icons and privacy inputs
 
