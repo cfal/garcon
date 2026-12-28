@@ -85,7 +85,7 @@ For one review, use `oracle("Review the change", specs=["opus:high"], review=Tru
 
 To use Fable for Oracle across chats that follow the shared default, run
 `amp_save("profile:" + amp_settings()["default-profile"], {"oracle":["fable"]})`.
-This preserves the other roles. Save aliases with `amp_save("alias:fast", "claude:sonnet")`
+This preserves the other roles. Save aliases with `amp_save("alias:fast", "codex:sample")`
 and choose a shared profile with `amp_save("default-profile", "ultra")`.
 Use `amp_reset("alias:fast")` to delete a saved setting. Resetting a profile
 removes all its saved role choices. Shared writes follow the preamble data rule.

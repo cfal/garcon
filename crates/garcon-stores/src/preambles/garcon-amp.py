@@ -1,12 +1,8 @@
 ALIASES = {
     "opus": "claude:opus",
     "fable": "claude:fable",
-    "sonnet": "claude:sonnet",
     "terra": "codex:gpt-5.6-terra",
-    "astra": "codex:gpt-6.3-astra",
     "sol": "codex:gpt-6.1-sol",
-    "neon": "agy:gemini-4-neon",
-    "carbon": "agy:gemini-4-carbon",
     "glm": "opencode:fireworks-ai:accounts/fireworks/models/glm-5p3",
 }
 
@@ -30,12 +26,6 @@ PROFILES = {
         "finder": ["sol:low"],
         "librarian": ["sol:low"],
         "reporter": ["glm:high"],
-    },
-    "claude": {
-        "oracle": ["neon:xhigh", "astra:xhigh"],
-        "finder": ["sonnet:medium"],
-        "librarian": ["sol:medium"],
-        "reporter": ["sonnet:medium"],
     },
 }
 
@@ -95,7 +85,7 @@ The request cannot contain three single quotes, and no line in it may begin with
 
 For one Oracle call, pass specs=["opus:high", "sol:high"]. Each starts one reviewer. Use inherit for the calling chat's agent, model and effort, alias or alias:effort, agent:model:effort, or pi:provider:model:effort and opencode:provider:model:variant. agy means antigravity. The effort default omits the effort. Garcon checks the agent, model and effort at each start. If a start fails, check the effects before retrying.
 
-Use return amp_settings() to see aliases, profiles and this chat's choices. The default profile inherits every role. Other profiles include medium, ultra and claude. For this chat only use return amp_configure(profile="medium") or return amp_configure(roles={"oracle":["opus:high"]}). Selecting a profile clears earlier overrides.
+Use return amp_settings() to see aliases, profiles and this chat's choices. The default profile inherits every role. The other built-in profiles are medium and ultra. For this chat only use return amp_configure(profile="medium") or return amp_configure(roles={"oracle":["opus:high"]}). Selecting a profile clears earlier overrides.
 
 Save across chats only when the user asks for a lasting preference. For "use fable for the oracle from now on", update the shared default profile in one block, preserving other roles:
 
@@ -103,7 +93,7 @@ Save across chats only when the user asks for a lasting preference. For "use fab
 amp_save("profile:" + amp_settings()["default-profile"], {"oracle": ["fable"]})
 ~~~
 
-Use amp_save("alias:fast", "claude:sonnet") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
+Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
 
 ## Results
 

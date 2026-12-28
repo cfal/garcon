@@ -223,3 +223,32 @@ fn guidance_changes_only_the_shared_oracle_and_reset_restores_defaults() {
     );
     assert_eq!(value(&script)["chat"]["oracle"], json!(["opus:high"]));
 }
+
+#[test]
+fn ships_only_shared_defaults_and_resolves_a_new_alias() {
+    let settings = value(&amp("return amp_settings()"));
+    assert_eq!(
+        settings["aliases"],
+        json!({
+            "opus":"claude:opus", "fable":"claude:fable", "terra":"codex:gpt-5.6-terra",
+            "sol":"codex:gpt-6.1-sol", "glm":"opencode:fireworks-ai:accounts/fireworks/models/glm-5p3"
+        })
+    );
+    assert_eq!(settings["default-profile"], "default");
+    assert_eq!(
+        value(&amp("return sorted(amp_settings()['profiles'])")),
+        json!(["default", "medium", "ultra"])
+    );
+    let mut script = amp(
+        "amp_save('alias:fast', 'codex:sample')\nreturn amp_configure(roles={'finder':['fast:low']})",
+    );
+    record(
+        &mut script,
+        json!({"kind":"set_preamble_data","id":PANEL,"key":"alias:fast","value":"codex:sample"}),
+        json!({"kind":"preamble_data"}),
+    );
+    assert_eq!(
+        value(&script)["finder"],
+        json!([{"agent_id":"codex","model":"sample","reasoning_effort":"low"}])
+    );
+}
