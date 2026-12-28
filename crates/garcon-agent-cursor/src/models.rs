@@ -171,6 +171,22 @@ struct State {
     probes: InFlightProbes<DiscoveryOutcome>,
 }
 
+impl State {
+    fn store_outcome(&self, outcome: &DiscoveryOutcome) {
+        if let DiscoveryOutcome::Healthy(models) = outcome {
+            self.cached.replace(Some(CachedModels {
+                models: models.clone(),
+                fetched_at: self.clock.now_ms(),
+            }));
+            self.failure_retry_at.replace(None);
+        } else {
+            self.failure_retry_at.replace(Some(
+                self.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
+            ));
+        }
+    }
+}
+
 pub struct CursorModelCatalogService(Rc<State>);
 
 impl CursorModelCatalogService {
@@ -199,20 +215,6 @@ impl CursorModelCatalogService {
             failure_retry_at: RefCell::default(),
             probes: Rc::default(),
         }))
-    }
-
-    fn store_outcome(&self, outcome: &DiscoveryOutcome) {
-        if let DiscoveryOutcome::Healthy(models) = outcome {
-            self.cached.replace(Some(CachedModels {
-                models: models.clone(),
-                fetched_at: self.clock.now_ms(),
-            }));
-            self.failure_retry_at.replace(None);
-        } else {
-            self.failure_retry_at.replace(Some(
-                self.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
-            ));
-        }
     }
 
     fn refresh(&self) -> SharedProbe<DiscoveryOutcome> {

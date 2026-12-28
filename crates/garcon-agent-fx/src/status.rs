@@ -575,9 +575,13 @@ esac
                         } else {
                             None
                         };
+                        let started = if attempt == 0 {
+                            started.borrow_mut().take()
+                        } else {
+                            None
+                        };
                         async move {
                             if attempt == 0 {
-                                let started = started.borrow_mut().take();
                                 if let Some(started) = started {
                                     let _ = started.send(());
                                 }
