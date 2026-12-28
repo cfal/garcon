@@ -83,10 +83,6 @@ impl OpenCodeModelDiscovery {
             .map_or_else(Vec::new, |cache| cache.models.clone())
     }
 
-    pub(crate) fn is_refreshing(&self) -> bool {
-        self.pending.borrow().is_some()
-    }
-
     pub fn invalidate(&self) {
         if let Some(cache) = self.cache.borrow_mut().as_mut() {
             cache.fetched_at = None;
