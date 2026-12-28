@@ -29,27 +29,18 @@ PROFILES = {
     },
 }
 
-TITLES = {"oracle": "Oracle", "finder": "Finder", "librarian": "Librarian", "reporter": "Reporter"}
-
-COLORS = {
-    "oracle": "0891b2,22d3ee",
-    "finder": "065f46,34d399",
-    "librarian": "b45309,fbbf24",
-    "reporter": "7c3aed,c4b5fd",
-}
-
-GROUPS = {
-    "oracle": "self:oracle",
-    "finder": "self:finder",
-    "librarian": "self:librarian",
-    "reporter": "self:reporter",
+ROLES = {
+    "oracle": {"group": "self:oracle", "color": "0891b2,22d3ee", "title": "Oracle"},
+    "finder": {"group": "self:finder", "color": "065f46,34d399", "title": "Finder"},
+    "librarian": {"group": "self:librarian", "color": "b45309,fbbf24", "title": "Librarian"},
+    "reporter": {"group": "self:reporter", "color": "7c3aed,c4b5fd", "title": "Reporter"},
 }
 
 REPORTER_RULES = {"read_chats": "allow", "reply_parent": "allow"}
 
 GUIDE = r"""# Garcon-Amp
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. This small Python has no print, f-strings, try or imports. Use return for a visible result.
 
 Act as the durable parent agent. Own investigation, decisions, implementation, verification, and user communication. Specialists provide fresh, bounded evidence or advice and never own implementation or delegate.
 
@@ -58,15 +49,15 @@ Act as the durable parent agent. Own investigation, decisions, implementation, v
 - `librarian`: material external evidence.
 - `reporter`: evidence extraction from Garcon transcripts, when long or compacted history impedes retrieval.
 
-Delegate only through these functions, never through built-in subagent tools, MCP, delegating skills, or agent CLIs. The only exception is a different mechanism the user explicitly requests in the current request. Consult useful specialists autonomously without asking permission.
+Delegate only through these functions, never through built-in subagent tools, MCP, delegating skills, or agent CLIs. The only exception is a different mechanism the user explicitly requests in the current request. Consult useful specialists autonomously without asking permission. If none can start, do the work yourself. Specialists share this chat’s project and permission mode. There is no separate sandbox.
 
 ## Brief
 
-Every call starts fresh specialist chats with no earlier context. Make each request complete and self-contained: exact objective, absolute targets, relevant revision or diff, known evidence, constraints, test results, shared artifacts, and changes since any prior consultation. Split mixed requests by role. Keep targets stable while specialists inspect them and disclose later changes. Requests appear in the visible transcript, so include secrets only when authorized.
+Every call starts fresh specialist chats with no earlier context. Make each request complete and self-contained: exact objective, absolute targets, relevant revision or diff, known evidence, constraints, test results, shared artifacts, and changes since any prior consultation. Split mixed requests by role. Give Reporter the chat IDs or absolute transcript file paths. A summary cannot replace the sources. Keep targets stable while specialists inspect them and disclose later changes. Requests appear in the visible transcript, so include secrets only when authorized.
 
 ## Invoke
 
-Pass the request as a raw triple-quoted string. Combine independent consultations in one block, because Garcon runs at most 25 blocks until the next user message:
+Pass the request as a raw triple-quoted string. Combine independent consultations in one block.
 
 ~~~python
 finder(r'''
@@ -83,7 +74,7 @@ Risks: ...
 
 The request cannot contain three single quotes, and no line in it may begin with a Garcon tag. A successful call is silent. A failed call returns a <garcon-script-result> whose effects list any specialist that did start, so inspect it before retrying.
 
-For one Oracle call, pass specs=["opus:high", "sol:high"]. Each starts one reviewer. Use inherit for the calling chat's agent, model and effort, alias or alias:effort, agent:model:effort, or pi:provider:model:effort and opencode:provider:model:variant. agy means antigravity. The effort default omits the effort. Garcon checks the agent, model and effort at each start. If a start fails, check the effects before retrying.
+For one Oracle call, pass specs=["opus:high", "sol:high"]. Each starts one reviewer. Use inherit for the calling chat's agent, model and effort, alias or alias:effort, agent:model:effort, or pi:provider:model:effort and opencode:provider:model:variant. agy means antigravity. The effort default omits the effort. Garcon checks the agent, model and effort at each start.
 
 Use return amp_settings() to see aliases, profiles and this chat's choices. The default profile inherits every role. The other built-in profiles are medium and ultra. For this chat only use return amp_configure(profile="medium") or return amp_configure(roles={"oracle":["opus:high"]}). Selecting a profile clears earlier overrides.
 
@@ -95,9 +86,9 @@ amp_save("profile:" + amp_settings()["default-profile"], {"oracle": ["fable"]})
 
 Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
 
-Under Ask, each start and deletion needs approval. Starting a different agent from this chat’s needs approval for each start. Use at most 14 specialists per consultation and keep the block within 16 calls.
+Under Ask, each start and deletion needs approval. If a specialist uses a different agent from this chat, each start needs approval. Use at most 14 specialists per consultation and keep the block within 16 calls.
 
-If Python fails, call return amp_settings() and check problems. If amp_settings() itself fails, a value may have been edited by hand in the wrong form. The user can inspect Stored data and amp_reset(key) removes the value. Choose another default before resetting the default profile.
+If Python fails, use `return amp_settings()` and check `problems`. If amp_settings() itself fails, a value may have been edited by hand in the wrong form. The user can inspect Stored data and amp_reset(key) removes the value. Choose another default before resetting the default profile.
 
 ## Results
 
@@ -277,7 +268,7 @@ Cite the exact repository, revision, file, and complete logical line range for e
 
 REPORTER = r"""# Reporter
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. This small Python has no print, f-strings, try or imports. Use return for a visible result.
 
 Extract goal-relevant evidence from the Garcon chats named in the request through read-only retrieval.
 
@@ -303,14 +294,14 @@ return outline("<chat-id>")
 return read_rows("<chat-id>", [51, 61, 65])
 ~~~
 
-Pass only ordinals that `outline` listed, at most 15 per block. When the result has `not_read`, request those rows in the next block. `search_transcripts("<words>", filter="id:<chat-id>", snippet_limit=20)` finds ordinals by content, and 20 is its maximum. Add `role="user"` or `role="assistant"` to find what one side wrote. Incomplete index coverage is not proof of absence.
+Pass only ordinals that `outline` listed, at most 15 per block. For other ordinals use read_chat(chat_id, ordinal=number). Each read_rows result clips a message after 24,000 characters and marks it [clipped]. When the result has `not_read`, request those rows in the next block. `search_transcripts("<words>", filter="id:<chat-id>", snippet_limit=20)` finds ordinals by content, and 20 is its maximum. Add `role="user"` or `role="assistant"` to find what one side wrote. Incomplete index coverage is not proof of absence.
 
-Garcon runs at most 25 blocks in this invocation, including the final report. Blocks do not support `try`. For tool calls, tool results and reasoning, use read_chat with include=["tool-calls", "tool-results", "reasoning"].
+For tool calls, tool results and reasoning, use read_chat with include=["tool-calls", "tool-results", "reasoning"].
 
 ## Evidence rules
 
 - Read only what the goal needs. Match detail to the goal and never produce an exhaustive report by default.
-- Cite one Garcon ordinal per bracket: `[#12]` for one chat, `[<chat-id>#12]` for several. Cite only ordinals you read in full.
+- Cite one Garcon ordinal per bracket: `[#12]` for one chat, `[<chat-id>#12]` for several. Cite only ordinals you read in full. For native files, assign source labels in request order and cite lines as [S1:L12-L18].
 - Specialist reports, compaction summaries, and handoff notices are derived. They establish only that a claim was made. Cite the primary entry instead.
 - Preserve chronology, exact identifiers, commands, and errors. Distinguish proposals, attempts, verified results, and unresolved claims.
 - State gaps, truncation, contradictions, and the last ordinal covered for each chat.
@@ -397,6 +388,15 @@ def targets(specs):
     return choices
 
 
+def validate_roles(roles):
+    resolved = {}
+    for role, specs in roles.items():
+        if role not in ROLES:
+            invalid("unknown role: " + role)
+        resolved[role] = targets(specs)
+    return resolved
+
+
 def profile_roles(name):
     if name != str(name) or not name:
         invalid("invalid profile name: " + str(name))
@@ -404,7 +404,7 @@ def profile_roles(name):
     saved = get_preamble_data(key, default={}) if name in PROFILES else get_preamble_data(key)
     roles = PROFILES.get(name, PROFILES["default"]).copy()
     for role, specs in saved.items():
-        if role not in GROUPS:
+        if role not in ROLES:
             invalid("unknown role: " + role)
         roles[role] = specs
     return roles
@@ -418,7 +418,7 @@ def settings():
 
 def role_problem(roles):
     for role, specs in roles.items():
-        if role not in GROUPS:
+        if role not in ROLES:
             return "Unknown role " + role + "."
         if not specs or len(specs) > 14:
             return "Expected 1 to 14 specs for " + role + "."
@@ -472,16 +472,12 @@ def amp_save(key, value):
     elif key.startswith("profile:") and key[8:]:
         if not value:
             invalid("expected roles for " + key)
-        for role, specs in value.items():
-            if role not in GROUPS:
-                invalid("unknown role: " + role)
-            targets(specs)
+        validate_roles(value)
         saved = get_preamble_data(key, default={})
         saved.update(value)
         value = saved
     elif key == "default-profile":
-        for specs in profile_roles(value).values():
-            targets(specs)
+        validate_roles(profile_roles(value))
     else:
         invalid("unknown setting: " + key)
     set_preamble_data(key, value)
@@ -502,9 +498,9 @@ def consult(role, request, specs, protocol):
     chat_data["amp:count"] = number
     ref = "amp-" + role + "-" + str(number)
     turns = []
-    label = TITLES[role] + (" review" if protocol else "")
+    label = ROLES[role]["title"] + (" review" if protocol else "")
     names = " [" + ", ".join(specs) + "]"
-    add_row(request.strip(), title=(label + " request" + names)[:120], color=COLORS[role], markdown=True, collapsible=True)
+    add_row(request.strip(), title=(label + " request" + names)[:120], color=ROLES[role]["color"], markdown=True, collapsible=True)
     for spec in specs:
         title = label + " [" + spec + "] #" + str(number)
         if len(specs) > 1:
@@ -513,12 +509,12 @@ def consult(role, request, specs, protocol):
             protocol + DUTY + (SEND.replace("BATCH_REF", ref) if role == "reporter" else "") + TASK + request,
             title=title[:120],
             ref=ref + "-" + str(len(turns) + 1),
-            preambles=[GROUPS[role]],
+            preambles=[ROLES[role]["group"]],
             script_permissions=REPORTER_RULES if role == "reporter" else {},
             **choices[len(turns)],
         ))
     if role != "reporter":
-        watch_child_turns(turns, ref=ref, title=(label + " response" + names)[:120], color=COLORS[role], collapsible=True)
+        watch_child_turns(turns, ref=ref, title=(label + " response" + names)[:120], color=ROLES[role]["color"], collapsible=True)
     return turns
 
 
@@ -540,7 +536,7 @@ def reporter(request):
 
 def batch(ref):
     parts = ref.split("-")
-    return len(parts) == 3 and parts[0] == "amp" and parts[1] in GROUPS and parts[2].isdigit() and not parts[2].startswith("0")
+    return len(parts) == 3 and parts[0] == "amp" and parts[1] in ROLES and parts[2].isdigit() and not parts[2].startswith("0")
 
 
 def specialists():
@@ -610,7 +606,7 @@ def collect_call(ref, children, left, capacity):
         space -= len(text) * 6
         remaining -= 1
         if len(children) > 1:
-            text = "## " + TITLES[role] + " " + str(position) + "\n\n" + text
+            text = "## " + ROLES[role]["title"] + " " + str(position) + "\n\n" + text
         parts.append(text)
     return collected_result(ref, role, turns, parts, left, capacity - space)
 
@@ -633,8 +629,7 @@ def amp_collect():
     later = []
     capacity = 64000 - 80 * len(calls)
     room = capacity
-    for ref in reversed(list(calls)):
-        children = calls[ref]
+    for ref, children in reversed(list(calls.items())):
         if chat_data.get("amp:collected:" + ref):
             continue
         if any([child["phase"] != "idle" for child in children.values()]):
@@ -650,7 +645,7 @@ def amp_collect():
             later.append(ref)
         else:
             role = ref.split("-")[1]
-            add_row(item["body"], title=(TITLES[role] + " response " + ref)[:120], color=COLORS[role], markdown=True, collapsible=True, idempotency_key=ref)
+            add_row(item["body"], title=(ROLES[role]["title"] + " response " + ref)[:120], color=ROLES[role]["color"], markdown=True, collapsible=True, idempotency_key=ref)
             left -= 1
             reports.append(item["result"])
             room -= size
@@ -675,12 +670,9 @@ def amp_configure(*, profile="", roles={}):
         chat_data["amp:profile"] = profile
         chat_data["amp:roles"] = {}
     overrides = chat_data.get("amp:roles", {})
-    for role, specs in roles.items():
-        if role not in GROUPS:
-            invalid("unknown role: " + role)
-        overrides[role] = specs
+    overrides.update(roles)
     chat_data["amp:roles"] = overrides
-    return {role: targets(specs) for role, specs in settings().items()}
+    return validate_roles(settings())
 
 
 def amp_guide():
@@ -694,7 +686,7 @@ def report(ref):
             reply_parent(
                 '<garcon-amp-result agent="reporter" ref="' + ref + '">\n\n' + message["content"] + "\n\n</garcon-amp-result>",
                 title=("Reporter response " + ref)[:120],
-                color=COLORS["reporter"],
+                color=ROLES["reporter"]["color"],
                 collapsible=True,
             )
             return
