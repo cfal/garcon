@@ -4,10 +4,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import {
-		chatScriptPickerChoice,
-		chatScriptTone,
-	} from '$lib/components/permissions/chat-script-picker';
+	import { chatScriptPickerChoice } from '$lib/components/permissions/chat-script-picker';
 	import type { ScriptPermissions } from '$shared/script-permissions';
 
 	let {
@@ -44,14 +41,10 @@
 	class="group"
 >
 	{#if retryLabel}
-		<span class="grid size-6 shrink-0 place-items-center rounded-md {chatScriptTone.off}">
-			<TriangleAlert class="size-4" aria-hidden="true" />
-		</span>
+		<TriangleAlert class="size-4 text-status-error-foreground" aria-hidden="true" />
 		<span class="min-w-0 flex-1 text-start font-medium wrap-anywhere">{retryLabel}</span>
 	{:else}
-		<span class="grid size-6 shrink-0 place-items-center rounded-md {chatScriptTone[choice]}">
-			<ChatScriptIcon {choice} />
-		</span>
+		<ChatScriptIcon {choice} />
 		<MenuValueLabel label={m.chat_script_picker_label()} value={selection?.summary ?? ''} wrapValue />
 	{/if}
 </DropdownMenuItem>

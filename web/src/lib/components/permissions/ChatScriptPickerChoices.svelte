@@ -2,7 +2,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import * as m from '$lib/paraglide/messages.js';
 	import ChatScriptIcon from './ChatScriptIcon.svelte';
-	import { chatScriptTone, type ChatScriptPickerChoice } from './chat-script-picker';
+	import type { ChatScriptPickerChoice } from './chat-script-picker';
 	import { chatScriptChoiceDescription, chatScriptChoiceLabel } from './chat-script-picker-labels';
 
 	let {
@@ -35,7 +35,7 @@
 		{@const requiresLimits = presetsRequireLimits ? choice !== 'executor' && choice !== 'off' : choice === 'custom'}
 		<button
 			type="button"
-			class="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 {active
+			class="relative flex min-h-12 w-full min-w-0 items-start gap-2 rounded-(--menu-item-radius) py-2 ps-2 pe-8 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 {active
 				? 'bg-accent/60'
 				: ''}"
 			aria-pressed={active}
@@ -43,16 +43,14 @@
 			disabled={disabled || (requiresLimits && !limitsAvailable)}
 			onclick={() => onSelect(choice)}
 		>
-			<span class="grid size-8 shrink-0 place-items-center rounded-md {chatScriptTone[choice]}">
-				<ChatScriptIcon {choice} />
-			</span>
+			<ChatScriptIcon {choice} class="mt-0.5 size-4 shrink-0" />
 			<span class="min-w-0 flex-1">
 				<span class="block text-sm font-medium">{chatScriptChoiceLabel(choice)}</span>
 				<span class="block text-xs wrap-anywhere text-muted-foreground">
 					{chatScriptChoiceDescription(choice)}
 				</span>
 			</span>
-			{#if active}<Check class="size-4 shrink-0 text-foreground" aria-hidden="true" />{/if}
+			{#if active}<Check class="absolute end-2 mt-0.5 size-4" aria-hidden="true" />{/if}
 		</button>
 	{/each}
 </div>

@@ -4,6 +4,7 @@
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import type { ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
+	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import ModelSelectorMenuItem from '$lib/components/model-selector/ModelSelectorMenuItem.svelte';
 	import type {
 		ComposerControlPlacement,
@@ -180,7 +181,7 @@
 				hidden={placement === 'hidden'}
 				data-composer-control={id}
 				data-chat-script-picker={choice}
-				class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+				class="{COMPOSER_SETTING_BUTTON_CLASS} {chatScriptTone[retryLabel ? 'off' : choice]} disabled:cursor-not-allowed aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
 				aria-label={retryLabel ?? selection?.title ?? m.chat_script_picker_label()}
 				title={retryLabel ?? selection?.title ?? m.chat_script_picker_label()}
 				aria-haspopup={retryLabel ? undefined : 'dialog'}
@@ -203,13 +204,9 @@
 				}}
 			>
 				{#if retryLabel}
-					<span class="grid size-6 place-items-center rounded-md {chatScriptTone.off}">
-						<TriangleAlert class="size-4" aria-hidden="true" />
-					</span>
+					<TriangleAlert class="size-4" aria-hidden="true" />
 				{:else}
-					<span class="grid size-6 place-items-center rounded-md {chatScriptTone[choice]}">
-						<ChatScriptIcon {choice} />
-					</span>
+					<ChatScriptIcon {choice} />
 				{/if}
 			</button>
 			<ChatScriptPicker
@@ -272,16 +269,14 @@
 		data-composer-overflow={folded.length ? 'settings' : undefined}
 		title={menuLabel}
 		aria-label={menuLabel}
-		class="inline-flex size-9 shrink-0 items-center justify-center gap-0.5 rounded-lg border focus-visible:ring-2 focus-visible:ring-ring {hiddenBypass?.toneClass ??
+		class="{COMPOSER_SETTING_BUTTON_CLASS} gap-0.5 {hiddenBypass?.toneClass ??
 			(hiddenScriptChoice
-				? 'border-primary/30 bg-primary/10 text-primary'
+				? chatScriptTone[hiddenScriptChoice]
 				: 'border-border bg-background hover:bg-muted')}"
 	>
 		{#if hiddenBypass}<ShieldAlert class="size-4" aria-hidden="true" />{/if}
 		{#if hiddenScriptChoice}
-			<span class="grid size-5 place-items-center rounded {chatScriptTone[hiddenScriptChoice]}">
-				<ChatScriptIcon choice={hiddenScriptChoice} class="size-3.5" />
-			</span>
+			<ChatScriptIcon choice={hiddenScriptChoice} />
 		{/if}
 		{#if !hiddenBypass && !hiddenScriptChoice}<Ellipsis class="size-4" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>

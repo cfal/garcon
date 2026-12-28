@@ -4,6 +4,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as m from '$lib/paraglide/messages.js';
+	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
 	import ChatScriptIcon from './ChatScriptIcon.svelte';
 	import ChatScriptPickerChoices from './ChatScriptPickerChoices.svelte';
@@ -11,7 +12,7 @@
 	import ChatScriptRetryNotice from './ChatScriptRetryNotice.svelte';
 	import {
 		chatScriptPickerChoice,
-			chatScriptTone,
+		chatScriptTone,
 		sameChatScriptPermissions,
 		sameEffectiveScriptPolicy,
 		type ChatScriptPickerChoice,
@@ -168,7 +169,6 @@
 {#snippet heading()}
 	<div class="border-b px-3 py-2.5">
 		<h2 class="text-sm font-semibold">{m.chat_script_picker_label()}</h2>
-		<p class="mt-0.5 text-xs wrap-anywhere text-muted-foreground">{currentLabel}</p>
 		{#if ceiling && !ceiling.enabled}
 			<p role="status" class="mt-1 text-xs wrap-anywhere text-status-warning-muted-foreground">
 				{m.script_permissions_ceiling_off_notice()}
@@ -201,7 +201,7 @@
 	<button
 		bind:this={trigger}
 		type="button"
-		class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+		class="{COMPOSER_SETTING_BUTTON_CLASS} {chatScriptTone[choice]} disabled:cursor-not-allowed"
 		aria-label={currentLabel}
 		title={currentLabel}
 		aria-haspopup="dialog"
@@ -212,9 +212,7 @@
 		{disabled}
 		onclick={() => updateOpen(!pickerOpen)}
 	>
-		<span class="grid size-6 place-items-center rounded-md {chatScriptTone[choice]}">
-			<ChatScriptIcon {choice} />
-		</span>
+		<ChatScriptIcon {choice} />
 	</button>
 {/if}
 

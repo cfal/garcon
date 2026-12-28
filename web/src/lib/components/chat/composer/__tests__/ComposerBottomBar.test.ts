@@ -283,6 +283,26 @@ describe('ComposerBottomBar', () => {
 		expect(props.send.onSend).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		['executor', 'composer-agent-setting'],
+		['off', 'status-error'],
+		['read-only', 'status-info'],
+		['standard', 'status-success'],
+		['privileged', 'status-warning'],
+		[{ rules: {} }, 'tag-indigo'],
+	] as const)('colors the entire Script button with %s selected', async (value, tone) => {
+		const { container } = render(ComposerBottomBar, {
+			...controls(),
+			scriptPermission: { value, resetKey: 'chat-1', onChange: vi.fn() },
+		});
+		await resize(container, 800);
+		const button = screen.getByRole('button', { name: /^Script permissions:/ });
+		expect(button.classList).toContain(`bg-${tone}`);
+		expect(button.classList).toContain(`border-${tone}-border`);
+		expect(button.classList).toContain(`text-${tone}-foreground`);
+		expect(button.firstElementChild?.localName).toBe('svg');
+	});
+
 	it('keeps the live Script picker keyboard reachable after responsive overflow closes', async () => {
 		const onChange = vi.fn();
 		const onRefresh = vi.fn();

@@ -7,6 +7,7 @@ import {
 	type ScriptPreset,
 	type ScriptRules,
 } from '$shared/script-permissions';
+import { COMPOSER_SETTING_TONES } from '$lib/chat/composer/composer-controls';
 import { scriptLimitRules } from '$lib/permissions/script-limit';
 import { clampScriptRules } from '$lib/permissions/script-rule-narrowing';
 
@@ -64,10 +65,10 @@ export function sameEffectiveScriptPolicy(
 }
 
 export const chatScriptTone: Record<ChatScriptPickerChoice, string> = {
-	executor: 'bg-muted text-muted-foreground',
-	off: 'bg-status-error/10 text-status-error-foreground',
-	'read-only': 'bg-status-info/10 text-status-info-foreground',
-	standard: 'bg-status-success/10 text-status-success-foreground',
-	privileged: 'bg-status-warning/15 text-status-warning-foreground',
-	custom: 'bg-secondary text-secondary-foreground',
+	executor: COMPOSER_SETTING_TONES.agent,
+	off: 'bg-status-error text-status-error-foreground border-status-error-border hover:bg-status-error/90',
+	'read-only': COMPOSER_SETTING_TONES.info,
+	standard: COMPOSER_SETTING_TONES.success,
+	privileged: COMPOSER_SETTING_TONES.warning,
+	custom: 'bg-tag-indigo text-tag-indigo-foreground border-tag-indigo-border hover:bg-tag-indigo/80',
 };
