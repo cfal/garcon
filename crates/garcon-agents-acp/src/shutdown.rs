@@ -172,6 +172,13 @@ impl AcpShutdown {
         }
     }
 
+    pub fn stop(&self) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        self.seal();
+        self.terminate_children();
+        let shutdown = self.clone();
+        async move { shutdown.drain().await }
+    }
+
     pub(crate) async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {
         let (retirements, ()) = tokio::join!(self.0.exits.drain(), self.0.pending.wait());
         let mut children: Vec<_> = self

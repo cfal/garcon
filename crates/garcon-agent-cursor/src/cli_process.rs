@@ -14,6 +14,7 @@ use crate::config::CursorConfig;
 const TERMINATION_GRACE: Duration = Duration::from_millis(500);
 const REAP_TIMEOUT: Duration = Duration::from_secs(1);
 
+#[derive(Debug)]
 pub(crate) struct Output {
     pub stdout: String,
     pub stderr: String,

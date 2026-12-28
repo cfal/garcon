@@ -516,10 +516,7 @@ impl AcpAgentRuntime {
             self.retire_session(&session, AcpRetireReason::SessionComplete, false);
         }
         self.0.state.borrow_mut().pending_permissions.clear();
-        let shutdown = self.0.shutdown.clone();
-        shutdown.seal();
-        shutdown.terminate_children();
-        async move { shutdown.drain().await }
+        self.0.shutdown.stop()
     }
 
     pub fn start_purge_timer(&self) {

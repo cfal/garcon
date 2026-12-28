@@ -62,7 +62,7 @@ struct OpenCodeModelCache {
     fetched_at: Option<i64>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct DiscoveryResult {
     models: Vec<OpenCodeModelOption>,
     refreshed: bool,

@@ -103,9 +103,7 @@ wait
                 error.downcast_ref::<std::io::Error>().unwrap().kind(),
                 std::io::ErrorKind::TimedOut
             );
-            shutdown.seal();
-            shutdown.terminate_children();
-            shutdown.drain().await.unwrap();
+            shutdown.stop().await.unwrap();
             wait_for_cursor_exit(leader).await;
             wait_for_cursor_exit(child).await;
         })
@@ -157,9 +155,7 @@ while :; do sleep 1; done
                 error.downcast_ref::<std::io::Error>().unwrap().kind(),
                 std::io::ErrorKind::TimedOut
             );
-            shutdown.seal();
-            shutdown.terminate_children();
-            shutdown.drain().await.unwrap();
+            shutdown.stop().await.unwrap();
             wait_for_cursor_exit(leader).await;
         })
         .await;
