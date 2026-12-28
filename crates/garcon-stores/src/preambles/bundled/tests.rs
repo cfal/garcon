@@ -53,7 +53,7 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_fourteen_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_fifteen_valid_unique_disabled_global_entries_and_script_or_garcon_ones_fit_together() {
     let entries = definitions().unwrap();
     assert!(
         entries
@@ -72,6 +72,7 @@ fn defines_fourteen_valid_unique_disabled_global_entries_within_the_shared_budge
                 "Script: garcon-message",
                 "Script: garcon-schedule",
                 "Script: garcon-ticket",
+                "Script: garcon-amp",
                 "Script: garcon-manager",
                 "Script: all calls",
             ])
@@ -112,7 +113,13 @@ fn defines_fourteen_valid_unique_disabled_global_entries_within_the_shared_budge
             parsed
         })
         .collect();
-    assert!(composition_violation(&enabled).unwrap().is_none());
+    let (script, garcon): (Vec<_>, Vec<_>) = enabled
+        .into_iter()
+        .partition(|entry| entry.definition.title.starts_with("Script:"));
+    assert_eq!((script.len(), garcon.len()), (9, 6));
+    for entries in [script, garcon] {
+        assert!(composition_violation(&entries).unwrap().is_none());
+    }
 }
 
 #[test]

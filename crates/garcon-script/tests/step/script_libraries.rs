@@ -494,3 +494,5 @@ preamble(name="Example", groups={"default":{"exports":[setting]}})"#;
     script.change(|request| request.source = "return setting()".into());
     location(&script, ScriptErrorCode::InvalidArgument, TEAM, 2);
 }
+
+mod builtin_amp;

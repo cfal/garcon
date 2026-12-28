@@ -13,7 +13,7 @@ pub(super) struct BundledPreambleDefinition {
     pub definition: PreambleDefinition,
 }
 
-const PYTHON: [(&str, &str, &str); 7] = [
+const PYTHON: [(&str, &str, &str); 8] = [
     (
         "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
         "Script: garcon-captain",
@@ -43,6 +43,11 @@ const PYTHON: [(&str, &str, &str); 7] = [
         "b8d27419-1996-4e4a-a339-598a0c5aae78",
         "Script: garcon-ticket",
         include_str!("garcon-ticket.py"),
+    ),
+    (
+        "93741e2a-fc84-47c3-a3d6-7cb9851919ad",
+        "Script: garcon-amp",
+        include_str!("garcon-amp.py"),
     ),
     (
         "02c4ff52-571d-437e-b0ce-9785b0f5918d",

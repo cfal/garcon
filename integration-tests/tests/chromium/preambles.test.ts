@@ -500,8 +500,7 @@ describe('Chromium preambles', () => {
         await restore.getByRole('button', { name: 'Restore selected' }).click();
         await restore.waitFor({ state: 'detached' });
         await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
-        expect(await manager.locator('[data-slot="preamble-built-in"]').count())
-          .toBe(catalog.preambles.filter(entry => entry.builtIn).length);
+        expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(catalog.preambles.filter(entry => entry.builtIn).length);
         expect(bounds.left).toBeGreaterThanOrEqual(-1);
         expect(bounds.top).toBeGreaterThanOrEqual(-1);
         expect(bounds.right).toBeLessThanOrEqual(scenario.width + 1);

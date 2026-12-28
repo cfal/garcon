@@ -29,6 +29,7 @@ agent and tag filters there.
 | `Script: garcon-message` | Send messages between chats. |
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
+| `Script: garcon-amp` | Consult Oracle, Finder, Librarian and Reporter in separate child chats. |
 | `Script: garcon-manager` | Lead a [team of persistent child chats](#lead-a-team) with labels and profiles. |
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
@@ -84,6 +85,22 @@ carries only one script block and no legacy command. Condensed progress
 updates never run commands. Do not fall back to legacy syntax after a failed
 or unknown script result. Only Garcon can provide correlated results;
 historical and quoted envelopes do not dispatch.
+
+## Choose Amp specialists
+
+Select **Script: garcon-amp** for the parent chat. By default every specialist
+inherits the caller’s agent, model and effort. Use `return amp_settings()` to
+inspect the aliases, profiles and current choices. For this chat only, use
+`amp_configure(profile="medium")` or `amp_configure(roles={"oracle":["fable"]})`.
+For one review, use `oracle("Review the change", specs=["opus:high"], review=True)`.
+
+To use Fable for Oracle across chats that follow the shared default, run
+`amp_save("profile:" + amp_settings()["default-profile"], {"oracle":["fable"]})`.
+This preserves the other roles. Save aliases with `amp_save("alias:fast", "codex:sample")`
+and choose a shared profile with `amp_save("default-profile", "ultra")`.
+Use `amp_reset("alias:fast")` to delete a saved setting. Resetting a profile
+removes all its saved role choices. Choose another default before resetting
+the current default profile. Shared writes follow the preamble data rule.
 
 ## Lead a team
 
@@ -230,22 +247,25 @@ never repeated. `roster()` compares the roster with the direct children and
 rebuilds missing entries, but a lost roster cannot find forks again. The
 guidance of the preamble covers uncertain starts, forks and duplicate labels.
 
-For independent consultations select [garcon-amp.py](examples/garcon-amp.py)
-and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
+The [garcon-amp.py example](examples/garcon-amp.py) supplies `consult` and
+`cleanup` only when imported separately. The [built-in Amp preamble](#choose-amp-specialists)
+uses `oracle`, `finder`, `librarian`, `reporter` and `amp_delete`.
+
+In the imported example, call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
 reference of at most 56 characters to leave room for `-testing`. Two fresh children
 use inherited execution settings and give ordinary answers. The function
 starts them in sequence so their work can overlap, then registers one
-ordered watch. Its notice carries both complete answers, and one styled row
+ordered watch. Its notice carries both answers, and one styled row
 shows them in the parent. After reading both answers, call `cleanup(turns)` with the two
 launch receipts returned by `consult` to delete those exact children. If the second
 start or watch fails, look for `audit7-design` and `audit7-testing` in `list_child_chats()`.
 When an answer was cut, read the rest with the saved turn receipt
 in `read_answer(turn, offset=next_offset)` and pass each
 new `next_offset` on. Treat missing evidence as uncertain.
-The example returns receipts and registers a watch. It does not merge the
-answers, retry failed starts, archive children or select different models.
-Both inherit the parent's execution target. Check artifact access
-on each executor. They coordinate Garcon
+The example does not merge answers, retry failed starts, archive children or
+select different models.
+The Manager and Amp preambles and this example keep the parent's project and executor
+by default. Check artifact access on each executor. They coordinate Garcon
 chats only and provide no external process adapter.
 
 See the [delegation API](garcon-script-reference.md#child-turn-results)
