@@ -45,6 +45,11 @@ pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, serde_json
             "Script: garcon-ticket",
             include_str!("garcon-ticket.py"),
         ),
+        python_definition(
+            "93741e2a-fc84-47c3-a3d6-7cb9851919ad",
+            "Script: garcon-amp",
+            include_str!("garcon-amp.py"),
+        ),
     ]);
     definitions.push(script_definition());
     Ok(definitions)
@@ -115,6 +120,7 @@ pub(super) fn is_shipped_id(id: &str) -> bool {
             | "c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e"
             | "0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41"
             | "b8d27419-1996-4e4a-a339-598a0c5aae78"
+            | "93741e2a-fc84-47c3-a3d6-7cb9851919ad"
     )
 }
 
@@ -141,6 +147,9 @@ pub(super) fn shipped_definition(id: &str) -> Option<BundledPreambleDefinition> 
         ),
         "b8d27419-1996-4e4a-a339-598a0c5aae78" => {
             ("Script: garcon-ticket", include_str!("garcon-ticket.py"))
+        }
+        "93741e2a-fc84-47c3-a3d6-7cb9851919ad" => {
+            ("Script: garcon-amp", include_str!("garcon-amp.py"))
         }
         _ if is_shipped_id(id) => {
             let definitions: Vec<BundledPreambleDefinition> =

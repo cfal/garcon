@@ -602,3 +602,39 @@ test('unreadable data before a write approval is reported as unavailable', async
     expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_UNAVAILABLE' } });
   }, { prepareControllerWorkspace: prepareSharedWrites });
 }, 60_000);
+
+test('installed Amp watches and deletes specialists with inherited and stored settings', async () => {
+  await withIntegrationFixture('script-amp', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const snapshot = await client.get<PreamblesSnapshot>(catalog);
+    const amp = snapshot.preambles.find(entry => entry.title === 'Script: garcon-amp');
+    if (!amp) throw new Error('Missing built-in Amp preamble');
+    const parent = fixture.newChatId();
+    const run = scripts(fixture, parent);
+    for (const number of [1, 2]) {
+      if (number === 2) {
+        const save = 'amp_save("profile:medium", {"finder":["inherit"]})\nreturn amp_configure(profile="medium")';
+        const saved = await run(save, undefined, workflowDecision(client, parent));
+        expect(saved.result).toMatchObject({ status: 'ok', value: { finder: [{}], oracle: [{ model: 'opus' }] } });
+      }
+      const prompt = 'Synthetic search ' + number;
+      const child = openAi.holdNext({ matchesLastUserText: text => text.endsWith(prompt) });
+      const launch = await run('return finder("' + prompt + '")', number === 1 ? [amp.id] : undefined);
+      expect(launch.result.status).toBe('ok');
+      const [{ chat_id }] = launch.result.value as [{ chat_id: string }];
+      await withTimeout(child.received, 15_000, () => 'Missing Finder request');
+      const notice = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      expect(child.releaseText('Synthetic match')).toBe(true);
+      const received = await withTimeout(notice.received, 15_000, () => 'Missing Finder result');
+      const ref = 'amp-finder-' + number;
+      expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+        status: 'ok', value: { ref, turns: [{ chat_id, status: 'completed', text: 'Synthetic match' }] },
+      });
+      const cursor = client.markEvents();
+      expect(notice.releaseText('Received')).toBe(true);
+      await client.waitForTurnTerminal(parent, undefined, { afterIndex: cursor });
+      expect((await run('amp_delete("' + ref + '")\nreturn True')).result.status).toBe('ok');
+      expect((await client.listChats()).sessions.some(chat => chat.id === chat_id)).toBe(false);
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask', delete_child_chat: 'allow' }) });
+}, 90_000);

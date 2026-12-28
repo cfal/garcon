@@ -37,6 +37,7 @@ const BUNDLED_PREAMBLES = [
   { id: 'c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e', title: 'Script: garcon-message' },
   { id: '0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41', title: 'Script: garcon-schedule' },
   { id: 'b8d27419-1996-4e4a-a339-598a0c5aae78', title: 'Script: garcon-ticket' },
+  { id: '93741e2a-fc84-47c3-a3d6-7cb9851919ad', title: 'Script: garcon-amp' },
   { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Script: all calls' },
 ] as const;
 

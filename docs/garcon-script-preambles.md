@@ -29,6 +29,7 @@ agent and tag filters there.
 | `Script: garcon-message` | Send messages between chats. |
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
+| `Script: garcon-amp` | Consult Oracle, Finder, Librarian and Reporter in separate child chats. |
 
 Shipped entries have a **Built in** mark and follow the installed Garcon
 version. Editing the title, text or Python source turns the entry into your
@@ -73,6 +74,21 @@ carries only one script block and no legacy command. Condensed progress
 updates never run commands. Do not fall back to legacy syntax after a failed
 or unknown script result. Only Garcon can provide correlated results;
 historical and quoted envelopes do not dispatch.
+
+## Choose Amp specialists
+
+Select **Script: garcon-amp** for the parent chat. By default every specialist
+inherits the caller’s agent, model and effort. Use `return amp_settings()` to
+inspect the aliases, profiles and current choices. For this chat only, use
+`amp_configure(profile="medium")` or `amp_configure(roles={"oracle":["fable"]})`.
+For one review, use `oracle("Review the change", specs=["opus:high"], review=True)`.
+
+To use Fable for Oracle across chats that follow the shared default, run
+`amp_save("profile:" + amp_settings()["default-profile"], {"oracle":["fable"]})`.
+This preserves the other roles. Save aliases with `amp_save("alias:fast", "claude:sonnet")`
+and choose a shared profile with `amp_save("default-profile", "ultra")`.
+Use `amp_reset("alias:fast")` to delete a saved setting. Resetting a profile
+removes all its saved role choices. Shared writes follow the preamble data rule.
 
 ## Try a team
 
