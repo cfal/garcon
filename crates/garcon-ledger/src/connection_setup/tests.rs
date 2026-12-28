@@ -22,25 +22,62 @@ impl OpenObserver for Reports {
     }
 }
 
+#[derive(Default)]
+struct WalBoundary {
+    sizes: Vec<u64>,
+    block: bool,
+}
+
+impl OpenObserver for WalBoundary {
+    fn around_open_io(
+        &mut self,
+        db: &Connection,
+        run: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<()> {
+        assert!(db.is_autocommit());
+        self.sizes
+            .push(Path::new(db.path().unwrap()).metadata().unwrap().len());
+        if self.block {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        run()
+    }
+
+    fn slow_open(&mut self, _: &str) {}
+}
+
 #[test]
-fn fresh_file_defers_header_until_wal() {
-    let root = tempfile::tempdir().unwrap();
-    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
-    let directory = ensure_ledger_chat_directory(&root_path, "fresh").unwrap();
-    let path = Path::new(&directory).join(crate::directories::V4_LEDGER_FILENAME);
-    let mut db = Connection::open(&path).unwrap();
-    prepare_empty_ledger(&mut db).unwrap();
-    assert!(db.is_autocommit());
-    assert_eq!(path.metadata().unwrap().len(), 0);
-    db.close().unwrap();
-    let retry = open_connection(
-        &root_path,
-        "fresh",
-        LedgerSynchronous::Full,
-        &HashSet::new(),
-    )
-    .unwrap();
-    assert!(ledger_v4::reclaims_free_pages(&retry.db).unwrap());
+fn fresh_open_defers_header_until_wal() {
+    for synchronous in [LedgerSynchronous::Normal, LedgerSynchronous::Full] {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+        let mut observer = WalBoundary {
+            block: true,
+            ..Default::default()
+        };
+        assert!(
+            open_connection_observed(
+                &root_path,
+                "fresh",
+                synchronous,
+                &HashSet::new(),
+                &mut observer,
+            )
+            .is_err()
+        );
+        assert_eq!(observer.sizes, [0]);
+        observer.block = false;
+        let retry = open_connection_observed(
+            &root_path,
+            "fresh",
+            synchronous,
+            &HashSet::new(),
+            &mut observer,
+        )
+        .unwrap();
+        assert_eq!(observer.sizes, [0, 0]);
+        assert!(ledger_v4::reclaims_free_pages(&retry.db).unwrap());
+    }
 }
 
 #[test]
