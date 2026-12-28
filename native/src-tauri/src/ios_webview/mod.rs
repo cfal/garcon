@@ -69,7 +69,6 @@ pub(crate) const POINTER_POLICY_MESSAGE_HANDLER: &str = "garconPointerPolicy";
 const STEER_EVENT: &str = "window.dispatchEvent(new CustomEvent('garcon-native-key', { detail: { action: 'steer-or-submit' } }));";
 
 static STEER_METHOD: OnceLock<()> = OnceLock::new();
-
 static WINDOW_METHOD: OnceLock<()> = OnceLock::new();
 static MENU_SUPERCLASS: OnceLock<&'static AnyClass> = OnceLock::new();
 
@@ -92,7 +91,6 @@ struct IosWindowState {
 }
 
 thread_local! {
-
     static EVICTED_WINDOWS: RefCell<HashMap<String, Retained<UIWindow>>> = RefCell::default();
     static WINDOWS: RefCell<HashMap<String, Rc<IosWindowState>>> = RefCell::default();
     static KEYBOARD_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
@@ -107,7 +105,7 @@ pub(crate) fn bridge_script(dev_url: Option<&Url>, can_close_window: bool) -> St
     let dev_origin = serde_json::to_string(&dev_origin).unwrap_or_else(|_| "null".into());
     format!(
         "{}(false, true, {dev_origin}, {can_close_window});",
-        include_str!("../bridge.js")
+        include_str!("../../bridge.js")
     )
 }
 
@@ -152,7 +150,6 @@ pub(crate) fn install(
             epoch: NEXT.fetch_add(1, Ordering::Relaxed),
             view: webview,
             controller,
-
             remote_document: Cell::default(),
             keyboard_env: Cell::default(),
             pointer_passthrough_rects: RefCell::default(),

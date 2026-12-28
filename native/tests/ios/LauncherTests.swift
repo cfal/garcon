@@ -88,7 +88,8 @@ final class LauncherTests: XCTestCase {
             XCTAssertTrue(dismiss.waitForNonExistence(timeout: 15))
             let close = app.buttons["Close window"]
             waitForEnabled(close, timeout: 15)
-            XCTAssertTrue(close.isHittable)
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: close)
+            XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 15), .completed)
             close.tap()
         }
         waitForEnabled(submit, timeout: 15)

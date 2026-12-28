@@ -137,9 +137,10 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('20.0 / 255.0');
   expect(ios).toContain('parent.setBackgroundColor');
   expect(ios).not.toContain('contentInsetAdjustmentBehavior');
-  expect(body('handle_navigation')).toContain('current_webview_url');
+  expect(read(root + 'mod.rs')).toContain('include_str!("../../bridge.js")');
+  expect(body('handle_navigation')).toMatch(/if (?:crate::platform::)?is_local_launcher_url\([^)]*\)\s*\{\s*None\s*\}\s*else\s*\{\s*current_webview_url\(/);
   const termination = body('handle_content_process_terminate');
-  expect(termination).toContain('ReloadActive');
+  expect(termination).toMatch(/set_steer_shortcut_active\(ctx, false\)[\s\S]*ReloadActive[\s\S]*defer_main\(/);
   expect(termination).toContain('termination_recovery_is_current');
   expect(termination).not.toContain('emit_chooser_update');
   expect(termination).not.toContain('.url()');

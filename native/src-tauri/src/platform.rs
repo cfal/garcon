@@ -3,8 +3,11 @@ use url::Url;
 
 #[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const CLOSE_WINDOW_REQUEST: &str = "garcon-host://close-window/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const CHOOSER_REQUEST: &str = "garcon-host://switch-server/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const RELOAD_REQUEST: &str = "garcon-host://reload-server/";
+#[cfg(any(desktop, target_os = "ios", test))]
 pub(crate) const READY_REQUEST: &str = "garcon-host://page-ready/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

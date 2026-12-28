@@ -5,7 +5,6 @@ pub(crate) fn handle_navigation(app: &AppHandle, label: &str, url: &Url) -> bool
         return crate::platform::is_local_launcher_url(url, dev_url);
     };
     let ctx = &*context;
-
     let current = if crate::platform::is_local_launcher_url(url, dev_url) {
         None
     } else {
@@ -70,7 +69,7 @@ pub(super) fn return_in_place(ctx: &IosWindowState, app: &AppHandle) {
     let Ok(mut host) = ctx.lock() else { return };
     if host.stage_chooser_return().is_none() {
         return;
-    };
+    }
     let Some(capture) = host.active_capture() else {
         return;
     };

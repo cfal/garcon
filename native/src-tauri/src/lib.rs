@@ -132,7 +132,6 @@ fn create_main_window(
     let navigation_app = app.clone();
     #[cfg(target_os = "ios")]
     let page_load_app = app.clone();
-
     let chooser =
         WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into())).title("Garcon");
     #[cfg(target_os = "ios")]

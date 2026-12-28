@@ -1,5 +1,7 @@
+#[cfg(any(desktop, target_os = "ios", test))]
+use crate::connection::ConnectionTarget;
 use crate::{
-    connection::{ConnectionAttempt, ConnectionStatus, ConnectionTarget},
+    connection::{ConnectionAttempt, ConnectionStatus},
     deployment::Deployment,
     platform::ConnectionMode,
     selection::{SavedServer, ServerSelection},
@@ -19,6 +21,7 @@ pub(crate) fn parse_background_color(value: &str) -> Option<[u8; 3]> {
     Some([red, green, blue])
 }
 
+#[cfg(any(desktop, target_os = "ios"))]
 pub(crate) const CHOOSER_UPDATE_EVENT: &str = "garcon-chooser-update";
 
 #[cfg(any(target_os = "ios", test))]
@@ -75,6 +78,7 @@ pub(crate) struct ServerChoices {
 pub(crate) struct ServerWindow {
     pub deployment: Deployment,
     pub name: Option<String>,
+    #[cfg(any(desktop, test))]
     pub titlebar_hidden: bool,
 }
 
@@ -85,6 +89,7 @@ impl ServerWindow {
             .unwrap_or_else(|| self.deployment.url().host_str().unwrap_or("Garcon"))
     }
 
+    #[cfg(any(desktop, test))]
     pub(crate) fn title(&self) -> String {
         format!("{} \u{2014} Garcon", self.display_name())
     }
@@ -143,12 +148,14 @@ pub(crate) struct WindowState {
     #[cfg(any(target_os = "ios", test))]
     pub termination_history: Option<std::time::Instant>,
     pub generation: u64,
+    #[cfg(any(desktop, target_os = "ios", test))]
     next_window_id: u64,
     pub windows: BTreeMap<u64, ServerWindow>,
     pub chooser_source: Option<u64>,
     pub focused_window: Option<u64>,
     pub attempt: Option<ConnectionAttempt>,
     pub chooser_open: bool,
+    #[cfg(any(desktop, test))]
     pub chooser_focused: bool,
     #[cfg(any(target_os = "ios", test))]
     pub chooser_return_pending: bool,
@@ -201,7 +208,7 @@ impl Switcher {
         self.desktop
             .choices_for(self.selection.as_ref().map_err(Clone::clone)?, mode)
     }
-    #[cfg(any(not(target_os = "ios"), test))]
+    #[cfg(any(desktop, test))]
     pub(crate) fn begin(
         &mut self,
         generation: u64,
@@ -320,6 +327,7 @@ impl WindowState {
         self.chooser_source = None;
         self.focused_window = None;
         self.chooser_open = true;
+        #[cfg(any(desktop, test))]
         self.chooser_focused = false;
         self.chooser_return_pending = false;
         self.clear_ios_navigation_state();
@@ -810,6 +818,7 @@ impl WindowState {
         Ok(())
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     fn begin_for(
         &mut self,
         selection: &mut Result<ServerSelection, String>,
@@ -825,6 +834,7 @@ impl WindowState {
         let url = deployment.url().clone();
         Ok(self.start_named_attempt(deployment, name, url))
     }
+    #[cfg(any(desktop, target_os = "ios", test))]
     fn start_named_attempt(
         &mut self,
         deployment: Deployment,
@@ -836,14 +846,17 @@ impl WindowState {
                 server: ServerWindow {
                     deployment,
                     name,
+                    #[cfg(any(desktop, test))]
                     titlebar_hidden: false,
                 },
                 url,
+                #[cfg(any(desktop, test))]
                 placement: None,
             },
             None,
         )
     }
+    #[cfg(any(desktop, test))]
     pub(crate) fn begin_reload(
         &mut self,
         source: u64,
@@ -863,6 +876,7 @@ impl WindowState {
         Ok(self.start_attempt(target, Some(source)))
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     fn start_attempt(&mut self, target: ConnectionTarget, source: Option<u64>) -> u64 {
         self.next_window_id += 1;
         let id = self.next_window_id;
@@ -879,6 +893,7 @@ impl WindowState {
         id
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn attempt(&self, id: u64) -> Result<&ConnectionAttempt, String> {
         self.attempt
             .as_ref()
@@ -886,10 +901,12 @@ impl WindowState {
             .ok_or_else(|| "The connection attempt changed.".into())
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn attempt_mut(&mut self, id: u64) -> Option<&mut ConnectionAttempt> {
         self.attempt.as_mut().filter(|attempt| attempt.id == id)
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn cancel_attempt(&mut self, id: u64) -> Result<(), String> {
         self.attempt(id)?;
         self.attempt = None;
@@ -905,6 +922,7 @@ impl WindowState {
         Ok(())
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn retry_attempt(&mut self, id: u64) -> Result<u64, String> {
         let attempt = self.attempt(id)?;
         if !attempt.can_retry() {
@@ -916,6 +934,7 @@ impl WindowState {
         Ok(self.start_attempt(target, source))
     }
 
+    #[cfg(any(desktop, target_os = "ios", test))]
     pub(crate) fn complete_attempt(&mut self, id: u64) -> Result<Option<u64>, String> {
         let source = self.attempt(id)?.source;
         self.attempt = None;
@@ -926,12 +945,14 @@ impl WindowState {
         Ok(source)
     }
 
+    #[cfg(any(desktop, test))]
     pub(crate) fn allows_navigation(&self, id: u64, destination: &url::Url) -> bool {
         self.windows
             .get(&id)
             .is_some_and(|window| window.deployment.allows(destination))
     }
 
+    #[cfg(any(desktop, test))]
     pub(crate) fn request_chooser(&mut self, source: Option<u64>) -> bool {
         if self.attempt.is_some()
             || self.chooser_open
@@ -955,6 +976,7 @@ impl WindowState {
             .chain(self.windows.keys().rev().copied())
             .find(|id| self.is_live_window(*id))
     }
+    #[cfg(any(desktop, test))]
     pub(crate) fn retire(&mut self, id: u64) -> bool {
         if self.windows.remove(&id).is_none() {
             return false;
@@ -1063,6 +1085,15 @@ impl Switcher {
             .min_by_key(|id| self.ios_windows[*id].scene_id != chooser.opened_from)
             .cloned()
     }
+    fn can_cancel_ios_chooser(&self, label: &str, multiple: bool) -> bool {
+        multiple
+            && self.ios_windows.get(label).is_some_and(|w| {
+                w.attached()
+                    && w.chooser_open
+                    && w.active_deployment().is_none()
+                    && self.has_other_attached_window(label)
+            })
+    }
     pub(crate) fn begin_ios_chooser_cancel(
         &mut self,
         label: &str,
@@ -1072,12 +1103,7 @@ impl Switcher {
         self.selection.as_ref().map_err(Clone::clone)?;
         let w = self.ios_windows.get(label).ok_or("Window closed.")?;
         w.check_generation(generation)?;
-        if !(multiple
-            && w.attached()
-            && self.has_other_attached_window(label)
-            && w.chooser_open
-            && w.active_deployment().is_none())
-        {
+        if !self.can_cancel_ios_chooser(label, multiple) {
             return Err("The single server window cannot be cancelled.".into());
         }
         let w = self.ios_windows.get_mut(label).ok_or("Window closed.")?;
@@ -1091,11 +1117,7 @@ impl Switcher {
             self.selection.as_ref().map_err(Clone::clone)?,
             ConnectionMode::SingleWebview,
         )?;
-        choices.can_cancel = multiple
-            && window.attached()
-            && self.has_other_attached_window(label)
-            && window.chooser_open
-            && window.active_deployment().is_none();
+        choices.can_cancel = self.can_cancel_ios_chooser(label, multiple);
         Ok(choices)
     }
     pub(crate) fn begin_ios(
@@ -1279,6 +1301,12 @@ mod tests {
                     .is_none()
             );
         }
+        host.register_ios_window("sibling", Some("two".into()));
+        host.begin_ios_chooser_cancel("ios-2", 0, true).unwrap();
+        assert!(host.ios_windows["ios-2"].closing);
+        assert!(!host.ios_choices("ios-2", true).unwrap().can_cancel);
+        assert!(host.begin_ios_restore("ios-2", "one", None).is_none());
+        host.rollback_ios_close("ios-2");
         let (id, target, generation) = host.begin_ios_restore("ios-2", "one", None).unwrap();
         assert_eq!(target, chat);
         let w = host.ios_windows.get_mut("ios-2").unwrap();
@@ -1396,6 +1424,26 @@ mod tests {
         drop(host);
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn closing_remote_does_not_reload_after_content_termination() {
+        let (mut host, dir) = fixture("closing-termination");
+        host.register_ios_window("main", Some("one".into()));
+        host.register_ios_window("other", Some("two".into()));
+        let deployment = Deployment::parse("https://a.test/").unwrap();
+        host.begin_ios("main", 0, deployment.clone(), None, None)
+            .unwrap();
+        host.commit_ios_page("main", deployment.url(), None)
+            .unwrap();
+        assert!(host.begin_ios_close("main"));
+        assert!(host.ios_windows["main"].closing);
+        assert!(matches!(
+            host.handle_ios_content_process_terminate("main", std::time::Instant::now()),
+            Some(Termination::ReturnToLauncher { .. })
+        ));
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn ios_termination_reloads_only_valid_spa_snapshots_and_preserves_scene_on_failure() {
         let (mut host, dir) = fixture("termination-route");

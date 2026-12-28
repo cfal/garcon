@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{Manager, WebviewWindow};
 
 pub(crate) type Host = Mutex<Switcher>;
-#[cfg(target_os = "ios")]
+#[cfg(any(desktop, target_os = "ios"))]
 pub(crate) fn emit_chooser_update(window: &WebviewWindow) {
     let _ = window.eval(format!(
         "window.dispatchEvent(new Event('{}'));",

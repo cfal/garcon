@@ -394,7 +394,6 @@ pub(super) fn set_steer_shortcut_active(ctx: &IosWindowState, active: bool) {
     let Some(command) = ctx.steer_command.borrow().clone() else {
         return;
     };
-
     let controller = &ctx.controller;
     if active {
         controller.addKeyCommand(&command);
