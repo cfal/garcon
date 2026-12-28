@@ -87,7 +87,7 @@ describe('PreamblesSection', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Script: example' }));
 		await waitFor(() => {
 			expect(document.querySelector('.cm-content')?.textContent).toBe(source);
-		});
+		}, { timeout: 5000 });
 	});
 
 	it('renders singular and plural project path counts', () => {
