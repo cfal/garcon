@@ -19,10 +19,9 @@ may submit while its catalog is unvalidated only when the executor has a real
 ready inventory snapshot and its in-memory catalog retains hydrated agent
 metadata. The metadata supplies execution policy, steering, and attachment
 capabilities; the optimistic pre-inventory Local fallback and a truly cold-empty
-catalog do not qualify. Native queue-owner inheritance retains its existing
-admission behavior; inherited custom-provider selections still require
-validation. File links report executor unavailability rather than silently doing
-nothing or opening Local.
+catalog do not qualify. Queue-owner inheritance retains its existing admission
+behavior, including for custom-provider selections. File links report executor
+unavailability rather than silently doing nothing or opening Local.
 
 Predecessor: [Executor Interfaces](./interface.md), the historical provider-remoting design. The current [transcript-ledger-v5 design](../transcript-ledger-v5-design.md) remains authoritative for transcript ownership, interruption, handoff, and manual Reload. This document extends execution selection to multiple executors; it does not replace those lifecycle rules.
 

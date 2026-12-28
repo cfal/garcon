@@ -381,7 +381,7 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 	for (const call of [persist, suspend, resume, invalidate, refresh, identity]) expect(call).not.toHaveBeenCalled();
 });
 
-it('refreshes on connection and reconciles executor snapshots without refreshing unchanged lists', async () => {
+it('joins initial boot recovery and reconciles executor snapshots on a subsequent reconnect', async () => {
 	const socket = openPushFixture();
 	const permissions = vi.spyOn(BrowserNotificationsRouter.prototype, 'releasePermissions');
 	const providers = vi.spyOn(ApiProvidersStore.prototype, 'reconcileOnReconnect');
@@ -389,14 +389,20 @@ it('refreshes on connection and reconciles executor snapshots without refreshing
 	const remote = vi.spyOn(RemoteSettingsStore.prototype, 'refreshLatest');
 	const reconcile = vi.spyOn(ModelCatalogStore.prototype, 'reconcileExecutors');
 	const refresh = vi.spyOn(ChatSessionsStore.prototype, 'quietRefreshChats');
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
 	try {
 		const view = boot();
 		expect(providers).not.toHaveBeenCalled();
 		socket.open();
 		flushSync();
+		expect(providers).not.toHaveBeenCalled();
+		expect(stale).not.toHaveBeenCalled();
+		expect(remote).toHaveBeenCalledOnce();
+		clock.mockReturnValue(2_000);
+		socket.open();
+		flushSync();
 		expect(providers).toHaveBeenCalledOnce();
 		expect(stale).toHaveBeenCalledOnce();
-		expect(remote).toHaveBeenCalledOnce();
 		const local = new ExecutorsStore().executors;
 		const send = (executors: typeof local) => {
 			socket.send({ type: 'executors-changed', executors });

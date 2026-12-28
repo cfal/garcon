@@ -33,8 +33,12 @@ export function resolveSubmissionSelection(
 	commandTarget: SubmissionReadinessInput['commandTarget'],
 	startup?: SubmissionSelection,
 ): SubmissionSelection {
-	if (chat.status === 'draft' && startup) return startup;
-	return commandTarget === 'executor' || !displayed ? chat : displayed;
+	const selection = chat.status === 'draft' && startup
+		? startup
+		: commandTarget === 'executor' || !displayed
+			? chat
+			: displayed;
+	return { ...selection, projectPath: selection.projectPath || chat.projectPath };
 }
 
 type BlockReason =
@@ -65,7 +69,7 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 			input.commandTarget !== null ||
 			changesOwner ||
 			Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
-		if (requiresValidatedCatalog || !input.inheritsQueuedOwner) {
+		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
 			if (!input.catalogValidated) {
 				if (requiresValidatedCatalog || !input.executorHasSnapshot || !input.agentAvailable) {

@@ -151,6 +151,9 @@
 		get isRefreshing() {
 			return catalogRefreshing;
 		},
+		get version() {
+			return catalogEmpty ? 1 : 0;
+		},
 		forceRefresh: async () => onRetryCatalog(),
 		getSelectableAgents: () => catalogEmpty ? [] : selectableAgents,
 		getAgent: (agentId: string) => ({
