@@ -51,7 +51,7 @@ const PYTHON: [(&str, &str, &str); 8] = [
     ),
     (
         "02c4ff52-571d-437e-b0ce-9785b0f5918d",
-        "Script: garcon-manager",
+        "garcon-manager",
         include_str!("garcon-manager.py"),
     ),
 ];
