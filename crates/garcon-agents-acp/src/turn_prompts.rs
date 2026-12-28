@@ -34,9 +34,14 @@ type Drained = Shared<LocalBoxFuture<'static, DrainResult>>;
 type SteerSlot = Shared<LocalBoxFuture<'static, ()>>;
 type BoundaryCallback = Rc<dyn Fn(AcpPromptBoundary<'_>) -> ExecutorResult<()>>;
 
-pub struct AcpPromptBoundary<'a> {
-    pub failure: Option<&'a str>,
-    pub succeeded: bool,
+pub enum AcpPromptBoundary<'a> {
+    Terminal {
+        failure: Option<&'a str>,
+        succeeded: bool,
+    },
+    Provisional,
+    Superseded,
+    RefusedAfterPredecessor,
 }
 
 pub struct AcpTurnPromptEvents {
@@ -505,7 +510,7 @@ impl AcpTurnPrompts {
             return Ok(());
         }
         self.0.state.borrow_mut().failure = Some(failure.clone());
-        (self.0.events.on_boundary)(AcpPromptBoundary {
+        (self.0.events.on_boundary)(AcpPromptBoundary::Terminal {
             failure: Some(&failure),
             succeeded: false,
         })
@@ -576,7 +581,7 @@ impl AcpTurnPrompts {
                     return Ok(unconfirmed(UNCONFIRMED));
                 }
                 let succeeded = self.0.state.borrow().completed_prompt(reply);
-                (self.0.events.on_boundary)(AcpPromptBoundary {
+                (self.0.events.on_boundary)(AcpPromptBoundary::Terminal {
                     failure: None,
                     succeeded,
                 })?;
@@ -637,10 +642,13 @@ impl AcpTurnPrompts {
     ) -> ExecutorResult<AgentSteerResult> {
         let steering = self.0.events.steering.as_deref();
         if let AcpReply::Error(error) = reply
-            && at_send.is_some_and(|overlap| !overlap.submitted())
+            && let Some(at_send) = at_send.filter(|overlap| !overlap.submitted())
             && let Some(rpc) = as_rpc_error(error)
             && let Some(reason) = steering.and_then(|steering| steering.rejection_reason(rpc))
         {
+            if at_send.predecessor_ended.get() {
+                (self.0.events.on_boundary)(AcpPromptBoundary::RefusedAfterPredecessor)?;
+            }
             return Ok(AgentSteerResult::Rejected {
                 reason,
                 message: rpc.to_string(),
@@ -659,22 +667,28 @@ impl AcpTurnPrompts {
             }
             _ => AcpPredecessorOutcome::Inconclusive,
         };
-        if predecessor != AcpPredecessorOutcome::Superseded {
-            let state = self.0.state.borrow();
-            let publishes_boundary = successor.is_none() || !state.open.is_empty() || has_error;
-            let boundary_error = if state.failure.is_none() {
-                error.as_deref()
-            } else {
-                None
-            };
-            let succeeded = !has_error && state.completed_prompt(reply);
-            drop(state);
-            if publishes_boundary {
-                (self.0.events.on_boundary)(AcpPromptBoundary {
+        let state = self.0.state.borrow();
+        let publishes_boundary = predecessor == AcpPredecessorOutcome::Superseded
+            || successor.is_none()
+            || !state.open.is_empty()
+            || has_error;
+        let boundary_error = if state.failure.is_none() {
+            error.as_deref()
+        } else {
+            None
+        };
+        let succeeded = !has_error && state.completed_prompt(reply);
+        drop(state);
+        if publishes_boundary {
+            let boundary = match predecessor {
+                AcpPredecessorOutcome::Superseded => AcpPromptBoundary::Superseded,
+                AcpPredecessorOutcome::Completed => AcpPromptBoundary::Provisional,
+                AcpPredecessorOutcome::Inconclusive => AcpPromptBoundary::Terminal {
                     failure: boundary_error,
                     succeeded,
-                })?;
-            }
+                },
+            };
+            (self.0.events.on_boundary)(boundary)?;
         }
         let mut state = self.0.state.borrow_mut();
         if has_error && state.failure.is_none() {
