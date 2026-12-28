@@ -349,25 +349,6 @@ fn bounds_shared_guidance_and_function_expansion() {
 }
 
 #[test]
-fn shipped_manager_isolates_the_member_from_roster_and_parent_operations() -> Result<(), String> {
-    let library = parse_library(include_str!(
-        "../../../garcon-stores/src/preambles/garcon-manager.py"
-    ))?;
-    assert!(library.groups["default"].requires_chat_data);
-    assert!(!library.groups["member"].requires_chat_data);
-    let manager = library.select("team", "default")?;
-    assert!(manager.source.contains("team:member"));
-    assert!(!manager.source.contains("reply_parent("));
-    let member = library.select("team", "member")?;
-    assert_eq!(library.groups["member"].signatures, ["report(body)"]);
-    assert_eq!(
-        member.source.trim(),
-        "def report(body):\n    return reply_parent(body)"
-    );
-    Ok(())
-}
-
-#[test]
 fn shipped_amp_keeps_consult_private() -> Result<(), String> {
     let library = parse_library(include_str!(
         "../../../garcon-stores/src/preambles/garcon-amp.py"

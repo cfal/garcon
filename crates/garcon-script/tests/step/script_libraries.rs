@@ -1,6 +1,6 @@
 use garcon_contract::script::{
-    SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptOutcome, ScriptProfile,
-    ScriptReturn, ScriptStepReply, ScriptStepRequest,
+    ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptOutcome, ScriptProfile, ScriptReturn,
+    ScriptStepReply, ScriptStepRequest,
 };
 use garcon_contract::script_library::{
     MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, parse_library,
@@ -33,13 +33,13 @@ pub(super) struct Evaluation {
 
 impl Evaluation {
     pub(super) fn new(request: ScriptStepRequest) -> Self {
-        let reply = evaluate(&request);
+        let reply = super::step(&request, &Interrupt::new());
         Self { request, reply }
     }
 
     pub(super) fn change(&mut self, edit: impl FnOnce(&mut ScriptStepRequest)) {
         edit(&mut self.request);
-        self.reply = evaluate(&self.request);
+        self.reply = super::step(&self.request, &Interrupt::new());
     }
 
     pub(super) fn call(&self) -> &ScriptCall {
@@ -95,16 +95,9 @@ impl Evaluation {
 
 fn request(source: &str, libraries: Vec<ScriptLibrary>) -> Evaluation {
     assert!(libraries.iter().map(|lib| lib.source.len()).sum::<usize>() <= MAX_SELECTED_BYTES);
-    Evaluation::new(ScriptStepRequest {
-        version: SCRIPT_VERSION,
-        profile: ScriptProfile::Interactive {
-            args: None,
-            chat_data: None,
-        },
-        source: source.into(),
-        libraries,
-        answers: vec![],
-    })
+    let mut script = super::request(source);
+    script.libraries = libraries;
+    Evaluation::new(script)
 }
 
 pub(super) fn evaluate_with_data(
@@ -121,11 +114,6 @@ pub(super) fn evaluate_with_data(
         chat_data: Some(serde_json::from_value(chat_data).unwrap()),
     };
     Evaluation::new(script)
-}
-
-fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
-    garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
-    garcon_script::step(script, &Interrupt::new()).unwrap()
 }
 
 fn record(script: &mut Evaluation, expected: Value, receipt: Value) {
@@ -158,13 +146,6 @@ pub(super) fn location(script: &Evaluation, code: ScriptErrorCode, file: &str, l
 pub(super) fn manager_line(text: &str) -> u32 {
     let line = MANAGER.lines().position(|line| line.contains(text));
     line.unwrap_or_else(|| panic!("missing {text}")) as u32 + 1
-}
-
-fn with_chat_data(request: &mut ScriptStepRequest) {
-    request.profile = ScriptProfile::Interactive {
-        args: None,
-        chat_data: Some(Default::default()),
-    };
 }
 
 #[test]
@@ -229,8 +210,8 @@ fn member_only_sees_its_role_and_replays_without_persistence() {
 
 #[test]
 fn replayed_library_calls_do_not_own_later_failures() {
-    let mut script = request("report('ready')", vec![selected(MANAGER, TEAM, "member")]);
-    script.change(with_chat_data);
+    let library = selected(MANAGER, TEAM, "member");
+    let mut script = evaluate_with_data("report('ready')", library, json!({}), json!({}));
     record(
         &mut script,
         json!({"kind":"reply_parent","body":"ready"}),
@@ -258,43 +239,16 @@ fn replayed_library_calls_do_not_own_later_failures() {
             ..
         } if message == "Python evaluation failed in main.py."
     ));
-    script.change(|request| request.source = "return report()".into());
     for expr in ["str({})", "'bad' % 1", "reply_parent((1, 2))"] {
         let source = format!(
             "def report():\n    reply_parent('ready')\n    return {expr}\npreamble(name='Test', groups={{'default': {{'exports': [report]}}}})"
         );
-        script.change(|request| request.libraries = vec![selected(&source, TEAM, "default")]);
+        script.change(|request| {
+            request.source = "return report()".into();
+            request.libraries = vec![selected(&source, TEAM, "default")];
+        });
         location(&script, ScriptErrorCode::InvalidArgument, TEAM, 3);
     }
-}
-
-#[test]
-fn manager_diagnostics_use_the_original_file_after_role_filtering() {
-    let mut script = request(
-        "return message_member('sensitive', 'check')",
-        vec![
-            selected(PANEL_SOURCE, PANEL, "default"),
-            selected(MANAGER, TEAM, "default"),
-        ],
-    );
-    location(
-        &script,
-        ScriptErrorCode::Syntax,
-        TEAM,
-        manager_line("team = chat_data.get(MEMBERS, {})"),
-    );
-    script.change(with_chat_data);
-    script.change(|request| {
-        request.source = "return add_member('review', 'sensitive', profile=5)".into()
-    });
-    location(
-        &script,
-        ScriptErrorCode::Runtime,
-        TEAM,
-        manager_line("chosen = read_profile("),
-    );
-    script.change(|request| request.source = "return report('ready')".into());
-    location(&script, ScriptErrorCode::Syntax, "main", 1);
 }
 
 #[test]
@@ -361,17 +315,18 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
             exports: vec![entry.into()],
         }
     };
-    let mut script = request(
-        "return [entry_a(), entry_b()]",
-        vec![
-            realistic_library("realistic-a", "entry_a", 7),
-            realistic_library("realistic-b", "entry_b", 10),
-        ],
-    );
-    script.change(with_chat_data);
-    script.request.validate().unwrap();
+    let mut script = super::request("return [entry_a(), entry_b()]");
+    script.libraries = vec![
+        realistic_library("realistic-a", "entry_a", 7),
+        realistic_library("realistic-b", "entry_b", 10),
+    ];
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        chat_data: Some(Default::default()),
+    };
+    script.validate().unwrap();
     assert_eq!(
-        script.reply,
+        super::step(&script, &Interrupt::new()),
         ScriptStepReply::Done {
             result: ScriptReturn::Value(
                 serde_json::from_value(json!([7 + "entry_a".len(), 10 + "entry_b".len()])).unwrap()

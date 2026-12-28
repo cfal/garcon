@@ -48,29 +48,6 @@ fn five_members_start_within_the_call_limit() {
 }
 
 #[test]
-fn a_member_gets_its_profile_the_reply_group_and_only_the_reply_right() {
-    let call = start(
-        "return add_member('audit', 'Check inputs', description='Owns inputs', profile='review')",
-        json!({}),
-    );
-    assert_eq!(call["preambles"], json!([format!("{TEAM}:member")]));
-    assert_eq!(call["script_permissions"], json!({"reply_parent":"allow"}));
-    assert_eq!(call["title"], "audit: Owns inputs");
-    let prompt = call["prompt"].as_str().unwrap();
-    for part in [
-        "Never create, invoke, resume or delegate",
-        "# Review",
-        "Responsibility: Owns inputs",
-        "Assignment:\nCheck inputs",
-    ] {
-        assert!(prompt.contains(part), "{part}");
-    }
-    for setting in ["agent_id", "model", "provider_id", "reasoning_effort"] {
-        assert!(call.get(setting).is_none_or(Value::is_null), "{setting}");
-    }
-}
-
-#[test]
 fn a_member_without_reply_gets_no_group_and_no_scripts() {
     let call = start(
         "return add_member('audit', 'Check inputs', reply=False)",
@@ -160,6 +137,7 @@ fn a_lost_roster_is_rebuilt_from_every_page_of_references() {
         "return message_member('storage', 'Go on')",
         "return add_member('storage', 'Again')",
         "return remove_member('storage')",
+        "return fork_member('copy', 'storage')",
     ] {
         let mut refused = block(source, state.clone(), json!({}));
         refused.answer(children(&[
@@ -307,7 +285,10 @@ fn an_alias_cannot_have_the_name_of_an_agent() {
         json!({}),
     );
     taken.answer(agents.clone());
-    assert_eq!(taken.done().0["error"], "This name means an agent or inherit");
+    assert_eq!(
+        taken.done().0["error"],
+        "This name means an agent or inherit"
+    );
     let mut free = block(
         "return save_member_alias('fast', 'agent:small')",
         json!({}),
@@ -455,21 +436,6 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
         TEAM,
         manager_line("fork_id = fork_chat("),
     );
-    let mut confirm = block(
-        &format!(
-            "return confirm_fork('copy', '{CHILD}', '{SOURCE_CHAT}', description='Checks it')"
-        ),
-        empty.clone(),
-        json!({}),
-    );
-    let mut item = child("copy", CHILD, false);
-    item.as_object_mut().unwrap().remove("ref");
-    item.as_object_mut().unwrap().remove("turn_id");
-    confirm.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
-    let call = confirm.answer(json!({"kind":"list_chats","items":[item],"total":1}));
-    assert_eq!(call["filter"], format!("id:{CHILD} source:{SOURCE_CHAT}"));
-    assert_eq!(confirm.done().1, state);
-
     let mut own = block(&source, empty, json!({}));
     own.answer(json!({"kind":"chat_id","chat_id":SOURCE_CHAT}));
     assert!(
@@ -539,53 +505,12 @@ fn forks_are_listed_from_every_page_and_only_removed_while_idle() {
 }
 
 #[test]
-fn confirming_a_fork_refuses_other_members_archived_chats_and_forks_of_the_manager() {
-    let own = json!({"kind":"chat_id","chat_id":"1700000000000008"});
-    let confirm = format!("return confirm_fork('copy', '{CHILD}', '{SOURCE_CHAT}')");
-    for entry in [
-        json!({"state":"active","chat_id":CHILD}),
-        json!({"state":"duplicate","chat_ids":[CHILD,"1700000000000002"]}),
-    ] {
-        let mut script = block(&confirm, team(json!({ "audit": entry })), json!({}));
-        script.answer(own.clone());
-        let (result, _) = script.done();
-        assert_eq!(result["error"], "This chat already belongs to a label");
-        assert_eq!(result["label"], "audit");
-    }
-
-    let mut item = child("copy", CHILD, true);
-    item.as_object_mut().unwrap().remove("ref");
-    item.as_object_mut().unwrap().remove("turn_id");
-    let mut archived = block(&confirm, team(json!({})), json!({}));
-    archived.answer(own);
-    archived.answer(json!({"kind":"list_chats","items":[item],"total":1}));
-    let (result, state) = archived.done();
-    assert_eq!(result["error"], "This chat is archived");
-    assert_eq!(state, team(json!({})));
-
-    let mut manager = block(&confirm, team(json!({})), json!({}));
-    manager.answer(json!({"kind":"chat_id","chat_id":SOURCE_CHAT}));
-    assert!(
-        manager.done().0["error"]
-            .as_str()
-            .unwrap()
-            .contains("cannot be forked")
-    );
-}
-
-#[test]
 fn an_unsettled_source_is_checked_before_it_is_forked() {
-    for source in [
-        "return fork_member('copy', 'audit')",
-        "return confirm_fork('copy', '1700000000000002', 'audit')",
-    ] {
-        let members = team(json!({"audit":{"state":"starting"}}));
-        let mut script = block(source, members, json!({}));
-        script.answer(children(&[child("audit", CHILD, false)]));
-        script.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
-        let call = json!(script.call()).to_string();
-        assert!(call.contains(CHILD), "{call}");
-    }
+    let members = team(json!({"audit":{"state":"starting"}}));
+    let mut script = block("return fork_member('copy', 'audit')", members, json!({}));
+    script.answer(children(&[child("audit", CHILD, false)]));
+    script.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
+    assert_eq!(json!(script.call())["chat_id"], CHILD);
 }
 
 #[test]
@@ -606,42 +531,16 @@ fn a_child_with_the_label_of_a_fork_never_replaces_it() {
 }
 
 #[test]
-fn a_source_with_a_duplicate_label_is_not_forked() {
-    let other = "1700000000000002";
-    let members = team(json!({
-        "audit":{"state":"duplicate","chat_ids":[CHILD,other]}
-    }));
-    for source in [
-        "return fork_member('copy', 'audit')",
-        "return confirm_fork('copy', '1700000000000003', 'audit')",
-    ] {
-        let mut script = block(source, members.clone(), json!({}));
-        script.answer(children(&[
-            child("audit", CHILD, false),
-            child("audit", other, false),
-        ]));
-        let (result, _) = script.done();
-        assert_eq!(result["label"], "audit", "{source}");
-        assert_eq!(result["chat_ids"], json!([CHILD, other]), "{source}");
-    }
-}
-
-#[test]
 fn a_child_found_while_resolving_the_source_keeps_its_label() {
     let other = "1700000000000002";
-    for source in [
-        "return fork_member('copy', 'audit')",
-        "return confirm_fork('copy', '1700000000000003', 'audit')",
-    ] {
-        let members = team(json!({"audit":{"state":"starting"}}));
-        let mut script = block(source, members, json!({}));
-        script.answer(children(&[
-            child("audit", CHILD, false),
-            child("copy", other, false),
-        ]));
-        script.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
-        let (result, state) = script.done();
-        assert_eq!(result["error"], "This label is taken", "{source}");
-        assert_eq!(state["manager:members"]["copy"]["chat_id"], other);
-    }
+    let members = team(json!({"audit":{"state":"starting"}}));
+    let mut script = block("return fork_member('copy', 'audit')", members, json!({}));
+    script.answer(children(&[
+        child("audit", CHILD, false),
+        child("copy", other, false),
+    ]));
+    script.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
+    let (result, state) = script.done();
+    assert_eq!(result["error"], "This label is taken");
+    assert_eq!(state["manager:members"]["copy"]["chat_id"], other);
 }

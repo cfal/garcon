@@ -84,32 +84,13 @@ the current default profile. Shared writes follow the preamble data rule.
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.
 2. Select the **default** group of `Script: garcon-manager` in the parent
-   chat. Its [source](../crates/garcon-stores/src/preambles/garcon-manager.py)
-   shows both groups and the shipped profiles.
-3. Ask the assistant to run the following block. The parent needs
-   `run_child_chats`. The member needs `reply_parent`.
+   chat. The parent needs `run_child_chats`. Members that report back need
+   `reply_parent`.
+3. Ask in plain words, for example: "Let a team member review the proposed
+   interface and tell me the risks it finds."
 
-```xml
-<garcon-script>
-return add_member("review", "Review the proposed interface and report risks.", profile="review")
-</garcon-script>
-```
-
-The child gets the **member** group. Of all calls with a rule it may use only
-`reply_parent`, through `report("Found a missing error case")`. Add `reply=False` to start a member
-without scripts. The parent can call
-`message_member("review", "Check the retry path too")` to start or steer work
-and `watch_members(["review"])` to get the final answer in one notice. Wait
-for the member to finish before calling `remove_member("review")`, which
-archives the chat and keeps its history. `restore_member("review")` brings it
-back.
-
-Profiles set the prompt, model and reply function of a new member. The parent
-can change them for all chats with `save_member_profile` and
-`delete_member_profile`. Each change follows the
-[`preamble_data` rule](script-permissions.md#rules-and-operations). Stored
-fields apply on top of the shipped profile, so fields you did not change
-follow the installed version.
+The [source](../crates/garcon-stores/src/preambles/garcon-manager.py) shows
+the guidance and functions of both groups and the shipped profiles.
 
 ## Declare the interface
 
@@ -212,13 +193,6 @@ Reopen the picker and save a valid selection. Review receipts and child
 launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
-
-The Manager preamble keeps its roster in `chat_data["manager:members"]` and
-starts each child with the reference `manager-<label>`. It saves the label
-before the start, so a start with an unknown outcome stays reserved and is
-never repeated. `roster()` compares the roster with the direct children and
-rebuilds missing entries, but a lost roster cannot find forks again. The
-guidance of the preamble covers uncertain starts, forks and duplicate labels.
 
 The Manager and Amp preambles keep the parent's project and executor by
 default. Check artifact access on each executor. They coordinate Garcon chats

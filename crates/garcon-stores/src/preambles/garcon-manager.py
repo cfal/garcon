@@ -93,13 +93,13 @@ Lead a small team of persistent child chats. You own the outcome, the integratio
 
 ## Calls
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A block allows 16 calls and a 64 KiB result. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. Use smaller groups when the result gets too large.
+Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A block allows 16 calls and a 64 KiB result. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. Use smaller groups when the result gets too large.
 
 - add_member(label, task, description="...", profile="review") starts a member. Labels are unique for good, also after removal: 1 to 56 letters, digits or dashes, not only digits. The label names the member, the profile its role. The description is one line about the responsibility. The profile decides whether the member can report; reply=True or reply=False overrides it.
 - message_member(label, body) starts a new turn or steers the running one. It never queues: BUSY means the agent cannot be steered, so wait for the end of the turn.
 - watch_members and read_member use the last turn that you started. If the user may have written to a member, call member_status first: it takes over the running turn.
 - watch_members(labels) sends one notice with the status and final text of each turn once these turns have ended. Watch notices cut long answers. Follow each next_offset with read_member(label, offset=next_offset). It also tells you about failed turns, which no member reports. Register it in the same block as the work, then go on or end your turn.
-- read_member(label, offset=0) reads the answer of that turn; pass next_offset on while it is present. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
+- read_member(label, offset=0) reads the answer of that turn. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
 - member_status(labels) shows phase, waiting messages and pending_requests of up to 14 members.
 - roster() lists the team with chat IDs and checks it against the real chats; roster(removed=True) adds removed members. Call it first after a compaction or when unsure. describe_member(label, description) changes only the roster, not the assignment.
 - remove_member(label) archives an idle member and keeps its transcript; restore_member(label) brings it back. A working member must end or be stopped first with stop_child_chat(chat_id), which also pauses its queued messages.
@@ -122,7 +122,7 @@ return member_status(["storage", "audit"])
 
 ## Uncertain results
 
-Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. If several children have one label, no function chooses between them: read both and ask the user which one to delete. A refused fork leaves the label free. An unknown fork names the new chat in the error: confirm_fork(label, fork_id, source) checks and registers it. If a block failed after its fork, list_chats(filter="source:<chat ID>") finds the new chat. After an unknown message, read the member's transcript before you send it again.
+Never repeat a start or a message whose outcome is unknown. The label is reserved before the start. While its state is "starting", add_member refuses it, and roster() finds the chat by its ref once it exists. If it never appears, tell the user; remove_member(label) then only hides the entry. If several children have one label, no function chooses between them: read both and ask the user which one to delete. A refused fork leaves the label free. An unknown fork names the new chat in the error: archive it and fork again. If a block failed after its fork, list_chats(filter="source:<chat ID>") finds the new chat: do the same. After an unknown message, read the member's transcript before you send it again.
 
 ## Profiles
 
@@ -138,7 +138,7 @@ Not possible: agents outside Garcon chats, prompt files by path (store the text 
 
 MEMBER_GUIDE = """You work for a manager in another chat. Call report(body) once when the assignment is done, with results, checks and blockers, or earlier to ask a question you cannot settle yourself. Do not acknowledge messages. If report fails or its outcome is unknown, do not send it again; state the results in this chat.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
+Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
 ~~~python
 report("Done. Changed storage.py. The focused tests pass. No blockers.")
@@ -345,7 +345,7 @@ def message_member(label, body):
     return turn
 
 
-def reserve_fork(label, description, source):
+def fork_member(label, source, *, description="", allow_handoff_fork=False):
     entry = find_entries([source])[0] or {}
     if entry.get("state") == "duplicate":
         return entry_error(source, entry)
@@ -354,33 +354,10 @@ def reserve_fork(label, description, source):
         return {"error": "The source is neither a member with a chat nor a chat ID", "source": source}
     if origin == chat_id():
         return {"error": "This chat cannot be forked as a member: the copy would get the manager's instructions", "source": source}
-    return reserve_error(label, description) or {"chat_id": origin}
-
-
-def fork_member(label, source, *, description="", allow_handoff_fork=False):
-    found = reserve_fork(label, description, source)
-    if "error" in found:
-        return found
-    origin = found["chat_id"]
+    problem = reserve_error(label, description)
+    if problem:
+        return problem
     fork_id = fork_chat(origin, allow_handoff_fork=allow_handoff_fork)["chat_id"]
-    chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
-    return {"label": label, "chat_id": fork_id}
-
-
-def confirm_fork(label, fork_id, source, *, description=""):
-    found = reserve_fork(label, description, source)
-    if "error" in found:
-        return found
-    origin = found["chat_id"]
-    team = chat_data[MEMBERS]
-    for other in team:
-        if fork_id == team[other].get("chat_id") or fork_id in team[other].get("chat_ids", []):
-            return {"error": "This chat already belongs to a label", "label": other, "chat_id": fork_id}
-    forks = list_chats(filter="id:" + fork_id + " source:" + origin, limit=1)["items"] if fork_id.isdigit() else []
-    if not forks:
-        return {"error": "This chat is not a fork of the source", "chat_id": fork_id}
-    if forks[0]["archived"]:
-        return {"error": "This chat is archived", "chat_id": fork_id}
     chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
     return {"label": label, "chat_id": fork_id}
 
@@ -555,7 +532,6 @@ preamble(
                 remove_member,
                 restore_member,
                 fork_member,
-                confirm_fork,
                 member_profiles,
                 show_member_profile,
                 save_member_profile,

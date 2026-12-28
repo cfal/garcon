@@ -129,10 +129,10 @@ fn run_example_with(
     }
 }
 
-const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
+const BLOCK_GUIDANCE: &str = "Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
 
 #[test]
-fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {
+fn every_shipped_guidance_limits_blocks_and_preserves_literal_examples() {
     use garcon_contract::{
         preambles::render_preamble_content,
         template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
