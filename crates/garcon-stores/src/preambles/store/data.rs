@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     io::ErrorKind,
+    num::IntErrorKind,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -67,10 +68,12 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
                 let number = &bytes[start..i];
                 if number.len() >= 19
                     && !number.iter().any(|c| matches!(c, b'.' | b'e' | b'E'))
-                    && std::str::from_utf8(number)
-                        .ok()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .is_none()
+                    && let Ok(text) = std::str::from_utf8(number)
+                    && let Err(error) = text.parse::<i64>()
+                    && matches!(
+                        error.kind(),
+                        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow
+                    )
                 {
                     return Err(
                         invalid("Whole numbers must fit in a signed 64-bit integer.").into(),

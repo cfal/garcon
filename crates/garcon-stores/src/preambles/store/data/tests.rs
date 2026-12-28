@@ -106,7 +106,13 @@ fn key_value_and_total_limits_count_encoded_bytes() {
     for key in ["", "x\n", &"é".repeat(65)] {
         assert!(check_key(key).is_err());
     }
-    for text in ["null", "[null]", "{", "\"unfinished\\"] {
+    for text in [
+        "null",
+        "[null]",
+        "{",
+        "1234567890123456789-",
+        "\"unfinished\\",
+    ] {
         assert_eq!(
             parse_value(PreambleDataValue::Json(text.into()))
                 .unwrap_err()
