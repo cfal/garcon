@@ -197,6 +197,38 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn invalidated_and_empty_catalogs_wait_for_fresh_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery,
+                host: _host,
+                ..
+            } = fixture(
+                true,
+                [
+                    Some(catalog()),
+                    Some(json!({"providers":[{"id":"fixture","models":{"b":{}}}]})),
+                ],
+            );
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            discovery.invalidate();
+            assert_eq!(discovery.get_models().await[0].value, "fixture/b");
+
+            let Fixture {
+                discovery,
+                clock,
+                host: _empty_host,
+                ..
+            } = fixture(true, [Some(json!({"providers":[]})), Some(catalog())]);
+            assert!(discovery.get_models().await.is_empty());
+            clock.advance(21);
+            assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn refreshes_a_catalog_fetched_at_the_start_of_time_once_the_clock_reaches_its_end() {
     LocalSet::new()
         .run_until(async {
@@ -221,7 +253,10 @@ async fn cold_waiter_cancellation_does_not_cancel_discovery_or_warm_the_server_a
     LocalSet::new()
         .run_until(async {
             let Fixture {
-                discovery, client, ..
+                discovery,
+                client,
+                host: _host,
+                ..
             } = fixture(true, [Some(catalog())]);
             let (release, hold) = oneshot::channel();
             client.release.replace(Some(hold));

@@ -115,8 +115,8 @@ async fn retires_each_instance_30_seconds_after_a_catalog_refresh_becomes_idle()
             request.success(json!({
                 "connected":["openai"], "all":[{"id":"openai","name":"OpenAI","models":{"model-b":{"id":"model-b","name":"model-b"}}}]
             }));
-            let stale = models.await.unwrap();
-            assert_eq!(stale[0].value, "openai/model-a");
+            let refreshed = models.await.unwrap();
+            assert_eq!(refreshed[0].value, "openai/model-b");
             timeout(Duration::from_secs(1), async {
                 while idle.runtime.models.is_refreshing() {
                     tokio::task::yield_now().await;

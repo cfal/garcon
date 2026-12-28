@@ -116,7 +116,12 @@ impl OpenCodeModelDiscovery {
             return Ok(self.models());
         }
         let pending = self.start_refresh();
-        if self.cache.borrow().is_some() {
+        let has_warm_catalog = self
+            .cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.fetched_at.is_some() && !cache.models.is_empty());
+        if has_warm_catalog {
             drop(pending);
             return Ok(self.models());
         }
