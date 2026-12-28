@@ -182,7 +182,7 @@ describe('scripted Claude permissions', () => {
       expect(request.releaseText(source)).toBe(true);
       expect((await resumed).exitCode).toBe(0);
       await client.waitForTurnTerminal(caller, undefined, { afterIndex: cursor });
-      await client.waitForProcessing(caller, false);
+      await client.waitForProcessing(caller, false, { afterIndex: cursor });
       const results = (await client.getMessages(caller)).messages
         .map(({ message }) => message)
         .filter(message => message.type === 'tool-result')

@@ -451,6 +451,7 @@ describe('ConversationSessionController', () => {
 		});
 
 		const rejections = [
+			{ errorCode: 'SESSION_BUSY', status: 409, stale: false },
 			{ errorCode: 'STALE_CHAT_OWNERSHIP', status: 409, stale: true },
 			{ errorCode: 'VALIDATION_FAILED', status: 400, stale: false },
 		] as const;
@@ -476,6 +477,7 @@ describe('ConversationSessionController', () => {
 
 				expect(mockRunChat).toHaveBeenCalledOnce();
 				expect(mockRunChat.mock.calls[0][0].handoff).toEqual(pending?.request);
+				expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 				expect(deps.sessions.quietRefreshChats).toHaveBeenCalledTimes(stale ? 1 : 0);
 				expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
 				expect(deps.composerState.inputText).toBe('Start on the new agent');
