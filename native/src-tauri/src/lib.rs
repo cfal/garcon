@@ -11,6 +11,10 @@ mod platform;
 mod selection;
 mod switcher;
 
+#[cfg(target_os = "ios")]
+use objc2::rc::Retained;
+#[cfg(target_os = "ios")]
+use objc2_ui_kit::UIWindowScene;
 use selection::ServerSelection;
 use std::sync::Mutex;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -65,19 +69,13 @@ pub fn run() {
                 tauri::RunEvent::ExitRequested {
                     code: None, api, ..
                 } => api.prevent_exit(),
-                tauri::RunEvent::SceneRequested { scene, .. }
+                tauri::RunEvent::SceneRequested { scene, options, .. }
                     if ios_webview::is_application_scene(&scene) =>
                 {
-                    let id = ios_webview::scene_persistent_id(&scene);
-                    let opened_from = app.state::<host::Host>().lock().ok().and_then(|host| {
-                        let selection = host.selection.as_ref().ok()?;
-                        if selection.saved_scene(&id).is_none() {
-                            ios_webview::take_chooser_opener()
-                        } else {
-                            None
-                        }
-                    });
-                    let _ = create_ios_window(app, Some(id), opened_from);
+                    if let Ok(target) = scene.downcast::<UIWindowScene>() {
+                        let opened_from = ios_webview::take_chooser_opener(&options);
+                        let _ = create_ios_window(app, Some(target), opened_from);
+                    }
                 }
                 _ => {}
             }
@@ -87,8 +85,8 @@ pub fn run() {
 #[cfg(target_os = "ios")]
 fn create_ios_window(
     app: &tauri::AppHandle,
-    expected_scene_id: Option<String>,
-    opened_from: Option<String>,
+    intended_scene: Option<Retained<UIWindowScene>>,
+    opened_from: Option<switcher::ChooserOrigin>,
 ) -> tauri::Result<tauri::WebviewWindow> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2);
     let label = if app.get_webview_window("main").is_none() {
@@ -104,10 +102,14 @@ fn create_ios_window(
         host.register_ios_window(&label, None);
         if let Some(window) = host.ios_windows.get_mut(&label) {
             window.opened_from = opened_from;
-            window.expected_scene_id = expected_scene_id;
         }
     }
-    let result = create_main_window(app, platform::ConnectionMode::SingleWebview, &label);
+    let result = create_main_window(
+        app,
+        platform::ConnectionMode::SingleWebview,
+        &label,
+        intended_scene,
+    );
     if result.is_err()
         && let Ok(mut host) = host.lock()
     {
@@ -120,6 +122,7 @@ fn create_main_window(
     app: &tauri::AppHandle,
     mode: platform::ConnectionMode,
     label: &str,
+    #[cfg(target_os = "ios")] intended_scene: Option<Retained<UIWindowScene>>,
 ) -> tauri::Result<tauri::WebviewWindow> {
     let dev_url = app.config().build.dev_url.clone();
     let navigation_app = app.clone();
@@ -176,7 +179,7 @@ fn create_main_window(
     let chooser = chooser.build()?;
     #[cfg(target_os = "ios")]
     {
-        ios_webview::install(&chooser)?;
+        ios_webview::install(&chooser, intended_scene)?;
         ios_webview::notify_choosers(app);
     }
     let handle = app.clone();

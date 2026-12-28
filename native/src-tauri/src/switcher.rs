@@ -123,15 +123,50 @@ impl std::ops::DerefMut for Switcher {
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) struct ChooserOrigin {
+    pub label: String,
+    pub scene_id: String,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Default)]
+pub(crate) struct PendingChooserOpeners {
+    next: u64,
+    origins: BTreeMap<u64, ChooserOrigin>,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl PendingChooserOpeners {
+    pub(crate) fn insert(&mut self, label: String, scene_id: String) -> u64 {
+        self.next += 1;
+        self.origins
+            .insert(self.next, ChooserOrigin { label, scene_id });
+        self.next
+    }
+    pub(crate) fn take(&mut self, token: u64) -> Option<ChooserOrigin> {
+        self.origins.remove(&token)
+    }
+    pub(crate) fn remove(&mut self, token: u64) {
+        self.origins.remove(&token);
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn first_application_scene<T>(
+    mut scenes: impl Iterator<Item = T>,
+    is_application: impl FnMut(&T) -> bool,
+) -> Option<T> {
+    scenes.find(is_application)
+}
+
 pub(crate) struct WindowState {
     #[cfg(any(target_os = "ios", test))]
     pub scene_id: Option<String>,
-    #[cfg(target_os = "ios")]
-    pub expected_scene_id: Option<String>,
     #[cfg(any(target_os = "ios", test))]
     pub closing: bool,
     #[cfg(any(target_os = "ios", test))]
-    pub opened_from: Option<String>,
+    pub opened_from: Option<ChooserOrigin>,
     #[cfg(any(target_os = "ios", test))]
     pub termination_history: Option<std::time::Instant>,
     pub generation: u64,
@@ -193,8 +228,6 @@ impl WindowState {
         Self {
             #[cfg(any(target_os = "ios", test))]
             scene_id: None,
-            #[cfg(target_os = "ios")]
-            expected_scene_id: None,
             #[cfg(any(target_os = "ios", test))]
             closing: false,
             #[cfg(any(target_os = "ios", test))]
@@ -1061,7 +1094,10 @@ impl Switcher {
     pub(crate) fn unregister_ios_window(&mut self, label: &str) {
         self.ios_windows.remove(label);
         for w in self.ios_windows.values_mut() {
-            if w.opened_from.as_deref() == Some(label) {
+            if w.opened_from
+                .as_ref()
+                .is_some_and(|origin| origin.label == label)
+            {
                 w.opened_from = None;
             }
         }
@@ -1111,11 +1147,16 @@ impl Switcher {
                         && w.active_committed_deployment().is_some()
                 })
         };
-        chooser
-            .opened_from
-            .as_ref()
-            .filter(|id| eligible(id))
-            .or_else(|| self.ios_windows.keys().find(|id| eligible(id)))
+        let origin = chooser.opened_from.as_ref();
+        if let Some(origin) = origin
+            && eligible(&origin.label)
+            && self.ios_windows[&origin.label].scene_id.as_deref() == Some(origin.scene_id.as_str())
+        {
+            return Some(origin.label.clone());
+        }
+        self.ios_windows
+            .keys()
+            .find(|id| origin.is_none_or(|o| o.label != id.as_str()) && eligible(id))
             .cloned()
     }
     pub(crate) fn ios_choices(&self, label: &str, multiple: bool) -> Result<ServerChoices, String> {
@@ -1385,6 +1426,37 @@ mod tests {
     }
 
     #[test]
+    fn chooser_activations_match_only_their_own_tokens() {
+        let mut pending = PendingChooserOpeners::default();
+        let a = pending.insert("main".into(), "a".into());
+        let b = pending.insert("ios-2".into(), "b".into());
+        assert!(b > a);
+        let connect = |pending: &mut PendingChooserOpeners, token: Option<u64>| {
+            token.and_then(|token| pending.take(token))
+        };
+        assert!(connect(&mut pending, None).is_none());
+        assert!(pending.take(b + 1).is_none());
+        let origin = connect(&mut pending, Some(b)).unwrap();
+        assert_eq!(origin.label, "ios-2");
+        assert_eq!(origin.scene_id, "b");
+        assert!(pending.take(b).is_none());
+        pending.remove(a);
+        assert!(pending.take(a).is_none());
+        let c = pending.insert("main".into(), "c".into());
+        pending.remove(a);
+        assert_eq!(pending.take(c).unwrap().scene_id, "c");
+    }
+
+    #[test]
+    fn initial_window_skips_an_empty_external_display() {
+        let scenes = [("external", 0), ("application", 0)];
+        assert_eq!(
+            first_application_scene(scenes.into_iter(), |s| s.0 == "application"),
+            Some(("application", 0))
+        );
+    }
+
+    #[test]
     fn ios_scene_reassignment_and_async_close_exclude_phantom_windows() {
         let (mut host, dir) = fixture("scene-reassignment");
         host.register_ios_window("main", Some("a".into()));
@@ -1400,7 +1472,10 @@ mod tests {
             Some("second")
         );
         host.register_ios_window("chooser", Some("c".into()));
-        host.ios_windows.get_mut("chooser").unwrap().opened_from = Some("pending".into());
+        host.ios_windows.get_mut("chooser").unwrap().opened_from = Some(ChooserOrigin {
+            label: "pending".into(),
+            scene_id: "b".into(),
+        });
         for label in ["main", "pending"] {
             let d = Deployment::parse("https://a.test/").unwrap();
             host.begin_ios(label, 0, d.clone(), None).unwrap();
@@ -1410,6 +1485,9 @@ mod tests {
                 .handle_committed_page_load(d.url(), None);
         }
         assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("pending"));
+        host.set_ios_window_scene_id("pending", "replacement".into());
+        assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("main"));
+        host.set_ios_window_scene_id("pending", "b".into());
         assert!(host.begin_ios_close("pending"));
         assert!(host.can_dispatch_ios_close("pending"));
         assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("main"));

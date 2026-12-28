@@ -101,7 +101,7 @@ test('iOS webview enhancements use public extension points without private API s
   expect(lib).toContain('.with_input_accessory_view_builder(|_| None)');
   expect(lib).toContain('.on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)');
   expect(lib).toContain('.initialization_script(ios_webview::bridge_script(');
-  expect(lib).toContain('ios_webview::install(&chooser)?');
+  expect(lib).toContain('ios_webview::install(&chooser, intended_scene)?');
   expect(lib).toContain('.on_page_load(move |window, payload|');
   expect(lib).toContain('.on_web_content_process_terminate(');
   expect(lib).toMatch(/#\[cfg\(desktop\)\]\s+let chooser = chooser\.inner_size\(520\.0, 720\.0\)/);
@@ -109,7 +109,13 @@ test('iOS webview enhancements use public extension points without private API s
   expect(ios).toContain('handle_ios_content_process_terminate');
   expect(lib).not.toContain('requested_by_scene_identifier');
   expect(lib).toContain('if ios_webview::is_application_scene(&scene)');
-  expect(lib).toContain('take_chooser_opener()');
+  expect(lib).toContain('take_chooser_opener(&options)');
+  expect(lib).toContain('scene.downcast::<UIWindowScene>()');
+  expect(ios).toContain('window.setWindowScene(Some(&target))');
+  expect(ios).toContain('window.setWindowScene(Some(&app_scene))');
+  expect(ios).toContain('request.setUserActivity(Some(&activity))');
+  expect(ios).toContain('options.userActivities()');
+  expect(ios).toContain('pending.remove(token)');
   expect(ios).toContain('has_empty_non_application_window_scene');
   expect(ios).toContain('UISceneSessionActivationRequest::request()');
   expect(ios).toContain('setRequestingScene(Some(originating_scene))');

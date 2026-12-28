@@ -1,18 +1,21 @@
 use crate::{
     host::Host,
     platform::SingleWebviewNavigation,
-    switcher::{ShortcutUpdate, SingleWebviewCapture as ActiveCapture},
+    switcher::{
+        ChooserOrigin, PendingChooserOpeners, ShortcutUpdate,
+        SingleWebviewCapture as ActiveCapture, first_application_scene,
+    },
 };
 use block2::RcBlock;
 use objc2::{
-    ClassType, DeclaredClass, MainThreadMarker, MainThreadOnly, define_class,
+    AnyThread, ClassType, DeclaredClass, MainThreadMarker, MainThreadOnly, define_class,
     ffi::class_addMethod,
     rc::Retained,
     runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel},
 };
 use objc2_foundation::{
     NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
-    NSObjectProtocol, NSOperationQueue, NSString, NSURL, NSValue,
+    NSObjectProtocol, NSOperationQueue, NSString, NSURL, NSUserActivity, NSValue,
 };
 use objc2_ui_kit::{
     NSLayoutConstraint, NSValueUIGeometryExtensions, UIAlertAction, UIAlertActionStyle,
@@ -30,8 +33,9 @@ use objc2_ui_kit::{
     UIWindow,
 };
 use objc2_ui_kit::{
-    UIScene, UISceneActivationRequestOptions, UISceneDidActivateNotification,
-    UISceneSessionActivationRequest, UIWindowScene, UIWindowSceneSessionRoleApplication,
+    UIScene, UISceneActivationRequestOptions, UISceneConnectionOptions,
+    UISceneDidActivateNotification, UISceneSessionActivationRequest, UIWindowScene,
+    UIWindowSceneSessionRoleApplication,
 };
 use objc2_web_kit::{
     WKScriptMessage, WKScriptMessageHandler, WKUserContentController, WKWebViewConfiguration,
@@ -46,10 +50,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use std::{
-    collections::{HashMap, VecDeque},
-    rc::Rc,
-};
+use std::{collections::HashMap, rc::Rc};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
@@ -90,7 +91,8 @@ struct IosWindowState {
 }
 
 thread_local! {
- static PENDING_CHOOSER_OPENERS:RefCell<VecDeque<String>>=const { RefCell::new(VecDeque::new()) };
+    static PENDING_CHOOSER_OPENERS: RefCell<PendingChooserOpeners> = RefCell::default();
+    static INTENDED_SCENES: RefCell<HashMap<String,Retained<UIWindowScene>>> = RefCell::default();
  static WINDOWS:RefCell<HashMap<String,Rc<IosWindowState>>>=RefCell::new(HashMap::new());
     static KEYBOARD_OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
 }
@@ -116,10 +118,16 @@ fn idiom_is_ipad(mtm: MainThreadMarker) -> bool {
     UIDevice::currentDevice(mtm).userInterfaceIdiom() == UIUserInterfaceIdiom::Pad
 }
 
-pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
+pub(crate) fn install(
+    window: &WebviewWindow,
+    intended_scene: Option<Retained<UIWindowScene>>,
+) -> tauri::Result<()> {
     let label = window.label().to_owned();
     let app = window.app_handle().clone();
-    window.with_webview(move |platform| {
+    if let Some(target) = intended_scene {
+        INTENDED_SCENES.with_borrow_mut(|scenes| scenes.insert(label.clone(), target));
+    }
+    let result = window.with_webview(move |platform| {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -187,21 +195,22 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
         install_keyboard_message_handler(ctx, &webview, &app, mtm);
         install_keyboard_observers(&app);
         install_key_command(ctx, &controller, mtm);
-        attach_scene(ctx, &app);
-        if ctx.lock(&app).is_ok_and(|host| {
-            host.scene_id
-                .as_ref()
-                .or(host.expected_scene_id.as_ref())
-                .is_some_and(|id| {
-                    host.root
-                        .selection
-                        .as_ref()
-                        .is_ok_and(|selection| selection.saved_scene(id).is_some())
-                })
-        }) {
+        let hidden = attach_scene(ctx, &app).is_none_or(|id| {
+            ctx.lock(&app).is_ok_and(|host| {
+                host.root
+                    .selection
+                    .as_ref()
+                    .is_ok_and(|selection| selection.saved_scene(&id).is_some())
+            })
+        });
+        if hidden {
             ctx.view.setHidden(true);
         }
-    })
+    });
+    if result.is_err() {
+        INTENDED_SCENES.with_borrow_mut(|scenes| scenes.remove(window.label()));
+    }
+    result
 }
 
 fn opaque_color(red: f64, green: f64, blue: f64) -> Retained<UIColor> {
@@ -851,22 +860,36 @@ pub(crate) fn is_application_scene(scene: &UIScene) -> bool {
     // SAFETY: UIKit exports the immutable application role for the process lifetime.
     &*scene.session().role() == unsafe { UIWindowSceneSessionRoleApplication }
 }
-fn has_empty_non_application_window_scene(mtm: MainThreadMarker) -> bool {
+fn connected_window_scenes(mtm: MainThreadMarker) -> impl Iterator<Item = Retained<UIWindowScene>> {
     let scenes = UIApplication::sharedApplication(mtm)
         .connectedScenes()
         .allObjects();
-    (0..scenes.count()).any(|index| {
-        let scene = scenes.objectAtIndex(index);
-        let object: &AnyObject = &scene;
-        object
-            .downcast_ref::<UIWindowScene>()
-            .is_some_and(|window_scene| {
-                !is_application_scene(&scene) && window_scene.windows().count() == 0
-            })
-    })
+    (0..scenes.count())
+        .filter_map(move |index| scenes.objectAtIndex(index).downcast::<UIWindowScene>().ok())
 }
-pub(crate) fn take_chooser_opener() -> Option<String> {
-    PENDING_CHOOSER_OPENERS.with_borrow_mut(VecDeque::pop_front)
+
+fn has_empty_non_application_window_scene(mtm: MainThreadMarker) -> bool {
+    connected_window_scenes(mtm)
+        .any(|scene| !is_application_scene(&scene) && scene.windows().count() == 0)
+}
+
+const OPEN_SERVER_ACTIVITY: &str = "com.garconcode.garcon.open-server";
+
+pub(crate) fn take_chooser_opener(options: &UISceneConnectionOptions) -> Option<ChooserOrigin> {
+    let activities = options.userActivities().allObjects();
+    let kind = NSString::from_str(OPEN_SERVER_ACTIVITY);
+    (0..activities.count()).find_map(|index| {
+        let activity = activities.objectAtIndex(index);
+        if activity.activityType() != kind {
+            return None;
+        }
+        let token = activity
+            .targetContentIdentifier()?
+            .to_string()
+            .parse::<u64>()
+            .ok()?;
+        PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| pending.take(token))
+    })
 }
 
 fn request_chooser_scene(ctx: &IosWindowState, app: &AppHandle) {
@@ -879,26 +902,29 @@ fn request_chooser_scene(ctx: &IosWindowState, app: &AppHandle) {
         return;
     }
     let Some(scene) = ctx.view.window().and_then(|w| w.windowScene()) else {
-        return_in_place(ctx, app)
+        return_in_place(ctx, app);
+        return;
     };
     let originating_scene: &UIScene = &scene;
     let options = UISceneActivationRequestOptions::new(mtm);
     options.setRequestingScene(Some(originating_scene));
     let request = UISceneSessionActivationRequest::request();
     request.setOptions(Some(&options));
+    let origin_id = scene_persistent_id(originating_scene);
+    let token = PENDING_CHOOSER_OPENERS
+        .with_borrow_mut(|pending| pending.insert(ctx.label.clone(), origin_id));
+    let activity = NSUserActivity::initWithActivityType(
+        NSUserActivity::alloc(),
+        &NSString::from_str(OPEN_SERVER_ACTIVITY),
+    );
+    activity.setTargetContentIdentifier(Some(&NSString::from_str(&token.to_string())));
+    request.setUserActivity(Some(&activity));
     let handle = app.clone();
-    let label = ctx.label.clone();
     let error_handler = RcBlock::new(move |_: NonNull<objc2_foundation::NSError>| {
-        let label = label.clone();
         let _ = handle.run_on_main_thread(move || {
-            PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| {
-                if let Some(index) = pending.iter().position(|opener| opener == &label) {
-                    pending.remove(index);
-                }
-            });
+            PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| pending.remove(token));
         });
     });
-    PENDING_CHOOSER_OPENERS.with_borrow_mut(|pending| pending.push_back(ctx.label.clone()));
     UIApplication::sharedApplication(mtm)
         .activateSceneSessionForRequest_errorHandler(&request, Some(&error_handler));
 }
@@ -913,6 +939,7 @@ fn launcher_url(dev_url: Option<&Url>) -> Option<Url> {
 }
 
 pub(crate) fn handle_window_destroyed(app: &AppHandle, label: &str) {
+    INTENDED_SCENES.with_borrow_mut(|scenes| scenes.remove(label));
     if let Some(window) = lookup(label).and_then(|ctx| ctx.view.window()) {
         window.setWindowScene(None);
     }
@@ -1755,12 +1782,12 @@ pub(crate) fn supports_multiple_scenes() -> bool {
         })
     })
 }
-pub(crate) fn scene_persistent_id(scene: &UIScene) -> String {
+fn scene_persistent_id(scene: &UIScene) -> String {
     scene.session().persistentIdentifier().to_string()
 }
 fn window_scene_id(view: &UIView) -> Option<String> {
     let scene = view.window()?.windowScene()?;
-    Some(scene_persistent_id(&scene))
+    is_application_scene(&scene).then(|| scene_persistent_id(&scene))
 }
 fn focus_window_scene(label: &str) -> bool {
     let Some(ctx) = lookup(label) else {
@@ -1859,9 +1886,30 @@ pub(crate) fn notify_choosers(app: &AppHandle) {
     });
 }
 fn attach_scene(ctx: &IosWindowState, app: &AppHandle) -> Option<String> {
+    let window = ctx.view.window()?;
+    let current = window.windowScene();
+    let intended = INTENDED_SCENES.with_borrow(|scenes| scenes.get(&ctx.label).cloned());
+    if let Some(target) = intended {
+        if current
+            .as_ref()
+            .is_none_or(|scene| !std::ptr::eq(&**scene, &*target))
+        {
+            window.setWindowScene(Some(&target));
+        }
+        let actual = window.windowScene()?;
+        if !std::ptr::eq(&*actual, &*target) {
+            return None;
+        }
+        INTENDED_SCENES.with_borrow_mut(|scenes| scenes.remove(&ctx.label));
+    } else if current.is_some_and(|scene| !is_application_scene(&scene)) {
+        let app_scene =
+            first_application_scene(connected_window_scenes(ctx.view.mtm()), |scene| {
+                is_application_scene(scene)
+            })?;
+        window.setWindowScene(Some(&app_scene));
+    }
     let id = window_scene_id(&ctx.view)?;
     let mut host = ctx.lock(app).ok()?;
-    host.expected_scene_id = None;
     if host.scene_id.as_ref() != Some(&id) {
         let stale = host.root.set_ios_window_scene_id(&ctx.label, id.clone());
         drop(host);
@@ -1903,7 +1951,7 @@ pub(crate) fn unhide(window: &WebviewWindow) {
 }
 fn restore(ctx: &IosWindowState, app: &AppHandle) {
     let Some(id) = attach_scene(ctx, app) else {
-        ctx.view.setHidden(false);
+        ctx.view.setHidden(true);
         return;
     };
     if !ctx.restore_pending.replace(false) {
