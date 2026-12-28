@@ -820,19 +820,34 @@ impl<'de> Deserialize<'de> for Preamble {
     where
         D: serde::Deserializer<'de>,
     {
-        let mut value = Value::deserialize(deserializer)?;
-        let empty_text = value.get("kind").is_none()
-            && value.get("script").is_none()
-            && value.get("content").and_then(Value::as_str) == Some("");
-        if empty_text {
-            value["content"] = "unavailable".into();
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire {
+            id: PreambleId,
+            kind: Option<PreambleKind>,
+            #[serde(flatten)]
+            definition: PreambleDefinition,
+            created_at: String,
+            updated_at: String,
         }
-        let mut preamble = normalize_preamble(&value)
-            .ok_or_else(|| serde::de::Error::custom("invalid preamble"))?;
-        if empty_text {
-            preamble.definition.content.clear();
+
+        let wire = Wire::deserialize(deserializer)?;
+        let kind = match (wire.kind, wire.definition.script.is_some()) {
+            (Some(PreambleKind::Text), false)
+            | (Some(PreambleKind::Script), true)
+            | (Some(PreambleKind::BuiltIn), _) => wire.kind,
+            (None, false) => Some(PreambleKind::Text),
+            (None, true) => Some(PreambleKind::Script),
+            _ => None,
         }
-        Ok(preamble)
+        .ok_or_else(|| serde::de::Error::custom("invalid preamble kind"))?;
+        Ok(Self {
+            id: wire.id,
+            kind,
+            definition: wire.definition,
+            created_at: wire.created_at,
+            updated_at: wire.updated_at,
+        })
     }
 }
 
