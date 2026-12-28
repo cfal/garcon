@@ -37,7 +37,7 @@
 	function requestClose(): void {
 		if (storage.writing) return;
 		const draft = storage.draft;
-		if (draft && (draft.original ? draft.hasChanges : draft.key || draft.text)) {
+		if (draft?.hasChanges) {
 			confirmDiscard = true;
 			return;
 		}
@@ -218,39 +218,29 @@
 		onCancel={() => (confirmDiscard = false)}
 	/>
 {/if}
-{#if storage.deleteTarget}
-	{@const key = storage.deleteTarget.key}
-	{#snippet description()}
-		<span class="whitespace-pre-wrap">{m.preamble_storage_delete_confirmation({ key })}</span>
-	{/snippet}
+{#if storage.confirmation}
+	{@const target = storage.confirmation}
+	{@const deleting = 'key' in target}
+	{@const label = deleting ? m.preamble_storage_delete() : m.preamble_storage_clear()}
 	<ConfirmDialog
 		open
 		compact
-		title={m.preamble_storage_delete_title()}
-		{description}
+		title={deleting ? m.preamble_storage_delete_title() : m.preamble_storage_clear_title()}
 		cancelLabel={m.preambles_cancel()}
 		cancelVariant="secondary"
-		confirmLabel={storage.writing ? m.common_deleting() : m.preamble_storage_delete()}
+		confirmLabel={storage.writing ? m.common_deleting() : label}
 		pending={storage.writing}
 		confirmDisabled={locked}
 		error={storage.confirmError}
-		onConfirm={() => void storage.confirmDelete()}
+		onConfirm={() => void storage.confirm()}
 		onCancel={() => storage.leaveConfirmation()}
-	/>
-{/if}
-{#if storage.clearTarget}
-	<ConfirmDialog
-		open
-		compact
-		title={m.preamble_storage_clear_title()}
-		description={m.preamble_storage_clear_confirmation({ title: preamble.title })}
-		cancelLabel={m.preambles_cancel()}
-		cancelVariant="secondary"
-		confirmLabel={storage.writing ? m.common_deleting() : m.preamble_storage_clear()}
-		pending={storage.writing}
-		confirmDisabled={locked}
-		error={storage.confirmError}
-		onConfirm={() => void storage.confirmClear()}
-		onCancel={() => storage.leaveConfirmation()}
-	/>
+	>
+		{#snippet description()}
+			{#if 'key' in target}
+				<span class="whitespace-pre-wrap">{m.preamble_storage_delete_confirmation({ key: target.key })}</span>
+			{:else}
+				{m.preamble_storage_clear_confirmation({ title: preamble.title })}
+			{/if}
+		{/snippet}
+	</ConfirmDialog>
 {/if}

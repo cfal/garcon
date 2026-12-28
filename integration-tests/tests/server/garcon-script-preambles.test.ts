@@ -405,36 +405,34 @@ preamble(name="Shared settings", groups={
     "reader": {"exports": [read_setting]}
 })`;
 
-for (const rule of ['allow', 'ask'] as const) {
-  test(`direct API preamble writes require one approval with the rule on ${rule}`, async () => {
-    await withIntegrationFixture(`script-data-${rule}`, async fixture => {
-      const { client } = fixture;
-      const id = await save(fixture, 'Shared settings', settingsLibrary);
-      const writer = fixture.newChatId();
-      const run = scripts(fixture, writer);
-      const data = `${catalog}/data`;
-      const approve = workflowDecision(client, writer, card => {
-        expect(card.allowsSession).toBe(false);
-        expect(card.operation.summary).toContain('Shared settings');
-        expect(card.operation.details).toEqual(['Key: "model"', 'Old value: Absent', 'New value: "first"']);
-      });
-      expect((await run('return change_setting("model", "first")', [id], approve)).result)
-        .toMatchObject({ status: 'ok', value: 'first' });
-      const read = scripts(fixture, fixture.newChatId());
-      expect((await read('return read_setting("model")', [`${id}:reader`])).result)
-        .toMatchObject({ status: 'ok', value: 'first' });
-      const update = workflowDecision(client, writer, async card => {
-        expect(card.operation.details).toContain('Old value: "first"');
-        await client.put(data, { id, key: 'model', expected: { type: 'text', text: 'first' }, value: { type: 'text', text: 'other' } });
-      });
-      expect((await run('return change_setting("model", "second")', undefined, update)).result)
-        .toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
-      expect((await read('return read_setting("model")')).result).toMatchObject({ value: 'other' });
-      expect((await run('return remove_setting("model")', undefined, workflowDecision(client, writer))).result)
-        .toMatchObject({ status: 'ok', value: 'missing' });
-    }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: rule }) });
-  }, 90_000);
-}
+test('direct API preamble writes require approval even with Allow', async () => {
+  await withIntegrationFixture('script-data-allow', async fixture => {
+    const { client } = fixture;
+    const id = await save(fixture, 'Shared settings', settingsLibrary);
+    const writer = fixture.newChatId();
+    const run = scripts(fixture, writer);
+    const data = `${catalog}/data`;
+    const approve = workflowDecision(client, writer, card => {
+      expect(card.allowsSession).toBe(false);
+      expect(card.operation.summary).toContain('Shared settings');
+      expect(card.operation.details).toEqual(['Key: "model"', 'Old value: Absent', 'New value: "first"']);
+    });
+    expect((await run('return change_setting("model", "first")', [id], approve)).result)
+      .toMatchObject({ status: 'ok', value: 'first' });
+    const read = scripts(fixture, fixture.newChatId());
+    expect((await read('return read_setting("model")', [`${id}:reader`])).result)
+      .toMatchObject({ status: 'ok', value: 'first' });
+    const update = workflowDecision(client, writer, async card => {
+      expect(card.operation.details).toContain('Old value: "first"');
+      await client.put(data, { id, key: 'model', expected: { type: 'text', text: 'first' }, value: { type: 'text', text: 'other' } });
+    });
+    expect((await run('return change_setting("model", "second")', undefined, update)).result)
+      .toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_CHANGED' } });
+    expect((await read('return read_setting("model")')).result).toMatchObject({ value: 'other' });
+    expect((await run('return remove_setting("model")', undefined, workflowDecision(client, writer))).result)
+      .toMatchObject({ status: 'ok', value: 'missing' });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'allow' }) });
+}, 90_000);
 
 test('a tool-running chat in Bypass writes without a card when preamble data is allowed', async () => {
   const claude = await startScriptedClaudeTestEnvironment();

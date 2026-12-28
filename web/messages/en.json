@@ -2189,7 +2189,6 @@
 	"preambles_discard_description": "You changed this preamble and did not save it. Opening the chat discards these changes.",
 	"preambles_discard_and_open_chat": "Discard and open chat",
 	"preamble_storage_open": "Stored data",
-	"preamble_storage_open_named": "Stored data of {title}",
 	"preamble_storage_title": "Stored data of {title}",
 	"preamble_storage_description": "Values this script keeps for every chat. They are plain text, so do not store secrets here.",
 	"preamble_storage_offline": "Disconnected from the controller. You can change data again once the connection is back.",

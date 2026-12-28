@@ -4,15 +4,13 @@ import {
 	type ClearPreambleDataRequest,
 	type DeletePreambleDataRequest,
 	type PreambleDataResponse,
-	type ReadPreambleDataRequest,
 	type SetPreambleDataRequest,
 } from '$shared/preamble-data';
 
 const ROUTE = '/api/v1/preambles/data';
 
 export async function readPreambleData(id: string): Promise<PreambleDataResponse> {
-	const request: ReadPreambleDataRequest = { id };
-	return parsePreambleDataResponse(await apiPost(ROUTE, request));
+	return parsePreambleDataResponse(await apiPost(ROUTE, { id }));
 }
 
 export async function setPreambleData(

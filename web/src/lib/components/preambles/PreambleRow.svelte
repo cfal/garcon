@@ -159,8 +159,8 @@
 					size="icon-sm"
 					onclick={onOpenStorage}
 					{disabled}
-					title={m.preamble_storage_open_named({ title: preamble.title })}
-					aria-label={m.preamble_storage_open_named({ title: preamble.title })}
+					title={m.preamble_storage_title({ title: preamble.title })}
+					aria-label={m.preamble_storage_title({ title: preamble.title })}
 				>
 					<Database class="h-4 w-4" />
 				</Button>

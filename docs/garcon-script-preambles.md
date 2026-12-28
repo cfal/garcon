@@ -234,7 +234,7 @@ Deleting the preamble removes it. Export and import carry only code.
 Open **Preambles** and choose the database button in the row of a script, or
 **Stored data** in its edit dialog. The list shows each key with a preview, its
 size, its last change and a link to the chat that made it, if that chat still
-exists. All keys and values of a preamble share 64 KiB.
+exists.
 
 Text opens as text. Every other value opens as JSON, and the controller checks
 it when you save. To turn a text into another type, delete the key and add it
@@ -245,24 +245,12 @@ shows the value that is stored now next to yours, and you choose which one to
 keep. If the file cannot be read, the dialog shows the error and offers only
 to clear everything.
 
-## Preamble data API
-
-Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
-`key` with `value` and `expected` (null for a new key). DELETE takes
-`id`, `key` and the expected value. Each value has a `type` of `text` or
-`json` and a `text` string. Keep JSON as text to preserve large integers.
-
-POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
-Null matches only unreadable data. Successful writes return the full read
-response. Read again after `PREAMBLE_DATA_CHANGED` before editing.
-
 ## Preamble files
 
 Back up both `preambles.json` and the `preambles/` folder in the controller
 workspace while Garcon is stopped. Version 3 of the catalog records settings,
 order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
-containing either `content.txt` or `script.py` in UTF-8. Script settings live
-in `data.json` in the same folder. Leave any `.new`
+containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
 files in place so Garcon can finish an interrupted save on restart.
 
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
