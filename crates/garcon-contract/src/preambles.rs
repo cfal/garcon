@@ -801,12 +801,8 @@ fn preamble(
         None => false,
         Some(value) => value.as_bool().filter(|built_in| *built_in)?,
     };
-    let definition = normalize_preamble_definition(
-        raw,
-        content,
-        !matches!(body, Body::Required),
-        parse_script,
-    )?;
+    let definition =
+        normalize_preamble_definition(raw, content, !matches!(body, Body::Required), parse_script)?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
@@ -1010,7 +1006,10 @@ mod tests {
         assert!(snapshot.preambles[0].built_in);
         assert_eq!(snapshot.preambles[0].definition.content, "Shipped text");
         assert!(snapshot.preambles[1].built_in);
-        assert_eq!(snapshot.preambles[1].definition.script.as_deref(), Some(source));
+        assert_eq!(
+            snapshot.preambles[1].definition.script.as_deref(),
+            Some(source)
+        );
         assert_eq!(snapshot.restorable_preambles[0].id, first);
         let mut duplicate = catalog.clone();
         duplicate["restorablePreambles"] = json!([
