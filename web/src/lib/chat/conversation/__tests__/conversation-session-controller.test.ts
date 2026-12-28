@@ -183,6 +183,9 @@ describe('ConversationSessionController', () => {
 		expect(recovery.target('view', { get })).toBeNull();
 		expect(deps.canSubmitToExecutor).toHaveBeenCalledWith('remote');
 		deps.canSubmitToExecutor.mockReturnValue(true);
+		deps.modelCatalog.isValidated = false;
+		expect(recovery.target('view', { get })).toBeNull();
+		deps.modelCatalog.isValidated = true;
 		const first = recovery.target('view', { get });
 		expect(first).toMatchObject({ executorId: 'remote', instanceId: 'first' });
 		expect(get).toHaveBeenCalledWith('remote');
@@ -396,6 +399,19 @@ describe('ConversationSessionController', () => {
 		response.resolve({ availability: 'missing', binding });
 		await pending;
 		expect(recovery.menuAction('chat-1')).toBeUndefined();
+	});
+
+	it('requires a validated destination catalog for handoff even when the executor is ready', () => {
+		const { deps } = createDeps();
+		deps.modelCatalog.isValidated = false;
+		const controller = new ConversationSessionController(deps);
+		void controller.executorHandoff.ask('chat-1', 'local', '/workspace/project', {
+			agentId: 'claude', model: 'sonnet', apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+		});
+		expect(controller.executorHandoff.canConfirm).toBe(false);
+		deps.modelCatalog.isValidated = true;
+		expect(controller.executorHandoff.canConfirm).toBe(true);
+		controller.executorHandoff.cancel();
 	});
 
 	it('permits literal executor selections only for drafts, even when the initial model is available', () => {

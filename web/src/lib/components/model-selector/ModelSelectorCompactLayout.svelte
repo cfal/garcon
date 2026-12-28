@@ -9,6 +9,7 @@
 	import type { ModelSelectorRecentOption } from './model-selector-types';
 	import VirtualModelList from './VirtualModelList.svelte';
 	import ModelSelectorExecutorPicker from './ModelSelectorExecutorPicker.svelte';
+	import ModelSelectorCatalogLoading from './ModelSelectorCatalogLoading.svelte';
 
 	type CompactPane = 'executor' | 'menu' | 'recent' | 'agent' | 'source' | 'model' | 'effort';
 
@@ -250,6 +251,9 @@
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
+				{#if selector.isCatalogLoading && selector.recentOptions.length === 0 && selector.selectableAgentIds.length === 0}
+					<ModelSelectorCatalogLoading />
+				{/if}
 				{#if selector.recentOptions.length > 0}
 					<button
 						type="button"
@@ -267,6 +271,9 @@
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
+				{#if selector.isCatalogLoading && selector.recentOptions.length === 0}
+					<ModelSelectorCatalogLoading />
+				{/if}
 				{#each selector.recentOptions as recent (recent.id)}
 					{@const recentSelected = selector.isRecentSelected(recent)}
 					<button
@@ -290,12 +297,18 @@
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
+				{#if selector.isCatalogLoading && selector.selectableAgentIds.length === 0}
+					<ModelSelectorCatalogLoading />
+				{/if}
 				{@render agentGroups()}
 			</div>
 		{:else if pane === 'source'}
 			<div
 				class="min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain p-1 [-webkit-overflow-scrolling:touch]"
 			>
+				{#if selector.isCatalogLoading && selector.sources.length === 0}
+					<ModelSelectorCatalogLoading />
+				{/if}
 				{#each selector.sources as source (source.key)}
 					<button
 						type="button"
@@ -347,11 +360,15 @@
 				onKeydown={handleModelInputKeydown}
 			/>
 			{#if !hasFilteredModels}
-				<div class="px-3 py-8 text-center text-sm text-muted-foreground">
-					{selector.availableModels.length === 0
-						? m.model_selector_no_models()
-						: m.model_selector_no_results()}
-				</div>
+				{#if selector.isCatalogLoading && selector.availableModels.length === 0}
+					<ModelSelectorCatalogLoading />
+				{:else}
+					<div class="px-3 py-8 text-center text-sm text-muted-foreground">
+						{selector.availableModels.length === 0
+							? m.model_selector_no_models()
+							: m.model_selector_no_results()}
+					</div>
+				{/if}
 			{:else}
 				<VirtualModelList
 					listId={modelListId}

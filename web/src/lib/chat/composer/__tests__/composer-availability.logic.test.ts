@@ -30,6 +30,7 @@ function input(overrides: Partial<ComposerAvailabilityInput> = {}): ComposerAvai
 		projectTarget: target,
 		projectResolution: { kind: 'available', effectiveProjectKey: '/worker/project' },
 		catalog: { isValidated: true, error: null },
+		catalogBlocksSubmission: true,
 		providerAvailable: true,
 		...overrides,
 	};
@@ -101,15 +102,21 @@ describe('resolveComposerAvailabilityNotice', () => {
 		).toEqual({ kind: 'provider-unavailable' });
 	});
 
-	it('escalates only cold loading and ignores failed refreshes of validated catalogs', () => {
-		const catalog = { isValidated: true, error: 'Background failure' };
-		expect(resolveComposerAvailabilityNotice(input({ catalog, showCatalogLoading: true }))).toBeNull();
-		expect(resolveComposerAvailabilityNotice(input({ catalog, providerAvailable: false }))).toEqual({
+	it('shows only blocking catalog failures and never escalates loading into a notice', () => {
+		const validated = { isValidated: true, error: 'Background failure' };
+		expect(resolveComposerAvailabilityNotice(input({ catalog: validated }))).toBeNull();
+		expect(resolveComposerAvailabilityNotice(input({ catalog: validated, providerAvailable: false }))).toEqual({
 			kind: 'provider-unavailable',
 		});
 		expect(resolveComposerAvailabilityNotice(input({
-			catalog: { isValidated: false, error: null }, providerAvailable: false, showCatalogLoading: true,
-		}))).toEqual({ kind: 'catalog-loading' });
+			catalog: { isValidated: false, error: null }, providerAvailable: false,
+		}))).toBeNull();
+		expect(resolveComposerAvailabilityNotice(input({
+			catalog: { isValidated: false, error: 'Synthetic catalog failure' }, catalogBlocksSubmission: false,
+		}))).toBeNull();
+		expect(resolveComposerAvailabilityNotice(input({
+			catalog: { isValidated: false, error: 'Synthetic catalog failure' }, catalogBlocksSubmission: true,
+		}))).toEqual({ kind: 'catalog-failed', message: 'Synthetic catalog failure' });
 	});
 
 	it('ignores project resolution without a composer project target', () => {

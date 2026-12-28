@@ -41,6 +41,9 @@
 		onFormSubmit?: () => void;
 		executors?: readonly ExecutorSnapshot[];
 		catalogError?: string | null;
+		catalogValidated?: boolean;
+		catalogRefreshing?: boolean;
+		catalogEmpty?: boolean;
 		onRetryCatalog?: () => void;
 	}
 
@@ -60,6 +63,9 @@
 		onFormSubmit = () => {},
 		executors,
 		catalogError = null,
+		catalogValidated = true,
+		catalogRefreshing = false,
+		catalogEmpty = false,
 		onRetryCatalog = () => {},
 	}: Props = $props();
 	const executorInventory = setExecutorsTestContext(untrack(() => executors));
@@ -129,6 +135,7 @@
 		model: string,
 		endpointId?: string | null,
 	): ModelOption | null {
+		if (catalogEmpty) return null;
 		return findModelForSelection(modelsFor(agentId), model, endpointId);
 	}
 
@@ -138,8 +145,14 @@
 		get error() {
 			return catalogError;
 		},
+		get isValidated() {
+			return catalogValidated;
+		},
+		get isRefreshing() {
+			return catalogRefreshing;
+		},
 		forceRefresh: async () => onRetryCatalog(),
-		getSelectableAgents: () => selectableAgents,
+		getSelectableAgents: () => catalogEmpty ? [] : selectableAgents,
 		getAgent: (agentId: string) => ({
 			id: agentId,
 			label: agentId === 'codex' ? 'Codex' : agentId === 'amp' ? 'Amp' : 'Claude',
@@ -159,10 +172,10 @@
 		}),
 		getAgentLabel: (agentId: string) =>
 			agentLabelFor(agentId, agentId === 'amp' ? 'Amp' : 'Claude'),
-		getModels: (agentId: string) => modelsFor(agentId),
+		getModels: (agentId: string) => catalogEmpty ? [] : modelsFor(agentId),
 		getThinkingModes: (agentId: string, model?: string) => agentId === 'amp' ? [] :
 			THINKING_MODE_VALUES.filter((mode) => mode !== 'persistent' || model === 'model-0'),
-		getDefaultModel: (agentId: string) => modelsFor(agentId)[0]?.value ?? '',
+		getDefaultModel: (agentId: string) => catalogEmpty ? '' : modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,
 		selectionFor: (agentId: string, model: string, endpointId?: string | null) =>
 			resolveModelSelection(modelsFor(agentId), model, endpointId),

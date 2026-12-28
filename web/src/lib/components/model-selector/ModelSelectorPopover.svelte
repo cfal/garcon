@@ -12,6 +12,7 @@
 	import ModelSelectorCompactLayout from './ModelSelectorCompactLayout.svelte';
 	import { composerSelectionTriggerClass } from '$lib/components/shared/selection-trigger';
 	import ModelSelectorTrigger from './ModelSelectorTrigger.svelte';
+	import RetryButton from '$lib/components/shared/RetryButton.svelte';
 	import type { ModelTriggerDisplay, ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
 	import type {
 		ModelSelectorChange,
@@ -220,11 +221,12 @@
 	{#if selector.modelCatalog.error}
 		<div role="alert" class="flex shrink-0 items-center gap-2 px-3 py-2 text-sm text-destructive">
 			<span class="min-w-0 break-words">{selector.modelCatalog.error}</span>
-			<button
-				type="button"
-				class="shrink-0 text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-				onclick={() => void selector.modelCatalog.forceRefresh()}>{m.common_retry()}</button
-			>
+			<RetryButton
+				class="shrink-0 text-foreground underline"
+				onRetry={() => void selector.modelCatalog.forceRefresh()}
+				retrying={selector.modelCatalog.isRefreshing}
+				resetKey={selector.draftExecutorId}
+			/>
 		</div>
 	{/if}
 {/snippet}

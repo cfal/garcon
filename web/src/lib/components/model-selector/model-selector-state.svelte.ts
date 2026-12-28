@@ -159,6 +159,10 @@ export class ModelSelectorState {
 		return this.#options.executors?.isReady(this.executorId) ?? true;
 	}
 
+	get isCatalogLoading(): boolean {
+		return this.executorReady && !this.modelCatalog.isValidated && !this.modelCatalog.error;
+	}
+
 	get executorLabel(): string | null {
 		const executors = this.#options.executors;
 		if (this.committedExecutorId !== 'local' && !executors?.hasSnapshot) return null;

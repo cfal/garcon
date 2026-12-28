@@ -267,8 +267,8 @@
 			return modelCatalog;
 		},
 		modelCatalogForExecutor: (executorId) => rootModelCatalog.forExecutor(executorId),
-		canSubmitToExecutor: (executorId) =>
-			executors.isReady(executorId) && rootModelCatalog.forExecutor(executorId).isValidated,
+		canSubmitToExecutor: (executorId) => executors.isReady(executorId),
+		hasExecutorSnapshot: () => executors.hasSnapshot,
 		getExecutionDefaults: (agentId, executorId) => {
 			const modelCatalog = rootModelCatalog.forExecutor(executorId ?? agentState.executorId);
 			const defaults = executionDefaultsForAgent(

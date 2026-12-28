@@ -35,6 +35,30 @@ it('coalesces visible and pageshow until inventory settles', async () => {
 	});
 });
 
+it('joins boot demand on the initial connection and supersedes it only on a later reconnect', async () => {
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+	try {
+		const { recovery, inventory, executors, modelCatalog, apiProviders } = fixture();
+		void executors.refresh();
+		const initial = recovery.connect();
+		expect(executors.refresh).toHaveBeenCalledTimes(2);
+		expect(executors.refresh).toHaveBeenLastCalledWith({ supersedeStartedBefore: 0 });
+		expect(apiProviders.reconcileOnReconnect).not.toHaveBeenCalled();
+		expect(modelCatalog.markAllReconnectStale).not.toHaveBeenCalled();
+		inventory.resolve();
+		await initial;
+		expect(modelCatalog.recoverActive).toHaveBeenCalledOnce();
+
+		clock.mockReturnValue(200);
+		executors.refresh.mockResolvedValue(undefined);
+		await recovery.connect();
+		expect(executors.refresh).toHaveBeenLastCalledWith({ supersedeStartedBefore: 200 });
+		expect(apiProviders.reconcileOnReconnect).toHaveBeenCalledOnce();
+		expect(modelCatalog.markAllReconnectStale).toHaveBeenCalledOnce();
+		expect(modelCatalog.recoverActive).toHaveBeenCalledTimes(2);
+	} finally { clock.mockRestore(); }
+});
+
 it('defers hidden recovery and fences disposal', async () => {
 	const { recovery, inventory, executors, modelCatalog, canRecover } = fixture();
 	canRecover.mockReturnValue(false);
@@ -48,7 +72,7 @@ it('defers hidden recovery and fences disposal', async () => {
 	expect(modelCatalog.recoverActive).not.toHaveBeenCalled();
 });
 
-it.each(['online', 'reconnect'] as const)('supersedes a hung inventory on %s', async trigger => {
+it.each(['online', 'pageshow', 'reconnect'] as const)('supersedes a hung inventory on %s', async trigger => {
 	const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
 	try {
 		const { recovery, inventory, executors, modelCatalog } = fixture();

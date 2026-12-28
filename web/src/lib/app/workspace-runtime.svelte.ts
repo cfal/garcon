@@ -373,7 +373,7 @@ export function createWorkspaceRuntime(
 			void scheduledPrompts.refreshIfLoaded();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
-			void recovery.reconnect();
+			void recovery.connect();
 			chatPreambleSelectionInvalidationHub.publishReconnect();
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
@@ -422,7 +422,7 @@ export function createWorkspaceRuntime(
 		};
 		const resumeWorkflows = (event: PageTransitionEvent) => {
 			if (!event.persisted) return;
-			void recovery.recover();
+			void recovery.pageshow();
 			workflowWorkspace.resumeRequests();
 			refreshVisibleChats();
 		};

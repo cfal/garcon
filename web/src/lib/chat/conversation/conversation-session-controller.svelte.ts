@@ -139,8 +139,8 @@ export class ConversationSessionController {
 			hasCatalogChat: (chatId) => deps.sessions.byId[chatId] !== undefined,
 		});
 		this.executorHandoff = new ExecutorHandoffProjectState((executorId, selection) => {
-			if (!deps.canSubmitToExecutor(executorId)) return false;
 			const catalog = deps.modelCatalogForExecutor(executorId);
+			if (!deps.canSubmitToExecutor(executorId) || !catalog.isValidated) return false;
 			const target = this.executorHandoff.target;
 			const isDraft = target !== null && deps.sessions.isDraft(target.chatId);
 			if (!isDraft && catalog.getAgent(selection.agentId)?.executionPolicy === 'literal')
@@ -509,6 +509,7 @@ export class ConversationSessionController {
 		const readiness = resolveSubmissionReadiness({
 			...input,
 			chat,
+			selection,
 			transformPending: false,
 			unsupportedAttachments: false,
 			directAdmissionPending: this.isDirectAdmissionPending(chat.id),
@@ -517,7 +518,8 @@ export class ConversationSessionController {
 				this.deps.sessions.selectedChatId === chat.id && this.inheritsQueuedOwner(chat.id),
 			agentAvailable: Boolean(agent),
 			executorReady: this.deps.canSubmitToExecutor(executorId),
-			catalogValidated: true,
+			executorHasSnapshot: this.deps.hasExecutorSnapshot(),
+			catalogValidated: catalog.isValidated,
 			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
 		});
 		return { readiness, agent };

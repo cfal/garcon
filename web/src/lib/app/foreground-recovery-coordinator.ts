@@ -13,8 +13,15 @@ interface RecoveryDependencies {
 export class ForegroundRecoveryCoordinator {
 	#supersedeStartedBefore = 0;
 	#pending: Promise<void> | null = null;
+	#connectionObserved = false;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
+
+	connect(): Promise<void> {
+		if (this.#connectionObserved) return this.reconnect();
+		this.#connectionObserved = true;
+		return this.recover();
+	}
 
 	#supersede(): void {
 		this.#supersedeStartedBefore = Math.max(this.#supersedeStartedBefore, Date.now());
@@ -27,6 +34,11 @@ export class ForegroundRecoveryCoordinator {
 	}
 
 	online(): Promise<void> {
+		this.#supersede();
+		return this.recover();
+	}
+
+	pageshow(): Promise<void> {
 		this.#supersede();
 		return this.recover();
 	}

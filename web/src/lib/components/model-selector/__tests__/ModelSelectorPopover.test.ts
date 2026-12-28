@@ -200,20 +200,103 @@ describe('ModelSelectorPopover', () => {
 		});
 	}
 
-	it('offers Retry beside a model catalog failure', async () => {
+	it('offers shared Retry beside a model catalog failure without showing loading', async () => {
 		const onRetryCatalog = vi.fn();
-		render(ModelSelectorPopoverHost, {
+		const view = render(ModelSelectorPopoverHost, {
 			value: { agentId: 'claude', model: 'model-0' },
 			mode: { agent: 'fixed', source: 'hidden', surface: 'composer' },
 			onChange: vi.fn(),
 			catalogError: 'Failed to fetch model catalog: 502',
+			catalogValidated: false,
+			catalogEmpty: true,
 			onRetryCatalog,
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
 		const alert = await screen.findByRole('alert');
 		expect(alert.textContent).toContain('Failed to fetch model catalog: 502');
+		expect(screen.queryByText('Loading models...')).toBeNull();
 		await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
 		expect(onRetryCatalog).toHaveBeenCalledOnce();
+		await view.rerender({ catalogRefreshing: true });
+		const retrying = within(alert).getByRole('button', { name: 'Retrying...' });
+		expect(retrying.getAttribute('aria-busy')).toBe('true');
+	});
+
+	it.each([false, true])('shows loading instead of empty model content (compact %s)', async compact => {
+		installMatchMedia(compact);
+		render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+			onChange: vi.fn(),
+			catalogValidated: false,
+			catalogEmpty: true,
+		});
+		await fireEvent.click(document.querySelector('[data-slot="model-selector-trigger"]')!);
+		const loading = await screen.findAllByRole('status');
+		expect(loading.some(element => element.textContent === 'Loading models...')).toBe(true);
+		expect(loading.some(element => element.querySelector('.animate-spin'))).toBe(true);
+		expect(screen.queryByText('No models available')).toBeNull();
+	});
+
+	it('keeps cached models browsable during an unvalidated warm refresh', async () => {
+		const onChange = vi.fn();
+		render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'fixed', source: 'hidden', surface: 'composer' },
+			onChange,
+			catalogValidated: false,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		expect(screen.queryByText('Loading models...')).toBeNull();
+		await fireEvent.click(await screen.findByText('Model 1'));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ model: 'model-1' }));
+	});
+
+	it('shows loading in a compact agent pane that becomes empty', async () => {
+		installMatchMedia(true);
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'select', source: 'hidden', surface: 'composer' },
+			onChange: vi.fn(),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+		expect(await screen.findByRole('button', { name: 'Codex' })).toBeTruthy();
+		await view.rerender({ catalogValidated: false, catalogEmpty: true });
+		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull();
+	});
+
+	it('shows loading in a compact source pane that becomes empty', async () => {
+		installMatchMedia(true);
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'fixed', source: 'select', surface: 'composer' },
+			includeEndpointModel: true,
+			onChange: vi.fn(),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+		expect(await screen.findByRole('button', { name: 'Claude OAuth' })).toBeTruthy();
+		await view.rerender({ catalogValidated: false, catalogEmpty: true });
+		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect(screen.queryByRole('button', { name: 'Claude OAuth' })).toBeNull();
+	});
+
+	it('shows loading in a compact recents pane that becomes empty', async () => {
+		installMatchMedia(true);
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+			recents: [claudeRecent(), codexRecent()],
+			preferRecentsOnOpen: true,
+			onChange: vi.fn(),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		expect(await screen.findByText('Codex · OpenAI OAuth · Codex Model 1')).toBeTruthy();
+		await view.rerender({ catalogValidated: false, catalogEmpty: true });
+		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect(screen.queryByText('Codex · OpenAI OAuth · Codex Model 1')).toBeNull();
 	});
 
 	it('commits normal model selection immediately and closes', async () => {

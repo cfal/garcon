@@ -1,8 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSubmissionReadiness, type SubmissionReadinessInput } from '../submission-readiness.js';
 
+const chat = {
+	status: 'running',
+	agentId: 'claude',
+	executorId: 'local',
+	projectPath: '/workspace/project',
+} as const;
+const selection = {
+	agentId: 'claude',
+	executorId: 'local',
+	projectPath: '/workspace/project',
+	model: 'opus',
+	apiProviderId: null,
+	modelEndpointId: null,
+};
+
 const base = {
-	chat: { status: 'running' },
+	chat,
+	selection,
 	text: 'hello',
 	attachmentCount: 0,
 	transformPending: false,
@@ -13,6 +29,7 @@ const base = {
 	inheritsQueuedOwner: false,
 	agentAvailable: true,
 	executorReady: true,
+	executorHasSnapshot: true,
 	catalogValidated: true,
 	providerAvailable: true,
 } satisfies Omit<SubmissionReadinessInput, 'caller'>;
@@ -28,12 +45,21 @@ describe.each(['composer', 'automatic-start'] as const)('%s readiness', caller =
 		['unknown policy', { commandTarget: 'unavailable' }, 'command-unavailable'],
 		['restoring queue', { restoringQueuedSettings: true }, 'restoring-settings'],
 		['offline before cold catalog', { executorReady: false, catalogValidated: false, agentAvailable: false }, 'executor-unavailable'],
+		['hydrated native catalog bypass', { catalogValidated: false }, null],
+		['hydrated catalog bypass after instance replacement', { catalogValidated: false, providerAvailable: false }, null],
+		['optimistic inventory cannot bypass', { catalogValidated: false, executorHasSnapshot: false }, 'catalog-loading'],
 		['cold before unavailable agent', { catalogValidated: false, agentAvailable: false, providerAvailable: false }, 'catalog-loading'],
+		['cold custom provider', { catalogValidated: false, selection: { ...selection, apiProviderId: 'provider', modelEndpointId: 'endpoint' } }, 'catalog-loading'],
+		['cold incomplete custom provider', { catalogValidated: false, selection: { ...selection, modelEndpointId: 'endpoint' } }, 'catalog-loading'],
+		['cold agent switch', { catalogValidated: false, selection: { ...selection, agentId: 'codex' } }, 'catalog-loading'],
+		['cold executor switch', { catalogValidated: false, selection: { ...selection, executorId: 'remote' } }, 'catalog-loading'],
+		['cold folder switch', { catalogValidated: false, selection: { ...selection, projectPath: '/workspace/other' } }, 'catalog-loading'],
 		['cold executor command', { commandTarget: 'executor', catalogValidated: false, inheritsQueuedOwner: true }, 'catalog-loading'],
-		['cold before pending transform', { catalogValidated: false, transformPending: true }, 'catalog-loading'],
-		['cold before unsupported attachment', { catalogValidated: false, unsupportedAttachments: true }, 'catalog-loading'],
-		['cold draft', { chat: { status: 'draft' }, catalogValidated: false, inheritsQueuedOwner: true }, 'catalog-loading'],
+		['hydrated before pending transform', { catalogValidated: false, transformPending: true }, composer ? 'transform-pending' : null],
+		['hydrated before unsupported attachment', { catalogValidated: false, unsupportedAttachments: true }, composer ? 'unsupported-attachments' : null],
+		['cold draft', { chat: { ...chat, status: 'draft' }, catalogValidated: false, inheritsQueuedOwner: true }, 'catalog-loading'],
 		['cold inherited queue', { catalogValidated: false, inheritsQueuedOwner: true }, null],
+		['cold inherited custom provider queue', { catalogValidated: false, inheritsQueuedOwner: true, selection: { ...selection, apiProviderId: 'provider', modelEndpointId: 'endpoint' } }, 'catalog-loading'],
 		['cold controller command', { commandTarget: 'controller', catalogValidated: false }, null],
 		['missing agent', { agentAvailable: false }, 'agent-unavailable'],
 		['offline or revoked', { executorReady: false }, 'executor-unavailable'],
@@ -47,7 +73,7 @@ describe.each(['composer', 'automatic-start'] as const)('%s readiness', caller =
 			providerAvailable: false, restoringQueuedSettings: true,
 		}, null],
 		['draft cannot inherit', {
-			chat: { status: 'draft' }, executorReady: false, inheritsQueuedOwner: true,
+			chat: { ...chat, status: 'draft' }, executorReady: false, inheritsQueuedOwner: true,
 		}, 'executor-unavailable'],
 		['inherited queue', { executorReady: false, inheritsQueuedOwner: true }, null],
 		['executor command', {

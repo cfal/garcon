@@ -21,12 +21,21 @@ test('cold remote chats load their catalog before submission and refresh it afte
       let release = () => {};
       const hold = () => new Promise<void>((resolve) => { release = resolve; });
       let catalogGate = hold();
+      let attempts = 0;
+      let aborts = 0;
       document.addEventListener('hold-remote-catalog', () => { phase += 1; catalogGate = hold(); });
       document.addEventListener('release-remote-catalog', () => release());
       const gatedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input), location.href);
         if (url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === executorId) {
+          attempts += 1;
           document.documentElement.dataset.remoteCatalogPhase = String(phase);
+          document.documentElement.dataset.remoteCatalogAttempts = String(attempts);
+          const signal = input instanceof Request ? input.signal : init?.signal;
+          signal?.addEventListener('abort', () => {
+            aborts += 1;
+            document.documentElement.dataset.remoteCatalogAborts = String(aborts);
+          }, { once: true });
           await catalogGate;
         }
         return originalFetch(input, init);
@@ -42,6 +51,14 @@ test('cold remote chats load their catalog before submission and refresh it afte
         await fixture.integration.crashAndRestartExecutorWorker();
       }
       await fixture.page.waitForFunction((expected) => document.documentElement.dataset.remoteCatalogPhase === String(expected), { timeout: 20_000 }, phase);
+      if (phase === 1) {
+        await fixture.page.$eval('[data-composer] [data-slot="model-selector-trigger"]', (element) => (element as HTMLButtonElement).click());
+        await fixture.page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((element) => element.textContent === 'Loading models...'));
+        expect(await fixture.page.evaluate(() => document.documentElement.dataset.remoteCatalogAttempts)).toBe('1');
+        expect(await fixture.page.evaluate(() => document.documentElement.dataset.remoteCatalogAborts ?? '0')).toBe('0');
+        expect(await fixture.page.evaluate(() => document.querySelector('[data-popover-content]')?.textContent ?? '')).not.toContain('No models available');
+        await fixture.page.keyboard.press('Escape');
+      }
       const prompt = `Synthetic catalog-gated turn ${phase}`;
       await app.fill('[data-composer] textarea', prompt);
       expect(await fixture.page.$eval('[data-composer] button[aria-label="Loading models..."]', (element) => (element as HTMLButtonElement).disabled)).toBe(true);
@@ -56,6 +73,65 @@ test('cold remote chats load their catalog before submission and refresh it afte
       await app.waitForAssistantMessageContaining(`echo:${prompt}`);
       await app.waitForChatProcessing(false);
     }
+    fixture.assertNoBrowserErrors();
+  }, { executionBackend: 'remote-controller-dials' });
+}, 90_000);
+
+test('hydrated native existing chats send during unvalidated rediscovery after executor replacement', async () => {
+  await withE2eFixture('executor-hydrated-native-catalog', async (fixture) => {
+    const { client, executionDirs } = fixture.integration;
+    const chatId = fixture.integration.newChatId();
+    const started = await client.startChat({
+      chatId, agentId: 'shell', model: 'notes', projectPath: executionDirs.project,
+      permissionMode: 'default', thinkingMode: 'none',
+      agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} }, origin: 'interactive',
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+      command: 'Synthetic hydrated native seed',
+    });
+    await client.waitForTurnTerminal(chatId, started.turnId);
+    await fixture.page.evaluateOnNewDocument((executorId) => {
+      const originalFetch = globalThis.fetch.bind(globalThis);
+      let gate: Promise<void> | null = null;
+      let release = () => {};
+      document.addEventListener('hold-remote-catalog', () => {
+        gate = new Promise<void>((resolve) => { release = resolve; });
+      });
+      document.addEventListener('release-remote-catalog', () => release());
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true,
+        value: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+          if (url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === executorId && gate) {
+            document.documentElement.dataset.remoteCatalogPending = 'true';
+            await gate;
+          }
+          return originalFetch(input, init);
+        },
+      });
+    }, client.executorId);
+    const initialCatalog = fixture.page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/models' && url.searchParams.get('executorId') === client.executorId && response.ok();
+    });
+    const app = new SpaDriver(fixture.page, fixture.integration);
+    await app.openChat(chatId);
+    await fixture.waitForSpaWebSocket();
+    await initialCatalog;
+    const prompt = 'Synthetic native send during catalog rediscovery';
+    await app.fill('[data-composer] textarea', prompt);
+    await app.waitForButtonEnabled('Send message');
+
+    await fixture.page.evaluate(() => document.dispatchEvent(new Event('hold-remote-catalog')));
+    await fixture.integration.crashAndRestartExecutorWorker();
+    await fixture.page.waitForFunction(() => document.documentElement.dataset.remoteCatalogPending === 'true');
+    await app.waitForButtonEnabled('Send message');
+    expect(await fixture.page.$('[data-composer] button[aria-label="Loading models..."]')).toBeNull();
+    expect(await fixture.page.$('[data-composer-availability-notice]')).toBeNull();
+
+    const cursor = client.markEvents();
+    await app.clickButton('Send message');
+    await client.waitForCommittedUserInput(chatId, prompt, { afterIndex: cursor });
+    expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+    await fixture.page.evaluate(() => document.dispatchEvent(new Event('release-remote-catalog')));
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-controller-dials' });
 }, 90_000);

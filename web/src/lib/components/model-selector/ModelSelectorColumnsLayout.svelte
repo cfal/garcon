@@ -6,6 +6,7 @@
 	import type { ModelSelectorState } from './model-selector-state.svelte';
 	import VirtualModelList from './VirtualModelList.svelte';
 	import ModelSelectorExecutorPicker from './ModelSelectorExecutorPicker.svelte';
+	import ModelSelectorCatalogLoading from './ModelSelectorCatalogLoading.svelte';
 
 	interface Props {
 		selector: ModelSelectorState;
@@ -72,6 +73,9 @@
 					</span>
 				</button>
 			{/if}
+			{#if selector.isCatalogLoading && selector.selectableAgentIds.length === 0}
+				<ModelSelectorCatalogLoading />
+			{/if}
 			{#each selector.agentGroups as group (group.id)}
 				<div
 					data-slot="model-selector-agent-group"
@@ -115,6 +119,9 @@
 			<div class="px-2 py-1.5 text-xs font-medium text-muted-foreground">
 				{m.model_selector_recent_models()}
 			</div>
+			{#if selector.isCatalogLoading && selector.recentOptions.length === 0}
+				<ModelSelectorCatalogLoading />
+			{/if}
 			<div class="space-y-1">
 				{#each selector.recentOptions as recent (recent.id)}
 					{@const recentSelected = selector.isRecentSelected(recent)}
@@ -143,6 +150,9 @@
 			<div class="px-2 py-1.5 text-xs font-medium text-muted-foreground">
 				{m.model_selector_provider()}
 			</div>
+			{#if selector.isCatalogLoading && selector.sources.length === 0}
+				<ModelSelectorCatalogLoading />
+			{/if}
 			<div class="space-y-1">
 				{#each selector.sources as source (source.key)}
 					<button
@@ -179,11 +189,15 @@
 				onKeydown={handleModelInputKeydown}
 			/>
 			{#if !hasFilteredModels}
-				<div class="px-3 py-8 text-center text-sm text-muted-foreground">
-					{selector.availableModels.length === 0
-						? m.model_selector_no_models()
-						: m.model_selector_no_results()}
-				</div>
+				{#if selector.isCatalogLoading && selector.availableModels.length === 0}
+					<ModelSelectorCatalogLoading />
+				{:else}
+					<div class="px-3 py-8 text-center text-sm text-muted-foreground">
+						{selector.availableModels.length === 0
+							? m.model_selector_no_models()
+							: m.model_selector_no_results()}
+					</div>
+				{/if}
 			{:else}
 				<VirtualModelList
 					listId={modelListId}

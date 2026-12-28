@@ -1,10 +1,17 @@
 import type { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
+import { isSameAgentDestination } from './effective-agent-owner.js';
 import type { chatCommandTarget } from '../composer/slash-commands.js';
 import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
 
+export type SubmissionSelection = Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
+	executorId?: string | null;
+	projectPath?: string;
+};
+
 export interface SubmissionReadinessInput {
 	caller: 'composer' | 'automatic-start';
-	chat: Pick<ChatSessionRecord, 'status'> | null;
+	chat: Pick<ChatSessionRecord, 'status' | 'agentId' | 'executorId' | 'projectPath'> | null;
+	selection: SubmissionSelection;
 	text: string;
 	attachmentCount: number;
 	transformPending: boolean;
@@ -15,13 +22,10 @@ export interface SubmissionReadinessInput {
 	inheritsQueuedOwner: boolean;
 	agentAvailable: boolean;
 	executorReady: boolean;
+	executorHasSnapshot: boolean;
 	catalogValidated: boolean;
 	providerAvailable: boolean;
 }
-
-export type SubmissionSelection = Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
-	executorId?: string | null;
-};
 
 export function resolveSubmissionSelection(
 	chat: ChatSessionRecord,
@@ -54,11 +58,23 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
-		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
+		const selection = { ...input.selection, agentId: input.selection.agentId ?? '' };
+		const changesOwner = !input.inheritsQueuedOwner &&
+			!isSameAgentDestination(selection, input.chat);
+		const requiresValidatedCatalog = input.chat.status === 'draft' ||
+			input.commandTarget !== null ||
+			changesOwner ||
+			Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
+		if (requiresValidatedCatalog || !input.inheritsQueuedOwner) {
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
-			if (!input.catalogValidated) return { kind: 'blocked', reason: 'catalog-loading' };
-			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
-			if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
+			if (!input.catalogValidated) {
+				if (requiresValidatedCatalog || !input.executorHasSnapshot || !input.agentAvailable) {
+					return { kind: 'blocked', reason: 'catalog-loading' };
+				}
+			} else {
+				if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
+				if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
+			}
 		}
 	}
 	if (input.caller === 'composer') {

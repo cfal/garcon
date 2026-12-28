@@ -11,10 +11,18 @@ Composer text and recovered file drafts retain their existing persistence.
 Controller-owned composer commands (`/rename`, `/move`, `/tag`, and `/in`) remain
 available for started chats when the executor or model catalog is unavailable.
 A catalog is unavailable until validated for the current executor instance.
-Click, Enter, and
-steer-preferred submission dispatch those commands to the controller, never to
-an agent. Ordinary prompts and agent commands remain blocked. File links report
-executor unavailability rather than silently doing nothing or opening Local.
+Click, Enter, and steer-preferred submission dispatch those commands to the
+controller, never to an agent. Ordinary prompts and agent commands require a
+validated catalog for drafts, owner or destination-folder changes, and custom
+API provider selections. An existing native-agent chat without those changes
+may submit while its catalog is unvalidated only when the executor has a real
+ready inventory snapshot and its in-memory catalog retains hydrated agent
+metadata. The metadata supplies execution policy, steering, and attachment
+capabilities; the optimistic pre-inventory Local fallback and a truly cold-empty
+catalog do not qualify. Native queue-owner inheritance retains its existing
+admission behavior; inherited custom-provider selections still require
+validation. File links report executor unavailability rather than silently doing
+nothing or opening Local.
 
 Predecessor: [Executor Interfaces](./interface.md), the historical provider-remoting design. The current [transcript-ledger-v5 design](../transcript-ledger-v5-design.md) remains authoritative for transcript ownership, interruption, handoff, and manual Reload. This document extends execution selection to multiple executors; it does not replace those lifecycle rules.
 
@@ -149,7 +157,7 @@ A label change has no execution effect. Connection, direction, or secret edits r
 
 The delete confirmation states that chats and saved settings remain unavailable and worker data is not deleted. A chat whose executor is no longer configured shows an unavailable executor and disabled execution, retains composer input, and keeps the executor selector available for explicit recovery. Re-adding the same label creates a different executor identity and does not repair existing references.
 
-Composer notices prioritize an unavailable executor, then a confirmed missing or inaccessible project path, then a blocking catalog failure, then a transient project check failure. A failed refresh does not block a catalog already validated for the current executor instance. Executor unavailability suppresses folder recovery actions; a missing path on a ready executor retains its Retry/Choose folder actions instead of a competing catalog notice. Completion menus stay hidden while the executor or project is unavailable so secondary discovery errors cannot cover the recovery notice. Readiness changes invalidate executor-qualified project resolution, so reconnection rechecks the path rather than displaying an old filesystem failure. These transitions do not replace the composer or clear drafts. Files and Git surfaces follow the same rule: an offline, disabled, or deleted executor is reported as executor unavailability, not as a missing folder, and offers no folder actions. Operations that need the executor report `EXECUTOR_UNAVAILABLE` before consulting its agent inventory, which is known only after the executor connects to the current controller process.
+Composer notices prioritize an unavailable executor, then a confirmed missing or inaccessible project path, then a catalog failure that blocks the current submission, then a transient project check failure. A failed refresh does not block a catalog already validated for the current executor instance, and it does not display a composer catalog notice when a hydrated native existing chat qualifies for ordinary submission as described above. Drafts, custom-provider selections, owner changes, and cold-empty catalogs retain the failure notice and Retry. The opened model picker retains its own error and Retry even when the composer notice is suppressed. Executor unavailability suppresses folder recovery actions; a missing path on a ready executor retains its Retry/Choose folder actions instead of a competing catalog notice. Completion menus stay hidden while the executor or project is unavailable so secondary discovery errors cannot cover the recovery notice. Readiness changes invalidate executor-qualified project resolution, so reconnection rechecks the path rather than displaying an old filesystem failure. These transitions do not replace the composer or clear drafts. Files and Git surfaces follow the same rule: an offline, disabled, or deleted executor is reported as executor unavailability, not as a missing folder, and offers no folder actions. Operations that need the executor report `EXECUTOR_UNAVAILABLE` before consulting its agent inventory, which is known only after the executor connects to the current controller process.
 
 This is one active controller relationship per worker state directory. Do not add a worker account list, tenant selection, or worker-side executor registry.
 

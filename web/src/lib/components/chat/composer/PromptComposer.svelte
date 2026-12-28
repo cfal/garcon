@@ -301,37 +301,6 @@
 					chatCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId))),
 		),
 	);
-	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
-		const chatId = sessions.selectedChatId;
-		if (!isVisible || !chatId) return null;
-		const catalog = submissionCatalog;
-		const project = submissionProject;
-		const notice = resolveComposerAvailabilityNotice({
-			executorId: submissionExecutorId, executors, catalog, providerAvailable,
-			projectTarget: project, projectResolution: noticeSnapshot, showCatalogLoading: loading.showNotice,
-		});
-		if (!notice) return null;
-		const current = () => sessions.selectedChatId === chatId && submissionCatalog === catalog && submissionProject === project;
-		return {
-			chatId,
-			notice,
-			retrying: notice.kind === 'project-unavailable'
-				? selectedProjectResolution.kind === 'resolving'
-				: notice.kind === 'catalog-failed' && catalog.isRefreshing,
-			onChooseProjectFolder: canChooseProjectFolder ? () => onChooseProjectFolder?.(chatId) : undefined,
-			onRetry: () => {
-				if (!current()) return;
-				if (notice.kind !== 'project-unavailable' || (!catalog.isValidated && catalog.error)) void catalog.forceRefresh();
-				if (project && projectBlocked) projectState.retry();
-			},
-		};
-	});
-	$effect(() => {
-		const presentation = noticePresentation;
-		untrack(() => onAvailabilityNoticeChange?.(presentation));
-	});
-	onDestroy(() => onAvailabilityNoticeChange?.(null));
-
 	onMount(() => {
 		tick().then(() => focusDelivery.requestCurrentChat());
 		return nativeInteraction.subscribe(window);
@@ -675,6 +644,7 @@
 	const submissionReadiness = $derived(resolveSubmissionReadiness({
 		caller: 'composer',
 		chat: sessions.selectedChat,
+		selection: submissionSelection,
 		text: composerState.inputText,
 		attachmentCount: composerState.images.length,
 		transformPending: promptTransformPending,
@@ -685,9 +655,42 @@
 		inheritsQueuedOwner,
 		agentAvailable: Boolean(submissionCatalog.getAgent(submissionSelection.agentId ?? '')),
 		executorReady: executors.isReady(submissionExecutorId),
+		executorHasSnapshot: executors.hasSnapshot,
 		catalogValidated: submissionCatalog.isValidated,
 		providerAvailable,
 	}));
+	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
+		const chatId = sessions.selectedChatId;
+		if (!isVisible || !chatId) return null;
+		const catalog = submissionCatalog;
+		const project = submissionProject;
+		const catalogBlocksSubmission = submissionReadiness.kind === 'blocked' &&
+			submissionReadiness.reason === 'catalog-loading';
+		const notice = resolveComposerAvailabilityNotice({
+			executorId: submissionExecutorId, executors, catalog, providerAvailable, catalogBlocksSubmission,
+			projectTarget: project, projectResolution: noticeSnapshot,
+		});
+		if (!notice) return null;
+		const current = () => sessions.selectedChatId === chatId && submissionCatalog === catalog && submissionProject === project;
+		return {
+			chatId,
+			notice,
+			retrying: notice.kind === 'project-unavailable'
+				? selectedProjectResolution.kind === 'resolving'
+				: notice.kind === 'catalog-failed' && catalog.isRefreshing,
+			onChooseProjectFolder: canChooseProjectFolder ? () => onChooseProjectFolder?.(chatId) : undefined,
+			onRetry: () => {
+				if (!current()) return;
+				if (notice.kind !== 'project-unavailable' || (!catalog.isValidated && catalog.error)) void catalog.forceRefresh();
+				if (project && projectBlocked) projectState.retry();
+			},
+		};
+	});
+	$effect(() => {
+		const presentation = noticePresentation;
+		untrack(() => onAvailabilityNoticeChange?.(presentation));
+	});
+	onDestroy(() => onAvailabilityNoticeChange?.(null));
 	const canSubmit = $derived(!ui.formattedSwitchPending && submissionReadiness.kind === 'ready');
 	const modelsLoading = $derived(submissionReadiness.kind === 'blocked' &&
 		submissionReadiness.reason === 'catalog-loading' && !submissionCatalog.error);

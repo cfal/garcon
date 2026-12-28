@@ -749,6 +749,7 @@ export function createDeps(chat = createRunningChat()) {
 			return this.modelCatalog;
 		},
 		canSubmitToExecutor: vi.fn((_executorId: string) => true),
+		hasExecutorSnapshot: vi.fn(() => true),
 		getExecutionDefaults: (agentId: string) => ({
 			permissionMode: 'default',
 			thinkingMode: 'none',
