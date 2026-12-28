@@ -106,8 +106,27 @@ fn key_value_and_total_limits_count_encoded_bytes() {
     for key in ["", "x\n", &"é".repeat(65)] {
         assert!(check_key(key).is_err());
     }
-    for text in ["null", "[null]", "{", "9223372036854775808"] {
-        assert!(parse_value(PreambleDataValue::Json(text.into())).is_err());
+    for text in ["null", "[null]", "{", "\"unfinished\\"] {
+        assert_eq!(
+            parse_value(PreambleDataValue::Json(text.into()))
+                .unwrap_err()
+                .to_string(),
+            "Enter valid JSON without null values or duplicate keys."
+        );
+    }
+    for text in [
+        "9223372036854775808",
+        "18446744073709551616",
+        "[-9223372036854775809]",
+        r#"{"n":999999999999999999999999}"#,
+    ] {
+        assert_eq!(
+            parse_value(PreambleDataValue::Json(text.into()))
+                .unwrap_err()
+                .to_string(),
+            "Whole numbers must fit in a signed 64-bit integer.",
+            "{text}"
+        );
     }
     assert!(check_value(&ScriptValue::String("x".repeat(VALUE_LIMIT - 1))).is_err());
     let mut file = File::empty();
@@ -160,20 +179,6 @@ async fn corrupt_entries_require_an_explicit_reset_with_a_fresh_revision() {
             );
         })
         .await;
-}
-
-#[test]
-fn oversized_whole_numbers_never_become_floats() {
-    for text in [
-        "18446744073709551616",
-        "[-9223372036854775809]",
-        r#"{"n":999999999999999999999999}"#,
-    ] {
-        assert!(
-            parse_value(PreambleDataValue::Json(text.into())).is_err(),
-            "{text}"
-        );
-    }
 }
 
 #[tokio::test]
