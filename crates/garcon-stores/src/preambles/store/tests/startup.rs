@@ -344,7 +344,7 @@ async fn failed_new_folder_flush_never_publishes_a_body() {
 }
 
 #[tokio::test]
-async fn failed_bundled_write_skips_only_that_entry() {
+async fn bundled_installation_needs_no_body_files() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let bundles = bundled::definitions().unwrap();
@@ -353,14 +353,9 @@ async fn failed_bundled_write_skips_only_that_entry() {
         let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
             .await
             .unwrap();
-        assert_eq!(store.snapshot().preambles.len(), bundles.len() - 1);
-        assert!(
-            !store
-                .snapshot()
-                .preambles
-                .iter()
-                .any(|entry| entry.id == bundles[1].id)
-        );
+        assert_eq!(store.snapshot().preambles.len(), bundles.len());
+        assert!(store.snapshot().preambles.iter().all(|entry| entry.built_in));
+        assert!(!root.path().join("preambles").exists());
     })
     .await;
 }
@@ -517,12 +512,12 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             let snapshot = store.snapshot();
             let mut definition = snapshot.preambles[1].definition.clone();
             assert_eq!(definition.script.as_deref(), Some(source.as_str()));
-            assert!(definition.script_error().unwrap().contains("combined"));
+            assert!(definition.text_error.as_deref().unwrap().contains("combined"));
             let decoded =
                 garcon_contract::preambles::normalize_preambles_snapshot(&json!(snapshot)).unwrap();
             assert_eq!(
-                decoded.preambles[1].definition.script_error(),
-                definition.script_error()
+                decoded.preambles[1].definition.text_error,
+                definition.text_error
             );
             definition.enabled = shorten;
             let expected = if shorten {
@@ -530,7 +525,7 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             } else {
                 source
             };
-            definition.script = Some(expected.parse().unwrap());
+            definition.script = Some(expected.parse().expect("shortened source parses"));
             let _no_body_write = (!shorten)
                 .then(|| fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE)));
             store
