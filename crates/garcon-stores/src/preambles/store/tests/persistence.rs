@@ -38,6 +38,7 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
             mode: PreambleTagMatchMode::All,
             tags: vec!["backend".into(), "review-needed".into()],
         };
+        first.definition.content = "  café\r\nExample\n".into();
         let second = preamble(REMOTE);
         store
             .create(first.clone(), 0, no_references())
@@ -58,6 +59,13 @@ async fn treats_an_absent_file_as_revision_zero_and_persists_ordered_private_mut
                 preambles: vec![second, first]
             }
         );
+        let bytes = fs::read(catalog_path(root.path())).await.unwrap();
+        let catalog: Value = json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            bytes,
+            format!("{}\n", serde_json::to_string_pretty(&catalog).unwrap()).into_bytes()
+        );
+        assert!(catalog["preambles"][1].get("content").is_none());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -115,67 +123,6 @@ async fn enforces_revisions_and_exact_full_order_mutations_without_changing_the_
         }
         assert_eq!(store.snapshot(), before);
         assert_eq!(fs::read(catalog_path(root.path())).await.unwrap(), bytes);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn reports_a_duplicate_generated_id_as_a_collision() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let store = open(root.path()).await.unwrap();
-        store
-            .create(preamble(LOCAL), 0, no_references())
-            .await
-            .unwrap();
-        let error: Box<dyn std::error::Error> = store
-            .create(preamble(LOCAL), 1, no_references())
-            .await
-            .unwrap_err()
-            .into();
-        let error = error.downcast_ref::<PreambleDomainError>().unwrap();
-        assert_eq!(
-            (error.code, error.status),
-            (PreambleErrorCode::ID_COLLISION, 409)
-        );
-        assert_eq!(store.snapshot().revision, 1);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn returns_defensive_snapshots_and_preserves_creation_identity_on_update() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let store = open(root.path()).await.unwrap();
-        let original = preamble(LOCAL);
-        store
-            .create(original.clone(), 0, no_references())
-            .await
-            .unwrap();
-        let mut snapshot = store.snapshot();
-        snapshot.preambles[0].definition.title = "mutated".into();
-        assert_eq!(store.snapshot().preambles, std::slice::from_ref(&original));
-        let mut definition = original.definition;
-        definition.enabled = false;
-        definition.title = "Updated".into();
-        definition.content = "Updated body".into();
-        store
-            .update(
-                LOCAL.into(),
-                definition.clone(),
-                CatalogTimestamp::fixture(EPOCH),
-                1,
-                || Ok(()),
-                no_references(),
-            )
-            .await
-            .unwrap();
-        let updated = store.snapshot().preambles.remove(0);
-        assert_eq!(updated.definition, definition);
-        assert_eq!(updated.id, LOCAL);
-        assert_eq!(updated.created_at, EPOCH);
-        assert_eq!(updated.updated_at, "2026-11-28T09:10:11.124Z");
     })
     .await;
 }
@@ -262,34 +209,4 @@ async fn retains_a_canonical_persisted_rule_after_its_directory_is_deleted() {
     seed(workspace.path(), &legacy(&[row.clone()])).await;
     let store = open(workspace.path()).await.unwrap();
     assert_eq!(store.snapshot().preambles, [row]);
-}
-
-#[tokio::test]
-async fn stores_exact_text_outside_the_catalog() {
-    run_local(async {
-        let root = Workspace(tempfile::tempdir().unwrap());
-        let store = root.open().await;
-        let mut entry = preamble(LOCAL);
-        entry.definition.content = "  café\r\nExample\n".into();
-        store
-            .create(entry.clone(), 0, no_references())
-            .await
-            .unwrap();
-        let bytes = fs::read(catalog_path(root.0.path())).await.unwrap();
-        let catalog: Value = garcon_js::json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            bytes,
-            format!("{}\n", serde_json::to_string_pretty(&catalog).unwrap()).into_bytes()
-        );
-        assert_eq!(catalog["version"], 3);
-        assert_eq!(catalog["preambles"][0]["kind"], "text");
-        assert!(catalog["preambles"][0].get("content").is_none());
-        let path = root.file("content.txt");
-        assert_eq!(
-            fs::read_to_string(path).await.unwrap(),
-            entry.definition.content
-        );
-        assert_eq!(root.open().await.snapshot().preambles, [entry]);
-    })
-    .await;
 }

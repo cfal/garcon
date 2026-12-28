@@ -27,8 +27,9 @@ impl PreamblesFile {
     }
 }
 
-pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
+pub(super) fn encode(file: &PreamblesFile, revision: u64) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(file)?;
+    value["revision"] = revision.into();
     for (row, entry) in value["preambles"]
         .as_array_mut()
         .ok_or("Invalid serialized catalog")?
@@ -302,7 +303,7 @@ pub(super) async fn convert(
     raw: &[u8],
     file: &PreamblesFile,
 ) -> Result<()> {
-    let payload = file.byte_payload()?;
+    let payload = encode(file, file.revision)?;
     if payload.len() > PREAMBLES_FILE_MAX_BYTES {
         return Err("Migrated preambles.json would exceed the maximum file size".into());
     }
