@@ -139,6 +139,23 @@ test('a final save can restore the value from before an approved write', async (
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60_000);
 
+test('fail stops at the block line and keeps only the last saved chat data', async () => {
+  await withIntegrationFixture('script-fail', async fixture => {
+    const run = directScripts(fixture, fixture.newChatId());
+    expect(await run([
+      'chat_data["n"] = 1',
+      'tickets.create(title="Saved", project="Synthetic", idempotency_key="save")',
+      'chat_data["n"] = 2',
+      'fail("Unknown alias: opsu")',
+      'tickets.create(title="Skipped", project="Synthetic")',
+    ].join('\n'))).toMatchObject({
+      status: 'error', error: { phase: 'runtime', code: 'SCRIPT_FAILED', line: 4, message: 'Unknown alias: opsu' },
+      chatDataStatus: 'partlySaved', effects: [{ kind: 'ticket_write', status: 'accepted' }],
+    });
+    expect(await run('return chat_data["n"]')).toMatchObject({ value: 1 });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60_000);
+
 test('a Python runtime failure preserves the accepted effect but discards proposed state', async () => {
   await withIntegrationFixture('garcon-script-effect-then-error', async fixture => {
     const chatId = fixture.newChatId();
