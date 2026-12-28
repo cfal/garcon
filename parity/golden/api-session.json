@@ -512,8 +512,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 138740,
-          "sha256": "2d6ae336b5eaff0d9e838c3b74ebdcfd5c9fd434025a8a1debd3279cc9cf6b6f"
+          "length": 138060,
+          "sha256": "014097f5df324ed641c69dca08a952372ab7a907b6cd6ce01bfe4345d012aa6f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -2933,7 +2933,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "139543",
+          "content-length": "138863",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2970,8 +2970,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 138740,
-          "sha256": "2d6ae336b5eaff0d9e838c3b74ebdcfd5c9fd434025a8a1debd3279cc9cf6b6f"
+          "length": 138060,
+          "sha256": "014097f5df324ed641c69dca08a952372ab7a907b6cd6ce01bfe4345d012aa6f"
         },
         "headers": {
           "content-encoding": "gzip",
@@ -3032,8 +3032,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 138740,
-          "sha256": "2d6ae336b5eaff0d9e838c3b74ebdcfd5c9fd434025a8a1debd3279cc9cf6b6f"
+          "length": 138060,
+          "sha256": "014097f5df324ed641c69dca08a952372ab7a907b6cd6ce01bfe4345d012aa6f"
         },
         "headers": {
           "content-encoding": "gzip",
