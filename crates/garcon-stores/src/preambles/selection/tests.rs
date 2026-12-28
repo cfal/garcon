@@ -169,11 +169,12 @@ fn includes_a_disabled_preamble_in_an_explicit_new_chat_selection() {
         json!({"enabled":false}),
     )]);
     let choice = [B.into()];
-    let selected = resolve_new_chat_preamble_selection(
+    let selected = resolve_chat_preamble_selection(
         &catalog,
         &for_chat("claude", &[]),
         CHAT,
         Some(&choice),
+        &[],
     )
     .unwrap();
     assert_eq!(selected.ordered_preamble_ids, [B]);
@@ -251,11 +252,12 @@ fn uses_agent_and_any_all_tag_filters_only_for_automatic_new_chat_defaults() {
             expected
         );
     }
-    let selected = resolve_new_chat_preamble_selection(
+    let selected = resolve_chat_preamble_selection(
         &catalog,
         &for_chat("claude", &[]),
         CHAT,
         Some(&[B.into()]),
+        &[],
     )
     .unwrap();
     assert_eq!(selected.ordered_preamble_ids, [B]);
@@ -283,7 +285,7 @@ fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
     };
     assert!(default_ordered_preamble_ids(&catalog, &for_chat("claude", &[])).is_empty());
     let error: Box<dyn std::error::Error> =
-        resolve_new_chat_preamble_selection(&catalog, &for_chat("claude", &[]), CHAT, Some(&ids))
+        resolve_chat_preamble_selection(&catalog, &for_chat("claude", &[]), CHAT, Some(&ids), &[])
             .unwrap_err()
             .into();
     assert_eq!(
@@ -306,11 +308,12 @@ fn rejects_an_unsafe_explicit_creation_composition_before_persistence() {
             preamble(B, "Head", "Synthetic content\n\n", Value::Null),
         ],
     };
-    let error: Box<dyn std::error::Error> = resolve_new_chat_preamble_selection(
+    let error: Box<dyn std::error::Error> = resolve_chat_preamble_selection(
         &catalog,
         &for_chat("claude", &[]),
         CHAT,
         Some(&[A.into(), B.into()]),
+        &[],
     )
     .unwrap_err()
     .into();
@@ -333,11 +336,12 @@ fn resolves_an_omitted_creation_selection_to_defaults_and_stores_explicit_lists_
         (Some(vec![MISSING.to_owned()]), vec![MISSING.to_owned()]),
         (Some(Vec::new()), Vec::new()),
     ] {
-        let selection = resolve_new_chat_preamble_selection(
+        let selection = resolve_chat_preamble_selection(
             &catalog,
             &for_chat("claude", &[]),
             CHAT,
             choice.as_deref(),
+            &[],
         )
         .unwrap();
         assert_eq!(selection.revision, 0);
@@ -377,10 +381,14 @@ fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
     );
 }
 
+fn recorded_catalog(value: &Value) -> PreamblesSnapshot {
+    garcon_contract::preambles::normalize_preambles_snapshot(value).expect("valid recorded catalog")
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewChatInput {
-    catalog: PreamblesSnapshot,
+    catalog: Value,
     canonical_project_path: String,
     executor_id: Option<String>,
     agent_id: String,
@@ -399,7 +407,7 @@ fn matches_the_recorded_preamble_selection_cases() {
         |function, args| match function {
             "resolvePreambleSelection" => {
                 let selection = argument(args, 0)?;
-                let catalog = argument(args, 1)?;
+                let catalog = recorded_catalog(&args[1]);
                 let path: String = argument(args, 2)?;
                 let executor_id = args.get(3).and_then(Value::as_str);
                 serde_json::to_value(resolve_preamble_selection(
@@ -419,8 +427,8 @@ fn matches_the_recorded_preamble_selection_cases() {
             }
             "resolveNewChatPreambleSelection" => {
                 let input: NewChatInput = argument(args, 0)?;
-                let selection = resolve_new_chat_preamble_selection(
-                    &input.catalog,
+                let selection = resolve_chat_preamble_selection(
+                    &recorded_catalog(&input.catalog),
                     &NewChatPreambleContext {
                         executor_id: input.executor_id.as_deref(),
                         canonical_project_path: &input.canonical_project_path,
@@ -429,6 +437,7 @@ fn matches_the_recorded_preamble_selection_cases() {
                     },
                     &input.chat_id,
                     input.ordered_preamble_ids.as_deref(),
+                    &[],
                 )
                 .map_err(case_error)?;
                 serde_json::to_value(selection)
@@ -509,11 +518,12 @@ preamble(name="Notes", groups={
 fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
     let catalog = snapshot([preamble(A, "Notes", "", json!({"script":ROLES}))]);
     let named = format!("{A}:member");
-    let saved = resolve_new_chat_preamble_selection(
+    let saved = resolve_chat_preamble_selection(
         &catalog,
         &for_chat("synthetic", &[]),
         CHAT,
         Some(std::slice::from_ref(&named)),
+        &[],
     )
     .unwrap();
     let projection = project_preamble_selection(&saved, &catalog, "/repo", None);
@@ -534,7 +544,7 @@ fn named_group_projects_qualified_id_and_renders_only_permitted_guidance() {
     assert_eq!(libraries[0].exports, ["send_note"]);
     assert!(!libraries[0].source.contains("preamble("));
     let defaults =
-        resolve_new_chat_preamble_selection(&catalog, &for_chat("synthetic", &[]), CHAT, None)
+        resolve_chat_preamble_selection(&catalog, &for_chat("synthetic", &[]), CHAT, None, &[])
             .unwrap();
     assert_eq!(
         resolve_preamble_selection(&defaults, &catalog, "/repo", None).eligible[0]
@@ -560,11 +570,12 @@ fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
         vec![format!("{MISSING}:member")],
     ] {
         assert!(
-            resolve_new_chat_preamble_selection(
+            resolve_chat_preamble_selection(
                 &catalog,
                 &for_chat("synthetic", &[]),
                 CHAT,
-                Some(&ids)
+                Some(&ids),
+                &[]
             )
             .is_err()
         );
@@ -582,7 +593,7 @@ fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
         "",
         json!({"script":ROLES,"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
     )]);
-    assert!(validate_script_selection(&selection(&[A]), &scoped, "/repo", None).is_err());
+    assert!(validate_selection_update(&selection(&[A]), &[], &scoped, "/repo", None).is_err());
 }
 
 #[test]
@@ -592,9 +603,9 @@ fn bounds_selected_source_independently_of_guidance() {
         let source=format!("def {name}():\n    return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n","x".repeat(180_000));
         preamble(id,"Notes","",json!({"script":source}))
     }));
-    assert!(validate_script_selection(&selection(&[A, B]), &catalog, "/repo", None).is_ok());
+    assert!(validate_selection_update(&selection(&[A, B]), &[], &catalog, "/repo", None).is_ok());
     let error: Box<dyn std::error::Error> =
-        validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None)
+        validate_selection_update(&selection(&[A, B, C]), &[], &catalog, "/repo", None)
             .unwrap_err()
             .into();
     assert_eq!(
@@ -690,7 +701,7 @@ fn validation_and_pinning_apply_the_same_expanded_source_limit() {
     let saved = selection(&[A]);
     for error in [
         script_requirements(&saved, &catalog, "/repo", None).unwrap_err(),
-        validate_script_selection(&saved, &catalog, "/repo", None).unwrap_err(),
+        validate_selection_update(&saved, &[], &catalog, "/repo", None).unwrap_err(),
         script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None).unwrap_err(),
     ] {
         let error: Box<dyn std::error::Error> = error.into();
@@ -720,4 +731,40 @@ fn projection_keeps_the_first_group_when_saved_ids_share_a_base() {
         assert_eq!(resolved.eligible[0].id, A);
         assert_eq!(resolved.unavailable, projection.unavailable);
     }
+}
+
+#[test]
+fn unavailable_text_can_stay_selected_but_cannot_be_added() {
+    let mut catalog = snapshot([preamble(A, "Broken", "", Value::Null)]);
+    catalog.preambles[0].definition.content = "Preserved for editing".into();
+    catalog.preambles[0].definition.text_error = Some("Combined limit".into());
+    assert!(default_ordered_preamble_ids(&catalog, &for_chat("example", &[])).is_empty());
+    let saved = selection(&[A]);
+    let resolved = resolve_preamble_selection(&saved, &catalog, "/repo", None);
+    assert!(resolved.eligible.is_empty());
+    assert_eq!(
+        resolved.unavailable[0].reason,
+        PreambleSelectionUnavailableReason::Missing
+    );
+    assert_eq!(resolved.unavailable.len(), 1);
+    assert!(validate_selection_update(&saved, &[], &catalog, "/repo", None).is_err());
+    assert!(
+        validate_selection_update(&saved, &saved.ordered_preamble_ids, &catalog, "/repo", None)
+            .is_ok()
+    );
+    assert!(
+        script_libraries_for_entries(&saved, &catalog.preambles, "/repo", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        resolve_chat_preamble_selection(
+            &catalog,
+            &for_chat("example", &[]),
+            CHAT,
+            Some(&saved.ordered_preamble_ids),
+            &[]
+        )
+        .is_err()
+    );
 }

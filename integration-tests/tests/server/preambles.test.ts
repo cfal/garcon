@@ -11,6 +11,7 @@ import type {
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
+import type { ScheduledPromptDefinitionInput } from '../../../contract/scheduled-prompts.js';
 import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
@@ -113,6 +114,17 @@ async function expectPreambleSlashBlocked(request: Promise<unknown>): Promise<vo
 }
 
 const MINUTE_MS = 60_000;
+
+function scheduledTarget(fixture: IntegrationFixture, projectPath: string) {
+  const agent = fixture.directAgents.openAi;
+  return {
+    type: 'new-chat', executorId: fixture.client.executorId, agentId: agent.agentId,
+    projectPath, model: agent.provider.model, apiProviderId: agent.provider.providerId,
+    modelEndpointId: agent.provider.endpointId, modelProtocol: agent.provider.protocol,
+    permissionMode: 'default', thinkingMode: 'none',
+    agentSettingsById: { [agent.agentId]: agent.agentSettings },
+  } as const;
+}
 
 function nextScheduledRun(now = Date.now()): string {
   let nextRunAt = Math.floor(now / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
@@ -311,6 +323,61 @@ describe('preambles', () => {
       },
     });
   });
+
+  test('unavailable text stays selected but cannot be added to a chat or schedule', async () => {
+    await withIntegrationFixture('missing-preamble-text', async (fixture) => {
+      const entry = preambleByTitle(await createPreamble(fixture, {
+        enabled: true, title: 'Temporary instructions', content: 'Original', scope: { type: 'global' },
+      }), 'Temporary instructions');
+      const agent = fixture.directAgents.openAi;
+      const chatId = fixture.newChatId();
+      const started = await fixture.client.startDirectChat({
+        chatId, agent, projectPath: fixture.executionDirs.project, content: 'First turn',
+      });
+      await fixture.client.waitForTurnTerminal(chatId, started.turnId);
+      const first = await fixture.fakeProviders.openAi.waitForRequest({ model: agent.provider.model });
+      const orderedPreambleIds = [entry.id];
+      const schedule: ScheduledPromptDefinitionInput = {
+        schedule: { type: 'once', runAtUtc: nextScheduledRun(Date.now() + 600_000) },
+        target: {
+          ...scheduledTarget(fixture, fixture.executionDirs.project),
+          tags: [],
+          preambleChoice: { mode: 'explicit', orderedPreambleIds },
+        },
+        prompt: 'Scheduled turn',
+      };
+      const created = await fixture.client.createScheduledPrompt({
+        expectedRevision: (await fixture.client.getScheduledPrompts()).revision,
+        scheduledPrompt: schedule,
+      });
+      await writeFile(join(fixture.dirs.workspace, 'preambles', entry.id, 'content.txt'), '');
+      await fixture.restartGarcon();
+      const { client } = fixture;
+      const { target, save } = selectionApi(fixture, chatId);
+      expect((await target()).selection.orderedPreambleIds).toContain(entry.id);
+      const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
+      expect(catalog.textErrors?.[entry.id]).toBeTruthy();
+      expect(preambleByTitle(catalog, entry.title).enabled).toBeTrue();
+      await save([]);
+      const refused = { status: 422, body: { errorCode: 'PREAMBLE_SELECTION_COMPOSITION_INVALID' } };
+      expect(await rejectionOf(save(orderedPreambleIds))).toMatchObject(refused);
+      expect(await rejectionOf(client.startDirectChat({
+        chatId: fixture.newChatId(), agent, projectPath: fixture.executionDirs.project,
+        content: 'New chat', orderedPreambleIds,
+      }))).toMatchObject(refused);
+      const scheduledPrompt = { ...schedule, schedule: { type: 'once', runAtUtc: nextScheduledRun() } } as const;
+      const expectedRevision = (await client.getScheduledPrompts()).revision;
+      expect(await rejectionOf(client.createScheduledPrompt({ expectedRevision, scheduledPrompt }))).toMatchObject(refused);
+      await client.put('/api/v1/scheduled-prompts', {
+        expectedRevision, id: created.snapshot.prompts[0]!.id, scheduledPrompt,
+      });
+      const run = await fixture.fakeProviders.openAi.waitForRequest(
+        { model: agent.provider.model }, { afterId: first.id, timeoutMs: 90_000 },
+      );
+      expect(run.lastUserText).toContain('Scheduled turn');
+      expect(run.lastUserText).not.toContain('Original');
+    });
+  }, 120_000);
 
   test('[TLV5-PREAMBLE.03-SERVER-01] applies ordered current preambles once at every boundary', async () => {
     await withIntegrationFixture('preambles', async (fixture) => {
@@ -884,16 +951,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-default-preambles'],
             preambleChoice: { mode: 'defaults' },
           },
@@ -905,16 +963,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-explicit-preambles'],
             preambleChoice: { mode: 'explicit', orderedPreambleIds: [secondId!, firstId!] },
           },

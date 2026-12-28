@@ -56,6 +56,7 @@ fn preamble(id: &str, body: &str, enabled: bool) -> Preamble {
     Preamble {
         id: id.into(),
         definition: PreambleDefinition {
+            text_error: None,
             script: None,
             enabled,
             title: body.into(),

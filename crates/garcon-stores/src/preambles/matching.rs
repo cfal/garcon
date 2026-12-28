@@ -34,6 +34,9 @@ pub fn applicable_preambles(
 }
 
 pub fn preamble_scope_matches(preamble: &Preamble, path: &str, executor_id: Option<&str>) -> bool {
+    if preamble.definition.text_error.is_some() {
+        return false;
+    }
     match &preamble.definition.scope {
         PreambleScope::Global => true,
         PreambleScope::ProjectPaths { rules } => rules
@@ -54,17 +57,16 @@ pub(crate) fn preamble_matches_new_chat_defaults(
     preamble: &Preamble,
     context: &NewChatPreambleContext<'_>,
 ) -> bool {
-    if !preamble_matches_project_path(
-        preamble,
-        context.canonical_project_path,
-        context.executor_id,
-    ) {
+    if preamble.definition.unavailable()
+        || !preamble_matches_project_path(
+            preamble,
+            context.canonical_project_path,
+            context.executor_id,
+        )
+    {
         return false;
     }
     let definition = &preamble.definition;
-    if definition.script_error().is_some() {
-        return false;
-    }
     if !definition.agent_ids.is_empty()
         && !definition
             .agent_ids

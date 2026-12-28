@@ -60,7 +60,7 @@ mod tests {
             let now = ManualClock::new(timestamp);
             let error = initialize_snippet_and_preamble_stores(workspace, &now, None).await.err().unwrap();
             assert_eq!(error.to_string(), "Snippet and preamble catalogs contain the same short name: shared");
-            let mut fixed = contents;
+            let mut fixed: serde_json::Value = garcon_js::json::from_slice(&fs::read(&path).await.unwrap()).unwrap();
             fixed["preambles"][0]["snippetShortName"] = serde_json::json!("separate");
             fs::write(&path, serde_json::to_vec(&fixed).unwrap()).await.unwrap();
             let ready = initialize_snippet_and_preamble_stores(workspace, &now, None).await.unwrap();

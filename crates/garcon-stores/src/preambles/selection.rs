@@ -91,6 +91,9 @@ fn resolve_entries<T>(
         });
         let reason = match selected {
             None => PreambleSelectionUnavailableReason::Missing,
+            Some((preamble, _)) if preamble.definition.unavailable() => {
+                PreambleSelectionUnavailableReason::Missing
+            }
             Some((preamble, _))
                 if !preamble_scope_matches(preamble, canonical_project_path, executor_id) =>
             {
@@ -133,7 +136,7 @@ pub struct ScriptRequirements {
 
 enum SelectionPurpose<'a> {
     StrictRequirements,
-    Validate,
+    Validate(&'a [PreambleId]),
     Collect(&'a mut Vec<ScriptLibrary>),
 }
 
@@ -152,8 +155,9 @@ pub fn script_requirements(
     )
 }
 
-pub fn validate_script_selection(
+pub fn validate_selection_update(
     selection: &ChatPreambleSelection,
+    retained: &[PreambleId],
     catalog: &PreamblesSnapshot,
     canonical_project_path: &str,
     executor_id: Option<&str>,
@@ -163,7 +167,7 @@ pub fn validate_script_selection(
         &catalog.preambles,
         canonical_project_path,
         executor_id,
-        SelectionPurpose::Validate,
+        SelectionPurpose::Validate(retained),
     )
     .map(drop)
 }
@@ -207,6 +211,21 @@ fn select_scripts(
             return Err(invalid_selection("Select only one group per preamble").into());
         }
         let entry = by_id(id);
+        if let SelectionPurpose::Validate(retained) = purpose
+            && let Some(entry) = entry
+            && entry.definition.unavailable()
+        {
+            if retained.contains(value) {
+                continue;
+            }
+            if entry.definition.script.is_none() {
+                return Err(invalid_selection(format!(
+                    "The text of preamble \"{}\" is unavailable",
+                    entry.definition.title
+                ))
+                .into());
+            }
+        }
         let source = entry.and_then(|entry| entry.definition.script.as_ref());
         if (matches!(purpose, SelectionPurpose::StrictRequirements) || source.is_some())
             && !entry.is_some_and(|entry| {
@@ -224,7 +243,7 @@ fn select_scripts(
         let library = source.library().map_err(|error| {
             let title = entry.map_or(id, |entry| entry.definition.title.as_str());
             invalid_selection(format!(
-                "The script of preamble \"{title}\" does not work with this version of Garcon: {error}"
+                "The script of preamble \"{title}\" is unavailable. {error}"
             ))
         })?;
         bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {
@@ -347,11 +366,12 @@ pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble
     Ok(())
 }
 
-pub fn resolve_new_chat_preamble_selection(
+pub fn resolve_chat_preamble_selection(
     catalog: &PreamblesSnapshot,
     context: &NewChatPreambleContext<'_>,
     chat_id: &str,
     ordered_preamble_ids: Option<&[PreambleId]>,
+    retained: &[PreambleId],
 ) -> Result<ChatPreambleSelection> {
     let selection = ChatPreambleSelection {
         revision: 0,
@@ -360,8 +380,9 @@ pub fn resolve_new_chat_preamble_selection(
             <[PreambleId]>::to_vec,
         ),
     };
-    validate_script_selection(
+    validate_selection_update(
         &selection,
+        retained,
         catalog,
         context.canonical_project_path,
         context.executor_id,

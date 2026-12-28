@@ -132,6 +132,7 @@ pub trait ScheduledPromptValidation {
         canonical_project_path: &str,
         target: &NewChatScheduledPromptTarget,
         ordered_ids: &[PreambleId],
+        retained: &[PreambleId],
     ) -> ExecutorResult<()>;
 }
 
@@ -415,14 +416,13 @@ impl ScheduledPromptScheduler {
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
         check()?;
         let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
-        if let ScheduledPromptTarget::NewChat(target) = &definition.target {
-            self.validate_new_chat_target(target).await?;
-        }
+        let canonical = self.inspect_new_chat_target(&definition.target).await?;
         self.with_schedule_lock(|| async {
             self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                 .await?;
             let now = self.deps.clock.now_ms();
             let validated = self.validate_normalized_definition(definition, now)?;
+            self.validate_new_chat_target(&validated.target, canonical.as_deref(), None)?;
             let revision = expected_revision.unwrap_or_else(|| self.deps.store.revision());
             self.create_definition(validated, now, revision, check)
                 .await
@@ -554,9 +554,7 @@ impl ScheduledPromptScheduler {
         let expected_revision = expected_revision.into();
         check()?;
         let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
-        if let ScheduledPromptTarget::NewChat(target) = &definition.target {
-            self.validate_new_chat_target(target).await?;
-        }
+        let canonical = self.inspect_new_chat_target(&definition.target).await?;
         self.with_schedule_lock(|| async {
             self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                 .await?;
@@ -571,6 +569,11 @@ impl ScheduledPromptScheduler {
             }
             let mut validated =
                 self.validate_normalized_definition(definition, self.deps.clock.now_ms())?;
+            self.validate_new_chat_target(
+                &validated.target,
+                canonical.as_deref(),
+                Some(&previous.target),
+            )?;
             match (&mut validated.target, &previous.target) {
                 (
                     ScheduledPromptTarget::ExistingChat(target),

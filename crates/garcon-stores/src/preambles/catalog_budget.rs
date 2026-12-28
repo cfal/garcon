@@ -48,7 +48,10 @@ pub(super) fn composition_violation(
     let mut global = 0;
     for (index, preamble) in preambles.iter().enumerate() {
         let definition = &preamble.definition;
-        if !definition.enabled {
+        if !definition.enabled
+            || definition.unavailable()
+            || (definition.content.is_empty() && definition.script.is_none())
+        {
             continue;
         }
         let bit: Mask = 1 << index;

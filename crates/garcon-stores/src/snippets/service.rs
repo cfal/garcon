@@ -157,7 +157,11 @@ impl SnippetService {
         let input = validate_expansion_request(input)?;
         let snippet = self.store.get_by_short_name(&input.short_name);
         let preamble = if snippet.is_none() {
-            self.preambles.get_by_snippet_short_name(&input.short_name)
+            self.preambles
+                .get_by_snippet_short_name(&input.short_name)
+                .filter(|entry| {
+                    !entry.definition.unavailable() && !entry.definition.content.is_empty()
+                })
         } else {
             None
         };

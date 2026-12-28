@@ -192,3 +192,28 @@ Use disposable chats and review the script results after each block.
 | Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
 | In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
+
+## Preamble files
+
+Back up both `preambles.json` and the `preambles/` folder in the controller
+workspace while Garcon is stopped. Version 3 of the catalog records settings,
+order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
+containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
+files in place so Garcon can finish an interrupted save on restart.
+
+On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
+the permissions of the workspace folder. Restrict access to that folder.
+
+Edit body files only while Garcon is stopped. On restart, a changed body advances
+the catalog revision even if Garcon cannot use it. If the combined text is too
+long, Garcon checks enabled entries in order and skips each one that does
+not fit. The editor keeps the text or Python source. Shorten it and save
+to use it immediately. You can also switch it off in the editor, or turn off
+other preambles and restart Garcon. Missing or invalid files leave the
+preamble's name reserved. The editor remembers whether the preamble was enabled before the error.
+
+If Garcon cannot confirm a catalog write or flush the workspace directory,
+it leaves preamble changes locked until restart. Check the controller log
+and fix the storage problem before restarting. After an interrupted change
+of kind, the previous file may remain. Garcon uses the kind in the catalog
+and leaves the other file for you to inspect.

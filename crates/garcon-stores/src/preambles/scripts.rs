@@ -69,7 +69,7 @@ mod tests {
         catalog_budget::composition_violation,
         matching::NewChatPreambleContext,
         selection::{
-            default_ordered_preamble_ids, resolve_preamble_selection, validate_script_selection,
+            default_ordered_preamble_ids, resolve_preamble_selection, validate_selection_update,
         },
         store::PreambleStore,
     };
@@ -250,7 +250,12 @@ mod tests {
 
                     let store = PreambleStore::open(root.path()).await.unwrap();
 
-                    assert_eq!(fs::read(&file).await.unwrap(), saved);
+                    assert_eq!(
+                        fs::read(root.path().join("preambles.v2.json"))
+                            .await
+                            .unwrap(),
+                        saved
+                    );
                     let catalog = store.snapshot();
                     let definition = &catalog.preambles[0].definition;
                     assert_eq!(definition.script.as_deref(), Some(old.as_str()));
@@ -276,9 +281,10 @@ mod tests {
                         resolve_preamble_selection(&selection, &catalog, "/project", None);
                     assert_eq!(resolved.eligible.len(), 1);
                     assert_eq!(resolved.unavailable[0].id, OLD);
-                    let refused = validate_script_selection(&selection, &catalog, "/project", None)
-                        .unwrap_err()
-                        .to_string();
+                    let refused =
+                        validate_selection_update(&selection, &[], &catalog, "/project", None)
+                            .unwrap_err()
+                            .to_string();
                     assert!(refused.contains("Old team"), "{refused}");
                     assert!(refused.contains(name), "{refused}");
                 }

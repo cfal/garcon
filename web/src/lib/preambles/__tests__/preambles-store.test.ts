@@ -29,6 +29,23 @@ const editedDefinition = {
 };
 
 describe('PreamblesStore', () => {
+	it('keeps repair text out of pickers and snippets', async () => {
+		const catalog = { ...snapshot(1, ['a']), textErrors: { a: 'Combined limit exceeded' } };
+		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
+		await store.ensureLoaded();
+		expect(store.preambles[0]?.content).toBe('');
+		expect(store.snapshot?.preambles[0]?.content).toBe('Content a');
+	});
+
+	it('keeps unavailable script source in the editor only', async () => {
+		const script = { ...preamble('a'), content: '', script: 'source' };
+		const catalog = { revision: 1, preambles: [script], scriptErrors: { a: 'Combined limit' } };
+		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
+		await store.ensureLoaded();
+		expect(store.preambles[0]?.script).toBe('');
+		expect(store.snapshot?.preambles[0]?.script).toBe('source');
+	});
+
 	it('publishes invalidations without eagerly loading the catalog', async () => {
 		const get = vi.fn();
 		const store = new PreamblesStore({ get });

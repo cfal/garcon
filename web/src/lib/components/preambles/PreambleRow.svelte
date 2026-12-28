@@ -14,7 +14,7 @@
 		preamble: Preamble;
 		index: number;
 		total: number;
-		scriptError?: string;
+		error?: string;
 		disabled?: boolean;
 		reorderDisabled?: boolean;
 		onEdit: () => void;
@@ -28,7 +28,7 @@
 		preamble,
 		index,
 		total,
-		scriptError,
+		error,
 		disabled = false,
 		reorderDisabled = false,
 		onEdit,
@@ -37,6 +37,8 @@
 		onMoveDown,
 		onEnabledChange,
 	}: Props = $props();
+
+	const active = $derived(preamble.enabled && !error);
 
 	function projectPathBadgeLabel(count: number): string {
 		if (count === 1) return m.preambles_project_path_badge_singular();
@@ -51,7 +53,7 @@
 
 <article
 	data-slot="preamble-row"
-	class="rounded-md border border-border p-3 transition-colors {preamble.enabled
+	class="rounded-md border border-border p-3 transition-colors {active
 		? 'bg-card'
 		: 'bg-muted/30'}"
 >
@@ -74,18 +76,18 @@
 						{projectPathBadgeLabel(preamble.scope.rules.length)}
 					</span>
 				{/if}
-				{#if !preamble.enabled}
+				{#if !preamble.enabled && !error}
 					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
 						{m.preambles_manual_only_badge()}
 					</span>
 				{/if}
 			</div>
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-				{preamble.script ? m.preambles_script_python() : preamble.content}
+				{preamble.script !== undefined ? m.preambles_script_python() : preamble.content}
 			</p>
-			{#if scriptError}
-				<p data-slot="preamble-row-script-error" class="break-words text-xs text-destructive">
-					{m.preambles_script_outdated({ error: scriptError })}
+			{#if error}
+				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
+					{error}
 				</p>
 			{/if}
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
@@ -138,10 +140,10 @@
 		<div class="grid shrink-0 grid-cols-2 gap-1 sm:flex sm:items-center">
 			<Switch
 				class="col-span-2 mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1"
-				checked={preamble.enabled}
-				disabled={disabled || Boolean(scriptError)}
+				checked={active}
+				disabled={disabled || Boolean(error)}
 				onCheckedChange={onEnabledChange}
-				aria-label={preamble.enabled
+				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
 					: m.preambles_include_by_default_toggle({ title: preamble.title })}
 			/>

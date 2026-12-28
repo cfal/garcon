@@ -25,6 +25,19 @@ function preamble(id: PreambleId, overrides: Partial<Preamble> = {}): Preamble {
 }
 
 describe('projectDraftSelection', () => {
+	it('reports masked text and scripts as unavailable', () => {
+		const result = projectDraftSelection({
+			draftIds: [ID_A, ID_B],
+			savedProjection: null,
+			catalog: {
+				preambles: [preamble(ID_A, { content: '' }), preamble(ID_B, { content: '', script: '' })],
+			},
+			canonicalProjectPath: '/repo',
+		});
+		expect(result.rows.map((row) => row.reason)).toEqual(['missing', 'missing']);
+		expect(candidateUnavailableReason(preamble(ID_A, { content: '' }), '/repo')).toBe('missing');
+	});
+
 	it('keeps missing IDs in order and treats selected manual-only entries as eligible', () => {
 		const projected = projectDraftSelection({
 			draftIds: [ID_MISSING, ID_A, ID_B],
@@ -186,6 +199,10 @@ describe('projectDraftSelection', () => {
 });
 
 describe('candidateUnavailableReason', () => {
+	it('excludes unavailable text even in global scope', () => {
+		expect(candidateUnavailableReason(preamble(ID_A, { content: '', enabled: false }), '/repo')).not.toBeNull();
+	});
+
 	it('allows manual-only candidates but blocks out-of-scope candidates', () => {
 		const scoped = preamble(ID_A, {
 			scope: {
