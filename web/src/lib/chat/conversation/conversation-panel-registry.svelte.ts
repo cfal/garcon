@@ -558,7 +558,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		if (!cursor || cursor.stale) return incomplete();
 		return this.#publishSnapshotHandoffs(chatId, operation, loader, handoffs, settledByReplay);
 	}
-	#publishSnapshotHandoffs(chatId: string, operation: SnapshotLoad, loader: PanelRegistration, handoffs: Map<PanelRegistration, () => boolean>, settledByReplay: boolean): boolean {
+	#publishSnapshotHandoffs(chatId: string, operation: SnapshotLoad, loader: PanelRegistration, handoffs: Map<ConversationPanelRegistration, () => boolean>, settledByReplay: boolean): boolean {
 		const currentPanels = this.panelsForChat(chatId);
 		if (currentPanels.length === 0) {
 			this.#retireSnapshotLoad(chatId, operation);
