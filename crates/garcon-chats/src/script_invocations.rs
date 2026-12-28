@@ -14,9 +14,9 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-        ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
-        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
-        script_encoded_len, script_fits_encoded,
+        ScriptErrorCode, ScriptFailureDetail, ScriptFunction, ScriptObject, ScriptOutcome,
+        ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct,
+        ScriptValue, script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
@@ -292,13 +292,7 @@ fn preamble_write<'a>(
     let snapshot = snapshots
         .get_mut(id)
         .and_then(|entry| entry.as_mut().ok())
-        .filter(|snapshot| {
-            if value.is_some() {
-                snapshot.access.sets
-            } else {
-                snapshot.access.deletes
-            }
-        })
+        .filter(|snapshot| snapshot.access.functions.contains(&call.function()))
         .ok_or_else(invalid_reply)?;
     Ok(Some((snapshot, key.clone(), value)))
 }
@@ -1046,7 +1040,14 @@ impl ScriptInvocations {
         for library in libraries {
             let snapshot = match self.ports.preamble_snapshot(library).await {
                 Ok(None) => continue,
-                Ok(Some(snapshot)) if !snapshot.access.reads => Ok(snapshot),
+                Ok(Some(snapshot))
+                    if !snapshot
+                        .access
+                        .functions
+                        .contains(&ScriptFunction::GetPreambleData) =>
+                {
+                    Ok(snapshot)
+                }
                 Ok(Some(snapshot)) => {
                     if let Some(size) = script_encoded_len(&snapshot.current_values, remaining) {
                         remaining -= size;

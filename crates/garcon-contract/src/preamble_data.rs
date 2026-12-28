@@ -25,17 +25,10 @@ pub struct ReadPreambleDataRequest {
 pub struct SetPreambleDataRequest {
     pub id: PreambleUuid,
     pub key: String,
-    pub value: PreambleDataValue,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub value: Option<PreambleDataValue>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub expected: Option<PreambleDataValue>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeletePreambleDataRequest {
-    pub id: PreambleUuid,
-    pub key: String,
-    pub expected: PreambleDataValue,
 }
 
 #[derive(Deserialize)]

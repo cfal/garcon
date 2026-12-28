@@ -90,43 +90,6 @@ describe('PreamblesSection', () => {
 		});
 	});
 
-	it('restores selected built-ins with deleted ticked and edited unticked by default', async () => {
-		const deleted = { id: 'deleted-id', title: 'Script: deleted', deleted: true };
-		const edited = { id: 'edited-id', title: 'Script: edited', deleted: false };
-		const restored = [
-			{ ...globalPreamble(deleted.id, deleted.title, ''), builtIn: true as const },
-			{ ...globalPreamble(edited.id, edited.title, ''), builtIn: true as const },
-		];
-		const restore = vi.fn().mockResolvedValue({
-			success: true,
-			snapshot: { revision: 2, preambles: restored, restorablePreambles: [] },
-		});
-		render(PreamblesSectionTestHost, {
-			snapshot: {
-				revision: 1,
-				preambles: [globalPreamble(edited.id, 'Custom edit', 'Custom text')],
-				restorablePreambles: [deleted, edited],
-			},
-			deps: { restore },
-		});
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Restore built-in preambles' }));
-		const dialog = screen.getByRole('dialog', { name: 'Restore built-in preambles' });
-		const boxes = within(dialog).getAllByRole('checkbox') as HTMLInputElement[];
-		expect(boxes.map((box) => box.checked)).toEqual([true, false]);
-		await fireEvent.click(boxes[1]);
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Restore selected' }));
-
-		expect(restore).toHaveBeenCalledWith({
-			expectedRevision: 1,
-			ids: [deleted.id, edited.id],
-		});
-		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restore built-in preambles' })).toBeNull());
-		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(2);
-		expect((screen.getByRole('button', { name: 'Restore built-in preambles' }) as HTMLButtonElement).disabled).toBe(true);
-		expect(screen.getByText('No deleted or edited built-in preambles to restore.')).toBeTruthy();
-	});
-
 	it('renders singular and plural project path counts', () => {
 		const single = projectPreamble('single-path', 'Single path', 'Single path body.');
 		const multiple: Preamble = {

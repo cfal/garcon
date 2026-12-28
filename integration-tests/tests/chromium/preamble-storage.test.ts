@@ -123,16 +123,15 @@ for (const viewport of viewports) {
       await storage.getByRole('button', { name: 'Edit models' }).click();
       await value.fill('{"review":"mine"}');
       await set('models', { type: 'json', text: '{"review":"theirs"}' }, models);
-      const current = storage.getByRole('textbox', { name: 'Value stored now' });
+      const current = storage.getByText(/Value stored now.*theirs/);
       await fixture.withExpectedConsoleErrors([/Failed to load resource: .* 409 .*/], async () => {
         await storage.getByRole('button', { name: 'Save', exact: true }).click();
-        await storage.getByRole('button', { name: 'Save my value' }).and(storage.locator(':enabled')).waitFor();
+        await current.waitFor();
       });
       expect(await isInsideScrollBody(current)).toBeTrue();
-      expect(JSON.parse(await current.inputValue())).toEqual({ review: 'theirs' });
-      expect(await storage.getByRole('textbox', { name: 'Your value' }).inputValue()).toBe('{"review":"mine"}');
+      expect(await value.inputValue()).toBe('{"review":"mine"}');
       await expectFits(storage, viewport.width);
-      await storage.getByRole('button', { name: 'Save my value' }).click();
+      await storage.getByRole('button', { name: 'Save', exact: true }).click();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit models');
       const saved = await client.post<PreambleDataResponse>(dataRoute, { id });
       if (saved.state !== 'ready') throw new Error(saved.error);

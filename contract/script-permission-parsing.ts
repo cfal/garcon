@@ -223,20 +223,16 @@ function isWorkflowApproval(value: unknown): value is WorkflowApproval {
 
 function parseOperation(value: unknown, allowEscapes = false): ScriptApprovalPresentation | null {
 	if (!isRecord(value) || !hasOnly(value, ['summary', 'details', 'workflow'])) return null;
+	const limit = allowEscapes ? maxOperationBytes * 6 : maxOperationBytes;
 	const { summary, details } = value;
-	if (!nonemptyString(summary) || summary.length > maxOperationBytes || !Array.isArray(details) ||
+	if (!nonemptyString(summary) || summary.length > limit || !Array.isArray(details) ||
 		details.length > maxOperationDetails) return null;
 	const encoder = new TextEncoder();
-	let bytes = encoder.encode(summary).length;
-	for (const line of details) {
-		if (typeof line !== 'string' || line.length > maxOperationBytes * 6) return null;
+	let bytes = 0;
+	for (const line of [summary, ...details]) {
+		if (typeof line !== 'string' || line.length > limit) return null;
 		bytes += encoder.encode(line).length;
-		if (bytes > maxOperationBytes && !allowEscapes) return null;
-		if (bytes > maxOperationBytes * 6) return null;
-	}
-	if (bytes > maxOperationBytes) {
-		const decoded = details.map((line: string) => line.replace(/\\u[0-9a-f]{4}/giu, 'x'));
-		if (encoder.encode(summary + decoded.join('')).length > maxOperationBytes) return null;
+		if (bytes > limit) return null;
 	}
 	if (Object.hasOwn(value, 'workflow')) {
 		if (!isWorkflowApproval(value.workflow) ||

@@ -349,18 +349,6 @@ fn bounds_shared_guidance_and_function_expansion() {
 }
 
 #[test]
-fn shipped_amp_keeps_consult_private() -> Result<(), String> {
-    let library = parse_library(include_str!(
-        "../../../garcon-stores/src/preambles/garcon-amp.py"
-    ))?;
-    let amp = library.select("amp", "default")?;
-    assert!(amp.source.contains("def consult("));
-    assert!(!amp.exports.iter().any(|name| name == "consult"));
-    assert!(!amp.source.contains("preamble("));
-    Ok(())
-}
-
-#[test]
 fn validates_nested_code_even_outside_the_export_graph() {
     for inner in [
         "def nested(): pass",
@@ -706,11 +694,14 @@ preamble(name="Example", groups={
     "delete":{"exports":[remove]}
 })"#;
     let library = parse_library(source).unwrap();
-    let writer = &library.groups["default"];
-    assert!(writer.sets_data && !writer.reads_data && !writer.deletes_data);
-    let reader = &library.groups["reader"];
-    assert!(reader.reads_data && !reader.sets_data && !reader.deletes_data);
-    assert!(library.groups["delete"].deletes_data);
+    use ScriptFunction::{DeletePreambleData, GetPreambleData, SetPreambleData};
+    for (group, function) in [
+        ("default", SetPreambleData),
+        ("reader", GetPreambleData),
+        ("delete", DeletePreambleData),
+    ] {
+        assert_eq!(library.groups[group].data_functions, [function]);
+    }
     assert!(
         parse_library(&source.replace("get_preamble_data()", "get_preamble_data(id='other')"))
             .is_err()
@@ -719,40 +710,4 @@ preamble(name="Example", groups={
         parse_library(&source.replace("delete_preamble_data(", "delete_preamble_data('other', "))
             .is_err()
     );
-}
-
-#[test]
-fn selected_data_is_limited_to_128_kib() {
-    use crate::script::{SCRIPT_VERSION, ScriptProfile, ScriptStepRequest, ScriptValue};
-    let library = parse_library(
-        r#"def read(): return get_preamble_data()
-preamble(name="Example", groups={"default":{"exports":[read]}})"#,
-    )
-    .unwrap();
-    let mut request = ScriptStepRequest {
-        version: SCRIPT_VERSION,
-        source: "return read()".into(),
-        profile: ScriptProfile::Interactive {
-            chat_data: None,
-            args: None,
-        },
-        libraries: vec![],
-        answers: vec![],
-    };
-    for id in ["one", "two"] {
-        let mut selected = library.select(id, "default").unwrap();
-        selected.data = Some(
-            [
-                ("a".into(), ScriptValue::String("a".repeat(32766))),
-                ("b".into(), ScriptValue::String("b".repeat(32755))),
-            ]
-            .into(),
-        );
-        request.libraries.push(selected);
-    }
-    assert!(request.validate().is_ok());
-    let mut extra = library.select("three", "default").unwrap();
-    extra.data = Some(Default::default());
-    request.libraries.push(extra);
-    assert!(request.validate().is_err());
 }

@@ -315,15 +315,11 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
             exports: vec![entry.into()],
         }
     };
-    let mut script = super::request("return [entry_a(), entry_b()]");
+    let mut script = super::empty_chat_data_request("return [entry_a(), entry_b()]");
     script.libraries = vec![
         realistic_library("realistic-a", "entry_a", 7),
         realistic_library("realistic-b", "entry_b", 10),
     ];
-    script.profile = ScriptProfile::Interactive {
-        args: None,
-        chat_data: Some(Default::default()),
-    };
     script.validate().unwrap();
     assert_eq!(
         super::step(&script, &Interrupt::new()),

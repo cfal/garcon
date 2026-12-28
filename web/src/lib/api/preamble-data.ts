@@ -2,7 +2,6 @@ import { apiDelete, apiPost, apiPut } from './client.js';
 import {
 	parsePreambleDataResponse,
 	type ClearPreambleDataRequest,
-	type DeletePreambleDataRequest,
 	type PreambleDataResponse,
 	type SetPreambleDataRequest,
 } from '$shared/preamble-data';
@@ -19,14 +18,8 @@ export async function setPreambleData(
 	return parsePreambleDataResponse(await apiPut(ROUTE, request));
 }
 
-export async function deletePreambleData(
-	request: DeletePreambleDataRequest,
-): Promise<PreambleDataResponse> {
-	return parsePreambleDataResponse(await apiDelete(ROUTE, request));
-}
-
 export async function clearPreambleData(
 	request: ClearPreambleDataRequest,
 ): Promise<PreambleDataResponse> {
-	return parsePreambleDataResponse(await apiPost(`${ROUTE}/clear`, request));
+	return parsePreambleDataResponse(await apiDelete(ROUTE, request));
 }

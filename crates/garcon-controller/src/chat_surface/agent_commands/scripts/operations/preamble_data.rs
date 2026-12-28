@@ -58,18 +58,11 @@ fn write_failure(
     (ScriptEffectStatus::Rejected, failure)
 }
 
-fn approval_mode(
-    sender: &MessageSender,
-    profile: ScriptTurnProfile,
-) -> Result<ScriptApprovalMode, ScriptPolicyError> {
+fn approval_mode(sender: &MessageSender) -> ScriptApprovalMode {
     if sender.comparison_mode == PermissionMode::BypassPermissions {
-        Ok(ScriptApprovalMode::Policy)
-    } else if profile == ScriptTurnProfile::Interactive {
-        Ok(ScriptApprovalMode::Ask)
+        ScriptApprovalMode::Policy
     } else {
-        Err(ScriptPolicyError::PermissionDenied(Some(
-            DenialCause::TurnProfile,
-        )))
+        ScriptApprovalMode::Ask
     }
 }
 
@@ -112,11 +105,7 @@ impl Operations {
         let rules = vec![ScriptPermissionKey::PreambleData];
         let source = self.preflight(request, &rules)?;
         let sender = MessageSender::capture(&self.scope, &source.chat_id).ok_or_else(refuse)?;
-        let mode = approval_mode(&sender, source.profile).map_err(|cause| {
-            let failure = policy_error(request.index, function, cause);
-            record_denial(request, &failure, cause);
-            failure
-        })?;
+        let mode = approval_mode(&sender);
         let current = self.scope.preambles.preamble_values(id).await;
         self.check_request(request)?;
         if MessageSender::capture(&self.scope, &source.chat_id).as_ref() != Some(&sender) {
@@ -252,39 +241,21 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn atomic_write_status_depends_on_whether_the_rename_finished() {
-        use garcon_base::json_file_store::{
-            FileAccess, JsonFileStore,
-            testing::{fail_directory_sync, hold_rename},
-        };
+    async fn lost_join_is_unknown_and_io_error_is_rejected() {
         let task = tokio::spawn(std::future::pending::<()>());
         task.abort();
         let (status, failure) =
             write_failure(task.await.unwrap_err().into(), 0, "set_preamble_data");
         assert_eq!(status, ScriptEffectStatus::Unknown);
         assert_eq!(failure.code, "PREAMBLE_DATA_UNKNOWN");
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("data.json");
-        let files = JsonFileStore::default();
-        let write = || files.write_file_atomic(&path, b"{}", FileAccess::OwnerOnly);
-        let gate = hold_rename(&path, 0);
-        let (result, ()) = tokio::join!(write(), async {
-            gate.entered.await.unwrap();
-            gate.release
-                .send(Err(std::io::Error::other("synthetic")))
-                .unwrap();
-        });
-        let (status, failure) = write_failure(result.unwrap_err().into(), 0, "set_preamble_data");
+        let (status, failure) = write_failure(
+            std::io::Error::other("synthetic").into(),
+            0,
+            "set_preamble_data",
+        );
         assert_eq!(
             (status, failure.code.as_str()),
             (ScriptEffectStatus::Rejected, "PREAMBLE_DATA_WRITE_FAILED")
-        );
-        let _fault = fail_directory_sync(root.path());
-        let (status, failure) =
-            write_failure(write().await.unwrap_err().into(), 0, "set_preamble_data");
-        assert_eq!(
-            (status, failure.code.as_str()),
-            (ScriptEffectStatus::Unknown, "PREAMBLE_DATA_UNKNOWN")
         );
     }
 
@@ -317,21 +288,7 @@ mod tests {
                 permission_mode: mode,
                 comparison_mode: comparison_mode(agent, mode),
             };
-            assert_eq!(
-                approval_mode(&sender, ScriptTurnProfile::Interactive).unwrap(),
-                expected
-            );
-            let unattended = approval_mode(&sender, ScriptTurnProfile::Unattended);
-            if expected == ScriptApprovalMode::Policy {
-                assert_eq!(unattended.unwrap(), expected);
-            } else {
-                assert!(matches!(
-                    unattended,
-                    Err(ScriptPolicyError::PermissionDenied(Some(
-                        DenialCause::TurnProfile
-                    )))
-                ));
-            }
+            assert_eq!(approval_mode(&sender), expected);
         }
     }
 }

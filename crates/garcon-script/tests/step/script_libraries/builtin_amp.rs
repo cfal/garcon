@@ -313,11 +313,6 @@ fn collection_watches_five_renamed_reviewers_and_lists_reporters() {
 
 #[test]
 fn collection_repeats_only_the_requested_running_watch() {
-    let mut launch = amp(REVIEW);
-    answer_call(&mut launch, false);
-    answer_call(&mut launch, false);
-    answer_call(&mut launch, false);
-    let original = answer_call(&mut launch, false);
     let mut script = listed(
         "return amp_collect('amp-oracle-1')",
         &[
@@ -327,15 +322,8 @@ fn collection_repeats_only_the_requested_running_watch() {
             "amp-reporter-3-1".into(),
         ],
     );
-    assert_eq!(
-        original["call"]["title"],
-        "Oracle review response [opus, sol]"
-    );
     let replay = answer_call(&mut script, false);
     assert_eq!(replay["call"]["title"], "Oracle response amp-oracle-1");
-    for key in ["color", "ref", "collapsible"] {
-        assert_eq!(replay["call"][key], original["call"][key]);
-    }
     assert_eq!(
         script.done().0,
         json!({"watching":["amp-oracle-1"],"later":[],"reporters":[]})

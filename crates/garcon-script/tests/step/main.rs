@@ -15,6 +15,15 @@ fn step(request: &ScriptStepRequest, interrupt: &Interrupt) -> ScriptStepReply {
     garcon_script::step(request, interrupt).expect("script evaluator")
 }
 
+fn empty_chat_data_request(source: &str) -> ScriptStepRequest {
+    let mut script = request(source);
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        chat_data: Some(Default::default()),
+    };
+    script
+}
+
 fn request(source: &str) -> ScriptStepRequest {
     ScriptStepRequest {
         libraries: vec![],
@@ -183,11 +192,7 @@ fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
             "{source}: {reply:?}"
         );
     }
-    let mut script = request("chat_data['x'] = None\nreturn 1");
-    script.profile = ScriptProfile::Interactive {
-        chat_data: Some(Default::default()),
-        args: None,
-    };
+    let script = empty_chat_data_request("chat_data['x'] = None\nreturn 1");
     assert_eq!(
         step(&script, &Interrupt::new()),
         ScriptStepReply::Failed {
@@ -457,8 +462,12 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
     };
     let need = step(&script, &Interrupt::new());
     assert_eq!(
-        serde_json::to_value(need).unwrap()["chat_data"],
-        json!(null)
+        need,
+        ScriptStepReply::Need {
+            index: 0,
+            call: ScriptCall::ChatId,
+            chat_data: None,
+        }
     );
     script
         .answers
@@ -482,13 +491,9 @@ fn state_is_fresh_on_replay_and_root_writes_cannot_be_hidden() {
 fn invalid_or_oversized_chat_data_is_rejected_even_after_the_last_call() {
     for count in [0, 16] {
         for value in ["None", "'x' * 65537"] {
-            let mut script = request(&format!(
+            let mut script = empty_chat_data_request(&format!(
                 "for i in range({count}): chat_id()\nchat_data['saved'] = {value}"
             ));
-            script.profile = ScriptProfile::Interactive {
-                args: None,
-                chat_data: Some(Default::default()),
-            };
             script.answers = (0..count)
                 .map(|index| ScriptAnswer {
                     index,
@@ -755,11 +760,7 @@ fn retired_call_names_fail_as_unknown_script_calls() {
 #[test]
 fn non_finite_chat_data_reports_the_reason_at_each_save() {
     for end in ["export_chat(to_file=True)", "return 1"] {
-        let mut script = request(&format!("chat_data['value'] = 1e308 * 1e308; {end}"));
-        script.profile = ScriptProfile::Interactive {
-            args: None,
-            chat_data: Some(Default::default()),
-        };
+        let script = empty_chat_data_request(&format!("chat_data['value'] = 1e308 * 1e308; {end}"));
         let reply = step(&script, &Interrupt::new());
         assert!(
             matches!(
@@ -778,13 +779,9 @@ fn non_finite_chat_data_reports_the_reason_at_each_save() {
 #[test]
 fn reads_and_inline_exports_ignore_temporary_chat_data() {
     for call in ["chat_id()", "export_chat()", "export_handoff()"] {
-        let mut script = request(&format!(
+        let script = empty_chat_data_request(&format!(
             "chat_data['temp'] = None; {call}; chat_data['temp'] = 1"
         ));
-        script.profile = ScriptProfile::Interactive {
-            args: None,
-            chat_data: Some(Default::default()),
-        };
         let reply = step(&script, &Interrupt::new());
         assert!(
             matches!(
@@ -798,19 +795,11 @@ fn reads_and_inline_exports_ignore_temporary_chat_data() {
         );
     }
     for call in ["export_chat(to_file=1)", "export_handoff(to_file='yes')"] {
-        let mut script = request(&format!("chat_data['temp'] = None; {call}"));
-        script.profile = ScriptProfile::Interactive {
-            args: None,
-            chat_data: Some(Default::default()),
-        };
+        let script = empty_chat_data_request(&format!("chat_data['temp'] = None; {call}"));
         assert_failed(&script, ScriptErrorCode::InvalidArgument);
     }
     for call in ["export_chat(to_file=True)", "export_handoff(to_file=True)"] {
-        let mut script = request(&format!("chat_data['temp'] = None; {call}"));
-        script.profile = ScriptProfile::Interactive {
-            args: None,
-            chat_data: Some(Default::default()),
-        };
+        let script = empty_chat_data_request(&format!("chat_data['temp'] = None; {call}"));
         assert_failed(&script, ScriptErrorCode::InvalidChatData);
     }
 }

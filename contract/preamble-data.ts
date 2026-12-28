@@ -12,8 +12,7 @@ export type PreambleDataResponse =
   | { state: 'ready'; revision: number; totalBytes: number; entries: PreambleDataEntry[] }
   | { state: 'unreadable'; error: string };
 
-export type SetPreambleDataRequest = { id: string; key: string; value: PreambleDataValue; expected: PreambleDataValue | null };
-export type DeletePreambleDataRequest = { id: string; key: string; expected: PreambleDataValue };
+export type SetPreambleDataRequest = { id: string; key: string; value: PreambleDataValue | null; expected: PreambleDataValue | null };
 export type ClearPreambleDataRequest = { id: string; expectedRevision: number | null };
 
 function count(input: unknown): input is number {

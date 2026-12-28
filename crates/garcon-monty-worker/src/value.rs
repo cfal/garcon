@@ -1,26 +1,6 @@
 use super::*;
 use monty_types::ObjectRef;
 use serde_json::Value as J;
-pub(crate) fn initial_chat_data(value: J) -> Result<V, Code> {
-    fn valid(value: &J, depth: u32) -> bool {
-        if depth > 32 {
-            return false;
-        }
-        match value {
-            J::Null => false,
-            J::Object(fields) => fields.values().all(|v| valid(v, depth + 1)),
-            J::Array(items) => items.iter().all(|v| valid(v, depth + 1)),
-            _ => true,
-        }
-    }
-    if !value.is_object()
-        || encode(&value, limit(Profile::Interactive)).is_err()
-        || !valid(&value, 0)
-    {
-        return Err(Code::InvalidChatData);
-    }
-    input(value).map_err(|_| Code::InvalidChatData)
-}
 pub(crate) fn input(x: J) -> Result<V, Code> {
     Ok(match x {
         J::Null => V::none(),
