@@ -2218,7 +2218,7 @@
 	"preamble_storage_type_json": "JSON",
 	"preamble_storage_value_label": "Value",
 	"preamble_storage_json_help": "Numbers, true, false, lists and objects as JSON. The controller checks it when you save.",
-	"preamble_storage_save_changed": "Value stored now ({type}): {value}. Save again to replace it.",
+	"preamble_storage_save_changed": "Save replaces the stored value. Cancel keeps it.\nValue stored now ({type}):\n{value}",
 	"preamble_storage_save_deleted": "This key no longer exists. Save again to recreate it.",
 	"preamble_storage_reload_error": "The stored data changed and could not be loaded again: {detail}",
 	"preamble_storage_delete": "Delete key",
