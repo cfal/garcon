@@ -2725,7 +2725,7 @@ describe('ChatReconnectCoordinator', () => {
 			});
 			deps.panels.visibleChatIds.mockReturnValue(visibleChatIds);
 			deps.panels.panelsForChat.mockImplementation((chatId) =>
-				visibleChatIds.includes(chatId) ? [{}] : [],
+				visibleChatIds.includes(chatId) ? [{ transcript: deps.renderedTranscript }] : [],
 			);
 			deps.panels.transcriptCache.readAppliedCursor.mockImplementation((chatId) =>
 				cache.readAppliedCursor(chatId),

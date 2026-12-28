@@ -2028,9 +2028,9 @@ describe('ActiveTranscriptState', () => {
 			signal.addEventListener('abort', () => reject(signal.reason), { once: true });
 		});
 		if (combined) {
-			vi.mocked(getCombinedChatMessages).mockImplementation((_request, options) => hold(options?.signal));
+			vi.mocked(getCombinedChatMessages).mockImplementation((_request, options) => hold(options?.signal ?? undefined));
 		} else {
-			vi.mocked(getChatMessages).mockImplementation((_request, options) => hold(options?.signal));
+			vi.mocked(getChatMessages).mockImplementation((_request, options) => hold(options?.signal ?? undefined));
 		}
 		const controller = new AbortController();
 		const load = chat.loadMessages('chat-1', { signal: controller.signal });
