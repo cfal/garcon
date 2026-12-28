@@ -12,25 +12,9 @@ explains the changes to the calls.
 
 ## Choose a preamble for a chat
 
-Garcon ships Python preambles with the server, all switched off by default.
-For a new chat, open the preamble picker in **New Chat**, add entries in the
-order you want and choose **Apply**. For an existing chat, choose **More
-actions > Configure preambles**, edit the ordered selection and save. The new
-selection applies with the next regular message. Alternatively, enable an
-entry as an automatic default in **Preambles** and set its project, executor,
-agent and tag filters there.
-
-| Shipped entry | Purpose |
-| --- | --- |
-| `Script: all calls` | Show the calls allowed for this chat and its current Script rules. It is always manual-only. |
-| `Script: garcon-captain` | Search, inspect, organize and coordinate chats. |
-| `Script: garcon-agent` | Start, resume and monitor independent chats. |
-| `Script: garcon-task` | Delegate and monitor direct child chats. |
-| `Script: garcon-message` | Send messages between chats. |
-| `Script: garcon-schedule` | Schedule prompts for the current chat. |
-| `Script: garcon-ticket` | Query and change durable tickets. |
-| `Script: garcon-amp` | Consult Oracle, Finder, Librarian and Reporter in separate child chats. |
-| `Script: garcon-manager` | Lead a [team of persistent child chats](#lead-a-team) with labels and profiles. |
+Garcon ships Python preambles switched off by default. See the
+[preamble guide](https://docs.garconcode.com/preambles/) for the catalog and
+how to select entries for a chat. **Script: all calls** is manual-only.
 
 Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
 argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
@@ -40,22 +24,15 @@ start, pass the same `executor_id` to `catalog`, `models` and the start call.
 With an explicit executor, `catalog` omits preambles because `list_preambles`
 only covers the current chat’s executor.
 
-The [preamble guide](https://docs.garconcode.com/preambles/) has the same catalog and explains how to choose an ordered selection for a chat.
+Entries marked **Built in** follow the installed Garcon version. Editing the
+title, snippet name, text or Python source makes a custom copy under the same ID.
 
-Shipped entries have a **Built in** mark and follow the installed Garcon
-version. Editing the title, text or Python source turns the entry into your
-own copy under the same ID; the mark disappears and later Garcon updates no
-longer change it. Saving the shipped title and source again makes it built in
-again. On/off, project and executor scope, agent and tag filters, order, and
-script data stay with the entry.
-
-**Restore built-in preambles** at the bottom of **Preambles** opens every
-deleted or edited shipped entry. Deleted entries start selected; edited entries
-do not. Restoring a deleted entry brings back its ID, switched off and with its
-shipped scope, so a chat that still has the ID selected can use it again.
-Restoring an edited entry replaces its edited title and source with the
-shipped version and makes it built in again; its other settings stay. The whole
-selection is restored in one revision-checked request, or nothing changes.
+**Restore built-in preambles** selects deleted entries by default. They return
+under their original IDs, switched off with their shipped scope. For edited
+entries, restore replaces the title, snippet name and source. The enabled
+setting, project and executor scope, agent and tag filters, order and script
+data stay with the entry. Garcon checks the revision and restores the whole
+selection or nothing.
 
 Prefer these entries for new assistant requests. The older `Garcon:` text
 preambles for identity, messages, delegated agents, schedules, tickets and
@@ -303,8 +280,8 @@ Use disposable chats and review the script results after each block.
 | --- | --- |
 | Select Manager's member group with only `reply_parent` allowed. Call `roster()` and then `report("ready")` in separate blocks from a bound child. | The parent function is unavailable. The member can request delivery without reading the roster. |
 | Call `add_member("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `manager-review`. |
-| In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
-| Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
+| Call `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
+| In Amp, run `return oracle("Review the diff", specs=["inherit", "inherit"])` and let the second Oracle finish first. | Check that the notice lists the same chat and turn IDs in receipt order. Check each status independently. |
 
 ## Share settings across chats
 

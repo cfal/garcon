@@ -91,6 +91,28 @@ fn scoped(path: &str, executor: Option<&str>, nested: bool, body: &str) -> Pream
     .unwrap()
 }
 
+async fn restore(store: &Rc<PreambleStore>, ids: Vec<String>, revision: u64) -> Result<()> {
+    store
+        .restore_bundled(
+            ids,
+            EPOCH.into(),
+            CatalogTimestamp::fixture(EPOCH),
+            revision,
+            no_references(),
+        )
+        .await
+}
+
+fn write_example(expected: Option<&str>, value: &str) -> data::DataChange {
+    use garcon_contract::script::ScriptValue;
+    data::DataChange::Write {
+        key: "example".into(),
+        expected: expected.map(|s| ScriptValue::String(s.into())),
+        value: Some(ScriptValue::String(value.into())),
+        chat_id: None,
+    }
+}
+
 fn no_references() -> RetainReferences {
     Rc::new(|next, current| {
         assert!(next.is_empty());
@@ -140,6 +162,25 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
             .unwrap();
         assert_eq!(reopened.snapshot(), first);
         assert_eq!(fs::read(&path).await.unwrap(), bytes);
+        let deleted = &first.preambles[6];
+        reopened
+            .remove(deleted.id.clone(), 1, no_references())
+            .await
+            .unwrap();
+        let parent = root.path().join("preambles");
+        fs::create_dir_all(&parent).await.unwrap();
+        let before = reopened.snapshot();
+        let failure = garcon_base::json_file_store::testing::fail_next_directory_sync(&parent);
+        assert!(
+            restore(&reopened, vec![deleted.id.clone()], 2)
+                .await
+                .is_err()
+        );
+        assert_eq!(reopened.snapshot(), before);
+        drop(failure);
+        restore(&reopened, vec![deleted.id.clone()], 2)
+            .await
+            .unwrap();
     })
     .await;
 }
@@ -188,14 +229,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
 
         let deleted = &bundles[6];
         let edited = &bundles[7];
-        let initial = crate::preambles::store::data::DataChange::Write {
-            key: "example".into(),
-            expected: None,
-            value: Some(garcon_contract::script::ScriptValue::String(
-                "initial".into(),
-            )),
-            chat_id: None,
-        };
+        let initial = write_example(None, "initial");
         store
             .preamble_data(deleted.id.clone(), initial)
             .await
@@ -231,17 +265,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             .join(&edited.id)
             .join("data.json");
         store
-            .preamble_data(
-                edited.id.clone(),
-                crate::preambles::store::data::DataChange::Write {
-                    key: "example".into(),
-                    expected: None,
-                    value: Some(garcon_contract::script::ScriptValue::String(
-                        "initial".into(),
-                    )),
-                    chat_id: None,
-                },
-            )
+            .preamble_data(edited.id.clone(), write_example(None, "initial"))
             .await
             .unwrap();
         let candidates = serde_json::to_value(store.snapshot()).unwrap();
@@ -253,14 +277,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             ])
         );
         let before = store.snapshot();
-        let error = store
-            .restore_bundled(
-                vec![deleted.id.clone(), edited.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                no_references(),
-            )
+        let error = restore(&store, vec![deleted.id.clone(), edited.id.clone()], 2)
             .await
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::REVISION_CONFLICT);
@@ -271,14 +288,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         fs::write(&data_temporary, "synthetic-pending-data")
             .await
             .unwrap();
-        store
-            .restore_bundled(
-                vec![deleted.id.clone(), edited.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                3,
-                no_references(),
-            )
+        restore(&store, vec![deleted.id.clone(), edited.id.clone()], 3)
             .await
             .unwrap();
         let restored = store.snapshot();
@@ -311,16 +321,7 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
                 .exists()
         );
         assert!(edited_data.exists());
-        let restored_write = crate::preambles::store::data::DataChange::Write {
-            key: "example".into(),
-            expected: Some(garcon_contract::script::ScriptValue::String(
-                "initial".into(),
-            )),
-            value: Some(garcon_contract::script::ScriptValue::String(
-                "restored".into(),
-            )),
-            chat_id: None,
-        };
+        let restored_write = write_example(Some("initial"), "restored");
         store
             .preamble_data(edited.id.clone(), restored_write)
             .await
@@ -434,65 +435,12 @@ async fn restore_refuses_an_unconfirmed_delete_before_touching_its_folder() {
         assert_eq!(store.revision(), 2);
         assert_eq!(fs::read_to_string(&data).await.unwrap(), "synthetic-data");
         let before = store.snapshot();
-        let error = store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                no_references(),
-            )
+        let error = restore(&store, vec![deleted.id.clone()], 2)
             .await
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::CATALOG_SAVE_UNKNOWN);
         assert_eq!(store.snapshot(), before);
         assert_eq!(fs::read_to_string(&data).await.unwrap(), "synthetic-data");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn restore_syncs_the_parent_when_the_deleted_folder_is_already_gone() {
-    use garcon_base::json_file_store::testing::fail_next_directory_sync;
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let clock = ManualClock::new(0);
-        let store = initialize_preamble_store(root.path(), &clock, None)
-            .await
-            .unwrap();
-        let deleted = bundled::definitions().unwrap().remove(6);
-        store
-            .remove(deleted.id.clone(), 1, no_references())
-            .await
-            .unwrap();
-        let parent = root.path().join("preambles");
-        fs::create_dir_all(&parent).await.unwrap();
-        let before = store.snapshot();
-        let failure = fail_next_directory_sync(&parent);
-        assert!(
-            store
-                .restore_bundled(
-                    vec![deleted.id.clone()],
-                    EPOCH.into(),
-                    CatalogTimestamp::fixture(EPOCH),
-                    2,
-                    no_references(),
-                )
-                .await
-                .is_err()
-        );
-        assert_eq!(store.snapshot(), before);
-        drop(failure);
-        store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                no_references(),
-            )
-            .await
-            .unwrap();
     })
     .await;
 }
@@ -514,14 +462,7 @@ async fn restore_refuses_a_retired_folder_that_cannot_be_removed() {
         fs::create_dir_all(&folder).await.unwrap();
         fs::write(folder.join("foreign.txt"), "keep").await.unwrap();
         let before = store.snapshot();
-        let error = store
-            .restore_bundled(
-                vec![deleted.id.clone()],
-                EPOCH.into(),
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                no_references(),
-            )
+        let error = restore(&store, vec![deleted.id.clone()], 2)
             .await
             .unwrap_err();
         assert!(
