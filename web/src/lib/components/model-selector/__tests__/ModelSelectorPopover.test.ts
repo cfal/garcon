@@ -263,7 +263,7 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
 		expect(await screen.findByRole('button', { name: 'Codex' })).toBeTruthy();
 		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect((await screen.findByRole('status')).textContent).toBe('Loading models...');
 		expect(screen.queryByRole('button', { name: 'Codex' })).toBeNull();
 	});
 
@@ -279,7 +279,7 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
 		expect(await screen.findByRole('button', { name: 'Claude OAuth' })).toBeTruthy();
 		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect((await screen.findByRole('status')).textContent).toBe('Loading models...');
 		expect(screen.queryByRole('button', { name: 'Claude OAuth' })).toBeNull();
 	});
 
@@ -295,7 +295,7 @@ describe('ModelSelectorPopover', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
 		expect(await screen.findByText('Codex · OpenAI OAuth · Codex Model 1')).toBeTruthy();
 		await view.rerender({ catalogValidated: false, catalogEmpty: true });
-		expect(await screen.findByRole('status').textContent).toBe('Loading models...');
+		expect((await screen.findByRole('status')).textContent).toBe('Loading models...');
 		expect(screen.queryByText('Codex · OpenAI OAuth · Codex Model 1')).toBeNull();
 	});
 

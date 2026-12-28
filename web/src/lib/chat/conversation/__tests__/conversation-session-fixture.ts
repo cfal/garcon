@@ -679,7 +679,7 @@ export function createDeps(chat = createRunningChat()) {
 			openNewChatDialog: vi.fn(),
 		},
 		modelCatalog: {
-			isValidated: true,
+			isValidated: true as boolean,
 			apiProviderCatalog: [],
 			syncWithServer: vi.fn().mockResolvedValue(undefined),
 			getAgent: vi.fn<SessionControllerDeps['modelCatalog']['getAgent']>((id) => ({
