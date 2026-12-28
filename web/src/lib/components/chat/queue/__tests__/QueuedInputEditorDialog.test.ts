@@ -317,6 +317,7 @@ describe('QueuedInputEditorDialog', () => {
 		expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Captured replacement');
 
 		await fireEvent.click(screen.getByRole('button', { name: m.chat_queue_save_edit() }));
+		expect(onReplace).toHaveBeenNthCalledWith(2, 'entry-0', 'Captured replacement', 1);
 		await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
 	});
 
