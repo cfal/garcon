@@ -43,10 +43,13 @@
 	});
 
 	$effect.pre(() => {
-		if (notice || !noticeItem || document.activeElement !== noticeItem) return;
-		const menu = noticeItem.closest<HTMLElement>('[role="menu"]');
+		if (notice && (retry || disabled || settings.limitsLoading)) return;
+		const item = noticeItem;
+		if (!item || document.activeElement !== item) return;
+		const menu = item.closest<HTMLElement>('[role="menu"]');
 		void tick().then(() => {
-			if (!menu?.isConnected || menu.dataset.state !== 'open' || menu.contains(document.activeElement)) return;
+			if (!menu?.isConnected || menu.dataset.state !== 'open') return;
+			if (document.activeElement !== item && menu.contains(document.activeElement)) return;
 			const selected = menu.querySelector<HTMLElement>('[aria-checked="true"]:not([data-disabled])');
 			const first = menu.querySelector<HTMLElement>('[role="menuitemradio"]:not([data-disabled])');
 			(selected ?? first ?? menu).focus({ preventScroll: true });

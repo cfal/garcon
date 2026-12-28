@@ -119,9 +119,9 @@ describe('Composer Script save focus', () => {
 		await rerender({ scriptPermission: { ...settings, ceiling } });
 		expect(screen.getByText(/Script is Off for this executor/)).toBeTruthy();
 		expect(custom.getAttribute('aria-disabled')).not.toBe('true');
-		await rerender({ scriptPermission: { ...settings, ceiling: scriptPolicyFixture('allow') } });
-		const menu = screen.getByRole('menu', { name: 'Script permissions' });
-		await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+		const selected = screen.getByRole('menuitemradio', { checked: true });
+		expect(selected.getAttribute('aria-disabled')).not.toBe('true');
+		await waitFor(() => expect(document.activeElement).toBe(selected));
 	});
 
 	it.each([{ resetKey: 'policy-2' }, { targetKey: 'chat-2' }])('closes only the submenu on %o', async (change) => {
