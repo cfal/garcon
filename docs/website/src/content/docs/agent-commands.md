@@ -26,7 +26,7 @@ return watch_child_turns([child])
 
 Check direct children with `list_child_chats()` before starting another. Use `resume_child_chat(chat_id, prompt)` for a follow-up and `stop_child_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
 
-For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. A `permission_mode` supplied with a resume applies to that one turn only. Collect results with `watch_turns([turn])` or read one with `get_turn(turn)`. These calls have [separate permissions](/garcon-script/) from the child calls.
+For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. A `permission_mode` supplied with a resume applies to one turn. If you switch agents when resuming, Garcon saves the mode instead. Collect results with `watch_turns([turn])` or read one with `get_turn(turn)`. These calls have [separate permissions](/garcon-script/) from the child calls.
 
 A watch stays silent while a helper waits for a permission or an answer. If a helper can ask, sleep with your own shell tool before checking `chat_status`; do not poll without sleeping first.
 

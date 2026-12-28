@@ -41,9 +41,9 @@ only covers the current chat’s executor.
 The [preamble guide](https://docs.garconcode.com/preambles/) has the same catalog and explains how to choose an ordered selection for a chat.
 
 Shipped entries have a **Built in** mark and follow the installed Garcon
-version. Editing the title, text or Python source turns the entry into your
+version. Editing the title, snippet name, text or Python source turns the entry into your
 own copy under the same ID; the mark disappears and later Garcon updates no
-longer change it. Saving the shipped title and source again makes it built in
+longer change it. Saving the shipped title, snippet name and source again makes it built in
 again. On/off, project and executor scope, agent and tag filters, order, and
 script data stay with the entry.
 
@@ -51,7 +51,7 @@ script data stay with the entry.
 deleted or edited shipped entry. Deleted entries start selected; edited entries
 do not. Restoring a deleted entry brings back its ID, switched off and with its
 shipped scope, so a chat that still has the ID selected can use it again.
-Restoring an edited entry replaces its edited title and source with the
+Restoring an edited entry replaces its edited title, snippet name and source with the
 shipped version and makes it built in again; its other settings stay. The whole
 selection is restored in one revision-checked request, or nothing changes.
 

@@ -306,12 +306,10 @@ pub(super) async fn commit(
             remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
         }
     }
-    for id in after
-        .retired_preamble_ids
-        .iter()
-        .filter(|id| !before.retired_preamble_ids.contains(id))
-    {
-        retire(path, id).await.unwrap_or_else(warn);
+    for entry in &before.preambles {
+        if !after.preambles.iter().any(|current| current.id == entry.id) {
+            retire(path, &entry.id).await.unwrap_or_else(warn);
+        }
     }
     Ok(())
 }

@@ -128,7 +128,8 @@ fn generated_marker_recognition_allows_display_setting_edits() {
     let bundle = script_definition();
     let mut entry = make_built_in(bundle.id, bundle.definition, AT.into(), AT.into());
     entry.definition.title = "Custom script title".into();
-    entry.definition.snippet_short_name = Some("scripts".into());
+    entry.built_in = false;
+    assert!(!needs_builtin_upgrade(&entry));
     assert!(is_script_marker(&entry));
 }
 
