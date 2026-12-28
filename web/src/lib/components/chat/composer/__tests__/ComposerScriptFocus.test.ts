@@ -1,11 +1,42 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
+import { buildPermissionOptions } from '$lib/chat/composer/composer-controls';
+import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import {
 	installResizeObserverHarness,
 	ResizeObserverHarness,
 } from '../../../shared/__tests__/resize-observer-harness';
 import ComposerScriptFocusTestHost from './ComposerScriptFocusTestHost.svelte';
+import ComposerBottomBar from '../ComposerBottomBar.svelte';
+import type { ComposerScriptPermissionSelection } from '../composer-toolbar-types';
+
+async function openFoldedPicker(overrides: Partial<ComposerScriptPermissionSelection> = {}) {
+	const settings: ComposerScriptPermissionSelection = {
+		value: 'executor',
+		resetKey: 'policy-1',
+		ceiling: scriptPolicyFixture('allow'),
+		onChange: vi.fn(),
+		...overrides,
+	};
+	const { container, rerender } = render(ComposerBottomBar, {
+		permission: {
+			options: buildPermissionOptions(['default', 'bypassPermissions']),
+			selected: 'default',
+			onSelect: vi.fn(),
+		},
+		effort: { options: [], selected: 'none', onSelect: vi.fn() },
+		scriptPermission: settings,
+	});
+	ResizeObserverHarness.emit(container.querySelector<HTMLElement>('[data-composer-toolbar]')!, 44);
+	await tick();
+	const more = screen.getByRole('button', { name: 'More model settings' });
+	await fireEvent.click(more);
+	const entry = await screen.findByRole('menuitem', { name: /^Script permissions:/ });
+	await fireEvent.keyDown(entry, { key: 'ArrowRight' });
+	const custom = await screen.findByRole('menuitemradio', { name: /^Custom / });
+	return { settings, rerender, more, entry, custom };
+}
 
 let originalMatchMedia: typeof window.matchMedia | undefined;
 
@@ -59,6 +90,72 @@ describe('Composer Script save focus', () => {
 		} else {
 			Reflect.deleteProperty(window, 'matchMedia');
 		}
+	});
+
+	it.each(['Save', 'Cancel'])('returns focus to overflow after Custom %s', async (action) => {
+		const { settings, more, custom } = await openFoldedPicker();
+		await fireEvent.click(custom);
+		await screen.findByRole('dialog', { name: 'Custom Script permissions' });
+		await fireEvent.click(screen.getByRole('button', { name: action }));
+		await waitFor(() => expect(document.activeElement).toBe(more));
+		expect(settings.onChange).toHaveBeenCalledTimes(action === 'Save' ? 1 : 0);
+	});
+
+	it('keeps the submenu available while retrying missing limits', async () => {
+		const onRetryLimits = vi.fn();
+		const { settings, rerender, custom, more } = await openFoldedPicker({
+			ceiling: undefined,
+			onRetryLimits,
+		});
+		const retry = screen.getByRole('menuitem', { name: /limits are unavailable/ });
+		retry.focus();
+		await fireEvent.click(retry);
+		expect(onRetryLimits).toHaveBeenCalledOnce();
+		expect(more.getAttribute('aria-expanded')).toBe('true');
+		await rerender({ scriptPermission: { ...settings, limitsLoading: true } });
+		expect(custom.isConnected).toBe(true);
+		expect(custom.getAttribute('aria-disabled')).toBe('true');
+		const ceiling = scriptPolicyFixture('deny', { enabled: false });
+		await rerender({ scriptPermission: { ...settings, ceiling } });
+		expect(screen.getByText(/Script is Off for this executor/)).toBeTruthy();
+		expect(custom.getAttribute('aria-disabled')).not.toBe('true');
+		await rerender({ scriptPermission: { ...settings, ceiling: scriptPolicyFixture('allow') } });
+		const menu = screen.getByRole('menu', { name: 'Script permissions' });
+		await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+	});
+
+	it('keeps focus on the same Script entry when the policy changes', async () => {
+		const { settings, rerender, entry, custom } = await openFoldedPicker();
+		custom.focus();
+		await rerender({ scriptPermission: { ...settings, resetKey: 'policy-2' } });
+		await waitFor(() => expect(custom.isConnected).toBe(false));
+		expect(document.activeElement).toBe(entry);
+	});
+
+	it.each([{ limitsLoading: true }, { resetKey: 'policy-2' }])('aborts the Custom handoff on %o', async (change) => {
+		const { settings, rerender, more, custom } = await openFoldedPicker();
+		custom.focus();
+		await Promise.all([
+			fireEvent.click(custom),
+			rerender({ scriptPermission: { ...settings, ...change } }),
+		]);
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(more));
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('keeps failed refreshes retryable and blocks changes while busy', async () => {
+		const onRefresh = vi.fn();
+		const { settings, rerender, custom } = await openFoldedPicker({ onRefresh });
+		custom.focus();
+		await rerender({ scriptPermission: { ...settings, disabled: true, error: 'Policy failed' } });
+		expect(document.activeElement).toBe(custom);
+		expect(custom.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Policy failed Retry' }));
+		expect(onRefresh).toHaveBeenCalledTimes(2);
+		await rerender({ scriptPermission: { ...settings, busy: true } });
+		await fireEvent.click(screen.getByRole('menuitemradio', { name: /^Off / }));
+		expect(settings.onChange).not.toHaveBeenCalled();
 	});
 
 	it('returns focus to the trigger while the save is busy', async () => {

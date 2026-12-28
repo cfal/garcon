@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import {
 		DropdownMenuSub,
@@ -21,6 +21,7 @@
 		icon,
 		children,
 		contentClass = '',
+		resetKey,
 		onOpenChange,
 		onOpenAutoFocus,
 	}: {
@@ -34,6 +35,7 @@
 		icon: Snippet;
 		children: Snippet;
 		contentClass?: string;
+		resetKey?: string | number;
 		onOpenChange?: (open: boolean) => void;
 		onOpenAutoFocus?: (event: Event) => void;
 	} = $props();
@@ -43,6 +45,7 @@
 	let open = $state(false);
 	let trigger = $state<HTMLElement | null>(null);
 	let content = $state<HTMLElement | null>(null);
+	let previousResetKey = untrack(() => resetKey);
 
 	function closeLevel(): boolean {
 		open = false;
@@ -52,6 +55,14 @@
 	function restoreFocus(): void {
 		trigger?.focus({ preventScroll: true });
 	}
+
+	$effect.pre(() => {
+		if (resetKey === previousResetKey) return;
+		previousResetKey = resetKey;
+		if (!open) return;
+		if (content?.contains(document.activeElement)) restoreFocus();
+		closeLevel();
+	});
 
 	$effect(() => {
 		if (!open || !content || !layers) return;

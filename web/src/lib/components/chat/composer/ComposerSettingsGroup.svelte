@@ -72,6 +72,9 @@
 	const executionSettingsDisabled = $derived(disabled || executionSettingsLocked);
 	export const closeOverflow = menu.closeThen;
 	const folded = $derived(layout.foldedSettings);
+	function scriptAnchor() {
+		return folded.includes('script-permission') ? menuTrigger : scriptTrigger;
+	}
 	const hiddenBypass = $derived(
 		bypass && folded.includes('permission')
 			? permission.options.find(({ value }) => value === permission.selected)
@@ -159,20 +162,21 @@
 				})
 			: undefined}
 		{#if placement === 'menu'}
-			{#key settings.resetKey}
-				<ChatScriptPickerMenuItem
-					{settings} {retryLabel} {align} {side}
-					disabled={disabled || settings.busy || (settings.disabled && !retryError)}
-					onCustom={() => {
-						const origin = menuTrigger;
-						closeOverflow(() => {
-							if (origin?.isConnected && !origin.hidden && scriptPermission?.resetKey === settings.resetKey) {
-								scriptPicker?.openCustom();
-							}
-						});
-					}}
-				/>
-			{/key}
+			<ChatScriptPickerMenuItem
+				{settings} {retryLabel} {align} {side}
+				disabled={disabled || settings.busy || (settings.disabled && !retryError)}
+				onCustom={() => {
+					const origin = menuTrigger;
+					const resetKey = settings.resetKey;
+					closeOverflow(() => {
+						const target = scriptAnchor();
+						target?.focus({ preventScroll: true });
+						if (origin?.isConnected && target === origin && scriptPermission?.resetKey === resetKey) {
+							scriptPicker?.openCustom();
+						}
+					});
+				}}
+			/>
 		{:else}
 			{@const choice = chatScriptPickerChoice(settings.value)}
 			{@const selection = scriptPicker?.menuSelection()}
@@ -220,7 +224,7 @@
 				variant="menu"
 				open={scriptOpen}
 				onOpenChange={(next) => (scriptOpen = next)}
-				anchor={placement === 'hidden' ? menuTrigger : scriptTrigger}
+				getAnchor={scriptAnchor}
 				disabled={disabled || settings.disabled || settings.busy}
 				limitsLoading={settings.limitsLoading}
 				presetsRequireLimits={settings.presetsRequireLimits}

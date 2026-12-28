@@ -32,7 +32,7 @@
 		variant = 'icon',
 		open,
 		onOpenChange,
-		anchor = null,
+		getAnchor,
 		align = 'end',
 		side = 'top',
 		resetKey,
@@ -49,7 +49,7 @@
 		variant?: 'icon' | 'menu';
 		open?: boolean;
 		onOpenChange?: (open: boolean) => void;
-		anchor?: HTMLElement | null;
+		getAnchor?: () => HTMLElement | null;
 		align?: 'start' | 'center' | 'end';
 		side?: 'top' | 'right' | 'bottom' | 'left';
 		resetKey?: string | number;
@@ -73,7 +73,10 @@
 	let trigger = $state<HTMLElement | null>(null);
 	let previousResetKey = untrack(() => resetKey);
 	const pickerOpen = $derived(open ?? internalOpen);
-	const pickerAnchor = $derived(anchor ?? trigger);
+
+	function pickerAnchor() {
+		return getAnchor?.() ?? trigger;
+	}
 
 	function updateOpen(next: boolean): void {
 		if (next) {
@@ -131,8 +134,7 @@
 
 	function restoreFocus(event: Event): void {
 		event.preventDefault();
-		const target = pickerAnchor;
-		if (target?.isConnected) target.focus({ preventScroll: true });
+		pickerAnchor()?.focus({ preventScroll: true });
 		const change = pendingChange;
 		pendingChange = null;
 		customSource = null;
@@ -245,8 +247,8 @@
 			id={contentId}
 			data-slot="chat-script-picker-popover"
 			aria-label={m.chat_script_picker_label()}
-			customAnchor={pickerAnchor}
-			getFocusReturnTarget={() => pickerAnchor}
+			customAnchor={pickerAnchor()}
+			getFocusReturnTarget={pickerAnchor}
 			onCloseAutoFocus={restoreFocus}
 			{align}
 			{side}

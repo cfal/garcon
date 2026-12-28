@@ -5,7 +5,7 @@
 	import { chatScriptPickerChoice } from '$lib/components/permissions/chat-script-picker';
 	import { chatScriptChoiceLabel } from '$lib/components/permissions/chat-script-picker-labels';
 	import ComposerSettingSubmenu from '$lib/components/shared/ComposerSettingSubmenu.svelte';
-	import { DropdownMenuItem } from '$lib/components/ui/dropdown-menu';
+	import { DropdownMenuItem, DropdownMenuSeparator } from '$lib/components/ui/dropdown-menu';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ComposerScriptPermissionSelection } from './composer-toolbar-types';
 
@@ -26,53 +26,64 @@
 	} = $props();
 	const choice = $derived(chatScriptPickerChoice(settings.value));
 	const selection = $derived(chatScriptChoiceLabel(choice));
+	let noticeItem = $state<HTMLElement | null>(null);
+	const notice = $derived.by(() => {
+		if (settings.error) return settings.error;
+		if (!settings.ceiling) {
+			return settings.limitsLoading
+				? m.chat_script_picker_limits_loading()
+				: m.chat_script_picker_limits_unavailable();
+		}
+		if (!settings.ceiling.enabled) return m.script_permissions_ceiling_off_notice();
+	});
+	const retry = $derived.by(() => {
+		if (retryLabel) return settings.onRefresh;
+		if (!settings.ceiling && !settings.limitsLoading) return settings.onRetryLimits;
+	});
 </script>
 
-{#if retryLabel}
-	<DropdownMenuItem
-		{disabled}
-		onSelect={settings.onRefresh}
-		textValue={retryLabel}
-		data-composer-control="script-permission"
-	>
-		<TriangleAlert class="size-4 text-status-error-foreground" aria-hidden="true" />
-		<span class="min-w-0 flex-1 text-start font-medium wrap-anywhere">{retryLabel}</span>
-	</DropdownMenuItem>
-{:else}
-	<ComposerSettingSubmenu
-		id="script-permission"
-		name={m.chat_script_picker_current({ selection })}
-		label={m.chat_script_picker_label()}
-		value={selection}
-		{disabled} {align} {side}
-		contentClass="w-96"
-		onOpenChange={(open) => {
-			if (open) settings.onRefresh?.();
-		}}
-	>
-		{#snippet icon()}<ChatScriptIcon {choice} />{/snippet}
-		{#if !settings.ceiling}
-			<DropdownMenuItem
-				disabled={disabled || settings.limitsLoading || !settings.onRetryLimits}
-				onSelect={settings.onRetryLimits}
-			>
-				{#if settings.limitsLoading}
-					{m.chat_script_picker_limits_loading()}
-				{:else}
-					{m.chat_script_picker_limits_unavailable()}
-					{#if settings.onRetryLimits}<span class="underline">{m.common_retry()}</span>{/if}
-				{/if}
-			</DropdownMenuItem>
-		{:else if !settings.ceiling.enabled}
-			<DropdownMenuItem disabled>{m.script_permissions_ceiling_off_notice()}</DropdownMenuItem>
+<ComposerSettingSubmenu
+	id="script-permission"
+	resetKey={settings.resetKey}
+	name={retryLabel ?? m.chat_script_picker_current({ selection })}
+	label={m.chat_script_picker_label()}
+	value={settings.error ?? selection}
+	{disabled} {align} {side}
+	contentClass="w-96"
+	onOpenChange={(open) => {
+		if (open) settings.onRefresh?.();
+	}}
+>
+	{#snippet icon()}
+		{#if retryLabel}
+			<TriangleAlert class="size-4 text-status-error-foreground" aria-hidden="true" />
+		{:else}
+			<ChatScriptIcon {choice} />
 		{/if}
-		<ChatScriptPickerChoices
-			menu
-			selected={choice}
-			{disabled}
-			limitsAvailable={!!settings.ceiling && !settings.limitsLoading}
-			presetsRequireLimits={settings.presetsRequireLimits}
-			onSelect={(next) => next === 'custom' ? onCustom() : settings.onChange(next)}
-		/>
-	</ComposerSettingSubmenu>
-{/if}
+	{/snippet}
+	{#if notice}
+		<DropdownMenuItem
+			bind:ref={noticeItem}
+			disabled={disabled || !retry}
+			closeOnSelect={false}
+			onSelect={() => {
+				noticeItem?.closest('[role="menu"]')
+					?.querySelector<HTMLElement>('[aria-checked="true"]')
+					?.focus({ preventScroll: true });
+				retry?.();
+			}}
+		>
+			<span class="min-w-0 flex-1 wrap-anywhere">{notice}</span>
+			{#if retry}<span class="shrink-0 underline">{m.common_retry()}</span>{/if}
+		</DropdownMenuItem>
+		<DropdownMenuSeparator />
+	{/if}
+	<ChatScriptPickerChoices
+		menu
+		selected={choice}
+		disabled={disabled || !!retryLabel}
+		limitsAvailable={!!settings.ceiling && !settings.limitsLoading}
+		presetsRequireLimits={settings.presetsRequireLimits}
+		onSelect={(next) => next === 'custom' ? onCustom() : settings.onChange(next)}
+	/>
+</ComposerSettingSubmenu>
