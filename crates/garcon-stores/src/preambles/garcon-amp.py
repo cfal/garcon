@@ -45,7 +45,7 @@ GROUPS = {
     "reporter": "self:reporter",
 }
 
-REPORTER_RULES = {"read_chats": "allow", "read_tickets": "allow", "reply_parent": "allow"}
+REPORTER_RULES = {"read_chats": "allow", "reply_parent": "allow"}
 
 GUIDE = r"""# Garcon-Amp
 
@@ -95,13 +95,17 @@ amp_save("profile:" + amp_settings()["default-profile"], {"oracle": ["fable"]})
 
 Use amp_save("alias:fast", "codex:sample") to define an alias, amp_save("default-profile", "medium") to choose a shared profile and amp_reset("alias:fast") to delete a saved choice. A profile save changes only the named roles. Reset a profile to remove all its saved roles. Chat overrides still win.
 
+Under Ask, each start and deletion needs approval. Starting a different agent from this chat’s needs approval for each start. Use at most 14 specialists per consultation and keep the block within 16 calls.
+
+If Python fails, call return amp_settings() and check problems. If amp_settings() itself fails, a value may have been edited by hand in the wrong form. The user can inspect Stored data and amp_reset(key) removes the value. Choose another default before resetting the default profile.
+
 ## Results
 
-When every specialist of a call has finished, one notice arrives: a <garcon-script-result> whose value has `ref`, such as `amp-oracle-2`, and `turns`. Each turn holds the specialist's `title`, `status` and complete `text`. The user sees the same results as one row, so do not repeat them in full. A turn with `next_offset` was cut: read all of it with `return read_chat(chat_id, limit=1)`.
+When every specialist of a call has finished, one notice arrives: a <garcon-script-result> whose value has `ref`, such as `amp-oracle-2`, and `turns`. Each turn holds the specialist's `title`, `status` and complete `text`. The user sees the same results as one row, so do not repeat them in full. Continue a cut turn with `return get_child_turn(turn, offset=turn["next_offset"])` until next_offset is absent. Only if the turn is unknown after a restart, use read_chat(turn["chat_id"], limit=1). A watch ends after an hour even if turns are still running. Watch those turns again or use amp_collect().
 
-Once you have read and used a result, delete its specialists: end the message with a block that contains `amp_delete("amp-oracle-2")`, with the `ref` of the result. It is silent and starts no new turn. Deleted chats cannot be read again.
+Once you have read and used a result, delete its specialists: end the message with a block that contains `amp_delete("amp-oracle-2")`, with the `ref` of the result. For many children use return amp_delete(ref) and repeat until no IDs remain. Deleted chats cannot be read again.
 
-Until the notice, continue only independent work, or end the turn and wait. Do not begin dependent work. No notice comes while a specialist waits for permission or an answer. If one can ask, sleep with your shell tool before checking chat_status(chat_id) for all running specialists in one block after about 30 seconds, then 2, 5 and 10 minutes and every 10 minutes thereafter. Check pending_requests. Without a shell tool, end the turn and wait. After an interruption or a missing notice, call `return amp_collect()` once before relaunching anything. It returns the results of all finished calls that you have not deleted yet and lists specialists that are still `running`. Stop a confirmed stuck specialist with `stop_child_chat(chat_id)`.
+Until the notice, continue only independent work, or end the turn and wait. Do not begin dependent work. No notice comes while a specialist waits for permission or an answer. If one can ask, sleep with your shell tool before checking chat_status(chat_id) for all running specialists in one block after about 30 seconds, then 2, 5 and 10 minutes and every 10 minutes thereafter. Check pending_requests. Without a shell tool, end the turn and wait. After an interruption or a missing notice, call `return amp_collect()` once before relaunching anything. A call that failed halfway has no watch and sends no notice. Use amp_collect() to recover its results, including a silent Reporter. It returns reports, running refs and finished refs under later. Call it again for later. A report too large even alone includes turns with next_offset. Continue each cut turn as above before deleting the batch. Collected reports are not repeated. Use list_child_chats() for chat IDs and turn IDs. Stop a confirmed stuck specialist with `stop_child_chat(chat_id)`.
 
 Reporter sends its result itself, as a message beginning `Reply from child chat <id>:`, and no notice. Its `ref` is in the first line of the result.
 
@@ -114,8 +118,6 @@ Verify fixes through the original failing path or a faithful reproducer, and rep
 If this guidance is no longer in context, for example after compaction, call `return amp_guide()`."""
 
 ORACLE = r"""# Oracle
-
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 You are the Oracle, a senior technical advisor embedded inside a coding orchestrator.
 
@@ -189,8 +191,6 @@ Use new-side line numbers. For deleted files, identify the path without inventin
 
 FINDER = r"""# Finder
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
-
 You are a fast target-repository retrieval specialist embedded inside a coding orchestrator.
 
 Locate candidate or relevant files, symbols, call paths, and complete logical line ranges. Report directly observed repository evidence for the parent to inspect.
@@ -237,8 +237,6 @@ Example:
 Use exact paths and complete logical line ranges. Make paths relative to the target repository root and name that root once; use absolute paths when findings span multiple roots or a relative path would be ambiguous. Group related files when helpful. State coverage gaps or unresolved ambiguity explicitly."""
 
 LIBRARIAN = r"""# Librarian
-
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
 
 You are the Librarian, an external evidence research specialist invoked by a coding orchestrator.
 
@@ -307,7 +305,7 @@ return read_rows("<chat-id>", [51, 61, 65])
 
 Pass only ordinals that `outline` listed, at most 15 per block. When the result has `not_read`, request those rows in the next block. `search_transcripts("<words>", filter="id:<chat-id>", snippet_limit=20)` finds ordinals by content, and 20 is its maximum. Add `role="user"` or `role="assistant"` to find what one side wrote. Incomplete index coverage is not proof of absence.
 
-Garcon runs at most 25 blocks in this invocation, including the final `report()`. Blocks do not support `try`. Tool calls, tool results, and reasoning are not readable here. State that gap when the goal depends on them.
+Garcon runs at most 25 blocks in this invocation, including the final report. Blocks do not support `try`. For tool calls, tool results and reasoning, use read_chat with include=["tool-calls", "tool-results", "reasoning"].
 
 ## Evidence rules
 
@@ -328,7 +326,7 @@ SEND = r"""
 Send it by ending that final message with this block on its own lines, outside any Markdown fence:
 
 <garcon-script>
-report()
+report("BATCH_REF")
 </garcon-script>
 
 If Garcon answers that delivery failed, send the complete result again in one message with the same block.
@@ -344,57 +342,59 @@ def invalid(problem):
     return {}["Garcon-Amp: " + problem]
 
 
-def fields(spec):
-    if str(spec) != spec or not spec or "," in spec or "\n" in spec or "\r" in spec or "\x00" in spec:
-        invalid("invalid spec: " + str(spec))
-    return spec.split(":")
-
-
-def explicit(parts, alias=False):
+def explicit(spec, alias=False):
+    parts = spec.split(":")
     agent_name = "antigravity" if parts[0] == "agy" else parts[0]
     provider = agent_name in ["pi", "opencode"]
     size = 4 if provider else 3
     if alias and len(parts) == size - 1:
         parts.append("default")
-    if len(parts) != size:
-        invalid(agent_name + " needs " + ("provider, " if provider else "") + "model and effort")
-    if not agent_name.strip() or not parts[-2].strip():
-        invalid("missing model for " + agent_name)
+    if len(parts) != size or any([not part.strip() for part in parts]):
+        return {"problem": "Expected an agent, optional provider, model and effort."}
+    if any([c in spec for c in [",", "\n", "\r", "\x00"]]):
+        return {"problem": "A spec contains an invalid character."}
+    if alias and (agent_name == "inherit" or agent_name in ALIASES or get_preamble_data("alias:" + agent_name, default="")):
+        return {"problem": "An alias must name an agent directly."}
     chosen = {"agent_id": agent_name, "model": parts[-2]}
     if provider:
-        if not parts[1] or any([c not in IDENTIFIERS for c in parts[1]]):
-            invalid("invalid provider: " + parts[1])
+        if any([c not in IDENTIFIERS for c in parts[1]]):
+            return {"problem": "Invalid provider name."}
         chosen["provider_id"] = parts[1]
-    return with_effort(chosen, parts[-1])
-
-
-def with_effort(chosen, effort):
-    if not effort.strip():
-        invalid("empty effort")
-    if effort != "default":
-        chosen["reasoning_effort"] = effort
+    if parts[-1] != "default":
+        chosen["reasoning_effort"] = parts[-1]
     return chosen
 
 
-def target(spec):
+def target(spec, inspect=False):
     if spec == "inherit":
         return {}
-    parts = fields(spec)
+    parts = spec.split(":")
     if len(parts) >= 3:
-        return explicit(parts)
+        return explicit(spec)
     key = "alias:" + parts[0]
+    if not parts[0].strip():
+        return {"problem": "Missing alias name."}
+    if inspect and parts[0] not in ALIASES and key not in get_preamble_data():
+        return {"problem": "Missing " + key + "."}
     alias = get_preamble_data(key, default=ALIASES[parts[0]]) if parts[0] in ALIASES else get_preamble_data(key)
-    chosen = explicit(fields(alias), True)
+    chosen = explicit(alias, True)
     if len(parts) == 2:
+        if not parts[1].strip() or any([c in spec for c in [",", "\n", "\r", "\x00"]]):
+            return {"problem": "Invalid alias effort."}
         chosen.pop("reasoning_effort", None)
-        return with_effort(chosen, parts[1])
+        if parts[1] != "default":
+            chosen["reasoning_effort"] = parts[1]
     return chosen
 
 
 def targets(specs):
-    if specs != list(specs) or not specs:
-        invalid("expected a nonempty list of specs")
-    return [target(spec) for spec in specs]
+    if specs != list(specs) or not specs or len(specs) > 14:
+        invalid("expected a list of 1 to 14 specs")
+    choices = [target(spec) for spec in specs]
+    for choice in choices:
+        if "problem" in choice:
+            invalid(choice["problem"])
+    return choices
 
 
 def profile_roles(name):
@@ -404,8 +404,9 @@ def profile_roles(name):
     saved = get_preamble_data(key, default={}) if name in PROFILES else get_preamble_data(key)
     roles = PROFILES.get(name, PROFILES["default"]).copy()
     for role, specs in saved.items():
-        if role in GROUPS:
-            roles[role] = specs
+        if role not in GROUPS:
+            invalid("unknown role: " + role)
+        roles[role] = specs
     return roles
 
 
@@ -415,15 +416,49 @@ def settings():
     return roles
 
 
+def role_problem(roles):
+    for role, specs in roles.items():
+        if role not in GROUPS:
+            return "Unknown role " + role + "."
+        if not specs or len(specs) > 14:
+            return "Expected 1 to 14 specs for " + role + "."
+        for spec in specs:
+            choice = target(spec, True)
+            if "problem" in choice:
+                return role + ": " + choice["problem"]
+    return ""
+
+
 def amp_settings():
     aliases = ALIASES.copy()
     profiles = PROFILES.copy()
+    problems = {}
     for key, value in get_preamble_data().items():
         if key.startswith("alias:"):
             aliases[key[6:]] = value
+            choice = explicit(value, True)
+            if "problem" in choice:
+                problems[key] = choice["problem"]
         if key.startswith("profile:"):
-            profiles[key[8:]] = profile_roles(key[8:])
-    return {"aliases": aliases, "profiles": profiles, "default-profile": get_preamble_data("default-profile", default="default"), "chat": settings()}
+            roles = PROFILES.get(key[8:], PROFILES["default"]).copy()
+            roles.update(value)
+            profiles[key[8:]] = roles
+    for name, roles in profiles.items():
+        issue = role_problem(roles)
+        if issue:
+            problems["profile:" + name] = issue
+    default = get_preamble_data("default-profile", default="default")
+    if default not in profiles:
+        problems["default-profile"] = "No profile named " + default + "."
+    name = chat_data.get("amp:profile", default)
+    if name not in profiles and "amp:profile" in chat_data:
+        problems["amp:profile"] = "No profile named " + name + "."
+    chat = profiles.get(name, {}).copy()
+    chat.update(chat_data.get("amp:roles", {}))
+    issue = role_problem(chat)
+    if issue:
+        problems["chat"] = issue
+    return {"aliases": aliases, "profiles": profiles, "default-profile": default, "chat": chat, "problems": problems}
 
 
 def amp_save(key, value):
@@ -431,7 +466,9 @@ def amp_save(key, value):
         name = key[6:]
         if name in ["inherit", "codex", "claude", "pi", "opencode", "antigravity", "agy"] or any([c not in IDENTIFIERS for c in name]):
             invalid("invalid alias name: " + name)
-        explicit(fields(value), True)
+        choice = explicit(value, True)
+        if "problem" in choice or value.split(":")[0] == name:
+            invalid("expected an agent spec")
     elif key.startswith("profile:") and key[8:]:
         if not value:
             invalid("expected roles for " + key)
@@ -453,6 +490,8 @@ def amp_save(key, value):
 def amp_reset(key):
     if key != "default-profile" and not key.startswith("profile:") and not key.startswith("alias:"):
         invalid("unknown setting: " + key)
+    if key.startswith("profile:") and key[8:] == get_preamble_data("default-profile", default="default"):
+        invalid("choose another default profile first")
     delete_preamble_data(key)
 
 
@@ -471,11 +510,11 @@ def consult(role, request, specs, protocol):
         if len(specs) > 1:
             title += ", " + str(len(turns) + 1) + " of " + str(len(specs))
         turns.append(start_child_chat(
-            protocol + DUTY + (SEND if role == "reporter" else "") + TASK + request,
-            title=title,
+            protocol + DUTY + (SEND.replace("BATCH_REF", ref) if role == "reporter" else "") + TASK + request,
+            title=title[:120],
             ref=ref + "-" + str(len(turns) + 1),
             preambles=[GROUPS[role]],
-            script_permissions=REPORTER_RULES if role == "reporter" else "read-only",
+            script_permissions=REPORTER_RULES if role == "reporter" else {},
             **choices[len(turns)],
         ))
     if role != "reporter":
@@ -499,67 +538,136 @@ def reporter(request):
     return consult("reporter", request, [], "")
 
 
+def batch(ref):
+    parts = ref.split("-")
+    return len(parts) == 3 and parts[0] == "amp" and parts[1] in GROUPS and parts[2].isdigit() and not parts[2].startswith("0")
+
+
 def specialists():
-    found = []
+    calls = {}
     offset = 0
-    while offset is not None:
+    left = 16
+    while offset is not None and left:
         listing = list_child_chats(limit=100, offset=offset)
-        found.extend([child for child in listing["items"] if child.get("ref", "").startswith("amp-")])
+        left -= 1
+        for child in listing["items"]:
+            parts = child.get("ref", "").split("-")
+            ref = "-".join(parts[:3])
+            if len(parts) == 4 and batch(ref) and parts[3].isdigit():
+                if ref not in calls:
+                    calls[ref] = {}
+                calls[ref][int(parts[3])] = child
         offset = listing.get("next_offset")
-    return found
+    return calls, left
 
 
-def answer(child):
-    message = read_chat(child["chat_id"], limit=1)["messages"][-1]["message"]
-    if message["type"] == "assistant-message" and message["content"].strip():
-        return {"text": message["content"], "end": message["timestamp"]}
-    turn = get_child_turn(child)
-    return {"text": "No result, the turn is " + turn["status"] + ". " + turn.get("text", ""), "end": message["timestamp"]}
+def answer(child, left, limit):
+    text = ""
+    offset = 0
+    while left:
+        if child.get("turn_id"):
+            turn = get_child_turn(child, offset=offset, limit_bytes=min(10000, limit))
+            left -= 1
+        else:
+            turn = {"status": "unknown"}
+        if turn["status"] == "unknown":
+            if not left:
+                return {}, left
+            rows = read_chat(child["chat_id"], limit=1)["messages"]
+            if rows and rows[-1]["message"]["type"] == "assistant-message":
+                text = rows[-1]["message"].get("content", "")
+            turn["text"] = text[:limit] or "No answer after restart."
+            if len(text) > limit:
+                turn["text"] += "\n[Last message cut after restart.]"
+            return turn, left - 1
+        text += turn.get("text", "")
+        if "next_offset" not in turn:
+            break
+        limit -= turn["next_offset"] - offset
+        offset = turn["next_offset"]
+        if limit < 4:
+            break
+    turn["text"] = text or "No result, the turn is " + turn["status"] + "."
+    return turn, left
 
 
-def elapsed(chat, end):
-    begin = int(chat) // 1000000
-    seconds = (int(end[11:13]) * 3600 + int(end[14:16]) * 60 + int(end[17:19]) - begin) % 86400
-    if seconds < 60:
-        return str(seconds) + "s"
-    minutes = seconds // 60
-    return (str(minutes // 60) + "h" if minutes >= 60 else "") + (str(minutes % 60) + "m" if minutes % 60 else "")
+def collect_call(ref, children, left, capacity):
+    parts = []
+    turns = []
+    role = ref.split("-")[1]
+    remaining = len(children)
+    space = capacity - 512 - 800 * remaining
+    for position in sorted(children):
+        limit = space // (6 * remaining)
+        turn, unused = answer(children[position], left - remaining, limit)
+        left = unused + remaining
+        if not turn:
+            return "", left, 0
+        if turn["status"] == "running":
+            return None, left, 0
+        turns.append(turn)
+        text = turn["text"]
+        space -= len(text) * 6
+        remaining -= 1
+        if len(children) > 1:
+            text = "## " + TITLES[role] + " " + str(position) + "\n\n" + text
+        parts.append(text)
+    return collected_result(ref, role, turns, parts, left, capacity - space)
+
+
+def collected_result(ref, role, turns, parts, left, size):
+    body = "\n\n".join(parts)
+    cut = any(["next_offset" in turn for turn in turns])
+    if cut:
+        body += "\n\n[Answers cut. Continue with get_child_turn at each next_offset.]"
+        result = {"ref": ref, "turns": turns}
+    else:
+        result = '<garcon-amp-result agent="' + role + '" ref="' + ref + '">\n\n' + body + "\n\n</garcon-amp-result>"
+    return {"body": body, "result": result, "cut": cut}, left, size
 
 
 def amp_collect():
-    calls = {}
-    for child in reversed(specialists()):
-        if not child["ref"].startswith("amp-reporter-"):
-            name = "-".join(child["ref"].split("-")[:3])
-            calls[name] = calls.get(name, []) + [child]
+    calls, left = specialists()
     reports = []
     running = []
-    left = 13
-    for call in calls.values():
-        if len(call) * 3 + 1 > left or any([child["phase"] != "idle" for child in call]):
-            running.extend([{"chat_id": child["chat_id"], "title": child["title"]} for child in call])
+    later = []
+    capacity = 64000 - 80 * len(calls)
+    room = capacity
+    for ref in reversed(list(calls)):
+        children = calls[ref]
+        if chat_data.get("amp:collected:" + ref):
             continue
-        left -= len(call) * 3 + 1
-        answers = [answer(child) for child in call]
-        specs = [child["title"].split(" [")[1].split("]")[0] for child in call]
-        text = answers[0]["text"]
-        if len(call) > 1:
-            parts = ["## Reviewer " + str(i + 1) + " [" + specs[i] + "]\n\n" + answers[i]["text"] for i in range(len(call))]
-            text = str(len(call)) + " reviewer results.\n\n" + "\n\n".join(parts)
-        label = call[0]["title"].split(" [")[0]
-        took = elapsed(call[0]["chat_id"], max([item["end"] for item in answers]))
-        title = (label + " response in " + took + " [" + ", ".join(specs) + "]")[:120]
-        role = label.split(" ")[0].lower()
-        add_row(text, title=title, color=COLORS[role], markdown=True, collapsible=True)
-        ref = "-".join(call[0]["ref"].split("-")[:3])
-        reports.append('<garcon-amp-result agent="' + role + '" ref="' + ref + '">\n\n' + text + "\n\n</garcon-amp-result>")
-    return {"reports": reports, "running": running}
+        if any([child["phase"] != "idle" for child in children.values()]):
+            running.append(ref)
+            continue
+        if len(children) + 1 > left:
+            later.append(ref)
+            continue
+        item, left, size = collect_call(ref, children, left, capacity)
+        if item is None:
+            running.append(ref)
+        elif not item or size > room or (reports and item["cut"]):
+            later.append(ref)
+        else:
+            role = ref.split("-")[1]
+            add_row(item["body"], title=(TITLES[role] + " response " + ref)[:120], color=COLORS[role], markdown=True, collapsible=True, idempotency_key=ref)
+            left -= 1
+            reports.append(item["result"])
+            room -= size
+            chat_data["amp:collected:" + ref] = True
+    return {"reports": reports, "running": running, "later": later}
 
 
 def amp_delete(ref):
-    for child in specialists():
-        if child["ref"].startswith(ref + "-"):
-            delete_child_chat(child["chat_id"])
+    if not batch(ref):
+        invalid("expected a complete consultation ref")
+    calls, left = specialists()
+    ids = [child["chat_id"] for child in calls.get(ref, {}).values()]
+    for chat in ids[:left]:
+        delete_child_chat(chat)
+    if len(ids) <= left:
+        chat_data.pop("amp:collected:" + ref, None)
+    return ids[left:]
 
 
 def amp_configure(*, profile="", roles={}):
@@ -579,21 +687,18 @@ def amp_guide():
     return GUIDE
 
 
-def report():
+def report(ref):
     for row in reversed(read_chat(chat_id(), limit=20)["messages"]):
         message = row["message"]
         if message["type"] == "assistant-message" and message["content"].strip():
-            title = list_chats(filter="id:" + chat_id())["items"][0]["title"]
-            took = elapsed(chat_id(), message["timestamp"])
-            ref = "amp-reporter-" + title.split("#")[1]
             reply_parent(
                 '<garcon-amp-result agent="reporter" ref="' + ref + '">\n\n' + message["content"] + "\n\n</garcon-amp-result>",
-                title="Reporter response in " + took + title[len("Reporter"):],
+                title=("Reporter response " + ref)[:120],
                 color=COLORS["reporter"],
                 collapsible=True,
             )
             return
-    reply_parent("The specialist called report() without writing a result.", type="error")
+    reply_parent("The specialist called report without writing a result.", type="error")
 
 
 def outline(chat, *, before=0, width=240):

@@ -127,7 +127,9 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
     for (name, _, source) in PREAMBLES {
         let parsed = parse_library(source).unwrap();
         for group in parsed.groups.values() {
-            assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
+            if !group.exports.is_empty() {
+                assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
+            }
             if name == "garcon-schedule" {
                 assert_eq!(group.guidance.matches("{{").count(), 1);
                 assert!(group.guidance.contains(r"\{{chat_id}}"));

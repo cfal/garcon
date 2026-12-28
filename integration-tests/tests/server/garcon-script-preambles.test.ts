@@ -613,28 +613,33 @@ test('installed Amp watches and deletes specialists with inherited and stored se
     const run = scripts(fixture, parent);
     for (const number of [1, 2]) {
       if (number === 2) {
-        const save = 'amp_save("profile:medium", {"finder":["inherit"]})\nreturn amp_configure(profile="medium")';
+        const save = 'amp_save("profile:medium", {"finder":["inherit","inherit"]})\nreturn amp_configure(profile="medium")';
         const saved = await run(save, undefined, workflowDecision(client, parent));
-        expect(saved.result).toMatchObject({ status: 'ok', value: { finder: [{}], oracle: [{ model: 'opus' }] } });
+        expect(saved.result).toMatchObject({ status: 'ok', value: { finder: [{}, {}], oracle: [{ model: 'opus' }] } });
       }
       const prompt = 'Synthetic search ' + number;
-      const child = openAi.holdNext({ matchesLastUserText: text => text.endsWith(prompt) });
+      const children = Array.from({ length: number }, () => openAi.holdNext({ matchesLastUserText: text => text.endsWith(prompt) }));
       const launch = await run('return finder("' + prompt + '")', number === 1 ? [amp.id] : undefined);
       expect(launch.result.status).toBe('ok');
-      const [{ chat_id }] = launch.result.value as [{ chat_id: string }];
-      await withTimeout(child.received, 15_000, () => 'Missing Finder request');
+      const turns = launch.result.value as Array<{ chat_id: string; turn_id: string }>;
+      expect(turns).toHaveLength(number);
+      for (const child of children) {
+        const request = await withTimeout(child.received, 15_000, () => 'Missing Finder request');
+        expect(request.lastUserText).toContain('# Finder');
+      }
       const notice = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-      expect(child.releaseText('Synthetic match')).toBe(true);
+      for (const child of children) expect(child.releaseText('Synthetic match')).toBe(true);
       const received = await withTimeout(notice.received, 15_000, () => 'Missing Finder result');
       const ref = 'amp-finder-' + number;
       expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-        status: 'ok', value: { ref, turns: [{ chat_id, status: 'completed', text: 'Synthetic match' }] },
+        status: 'ok', value: { ref, turns: turns.map(({ chat_id, turn_id }) => ({ chat_id, turn_id, status: 'completed', text: 'Synthetic match' })) },
       });
       const cursor = client.markEvents();
       expect(notice.releaseText('Received')).toBe(true);
       await client.waitForTurnTerminal(parent, undefined, { afterIndex: cursor });
       expect((await run('amp_delete("' + ref + '")\nreturn True')).result.status).toBe('ok');
-      expect((await client.listChats()).sessions.some(chat => chat.id === chat_id)).toBe(false);
+      const { sessions } = await client.listChats();
+      for (const turn of turns) expect(sessions.some(chat => chat.id === turn.chat_id)).toBe(false);
     }
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ preamble_data: 'ask', delete_child_chat: 'allow' }) });
 }, 90_000);
