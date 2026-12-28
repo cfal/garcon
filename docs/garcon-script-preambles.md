@@ -216,14 +216,9 @@ launches before issuing a new block. A new invocation loads current code.
 The Manager preamble keeps its roster in `chat_data["manager:members"]` and
 starts each child with the reference `manager-<label>`. It saves the label
 before the start, so a start with an unknown outcome stays reserved and is
-never repeated. `roster()` compares the roster with the direct children,
-follows up to ten pages and rebuilds missing entries. It reports a second
-child with the same reference under `duplicates`. A removed label stays
-reserved.
-
-A fork made with `fork_member` is not a child. It cannot use `report`, and a
-lost roster cannot find it again. If a fork has an unknown outcome, the error
-names the new chat. Pass that ID to `confirm_fork(label, fork_id)`.
+never repeated. `roster()` compares the roster with the direct children and
+rebuilds missing entries, but a lost roster cannot find forks again. The
+guidance of the preamble covers uncertain starts, forks and duplicate labels.
 
 For independent consultations select [garcon-amp.py](examples/garcon-amp.py)
 and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch

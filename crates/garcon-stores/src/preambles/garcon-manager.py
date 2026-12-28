@@ -106,12 +106,13 @@ Lead a small team of persistent child chats. You own the outcome, the integratio
 
 ## Calls
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing. Each start, message, status or removal of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. A result holds 64 KiB; use smaller groups when it gets too large.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. A block allows 16 calls. It is a small Python: no print, f-strings, try or imports, so return what you want to see. A failed call stops the block and earlier calls keep their effects. A result with an error key did nothing. Each start, message or status of a member is one call, and checking the list of children takes at least one more, so handle at most 14 members in one block. Each removal lists the children again, so remove at most five members in one block. A result holds 64 KiB; use smaller groups when it gets too large.
 
 - add_member(label, task, description="...", profile="review") starts a member. Labels are unique for good, also after removal: 1 to 56 letters, digits or dashes, not only digits. The label names the member, the profile its role. The description is one line about the responsibility. The profile decides whether the member can report; reply=True or reply=False overrides it.
 - message_member(label, body) starts a new turn or steers the running one. It never queues: BUSY means the agent cannot be steered, so wait for the end of the turn.
+- watch_members and read_member use the last turn that you started. If the user may have written to a member, call member_status first: it takes over the running turn.
 - watch_members(labels) sends one notice with the complete final answers once the current turns of these members have ended. It also tells you about failed turns, which no member reports. Register it in the same block as the work, then go on or end your turn.
-- read_member(label, offset=0) reads the answer of the last turn that you started; pass next_offset on while it is present. If that turn is unknown, or the user wrote to the member, read_chat(chat_id, limit=1) shows the last message. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
+- read_member(label, offset=0) reads the answer of that turn; pass next_offset on while it is present. If the turn is unknown, or the user wrote to the member and that turn has ended, read_chat(chat_id, limit=1) shows the last message. For the whole transcript use read_chat(chat_id) or export_chat(chat_id, to_file=True).
 - member_status(labels) shows phase, waiting messages and pending_requests of up to 14 members.
 - roster() lists the team with chat IDs and checks it against the real chats; roster(removed=True) adds removed members. Call it first after a compaction or when unsure. describe_member(label, description) changes only the roster, not the assignment.
 - remove_member(label) archives an idle member and keeps its transcript; restore_member(label) brings it back. A working member must end or be stopped first with stop_child_chat(chat_id), which also pauses its queued messages.
@@ -194,24 +195,30 @@ def sync_members():
         children = list(found[label].values())
         entry = team.get(label, {"description": children[0]["title"].replace(label + ": ", "", 1)})
         team[label] = entry
-        if len(children) > 1:
+        chat_ids = ([entry["chat_id"]] if "source" in entry else []) + list(found[label])
+        if len(chat_ids) > 1:
             entry["state"] = "duplicate"
-            entry["chat_ids"] = list(found[label])
-            entry.pop("chat_id", "")
+            entry["chat_ids"] = chat_ids
             entry.pop("turn_id", "")
+            if "source" not in entry:
+                entry.pop("chat_id", "")
             phases[label] = "unknown"
         else:
             entry["state"] = "removed" if children[0]["archived"] else "active"
             entry["chat_id"] = children[0]["chat_id"]
             entry.pop("chat_ids", "")
             phases[label] = children[0]["phase"]
+    for label in team:
+        if label not in found and "source" in team[label] and team[label]["state"] == "duplicate":
+            team[label]["state"] = "active"
+            team[label].pop("chat_ids", "")
     return phases
 
 
 def live_phases():
     phases = sync_members()
     team = chat_data[MEMBERS]
-    forks = {team[label]["chat_id"]: label for label in team if "source" in team[label] and "chat_id" in team[label]}
+    forks = {team[label]["chat_id"]: label for label in team if "source" in team[label] and team[label]["state"] != "duplicate"}
     offset = 0
     while forks:
         page = list_chats(filter="id:" + "|".join(list(forks)), limit=100, offset=offset)
@@ -231,7 +238,8 @@ def entry_error(label, entry):
     if entry["state"] == "starting":
         return {"error": "The start of this member has an unknown outcome", "label": label}
     if entry["state"] == "duplicate":
-        return {"error": "Several child chats have this label. Ask the user which one to delete", "label": label, "chat_ids": entry["chat_ids"]}
+        problem = "A child chat has the label of this fork. Ask the user whether to delete the child" if "source" in entry else "Several child chats have this label. Ask the user which one to delete"
+        return {"error": problem, "label": label, "chat_ids": entry["chat_ids"]}
     if entry["state"] == "removed":
         return {"error": "This member is removed", "label": label}
     return {}
@@ -347,27 +355,31 @@ def message_member(label, body):
         return entry
     entry.pop("turn_id", "")
     if "source" in entry:
-        turn = resume_chat(entry["chat_id"], FORKED + body if "unused" in entry else body, allow_steer=True)
-        entry.pop("unused", "")
+        text = FORKED + body if entry.pop("unused", False) else body
+        turn = resume_chat(entry["chat_id"], text, allow_steer=True)
     else:
         turn = resume_child_chat(entry["chat_id"], body, allow_steer=True)
     entry["turn_id"] = turn["turn_id"]
     return turn
 
 
-def source_chat(source):
-    return chat_data[MEMBERS].get(source, {}).get("chat_id", source)
+def fork_source(source):
+    origin = (find_entries([source])[0] or {}).get("chat_id", source)
+    if not origin.isdigit():
+        return {"error": "The source is neither a member with a chat nor a chat ID", "source": source}
+    if origin == chat_id():
+        return {"error": "This chat cannot be forked as a member: the copy would get the manager's instructions", "source": source}
+    return {"chat_id": origin}
 
 
 def fork_member(label, source, *, description="", allow_handoff_fork=False):
     problem = reserve_error(label, description)
     if problem:
         return problem
-    origin = source_chat(source)
-    if not origin.isdigit():
-        return {"error": "The source is neither a member with a chat nor a chat ID", "source": source}
-    if origin == chat_id():
-        return {"error": "This chat cannot be forked as a member: the copy would get the manager's instructions", "source": source}
+    found = fork_source(source)
+    if "error" in found:
+        return found
+    origin = found["chat_id"]
     fork_id = fork_chat(origin, allow_handoff_fork=allow_handoff_fork)["chat_id"]
     chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
     return {"label": label, "chat_id": fork_id}
@@ -377,9 +389,19 @@ def confirm_fork(label, fork_id, source, *, description=""):
     problem = reserve_error(label, description)
     if problem:
         return problem
-    origin = source_chat(source)
-    if not fork_id.isdigit() or not origin.isdigit() or not list_chats(filter="id:" + fork_id + " source:" + origin, limit=1)["items"]:
+    found = fork_source(source)
+    if "error" in found:
+        return found
+    origin = found["chat_id"]
+    team = chat_data[MEMBERS]
+    for other in team:
+        if fork_id == team[other].get("chat_id") or fork_id in team[other].get("chat_ids", []):
+            return {"error": "This chat already belongs to a label", "label": other, "chat_id": fork_id}
+    forks = list_chats(filter="id:" + fork_id + " source:" + origin, limit=1)["items"] if fork_id.isdigit() else []
+    if not forks:
         return {"error": "This chat is not a fork of the source", "chat_id": fork_id}
+    if forks[0]["archived"]:
+        return {"error": "This chat is archived", "chat_id": fork_id}
     chat_data[MEMBERS][label] = {"state": "active", "description": description, "source": origin, "chat_id": fork_id, "unused": True}
     return {"label": label, "chat_id": fork_id}
 
@@ -459,7 +481,6 @@ def remove_member(label):
         return entry_error(label, entry)
     if label not in phases:
         entry["state"] = "removed"
-        entry.pop("chat_id", "")
         return {"label": label, "archived": False, "note": "No chat was found. The entry is hidden and the label stays reserved."}
     if entry["state"] == "duplicate":
         return entry_error(label, entry)
