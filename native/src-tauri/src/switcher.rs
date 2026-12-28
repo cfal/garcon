@@ -328,7 +328,9 @@ impl WindowState {
         self.focused_window = None;
         self.chooser_open = true;
         #[cfg(any(desktop, test))]
-        self.chooser_focused = false;
+        {
+            self.chooser_focused = false;
+        }
         self.chooser_return_pending = false;
         self.clear_ios_navigation_state();
         self.commit_document();
