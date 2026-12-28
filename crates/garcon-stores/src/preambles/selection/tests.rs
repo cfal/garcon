@@ -381,10 +381,14 @@ fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
     );
 }
 
+fn recorded_catalog(value: &Value) -> PreamblesSnapshot {
+    garcon_contract::preambles::normalize_preambles_snapshot(value).expect("valid recorded catalog")
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NewChatInput {
-    catalog: PreamblesSnapshot,
+    catalog: Value,
     canonical_project_path: String,
     executor_id: Option<String>,
     agent_id: String,
@@ -403,7 +407,7 @@ fn matches_the_recorded_preamble_selection_cases() {
         |function, args| match function {
             "resolvePreambleSelection" => {
                 let selection = argument(args, 0)?;
-                let catalog = argument(args, 1)?;
+                let catalog = recorded_catalog(&args[1]);
                 let path: String = argument(args, 2)?;
                 let executor_id = args.get(3).and_then(Value::as_str);
                 serde_json::to_value(resolve_preamble_selection(
@@ -424,7 +428,7 @@ fn matches_the_recorded_preamble_selection_cases() {
             "resolveNewChatPreambleSelection" => {
                 let input: NewChatInput = argument(args, 0)?;
                 let selection = resolve_chat_preamble_selection(
-                    &input.catalog,
+                    &recorded_catalog(&input.catalog),
                     &NewChatPreambleContext {
                         executor_id: input.executor_id.as_deref(),
                         canonical_project_path: &input.canonical_project_path,
