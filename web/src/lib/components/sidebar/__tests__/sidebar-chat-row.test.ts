@@ -772,3 +772,17 @@ describe('shared sidebar chat row', () => {
 		expect(screen.queryByText('3h ago')).toBeNull();
 	});
 });
+
+it('recenters a selected item in the plain scroll area viewport', async () => {
+	let recenter!: () => void;
+	const session = createChat();
+	const { container } = render(SidebarChatItemHost, {
+		session, selectedChatId: session.id, onRecenter: callback => { recenter = callback; },
+	});
+	container.dataset.slot = 'scroll-area-viewport';
+	Object.defineProperty(container, 'clientHeight', { value: 100 });
+	vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 100));
+	vi.spyOn(container.querySelector('.chat-item-root')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 140, 200, 40));
+	recenter();
+	await waitFor(() => expect(container.scrollTop).toBe(120));
+});

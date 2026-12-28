@@ -776,7 +776,7 @@
 <div
 	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
-	class:pb-safe={isMobile && !showMobileBottomBar && !viewportOccluded}
+	class:pb-safe={isMobile && !showMobileBottomBar && !mobileKeyboardVisible && !viewportOccluded}
 	class:flex-col={isMobile}
 >
 	<div class="app-shell-content flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -826,6 +826,7 @@
 			onclick={mobileDrawer.close}
 		/>
 		<DialogPrimitive.Content
+			data-mobile-sidebar-drawer
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}
 			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-shell-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[var(--app-top-inset,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))] shadow-2xl"

@@ -545,7 +545,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     || !title
     || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
     || typeof raw.content !== 'string'
-    || (unavailable || (builtIn && raw.content === '' && raw.script === undefined)
+    || (unavailable
       ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
       : raw.script === undefined
         ? raw.content.trim().length === 0

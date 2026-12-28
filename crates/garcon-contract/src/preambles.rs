@@ -804,7 +804,7 @@ fn preamble(
     let definition = normalize_preamble_definition(
         raw,
         content,
-        !matches!(body, Body::Required) || built_in,
+        !matches!(body, Body::Required),
         parse_script,
     )?;
     let created_at = timestamp(raw.get("createdAt")?)?;

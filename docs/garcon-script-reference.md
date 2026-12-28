@@ -348,8 +348,8 @@ cannot exceed the caller's, even when inherited or chosen by default.
 Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
 `started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
 `reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
-A `permission_mode` supplied with either resume call applies to that one turn
-only; it is not saved for later turns.
+A `permission_mode` supplied with either resume call applies to that turn only,
+unless the call switches agents. In that case Garcon saves the mode for later turns.
 Use `allow_steer=True` without settings to steer a running turn. The receiver
 sees the sender's chat ID. Without steering, both resume calls return
 `BUSY` if the chat is working or has waiting input. Nothing is queued.

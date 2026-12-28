@@ -234,7 +234,7 @@
 	let itemEl: HTMLDivElement | undefined = $state();
 
 	function scrollIntoViewport(el: HTMLElement) {
-		const viewport = el.closest('[data-scroll-area-viewport]');
+		const viewport = el.closest('[data-slot="scroll-area-viewport"]');
 		if (!(viewport instanceof HTMLElement)) return;
 
 		const vRect = viewport.getBoundingClientRect();

@@ -16,6 +16,7 @@
 
 	interface SidebarChatItemHostProps {
 		session: ChatSessionRecord;
+		onRecenter?: (callback: () => void) => void;
 		executors?: readonly ExecutorSnapshot[];
 		selectedChatId?: string | null;
 		currentTime?: Date;
@@ -44,6 +45,7 @@
 	}
 
 	let {
+		onRecenter,
 		session,
 		executors,
 		selectedChatId = null,
@@ -85,7 +87,8 @@
 	});
 
 	setAppShell({
-		onSidebarRecenterRequested() {
+		onSidebarRecenterRequested(callback: () => void) {
+			onRecenter?.(callback);
 			return () => {};
 		},
 	} as never);

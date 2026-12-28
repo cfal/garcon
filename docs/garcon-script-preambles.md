@@ -31,6 +31,16 @@ agent and tag filters there.
 | `Script: garcon-ticket` | Query and change durable tickets. |
 | `Script: garcon-amp` | Consult Oracle, Finder, Librarian and Reporter in separate child chats. |
 
+Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
+argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
+`get_turn(turn, offset=0, limit_bytes=4096)`. Captain also provides `find()` for
+all accessible chats and `guide()` to recover its instructions. For a remote
+start, pass the same `executor_id` to `catalog`, `models` and the start call.
+With an explicit executor, `catalog` omits preambles because `list_preambles`
+only covers the current chat’s executor.
+
+The [preamble guide](https://docs.garconcode.com/preambles/) has the same catalog and explains how to choose an ordered selection for a chat.
+
 Shipped entries have a **Built in** mark and follow the installed Garcon
 version. Editing the title, text or Python source turns the entry into your
 own copy under the same ID; the mark disappears and later Garcon updates no
