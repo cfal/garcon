@@ -440,6 +440,19 @@ fn validate_codex_thread_item(
                 return Err(invalid(format!("{label} phase")));
             }
             string("text")?;
+            if let Some(value) = item.get("fileEnvironment").filter(|value| !value.is_null()) {
+                let label = format!("{label} fileEnvironment");
+                let environment = protocol_record(Some(value), &label)?;
+                protocol_string(
+                    environment.get("environmentId"),
+                    format!("{label} environmentId"),
+                )?;
+                nullable_string(environment.get("cwd"), format!("{label} cwd"))?;
+                protocol_string_array(
+                    environment.get("workspaceRoots"),
+                    format!("{label} workspaceRoots"),
+                )?;
+            }
             if let Some(moderation) = item.get("moderation").filter(|value| !value.is_null()) {
                 validate_agent_message_moderation(moderation, &format!("{label} moderation"))?;
             }
@@ -483,6 +496,15 @@ fn validate_codex_thread_item(
         Kind::FunctionCallOutput => {
             string("name")?;
             optional_string("namespace")?;
+            if !matches!(
+                optional_string("kind")?,
+                None | Some("toolResult" | "delegation" | "automation")
+            ) {
+                return Err(invalid(format!("{label} kind")));
+            }
+            if item.get("isSteer").is_some_and(|value| !value.is_boolean()) {
+                return Err(invalid(format!("{label} isSteer")));
+            }
             validate_function_call_output(item.get("output"), &format!("{label} output"))?;
         }
         Kind::CollabAgentToolCall => {

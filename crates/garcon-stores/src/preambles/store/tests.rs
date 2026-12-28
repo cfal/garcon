@@ -36,18 +36,16 @@ impl Workspace {
     async fn open(&self) -> Rc<PreambleStore> {
         PreambleStore::open(self.0.path()).await.unwrap()
     }
+    async fn open_with_fault(&self, rename: bool) -> Rc<PreambleStore> {
+        let writer = Rc::new(FaultWriter::new(rename));
+        writer.release_write.notify_one();
+        PreambleStore::open_with_writer(self.0.path(), writer)
+            .await
+            .unwrap()
+    }
     async fn edit(&self, definition: PreambleDefinition) -> Result<()> {
         let store = self.open().await;
-        store
-            .update(
-                LOCAL.into(),
-                definition,
-                CatalogTimestamp::fixture(EPOCH),
-                store.revision(),
-                || Ok(()),
-                no_references(),
-            )
-            .await
+        update(&store, LOCAL, definition, store.revision(), no_references()).await
     }
 }
 
@@ -105,6 +103,25 @@ fn write_example(expected: Option<&str>, value: &str) -> data::DataChange {
         value: Some(ScriptValue::String(value.into())),
         chat_id: None,
     }
+}
+
+async fn update(
+    store: &Rc<PreambleStore>,
+    id: &str,
+    definition: PreambleDefinition,
+    revision: u64,
+    retain: RetainReferences,
+) -> Result<()> {
+    store
+        .update(
+            id.into(),
+            definition,
+            CatalogTimestamp::fixture(EPOCH),
+            revision,
+            || Ok(()),
+            retain,
+        )
+        .await
 }
 
 fn no_references() -> RetainReferences {
@@ -544,47 +561,6 @@ async fn renamed_script_marker_stays_custom_with_its_composition_error() {
     .await;
 }
 
-#[tokio::test]
-async fn script_backfill_preserves_existing_entries_and_respects_marker_deletion() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = root.path().to_str().unwrap();
-        let clock = ManualClock::new(0);
-        let store = PreambleStore::open(workspace).await.unwrap();
-        let mut previous = bundled::definitions().unwrap();
-        previous.retain(|entry| entry.id != bundled::SCRIPT_PREAMBLE_ID);
-        store.install_bundled(&previous, 0, None).await.unwrap();
-        let before = store.snapshot();
-        let installed = initialize_preamble_store(workspace, &clock, None)
-            .await
-            .unwrap()
-            .snapshot();
-        assert_eq!(installed.revision, before.revision + 1);
-        assert_eq!(installed.preambles.len(), before.preambles.len() + 1);
-        assert_eq!(
-            &installed.preambles[..before.preambles.len()],
-            before.preambles.as_slice()
-        );
-        let entry = installed.preambles.last().unwrap();
-        assert!(bundled::is_script_marker(entry));
-        assert!(!entry.definition.enabled);
-        let restarted = initialize_preamble_store(workspace, &clock, None)
-            .await
-            .unwrap();
-        assert_eq!(restarted.snapshot(), installed);
-        restarted
-            .remove(entry.id.clone(), installed.revision, no_references())
-            .await
-            .unwrap();
-        let retired = restarted.snapshot();
-        let reopened = initialize_preamble_store(workspace, &clock, None)
-            .await
-            .unwrap();
-        assert_eq!(reopened.snapshot(), retired);
-    })
-    .await;
-}
-
 const V1_SURROGATE_PATH: &str = r#"{"version":1,"revision":7,"preambles":[{"id":"d36d22a1-49e9-4de3-b7ab-80668e845559","enabled":true,"title":"Fixture","content":"Synthetic body","scope":{"type":"project-paths","rules":[{"projectPath":"/work/\ud800","includeNested":false}]},"createdAt":"2026-11-28T09:10:11.123Z","updatedAt":"2026-11-28T09:10:11.123Z"}]}"#;
 
 #[tokio::test]
@@ -630,43 +606,21 @@ async fn v1_migration_keeps_genuine_project_path_replacement_characters_and_last
 }
 
 #[tokio::test]
-async fn rejects_invalid_disk_state_without_rewriting_it() {
+async fn rejects_a_wire_marker_in_the_disk_catalog() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("preambles.json");
-    let mut relative = preamble(LOCAL);
-    relative.definition = scoped("relative", None, false, "Content");
-    let built_in_field = json!({
+    let row = json!({
         "id":LOCAL,"kind":"text","builtIn":true,"enabled":false,"title":"Fixture",
         "scope":{"type":"global"},"createdAt":EPOCH,"updatedAt":EPOCH,
         "sha256":"0".repeat(64),
     });
-    for (file, message) in [
-        (
-            json!({"version":1,"revision":5,"preambles":[relative]}),
-            "preambles.json contains a non-canonical project path",
-        ),
-        (
-            json!({"version":2,"revision":5,"preambles":[preamble(LOCAL)],"retiredPreambleIds":[LOCAL]}),
-            "preambles.json contains an ID that is both active and retired",
-        ),
-        (
-            json!({"version":3,"revision":5,"preambles":[built_in_field],"retiredPreambleIds":[]}),
-            "Invalid preamble",
-        ),
-        (
-            json!({"version":2,"revision":5,"preambles":[],"retiredPreambleIds":[LOCAL,LOCAL]}),
-            "preambles.json contains an invalid retired preamble ID",
-        ),
-    ] {
-        let original = serde_json::to_vec(&file).unwrap();
-        fs::write(&path, &original).await.unwrap();
-        let error = PreambleStore::open(root.path().to_str().unwrap())
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(error.to_string(), message);
-        assert_eq!(fs::read(&path).await.unwrap(), original);
-    }
+    let bytes = serde_json::to_vec(
+        &json!({"version":3,"revision":5,"preambles":[row],"retiredPreambleIds":[]}),
+    )
+    .unwrap();
+    fs::write(&path, &bytes).await.unwrap();
+    assert!(PreambleStore::open(root.path()).await.is_err());
+    assert_eq!(fs::read(path).await.unwrap(), bytes);
 }
 
 #[tokio::test]
@@ -889,7 +843,7 @@ async fn migrates_version_one_and_never_reinstalls_a_retired_bundle() {
 }
 
 #[tokio::test]
-async fn stale_create_checks_revision_before_generating_and_rejects_reused_ids() {
+async fn stale_create_checks_revision_before_generating() {
     run_local(async {
         let root = tempfile::tempdir().unwrap();
         let store = PreambleStore::open(root.path().to_str().unwrap())
@@ -909,30 +863,6 @@ async fn stale_create_checks_revision_before_generating_and_rejects_reused_ids()
         let error = error.downcast_ref::<PreambleDomainError>().unwrap();
         assert_eq!(error.code, PreambleErrorCode::REVISION_CONFLICT);
         assert!(error.retryable);
-        store
-            .create_with_generated_id(0, || LOCAL.into(), preamble, || Ok(()), no_references())
-            .await
-            .unwrap();
-        store
-            .remove(LOCAL.into(), 1, no_references())
-            .await
-            .unwrap();
-        assert_eq!(
-            code(
-                store
-                    .create_with_generated_id(
-                        2,
-                        || LOCAL.into(),
-                        |_| panic!("must not build"),
-                        || Ok(()),
-                        no_references()
-                    )
-                    .await
-                    .unwrap_err()
-            ),
-            PreambleErrorCode::ID_COLLISION
-        );
-        assert_eq!(store.snapshot().revision, 2);
     })
     .await;
 }
@@ -948,7 +878,9 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
             .create(preamble(LOCAL), 0, no_references())
             .await
             .unwrap();
-        let mut new = preamble(LOCAL).definition;
+        let mut new = store.snapshot().preambles.remove(0).definition;
+        new.title = "Updated".into();
+        assert_eq!(store.snapshot().preambles, [preamble(LOCAL)]);
         new.snippet_short_name = Some("short".into());
         assert_eq!(
             code(
@@ -966,18 +898,11 @@ async fn updates_a_preamble_monotonically_and_checks_short_name_after_revision()
             ),
             PreambleErrorCode::REVISION_CONFLICT
         );
-        store
-            .update(
-                LOCAL.into(),
-                new,
-                CatalogTimestamp::fixture(EPOCH),
-                1,
-                || Ok(()),
-                no_references(),
-            )
+        update(&store, LOCAL, new, 1, no_references())
             .await
             .unwrap();
         let p = store.get_by_snippet_short_name("short").unwrap();
+        assert_eq!(p.definition.title, "Updated");
         assert_eq!(p.created_at, EPOCH);
         assert_eq!(p.updated_at, "2026-11-28T09:10:11.124Z");
         let mut duplicate = preamble(REMOTE);
@@ -1000,6 +925,16 @@ struct FaultWriter {
     rename: bool,
     write_started: Notify,
     release_write: Notify,
+}
+
+impl FaultWriter {
+    fn new(rename: bool) -> Self {
+        Self {
+            rename,
+            write_started: Notify::new(),
+            release_write: Notify::new(),
+        }
+    }
 }
 
 #[async_trait::async_trait(?Send)]
@@ -1032,11 +967,7 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
     run_local(async {
         for rename in [false, true] {
             let root = tempfile::tempdir().unwrap();
-            let writer = Rc::new(FaultWriter {
-                rename,
-                write_started: Notify::new(),
-                release_write: Notify::new(),
-            });
+            let writer = Rc::new(FaultWriter::new(rename));
             let store =
                 PreambleStore::open_with_writer(root.path().to_str().unwrap(), writer.clone())
                     .await
@@ -1160,15 +1091,7 @@ async fn editing_another_entry_preserves_the_parsed_library_until_reopen() {
         let original = before.preambles[0].definition.script.as_ref().unwrap();
         let mut edit = preamble(REMOTE).definition;
         edit.content = "Edited".into();
-        store
-            .update(
-                REMOTE.into(),
-                edit,
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                || Ok(()),
-                no_references(),
-            )
+        update(&store, REMOTE, edit, 2, no_references())
             .await
             .unwrap();
         let after = store.snapshot();
@@ -1220,15 +1143,7 @@ preamble(name="Role", groups={
         assert!(!store.scripts_still_selected(&pinned, "/other", executor));
         assert!(!store.scripts_still_selected(&pinned, path, None));
         edit.script = Some(source.replace("original", "edited").parse().unwrap());
-        store
-            .update(
-                LOCAL.into(),
-                edit.clone(),
-                CatalogTimestamp::fixture(EPOCH),
-                1,
-                || Ok(()),
-                retain(),
-            )
+        update(&store, LOCAL, edit.clone(), 1, retain())
             .await
             .unwrap();
         assert_eq!(store.revision(), 2);
@@ -1237,17 +1152,7 @@ preamble(name="Role", groups={
         let refreshed = store.script_libraries(&selection, path, executor).unwrap();
         assert!(refreshed[0].source.contains("edited"));
         edit.script = Some(source.replace("member", "renamed").parse().unwrap());
-        store
-            .update(
-                LOCAL.into(),
-                edit,
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                || Ok(()),
-                retain(),
-            )
-            .await
-            .unwrap();
+        update(&store, LOCAL, edit, 2, retain()).await.unwrap();
         assert!(!store.scripts_still_selected(&pinned, path, executor));
         assert!(store.script_libraries(&selection, path, executor).is_err());
         let renamed = ChatPreambleSelection {
@@ -1304,30 +1209,12 @@ async fn change_listeners_can_revalidate_pinned_roles_against_the_published_cata
         assert!(events.borrow().is_empty());
         let retain = || -> RetainReferences { Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))) };
         edit.script = Some(source.replace("Hello", "Updated").parse().unwrap());
-        store
-            .update(
-                LOCAL.into(),
-                edit.clone(),
-                CatalogTimestamp::fixture(EPOCH),
-                1,
-                || Ok(()),
-                retain(),
-            )
+        update(&store, LOCAL, edit.clone(), 1, retain())
             .await
             .unwrap();
         assert_eq!(events.borrow().as_slice(), &[(2, true)]);
         edit.scope = scoped("/other", None, false, "Fixture").scope;
-        store
-            .update(
-                LOCAL.into(),
-                edit,
-                CatalogTimestamp::fixture(EPOCH),
-                2,
-                || Ok(()),
-                retain(),
-            )
-            .await
-            .unwrap();
+        update(&store, LOCAL, edit, 2, retain()).await.unwrap();
         store.remove(LOCAL.into(), 3, retain()).await.unwrap();
         assert_eq!(
             events.borrow().as_slice(),

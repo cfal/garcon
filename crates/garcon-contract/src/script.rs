@@ -183,22 +183,6 @@ impl ScriptStepRequest {
                 "Script source or answer count exceeds the limit.",
             ));
         }
-        if self
-            .libraries
-            .iter()
-            .filter_map(|library| library.data.as_ref())
-            .map(|data| {
-                script_encoded_len(data, SCRIPT_MAX_VALUE_BYTES)
-                    .unwrap_or(PREAMBLE_DATA_MAX_BYTES + 1)
-            })
-            .sum::<usize>()
-            > PREAMBLE_DATA_MAX_BYTES
-        {
-            return Err((
-                ScriptErrorCode::InvalidArgument,
-                "Selected preamble data exceeds 128 KiB.",
-            ));
-        }
         if !self.libraries.is_empty()
             && (self.profile == ScriptProfile::EmitOnly
                 || self.libraries.len() > crate::preambles::PREAMBLE_MAX_COUNT

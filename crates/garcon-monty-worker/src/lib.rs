@@ -154,7 +154,7 @@ impl Engine {
                     vars.push(("_g_preambles", value::input(serde_json::json!(data))?));
                 }
                 if let Some(saved) = chat_data {
-                    vars.push(("chat_data", value::initial_chat_data(saved)?));
+                    vars.push(("chat_data", value::input(saved)?));
                 }
                 (source, vars)
             }

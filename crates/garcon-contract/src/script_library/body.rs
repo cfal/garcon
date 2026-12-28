@@ -251,11 +251,8 @@ impl Analysis<'_> {
     fn call(&mut self, c: &ruff_python_ast::ExprCall) {
         let target = &self.source[span(c.func.as_ref())];
         if let Some(function) = ScriptFunction::from_qualified_name(target) {
-            match function {
-                ScriptFunction::GetPreambleData => self.scope.definition.reads_data = true,
-                ScriptFunction::SetPreambleData => self.scope.definition.sets_data = true,
-                ScriptFunction::DeletePreambleData => self.scope.definition.deletes_data = true,
-                _ => (),
+            if function.preamble_only() {
+                self.scope.definition.data_functions.push(function);
             }
             if !accepts_host_call(function, &c.arguments) {
                 self.scope.error = Some(format!("Invalid arguments to {target}"));

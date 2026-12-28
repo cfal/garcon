@@ -30,7 +30,7 @@ use garcon_link::{
     rpc::{ExecutorRpc, RpcResult},
     rpc_connection::ExecutorRpcConnection,
     rpc_protocol::{ExecutorDescription, RpcMethod},
-    script_protocol::{ScriptReplyShape, encode_request, evaluator_unavailable},
+    script_protocol::{decode_reply, encode_request, evaluator_unavailable},
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
 use serde_json::{Value, json};
@@ -443,9 +443,7 @@ async fn managed_local_runs_the_same_bulk_script_step_without_a_provider() {
             .unwrap()
             .unwrap();
             assert_eq!(
-                ScriptReplyShape::for_request(&request)
-                    .decode(&received)
-                    .unwrap(),
+                decode_reply(&request, &received).unwrap(),
                 ScriptStepReply::Need {
                     chat_data: None,
                     index: 0,

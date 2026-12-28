@@ -203,7 +203,7 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: 'later' } },
 		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: '1' } },
 		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, privateSource: 'synthetic' } } },
-		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: ['x'.repeat(72 * 1024)] } } },
+		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: ['x'.repeat(6 * 72 * 1024)] } } },
 		{ ...snapshot, approval: { ...snapshot.approval, operation: { ...operation, details: Array(33).fill('fixture') } } },
 		{ ...snapshot, sessionGrants: [...snapshot.sessionGrants, ...snapshot.sessionGrants] },
 		{ ...snapshot, sessionGrants: Array.from({ length: 17 }, (_, index) => ({ grantId: `grant-${index}`, operation })) },

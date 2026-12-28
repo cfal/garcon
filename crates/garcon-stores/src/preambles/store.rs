@@ -107,10 +107,6 @@ impl PreamblesFile {
         self.read_only = Some(reason);
     }
 
-    fn byte_payload(&self) -> Result<Vec<u8>> {
-        files::encode(self)
-    }
-
     fn lifetime_id_count(&self) -> usize {
         self.preambles.len() + self.retired_preamble_ids.len()
     }
@@ -237,10 +233,6 @@ fn parse_active(raw: &Value, metadata: bool) -> Result<Vec<Preamble>> {
             normalize_stored_preamble(item)
         }
         .filter(|preamble| !ids.contains(&preamble.id))
-        .filter(|preamble| {
-            !preamble.built_in
-                || (preamble.definition.content.is_empty() && preamble.definition.script.is_none())
-        })
         .ok_or("preambles.json contains an invalid preamble")?;
         super::scripts::validate_definition(&preamble.definition)?;
         if let PreambleScope::ProjectPaths { rules } = &preamble.definition.scope {
@@ -317,7 +309,7 @@ impl CatalogPolicy for PreamblePolicy {
     }
 
     fn serialize(state: &Self::State) -> Result<Vec<u8>> {
-        state.byte_payload()
+        files::encode(state, state.revision)
     }
 
     async fn write(
@@ -537,19 +529,7 @@ impl PreambleStore {
     ) -> Result<BundledPreambleInstallResult> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
-        let mut ids = HashSet::new();
         for definition in definitions {
-            if !ids.insert(definition.id.as_str()) {
-                return Err("Bundled preambles contain duplicate IDs".into());
-            }
-            if definition.definition.enabled {
-                return Err(PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    "Bundled preambles must be disabled by default",
-                    500,
-                )
-                .into());
-            }
             normalized.push(Preamble {
                 id: definition.id.clone(),
                 built_in: true,

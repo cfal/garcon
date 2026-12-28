@@ -388,7 +388,20 @@ fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
 }
 
 fn recorded_catalog(value: &Value) -> PreamblesSnapshot {
-    garcon_contract::preambles::normalize_preambles_snapshot(value).expect("valid recorded catalog")
+    PreamblesSnapshot {
+        restorable_preambles: Vec::new(),
+        revision: garcon_contract::strict_json::decode::<garcon_contract::js_safe_u64::JsSafeU64>(
+            &value["revision"],
+        )
+        .unwrap()
+        .get(),
+        preambles: value["preambles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| garcon_contract::preambles::normalize_stored_preamble(row).unwrap())
+            .collect(),
+    }
 }
 
 #[derive(Deserialize)]

@@ -2,10 +2,7 @@ use std::{collections::BTreeMap, error::Error, rc::Rc};
 
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
-    preamble_data::{
-        ClearPreambleDataRequest, DeletePreambleDataRequest, ReadPreambleDataRequest,
-        SetPreambleDataRequest,
-    },
+    preamble_data::{ClearPreambleDataRequest, ReadPreambleDataRequest, SetPreambleDataRequest},
     preambles::{PreambleErrorCode, PreambleUuid, PreamblesMutationResponse},
     request_json::RequestJson,
     script_library::{Library, MAX_LIBRARY_BYTES},
@@ -193,7 +190,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                             DataChange::Write {
                                 key: input.key,
                                 expected: input.expected.map(parse_value).transpose()?,
-                                value: Some(parse_value(input.value)?),
+                                value: input.value.map(parse_value).transpose()?,
                                 chat_id: None,
                             },
                         ))
@@ -202,34 +199,15 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                 ),
                 (
                     Method::DELETE,
-                    data_route(preambles, |input: DeletePreambleDataRequest| {
+                    data_route(preambles, |input: ClearPreambleDataRequest| {
                         Ok((
                             input.id.into_string(),
-                            DataChange::Write {
-                                key: input.key,
-                                expected: Some(parse_value(input.expected)?),
-                                value: None,
-                                chat_id: None,
-                            },
+                            DataChange::Clear(input.expected_revision),
                         ))
                     })
                     .workspace_mutation(),
                 ),
             ]
-            .into(),
-        ),
-        (
-            "/api/v1/preambles/data/clear".into(),
-            [(
-                Method::POST,
-                data_route(preambles, |input: ClearPreambleDataRequest| {
-                    Ok((
-                        input.id.into_string(),
-                        DataChange::Clear(input.expected_revision),
-                    ))
-                })
-                .workspace_mutation(),
-            )]
             .into(),
         ),
         (
