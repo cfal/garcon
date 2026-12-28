@@ -11,6 +11,7 @@
 		busy,
 		sourceReadOnly,
 		visible,
+		disableAutocorrect = false,
 		pendingSwitch = false,
 		text,
 		textarea = $bindable(),
@@ -28,6 +29,7 @@
 		busy: boolean;
 		sourceReadOnly: boolean;
 		visible: boolean;
+		disableAutocorrect?: boolean;
 		pendingSwitch?: boolean;
 		text: string;
 		textarea: HTMLTextAreaElement | undefined;
@@ -56,6 +58,7 @@
 		<LazyContent load={loadComposerMarkdownEditor}>
 			{#snippet children(MarkdownEditor)}
 				<MarkdownEditor
+					{disableAutocorrect}
 					document={draft.document}
 					sources={draft.sources}
 					selection={draft.selection}
@@ -84,6 +87,12 @@
 	{/if}
 	<div class="relative z-10" hidden={Boolean(draft)}>
 		<textarea
+			{@attach element => {
+				if (disableAutocorrect) element.setAttribute('autocorrect', 'off');
+				else element.removeAttribute('autocorrect');
+			}}
+			spellcheck={disableAutocorrect ? false : undefined}
+			writingsuggestions={disableAutocorrect ? 'false' : undefined}
 			data-composer-plain-input
 			{@attach contentSizing}
 			rows="1"

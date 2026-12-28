@@ -1,3 +1,4 @@
+import { setNativeBackgroundColor } from '$lib/native/native-keyboard.js';
 import type { TerminalThemeColors, ThemeProfile } from './themes.js';
 
 const HSL_CHANNELS_PATTERN =
@@ -29,6 +30,7 @@ export function applyThemeToDocument(document: Document, profile: ThemeProfile):
 	document
 		.querySelector('meta[name="theme-color"]')
 		?.setAttribute('content', profile.browserThemeColor);
+	setNativeBackgroundColor(profile.browserThemeColor);
 }
 
 export function readTerminalColors(root: HTMLElement): TerminalThemeColors | null {

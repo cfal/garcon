@@ -252,9 +252,10 @@ describe('preambles', () => {
         ids: [deleted.id, edited.id],
       });
       expect(restored.snapshot.restorablePreambles ?? []).toEqual([]);
-      for (const entry of restored.snapshot.preambles.filter(({ id }) => id === deleted.id || id === edited.id)) {
-        expect(entry.kind).toBe('built-in');
-        expect(entry.title).toBe(entry.id === deleted.id ? deleted.title : edited.title);
+      for (const expected of [deleted, edited]) {
+        const entry = restored.snapshot.preambles.find(({ id }) => id === expected.id);
+        expect(entry?.builtIn).toBe(true);
+        expect(entry?.title).toBe(expected.title);
       }
       const revived = await selection.target();
       expect(revived.projection.unavailable).toEqual([]);

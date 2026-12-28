@@ -1,6 +1,6 @@
 import type { NativeTitlebar } from './titlebar';
 import type { NativeLifecycle } from './lifecycle';
-import type { NativeKeyboard } from './native-keyboard';
+import type { NativeAppearance, NativeKeyboard } from './native-keyboard';
 
 export interface NativeServerChooser {
 	requestServerChooser(): void;
@@ -10,6 +10,7 @@ interface NativeHost extends NativeServerChooser {
 	readonly version: 1;
 	readonly titlebar?: NativeTitlebar;
 	readonly lifecycle?: NativeLifecycle;
+	readonly appearance?: NativeAppearance;
 	readonly keyboard?: NativeKeyboard;
 }
 

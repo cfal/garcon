@@ -43,8 +43,12 @@ export class PreamblesStore extends RevisionedCatalogStore<PreamblesSnapshot> {
 		const { preambles = [], textErrors, scriptErrors } = this.snapshot ?? {};
 		if (!textErrors && !scriptErrors) return preambles;
 		return preambles.map((entry) => {
-			if (scriptErrors?.[entry.id]) return { ...entry, script: '' };
-			return textErrors?.[entry.id] ? { ...entry, content: '' } : entry;
+			if (!textErrors?.[entry.id] && !scriptErrors?.[entry.id]) return entry;
+			return {
+				...entry,
+				content: '',
+				...(entry.script === undefined ? {} : { script: '' }),
+			};
 		});
 	}
 

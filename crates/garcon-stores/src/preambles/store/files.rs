@@ -78,7 +78,19 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
             )));
         }
         None if !create => return Ok(false),
-        None => private_file::async_directory_builder().create(path).await?,
+        None => match private_file::async_directory_builder().create(path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if !matches!(metadata(path).await?, Some(meta) if private_file::is_directory(&meta))
+                {
+                    return Err(io::Error::other(format!(
+                        "Expected a directory at {}",
+                        path.display()
+                    )));
+                }
+            }
+            Err(error) => return Err(error),
+        },
     }
     if create {
         OwnerOnly::Directory.restrict_async(path).await?;
@@ -87,9 +99,13 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     Ok(true)
 }
 
+pub(super) fn folder_path(path: &Path, id: &str) -> PathBuf {
+    path.with_file_name("preambles").join(id)
+}
+
 pub(super) async fn folder(path: &Path, id: &str, create: bool) -> io::Result<Option<PathBuf>> {
     let root = path.with_file_name("preambles");
-    let dir = root.join(id);
+    let dir = folder_path(path, id);
     Ok((directory(&root, create).await? && directory(&dir, create).await?).then_some(dir))
 }
 
@@ -120,14 +136,25 @@ fn owned_file(name: &str) -> bool {
 }
 
 fn owned_body_file(name: &str) -> bool {
-    name != "data.json" && !name.ends_with(".data.json.tmp") && owned_file(name)
+    if name == "data.json"
+        || garcon_base::json_file_store::temporary_file_base(name) == Some("data.json")
+    {
+        return false;
+    }
+    owned_file(name)
 }
 
-async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
+async fn remove_files(path: &Path, id: &str, bodies_only: bool) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         let mut entries = fs::read_dir(&dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if owned_body_file(&entry.file_name().to_string_lossy()) {
+            let name = entry.file_name();
+            let owned = if bodies_only {
+                owned_body_file(&name.to_string_lossy())
+            } else {
+                owned_file(&name.to_string_lossy())
+            };
+            if owned {
                 remove(&entry.path()).await.unwrap_or_else(warn);
             }
         }
@@ -135,16 +162,23 @@ async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
     Ok(())
 }
 
-async fn retire(path: &Path, id: &str) -> io::Result<()> {
+async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
+    remove_files(path, id, true).await
+}
+
+pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
+    remove_files(path, id, false).await?;
     if let Some(dir) = folder(path, id, false).await? {
-        let mut entries = fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            if owned_file(&entry.file_name().to_string_lossy()) {
-                remove(&entry.path()).await.unwrap_or_else(warn);
-            }
-        }
-        drop(entries);
-        fs::remove_dir(dir).await?;
+        fs::remove_dir(&dir).await?;
+        sync_directory(containing_dir(&dir)).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn sync_root(path: &Path) -> io::Result<()> {
+    let root = path.with_file_name("preambles");
+    if directory(&root, false).await? {
+        sync_directory(&root).await?;
     }
     Ok(())
 }
@@ -261,14 +295,14 @@ pub(super) async fn commit(
                 .unwrap_or_else(warn);
         }
     }
+    let built_in_before: HashSet<_> = before
+        .preambles
+        .iter()
+        .filter(|entry| entry.built_in)
+        .map(|entry| &entry.id)
+        .collect();
     for entry in &after.preambles {
-        if entry.built_in
-            && before
-                .preambles
-                .iter()
-                .find(|old| old.id == entry.id)
-                .is_none_or(|old| !old.built_in)
-        {
+        if entry.built_in && !built_in_before.contains(&entry.id) {
             remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
         }
     }

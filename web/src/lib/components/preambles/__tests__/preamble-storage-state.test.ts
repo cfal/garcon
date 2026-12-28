@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '$lib/api/client.js';
+import * as m from '$lib/paraglide/messages.js';
 import type { PreambleDataValue } from '$shared/preamble-data';
 import { PreambleStorageState } from '../preamble-storage-state.svelte.js';
 import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
@@ -110,6 +111,25 @@ describe('PreambleStorageState', () => {
 		expect(storage.draft).toBeNull();
 	});
 
+	it('keeps both JSON spellings when the write took effect but reported a conflict', async () => {
+		storage.edit(storage.entries[1]);
+		storage.draft!.text = '[1, 2]';
+		server.set.mockImplementationOnce(async ({ key }) => {
+			server.put(dataEntry(key, json('[1,2]')));
+			throw new ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
+		});
+		await storage.save();
+
+		expect(storage.draft).toMatchObject({
+			text: '[1, 2]',
+			conflict: { current: json('[1,2]') },
+			error: null,
+		});
+		expect(m.preamble_storage_conflict_changed()).toBe(
+			'This key no longer has the value you opened. Choose which value to keep.',
+		);
+	});
+
 	it('keeps the typed text when the current value cannot be loaded', async () => {
 		storage.edit(storage.entries[0]);
 		storage.draft!.text = 'Typed';
@@ -133,6 +153,20 @@ describe('PreambleStorageState', () => {
 		await storage.confirm();
 		expect(storage.confirmation).toBeNull();
 		expect(server.entries.map(({ key }) => key)).toEqual(['limit']);
+	});
+
+	it('closes the confirmation when a clear took effect but reported a conflict', async () => {
+		storage.askClear();
+		server.clear.mockImplementationOnce(async () => {
+			server.entries = [];
+			server.revision += 1;
+			throw new ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
+		});
+		await storage.confirm();
+
+		expect(storage.data).toMatchObject({ state: 'ready', entries: [] });
+		expect(storage.confirmation).toBeNull();
+		expect(storage.confirmError).toBeNull();
 	});
 
 	it('asks again before it clears data that changed', async () => {

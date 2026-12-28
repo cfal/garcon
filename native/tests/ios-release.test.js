@@ -35,7 +35,9 @@ function buildEnv(cwd, patch) {
 }
 
 function makeDeviceInfo() {
-  return { CFBundleIdentifier: bundle, CFBundleShortVersionString: JSON.parse(read('package.json')).version,
+  return { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false },
+    UIApplicationSupportsIndirectInputEvents: true,
+    CFBundleIdentifier: bundle, CFBundleShortVersionString: JSON.parse(read('package.json')).version,
     CFBundleExecutable: 'Garcon', CFBundleSupportedPlatforms: ['iPhoneOS'], MinimumOSVersion: '17.4',
     DTSDKName: 'iphoneos27.2', UIDeviceFamily: [1, 2], ITSAppUsesNonExemptEncryption: false, CFBundleVersion: '9' };
 }
@@ -392,6 +394,10 @@ test.skipIf(process.platform === 'win32')('release staging verifies synthetic ar
 *PrivacyInfo.xcprivacy) cat "$FIXTURES/privacy.json" ;;
 *) cat "$FIXTURES/info.json" ;;
 esac`);
+    writeStub(bin, 'otool', `[[ "$#" == 2 && "$1" == -L && "$2" == */Garcon.app/Garcon ]] || exit 1
+if [[ "\${MISSING_FRAMEWORK:-}" != true ]]; then
+  printf '/System/Library/Frameworks/GameController.framework/GameController (compatibility version 1.0.0)\\n'
+fi`);
     writeStub(bin, 'lipo', "printf 'arm64\\n'");
     writeStub(bin, 'xcrun', `case "$1" in
 vtool) printf 'platform IOS\\n' ;;
@@ -450,6 +456,7 @@ printf '_stat\\n_fstat\\n'`);
   });
   for (const [patch, message] of [
     [{ FAIL_PATH: 'Products' }, 'codesign failed'], [{ FAIL_PATH: 'Payload' }, 'codesign failed'],
+    [{ MISSING_FRAMEWORK: 'true' }, 'Missing GameController linkage'],
     [{ FAIL_NM: 'true' }, 'nm failed'],
     [{ invalidPrivacy: true }, 'Invalid privacy manifest'], [{ APPROVED_BUILD_NUMBER: '10' }, 'Invalid build'],
     [{ missingArchive: true }, 'iOS release verification failed'], [{ missingIpa: true }, 'Expected exactly one matching release artifact'],
@@ -464,7 +471,10 @@ printf '_stat\\n_fstat\\n'`);
 test('device and privacy gates require App Store metadata and the declared timestamp reason', () => {
   const valid = makeDeviceInfo();
   validateDevice(valid, 'arm64', 'platform IOS');
-  for (const patch of [{ CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: 'old' },
+  for (const patch of [{ UIApplicationSceneManifest: undefined },
+    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true } },
+    { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false, UISceneConfigurations: {} } },
+    { UIApplicationSupportsIndirectInputEvents: false }, { CFBundleIdentifier: 'synthetic.other' }, { CFBundleShortVersionString: 'old' },
     { MinimumOSVersion: '17.3' }, { UIDeviceFamily: [1] }, { DTSDKName: 'iphoneos26.9' },
     { DTSDKName: 'iphonesimulator27.2' }, { CFBundleSupportedPlatforms: ['iPhoneSimulator'] },
     { ITSAppUsesNonExemptEncryption: true }, { ITSAppUsesNonExemptEncryption: undefined }]) {

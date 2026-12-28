@@ -202,10 +202,7 @@ describe('preamble contracts', () => {
     expect(normalizePreamblesSnapshot({
       ...snapshot,
       preambles: [{ ...entry, content: '' }],
-    })).toEqual({
-      ...snapshot,
-      preambles: [{ ...entry, content: '' }],
-    });
+    })).toBeNull();
   });
 
   it('rejects duplicate preamble snippet short names in snapshots', () => {

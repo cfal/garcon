@@ -157,9 +157,86 @@ async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes(
             .unwrap_err();
         assert_eq!(code(error), PreambleErrorCode::LIMIT_REACHED);
         assert_eq!(store.snapshot(), before);
-        assert!(store.snapshot().restorable_preambles.iter().any(|entry| {
-            entry.id == deleted.id && entry.deleted
-        }));
+        assert!(
+            store
+                .snapshot()
+                .restorable_preambles
+                .iter()
+                .any(|entry| { entry.id == deleted.id && entry.deleted })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
+    run_local(async {
+        let catalog = Catalog::new();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        catalog
+            .seed(json!({
+                "version":2,"revision":7,"preambles":[],"retiredPreambleIds":[deleted.id]
+            }))
+            .await;
+        let folder = catalog.0.path().join("preambles").join(&deleted.id);
+        let foreign = folder.join("data.json");
+        fs::create_dir_all(&folder).await.unwrap();
+        fs::write(&foreign, "synthetic-data").await.unwrap();
+        let store = catalog.open().await;
+        let before = store.snapshot();
+        let error = store
+            .restore_bundled(
+                vec![deleted.id.clone()],
+                EPOCH.into(),
+                CatalogTimestamp::fixture(EPOCH),
+                7,
+                no_references(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(&folder.display().to_string()));
+        assert_eq!(store.snapshot(), before);
+        assert_eq!(
+            fs::read_to_string(&foreign).await.unwrap(),
+            "synthetic-data"
+        );
+        fs::remove_dir_all(&folder).await.unwrap();
+        store
+            .restore_bundled(
+                vec![deleted.id.clone()],
+                EPOCH.into(),
+                CatalogTimestamp::fixture(EPOCH),
+                7,
+                no_references(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            store
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
+        let reopened = catalog.open().await;
+        assert!(
+            reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
+        reopened
+            .remove(deleted.id.clone(), reopened.revision(), no_references())
+            .await
+            .unwrap();
+        assert!(
+            !reopened
+                .snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id)
+        );
     })
     .await;
 }
@@ -436,7 +513,11 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
     run_local(async {
         let catalog = Catalog::new();
         let active = numbered_id(0);
-        let mut retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT).map(numbered_id).collect();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        let mut retired: Vec<_> = (1..PREAMBLE_ID_LIFETIME_MAX_COUNT - 1)
+            .map(numbered_id)
+            .collect();
+        retired.push(deleted.id.clone());
         let original = catalog.seed(json!({"version":2,"revision":1,"preambles":[preamble(&active)],"retiredPreambleIds":retired})).await;
         let full = catalog.open().await;
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
@@ -446,6 +527,22 @@ async fn enforces_the_lifetime_id_ceiling_without_pruning_tombstones() {
         retired.push(active);
         assert_eq!(catalog.disk().await, json!({"version":3,"legacyRetiredCount":retired.len()-1,"revision":2,"preambles":[],"retiredPreambleIds":retired}));
         assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+        full.restore_bundled(
+            vec![deleted.id.clone()],
+            EPOCH.into(),
+            CatalogTimestamp::fixture(EPOCH),
+            2,
+            no_references(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(full.lifetime_id_count(), PREAMBLE_ID_LIFETIME_MAX_COUNT);
+        assert!(
+            full.snapshot()
+                .preambles
+                .iter()
+                .any(|entry| entry.id == deleted.id && entry.built_in)
+        );
     }).await;
 }
 

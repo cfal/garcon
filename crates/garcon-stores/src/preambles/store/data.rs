@@ -46,10 +46,12 @@ impl DataStore {
         }
     }
 
-    async fn path(&self, id: &str) -> Result<PathBuf> {
-        let directory = super::files::folder(&self.catalog_path, id, true)
-            .await?
-            .ok_or_else(|| invalid("The preamble folder is unavailable."))?;
+    async fn path(&self, id: &str, create: bool) -> Result<PathBuf> {
+        let directory = match super::files::folder(&self.catalog_path, id, create).await? {
+            Some(directory) => directory,
+            None if !create => self.catalog_path.with_file_name("preambles").join(id),
+            None => return Err(invalid("The preamble folder is unavailable.").into()),
+        };
         Ok(directory.join("data.json"))
     }
 }
@@ -349,7 +351,7 @@ impl PreambleStore {
             .locks
             .run_exclusive_many(&[id], || async {
                 self.check_script(id)?;
-                let file = load(&self.data.path(id).await?).await?;
+                let file = load(&self.data.path(id, false).await?).await?;
                 Ok(file.values())
             })
             .await
@@ -393,7 +395,7 @@ impl PreambleStore {
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<PreambleDataResponse> {
         self.check_script(id)?;
-        let path = self.data.path(id).await?;
+        let path = self.data.path(id, !matches!(change, DataChange::Read)).await?;
         let mut file = match load(&path).await {
             Ok(_) if matches!(change, DataChange::Clear(None)) => {
                 return Err(changed("The data is now readable.").into());

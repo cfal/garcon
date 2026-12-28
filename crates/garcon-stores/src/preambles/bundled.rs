@@ -53,7 +53,8 @@ const PYTHON: [(&str, &str, &str); 7] = [
 
 static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> = LazyLock::new(|| {
     let mut definitions: Vec<BundledPreambleDefinition> =
-        garcon_js::json::from_str(include_str!("bundled.json")).map_err(|error| error.to_string())?;
+        garcon_js::json::from_str(include_str!("bundled.json"))
+            .map_err(|error| error.to_string())?;
     definitions.extend(PYTHON.map(|(id, title, source)| python_definition(id, title, source)));
     definitions.push(script_definition());
     Ok(definitions)
@@ -63,7 +64,12 @@ pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, String> {
     BUNDLED.clone()
 }
 
-fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefinition {
+fn definition(
+    id: &str,
+    title: &str,
+    content: &str,
+    source: Option<&str>,
+) -> BundledPreambleDefinition {
     BundledPreambleDefinition {
         id: id.to_owned(),
         definition: PreambleDefinition {
@@ -71,8 +77,8 @@ fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefi
             enabled: false,
             title: title.to_owned(),
             snippet_short_name: None,
-            script: Some(ScriptSource::stored(source)),
-            content: String::new(),
+            script: source.map(ScriptSource::stored),
+            content: content.to_owned(),
             scope: PreambleScope::Global,
             agent_ids: Vec::new(),
             tag_filter: PreambleTagFilter {
@@ -83,20 +89,16 @@ fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefi
     }
 }
 
-pub(super) fn restorable(
-    entries: &[Preamble],
-    retired: &[String],
-) -> Vec<RestorablePreamble> {
-    if !retired.iter().any(|id| is_shipped_id(id))
-        && !entries.iter().any(|entry| is_shipped_id(&entry.id) && !entry.built_in)
-    {
-        return Vec::new();
-    }
-    let Ok(definitions) = BUNDLED.as_ref() else {
-        return Vec::new();
-    };
-    definitions
-        .iter()
+fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefinition {
+    definition(id, title, "", Some(source))
+}
+
+pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<RestorablePreamble> {
+    BUNDLED
+        .as_ref()
+        .ok()
+        .into_iter()
+        .flatten()
         .filter_map(|bundle| {
             let deleted = retired.contains(&bundle.id);
             let edited = entries
@@ -116,11 +118,14 @@ pub(super) fn is_shipped_id(id: &str) -> bool {
 }
 
 pub(super) fn shipped_definition(id: &str) -> Option<&'static BundledPreambleDefinition> {
-    BUNDLED
-        .as_ref()
-        .ok()?
-        .iter()
-        .find(|entry| entry.id == id)
+    BUNDLED.as_ref().ok()?.iter().find(|entry| entry.id == id)
+}
+
+pub(super) fn needs_builtin_upgrade(entry: &Preamble) -> bool {
+    !entry.built_in
+        && !entry.definition.unavailable()
+        && (is_legacy_script_marker(entry)
+            || matches_shipped_definition(&entry.id, &entry.definition))
 }
 
 pub(super) fn matches_shipped_definition(id: &str, definition: &PreambleDefinition) -> bool {
@@ -132,10 +137,7 @@ pub(super) fn matches_shipped_definition(id: &str, definition: &PreambleDefiniti
     })
 }
 
-pub(super) fn mark_built_in(entry: &mut Preamble) {
-    let Some(bundle) = shipped_definition(&entry.id) else {
-        return;
-    };
+fn fill_built_in(entry: &mut Preamble, bundle: &BundledPreambleDefinition) {
     entry.built_in = true;
     entry.definition.text_error = None;
     entry.definition.title.clone_from(&bundle.definition.title);
@@ -143,6 +145,21 @@ pub(super) fn mark_built_in(entry: &mut Preamble) {
         .definition
         .snippet_short_name
         .clone_from(&bundle.definition.snippet_short_name);
+    entry
+        .definition
+        .content
+        .clone_from(&bundle.definition.content);
+    entry
+        .definition
+        .script
+        .clone_from(&bundle.definition.script);
+}
+
+pub(super) fn mark_built_in(entry: &mut Preamble) {
+    let Some(bundle) = shipped_definition(&entry.id) else {
+        return;
+    };
+    fill_built_in(entry, bundle);
 }
 
 pub(super) fn make_built_in(
@@ -168,22 +185,7 @@ pub(super) fn resolve(entry: &Preamble) -> Preamble {
     }
     let mut resolved = entry.clone();
     if let Some(bundle) = shipped_definition(&entry.id) {
-        resolved
-            .definition
-            .title
-            .clone_from(&bundle.definition.title);
-        resolved
-            .definition
-            .snippet_short_name
-            .clone_from(&bundle.definition.snippet_short_name);
-        resolved
-            .definition
-            .content
-            .clone_from(&bundle.definition.content);
-        resolved
-            .definition
-            .script
-            .clone_from(&bundle.definition.script);
+        fill_built_in(&mut resolved, bundle);
     }
     resolved
 }
@@ -192,23 +194,20 @@ pub(crate) const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c34
 const SCRIPT_PREAMBLE_MARKER: &str = "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.";
 
 pub(super) fn script_definition() -> BundledPreambleDefinition {
-    BundledPreambleDefinition {
-        id: SCRIPT_PREAMBLE_ID.to_owned(),
-        definition: PreambleDefinition {
-            text_error: None,
-            enabled: false,
-            title: "Script: all calls".to_owned(),
-            snippet_short_name: None,
-            script: None,
-            content: SCRIPT_PREAMBLE_MARKER.to_owned(),
-            scope: PreambleScope::Global,
-            agent_ids: Vec::new(),
-            tag_filter: PreambleTagFilter {
-                mode: PreambleTagMatchMode::Any,
-                tags: Vec::new(),
-            },
-        },
-    }
+    definition(
+        SCRIPT_PREAMBLE_ID,
+        "Script: all calls",
+        SCRIPT_PREAMBLE_MARKER,
+        None,
+    )
+}
+
+pub(super) fn is_legacy_script_marker(entry: &Preamble) -> bool {
+    is_script_marker(entry)
+        && entry.definition.title == "Garcon: Script (overlap)"
+        && entry.definition.snippet_short_name.is_none()
+        && entry.definition.text_error.is_none()
+        && entry.definition.script_error().is_none()
 }
 
 pub(super) fn is_script_marker(entry: &Preamble) -> bool {
