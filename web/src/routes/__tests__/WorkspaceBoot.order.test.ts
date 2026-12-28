@@ -373,10 +373,11 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 	await vi.waitFor(() => expect(transcriptRecovery).toHaveBeenCalledOnce());
 	document.dispatchEvent(new Event('visibilitychange'));
 	await vi.waitFor(() => expect(transcriptRecovery).toHaveBeenCalledTimes(2));
+	expect(refresh).toHaveBeenCalledTimes(2);
 	await view.rerender({ visible: false });
 	document.dispatchEvent(new Event('visibilitychange'));
 	expect(invalidate).toHaveBeenCalled();
-	expect(refresh).toHaveBeenCalledOnce();
+	expect(refresh).toHaveBeenCalledTimes(2);
 	expect(transcriptRecovery).toHaveBeenCalledTimes(2);
 	view.unmount();
 	expect(identity).toHaveBeenCalledTimes(2);

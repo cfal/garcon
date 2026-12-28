@@ -1460,7 +1460,7 @@ describe('ConversationPanelRegistry', () => {
 					historyState: { kind: 'complete' as const },
 					transcriptViewId: 'view-1',
 					messages: [message(1)],
-					lastOrdinal: 2,
+					lastOrdinal: 1,
 					pageOldestOrdinal: 1,
 					pageNewestOrdinal: 1,
 					nextBeforeOrdinal: null,
