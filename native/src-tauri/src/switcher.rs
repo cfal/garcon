@@ -59,6 +59,7 @@ pub(crate) struct PendingReload {
     document_generation: u64,
     target: Url,
     dispatched: bool,
+    from_termination: bool,
 }
 
 #[derive(Serialize)]
@@ -125,6 +126,12 @@ impl std::ops::DerefMut for Switcher {
 pub(crate) struct WindowState {
     #[cfg(any(target_os = "ios", test))]
     pub scene_id: Option<String>,
+    #[cfg(target_os = "ios")]
+    pub expected_scene_id: Option<String>,
+    #[cfg(any(target_os = "ios", test))]
+    pub closing: bool,
+    #[cfg(any(target_os = "ios", test))]
+    pub opened_from: Option<String>,
     #[cfg(any(target_os = "ios", test))]
     pub termination_history: Option<std::time::Instant>,
     pub generation: u64,
@@ -184,6 +191,12 @@ impl WindowState {
         Self {
             #[cfg(any(target_os = "ios", test))]
             scene_id: None,
+            #[cfg(target_os = "ios")]
+            expected_scene_id: None,
+            #[cfg(any(target_os = "ios", test))]
+            closing: false,
+            #[cfg(any(target_os = "ios", test))]
+            opened_from: None,
             #[cfg(any(target_os = "ios", test))]
             termination_history: None,
             generation: 0,
@@ -233,8 +246,18 @@ impl WindowState {
     }
 
     #[cfg(any(target_os = "ios", test))]
+    fn attached(&self) -> bool {
+        self.scene_id.is_some() && !self.closing
+    }
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn can_request_chooser(&self) -> bool {
+        !self.closing
+            && !self.chooser_return_pending
+            && self.active_committed_deployment().is_some()
+    }
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn stage_chooser_return(&mut self) -> Option<u64> {
-        if self.active_committed_deployment().is_none() || self.chooser_return_pending {
+        if !self.can_request_chooser() {
             return None;
         }
         if self.reload_pending.take().is_some() {
@@ -354,7 +377,7 @@ impl WindowState {
         if self
             .reload_pending
             .as_ref()
-            .is_some_and(|pending| pending.dispatched)
+            .is_some_and(|pending| pending.dispatched && !pending.from_termination)
         {
             self.reload_pending = None;
             self.generation += 1;
@@ -589,8 +612,28 @@ impl WindowState {
             document_generation: capture.document_generation,
             target,
             dispatched: false,
+            from_termination: false,
         });
         Some(capture)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    pub(crate) fn fail_termination_reload(
+        &mut self,
+        generation: u64,
+        document_generation: u64,
+    ) -> bool {
+        if self.document_generation != document_generation
+            || !self.reload_pending.as_ref().is_some_and(|p| {
+                p.from_termination
+                    && p.generation == generation
+                    && p.document_generation == document_generation
+            })
+        {
+            return false;
+        }
+        self.reset_single_webview_to_launcher();
+        true
     }
 
     #[cfg(any(target_os = "ios", test))]
@@ -600,7 +643,10 @@ impl WindowState {
         document_generation: u64,
     ) -> Option<bool> {
         let pending = self.reload_pending.clone()?;
-        if pending.generation != generation || pending.document_generation != document_generation {
+        if pending.from_termination
+            || pending.generation != generation
+            || pending.document_generation != document_generation
+        {
             return None;
         }
         self.reload_pending = None;
@@ -778,6 +824,7 @@ impl WindowState {
     }
 }
 impl Switcher {
+    #[cfg(any(not(target_os = "ios"), test))]
     pub(crate) fn choices(&self, mode: ConnectionMode) -> Result<ServerChoices, String> {
         self.desktop
             .choices_for(self.selection.as_ref().map_err(Clone::clone)?, mode)
@@ -987,15 +1034,68 @@ pub(crate) enum Termination {
 #[cfg(any(target_os = "ios", test))]
 impl Switcher {
     pub(crate) fn register_ios_window(&mut self, label: &str, scene_id: Option<String>) {
-        let mut window = WindowState::new();
-        window.scene_id = scene_id;
-        self.ios_windows.insert(label.into(), window);
+        self.ios_windows.insert(label.into(), WindowState::new());
+        if let Some(id) = scene_id {
+            self.set_ios_window_scene_id(label, id);
+        }
+    }
+    pub(crate) fn set_ios_window_scene_id(&mut self, label: &str, id: String) -> Option<String> {
+        let w = self.ios_windows.get_mut(label)?;
+        w.scene_id = Some(id.clone());
+        let stale = self
+            .ios_windows
+            .iter()
+            .find(|(other, w)| other.as_str() != label && w.scene_id.as_ref() == Some(&id))
+            .map(|(other, _)| other.clone());
+        if let Some(other) = &stale {
+            self.unregister_ios_window(other);
+        }
+        stale
     }
     pub(crate) fn unregister_ios_window(&mut self, label: &str) {
         self.ios_windows.remove(label);
+        for w in self.ios_windows.values_mut() {
+            if w.opened_from.as_deref() == Some(label) {
+                w.opened_from = None;
+            }
+        }
     }
     pub(crate) fn ios_window_count(&self) -> usize {
-        self.ios_windows.len()
+        self.ios_windows.values().filter(|w| w.attached()).count()
+    }
+    pub(crate) fn begin_ios_close(&mut self, label: &str) -> bool {
+        if self.ios_window_count() < 2 {
+            return false;
+        }
+        let Some(w) = self.ios_windows.get_mut(label).filter(|w| w.attached()) else {
+            return false;
+        };
+        w.closing = true;
+        true
+    }
+    pub(crate) fn rollback_ios_close(&mut self, label: &str) -> bool {
+        let Some(w) = self.ios_windows.get_mut(label) else {
+            return false;
+        };
+        w.closing = false;
+        w.active_committed_deployment().is_some()
+    }
+    pub(crate) fn ios_focus_target(&self, label: &str) -> Option<String> {
+        let chooser = self.ios_windows.get(label)?;
+        let eligible = |id: &str| {
+            id != label
+                && self.ios_windows.get(id).is_some_and(|w| {
+                    w.attached()
+                        && !w.chooser_return_pending
+                        && w.active_committed_deployment().is_some()
+                })
+        };
+        chooser
+            .opened_from
+            .as_ref()
+            .filter(|id| eligible(id))
+            .or_else(|| self.ios_windows.keys().find(|id| eligible(id)))
+            .cloned()
     }
     pub(crate) fn ios_choices(&self, label: &str, multiple: bool) -> Result<ServerChoices, String> {
         let window = self.ios_windows.get(label).ok_or("Window closed.")?;
@@ -1004,6 +1104,7 @@ impl Switcher {
             ConnectionMode::SingleWebview,
         )?;
         choices.can_cancel = multiple
+            && window.attached()
             && self.ios_window_count() > 1
             && window.chooser_open
             && window.active_deployment().is_none();
@@ -1013,12 +1114,15 @@ impl Switcher {
         &self,
         url: &Url,
     ) -> Option<(String, Option<String>)> {
-        self.ios_windows.iter().find_map(|(label, w)| {
-            w.active_committed_deployment()?
-                .1
-                .allows(url)
-                .then(|| (label.clone(), w.scene_id.clone()))
-        })
+        self.ios_windows
+            .iter()
+            .filter(|(_, w)| w.attached())
+            .find_map(|(label, w)| {
+                w.active_committed_deployment()?
+                    .1
+                    .allows(url)
+                    .then(|| (label.clone(), w.scene_id.clone()))
+            })
     }
     pub(crate) fn begin_ios(
         &mut self,
@@ -1027,7 +1131,11 @@ impl Switcher {
         deployment: Deployment,
         name: Option<String>,
     ) -> Result<(u64, u64), String> {
-        let w = self.ios_windows.get_mut(label).ok_or("Window closed.")?;
+        let w = self
+            .ios_windows
+            .get_mut(label)
+            .filter(|w| !w.closing)
+            .ok_or("Window closed.")?;
         w.check_generation(generation)?;
         let name = self
             .selection
@@ -1086,16 +1194,17 @@ impl Switcher {
         Some((id, target, w.generation))
     }
     pub(crate) fn persist_ios_scene_url(&mut self, label: &str, url: Option<&Url>) {
-        let Some(w) = self.ios_windows.get(label) else {
+        let Some(w) = self.ios_windows.get_mut(label) else {
             return;
         };
-        if w.chooser_return_pending {
+        if w.closing
+            || w.chooser_return_pending
+            || w.navigation_pending
+            || w.reload_pending.is_some()
+        {
             return;
         }
         let Some((id, d, _)) = w.active_committed_deployment() else {
-            return;
-        };
-        let (Some(scene), Ok(selection)) = (&w.scene_id, &mut self.selection) else {
             return;
         };
         let Some(target) =
@@ -1103,7 +1212,10 @@ impl Switcher {
         else {
             return;
         };
-
+        w.document_url = Some(target.clone());
+        let (Some(scene), Ok(selection)) = (&w.scene_id, &mut self.selection) else {
+            return;
+        };
         let name = w.windows[&id].name.clone();
         if selection
             .saved_scene(scene)
@@ -1142,6 +1254,7 @@ impl Switcher {
             && let Some(target) = w.reload_target(None)
             && let Some(capture) = w.start_reload(target.clone())
         {
+            w.reload_pending.as_mut()?.from_termination = true;
             return Some(Termination::ReloadActive { capture, target });
         }
         let (generation, document_generation) = w.reset_single_webview_to_launcher();
@@ -1217,6 +1330,120 @@ mod tests {
     }
 
     #[test]
+    fn ios_scene_reassignment_and_async_close_exclude_phantom_windows() {
+        let (mut host, dir) = fixture("scene-reassignment");
+        host.register_ios_window("main", Some("a".into()));
+        host.register_ios_window("pending", None);
+        assert_eq!(host.ios_window_count(), 1);
+        assert!(!host.begin_ios_close("main"));
+        host.register_ios_window("stale", Some("b".into()));
+        host.register_ios_window("second", Some("b".into()));
+        assert!(!host.ios_windows.contains_key("stale"));
+        assert_eq!(
+            host.set_ios_window_scene_id("pending", "b".into())
+                .as_deref(),
+            Some("second")
+        );
+        host.register_ios_window("chooser", Some("c".into()));
+        host.ios_windows.get_mut("chooser").unwrap().opened_from = Some("pending".into());
+        for label in ["main", "pending"] {
+            let d = Deployment::parse("https://a.test/").unwrap();
+            host.begin_ios(label, 0, d.clone(), None).unwrap();
+            host.ios_windows
+                .get_mut(label)
+                .unwrap()
+                .handle_committed_page_load(d.url(), None);
+        }
+        assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("pending"));
+        assert!(host.begin_ios_close("pending"));
+        assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("main"));
+        assert!(host.begin_ios_close("main"));
+        assert!(!host.ios_choices("chooser", true).unwrap().can_cancel);
+        assert!(!host.begin_ios_close("chooser"));
+        assert!(host.rollback_ios_close("pending"));
+        assert!(host.ios_choices("chooser", true).unwrap().can_cancel);
+        assert_eq!(host.ios_focus_target("chooser").as_deref(), Some("pending"));
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ios_termination_reloads_only_valid_spa_snapshots_and_preserves_scene_on_failure() {
+        let (mut host, dir) = fixture("termination-route");
+        let d = Deployment::parse("https://a.test/mount/").unwrap();
+        let chat = d.url().join("chat/9").unwrap();
+        for (label, dispatched) in [("offline", false), ("stalled", true)] {
+            host.register_ios_window(label, Some(label.into()));
+            host.begin_ios(label, 0, d.clone(), None).unwrap();
+            host.ios_windows
+                .get_mut(label)
+                .unwrap()
+                .handle_committed_page_load(d.url(), None);
+            host.persist_ios_scene_url(label, Some(&chat));
+            host.persist_ios_scene_url(label, Some(&d.url().join("/outside").unwrap()));
+            host.ios_windows.get_mut(label).unwrap().navigation_pending = true;
+            host.persist_ios_scene_url(label, Some(d.url()));
+            let Some(Termination::ReloadActive { capture, target }) =
+                host.handle_ios_content_process_terminate(label, std::time::Instant::now())
+            else {
+                panic!()
+            };
+            assert_eq!(target, chat);
+            let w = host.ios_windows.get_mut(label).unwrap();
+            if dispatched {
+                assert!(w.mark_reload_dispatched(capture.generation, capture.document_generation));
+            }
+            assert!(w.reconcile_load_state(Some(false)).is_none());
+            assert!(
+                w.cancel_reload(capture.generation, capture.document_generation)
+                    .is_none()
+            );
+            assert!(w.fail_termination_reload(capture.generation, capture.document_generation));
+            assert!(w.chooser_open);
+            assert!(w.handle_committed_page_load(&chat, None).return_to_launcher);
+            assert_eq!(
+                host.selection
+                    .as_ref()
+                    .unwrap()
+                    .saved_scene(label)
+                    .unwrap()
+                    .last_url,
+                chat.as_str()
+            );
+        }
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ios_recovery_after_the_crash_window_starts_a_new_reload() {
+        let (mut host, dir) = fixture("crash-expiry");
+        host.register_ios_window("main", None);
+        let d = Deployment::parse("https://a.test/mount/").unwrap();
+        host.begin_ios("main", 0, d.clone(), None).unwrap();
+        let chat = d.url().join("chat/9").unwrap();
+        let now = std::time::Instant::now();
+        for seconds in [0, 15] {
+            host.ios_windows
+                .get_mut("main")
+                .unwrap()
+                .handle_committed_page_load(d.url(), None);
+            host.persist_ios_scene_url("main", Some(&chat));
+            let Some(Termination::ReloadActive { target, .. }) = host
+                .handle_ios_content_process_terminate(
+                    "main",
+                    now + std::time::Duration::from_secs(seconds),
+                )
+            else {
+                panic!()
+            };
+            assert_eq!(target, chat);
+        }
+        drop(host);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn ios_crash_recovery_and_chooser_admission_are_isolated() {
         let (mut host, dir) = fixture("scene-isolation");
         host.register_ios_window("main", Some("a".into()));
@@ -1246,6 +1473,10 @@ mod tests {
         };
         assert_eq!(target, *d.url());
         assert_eq!(host.ios_windows["main"].generation, capture.generation);
+        let w = host.ios_windows.get_mut("main").unwrap();
+        w.handle_committed_page_load(&target, None);
+        assert!(!w.fail_termination_reload(capture.generation, capture.document_generation));
+        assert_eq!(w.termination_history, Some(now));
         let Some(Termination::ReturnToLauncher {
             generation,
             document_generation,

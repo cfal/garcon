@@ -213,7 +213,7 @@ an in-deployment commit completes the attempt. Chooser return finalizes only on 
 matching launcher commit; navigation failure or a five-second timeout fenced by
 both deployment and document generations cancels the stage and preserves the
 active deployment for retry. Late launcher commits still reconcile to a
-functional chooser. Cancel can dismiss an extra iPad chooser. Process recovery reloads an active deployment once and returns to its chooser on a second termination within 15 seconds without a finished load. Exiting and reopening
+functional chooser. Cancel can dismiss an extra iPad chooser. Process recovery reloads an active deployment once and returns to its chooser if dispatch fails, no commit arrives within ten seconds, or a second termination occurs within 15 seconds even after a finished load. Recovery uses the latest validated in-mount route and keeps the saved binding. Exiting and reopening
 the app remains the recovery path when the WebView itself is unusable. Physical
 failed-load, retry, and background/resume behavior remains unverified.
 

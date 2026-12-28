@@ -12,6 +12,11 @@ use tauri::{Manager, WebviewWindow};
 
 pub(crate) type Host = Mutex<Switcher>;
 
+#[cfg(any(desktop, test))]
+fn can_close_remote(host: &Switcher, id: u64) -> bool {
+    host.windows.contains_key(&id) && host.attempt.as_ref().is_none_or(|attempt| attempt.id != id)
+}
+
 pub(crate) fn locked(host: &Host) -> Result<MutexGuard<'_, Switcher>, String> {
     host.lock()
         .map_err(|_| "Server settings are unavailable.".into())
@@ -38,7 +43,10 @@ fn registered_launcher(host: &Switcher, label: &str) -> bool {
 
 fn launcher(window: &WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    let allowed = registered_launcher(&*locked(window.state::<Host>().inner())?, window.label());
+    let allowed = {
+        let host = locked(window.state::<Host>().inner())?;
+        registered_launcher(&host, window.label())
+    };
     #[cfg(not(target_os = "ios"))]
     let allowed = window.label() == "main";
     if !allowed {
@@ -277,7 +285,10 @@ pub(crate) fn cancel_connection(
             .cancel_single_webview_attempt(id)?;
         if cancelled {
             #[cfg(target_os = "ios")]
-            crate::ios_webview::stop_loading(&window);
+            {
+                crate::ios_webview::unhide(&window);
+                crate::ios_webview::stop_loading(&window);
+            }
             let _ = window.eval(format!(
                 "window.dispatchEvent(new Event('{}'));",
                 crate::switcher::CHOOSER_UPDATE_EVENT
@@ -386,7 +397,12 @@ pub(crate) fn open_remote(app: &tauri::AppHandle, id: u64) -> Result<(), String>
     ))
     .on_navigation(move |destination| {
         if destination.as_str() == CLOSE_WINDOW_REQUEST {
-            if let Some(window) = navigation_app.get_webview_window(&window_label(id)) {
+            if navigation_app
+                .state::<Host>()
+                .lock()
+                .is_ok_and(|host| can_close_remote(&host, id))
+                && let Some(window) = navigation_app.get_webview_window(&window_label(id))
+            {
                 let _ = window.close();
             }
             return false;
@@ -681,6 +697,7 @@ mod tests {
         let mut switcher = Switcher::new(Err("Synthetic settings".into()));
         switcher.windows.insert(3, server.clone());
         switcher.windows.insert(7, server.clone());
+        switcher.windows.insert(8, server.clone());
         switcher.chooser_source = Some(3);
         switcher.generation = 9;
         switcher.attempt = Some(crate::connection::ConnectionAttempt::new(
@@ -692,6 +709,9 @@ mod tests {
             },
             Some(3),
         ));
+        assert!(can_close_remote(&switcher, 7));
+        assert!(!can_close_remote(&switcher, 8));
+        assert!(!can_close_remote(&switcher, 99));
         let host = Mutex::new(switcher);
         for _ in 0..2 {
             let mut presented = false;
