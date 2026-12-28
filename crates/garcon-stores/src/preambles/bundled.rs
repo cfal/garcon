@@ -50,7 +50,7 @@ static BUNDLED: LazyLock<Result<Vec<BundledPreambleDefinition>, String>> = LazyL
     let mut definitions: Vec<BundledPreambleDefinition> =
         garcon_js::json::from_str(include_str!("bundled.json"))
             .map_err(|error| error.to_string())?;
-    definitions.extend(PYTHON.map(|(id, title, source)| python_definition(id, title, source)));
+    definitions.extend(PYTHON.map(|(id, title, source)| definition(id, title, "", Some(source))));
     definitions.push(script_definition());
     Ok(definitions)
 });
@@ -84,10 +84,6 @@ fn definition(
     }
 }
 
-fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefinition {
-    definition(id, title, "", Some(source))
-}
-
 pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<RestorablePreamble> {
     BUNDLED
         .as_ref()
@@ -106,10 +102,6 @@ pub(super) fn restorable(entries: &[Preamble], retired: &[String]) -> Vec<Restor
             })
         })
         .collect()
-}
-
-pub(super) fn is_shipped_id(id: &str) -> bool {
-    shipped_definition(id).is_some()
 }
 
 pub(super) fn shipped_definition(id: &str) -> Option<&'static BundledPreambleDefinition> {
@@ -132,7 +124,10 @@ pub(super) fn matches_shipped_definition(id: &str, definition: &PreambleDefiniti
     })
 }
 
-fn fill_built_in(entry: &mut Preamble, bundle: &BundledPreambleDefinition) {
+pub(super) fn mark_built_in(entry: &mut Preamble) -> bool {
+    let Some(bundle) = shipped_definition(&entry.id) else {
+        return false;
+    };
     entry.built_in = true;
     entry.definition.text_error = None;
     entry.definition.title.clone_from(&bundle.definition.title);
@@ -148,41 +143,7 @@ fn fill_built_in(entry: &mut Preamble, bundle: &BundledPreambleDefinition) {
         .definition
         .script
         .clone_from(&bundle.definition.script);
-}
-
-pub(super) fn mark_built_in(entry: &mut Preamble) {
-    let Some(bundle) = shipped_definition(&entry.id) else {
-        return;
-    };
-    fill_built_in(entry, bundle);
-}
-
-pub(super) fn make_built_in(
-    id: String,
-    definition: PreambleDefinition,
-    created_at: String,
-    updated_at: String,
-) -> Preamble {
-    let mut entry = Preamble {
-        id,
-        built_in: false,
-        definition,
-        created_at,
-        updated_at,
-    };
-    mark_built_in(&mut entry);
-    entry
-}
-
-pub(super) fn resolve(entry: &Preamble) -> Preamble {
-    if !entry.built_in {
-        return entry.clone();
-    }
-    let mut resolved = entry.clone();
-    if let Some(bundle) = shipped_definition(&entry.id) {
-        fill_built_in(&mut resolved, bundle);
-    }
-    resolved
+    true
 }
 
 pub(crate) const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c340";
@@ -197,12 +158,10 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
     )
 }
 
-pub(super) fn is_legacy_script_marker(entry: &Preamble) -> bool {
+fn is_legacy_script_marker(entry: &Preamble) -> bool {
     is_script_marker(entry)
         && entry.definition.title == "Garcon: Script (overlap)"
         && entry.definition.snippet_short_name.is_none()
-        && entry.definition.text_error.is_none()
-        && entry.definition.script_error().is_none()
 }
 
 pub(super) fn is_script_marker(entry: &Preamble) -> bool {

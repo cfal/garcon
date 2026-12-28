@@ -117,8 +117,13 @@ fn defines_thirteen_valid_unique_disabled_global_entries_within_the_shared_budge
 #[test]
 fn unavailable_shipped_entries_are_not_upgraded() {
     let bundle = definitions().unwrap().remove(0);
-    let mut entry = make_built_in(bundle.id, bundle.definition, AT.into(), AT.into());
-    entry.built_in = false;
+    let mut entry = Preamble {
+        id: bundle.id,
+        definition: bundle.definition,
+        built_in: false,
+        created_at: AT.into(),
+        updated_at: AT.into(),
+    };
     entry.definition.text_error = Some("Combined limit exceeded".into());
     assert!(!needs_builtin_upgrade(&entry));
 }
@@ -126,9 +131,14 @@ fn unavailable_shipped_entries_are_not_upgraded() {
 #[test]
 fn generated_marker_recognition_allows_display_setting_edits() {
     let bundle = script_definition();
-    let mut entry = make_built_in(bundle.id, bundle.definition, AT.into(), AT.into());
+    let mut entry = Preamble {
+        id: bundle.id,
+        definition: bundle.definition,
+        built_in: false,
+        created_at: AT.into(),
+        updated_at: AT.into(),
+    };
     entry.definition.title = "Custom script title".into();
-    entry.built_in = false;
     assert!(!needs_builtin_upgrade(&entry));
     assert!(is_script_marker(&entry));
 }
