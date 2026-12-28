@@ -9,7 +9,7 @@ use garcon_stores::preambles::{
     matching::NewChatPreambleContext,
     selection::{
         assert_preamble_selection_composition, render_selected_script_preamble,
-        resolve_new_chat_preamble_selection, resolve_preamble_selection,
+        resolve_chat_preamble_selection, resolve_preamble_selection,
     },
     store::PreambleStore,
 };
@@ -44,12 +44,14 @@ impl StoredPreambleSelection {
         context: &NewChatPreambleContext<'_>,
         chat_id: &str,
         ordered_ids: Option<&[PreambleId]>,
+        retained: &[PreambleId],
     ) -> ExecutionOperationResult<ChatPreambleSelection> {
-        Ok(resolve_new_chat_preamble_selection(
+        Ok(resolve_chat_preamble_selection(
             &self.store.snapshot(),
             context,
             chat_id,
             ordered_ids,
+            retained,
         )?)
     }
 }

@@ -1,12 +1,11 @@
 {
-  "version": 2,
+  "version": 3,
   "revision": 7,
   "preambles": [
     {
       "id": "d36d22a1-49e9-4de3-b7ab-80668e845559",
       "enabled": true,
       "title": "Fixture",
-      "content": "Synthetic body",
       "scope": {
         "type": "project-paths",
         "rules": [
@@ -22,7 +21,9 @@
         "tags": []
       },
       "createdAt": "2026-11-28T09:10:11.123Z",
-      "updatedAt": "2026-11-28T09:10:11.123Z"
+      "updatedAt": "2026-11-28T09:10:11.123Z",
+      "kind": "text",
+      "sha256": "24a225060015d36ac2507b199f561043ed5374faada4fb75c880c19017f40038"
     }
   ],
   "retiredPreambleIds": []

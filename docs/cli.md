@@ -721,6 +721,9 @@ inherit execution settings, or make either chat wait for the other. `--parent` i
 creation-only and cannot be used with `resume`. Use `set-parent` to edit delegation
 later.
 
+`garcon-cli list preambles` marks a broken text preamble as `unavailable`.
+Repair the file or save a replacement before selecting it in a new chat.
+
 For `start` and `start-async`, omit both preamble flags to let the server
 match defaults using the new chat's project, agent, and tags. A delegated
 start does not inherit the parent's tags or preamble selection.

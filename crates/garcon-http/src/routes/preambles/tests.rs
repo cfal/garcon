@@ -1,7 +1,8 @@
 use std::{cell::RefCell, path::Path};
 
 use garcon_base::{
-    json_file_store::testing::fail_directory_sync, reference_retention::ReferenceLease,
+    json_file_store::testing::{fail_next_directory_sync, hold_rename},
+    reference_retention::ReferenceLease,
 };
 use garcon_contract::{
     executors::ExecutorId, preambles::PreamblesInvalidationReason,
@@ -208,10 +209,17 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         let preamble = json!({
             "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
         });
-        let fault = fail_directory_sync(root.path());
-        let (status, body) = request(&service, Method::POST, PATH, json!({
+        let gate = hold_rename(&root.path().join("preambles.json"), 0);
+        let save = request(&service, Method::POST, PATH, json!({
             "expectedRevision": 0, "preamble": preamble,
-        })).await;
+        }));
+        let fail = async {
+            gate.entered.await.unwrap();
+            let fault = fail_next_directory_sync(root.path());
+            gate.release.send(Ok(())).unwrap();
+            fault
+        };
+        let ((status, body), fault) = tokio::join!(save, fail);
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["errorCode"], "PREAMBLE_CATALOG_SAVE_UNKNOWN");
         assert_eq!(body["retryable"], false);
@@ -361,5 +369,24 @@ preamble(name="Example", version="1", description="Roles", groups={
         assert!(invalidations.borrow().is_empty());
         service.short_names.drain().await;
         service.store.drain().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn read_only_preamble_catalog_reports_the_failed_flush_before_a_stale_revision() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let initial = service(root.path(), invalidations.clone()).await;
+        let (status, _) = request(&initial, Method::POST, PATH, json!({
+            "expectedRevision":0,"preamble":{"enabled":true,"title":"Example","content":"Original","scope":{"type":"global"}}
+        })).await;
+        assert!(status.is_success());
+        let _fault = fail_next_directory_sync(root.path());
+        let reopened = service(root.path(),invalidations).await;
+        let (status,body) = request(&reopened,Method::DELETE,PATH,json!({"expectedRevision":0,"id":ID})).await;
+        assert_eq!(status,StatusCode::SERVICE_UNAVAILABLE);
+        let reason = body["error"].as_str().unwrap();
+        assert!(reason.contains("flush") && reason.contains("preambles.json"),"{body}");
     }).await;
 }

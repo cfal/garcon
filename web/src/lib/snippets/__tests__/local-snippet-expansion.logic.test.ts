@@ -188,6 +188,10 @@ describe('tryExpandSelectableSnippetLocally', () => {
 });
 
 describe('catalog helpers', () => {
+	it('omits a preamble whose text could not be read', () => {
+		expect(preambleToSelectable(makePreamble({ content: '' }))).toBeNull();
+	});
+
 	it('finds loaded snippets and named preambles by short name', () => {
 		const snippet = makeSnippet({ shortName: 'alpha' });
 		const preamble = makePreamble({ snippetShortName: 'beta' });

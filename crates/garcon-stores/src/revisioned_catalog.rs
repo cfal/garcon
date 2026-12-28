@@ -69,6 +69,15 @@ pub(crate) trait CatalogPolicy: 'static {
     fn revision(state: &Self::State) -> u64;
     fn set_revision(state: &mut Self::State, revision: u64);
     fn serialize(state: &Self::State) -> Result<Vec<u8>>;
+    async fn write(
+        writer: &dyn AtomicBytesWriter,
+        path: &std::path::Path,
+        payload: &[u8],
+        _before: &Self::State,
+        _after: &Self::State,
+    ) -> std::result::Result<(), AtomicWriteFailure> {
+        writer.write_bytes(path, payload).await
+    }
     fn byte_limit() -> Option<CatalogByteLimit> {
         None
     }
@@ -171,7 +180,14 @@ impl<P: CatalogPolicy> RevisionedCatalog<P> {
                     return Err(over_limit());
                 }
                 let lease = retain(&draft, &before)?;
-                let write = inner.writer.write_bytes(&inner.path, &payload).await;
+                let write = P::write(
+                    inner.writer.as_ref(),
+                    &inner.path,
+                    &payload,
+                    &before,
+                    &draft,
+                )
+                .await;
                 let durability = match write {
                     Ok(()) => Ok(()),
                     Err(failure) if failure.renamed => {

@@ -73,8 +73,10 @@ pub fn format_catalog_query_result(
                 vec![
                     field(preamble, "id").into(),
                     field(preamble, "title").into(),
-                    if payload["scriptErrors"].get(field(preamble, "id")).is_some() {
-                        "outdated"
+                    if payload["textErrors"].get(field(preamble, "id")).is_some()
+                        || payload["scriptErrors"].get(field(preamble, "id")).is_some()
+                    {
+                        "unavailable"
                     } else if preamble["enabled"] == true {
                         "yes"
                     } else {
@@ -164,16 +166,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_preamble_whose_script_no_longer_works_is_listed_as_outdated() {
+    fn a_preamble_whose_script_no_longer_works_is_listed_as_unavailable() {
         let preamble = |id: &str, title: &str| json!({"id":id, "title":title, "enabled":true, "scope":{"type":"global"}});
         let payload = json!({
             "revision": 1,
-            "preambles": [preamble("a", "Old team"), preamble("b", "Text")],
+            "preambles": [preamble("a", "Old team"), preamble("b", "Text"),preamble("c","Broken")],
+            "textErrors":{"c":"Missing file"},
             "scriptErrors": {"a": "Line 3: Unsupported call removed_call"},
         });
         let table = format_catalog_query_result("preambles", &payload, false).unwrap();
         let row = |title: &str| table.lines().find(|line| line.contains(title)).unwrap();
-        assert!(row("Old team").contains("outdated"), "{table}");
+        assert!(row("Old team").contains("unavailable"), "{table}");
+        assert!(row("Broken").contains("unavailable"), "{table}");
         assert!(row("Text").contains("yes"), "{table}");
     }
 }

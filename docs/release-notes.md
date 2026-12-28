@@ -1,3 +1,18 @@
+## Preamble backups and rollback
+
+On first start Garcon keeps the original catalog as `preambles.v1.json` or
+`preambles.v2.json`, then converts it to version 3. If a backup or body file
+already exists with different contents, Garcon starts with the old list
+read-only and shows the reason. Keep both copies and resolve the conflict
+before restarting.
+
+Back up `preambles.json` and the entire `preambles/` folder together.
+Older versions cannot read version 3. To roll back, stop Garcon and copy
+the saved original over `preambles.json` before starting the older version.
+This loses changes made since conversion. If you edit preambles in the older
+version, stop Garcon and move the `preambles/` folder and `preambles.v2.json`
+(or `preambles.v1.json`) to a safe place before upgrading again.
+
 ## Upgrading from the Bun server
 
 Garcon now ships a Rust controller, executor and CLI. Back up your workspace
