@@ -123,41 +123,27 @@ test('a start whose block fails later is found by its reference and never repeat
   });
 }, 120_000);
 
-test('two managers use the same label for different members, one without a way to report', async () => {
-  await scenario('script-manager-two', async (fixture, id) => {
-    const members: Turn[] = [];
-    for (const [name, options] of [['first', ''], ['second', ', reply=False']] as const) {
-      const lead = manager(fixture, id);
-      const task = holdTask(fixture, `Synthetic ${name} task`);
-      const member = await lead.value(`return add_member("review", "Synthetic ${name} task"${options})`) as Turn;
-      const prompt = await finish(fixture, member, task, `Synthetic ${name} answer`);
-      expect(prompt.includes('report(body)')).toBe(name === 'first');
-      expect(await lead.value('return [roster()["members"], read_member("review")]')).toMatchObject([
-        [{ label: 'review', chat_id: member.chat_id }], { text: `Synthetic ${name} answer` },
-      ]);
-      members.push(member);
-    }
-    expect(members[0]!.chat_id).not.toBe(members[1]!.chat_id);
-    expect(await effectiveRules(fixture, members[1]!.chat_id)).toMatchObject({ enabled: false });
-  });
-}, 120_000);
-
 test('a stored profile field changes a shipped profile in another chat until it is deleted', async () => {
   await scenario('script-manager-profiles', async (fixture, id) => {
     const lead = manager(fixture, id);
-    await lead.value('return save_member_profile("find", common=False, reply=False)', workflowDecision(fixture.client, lead.chatId));
     const other = manager(fixture, id);
-    for (const [label, changed] of [['one', true], ['two', false]] as const) {
-      const task = holdTask(fixture, `Synthetic search ${label}`);
-      const member = await other.value(`return add_member("${label}", "Synthetic search ${label}", profile="find")`) as Turn;
+    await lead.value('return save_member_profile("find", common=False, reply=False)', workflowDecision(fixture.client, lead.chatId));
+    const members: Turn[] = [];
+    for (const [parent, name] of [[other, 'changed'], [lead, 'shipped']] as const) {
+      const task = holdTask(fixture, `Synthetic ${name} search`);
+      const member = await parent.value(`return add_member("search", "Synthetic ${name} search", profile="find")`) as Turn;
       const prompt = await finish(fixture, member, task, 'Synthetic result');
       expect(prompt).toContain('# Find');
-      expect(prompt.includes('Never invoke a skill')).toBe(!changed);
-      expect(prompt.includes('report(body)')).toBe(!changed);
-      if (changed) {
-        await lead.value('return delete_member_profile("find")', workflowDecision(fixture.client, lead.chatId));
+      expect(prompt.includes('Never invoke a skill')).toBe(name === 'shipped');
+      expect(prompt.includes('report(body)')).toBe(name === 'shipped');
+      expect(await parent.value('return roster()["members"]')).toMatchObject([{ label: 'search', chat_id: member.chat_id }]);
+      members.push(member);
+      if (name === 'changed') {
+        await other.value('return delete_member_profile("find")', workflowDecision(fixture.client, other.chatId));
       }
     }
+    expect(members[0]!.chat_id).not.toBe(members[1]!.chat_id);
+    expect(await effectiveRules(fixture, members[0]!.chat_id)).toMatchObject({ enabled: false });
   });
 }, 120_000);
 

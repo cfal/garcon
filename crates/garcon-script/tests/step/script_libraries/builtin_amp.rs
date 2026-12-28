@@ -3,22 +3,18 @@ use super::*;
 const SOURCE: &str = include_str!("../../../../garcon-stores/src/preambles/garcon-amp.py");
 
 fn amp(source: &str) -> Evaluation {
-    let mut script = request(source, vec![selected(SOURCE, PANEL, "default")]);
-    script.change(|request| {
-        request.libraries[0].data = Some(Default::default());
-        with_chat_data(request);
-    });
-    script
+    amp_with_data(source, json!({}))
 }
 
-fn value(script: &Evaluation) -> Value {
-    script.done().0
+fn amp_with_data(source: &str, data: Value) -> Evaluation {
+    let library = selected(SOURCE, PANEL, "default");
+    evaluate_with_data(source, library, json!({}), data)
 }
 
 #[test]
 fn default_inherits_every_role() {
     assert_eq!(
-        value(&amp("return amp_configure()")),
+        amp("return amp_configure()").done().0,
         json!({
             "oracle":[{}],"finder":[{}],"librarian":[{}],"reporter":[{}]
         })
@@ -27,19 +23,14 @@ fn default_inherits_every_role() {
 
 #[test]
 fn resolves_specs_and_overlays() {
-    let mut script = amp(
+    let script = amp_with_data(
         "return amp_configure(roles={'oracle':['inherit','opus','fable:high','agy:test:default','pi:vendor:m:off','opencode:fireworks-ai:accounts/x/models/y:high']})",
+        json!({
+            "alias:opus":"codex:sample","default-profile":"medium",
+            "profile:medium":{"finder":["inherit"]},"unknown":42
+        }),
     );
-    script.change(|request| {
-        request.libraries[0].data = Some(
-            serde_json::from_value(json!({
-                "alias:opus":"codex:sample","default-profile":"medium",
-                "profile:medium":{"finder":["inherit"]},"unknown":42
-            }))
-            .unwrap(),
-        )
-    });
-    let roles = value(&script);
+    let roles = script.done().0;
     assert_eq!(
         roles["oracle"],
         json!([
@@ -79,11 +70,7 @@ fn malformed_second_spec_and_broken_storage_fail_before_any_call() {
         let reply = &script.reply;
         assert!(matches!(reply, ScriptStepReply::Failed { .. }), "{reply:?}");
     }
-    let mut script = amp("finder('check')");
-    script.change(|request| {
-        request.libraries[0].data =
-            Some(serde_json::from_value(json!({"profile:default":42})).unwrap())
-    });
+    let script = amp_with_data("finder('check')", json!({"profile:default":42}));
     let reply = &script.reply;
     assert!(matches!(reply, ScriptStepReply::Failed { .. }), "{reply:?}");
 }
@@ -99,20 +86,14 @@ fn host_decides_which_agents_models_and_efforts_exist() {
 }
 
 fn answer_call(script: &mut Evaluation, fail: bool) -> Value {
-    let ScriptStepReply::Need {
-        index,
-        call,
-        chat_data,
-    } = script.reply.clone()
-    else {
-        panic!("{:?}", script.reply)
-    };
+    let (call, data) = (script.call().clone(), script.saved());
     assert!(call.is_valid());
     let receipt = match &call {
         ScriptCall::AddRow(_) => {
             json!({"kind":"add_row","chat_id":CHILD,"transcript_view_id":"view","ordinal":1,"duplicate":false})
         }
         ScriptCall::StartChildChat(_) => {
+            let index = script.request.answers.len();
             json!({"kind":"start_child_chat","chat_id":format!("17000000000000{index:02}"),"turn_id":"turn"})
         }
         ScriptCall::DeleteChildChat(_) => {
@@ -121,14 +102,14 @@ fn answer_call(script: &mut Evaluation, fail: bool) -> Value {
         ScriptCall::WatchChildTurns(_) => json!({"kind":"watch_child_turns","watch_id":"watch"}),
         _ => panic!("{call:?}"),
     };
-    script.settle(if fail {
-        ScriptOutcome::Refused {
+    if fail {
+        script.settle(ScriptOutcome::Refused {
             message: "second start refused".into(),
-        }
+        });
     } else {
-        ScriptOutcome::Success(serde_json::from_value(receipt).unwrap())
-    });
-    json!({"call":call,"data":chat_data})
+        script.answer(receipt);
+    }
+    json!({"call":call,"data":data})
 }
 
 const REVIEW: &str = "oracle('review', specs=['opus','sol'], review=True)";
@@ -144,13 +125,8 @@ fn failed_second_start_preserves_number() {
         "amp-oracle-1-2"
     );
     assert!(matches!(script.reply, ScriptStepReply::Failed { .. }));
-    let mut next = amp("oracle('again')");
-    next.change(|request| {
-        request.profile = ScriptProfile::Interactive {
-            args: None,
-            chat_data: Some(serde_json::from_value(first["data"].clone()).unwrap()),
-        };
-    });
+    let library = selected(SOURCE, PANEL, "default");
+    let mut next = evaluate_with_data("oracle('again')", library, first["data"].clone(), json!({}));
     answer_call(&mut next, false);
     assert_eq!(
         answer_call(&mut next, false)["call"]["ref"],
@@ -192,17 +168,14 @@ fn guidance_changes_only_the_shared_oracle_and_reset_restores_defaults() {
         .split_once("\n~~~")
         .unwrap()
         .0;
-    let mut script = amp(&format!(
-        "{example}\namp_save('default-profile', 'default')\namp_reset('profile:medium')\nreturn amp_settings()"
-    ));
-    script.change(|request| {
-        request.libraries[0].data = Some(
-            serde_json::from_value(json!({
-                "default-profile":"medium","profile:medium":{"finder":["inherit"]}
-            }))
-            .unwrap(),
-        )
-    });
+    let mut script = amp_with_data(
+        &format!(
+            "{example}\namp_save('default-profile', 'default')\namp_reset('profile:medium')\nreturn amp_settings()"
+        ),
+        json!({
+            "default-profile":"medium","profile:medium":{"finder":["inherit"]}
+        }),
+    );
     record(
         &mut script,
         json!({"kind":"set_preamble_data","id":PANEL,"key":"profile:medium","value":{"oracle":["fable"],"finder":["inherit"]}}),
@@ -219,14 +192,14 @@ fn guidance_changes_only_the_shared_oracle_and_reset_restores_defaults() {
         json!({"kind":"preamble_data"}),
     );
     assert_eq!(
-        value(&script)["profiles"]["medium"]["oracle"],
+        script.done().0["profiles"]["medium"]["oracle"],
         json!(["opus:high"])
     );
 }
 
 #[test]
 fn ships_only_shared_defaults_and_resolves_a_new_alias() {
-    let settings = value(&amp("return amp_settings()"));
+    let settings = amp("return amp_settings()").done().0;
     assert_eq!(
         settings["aliases"],
         json!({
@@ -236,7 +209,7 @@ fn ships_only_shared_defaults_and_resolves_a_new_alias() {
     );
     assert_eq!(settings["default-profile"], "default");
     assert_eq!(
-        value(&amp("return sorted(amp_settings()['profiles'])")),
+        amp("return sorted(amp_settings()['profiles'])").done().0,
         json!(["default", "medium", "ultra"])
     );
     let mut script = amp(
@@ -248,7 +221,7 @@ fn ships_only_shared_defaults_and_resolves_a_new_alias() {
         json!({"kind":"preamble_data"}),
     );
     assert_eq!(
-        value(&script)["finder"],
+        script.done().0["finder"],
         json!([{"agent_id":"codex","model":"sample","reasoning_effort":"low"}])
     );
 }
@@ -273,10 +246,8 @@ fn invalid_batches_stop_before_a_call() {
 #[test]
 fn broken_settings_can_be_inspected_and_reset() {
     let data = json!({"default-profile":"gone","alias:bad":"pi:missing","profile:medium":{"typo":["inherit"]},"profile:test":{"oracle":["missing"]}});
-    let mut script = amp("return amp_settings()");
-    script
-        .change(|request| request.libraries[0].data = Some(serde_json::from_value(data).unwrap()));
-    let result = value(&script);
+    let mut script = amp_with_data("return amp_settings()", data);
+    let result = script.done().0;
     for key in [
         "default-profile",
         "alias:bad",
@@ -335,7 +306,7 @@ fn collection_watches_five_renamed_reviewers_and_lists_reporters() {
     assert_eq!(watch["call"]["color"], "0891b2,22d3ee");
     assert_eq!(watch["call"]["collapsible"], true);
     assert_eq!(
-        value(&script),
+        script.done().0,
         json!({"watching":["amp-oracle-1"],"later":[],"reporters":[{"ref":"amp-reporter-2","chat_id":"1700000000000005","title":"Renamed","phase":"idle"}]})
     );
 }
@@ -366,7 +337,7 @@ fn collection_repeats_only_the_requested_running_watch() {
         assert_eq!(replay["call"][key], original["call"][key]);
     }
     assert_eq!(
-        value(&script),
+        script.done().0,
         json!({"watching":["amp-oracle-1"],"later":[],"reporters":[]})
     );
 }
@@ -378,7 +349,7 @@ fn deletion_is_bounded() {
     for _ in 0..15 {
         answer_call(&mut delete, false);
     }
-    assert_eq!(value(&delete).as_array().unwrap().len(), 1);
+    assert_eq!(delete.done().0.as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -411,17 +382,14 @@ fn only_one_reporter_can_share_a_consultation_ref() {
             "{source}"
         );
     }
-    let mut script = amp("return amp_settings()");
-    script.change(|request| {
-        request.libraries[0].data = Some(
-            serde_json::from_value(json!({
-                "profile:default":{"reporter":["inherit","inherit"]},
-                "profile:test":{"finder":"opus"}
-            }))
-            .unwrap(),
-        )
-    });
-    let problems = &value(&script)["problems"];
+    let mut script = amp_with_data(
+        "return amp_settings()",
+        json!({
+            "profile:default":{"reporter":["inherit","inherit"]},
+            "profile:test":{"finder":"opus"}
+        }),
+    );
+    let problems = &script.done().0["problems"];
     assert!(problems["profile:default"].is_string());
     assert!(problems["profile:test"].is_string());
     for source in [
@@ -445,7 +413,7 @@ fn collection_defers_only_watches_that_exceed_the_remaining_budget() {
         watches.push(answer_call(&mut script, false)["call"]["ref"].clone());
     }
     assert_eq!(
-        value(&script),
+        script.done().0,
         json!({"watching":watches,"reporters":[],"later":["amp-finder-2","amp-finder-1"]})
     );
 }
@@ -463,11 +431,11 @@ fn collection_skips_archives_and_unbound_children() {
         json!({"kind":"list_child_chats","items":[first,second],"total":2}),
     );
     assert_eq!(
-        value(&script),
+        script.done().0,
         json!({"watching":[],"reporters":[],"later":[]})
     );
     script.change(|request| request.source = "return amp_delete('amp-finder-1')".into());
-    assert_eq!(value(&script), json!([]));
+    assert_eq!(script.done().0, json!([]));
 }
 
 fn reporter_read(script: &mut Evaluation, texts: &[&str], clipped: bool) {
@@ -494,7 +462,7 @@ fn reporter_outline_advances_past_a_wide_first_row() {
         vec![selected(SOURCE, PANEL, "reporter")],
     );
     reporter_read(&mut script, &["older", &"x".repeat(25000)], false);
-    assert_eq!(value(&script)["before"], 2);
+    assert_eq!(script.done().0["before"], 2);
 }
 
 #[test]
@@ -505,14 +473,14 @@ fn reporter_pages_four_byte_text_in_both_views() {
         vec![selected(SOURCE, PANEL, "reporter")],
     );
     reporter_read(&mut script, &[&text, &text], false);
-    assert_eq!(value(&script)["before"], 2);
+    assert_eq!(script.done().0["before"], 2);
     let mut script = request(
         &format!("return read_rows('{CHILD}',[1,2])"),
         vec![selected(SOURCE, PANEL, "reporter")],
     );
     reporter_read(&mut script, &[&text], false);
     reporter_read(&mut script, &[&text], false);
-    assert_eq!(value(&script)["not_read"], json!([2]));
+    assert_eq!(script.done().0["not_read"], json!([2]));
 }
 
 #[test]
@@ -522,5 +490,5 @@ fn reporter_limits_the_host_read_and_marks_truncated_text() {
         vec![selected(SOURCE, PANEL, "reporter")],
     );
     reporter_read(&mut script, &["partial"], true);
-    assert_eq!(value(&script)["rows"][0][2], "partial [clipped]");
+    assert_eq!(script.done().0["rows"][0][2], "partial [clipped]");
 }

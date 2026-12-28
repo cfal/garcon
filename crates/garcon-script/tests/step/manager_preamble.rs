@@ -1,20 +1,15 @@
-use garcon_contract::script::{ScriptErrorCode, ScriptOutcome, ScriptProfile, ScriptStepReply};
+use garcon_contract::script::{ScriptErrorCode, ScriptOutcome, ScriptStepReply};
 use serde_json::{Value, json};
 
-use super::script_libraries::{CHILD, Evaluation, MANAGER, TEAM, location, manager_line, selected};
+use super::script_libraries::{
+    CHILD, Evaluation, MANAGER, TEAM, evaluate_with_data, location, manager_line, selected,
+};
 
 const SOURCE_CHAT: &str = "1700000000000009";
 
 fn block(source: &str, chat_data: Value, data: Value) -> Evaluation {
-    let mut library = selected(MANAGER, TEAM, "default");
-    library.data = Some(serde_json::from_value(data).unwrap());
-    let mut script = super::request(source);
-    script.libraries = vec![library];
-    script.profile = ScriptProfile::Interactive {
-        args: None,
-        chat_data: Some(serde_json::from_value(chat_data).unwrap()),
-    };
-    Evaluation::new(script)
+    let library = selected(MANAGER, TEAM, "default");
+    evaluate_with_data(source, library, chat_data, data)
 }
 
 fn child(label: &str, chat_id: &str, archived: bool) -> Value {

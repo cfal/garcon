@@ -118,10 +118,6 @@ return add_member("review", "Review the proposed interface and report risks.", p
 </garcon-script>
 ```
 
-The block must be the last thing in the assistant's response, with no tool
-call after it. Some providers condense text written before a tool call, and a
-block inside that text never reaches Garcon.
-
 The child gets the **member** group. Of all calls with a rule it may use only
 `reply_parent`, through `report("Found a missing error case")`. Add `reply=False` to start a member
 without scripts. The parent can call

@@ -103,6 +103,22 @@ fn request(source: &str, libraries: Vec<ScriptLibrary>) -> Evaluation {
     })
 }
 
+pub(super) fn evaluate_with_data(
+    source: &str,
+    mut library: ScriptLibrary,
+    chat_data: Value,
+    data: Value,
+) -> Evaluation {
+    library.data = Some(serde_json::from_value(data).unwrap());
+    let mut script = super::request(source);
+    script.libraries = vec![library];
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        chat_data: Some(serde_json::from_value(chat_data).unwrap()),
+    };
+    Evaluation::new(script)
+}
+
 fn evaluate(script: &ScriptStepRequest) -> ScriptStepReply {
     garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     garcon_script::step(script, &Interrupt::new()).unwrap()
