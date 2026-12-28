@@ -514,6 +514,7 @@ esac
             .await;
     }
 
+    #[cfg(unix)]
     fn test_status(auth: &str) -> FxStatus {
         FxStatus {
             auth: auth.to_owned(),
