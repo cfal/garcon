@@ -122,7 +122,7 @@ export async function completeScript(fixture: IntegrationFixture, chatId: string
 }
 
 export async function runAfterScript(
-  client: Pick<IntegrationFixture['client'], 'markEvents' | 'runChat' | 'waitForProcessing'>,
+  client: IntegrationFixture['client'],
   request: Parameters<typeof client.runChat>[0],
 ) {
   const cursor = client.markEvents();
