@@ -5,6 +5,9 @@ import { selectExecutor, selectModelOption } from '../../support/executor-ui.js'
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { claudeText } from '../../support/fake-claude-model.js';
+import { liveClaudeStartRequest } from '../../support/live-claude.js';
 
 test('cold remote chats load their catalog before submission and refresh it after executor replacement', async () => {
   await withE2eFixture('executor-cold-catalog', async (fixture) => {
@@ -77,17 +80,17 @@ test('cold remote chats load their catalog before submission and refresh it afte
   }, { executionBackend: 'remote-controller-dials' });
 }, 90_000);
 
-test('hydrated native existing chats send during unvalidated rediscovery after executor replacement', async () => {
+test('hydrated native conversational chats send during unvalidated rediscovery after executor replacement', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  environment.model.scriptTurn([claudeText('Synthetic hydrated native seed reply')]);
+  environment.model.scriptTurn([claudeText('Synthetic native rediscovery reply')]);
   await withE2eFixture('executor-hydrated-native-catalog', async (fixture) => {
     const { client, executionDirs } = fixture.integration;
     const chatId = fixture.integration.newChatId();
-    const started = await client.startChat({
-      chatId, agentId: 'shell', model: 'notes', projectPath: executionDirs.project,
-      permissionMode: 'default', thinkingMode: 'none',
-      agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} }, origin: 'interactive',
-      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
-      command: 'Synthetic hydrated native seed',
-    });
+    const started = await client.startChat(liveClaudeStartRequest({
+      chatId, projectPath: executionDirs.project, command: 'Synthetic hydrated native seed',
+      permissionMode: 'bypassPermissions',
+    }));
     await client.waitForTurnTerminal(chatId, started.turnId);
     await fixture.page.evaluateOnNewDocument((executorId) => {
       const originalFetch = globalThis.fetch.bind(globalThis);
@@ -133,7 +136,9 @@ test('hydrated native existing chats send during unvalidated rediscovery after e
     expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
     await fixture.page.evaluate(() => document.dispatchEvent(new Event('release-remote-catalog')));
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'remote-controller-dials' });
+    environment.model.assertSettled();
+  }, { executionBackend: 'remote-controller-dials', serverEnvironment: environment.serverEnvironment })
+    .finally(() => environment.dispose());
 }, 90_000);
 
 test('editing a remote schedule preserves its saved endpoint across failed discovery and Retry', async () => {

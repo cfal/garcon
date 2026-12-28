@@ -134,6 +134,7 @@
 		return { submissionSelection, submissionExecutorId, submissionCatalog: rootModelCatalog.forExecutor(submissionExecutorId) };
 	});
 	const providerAvailable = $derived(isCustomProviderSelectionAvailable(submissionCatalog, submissionSelection));
+	const submissionAgent = $derived(submissionCatalog.getAgent(submissionSelection.agentId ?? ''));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
 	let refreshed = new Map<typeof modelCatalog, string>();
 	$effect(() => {
@@ -653,7 +654,8 @@
 		commandTarget,
 		restoringQueuedSettings,
 		inheritsQueuedOwner,
-		agentAvailable: Boolean(submissionCatalog.getAgent(submissionSelection.agentId ?? '')),
+		agentAvailable: Boolean(submissionAgent),
+		executionPolicy: submissionAgent?.executionPolicy ?? null,
 		executorReady: executors.isReady(submissionExecutorId),
 		executorHasSnapshot: executors.hasSnapshot,
 		catalogValidated: submissionCatalog.isValidated,

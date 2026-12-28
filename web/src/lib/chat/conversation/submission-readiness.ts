@@ -22,6 +22,7 @@ export interface SubmissionReadinessInput {
 	restoringQueuedSettings: boolean;
 	inheritsQueuedOwner: boolean;
 	agentAvailable: boolean;
+	executionPolicy: 'conversation' | 'literal' | null;
 	executorReady: boolean;
 	executorHasSnapshot: boolean;
 	catalogValidated: boolean;
@@ -86,6 +87,7 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 			);
 		const requiresValidatedCatalog = input.chat.status === 'draft' ||
 			input.commandTarget !== null ||
+			input.executionPolicy !== 'conversation' ||
 			changesOwner ||
 			Boolean(input.selection.apiProviderId || input.selection.modelEndpointId);
 		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {

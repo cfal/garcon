@@ -541,6 +541,7 @@ describe('PromptComposer focus', () => {
 			return { target, resolution: { kind: 'unavailable', reason: 'not-found' } };
 		});
 		render(PromptComposerTestHost, {
+			selectedStatus: 'draft',
 			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
 			catalog, fetchProjectResolution,
 		});
@@ -3198,7 +3199,9 @@ describe('PromptComposer focus', () => {
 		async (failure) => {
 			const catalog = conversationalCatalog();
 			const remote = catalog.forExecutor(remoteExecutor.id);
+			const hydratedMetadata = remote.agentMetadata;
 			remote.invalidate();
+			remote.agentMetadata = {};
 			remote.error = 'Synthetic catalog failure';
 			vi.spyOn(remote, 'refreshIfStale').mockResolvedValue();
 			vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
@@ -3245,6 +3248,7 @@ describe('PromptComposer focus', () => {
 			await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledTimes(2));
 			await screen.findByText('Synthetic catalog failure');
 			expect(screen.queryByText('Project folder unavailable')).toBeNull();
+			remote.agentMetadata = hydratedMetadata;
 			remote.error = null;
 			remote.lastValidatedAt = Date.now();
 			await waitFor(() => expect(screen.queryByText('Synthetic catalog failure')).toBeNull());
