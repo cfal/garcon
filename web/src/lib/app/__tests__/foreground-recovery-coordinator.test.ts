@@ -50,6 +50,37 @@ it.each(['visibility', 'pageshow'] as const)('runs registered transcript recover
 	expect(recoverTranscript).toHaveBeenCalledOnce();
 });
 
+it('starts transcript recovery while inventory and catalog recovery are still pending', async () => {
+	const catalog = Promise.withResolvers<void>();
+	const { recovery, inventory, modelCatalog } = fixture();
+	modelCatalog.recoverActive.mockReturnValue(catalog.promise);
+	const recoverTranscript = vi.fn(async () => {});
+	recovery.registerTranscriptRecovery(recoverTranscript);
+	const pending = recovery.recover();
+
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	expect(modelCatalog.recoverActive).not.toHaveBeenCalled();
+	inventory.resolve();
+	await Promise.resolve();
+	expect(modelCatalog.recoverActive).toHaveBeenCalledOnce();
+	catalog.resolve();
+	await pending;
+});
+
+it.each(['online-first', 'visible-first'] as const)('preserves transcript recovery across %s trigger ordering', async ordering => {
+	const { recovery, inventory } = fixture();
+	const recoverTranscript = vi.fn(async () => {});
+	recovery.registerTranscriptRecovery(recoverTranscript);
+	const requests = ordering === 'online-first'
+		? [recovery.online(), recovery.recover()]
+		: [recovery.recover(), recovery.online()];
+
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	inventory.resolve();
+	await Promise.all(requests);
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+});
+
 it('defers hidden recovery and fences disposal', async () => {
 	const { recovery, inventory, executors, modelCatalog, canRecover } = fixture();
 	canRecover.mockReturnValue(false);

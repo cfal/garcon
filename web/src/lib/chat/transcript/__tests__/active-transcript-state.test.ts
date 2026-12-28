@@ -2011,6 +2011,39 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.entries.map(entry => entry.ordinal)).toEqual([1, 2]);
 	});
 
+	it('preserves an initial live commit when an unbound first load aborts and its replacement fails', async () => {
+		const chat = new OverlayBackedTranscript();
+		chat.activeChatId = 'chat-1';
+		let reads = 0;
+		vi.mocked(getChatMessages).mockImplementation((_request, options) => {
+			reads += 1;
+			if (reads > 1) return Promise.reject(new Error('replacement failed'));
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const controller = new AbortController();
+		const first = chat.loadMessages('chat-1', { signal: controller.signal });
+		applyMessages(chat, 'chat-1', 'view-1', [entry(1, assistant('initial live'))]);
+
+		controller.abort();
+		await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+		expect(chat.entries.map(entry => entry.ordinal)).toEqual([1]);
+		await expect(chat.loadMessages('chat-1')).rejects.toThrow('replacement failed');
+
+		expect(chat.entries.map(entry => entry.ordinal)).toEqual([1]);
+		expect(chat.chatMessages.map(contentOf)).toEqual(['initial live']);
+		expect(chat.transcriptCache.readAppliedCursor('chat-1')).toMatchObject({
+			transcriptViewId: 'view-1',
+			lastOrdinal: 1,
+		});
+	});
+
 	it('fences a stale plain-read failure after snapshot-read invalidation', async () => {
 		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {

@@ -82,6 +82,7 @@ interface SnapshotLoad {
 	controller: AbortController;
 	refreshRequired: boolean;
 	forceRequired: boolean;
+	wakeReplayWait: (() => void) | null;
 }
 
 interface ActivePanelReconnectReplay {
@@ -178,7 +179,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			this.#pendingSurfaceTransfers.set(surfaceId, { ...transfer, target: regrouped(transfer.target) });
 		}
 		const pending = this.#snapshotLoads;
-		for (const read of pending.values()) read.controller.abort();
+		for (const read of pending.values()) {
+			read.controller.abort();
+			read.wakeReplayWait?.();
+		}
 		this.#snapshotLoads = new Map();
 		this.#combineMessages = enabled;
 		if (!enabled) this.#inactiveWindows.clear();
@@ -422,6 +426,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 				pending.forceRequired = true;
 				if (options.purpose === undefined) this.#clearSnapshotActivation(pending);
 				pending.controller.abort();
+				pending.wakeReplayWait?.();
 			}
 			return pending.promise;
 		}
@@ -434,8 +439,9 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			minimumLimit,
 			purpose: options.purpose,
 			refreshRequired: false,
-			forceRequired: false,
+			forceRequired: Boolean(options.force),
 			controller: new AbortController(),
+			wakeReplayWait: null,
 			promise,
 			resolve,
 		};
@@ -500,7 +506,9 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const loader = this.#findAdmittedPanel(chatId);
 		if (!loader) return incomplete();
 		const handoffs = new Map(this.panelsForChat(chatId).map(panel => [panel, panel.transcript.snapshotHandoffGuard()]));
+		let settledByReplay = false;
 		for (;;) {
+			operation.refreshRequired = false;
 			const controller = new AbortController();
 			operation.controller = controller;
 			const readOptions: ChatLoadMessagesOptions = {
@@ -522,13 +530,15 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			if (!isCurrent()) return false;
 			const refreshRequired = operation.refreshRequired;
 			if (refreshRequired) {
-				operation.refreshRequired = false;
 				recoveringContinuity = true;
 				if (!controller.signal.aborted) this.markChatStale(chatId);
-				if (this.#reconnectReplays.has(chatId)) {
-					await this.#waitForReconnectReplay(chatId);
+				if (this.#reconnectReplays.has(chatId) && !operation.forceRequired) {
+					await this.#waitForReconnectReplay(chatId, operation);
 					if (!isCurrent()) return false;
-					if (this.#snapshotDemandSatisfied(chatId, operation)) break;
+					if (!operation.forceRequired && this.#snapshotDemandSatisfied(chatId, operation, loader)) {
+						settledByReplay = true;
+						break;
+					}
 				}
 			}
 			const loaderWasRemoved = this.#panels.get(loader.surfaceId) !== loader;
@@ -543,6 +553,12 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		if (!cursor || cursor.stale) return incomplete();
 		const currentPanels = this.panelsForChat(chatId);
 		if (currentPanels.length === 0) return false;
+		if (settledByReplay) {
+			for (const panel of currentPanels) {
+				if (panel.transcript.loadStatus === 'idle') panel.transcript.installCachedSnapshot(chatId);
+			}
+			return true;
+		}
 		for (const panel of currentPanels) {
 			if (panel === loader) continue;
 			const acceptsHandoff = handoffs.get(panel);
@@ -554,15 +570,27 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		return true;
 	}
 
-	#snapshotDemandSatisfied(chatId: string, operation: SnapshotLoad): boolean {
-		if (operation.forceRequired) return false;
+	#snapshotDemandSatisfied(
+		chatId: string,
+		operation: SnapshotLoad,
+		loader: PanelRegistration,
+	): boolean {
+		if (operation.forceRequired || loader.transcript.loadStatus === 'error') return false;
 		const snapshot = this.options.cache.get(chatId);
 		if (!snapshot || snapshot.stale) return false;
+		if (loader.transcript.loadStatus !== 'idle'
+			&& loader.transcript.transcriptViewId !== snapshot.transcriptViewId) return false;
 		return snapshot.nextBeforeOrdinal === null || snapshot.messages.length >= operation.minimumLimit;
 	}
 
-	#waitForReconnectReplay(chatId: string): Promise<void> {
-		return this.#reconnectReplays.get(chatId)?.settled ?? Promise.resolve();
+	#waitForReconnectReplay(chatId: string, operation: SnapshotLoad): Promise<void> {
+		const replay = this.#reconnectReplays.get(chatId);
+		if (!replay) return Promise.resolve();
+		const { promise, resolve } = Promise.withResolvers<void>();
+		operation.wakeReplayWait = resolve;
+		return Promise.race([replay.settled, promise]).finally(() => {
+			if (operation.wakeReplayWait === resolve) operation.wakeReplayWait = null;
+		});
 	}
 
 	#findAdmittedPanel(chatId: string): PanelRegistration | undefined {
@@ -786,6 +814,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#discardHiddenPanels(chatId);
 		const pending = this.#snapshotLoads.get(chatId);
 		pending?.controller.abort();
+		pending?.wakeReplayWait?.();
 		this.#snapshotLoads.delete(chatId);
 		for (const panel of this.panelsForChat(chatId)) panel.transcript.invalidatePendingLoads();
 		this.#inactiveWindows.removeChat(chatId);
@@ -867,7 +896,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.#panels.clear();
 		this.#restoreTargets.clear();
 		this.#pendingSurfaceTransfers.clear();
-		for (const pending of this.#snapshotLoads.values()) pending.controller.abort();
+		for (const pending of this.#snapshotLoads.values()) {
+			pending.controller.abort();
+			pending.wakeReplayWait?.();
+		}
 		this.#snapshotLoads.clear();
 		this.#mounted = [];
 		this.options.cache.setMountedChatIds([]);

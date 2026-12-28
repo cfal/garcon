@@ -382,7 +382,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		}
 		if (!chatId) return;
 		const cached = this.transcriptCache.readAppliedCursor(chatId);
-		if (cached && !cached.stale && cached.transcriptViewId !== this.transcriptViewId) return;
+		const supersedesPanel = cached && !cached.stale && (
+			(this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId)
+			|| buffered.some(batch => batch.transcriptViewId !== cached.transcriptViewId)
+		);
+		if (supersedesPanel) return;
 		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
 			this.transcriptCache.markStale(chatId);
 		}

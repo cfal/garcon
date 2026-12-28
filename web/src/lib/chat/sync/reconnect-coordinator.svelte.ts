@@ -218,7 +218,7 @@ export class ChatReconnectCoordinator {
 			if (epoch !== this.#reconnectEpoch || panels.hasReconnectReplay(chatId)) return;
 			panels.invalidateChatSnapshot(chatId);
 			try {
-				await panels.loadChatSnapshot(chatId);
+				await panels.loadChatSnapshot(chatId, { force: true });
 			} catch {
 				if (epoch === this.#reconnectEpoch) panels.markChatStale(chatId);
 			}

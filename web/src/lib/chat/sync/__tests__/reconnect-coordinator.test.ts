@@ -540,6 +540,212 @@ describe('ChatReconnectCoordinator', () => {
 		expect(deps.renderedTranscript.loadStatus).toBe('idle');
 	});
 
+	it('runs one replacement read after an aborted snapshot and gapped replay', async () => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		cache.replaceFromPage('chat-1', page(1));
+		let reads = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			reads += 1;
+			if (reads > 1) return Promise.resolve(page(1));
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps({
+			subscribeResponses: {
+				'chat-1': deltaResponse('chat-1', 'generation-selected', [messageJson(3, 'gap')], 1),
+			},
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor]);
+			const pending = panels.loadChatSnapshot('chat-1');
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+
+			await Promise.all([pending, reconnect]);
+
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
+			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
+	it('wakes a forced retry parked behind replay for one immediate replacement read', async () => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		cache.replaceFromPage('chat-1', page(1));
+		const replay = Promise.withResolvers<Record<string, unknown>>();
+		let reads = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			reads += 1;
+			if (reads > 1) return Promise.resolve(page(1));
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps();
+		deps.sendRequest.mockImplementation(async request => {
+			if ('type' in request && request.type === 'chat-subscribe') return replay.promise;
+			return reconnectStateResponse();
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor]);
+			const pending = panels.loadChatSnapshot('chat-1');
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+			await new Promise<void>(resolve => setTimeout(resolve, 0));
+			expect(read).toHaveBeenCalledOnce();
+			expect(panels.hasReconnectReplay('chat-1')).toBe(true);
+
+			const retry = panels.loadChatSnapshot('chat-1', { force: true });
+			expect(retry).toBe(pending);
+			await expect(retry).resolves.toBe(true);
+			expect(read).toHaveBeenCalledTimes(2);
+			await coordinator.handleConnectionState(false);
+			replay.resolve(deltaResponse('chat-1', 'generation-selected', [], 1));
+			await reconnect;
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
+	it('does not let zero-delta replay short-circuit a forced retry of a non-clearable error', async () => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		cache.replaceFromPage('chat-1', page(1));
+		let reads = 0;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			reads += 1;
+			if (reads > 1) return Promise.resolve(page(1));
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps({
+			subscribeResponses: {
+				'chat-1': deltaResponse('chat-1', 'generation-selected', [], 1),
+			},
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor]);
+			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
+			const epoch = transcript.beginSnapshotLoad();
+			transcript.failSnapshotLoad('chat-1', epoch, 'Malformed history', false);
+			const pending = panels.loadChatSnapshot('chat-1', { force: true });
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+
+			await Promise.all([pending, reconnect]);
+
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(transcript.loadStatus).toBe('loaded');
+			expect(transcript.loadError).toBeNull();
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
+	it('does not reinstall a detached sibling error after replay satisfies an attached retry', async () => {
+		localStorage.clear();
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		cache.replaceFromPage('chat-1', page(1));
+		const second = {
+			...descriptor,
+			surfaceId: 'chat-view:window-two',
+			presentation: 'window-two',
+			windowId: 'window-two',
+		} satisfies ConversationPanelDescriptor;
+		const third = {
+			...descriptor,
+			surfaceId: 'chat-view:window-three',
+			presentation: 'window-three',
+			windowId: 'window-three',
+		} satisfies ConversationPanelDescriptor;
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
+			return new Promise<never>((_resolve, reject) => {
+				const signal = options?.signal;
+				if (!signal) {
+					reject(new Error('Expected an attempt signal'));
+					return;
+				}
+				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+			});
+		});
+		const deps = createReconnectDeps({
+			subscribeResponses: {
+				'chat-1': deltaResponse('chat-1', 'generation-selected', [], 1),
+			},
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels });
+		try {
+			panels.reconcile([descriptor, second, third]);
+			const attached = panels.panel(descriptor.surfaceId)!.transcript;
+			const detached = panels.panel(second.surfaceId)!.transcript;
+			const idle = panels.panel(third.surfaceId)!.transcript;
+			const attachedFailure = attached.beginSnapshotLoad();
+			attached.failSnapshotLoad('chat-1', attachedFailure, 'transient failure', true);
+			const detachedFailure = detached.beginSnapshotLoad();
+			detached.failSnapshotLoad('chat-1', detachedFailure, 'Malformed history', false);
+			detached.loadedThroughOrdinal = 0;
+			detached.hasLaterMessages = true;
+			idle.clearMessages();
+			const pending = panels.loadChatSnapshot('chat-1');
+			await coordinator.handleConnectionState(true);
+			await coordinator.handleConnectionState(false);
+			const reconnect = coordinator.handleConnectionState(true);
+
+			await Promise.all([pending, reconnect]);
+
+			expect(read).toHaveBeenCalledOnce();
+			expect(attached.loadStatus).toBe('loaded');
+			expect(attached.loadError).toBeNull();
+			expect(detached.loadStatus).toBe('error');
+			expect(detached.loadError).toBe('Malformed history');
+			expect(idle.loadStatus).toBe('loaded');
+			expect(idle.entries.map(entry => entry.ordinal)).toEqual([1]);
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.flush();
+			localStorage.clear();
+		}
+	});
+
 	it('settles an aborted errored-panel retry from zero-delta replay without a competing read', async () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
@@ -738,7 +944,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		expect(duplicate).toBe(first);
 		await Promise.all([first, duplicate]);
-		expect(load).toHaveBeenCalledExactlyOnceWith('chat-1');
+		expect(load).toHaveBeenCalledExactlyOnceWith('chat-1', { force: true });
 		panels.destroy();
 		cache.flush();
 	});
