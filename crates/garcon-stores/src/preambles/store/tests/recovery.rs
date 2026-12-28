@@ -28,15 +28,7 @@ async fn missing_text_is_isolated_reserved_and_repairable() {
             .unwrap();
         let store = root.open().await;
         assert_eq!(store.snapshot().preambles[0], preamble(REMOTE));
-        store
-            .update(
-                LOCAL.into(),
-                first.definition,
-                CatalogTimestamp::fixture(EPOCH),
-                3,
-                || Ok(()),
-                no_references(),
-            )
+        update(&store, LOCAL, first.definition, 3, no_references())
             .await
             .unwrap();
         let store = root.open().await;
@@ -91,28 +83,12 @@ async fn recovery_uses_only_the_body_committed_by_the_list() {
             let root = Workspace::create().await;
             let dir = root.dir();
             let pending = dir.join("content.txt.new");
-            let writer = Rc::new(FaultWriter {
-                rename: renamed,
-                write_started: Notify::new(),
-                release_write: Notify::new(),
-            });
-            let store = PreambleStore::open_with_writer(root.0.path(), writer.clone())
-                .await
-                .unwrap();
+            let store = root.open_with_fault(renamed).await;
             let mut edit = preamble(LOCAL).definition;
             edit.enabled = false;
             edit.content = "Private".into();
-            writer.release_write.notify_one();
             assert!(
-                store
-                    .update(
-                        LOCAL.into(),
-                        edit,
-                        CatalogTimestamp::fixture(EPOCH),
-                        1,
-                        || Ok(()),
-                        no_references()
-                    )
+                update(&store, LOCAL, edit, 1, no_references())
                     .await
                     .is_err()
             );
@@ -210,7 +186,8 @@ async fn failed_final_sync_fences_further_changes_until_restart() {
             guard
         };
         let (result, _guard) = tokio::join!(save, fail);
-        assert!(result.is_err());
+        let error: Box<dyn std::error::Error> = result.unwrap_err().into();
+        assert!(error.is::<PreambleCatalogCommittedUnknownError>());
         assert_eq!(store.revision(), 1);
         assert_eq!(
             code(
