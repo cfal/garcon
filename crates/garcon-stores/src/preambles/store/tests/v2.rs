@@ -165,6 +165,39 @@ async fn rejects_restoring_a_deleted_bundle_into_a_full_catalog_without_changes(
 }
 
 #[tokio::test]
+async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
+    run_local(async {
+        let catalog = Catalog::new();
+        let deleted = bundled::definitions().unwrap().remove(6);
+        catalog
+            .seed(json!({
+                "version":2,"revision":7,"preambles":[],"retiredPreambleIds":[deleted.id]
+            }))
+            .await;
+        let store = catalog.open().await;
+        store
+            .restore_bundled(
+                vec![deleted.id.clone()],
+                EPOCH.into(),
+                CatalogTimestamp::fixture(EPOCH),
+                7,
+                no_references(),
+            )
+            .await
+            .unwrap();
+        assert!(store.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+        let reopened = catalog.open().await;
+        assert!(reopened.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+        reopened
+            .remove(deleted.id.clone(), reopened.revision(), no_references())
+            .await
+            .unwrap();
+        assert!(!reopened.snapshot().preambles.iter().any(|entry| entry.id == deleted.id));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_new_entries() {
     run_local(async {
             let catalog = Catalog::new();

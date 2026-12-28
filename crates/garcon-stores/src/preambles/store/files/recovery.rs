@@ -4,7 +4,6 @@ use garcon_contract::preambles::ScriptSource;
 
 struct Record {
     script: bool,
-    built_in: bool,
     digest: String,
 }
 
@@ -19,7 +18,10 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             return Err("Unexpected body in preambles.json".into());
         }
         let fields = row.as_object_mut().ok_or("Invalid preamble")?;
-        let (script, built_in) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
+        if fields.contains_key("builtIn") {
+            return Err("Invalid preamble".into());
+        }
+        let (script, _) = match fields.remove("kind").as_ref().and_then(Value::as_str) {
             Some("text") => (false, false),
             Some("script") if !fields.contains_key("snippetShortName") => (true, false),
             Some("built-in") => {
@@ -33,11 +35,7 @@ fn metadata_rows(value: &mut Value) -> Result<Vec<Record>> {
             .and_then(|v| v.as_str().map(String::from))
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("Invalid preamble hash")?;
-        records.push(Record {
-            script,
-            built_in,
-            digest,
-        });
+        records.push(Record { script, digest });
     }
     Ok(records)
 }
@@ -103,12 +101,6 @@ fn disable(file: &mut PreamblesFile, index: usize, record: &Record, reason: Stri
     file.broken.insert(entry.id.clone(), record.digest.clone());
 }
 
-fn disable_composition(file: &mut PreamblesFile, index: usize, record: &Record, reason: String) {
-    let entry = &mut file.preambles[index];
-    entry.definition.text_error = Some(reason);
-    file.broken.insert(entry.id.clone(), record.digest.clone());
-}
-
 fn load_entry(row: &mut Value, record: &Record, text: String) -> Result<Preamble> {
     if record.script {
         row["content"] = "".into();
@@ -139,9 +131,17 @@ pub(in crate::preambles::store) async fn restore(
     let mut discard = Vec::new();
     for (index, record) in records.iter_mut().enumerate() {
         let id = file.preambles[index].id.clone();
-        if record.built_in {
-            file.preambles[index] = crate::preambles::bundled::resolve(&file.preambles[index]);
-            remove_bodies(path, &id).await.unwrap_or_else(warn);
+        if file.preambles[index].built_in {
+            if crate::preambles::bundled::is_shipped_id(&id) {
+                file.preambles[index] = crate::preambles::bundled::resolve(&file.preambles[index]);
+                if file.read_only.is_none() {
+                    remove_bodies(path, &id).await.unwrap_or_else(warn);
+                }
+            } else {
+                file.preambles[index].definition.text_error =
+                    Some("This built-in preamble is not part of this version of Garcon.".into());
+                file.broken.insert(id.clone(), record.digest.clone());
+            }
             continue;
         }
         let result = resolve(path, &id, record, file.read_only.is_none())
@@ -194,7 +194,9 @@ fn check_composition(file: &mut PreamblesFile, records: &[Record]) {
                 "The combined preamble text contains a reserved separator. Edit this preamble to remove it.".into(),
             Err(error) => error.to_string(),
         };
-        disable_composition(file, index, record, reason);
+        let entry = &mut file.preambles[index];
+        entry.definition.text_error = Some(reason);
+        file.broken.insert(entry.id.clone(), record.digest.clone());
     }
 }
 

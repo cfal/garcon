@@ -175,6 +175,12 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
             assert!(entry.get("script").is_none());
         }
         assert!(!root.path().join("preambles").exists());
+        assert!(store
+            .preamble_values(&bundles[6].id)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!root.path().join("preambles").exists());
 
         let deleted = &bundles[6];
         let edited = &bundles[7];
@@ -248,6 +254,10 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert_eq!(code(error), PreambleErrorCode::REVISION_CONFLICT);
         assert_eq!(store.snapshot(), before);
 
+        let data_temporary = edited_data.with_file_name(".data.json.123.abc.tmp");
+        fs::write(&data_temporary, "synthetic-pending-data")
+            .await
+            .unwrap();
         store
             .restore_bundled(
                 vec![deleted.id.clone(), edited.id.clone()],
@@ -294,6 +304,157 @@ async fn shipped_markers_and_atomic_restore_follow_the_installed_source() {
         assert_eq!(
             store.preamble_values(&edited.id).await.unwrap()["example"],
             garcon_contract::script::ScriptValue::String("restored".into())
+        );
+        assert!(data_temporary.exists());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn unknown_built_in_stays_editable_and_does_not_block_start() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let row = json!({
+            "id":id,"kind":"built-in","enabled":false,"title":"Unknown built-in",
+            "scope":{"type":"global"},"createdAt":EPOCH,"updatedAt":EPOCH,
+            "sha256":"0".repeat(64),
+        });
+        fs::write(
+            root.path().join("preambles.json"),
+            serde_json::to_vec(&json!({"version":3,"revision":7,"preambles":[row],"retiredPreambleIds":[]})).unwrap(),
+        )
+        .await
+        .unwrap();
+        let foreign = root.path().join("preambles").join(id).join("foreign.txt");
+        fs::create_dir_all(foreign.parent().unwrap()).await.unwrap();
+        fs::write(&foreign, "keep").await.unwrap();
+        let body = foreign.parent().unwrap().join("content.txt");
+        fs::write(&body, "unknown shipped source").await.unwrap();
+        let store = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(
+            store.snapshot().preambles[0].definition.text_error.as_deref(),
+            Some("This built-in preamble is not part of this version of Garcon.")
+        );
+        store.create(preamble(LOCAL), 7, no_references()).await.unwrap();
+        let saved = json::from_slice::<Value>(
+            &fs::read(root.path().join("preambles.json")).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["preambles"][0]["kind"], "built-in");
+        assert_eq!(saved["preambles"][0]["sha256"], "0".repeat(64));
+        let reopened = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(reopened.snapshot().preambles[0].definition.text_error, store.snapshot().preambles[0].definition.text_error);
+        assert_eq!(fs::read_to_string(&foreign).await.unwrap(), "keep");
+        assert_eq!(
+            fs::read_to_string(&body).await.unwrap(),
+            "unknown shipped source"
+        );
+        reopened.remove(id.into(), 8, no_references()).await.unwrap();
+        assert!(!reopened.snapshot().preambles.iter().any(|entry| entry.id == id));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn restore_refuses_a_retired_folder_that_cannot_be_removed() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(0);
+        let store = initialize_preamble_store(root.path(), &clock, None)
+            .await
+            .unwrap();
+        let deleted = &bundled::definitions().unwrap()[6];
+        store
+            .remove(deleted.id.clone(), 1, no_references())
+            .await
+            .unwrap();
+        let folder = root.path().join("preambles").join(&deleted.id);
+        fs::create_dir_all(&folder).await.unwrap();
+        fs::write(folder.join("foreign.txt"), "keep").await.unwrap();
+        let before = store.snapshot();
+        let error = store
+            .restore_bundled(
+                vec![deleted.id.clone()],
+                EPOCH.into(),
+                CatalogTimestamp::fixture(EPOCH),
+                2,
+                no_references(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("could not be removed"), "{error}");
+        assert!(error.to_string().contains(&deleted.id), "{error}");
+        assert_eq!(store.snapshot(), before);
+        assert_eq!(fs::read_to_string(folder.join("foreign.txt")).await.unwrap(), "keep");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn renamed_script_marker_stays_custom_with_its_composition_error() {
+    run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(0);
+        let store = initialize_preamble_store(root.path(), &clock, None)
+            .await
+            .unwrap();
+        let first = store.snapshot().preambles[0].clone();
+        let mut first_definition = first.definition;
+        first_definition.enabled = true;
+        first_definition.content = "x".repeat(32_000);
+        store
+            .update(
+                first.id,
+                first_definition,
+                CatalogTimestamp::fixture(EPOCH),
+                1,
+                || Ok(()),
+                no_references(),
+            )
+            .await
+            .unwrap();
+        let mut definition = bundled::script_definition().definition;
+        definition.title = "Renamed script guide".into();
+        definition.enabled = true;
+        store
+            .update(
+                bundled::SCRIPT_PREAMBLE_ID.into(),
+                definition,
+                CatalogTimestamp::fixture(EPOCH),
+                2,
+                || Ok(()),
+                no_references(),
+            )
+            .await
+            .unwrap();
+        fs::write(
+            root.path()
+                .join("preambles")
+                .join(bundled::SCRIPT_PREAMBLE_ID)
+                .join("content.txt"),
+            "x".repeat(32_000),
+        )
+        .await
+        .unwrap();
+        let reopened = initialize_preamble_store(root.path(), &clock, None)
+            .await
+            .unwrap();
+        let snapshot = reopened.snapshot();
+        let entry = snapshot
+            .preambles
+            .iter()
+            .find(|entry| entry.id == bundled::SCRIPT_PREAMBLE_ID)
+            .unwrap();
+        assert_eq!(entry.definition.title, "Renamed script guide");
+        assert!(!entry.built_in);
+        assert!(
+            entry
+                .definition
+                .text_error
+                .as_deref()
+                .unwrap()
+                .contains("combined preamble text is too long")
         );
     })
     .await;
@@ -390,6 +551,11 @@ async fn rejects_invalid_disk_state_without_rewriting_it() {
     let path = root.path().join("preambles.json");
     let mut relative = preamble(LOCAL);
     relative.definition = scoped("relative", None, false, "Content");
+    let built_in_field = json!({
+        "id":LOCAL,"kind":"text","builtIn":true,"enabled":false,"title":"Fixture",
+        "scope":{"type":"global"},"createdAt":EPOCH,"updatedAt":EPOCH,
+        "sha256":"0".repeat(64),
+    });
     for (file, message) in [
         (
             json!({"version":1,"revision":5,"preambles":[relative]}),
@@ -398,6 +564,10 @@ async fn rejects_invalid_disk_state_without_rewriting_it() {
         (
             json!({"version":2,"revision":5,"preambles":[preamble(LOCAL)],"retiredPreambleIds":[LOCAL]}),
             "preambles.json contains an ID that is both active and retired",
+        ),
+        (
+            json!({"version":3,"revision":5,"preambles":[built_in_field],"retiredPreambleIds":[]}),
+            "Invalid preamble",
         ),
         (
             json!({"version":2,"revision":5,"preambles":[],"retiredPreambleIds":[LOCAL,LOCAL]}),

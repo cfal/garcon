@@ -30,6 +30,8 @@ agent and tag filters there.
 | `Script: garcon-schedule` | Schedule prompts for the current chat. |
 | `Script: garcon-ticket` | Query and change durable tickets. |
 
+The [preamble guide](https://docs.garconcode.com/preambles/) has the same catalog and explains how to choose an ordered selection for a chat.
+
 Shipped entries have a **Built in** mark and follow the installed Garcon
 version. Editing the title, text or Python source turns the entry into your
 own copy under the same ID; the mark disappears and later Garcon updates no

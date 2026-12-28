@@ -120,14 +120,25 @@ fn owned_file(name: &str) -> bool {
 }
 
 fn owned_body_file(name: &str) -> bool {
-    name != "data.json" && !name.ends_with(".data.json.tmp") && owned_file(name)
+    if name == "data.json"
+        || garcon_base::json_file_store::temporary_file_base(name) == Some("data.json")
+    {
+        return false;
+    }
+    owned_file(name)
 }
 
-async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
+async fn remove_files(path: &Path, id: &str, bodies_only: bool) -> io::Result<()> {
     if let Some(dir) = folder(path, id, false).await? {
         let mut entries = fs::read_dir(&dir).await?;
         while let Some(entry) = entries.next_entry().await? {
-            if owned_body_file(&entry.file_name().to_string_lossy()) {
+            let name = entry.file_name();
+            let owned = if bodies_only {
+                owned_body_file(&name.to_string_lossy())
+            } else {
+                owned_file(&name.to_string_lossy())
+            };
+            if owned {
                 remove(&entry.path()).await.unwrap_or_else(warn);
             }
         }
@@ -135,15 +146,13 @@ async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
     Ok(())
 }
 
-async fn retire(path: &Path, id: &str) -> io::Result<()> {
+async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
+    remove_files(path, id, true).await
+}
+
+pub(super) async fn retire(path: &Path, id: &str) -> io::Result<()> {
+    remove_files(path, id, false).await?;
     if let Some(dir) = folder(path, id, false).await? {
-        let mut entries = fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            if owned_file(&entry.file_name().to_string_lossy()) {
-                remove(&entry.path()).await.unwrap_or_else(warn);
-            }
-        }
-        drop(entries);
         fs::remove_dir(dir).await?;
     }
     Ok(())
@@ -261,14 +270,14 @@ pub(super) async fn commit(
                 .unwrap_or_else(warn);
         }
     }
+    let built_in_before: HashSet<_> = before
+        .preambles
+        .iter()
+        .filter(|entry| entry.built_in)
+        .map(|entry| &entry.id)
+        .collect();
     for entry in &after.preambles {
-        if entry.built_in
-            && before
-                .preambles
-                .iter()
-                .find(|old| old.id == entry.id)
-                .is_none_or(|old| !old.built_in)
-        {
+        if entry.built_in && !built_in_before.contains(&entry.id) {
             remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
         }
     }

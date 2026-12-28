@@ -14,19 +14,9 @@
 	}
 
 	let { preambles, pending, error, onRestore, onClose }: Props = $props();
-	let selected = $state<ReadonlySet<string>>(
-		new Set(untrack(() => preambles.filter((entry) => entry.deleted).map((entry) => entry.id))),
+	let selected = $state<string[]>(
+		untrack(() => preambles.filter((entry) => entry.deleted).map((entry) => entry.id)),
 	);
-	let selectedIds = $derived(
-		preambles.filter((entry) => selected.has(entry.id)).map((entry) => entry.id),
-	);
-
-	function toggle(id: string, checked: boolean): void {
-		const next = new Set(selected);
-		if (checked) next.add(id);
-		else next.delete(id);
-		selected = next;
-	}
 </script>
 
 <Dialog.Root open={true} requestClose={() => { if (!pending) onClose(); }}>
@@ -41,9 +31,9 @@
 					<input
 						type="checkbox"
 						class="mt-1 size-4 accent-primary"
-						checked={selected.has(entry.id)}
 						disabled={pending}
-						onchange={(event) => toggle(entry.id, event.currentTarget.checked)}
+						value={entry.id}
+						bind:group={selected}
 					/>
 					<span class="min-w-0 flex-1">
 						<span class="block break-words font-medium text-foreground">{entry.title}</span>
@@ -59,7 +49,7 @@
 		{/if}
 		<Dialog.Footer>
 			<Button variant="secondary" disabled={pending} onclick={onClose}>{m.preambles_cancel()}</Button>
-			<Button disabled={pending || selectedIds.length === 0} onclick={() => onRestore(selectedIds)}>
+			<Button disabled={pending || selected.length === 0} onclick={() => onRestore(selected)}>
 				{pending ? m.preambles_restoring() : m.preambles_restore_confirm()}
 			</Button>
 		</Dialog.Footer>
