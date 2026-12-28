@@ -225,7 +225,7 @@ async fn held_warm_refresh_is_deduplicated_and_publishes_distinct_models() {
                 panic!("second warm stale read waited for the held refresh");
             };
             assert_eq!(second, expected);
-            assert_eq!(discovery.pending.borrow().len(), 1);
+            assert!(discovery.pending.borrow().is_some());
             assert_eq!(client.requests.borrow().len(), 2);
             release
                 .send(json!({"providers":[{"id":"fixture","models":{"b":{}}}]}))
