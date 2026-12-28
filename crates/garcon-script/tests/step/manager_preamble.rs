@@ -343,13 +343,13 @@ fn a_saved_roster_never_names_a_turn_before_the_last_message() {
         saved["manager:members"]["audit"],
         json!({"state":"active","chat_id":CHILD})
     );
-    script.answer(
-        json!({"kind":"resume_child_chat","chat_id":CHILD,"turn_id":"new","delivery":"started"}),
+    let call = script.answer(
+        json!({"kind":"resume_child_chat","chat_id":CHILD,"turn_id":"new","delivery":"steered"}),
     );
-    assert_eq!(
-        script.done().1["manager:members"]["audit"]["turn_id"],
-        "new"
-    );
+    assert_eq!(call["allow_steer"], true);
+    let (result, state) = script.done();
+    assert_eq!(result["delivery"], "steered");
+    assert_eq!(state["manager:members"]["audit"]["turn_id"], "new");
 
     for (source, kind) in [
         ("return read_member('audit')", "get_child_turn"),
@@ -487,6 +487,7 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
     assert_eq!(message.saved(), state);
     let first = message.answer(turn.clone());
     assert_eq!(first["kind"], "resume_chat");
+    assert_eq!(first["allow_steer"], true);
     let prompt = first["prompt"].as_str().unwrap();
     assert!(prompt.starts_with("This chat is a copy"));
     assert!(prompt.ends_with("Assignment:\nReview it"));

@@ -72,9 +72,13 @@ impl Evaluation {
     }
 
     pub(super) fn settle(&mut self, outcome: ScriptOutcome) {
+        let ScriptStepReply::Need { index, call, .. } = &self.reply else {
+            panic!("{:?}", self.reply)
+        };
+        assert_eq!(*index as usize, self.request.answers.len());
         let answer = ScriptAnswer {
-            index: self.request.answers.len() as u32,
-            call_digest: self.call().digest().unwrap(),
+            index: *index,
+            call_digest: call.digest().unwrap(),
             outcome,
         };
         self.change(|request| request.answers.push(answer));
