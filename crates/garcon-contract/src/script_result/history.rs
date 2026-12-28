@@ -22,9 +22,9 @@ struct HistoricalResult {
     error: Option<ScriptValue>,
 }
 
-pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
-    if let Some(control) = parse_script_result_control(text) {
-        return Some(control);
+fn stored_result(text: &str) -> Option<ScriptResultEnvelope> {
+    if let Some(result) = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES) {
+        return Some(result);
     }
     let raw: HistoricalResult = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
     let mut effects = serde_json::to_value(raw.effects).ok()?;
@@ -81,7 +81,7 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
     if !historical {
         return None;
     }
-    let result = ScriptResultEnvelope {
+    Some(ScriptResultEnvelope {
         request_view_id: raw.request_view_id,
         request_ordinal: raw.request_ordinal,
         status: raw.status,
@@ -89,7 +89,11 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
         chat_data_status,
         value: raw.value,
         error,
-    };
+    })
+}
+
+pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
+    let result = stored_result(text)?;
     if result.status == ScriptResultStatus::Ok && is_silent(&result.value) {
         return None;
     }
@@ -97,7 +101,7 @@ pub fn imported_result(text: &str) -> Option<ScriptResultControl> {
 }
 
 pub fn stored_watch(text: &str) -> Option<ScriptWatchControl> {
-    let mut result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
+    let mut result = stored_result(text)?;
     let ScriptReturn::Value(ScriptValue::Object(value)) = &mut result.value else {
         return None;
     };

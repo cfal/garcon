@@ -348,6 +348,8 @@ cannot exceed the caller's, even when inherited or chosen by default.
 Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
 `started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
 `reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
+A `permission_mode` supplied with either resume call applies to that one turn
+only; it is not saved for later turns.
 Use `allow_steer=True` without settings to steer a running turn. The receiver
 sees the sender's chat ID. Without steering, both resume calls return
 `BUSY` if the chat is working or has waiting input. Nothing is queued.
@@ -406,7 +408,13 @@ pass a start or resume receipt, a watch entry or a child list item with a
   takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
   The receipt confirms registration only. Collection runs outside the block.
   End the turn when independent work runs out and never sleep or poll to
-  wait. Omit `ref` if unused. An empty string is invalid. The later
+  wait for an ordinary completion notice. A watch stays silent while a helper
+  waits for a permission or an answer. If any helper can ask, sleep with your
+  own shell tool, then call `chat_status` for the running helpers in one block:
+  first after about 30 seconds, then after 2, 5 and 10 minutes, and then every
+  10 minutes. Do not check without sleeping first; each check uses a script
+  block. Without a shell tool, or when no helper can ask, end your turn and
+  wait for the notice. Omit `ref` if unused. An empty string is invalid. The later
   aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
   entry follows the `get_child_turn` shape in request order and adds `title`, the
   child's chat name when it has one, clipped to 120 characters. It carries
@@ -601,7 +609,7 @@ Each step sends all prior answers to the executor again. Sixteen near-64 KiB
 answers can transfer about 8.5 MiB before escaping. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `chat_data` only after checking the returned data.
-The private dictionary commits on success. Prior effects survive later errors.
+Prior effects survive later errors.
 
 Between new input a chat can run 25 script blocks, including reading calls.
 One script block counts as one command regardless of how many host calls it

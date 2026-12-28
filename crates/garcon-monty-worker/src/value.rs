@@ -176,8 +176,10 @@ pub(crate) fn request(
     let receiver = string(2).ok().map(str::to_owned);
     let method = match (p, string(0)?) {
         (Profile::Interactive, "script") => {
-            let saved =
-                data(a.arg(4).ok_or(bad)?, limit(p), false).map_err(|_| Code::InvalidChatData)?;
+            let saved = data(a.arg(4).ok_or(bad)?, limit(p), false).map_err(|failure| Failure {
+                code: Code::InvalidChatData,
+                detail: failure.detail,
+            })?;
             Method::Script {
                 name,
                 chat_data: (!saved.is_null()).then_some(saved),

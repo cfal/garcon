@@ -62,9 +62,11 @@ fn user_message(at: &str, content: &str) -> UserMessage {
 fn preamble(at: &str, id: String, title: String, content: String) -> Preamble {
     Preamble {
         id,
+        kind: garcon_contract::preambles::PreambleKind::Text,
         created_at: at.into(),
         updated_at: at.into(),
         definition: PreambleDefinition {
+            text_error: None,
             script: None,
             enabled: true,
             title,

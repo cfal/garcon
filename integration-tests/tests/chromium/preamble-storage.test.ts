@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
-import type { Locator, Page } from 'playwright';
+import type { Locator } from 'playwright';
 import type { PreambleDataResponse, PreambleDataValue } from '../../../contract/preamble-data.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
+import { openPreambles, setViewport } from '../../support/preamble-dialog.js';
 import { withTimeout } from '../../support/deferred.js';
 import { completeScript, prepareScriptWorkspace, workflowDecision } from '../../support/garcon-script.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
@@ -31,16 +32,6 @@ async function createPreambles({ integration: { client } }: ChromiumFixture): Pr
     expectedRevision: first.snapshot.revision, preamble: { ...definition, title: 'Team', script },
   });
   return snapshot.preambles.find(({ title }) => title === 'Team')!.id;
-}
-
-async function openPreambles(page: Page, baseUrl: string, phone: boolean): Promise<Locator> {
-  await page.goto(baseUrl);
-  if (phone) await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  await page.getByRole('button', { name: 'More actions' }).first().click();
-  await page.getByRole('menuitem', { name: 'Preambles', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Preambles', exact: true });
-  await dialog.getByRole('heading', { name: 'Team', exact: true }).waitFor();
-  return dialog;
 }
 
 async function expectFits(target: Locator, width: number): Promise<void> {
@@ -91,14 +82,11 @@ for (const viewport of viewports) {
       const { client } = integration;
       const id = await createPreambles(fixture);
       const { chatId, set } = await writeEntries(integration, id);
-      if (viewport.touch) {
-        const cdp = await fixture.context.newCDPSession(page);
-        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      }
-      await page.setViewportSize(viewport);
+      await setViewport(page, await fixture.context.newCDPSession(page), viewport);
 
       markPhase('opening the stored data from both places');
-      const manager = await openPreambles(page, integration.garcon.baseUrl, viewport.touch);
+      const { dialog: manager } = await openPreambles(page, integration.garcon.baseUrl);
+      await manager.getByRole('heading', { name: 'Team', exact: true }).waitFor();
       const row = manager.locator('[data-slot="preamble-row"]').filter({ hasText: 'Team' });
       await expectFits(row, viewport.width);
       expect(await manager.getByRole('button', { name: 'Stored data of Notes' }).count()).toBe(0);
@@ -117,7 +105,7 @@ for (const viewport of viewports) {
 
       markPhase('adding a key');
       await storage.getByRole('button', { name: 'Add key' }).click();
-      await storage.getByRole('textbox', { name: 'Key' }).fill('limit');
+      await storage.getByRole('textbox', { name: 'Key' }).fill('item  limit');
       await storage.getByRole('radio', { name: 'JSON' }).check();
       const value = storage.getByRole('textbox', { name: 'Value', exact: true });
       await value.fill('9007199254740993');
@@ -148,13 +136,16 @@ for (const viewport of viewports) {
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit models');
       const saved = await client.post<PreambleDataResponse>(dataRoute, { id });
       if (saved.state !== 'ready') throw new Error(saved.error);
-      expect(saved.entries.find(({ key }) => key === 'limit')?.value).toEqual({ type: 'json', text: '9007199254740993' });
+      expect(saved.entries.find(({ key }) => key === 'item  limit')?.value).toEqual({ type: 'json', text: '9007199254740993' });
       expect(JSON.parse(saved.entries.find(({ key }) => key === 'models')!.value.text)).toEqual({ review: 'mine' });
 
       markPhase('deleting a key');
-      const edit = storage.getByRole('button', { name: 'Edit limit' });
-      await storage.getByRole('button', { name: 'Delete limit' }).click();
-      await page.getByRole('dialog', { name: 'Delete Key' }).getByRole('button', { name: 'Delete key' }).click();
+      expect(await storage.innerText()).toContain('item  limit');
+      const edit = storage.getByRole('button', { name: 'Edit item limit' });
+      await storage.getByRole('button', { name: 'Delete item limit' }).click();
+      const confirmation = page.getByRole('dialog', { name: 'Delete Key' });
+      expect(await confirmation.innerText()).toContain('item  limit');
+      await confirmation.getByRole('button', { name: 'Delete key' }).click();
       await edit.waitFor({ state: 'detached' });
 
       markPhase('opening the chat that made an entry');
@@ -163,7 +154,7 @@ for (const viewport of viewports) {
       await manager.waitFor({ state: 'detached' });
 
       markPhase('clearing everything');
-      const again = await openPreambles(page, integration.garcon.baseUrl, viewport.touch);
+      const { dialog: again } = await openPreambles(page, integration.garcon.baseUrl);
       await again.getByRole('button', { name: 'Stored data of Team' }).click();
       await storage.getByRole('button', { name: 'Clear everything' }).click();
       await page.getByRole('dialog', { name: 'Clear Stored Data' })

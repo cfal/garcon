@@ -783,7 +783,7 @@ async fn authorization_reports_exact_policy_denial_causes() {
 #[tokio::test]
 async fn preamble_writes_never_grant_a_session_and_only_bypass_allow_runs_unattended() {
     for rule in [Value::Allow, Value::Ask] {
-        for mode in [ScriptApprovalMode::Policy, ScriptApprovalMode::Once] {
+        for mode in [ScriptApprovalMode::Policy, ScriptApprovalMode::Ask] {
             for profile in [
                 ScriptTurnProfile::Interactive,
                 ScriptTurnProfile::Unattended,

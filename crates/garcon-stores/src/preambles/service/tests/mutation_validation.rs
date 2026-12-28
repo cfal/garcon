@@ -70,9 +70,16 @@ fn rule(path: &str, nested: bool) -> Value {
 }
 
 fn entry(index: u64, input: &Value) -> Preamble {
+    let definition = normalize_preamble_definition_input(input).unwrap();
+    let kind = if definition.script.is_some() {
+        garcon_contract::preambles::PreambleKind::Script
+    } else {
+        garcon_contract::preambles::PreambleKind::Text
+    };
     Preamble {
         id: id(index),
-        definition: normalize_preamble_definition_input(input).unwrap(),
+        kind,
+        definition,
         created_at: "2026-09-03T10:00:00.000Z".into(),
         updated_at: "2026-09-03T10:00:00.000Z".into(),
     }

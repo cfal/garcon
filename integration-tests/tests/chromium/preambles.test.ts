@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { Buffer } from 'node:buffer';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CDPSession, Locator, Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import type { CompleteChatHistoryResponse } from '../../../contract/chat-view.js';
 import type {
   PreambleDefinitionInput,
@@ -10,15 +10,9 @@ import type {
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
 import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
+import { openPreambles, setViewport, waitForDialogAnimations, type ViewportScenario } from '../../support/preamble-dialog.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-
-interface ViewportScenario {
-  name: string;
-  width: number;
-  height: number;
-  touch: boolean;
-}
 
 type PreambleBrowserScope = typeof globalThis & {
   __preambleComposer?: HTMLTextAreaElement;
@@ -46,51 +40,6 @@ const preambles = [
     content: 'SYNTHETIC_CHROMIUM_PREAMBLE_BODY_THREE',
   },
 ] as const;
-
-async function setViewport(page: Page, cdp: CDPSession, scenario: ViewportScenario): Promise<void> {
-  if (scenario.touch) {
-    await cdp.send('Emulation.setTouchEmulationEnabled', {
-      enabled: true,
-      maxTouchPoints: 1,
-    });
-  }
-  await page.setViewportSize({
-    width: scenario.width,
-    height: scenario.height,
-  });
-  expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(!scenario.touch);
-}
-
-async function waitForDialogAnimations(dialog: Locator): Promise<void> {
-  await dialog.evaluate(async (element) => {
-    await Promise.all(
-      element
-        .getAnimations({ subtree: true })
-        .map((animation) => animation.finished.catch(() => undefined)),
-    );
-  });
-}
-
-async function openPreambles(
-  page: Page,
-  baseUrl: string,
-): Promise<{
-  trigger: Locator;
-  dialog: Locator;
-}> {
-  const response = await page.goto(baseUrl);
-  if (!response?.ok()) throw new Error(`SPA navigation failed with ${String(response?.status())}.`);
-  const trigger = page.getByRole('button', { name: 'More actions' }).first();
-  if (await page.evaluate(() => matchMedia('(max-width: 768px)').matches)) {
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-  }
-  await trigger.click();
-  await page.getByRole('menuitem', { name: 'Preambles', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Preambles', exact: true });
-  await dialog.waitFor();
-  await waitForDialogAnimations(dialog);
-  return { trigger, dialog };
-}
 
 async function dialogLayout(dialog: Locator, fieldNames: readonly string[] = []) {
   return dialog.evaluate((element, names) => {
@@ -502,6 +451,64 @@ describe('Chromium preambles', () => {
         fixture.assertNoBrowserErrors();
       });
     }
+  });
+
+  test('restores built-in preambles at desktop and phone widths', async () => {
+    await withChromiumFixture('restore-built-in-preambles', async (fixture, markPhase) => {
+      const cdp = await fixture.context.newCDPSession(fixture.page);
+      for (const scenario of [viewportScenarios[0], viewportScenarios[2]]) {
+        if (!scenario) throw new Error('Missing restore viewport scenario.');
+        markPhase(`restoring built-ins at ${scenario.name}`);
+        const catalog = await fixture.integration.client.get<PreamblesSnapshot>('/api/v1/preambles');
+        const deleted = catalog.preambles.find(({ title }) => title === 'Script: garcon-captain');
+        const edited = catalog.preambles.find(({ title }) => title === 'Script: garcon-agent');
+        if (!deleted || !edited?.script) throw new Error('Missing shipped restore fixtures.');
+        const removed = await fixture.integration.client.delete<PreamblesMutationResponse>(
+          '/api/v1/preambles',
+          { expectedRevision: catalog.revision, id: deleted.id },
+        );
+        await fixture.integration.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: removed.snapshot.revision,
+          id: edited.id,
+          preamble: {
+            enabled: edited.enabled,
+            title: 'Custom browser edit',
+            content: '',
+            script: edited.script,
+            scope: edited.scope,
+            agentIds: edited.agentIds,
+            tagFilter: edited.tagFilter,
+          },
+        });
+        await setViewport(fixture.page, cdp, scenario);
+        const { dialog: manager } = await openPreambles(fixture.page, fixture.integration.garcon.baseUrl);
+        await manager.getByRole('button', { name: 'Restore built-in preambles' }).click();
+        const restore = fixture.page.getByRole('dialog', {
+          name: 'Restore built-in preambles', exact: true,
+        });
+        await restore.waitFor();
+        await waitForDialogAnimations(restore);
+        const boxes = await restore.getByRole('checkbox').evaluateAll(
+          (inputs) => inputs.map((input) => (input as HTMLInputElement).checked),
+        );
+        expect(boxes).toEqual([true, false]);
+        await restore.getByRole('checkbox').nth(1).click();
+        const bounds = await restore.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        });
+        await restore.getByRole('button', { name: 'Restore selected' }).click();
+        await restore.waitFor({ state: 'detached' });
+        await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
+        expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(13);
+        expect(bounds.left).toBeGreaterThanOrEqual(-1);
+        expect(bounds.top).toBeGreaterThanOrEqual(-1);
+        expect(bounds.right).toBeLessThanOrEqual(scenario.width + 1);
+        expect(bounds.bottom).toBeLessThanOrEqual(scenario.height + 1);
+        expect(await fixture.page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
+          .toBeLessThanOrEqual(1);
+      }
+    });
   });
 
   test('preserves the active composer during a background application and wraps the notice narrowly', async () => {

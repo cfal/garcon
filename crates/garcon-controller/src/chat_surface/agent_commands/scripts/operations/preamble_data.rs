@@ -1,7 +1,10 @@
 use super::*;
 use garcon_contract::script::ScriptValue;
 use garcon_stores::error::StoreError;
-use garcon_stores::preambles::{errors::preamble_refusal, store::data::DataChange};
+use garcon_stores::preambles::{
+    errors::preamble_refusal,
+    store::data::{DataChange, write_uncertain},
+};
 
 fn display(value: Option<&ScriptValue>) -> Result<String, serde_json::Error> {
     let Some(value) = value else {
@@ -30,13 +33,7 @@ fn write_failure(
     index: u32,
     function: &str,
 ) -> (ScriptEffectStatus, ScriptResultError) {
-    let unknown = match &cause {
-        StoreError::Join(_) => true,
-        StoreError::Write(error) => {
-            matches!(error.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(write) if write.renamed)
-        }
-        _ => false,
-    };
+    let unknown = write_uncertain(&cause);
     let cause: Box<dyn std::error::Error> = cause.into();
     if unknown {
         return (
@@ -61,12 +58,36 @@ fn write_failure(
     (ScriptEffectStatus::Rejected, failure)
 }
 
-fn approval_mode(sender: &MessageSender) -> ScriptApprovalMode {
+fn approval_mode(
+    sender: &MessageSender,
+    profile: ScriptTurnProfile,
+) -> Result<ScriptApprovalMode, ScriptPolicyError> {
     if sender.comparison_mode == PermissionMode::BypassPermissions {
-        ScriptApprovalMode::Policy
+        Ok(ScriptApprovalMode::Policy)
+    } else if profile == ScriptTurnProfile::Interactive {
+        Ok(ScriptApprovalMode::Ask)
     } else {
-        ScriptApprovalMode::Once
+        Err(ScriptPolicyError::PermissionDenied(Some(
+            DenialCause::TurnProfile,
+        )))
     }
+}
+
+fn current_title(
+    scope: &Scope,
+    origin: &ScriptInvocationOrigin,
+    id: &str,
+) -> Result<String, String> {
+    let library = origin
+        .libraries
+        .as_ref()
+        .and_then(|libraries| libraries.iter().find(|library| library.id == id))
+        .ok_or("The preamble is no longer selected.")?;
+    scope
+        .preambles
+        .data_access(library)?
+        .map(|access| access.title)
+        .ok_or_else(|| "The preamble no longer uses stored data.".into())
 }
 
 impl Operations {
@@ -87,15 +108,29 @@ impl Operations {
             )
         };
         let snapshot = request.preamble.ok_or_else(refuse)?;
-        let expected = snapshot.values.get(key);
+        let expected = snapshot.current_values.get(key);
         let rules = vec![ScriptPermissionKey::PreambleData];
         let source = self.preflight(request, &rules)?;
-        let current = self
-            .scope
-            .preambles
-            .preamble_values(id)
-            .await
-            .map_err(|cause| write_failure(cause, request.index, function).1)?;
+        let sender = MessageSender::capture(&self.scope, &source.chat_id).ok_or_else(refuse)?;
+        let mode = approval_mode(&sender, source.profile).map_err(|cause| {
+            let failure = policy_error(request.index, function, cause);
+            record_denial(request, &failure, cause);
+            failure
+        })?;
+        let current = self.scope.preambles.preamble_values(id).await;
+        self.check_request(request)?;
+        if MessageSender::capture(&self.scope, &source.chat_id).as_ref() != Some(&sender) {
+            return Err(refuse());
+        }
+        let title = self.preamble_title(request, id)?;
+        let current = current.map_err(|_| {
+            error(
+                request.index,
+                function,
+                "PREAMBLE_DATA_UNAVAILABLE",
+                &format!("Cannot read data for preamble {title:?}. Check it in Settings."),
+            )
+        })?;
         if current.get(key) != expected {
             return Err(error(
                 request.index,
@@ -104,16 +139,16 @@ impl Operations {
                 &format!("Preamble key {key:?} changed."),
             ));
         }
-        let sender = MessageSender::capture(&self.scope, &source.chat_id).ok_or_else(refuse)?;
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
             rules,
-            exact_digest: digest(&(&request.call, expected, &sender)).map_err(|_| refuse())?,
+            exact_digest: digest(&(&request.call, expected, &sender, &title))
+                .map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
                 workflow: None,
-                summary: format!("Change data for {} across all chats", snapshot.title),
+                summary: format!("Change data for {title} across all chats"),
                 details: vec![
                     format!(
                         "Key: {}",
@@ -125,23 +160,16 @@ impl Operations {
             },
         };
         let permit = self
-            .ask_with_mode(request, &source, &operation, approval_mode(&sender))
+            .authorize_and_save_chat_data(request, &source, &operation, mode)
             .await?;
         self.check_request(request)?;
         let disclosure = self.recheck_approval(request, permit, &operation)?;
-        if let Some(library) = request
-            .invocation
-            .origin
-            .libraries
-            .as_ref()
-            .and_then(|libraries| libraries.iter().find(|library| library.id == id))
-            && let Err(message) = self.scope.preambles.data_access(library)
-        {
+        if self.preamble_title(request, id)? != title {
             return Err(error(
                 request.index,
                 function,
                 "PREAMBLE_DATA_CHANGED",
-                &message,
+                "The preamble was renamed. Check completed effects before retrying.",
             ));
         }
         let change = DataChange::Write {
@@ -150,7 +178,7 @@ impl Operations {
             expected: expected.cloned(),
             chat_id: Some(source.chat_id),
         };
-        let guard = self.preamble_guard(request, sender, disclosure.clone(), id.to_owned());
+        let guard = self.preamble_guard(request, sender, disclosure.clone(), id.to_owned(), title);
         let (status, answer) = match self
             .scope
             .preambles
@@ -179,19 +207,34 @@ impl Operations {
         })
     }
 
+    fn preamble_title(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        id: &str,
+    ) -> Result<String, ScriptResultError> {
+        current_title(&self.scope, &request.invocation.origin, id).map_err(|message| {
+            error(
+                request.index,
+                function_name(&request.call),
+                "PREAMBLE_DATA_CHANGED",
+                &message,
+            )
+        })
+    }
+
     fn preamble_guard(
         &self,
         request: &ScriptHostRequest<'_>,
         sender: MessageSender,
         disclosure: ScriptDisclosureGuard,
         id: String,
+        title: String,
     ) -> ScriptDisclosureGuard {
         let scope = self.scope.clone();
         let signal = request.signal.clone();
         let deadline = request.budget.deadline();
         let prior = request.prior_disclosure.clone();
         let origin = request.invocation.origin.clone();
-        let setting = matches!(request.call, ScriptCall::SetPreambleData { .. });
         Rc::new(move || {
             !signal.is_cancelled()
                 && Instant::now() < deadline
@@ -199,13 +242,7 @@ impl Operations {
                 && disclosure()
                 && scope.is_current(&origin)
                 && MessageSender::capture(&scope, &sender.chat_id).as_ref() == Some(&sender)
-                && origin.libraries.as_ref().is_some_and(|libraries| {
-                    libraries
-                        .iter()
-                        .find(|library| library.id == id)
-                        .and_then(|library| scope.preambles.data_access(library).ok().flatten())
-                        .is_some_and(|access| if setting { access.sets } else { access.deletes })
-                })
+                && current_title(&scope, &origin, &id).is_ok_and(|current| current == title)
         })
     }
 }
@@ -215,20 +252,40 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_lost_write_join_is_unknown_and_io_before_rename_is_rejected() {
+    async fn atomic_write_status_depends_on_whether_the_rename_finished() {
+        use garcon_base::json_file_store::{
+            FileAccess, JsonFileStore,
+            testing::{fail_directory_sync, hold_rename},
+        };
         let task = tokio::spawn(std::future::pending::<()>());
         task.abort();
         let (status, failure) =
             write_failure(task.await.unwrap_err().into(), 0, "set_preamble_data");
         assert_eq!(status, ScriptEffectStatus::Unknown);
         assert_eq!(failure.code, "PREAMBLE_DATA_UNKNOWN");
-        let (status, failure) = write_failure(
-            std::io::Error::other("synthetic").into(),
-            0,
-            "set_preamble_data",
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("data.json");
+        let files = JsonFileStore::default();
+        let write = || files.write_file_atomic(&path, b"{}", FileAccess::OwnerOnly);
+        let gate = hold_rename(&path, 0);
+        let (result, ()) = tokio::join!(write(), async {
+            gate.entered.await.unwrap();
+            gate.release
+                .send(Err(std::io::Error::other("synthetic")))
+                .unwrap();
+        });
+        let (status, failure) = write_failure(result.unwrap_err().into(), 0, "set_preamble_data");
+        assert_eq!(
+            (status, failure.code.as_str()),
+            (ScriptEffectStatus::Rejected, "PREAMBLE_DATA_WRITE_FAILED")
         );
-        assert_eq!(status, ScriptEffectStatus::Rejected);
-        assert_eq!(failure.code, "PREAMBLE_DATA_WRITE_FAILED");
+        let _fault = fail_directory_sync(root.path());
+        let (status, failure) =
+            write_failure(write().await.unwrap_err().into(), 0, "set_preamble_data");
+        assert_eq!(
+            (status, failure.code.as_str()),
+            (ScriptEffectStatus::Unknown, "PREAMBLE_DATA_UNKNOWN")
+        );
     }
 
     #[test]
@@ -245,13 +302,13 @@ mod tests {
         use PermissionMode::*;
         use garcon_contract::agents::DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID;
         for (agent, mode, expected) in [
-            ("claude", Default, ScriptApprovalMode::Once),
-            ("claude", Plan, ScriptApprovalMode::Once),
+            ("claude", Default, ScriptApprovalMode::Ask),
+            ("claude", Plan, ScriptApprovalMode::Ask),
             ("claude", BypassPermissions, ScriptApprovalMode::Policy),
             (
                 DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,
                 BypassPermissions,
-                ScriptApprovalMode::Once,
+                ScriptApprovalMode::Ask,
             ),
         ] {
             let sender = MessageSender {
@@ -260,7 +317,21 @@ mod tests {
                 permission_mode: mode,
                 comparison_mode: comparison_mode(agent, mode),
             };
-            assert_eq!(approval_mode(&sender), expected);
+            assert_eq!(
+                approval_mode(&sender, ScriptTurnProfile::Interactive).unwrap(),
+                expected
+            );
+            let unattended = approval_mode(&sender, ScriptTurnProfile::Unattended);
+            if expected == ScriptApprovalMode::Policy {
+                assert_eq!(unattended.unwrap(), expected);
+            } else {
+                assert!(matches!(
+                    unattended,
+                    Err(ScriptPolicyError::PermissionDenied(Some(
+                        DenialCause::TurnProfile
+                    )))
+                ));
+            }
         }
     }
 }

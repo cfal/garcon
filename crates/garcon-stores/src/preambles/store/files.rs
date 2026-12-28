@@ -8,14 +8,27 @@ use sha2::{Digest, Sha256};
 use std::{io, path::PathBuf};
 
 fn source(entry: &Preamble) -> (&'static str, &str) {
-    match &entry.definition.script {
-        Some(script) => ("script", script),
-        None => ("text", &entry.definition.content),
+    match entry.kind {
+        PreambleKind::Text => ("text", &entry.definition.content),
+        PreambleKind::Script => match &entry.definition.script {
+            Some(script) => ("script", script),
+            None => ("script", ""),
+        },
+        PreambleKind::BuiltIn => ("built-in", ""),
     }
 }
 
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+impl PreamblesFile {
+    fn stored_hash(&self, entry: &Preamble) -> String {
+        self.broken
+            .get(&entry.id)
+            .cloned()
+            .unwrap_or_else(|| hash(source(entry).1))
+    }
 }
 
 pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
@@ -29,13 +42,9 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
         let fields = row.as_object_mut().ok_or("Invalid serialized preamble")?;
         fields.shift_remove("content");
         fields.shift_remove("script");
-        let (kind, text) = source(entry);
+        let (kind, _) = source(entry);
         fields.insert("kind".into(), kind.into());
-        if let Some(issue) = file.broken.get(&entry.id) {
-            fields.insert("sha256".into(), issue.digest.clone().into());
-        } else {
-            fields.insert("sha256".into(), hash(text).into());
-        }
+        fields.insert("sha256".into(), file.stored_hash(entry).into());
     }
     Ok(serialize_pretty_json_bytes(&value)?)
 }
@@ -59,20 +68,10 @@ async fn regular(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn directory_type(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return false;
-        }
-    }
-    meta.is_dir()
-}
-
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
+    let mut created = false;
     match metadata(path).await? {
-        Some(m) if directory_type(&m) => {}
+        Some(m) if private_file::is_directory(&m) => {}
         Some(_) => {
             return Err(io::Error::other(format!(
                 "Expected a directory at {}",
@@ -80,9 +79,12 @@ async fn directory(path: &Path, create: bool) -> io::Result<bool> {
             )));
         }
         None if !create => return Ok(false),
-        None => private_file::async_directory_builder().create(path).await?,
+        None => {
+            private_file::async_directory_builder().create(path).await?;
+            created = true;
+        }
     }
-    if create {
+    if created {
         OwnerOnly::Directory.restrict_async(path).await?;
         sync_directory(containing_dir(path)).await?;
     }
@@ -117,14 +119,24 @@ fn owned_file(name: &str) -> bool {
     if names.contains(&name) {
         return true;
     }
-    let Some(stem) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) else {
-        return false;
-    };
-    let mut parts = stem.rsplitn(3, '.');
-    let (Some(id), Some(pid), Some(base)) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
-    };
-    names.contains(&base) && pid.parse::<u32>().is_ok() && uuid::Uuid::parse_str(id).is_ok()
+    garcon_base::json_file_store::temporary_file_base(name)
+        .is_some_and(|base| names.contains(&base))
+}
+
+fn owned_body_file(name: &str) -> bool {
+    name != "data.json" && !name.ends_with(".data.json.tmp") && owned_file(name)
+}
+
+async fn remove_bodies(path: &Path, id: &str) -> io::Result<()> {
+    if let Some(dir) = folder(path, id, false).await? {
+        let mut entries = fs::read_dir(&dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            if owned_body_file(&entry.file_name().to_string_lossy()) {
+                remove(&entry.path()).await.unwrap_or_else(warn);
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn retire(path: &Path, id: &str) -> io::Result<()> {
@@ -178,11 +190,12 @@ async fn stage(
     staged: &mut Vec<(Body, bool)>,
 ) -> Result<()> {
     for entry in &after.preambles {
+        if entry.kind == PreambleKind::BuiltIn {
+            continue;
+        }
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
-        if old.map(source) == Some((kind, text))
-            && (!text.is_empty() || after.broken.contains_key(&entry.id))
-        {
+        if old.map(source) == Some((kind, text)) {
             continue;
         }
         let dir = folder(path, &entry.id, true)
@@ -199,10 +212,7 @@ async fn stage(
             }
         } else if let Some(previous) = old {
             if regular(&body.pending).await? {
-                let digest = before
-                    .broken
-                    .get(&entry.id)
-                    .map_or_else(|| hash(source(previous).1), |issue| issue.digest.clone());
+                let digest = before.stored_hash(previous);
                 if let recovery::Resolution::Finish(_) = body.resolve(&digest).await? {
                     body.finish().await?;
                 }
@@ -255,7 +265,16 @@ pub(super) async fn commit(
                 .unwrap_or_else(warn);
         }
     }
-    for id in &after.retired_preamble_ids[before.retired_preamble_ids.len()..] {
+    for entry in &after.preambles {
+        if entry.kind == PreambleKind::BuiltIn {
+            remove_bodies(path, &entry.id).await.unwrap_or_else(warn);
+        }
+    }
+    for id in after
+        .retired_preamble_ids
+        .iter()
+        .filter(|id| !before.retired_preamble_ids.contains(id))
+    {
         retire(path, id).await.unwrap_or_else(warn);
     }
     Ok(())
@@ -294,31 +313,22 @@ async fn read(path: &Path) -> io::Result<Loaded> {
 }
 
 mod recovery;
-pub(super) use recovery::{Broken, inspect, restore};
+pub(super) use recovery::{inspect, restore};
 
 async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
-    if regular(path).await? {
-        if fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes {
-            return Err(format!(
-                "Cannot convert preambles.json because {} has different contents",
-                path.display()
-            )
-            .into());
-        }
-        OwnerOnly::File.restrict_async(path).await?;
-        fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .await?
-            .sync_all()
-            .await?;
-        sync_directory(containing_dir(path)).await?;
-    } else {
-        writer
-            .write_bytes(path, bytes)
-            .await
-            .map_err(|failure| failure.cause)?;
+    if regular(path).await?
+        && (fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes)
+    {
+        return Err(format!(
+            "Cannot convert preambles.json because {} has different contents",
+            path.display()
+        )
+        .into());
     }
+    writer
+        .write_bytes(path, bytes)
+        .await
+        .map_err(|failure| failure.cause)?;
     Ok(())
 }
 

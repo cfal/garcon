@@ -15,7 +15,7 @@ describe('PreambleStorageState', () => {
 	beforeEach(async () => {
 		server = new PreambleDataFake();
 		server.entries = [dataEntry('greeting', text('Hello')), dataEntry('limit', json('1'))];
-		storage = new PreambleStorageState(ID, server);
+		storage = new PreambleStorageState(ID);
 		await storage.load();
 	});
 
@@ -126,24 +126,24 @@ describe('PreambleStorageState', () => {
 	it('asks again before it deletes a value that changed', async () => {
 		storage.askDelete(storage.entries[0]);
 		server.put(dataEntry('greeting', text('From a chat')));
-		await storage.confirmDelete();
+		await storage.confirm();
 		expect(storage.confirmError).toContain('From a chat');
 		expect(server.entries).toHaveLength(2);
 
-		await storage.confirmDelete();
-		expect(storage.deleteTarget).toBeNull();
+		await storage.confirm();
+		expect(storage.confirmation).toBeNull();
 		expect(server.entries.map(({ key }) => key)).toEqual(['limit']);
 	});
 
 	it('asks again before it clears data that changed', async () => {
 		storage.askClear();
 		server.put(dataEntry('new', text('From a chat')));
-		await storage.confirmClear();
+		await storage.confirm();
 		expect(storage.confirmError).toBeTruthy();
 		expect(server.entries).toHaveLength(3);
 
-		await storage.confirmClear();
-		expect(storage.clearTarget).toBeNull();
+		await storage.confirm();
+		expect(storage.confirmation).toBeNull();
 		expect(storage.entries).toEqual([]);
 	});
 
@@ -151,7 +151,7 @@ describe('PreambleStorageState', () => {
 		server.unreadable = 'Unknown version 9';
 		await storage.load();
 		storage.askClear();
-		await storage.confirmClear();
+		await storage.confirm();
 		expect(server.clear).toHaveBeenCalledWith({ id: ID, expectedRevision: null });
 		expect(storage.data).toMatchObject({ state: 'ready', entries: [] });
 	});

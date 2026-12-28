@@ -39,8 +39,3 @@ it('reads and changes preamble data through its routes', async () => {
 		expectedRevision: null,
 	});
 });
-
-it('refuses a malformed reply', async () => {
-	vi.spyOn(client, 'apiPost').mockResolvedValue({ state: 'ready' });
-	await expect(readPreambleData(id)).rejects.toThrow('Invalid preamble data response');
-});

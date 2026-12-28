@@ -72,7 +72,9 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
             .clone()
             .map(|arg| arg.parameter.name.as_str())
             .collect();
-        assert_eq!(positional, function.positional_parameters(), "{name}");
+        if function != ScriptFunction::GetPreambleData || !positional.is_empty() {
+            assert_eq!(positional, function.positional_parameters(), "{name}");
+        }
         let required: Vec<_> = args
             .by_ref()
             .take(function.required_parameters().len())
@@ -137,7 +139,10 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
         ) && supplied.contains("to_file")
             && !supplied.contains("cursor")
             && !supplied.contains("limit_bytes");
-        let expected = usize::from(function.accepts_fields(&fields))
+        let missing_key = function == ScriptFunction::GetPreambleData
+            && supplied.contains("default")
+            && !supplied.contains("key");
+        let expected = usize::from(function.accepts_fields(&fields) && !missing_key)
             + usize::from(steering_only || export_file);
         assert_eq!(matches, expected, "{name} {supplied:?}");
     }

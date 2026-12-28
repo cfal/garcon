@@ -23,6 +23,7 @@ fn entries() -> Vec<Preamble> {
     text.definition.content = "  café\r\nline two\n".into();
     let mut script = preamble(REMOTE);
     script.definition.content.clear();
+    script.kind = garcon_contract::preambles::PreambleKind::Script;
     script.definition.script = Some(garcon_contract::preambles::ScriptSource::stored(
         "obsolete()\n",
     ));
@@ -96,7 +97,9 @@ async fn conversion_refuses_conflicting_files() {
             .await
             .unwrap();
         fs::write(&conflict, "different").await.unwrap();
-        assert!(PreambleStore::open(root.path()).await.is_err());
+        let store = PreambleStore::open(root.path()).await.unwrap();
+        assert_eq!(store.snapshot().preambles, entries());
+        assert!(store.read_only_reason().unwrap().contains(name));
         assert_eq!(fs::read(path).await.unwrap(), bytes);
         assert_eq!(fs::read(conflict).await.unwrap(), b"different");
     }
@@ -105,40 +108,38 @@ async fn conversion_refuses_conflicting_files() {
 #[tokio::test]
 async fn failed_directory_flush_leaves_conversion_repeatable() {
     use garcon_base::json_file_store::testing::fail_next_directory_sync;
-    LocalSet::new()
-        .run_until(async {
-            for name in [
-                String::new(),
-                "preambles".into(),
-                format!("preambles/{LOCAL}"),
-                format!("preambles/{REMOTE}"),
-            ] {
-                let root = tempfile::tempdir().unwrap();
-                let catalog = root.path().join("preambles.json");
-                let raw =
-                    serde_json::to_vec(&json!({"version":1,"revision":19,"preambles":entries()}))
-                        .unwrap();
-                fs::write(&catalog, &raw).await.unwrap();
-                let failure = fail_next_directory_sync(&root.path().join(name));
-                let store = PreambleStore::open(root.path()).await.unwrap();
-                assert_eq!(store.snapshot().preambles, entries());
-                let error = store
-                    .remove(LOCAL.into(), 0, no_references())
-                    .await
-                    .unwrap_err()
-                    .to_string();
-                assert!(
-                    error.contains("convert") && error.contains("preambles.json"),
-                    "{error}"
-                );
-                drop(failure);
-                assert_eq!(fs::read(catalog).await.unwrap(), raw);
-                let restored = PreambleStore::open(root.path()).await.unwrap();
-                assert_eq!(restored.revision(), 19);
-                assert_eq!(restored.snapshot().preambles, entries());
-            }
-        })
-        .await;
+    run_local(async {
+        for name in [
+            String::new(),
+            "preambles".into(),
+            format!("preambles/{LOCAL}"),
+            format!("preambles/{REMOTE}"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let catalog = root.path().join("preambles.json");
+            let raw = serde_json::to_vec(&json!({"version":1,"revision":19,"preambles":entries()}))
+                .unwrap();
+            fs::write(&catalog, &raw).await.unwrap();
+            let failure = fail_next_directory_sync(&root.path().join(name));
+            let store = PreambleStore::open(root.path()).await.unwrap();
+            assert_eq!(store.snapshot().preambles, entries());
+            let error = store
+                .remove(LOCAL.into(), 0, no_references())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("convert") && error.contains("preambles.json"),
+                "{error}"
+            );
+            drop(failure);
+            assert_eq!(fs::read(catalog).await.unwrap(), raw);
+            let restored = PreambleStore::open(root.path()).await.unwrap();
+            assert_eq!(restored.revision(), 19);
+            assert_eq!(restored.snapshot().preambles, entries());
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -154,6 +155,7 @@ async fn converts_full_catalog_with_maximum_length_text() {
         })
         .collect();
     rows[0].definition.content.clear();
+    rows[0].kind = garcon_contract::preambles::PreambleKind::Script;
     rows[0].definition.script = Some(
         "preamble(name='Test', groups={'default': {'guidance': 'Hello'}})\n"
             .parse()

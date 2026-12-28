@@ -1174,8 +1174,7 @@ pub(super) fn compile(
     code.push_str(match p {
         Profile::Inspect => "\nNone",
         Profile::Workflow => "\n_g_finish(await _g_run(), None)",
-        _ if chat_data => "\n    return _g_silent\n_g_finish(_g_entry(), chat_data)",
-        _ => "\n    return _g_silent\n_g_finish(_g_entry(), None)",
+        _ => "\n    return _g_silent\n_g_finish(_g_entry(), _g_saved)",
     });
     Ok((code, offset, columns))
 }

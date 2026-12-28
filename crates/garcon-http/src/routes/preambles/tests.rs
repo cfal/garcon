@@ -18,7 +18,7 @@ use garcon_stores::{
 };
 use http::Request;
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use tokio::{fs, task::LocalSet};
 use url::Url;
 
 use crate::{
@@ -206,6 +206,9 @@ async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations()
         let root = tempfile::tempdir().unwrap();
         let invalidations = Rc::new(RefCell::new(Vec::new()));
         let service = service(root.path(), invalidations.clone()).await;
+        fs::create_dir_all(root.path().join("preambles").join(ID))
+            .await
+            .unwrap();
         let preamble = json!({
             "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
         });
@@ -408,7 +411,16 @@ async fn data_requires_an_explicit_old_value_before_setting_a_key() {
             let (status, empty) = request(&service, Method::DELETE, path, delete).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(empty["entries"], json!([]));
-            let file = root.path().join("preambles").join(ID).join("data.json");
+            let directory = root.path().join("preambles").join(ID);
+            let fault = garcon_base::json_file_store::testing::fail_directory_sync(&directory);
+            let (status, uncertain) = request(&service, Method::PUT, path, set.clone()).await;
+            drop(fault);
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(uncertain["errorCode"], "PREAMBLE_DATA_CHANGED");
+            assert_eq!(uncertain["error"], "The data may have been saved. Read it again.");
+            let (_, saved) = request(&service, Method::POST, path, json!({"id":ID})).await;
+            assert_eq!(saved["entries"][0]["value"], set["value"]);
+            let file = directory.join("data.json");
             tokio::fs::write(&file, b"invalid").await.unwrap();
             let (_, broken) = request(&service, Method::POST, path, json!({"id":ID})).await;
             assert_eq!(broken["state"], "unreadable");

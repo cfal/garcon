@@ -39,7 +39,9 @@ fn matches_bun_composition_cases() {
                 .enumerate()
                 .map(|(index, entry)| Preamble {
                     id: format!("00000000-0000-4000-8000-{index:012}"),
+                    kind: garcon_contract::preambles::PreambleKind::Text,
                     definition: PreambleDefinition {
+                        text_error: None,
                         enabled: !entry.disabled,
                         title: "Synthetic".into(),
                         snippet_short_name: None,

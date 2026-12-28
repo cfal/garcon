@@ -8,20 +8,7 @@ import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte';
 import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
 import { DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID } from '$shared/agents';
 import PreamblesSectionTestHost from './PreamblesSectionTestHost.svelte';
-
-function globalPreamble(id: string, title: string, content: string): Preamble {
-	return {
-		id,
-		enabled: true,
-		title,
-		content,
-		scope: { type: 'global' },
-		agentIds: [],
-		tagFilter: { mode: 'any', tags: [] },
-		createdAt: '2029-01-01T00:00:00.000Z',
-		updatedAt: '2029-01-01T00:00:00.000Z',
-	};
-}
+import { globalPreamble } from './preamble-fixtures.js';
 
 function projectPreamble(id: string, title: string, content: string): Preamble {
 	return {
@@ -81,6 +68,65 @@ describe('PreamblesSection', () => {
 		});
 	});
 
+	it('shows shipped source with a Built in mark only on built-in rows', async () => {
+		const source = 'preamble(name="Shipped", groups={"default":{"guidance":"Hello"}})';
+		const builtIn = {
+			...globalPreamble('built', 'Script: example', ''),
+			kind: 'built-in' as const,
+			script: source,
+		};
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [builtIn, globalPreamble('custom', 'Custom', 'Custom text')],
+			},
+		});
+
+		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(1);
+		expect(screen.getByText('Built in')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Script: example' }));
+		await waitFor(() => {
+			expect(document.querySelector('.cm-content')?.textContent).toBe(source);
+		});
+	});
+
+	it('restores selected built-ins with deleted ticked and edited unticked by default', async () => {
+		const deleted = { id: 'deleted-id', title: 'Script: deleted', deleted: true };
+		const edited = { id: 'edited-id', title: 'Script: edited', deleted: false };
+		const restored = [
+			{ ...globalPreamble(deleted.id, deleted.title, ''), kind: 'built-in' as const },
+			{ ...globalPreamble(edited.id, edited.title, ''), kind: 'built-in' as const },
+		];
+		const restore = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 2, preambles: restored, restorablePreambles: [] },
+		});
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [globalPreamble(edited.id, 'Custom edit', 'Custom text')],
+				restorablePreambles: [deleted, edited],
+			},
+			deps: { restore },
+		});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Restore built-in preambles' }));
+		const dialog = screen.getByRole('dialog', { name: 'Restore built-in preambles' });
+		const boxes = within(dialog).getAllByRole('checkbox') as HTMLInputElement[];
+		expect(boxes.map((box) => box.checked)).toEqual([true, false]);
+		await fireEvent.click(boxes[1]);
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Restore selected' }));
+
+		expect(restore).toHaveBeenCalledWith({
+			expectedRevision: 1,
+			ids: [deleted.id, edited.id],
+		});
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restore built-in preambles' })).toBeNull());
+		expect(document.querySelectorAll('[data-slot="preamble-built-in"]')).toHaveLength(2);
+		expect((screen.getByRole('button', { name: 'Restore built-in preambles' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.getByText('No deleted or edited built-in preambles to restore.')).toBeTruthy();
+	});
+
 	it('renders singular and plural project path counts', () => {
 		const single = projectPreamble('single-path', 'Single path', 'Single path body.');
 		const multiple: Preamble = {
@@ -113,6 +159,7 @@ describe('PreamblesSection', () => {
 		});
 		expect(screen.getByText('Missing content.txt')).toBeTruthy();
 		expect(screen.getByText('Healthy')).toBeTruthy();
+		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 		expect(automatic[0]?.getAttribute('aria-checked')).toBe('false');
@@ -143,10 +190,12 @@ describe('PreamblesSection', () => {
 			},
 		});
 
-		const errors = document.querySelectorAll('[data-slot="preamble-row-script-error"]');
+		const errors = document.querySelectorAll('[data-slot="preamble-row-error"]');
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		expect(errors[0].textContent).toContain('stays off until you edit it');
+		expect(screen.queryByText('Manual only')).toBeNull();
 		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
 		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 	});
@@ -739,6 +788,7 @@ describe('Python preamble editor', () => {
 			deps: { update },
 		});
 		expect(screen.getByText(reason)).toBeTruthy();
+		expect(screen.queryByText(/stays off until you edit it/)).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
 		const editor = await pythonEditor(original);
 		if (enabled) {

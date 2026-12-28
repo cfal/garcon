@@ -1,20 +1,10 @@
-use garcon_contract::{
-    garcon_workflow_signal::{
-        WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
-        is_signal_name,
-    },
-    script::{
-        SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
-        ScriptFailureDetail, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest,
-        ScriptValue, object_depth_is_valid, script_encode_json, script_fits_encoded,
-    },
+use garcon_contract::script::{
+    SCRIPT_MAX_STEP_BYTES, ScriptStepReply, ScriptStepRequest, script_encode_json,
 };
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_js::json::Opaque;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-
-const MAX_SCRIPT_ERROR_BYTES: usize = 1024;
 
 pub fn evaluator_unavailable(error: &(dyn std::error::Error + 'static)) -> bool {
     error.downcast_ref::<AgentCallError>().is_some_and(|error| {
@@ -60,109 +50,19 @@ pub fn encode_reply(reply: &ScriptStepReply) -> Result<Opaque, InvalidScriptStep
 }
 
 #[derive(Clone, Copy)]
-pub struct ScriptReplyShape<'a> {
-    answered: usize,
-    request: &'a ScriptStepRequest,
-    profile: ReplyProfile,
-}
-
-#[derive(Clone, Copy)]
-enum ReplyProfile {
-    Interactive { chat_data: bool },
-    EmitOnly,
-}
+pub struct ScriptReplyShape<'a>(&'a ScriptStepRequest);
 
 impl<'a> ScriptReplyShape<'a> {
     pub fn for_request(request: &'a ScriptStepRequest) -> Self {
-        Self {
-            answered: request.answers.len(),
-            request,
-            profile: match &request.profile {
-                ScriptProfile::Interactive { chat_data, .. } => ReplyProfile::Interactive {
-                    chat_data: chat_data.is_some(),
-                },
-                ScriptProfile::EmitOnly => ReplyProfile::EmitOnly,
-            },
-        }
+        Self(request)
     }
 
     pub fn decode(self, payload: &Opaque) -> Result<ScriptStepReply, InvalidScriptStep> {
         let reply = decode(payload)?;
-        if !self.accepts(&reply) {
+        if !self.0.accepts(&reply) {
             return Err(InvalidScriptStep);
         }
         Ok(reply)
-    }
-
-    fn accepts(self, reply: &ScriptStepReply) -> bool {
-        match (self.profile, reply) {
-            (
-                _,
-                ScriptStepReply::Failed {
-                    library_id,
-                    line,
-                    message,
-                    detail,
-                    ..
-                },
-            ) => {
-                self.request
-                    .accepts_diagnostic_location(library_id.as_deref(), *line)
-                    && !message.is_empty()
-                    && message.len() <= MAX_SCRIPT_ERROR_BYTES
-                    && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
-            }
-            (
-                ReplyProfile::Interactive {
-                    chat_data: expected,
-                },
-                ScriptStepReply::Need {
-                    index,
-                    call,
-                    chat_data,
-                },
-            ) => {
-                (expected && call.changes_state()) == chat_data.is_some()
-                    && chat_data.as_ref().is_none_or(|data| {
-                        object_depth_is_valid(data)
-                            && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
-                    })
-                    && self.answered < SCRIPT_MAX_CALLS
-                    && *index as usize == self.answered
-                    && call.is_valid()
-            }
-            (
-                ReplyProfile::Interactive {
-                    chat_data: expected,
-                },
-                ScriptStepReply::Done { result, chat_data },
-            ) => {
-                expected == chat_data.is_some()
-                    && chat_data.as_ref().is_none_or(|data| {
-                        object_depth_is_valid(data)
-                            && script_fits_encoded(data, SCRIPT_MAX_VALUE_BYTES)
-                    })
-                    && match result {
-                        ScriptReturn::Value(value) => {
-                            !matches!(value, ScriptValue::Null)
-                                && value.depth_is_valid(0)
-                                && script_fits_encoded(result, SCRIPT_MAX_VALUE_BYTES)
-                        }
-                        ScriptReturn::Silent | ScriptReturn::Null => true,
-                    }
-            }
-            (ReplyProfile::EmitOnly, ScriptStepReply::Emitted { items }) => {
-                items.len() <= WORKFLOW_SIGNALS_PER_MESSAGE_MAX
-                    && script_fits_encoded(items, SCRIPT_MAX_EMITTED_BYTES)
-                    && items.iter().all(|item| {
-                        is_signal_name(&item.name)
-                            && is_item_key(&item.key)
-                            && object_depth_is_valid(&item.data)
-                            && script_fits_encoded(&item.data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
-                    })
-            }
-            _ => false,
-        }
     }
 }
 
@@ -170,8 +70,9 @@ impl<'a> ScriptReplyShape<'a> {
 mod tests {
     use super::*;
     use garcon_contract::script::{
-        SCRIPT_MAX_SOURCE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptObject,
-        ScriptOutcome, ScriptValue, script_encoded_len,
+        SCRIPT_MAX_CALLS, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION,
+        ScriptAnswer, ScriptCall, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn,
+        ScriptValue, script_encoded_len,
     };
     use serde_json::json;
 
@@ -765,7 +666,11 @@ mod tests {
             (Some(1), "synthetic".into(), true),
             (Some(0), "synthetic".into(), false),
             (Some(2), "synthetic".into(), false),
-            (None, "x".repeat(MAX_SCRIPT_ERROR_BYTES + 1), false),
+            (
+                None,
+                "x".repeat(garcon_contract::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES + 1),
+                false,
+            ),
         ] {
             let reply = ScriptStepReply::Failed {
                 code: ScriptErrorCode::Syntax,
