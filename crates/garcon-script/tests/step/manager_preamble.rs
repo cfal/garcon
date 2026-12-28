@@ -489,11 +489,7 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
         json!({}),
     );
     let turn = json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"t","delivery":"started"});
-    assert!(
-        message.saved()["manager:members"]["copy"]
-            .get("unused")
-            .is_none()
-    );
+    assert_eq!(message.saved(), state);
     let first = message.answer(turn.clone());
     assert_eq!(first["kind"], "resume_chat");
     let prompt = first["prompt"].as_str().unwrap();

@@ -355,8 +355,9 @@ def message_member(label, body):
         return entry
     entry.pop("turn_id", "")
     if "source" in entry:
-        text = FORKED + body if entry.pop("unused", False) else body
+        text = FORKED + body if "unused" in entry else body
         turn = resume_chat(entry["chat_id"], text, allow_steer=True)
+        entry.pop("unused", "")
     else:
         turn = resume_child_chat(entry["chat_id"], body, allow_steer=True)
     entry["turn_id"] = turn["turn_id"]
