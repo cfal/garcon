@@ -395,7 +395,10 @@ impl PreambleStore {
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<PreambleDataResponse> {
         self.check_script(id)?;
-        let path = self.data.path(id, !matches!(change, DataChange::Read)).await?;
+        let path = self
+            .data
+            .path(id, !matches!(change, DataChange::Read))
+            .await?;
         let mut file = match load(&path).await {
             Ok(_) if matches!(change, DataChange::Clear(None)) => {
                 return Err(changed("The data is now readable.").into());
