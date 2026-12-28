@@ -172,7 +172,14 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
             assert!(futures::poll!(pending.as_mut()).is_pending());
             caller.cancel();
             assert_eq!(
-                error_metadata(pending.await.unwrap_err().as_ref()).name,
+                error_metadata(
+                    pending
+                        .await
+                        .err()
+                        .expect("cold Factory waiter must abort")
+                        .as_ref(),
+                )
+                .name,
                 "AbortError"
             );
             assert_eq!(service.0.probes.borrow().len(), 1);

@@ -222,8 +222,9 @@ impl CursorModelCatalogService {
             let cooling_down = self
                 .0
                 .failure_retry_at
-                .get()
-                .is_some_and(|retry_at| now < retry_at);
+                .borrow()
+                .as_ref()
+                .is_some_and(|retry_at| now < *retry_at);
             if cooling_down {
                 return Ok(cached.map_or_else(Vec::new, |cached| cached.models));
             }

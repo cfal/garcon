@@ -93,7 +93,7 @@ pub(crate) async fn output(
         },
         stopping.as_ref(),
     )
-    .await??;
+    .await?;
     Ok(Output {
         stdout: decode(&out),
         stderr: decode(&err),
