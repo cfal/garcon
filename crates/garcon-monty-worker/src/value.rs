@@ -97,6 +97,15 @@ fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Failure> {
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
+
+fn decode_chat_data(saved: ObjectRef<'_>) -> Result<Option<J>, Failure> {
+    let value = data(saved, limit(Profile::Interactive), false).map_err(|failure| Failure {
+        code: Code::InvalidChatData,
+        detail: failure.detail,
+    })?;
+    Ok((!value.is_null()).then_some(value))
+}
+
 pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     if p == Profile::Inspect {
         return Ok(PassOutput::Inspect {});
@@ -119,17 +128,11 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
         }
     })?;
     Ok(match p {
-        Profile::Interactive => {
-            let x = data(*saved, limit(p), false).map_err(|failure| Failure {
-                code: Code::InvalidChatData,
-                detail: failure.detail,
-            })?;
-            PassOutput::Interactive {
-                silent,
-                value,
-                chat_data: (!x.is_null()).then_some(x),
-            }
-        }
+        Profile::Interactive => PassOutput::Interactive {
+            silent,
+            value,
+            chat_data: decode_chat_data(*saved)?,
+        },
         Profile::EmitOnly if silent => PassOutput::EmitOnly {},
         Profile::Workflow => PassOutput::Workflow { value },
         _ => return Err(Code::InvalidArgument.into()),
@@ -155,16 +158,10 @@ pub(crate) fn request(
     let name = string(1)?.to_owned();
     let receiver = string(2).ok().map(str::to_owned);
     let method = match (p, string(0)?) {
-        (Profile::Interactive, "script") => {
-            let saved = data(a.arg(4).ok_or(bad)?, limit(p), false).map_err(|failure| Failure {
-                code: Code::InvalidChatData,
-                detail: failure.detail,
-            })?;
-            Method::Script {
-                name,
-                chat_data: (!saved.is_null()).then_some(saved),
-            }
-        }
+        (Profile::Interactive, "script") => Method::Script {
+            name,
+            chat_data: decode_chat_data(a.arg(4).ok_or(bad)?)?,
+        },
         (Profile::EmitOnly, "emit") => Method::Emit {},
         (Profile::Workflow | Profile::Inspect, "declaration") => Method::Declaration { name },
         (Profile::Workflow, "operation") => Method::Operation { name },

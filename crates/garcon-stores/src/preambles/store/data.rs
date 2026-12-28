@@ -5,10 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::{
-    json_file_store::{FileAccess, JsonFileStore},
-    keyed_lock::KeyedLock,
-};
+use garcon_base::json_file_store::{FileAccess, JsonFileStore};
 use garcon_contract::{
     chat_id::ChatId,
     js_safe_u64::JsSafeU64,
@@ -25,34 +22,11 @@ use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use super::{PreambleDomainError, PreambleStore, Result, not_found};
-use crate::{error::StoreError, persistence::DetachedWrites};
+use crate::error::StoreError;
 
 const VALUE_LIMIT: usize = 32 * 1024;
 const TOTAL_LIMIT: usize = 64 * 1024;
 const FILE_LIMIT: u64 = 2 * 1024 * 1024;
-
-pub(super) struct DataStore {
-    catalog_path: PathBuf,
-    pub(super) locks: KeyedLock,
-    pub(super) writes: DetachedWrites,
-}
-
-impl DataStore {
-    pub(super) fn new(path: &Path) -> Self {
-        Self {
-            catalog_path: path.to_owned(),
-            locks: KeyedLock::new(),
-            writes: DetachedWrites::new(),
-        }
-    }
-
-    async fn path(&self, id: &str) -> Result<PathBuf> {
-        let directory = super::files::folder(&self.catalog_path, id, false)
-            .await?
-            .ok_or_else(|| invalid("The preamble folder is unavailable."))?;
-        Ok(directory.join("data.json"))
-    }
-}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -72,8 +46,6 @@ struct Entry {
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    let value = json::from_strict_slice(bytes)
-        .map_err(|_| invalid("Enter valid JSON without null values or duplicate keys."))?;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -108,7 +80,8 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
             _ => i += 1,
         }
     }
-    Ok(value)
+    json::from_strict_slice(bytes)
+        .map_err(|_| invalid("Enter valid JSON without null values or duplicate keys.").into())
 }
 
 pub enum DataChange {
@@ -282,6 +255,13 @@ pub struct DataAccess {
 }
 
 impl PreambleStore {
+    async fn data_path(&self, id: &str) -> Result<PathBuf> {
+        let directory = super::files::folder(self.catalog.path(), id, false)
+            .await?
+            .ok_or_else(|| invalid("The preamble folder is unavailable."))?;
+        Ok(directory.join("data.json"))
+    }
+
     pub fn data_access(
         &self,
         library: &garcon_contract::script_library::ScriptLibrary,
@@ -336,11 +316,10 @@ impl PreambleStore {
     }
 
     pub async fn preamble_values(&self, id: &str) -> Result<ScriptObject> {
-        self.data
-            .locks
+        self.data_locks
             .run_exclusive_many(&[id], || async {
                 self.check_script(id)?;
-                let file = load(&self.data.path(id).await?).await?;
+                let file = load(&self.data_path(id).await?).await?;
                 Ok(file.values())
             })
             .await
@@ -362,13 +341,11 @@ impl PreambleStore {
     ) -> Result<PreambleDataResponse> {
         let permit = self.persistence().enter()?;
         let store = self.clone();
-        self.data
-            .writes
+        self.data_writes
             .run(async move {
                 let _permit = permit;
                 store
-                    .data
-                    .locks
+                    .data_locks
                     .run_exclusive_many(&[&id], || async {
                         store.access_data(&id, change, guard).await
                     })
@@ -384,7 +361,7 @@ impl PreambleStore {
         guard: Rc<dyn Fn() -> bool>,
     ) -> Result<PreambleDataResponse> {
         self.check_script(id)?;
-        let path = self.data.path(id).await?;
+        let path = self.data_path(id).await?;
         let mut file = match load(&path).await {
             Ok(_) if matches!(change, DataChange::Clear(None)) => {
                 return Err(changed("The data is now readable.").into());

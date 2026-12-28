@@ -1,5 +1,5 @@
 pub mod data;
-use crate::persistence::Persistence;
+use crate::persistence::{DetachedWrites, Persistence};
 use garcon_base::reference_retention::RetainReferences;
 use std::path::Path;
 use std::{collections::HashSet, error::Error, rc::Rc};
@@ -7,6 +7,7 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{AtomicBytesWriter, JsonFileStore},
+    keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     stored_json::parse_stored_json,
     subscription::Subscription,
@@ -345,7 +346,8 @@ pub struct BundledPreambleInstallResult {
 }
 
 pub struct PreambleStore {
-    data: data::DataStore,
+    data_locks: KeyedLock,
+    data_writes: DetachedWrites,
     occupied_folders: HashSet<String>,
     catalog: RevisionedCatalog<PreamblePolicy>,
     listeners: ListenerSet<dyn Fn(u64)>,
@@ -403,7 +405,8 @@ impl PreambleStore {
         };
         let occupied_folders = files::inspect(&path, &file).await;
         Ok(Rc::new(Self {
-            data: data::DataStore::new(&path),
+            data_locks: KeyedLock::new(),
+            data_writes: DetachedWrites::new(),
             occupied_folders,
             catalog: RevisionedCatalog::new(path, file, writer),
             listeners: ListenerSet::default(),
@@ -411,7 +414,7 @@ impl PreambleStore {
     }
 
     pub async fn drain(&self) {
-        self.data.writes.drain().await;
+        self.data_writes.drain().await;
         self.catalog.drain().await;
     }
 
@@ -616,12 +619,10 @@ impl PreambleStore {
         retain: RetainReferences,
     ) -> Result<()> {
         let store = self.clone();
-        self.data
-            .writes
+        self.data_writes
             .run(async move {
                 store
-                    .data
-                    .locks
+                    .data_locks
                     .run_exclusive_many(&[&id], || async {
                         let target = id.clone();
                         store

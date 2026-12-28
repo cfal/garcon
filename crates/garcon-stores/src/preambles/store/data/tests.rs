@@ -69,7 +69,7 @@ async fn failed_swap_preserves_the_file_and_removal_fences_late_calls() {
                 .preamble_data(ID.into(), write("a", "one", chat))
                 .await
                 .unwrap();
-            let path = store.data.path(ID).await.unwrap();
+            let path = store.data_path(ID).await.unwrap();
             let before = fs::read(&path).await.unwrap();
             let gate = hold_rename(&path, 0);
             let (result, ()) = tokio::join!(
@@ -106,8 +106,27 @@ fn key_value_and_total_limits_count_encoded_bytes() {
     for key in ["", "x\n", &"é".repeat(65)] {
         assert!(check_key(key).is_err());
     }
-    for text in ["null", "[null]", "{", "9223372036854775808"] {
-        assert!(parse_value(PreambleDataValue::Json(text.into())).is_err());
+    for text in ["null", "[null]", "{", "\"unfinished\\"] {
+        assert_eq!(
+            parse_value(PreambleDataValue::Json(text.into()))
+                .unwrap_err()
+                .to_string(),
+            "Enter valid JSON without null values or duplicate keys."
+        );
+    }
+    for text in [
+        "9223372036854775808",
+        "18446744073709551616",
+        "[-9223372036854775809]",
+        r#"{"n":999999999999999999999999}"#,
+    ] {
+        assert_eq!(
+            parse_value(PreambleDataValue::Json(text.into()))
+                .unwrap_err()
+                .to_string(),
+            "Whole numbers must fit in a signed 64-bit integer.",
+            "{text}"
+        );
     }
     assert!(check_value(&ScriptValue::String("x".repeat(VALUE_LIMIT - 1))).is_err());
     let mut file = File::empty();
@@ -142,7 +161,7 @@ async fn corrupt_entries_require_an_explicit_reset_with_a_fresh_revision() {
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let store = store(root.path()).await;
-            let path = store.data.path(ID).await.unwrap();
+            let path = store.data_path(ID).await.unwrap();
             let entry = r#"{"value":1,"updatedAt":"2026-01-01T00:00:00.000Z","chatId":null}"#;
             let raw =
                 format!(r#"{{"version":1,"revision":1,"entries":{{"x":{entry},"x":{entry}}}}}"#);
@@ -160,20 +179,6 @@ async fn corrupt_entries_require_an_explicit_reset_with_a_fresh_revision() {
             );
         })
         .await;
-}
-
-#[test]
-fn oversized_whole_numbers_never_become_floats() {
-    for text in [
-        "18446744073709551616",
-        "[-9223372036854775809]",
-        r#"{"n":999999999999999999999999}"#,
-    ] {
-        assert!(
-            parse_value(PreambleDataValue::Json(text.into())).is_err(),
-            "{text}"
-        );
-    }
 }
 
 #[tokio::test]

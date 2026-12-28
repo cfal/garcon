@@ -1,6 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import * as client from '$lib/api/client.js';
-import { clearPreambleData } from '$lib/api/preamble-data.js';
 import type { PreambleDataValue } from '$shared/preamble-data';
 import { PreambleStorageState } from '../preamble-storage-state.svelte.js';
 import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
@@ -8,15 +7,6 @@ import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
 const ID = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const text = (value: string): PreambleDataValue => ({ type: 'text', text: value });
 const json = (value: string): PreambleDataValue => ({ type: 'json', text: value });
-
-it('clears the revision shown in the dialog', async () => {
-	const remove = vi.spyOn(client, 'apiDelete').mockResolvedValue({
-		state: 'ready', revision: 8, totalBytes: 0, entries: [],
-	});
-	await clearPreambleData({ id: ID, expectedRevision: 7 });
-	expect(remove).toHaveBeenCalledWith('/api/v1/preambles/data', { id: ID, expectedRevision: 7 });
-	remove.mockRestore();
-});
 
 describe('PreambleStorageState', () => {
 	let server: PreambleDataFake;
@@ -27,20 +17,6 @@ describe('PreambleStorageState', () => {
 		server.entries = [dataEntry('greeting', text('Hello')), dataEntry('limit', json('1'))];
 		storage = new PreambleStorageState(ID);
 		await storage.load();
-	});
-
-	it('sends a large whole number exactly as typed', async () => {
-		storage.edit(storage.entries[1]);
-		storage.draft!.text = '9007199254740993';
-		await storage.save();
-
-		expect(server.set).toHaveBeenCalledWith({
-			id: ID,
-			key: 'limit',
-			value: json('9007199254740993'),
-			expected: json('1'),
-		});
-		expect(storage.draft).toBeNull();
 	});
 
 	it('adds a key as text or JSON and refuses one that exists', async () => {

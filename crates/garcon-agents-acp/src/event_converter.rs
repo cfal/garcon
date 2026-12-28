@@ -57,6 +57,12 @@ pub enum AcpRuntimeBoundary {
     PermissionSettlement { tool_call_id: String },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpProvisionalAnswerReason {
+    Terminal,
+    RefusedAfterPredecessor,
+}
+
 pub trait AcpEventConverter {
     fn begin_turn(&self, _session_id: &str) {}
     #[expect(
@@ -84,6 +90,17 @@ pub trait AcpEventConverter {
     }
     fn approval_settled(&self, _session_id: &str, _tool_call_id: &str, _allowed: bool) {}
     fn take_ended_custom_requests(&self, _session_id: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn compare_prompt_boundary(&self, _context: &AcpSessionUpdateContext) {}
+    fn defer_prompt_boundary(&self, _context: &AcpSessionUpdateContext) -> bool {
+        false
+    }
+    fn take_provisional_answer(
+        &self,
+        _context: &AcpSessionUpdateContext,
+        _reason: AcpProvisionalAnswerReason,
+    ) -> Vec<ChatMessage> {
         Vec::new()
     }
     fn flush_pending(
