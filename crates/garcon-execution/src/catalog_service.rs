@@ -2,9 +2,10 @@ use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 
 use futures::future::try_join_all;
 use garcon_base::{
-    errors::ErrorInput,
+    errors::{ErrorInput, abort_error},
     keyed_lock::LockAborted,
-    log::{Logger, ScopedLogger, create_logger},
+    log::{Logger, create_logger},
+    panic_containment::defer,
 };
 use garcon_contract::{
     agent_integration::AgentDescriptor,
@@ -27,7 +28,7 @@ use garcon_interface::{
         AgentSettings, RequireNativeDiscovery,
     },
 };
-use garcon_js::json::Opaque;
+use garcon_js::{Clock, SystemClock, json::Opaque};
 use garcon_stores::api_providers::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput,
 };
@@ -39,6 +40,8 @@ use crate::{
     types::{ExecutionOperationResult, execution_error_input},
 };
 use garcon_remote_client::directory::AgentDirectory;
+
+const SLOW_CATALOG_DISCOVERY_MS: i64 = 1_000;
 
 pub struct CatalogQuerySignal<'a> {
     pub token: &'a CancellationToken,
@@ -201,7 +204,8 @@ pub struct AgentCatalogService {
     directory: Rc<dyn CatalogDirectory>,
     endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
     requires_strict_by_agent: RefCell<HashSet<(String, String)>>,
-    logger: ScopedLogger,
+    clock: Rc<dyn Clock>,
+    logger: Rc<dyn Logger>,
 }
 
 impl AgentCatalogService {
@@ -209,11 +213,26 @@ impl AgentCatalogService {
         directory: Rc<dyn CatalogDirectory>,
         endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
     ) -> Self {
+        Self::with_observability(
+            directory,
+            endpoint_resolver,
+            Rc::new(SystemClock),
+            Rc::new(create_logger("agents:catalog-service")),
+        )
+    }
+
+    pub fn with_observability(
+        directory: Rc<dyn CatalogDirectory>,
+        endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
+        clock: Rc<dyn Clock>,
+        logger: Rc<dyn Logger>,
+    ) -> Self {
         Self {
             directory,
             endpoint_resolver,
             requires_strict_by_agent: RefCell::default(),
-            logger: create_logger("agents:catalog-service"),
+            clock,
+            logger,
         }
     }
 
@@ -288,10 +307,28 @@ impl AgentCatalogService {
         agent_id: &str,
         query: AgentModelQuery<'_>,
     ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        let started = self.clock.now_ms();
+        let result = self.build_agent_catalog_entry(agent_id, &query).await;
+        let duration = self.clock.now_ms().saturating_sub(started).max(0);
+        if duration >= SLOW_CATALOG_DISCOVERY_MS {
+            self.logger.warn(&format!(
+                "Agent catalog discovery slow. (CATALOG_DISCOVERY_SLOW, agentId={agent_id}, executorId={}, durationMs={duration}, outcome={})",
+                effective_executor_id(query.executor_id),
+                if result.is_ok() { "success" } else { "failure" },
+            ));
+        }
+        result
+    }
+
+    async fn build_agent_catalog_entry(
+        &self,
+        agent_id: &str,
+        query: &AgentModelQuery<'_>,
+    ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
         let Some(integration) = self.directory.get(agent_id, query.executor_id) else {
             return Ok(None);
         };
-        let snapshot = self.snapshot(agent_id, &query).await?;
+        let snapshot = self.snapshot(agent_id, query).await?;
         let descriptor = integration.descriptor();
         let capabilities = integration.capabilities();
         let mut models = snapshot.models;
@@ -361,7 +398,32 @@ impl AgentCatalogService {
         executor_id: Option<&str>,
         confirming_agents: &[String],
     ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+        let started = self.clock.now_ms();
+        let result = self
+            .build_agent_catalog_entries(executor_id, confirming_agents)
+            .await;
+        let duration = self.clock.now_ms().saturating_sub(started).max(0);
+        if duration >= SLOW_CATALOG_DISCOVERY_MS {
+            self.logger.warn(&format!(
+                "Agent catalog build slow. (CATALOG_BUILD_SLOW, executorId={}, durationMs={duration}, outcome={})",
+                effective_executor_id(executor_id),
+                if result.is_ok() { "success" } else { "failure" },
+            ));
+        }
+        result
+    }
+
+    async fn build_agent_catalog_entries(
+        self: &Rc<Self>,
+        executor_id: Option<&str>,
+        confirming_agents: &[String],
+    ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
         let integrations = self.directory.list(executor_id)?;
+        let cancellation = CancellationToken::new();
+        let _cancel_on_exit = defer({
+            let cancellation = cancellation.clone();
+            move || cancellation.cancel()
+        });
         let operations = integrations.iter().map(|integration| {
             let agent_id = integration.descriptor().id.clone();
             let owner = self.clone();
@@ -369,13 +431,19 @@ impl AgentCatalogService {
             let require_native_discovery = confirming_agents
                 .contains(&agent_id)
                 .then_some(RequireNativeDiscovery);
+            let signal = cancellation.child_token();
             let task = spawn_local(async move {
+                let reason = || abort_error();
                 owner
                     .get_agent_catalog_entry(
                         &agent_id,
                         AgentModelQuery {
                             executor_id: executor_id.as_deref(),
                             require_native_discovery,
+                            signal: Some(CatalogQuerySignal {
+                                token: &signal,
+                                reason: &reason,
+                            }),
                             ..AgentModelQuery::default()
                         },
                     )

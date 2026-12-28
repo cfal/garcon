@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
-use garcon_interface::abort_signal::AbortSignal;
+use garcon_interface::{abort_signal::AbortSignal, diagnostics::error_metadata};
 use garcon_js::ManualClock;
 use serde_json::Value;
 use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::errors::error;
@@ -127,6 +128,13 @@ fn catalog() -> Value {
     json!({"providers":[{"id":"fixture","models":{"a":{"variants":{"high":{}}}}}]})
 }
 
+async fn settle_refresh(discovery: &Rc<OpenCodeModelDiscovery>) {
+    let pending = discovery.pending.borrow().clone();
+    if let Some(pending) = pending {
+        pending.await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn deduplicates_hanging_model_discovery_and_suppresses_retries_during_cooldown() {
     LocalSet::new()
@@ -169,11 +177,14 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
             assert_eq!(expected[0].value, "fixture/a");
             clock.advance(21);
             assert_eq!(discovery.get_models().await, expected);
+            assert_eq!(discovery.get_models().await, expected);
+            settle_refresh(&discovery).await;
             assert!(!host.cooldown.borrow().is_empty());
             assert_eq!(discovery.get_models().await, expected);
             assert_eq!(client.requests.borrow().len(), 2);
             host.cooldown.borrow_mut().clear();
             assert_eq!(discovery.get_models().await, expected);
+            settle_refresh(&discovery).await;
             assert_eq!(client.requests.borrow().len(), 3);
         })
         .await;
@@ -193,7 +204,33 @@ async fn refreshes_a_catalog_fetched_at_the_start_of_time_once_the_clock_reaches
             assert_eq!(discovery.get_models().await[0].value, "fixture/a");
             clock.set(i64::MAX);
             assert_eq!(discovery.get_models().await[0].value, "fixture/a");
+            settle_refresh(&discovery).await;
             assert_eq!(client.requests.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cold_waiter_cancellation_does_not_cancel_discovery_or_warm_the_server_at_startup() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                discovery, client, ..
+            } = fixture(true, [Some(catalog())]);
+            tokio::task::yield_now().await;
+            assert!(client.requests.borrow().is_empty());
+            let caller = CancellationToken::new();
+            let pending = discovery.get_models_with_signal(Some(&caller));
+            tokio::pin!(pending);
+            assert!(futures::poll!(pending.as_mut()).is_pending());
+            caller.cancel();
+            assert_eq!(
+                error_metadata(pending.await.unwrap_err().as_ref()).name,
+                "AbortError"
+            );
+            settle_refresh(&discovery).await;
+            assert_eq!(discovery.models()[0].value, "fixture/a");
+            assert_eq!(client.requests.borrow().len(), 1);
         })
         .await;
 }

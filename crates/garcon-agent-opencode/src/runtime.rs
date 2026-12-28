@@ -32,7 +32,7 @@ use tokio::{
     sync::{OnceCell, oneshot},
     task::spawn_local,
 };
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use self::state::{Cooldown, RuntimeLifecycle, RuntimeState, ServerState};
 use super::{
@@ -897,6 +897,13 @@ impl OpenCodeRuntime {
 
     pub async fn get_models(&self) -> Vec<OpenCodeModelOption> {
         self.models.get_models().await
+    }
+
+    pub(crate) async fn get_models_for_catalog(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
+        self.models.get_models_with_signal(Some(signal)).await
     }
 
     async fn run_request(

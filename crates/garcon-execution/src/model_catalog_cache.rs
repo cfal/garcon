@@ -173,9 +173,8 @@ impl ModelCatalogResponseCache {
     ) -> SnapshotResult {
         let executor_id = effective_executor_id(executor_id);
         let entry = self.entry(&executor_id, instance_id);
-        if let Some(snapshot) = entry
-            .cached
-            .borrow()
+        let cached = entry.cached.borrow().clone();
+        if let Some(snapshot) = cached
             .as_ref()
             .filter(|snapshot| snapshot_is_fresh(snapshot.created_at, self.clock.now_ms()))
         {
@@ -184,6 +183,10 @@ impl ModelCatalogResponseCache {
 
         let inflight = entry.inflight.borrow().clone();
         let mut receiver = inflight.unwrap_or_else(|| self.start(catalog, executor_id, entry));
+        if let Some(snapshot) = cached {
+            drop(receiver);
+            return Ok(snapshot);
+        }
         let value = receiver
             .wait_for(Option::is_some)
             .await

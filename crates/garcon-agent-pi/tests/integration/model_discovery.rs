@@ -136,6 +136,62 @@ async fn cancelling_a_catalog_reader_preserves_the_shared_result_for_auth_and_la
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn stale_non_strict_reads_refresh_in_background_while_strict_reads_wait_for_fresh_models() {
+    LocalSet::new()
+        .run_until(async {
+            let (release, hold) = oneshot::channel();
+            let hold = std::cell::RefCell::new(Some(hold));
+            let attempts = Rc::new(Cell::new(0));
+            let clock = Rc::new(ManualClock::new(0));
+            let catalog = PiModelCatalogService::with_discover(
+                clock.clone(),
+                Rc::new({
+                    let attempts = attempts.clone();
+                    move |_| {
+                        let attempt = attempts.replace(attempts.get() + 1);
+                        let hold = hold.borrow_mut().take();
+                        async move {
+                            if attempt > 0 {
+                                hold.unwrap().await?;
+                                return Ok(vec![AgentModelOption {
+                                    value: "fresh".into(),
+                                    label: "Fresh".into(),
+                                    supports_images: None,
+                                    thinking_modes: None,
+                                    is_local: None,
+                                    api_provider_id: None,
+                                    endpoint_id: None,
+                                    raw_model: None,
+                                    protocol: None,
+                                }]);
+                            }
+                            Ok(listing())
+                        }
+                        .boxed_local()
+                    }
+                }),
+            );
+            assert_eq!(catalog.get_models_strict(None).await.unwrap(), listing());
+            clock.set(5 * 60 * 1000);
+            let mut stale = Box::pin(catalog.get_models(None));
+            let std::task::Poll::Ready(result) = futures::poll!(stale.as_mut()) else {
+                panic!("stale models must be returned without waiting for discovery");
+            };
+            assert_eq!(result.unwrap(), listing());
+            assert_eq!(catalog.get_models(None).await.unwrap(), listing());
+            assert_eq!(attempts.get(), 2);
+            let mut strict = Box::pin(catalog.get_models_strict(None));
+            assert!(futures::poll!(strict.as_mut()).is_pending());
+            release.send(()).unwrap();
+            let fresh = strict.await.unwrap();
+            assert_eq!(fresh[0].value, "fresh");
+            assert_eq!(catalog.get_models(None).await.unwrap(), fresh);
+            assert_eq!(attempts.get(), 2);
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn executor_shutdown_drains_shared_discovery_without_retrying() {
     LocalSet::new()
@@ -337,7 +393,6 @@ async fn retries_transient_errors_caches_success_and_preserves_last_known_good_o
             assert_eq!(attempts.get(), 2);
             clock.set(five_minutes);
             assert_eq!(catalog.get_models(None).await.unwrap(), expected);
-            clock.set(five_minutes + 14_999);
             let error = catalog.get_models_strict(None).await.unwrap_err();
             assert_eq!(
                 error
@@ -346,6 +401,9 @@ async fn retries_transient_errors_caches_success_and_preserves_last_known_good_o
                     .stale_models,
                 expected
             );
+            assert_eq!(attempts.get(), 5);
+            clock.set(five_minutes + 14_999);
+            assert!(catalog.get_models_strict(None).await.is_err());
             assert_eq!(attempts.get(), 5);
 
             clock.set(five_minutes + 15_000);

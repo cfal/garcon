@@ -187,7 +187,7 @@ impl ModelListings {
     }
 
     async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status) = self.probes.status(Some(signal)).await?;
+        let (binary, status) = self.probes.cached_status(Some(signal)).await?;
         let key = listing_key(&binary, &status)?;
         let cached = self.cached.borrow_mut().select(&key);
         if let Some(cached) = cached {
@@ -199,6 +199,16 @@ impl ModelListings {
                 return Ok(models);
             }
         }
+        wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
+    }
+
+    async fn list_fresh(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let (binary, status) = self.probes.status(Some(signal)).await?;
+        let key = listing_key(&binary, &status)?;
+        drop(self.cached.borrow_mut().select(&key));
         wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
     }
 
@@ -252,7 +262,13 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
         generation: None,
         discover: Some(Box::new(move |request| {
             let listings = Rc::clone(&listings);
-            Box::pin(async move { listings.list(&request.signal).await })
+            Box::pin(async move {
+                if request.strict || request.require_native_discovery.is_some() {
+                    listings.list_fresh(&request.signal).await
+                } else {
+                    listings.list(&request.signal).await
+                }
+            })
         })),
     }
 }
@@ -354,6 +370,66 @@ esac
                     .listed_at -= MODEL_LISTING_FAILURE_COOLDOWN;
                 assert_eq!(listings.list(&signal).await.unwrap(), first);
                 assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn strict_listing_refreshes_status_and_selects_the_new_connection_key() {
+        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use garcon_test_doubles::TestEnvironment;
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let binary = directory.path().join("fx");
+                let model_calls = directory.path().join("fx.model-calls");
+                let status_calls = directory.path().join("fx.status-calls");
+                let source = directory.path().join("fx.source");
+                let listed = directory.path().join("fx.listed");
+                fs::write(
+                    &binary,
+                    r#"#!/bin/sh
+case "$1" in
+  --version) echo 0.0.20 ;;
+  status)
+    printf x >> "$0.status-calls"
+    printf '{"kind":"status","permission_mode":"ask","auth":"fx login","model_source":"'
+    cat "$0.source"
+    printf '"}\n'
+    ;;
+  models)
+    printf x >> "$0.model-calls"
+    printf '{"kind":"models","ids":["'
+    cat "$0.listed"
+    printf '"]}\n'
+    ;;
+esac
+"#,
+                )
+                .unwrap();
+                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+                fs::write(&source, "first").unwrap();
+                fs::write(&listed, "first").unwrap();
+                let environment = TestEnvironment::new([(
+                    FX_BINARY_VARIABLE,
+                    binary.to_string_lossy().into_owned(),
+                )]);
+                let config = FxConfig::new(Rc::new(environment));
+                let listings = ModelListings::new(Rc::new(FxProbes::new(config)));
+                let signal = CancellationToken::new();
+                assert_eq!(listings.list(&signal).await.unwrap()[1].value, "first");
+                fs::write(&source, "second").unwrap();
+                fs::write(&listed, "second").unwrap();
+                assert_eq!(
+                    listings.list_fresh(&signal).await.unwrap()[1].value,
+                    "second"
+                );
+                assert_eq!(listings.list(&signal).await.unwrap()[1].value, "second");
+                assert_eq!(fs::read_to_string(&model_calls).unwrap(), "xx");
+                assert_eq!(fs::read_to_string(&status_calls).unwrap(), "xx");
             })
             .await;
     }

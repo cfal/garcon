@@ -139,6 +139,14 @@ impl AcpCommand {
             let _ = self.process.kill(AcpSignal::Sigterm);
         }
     }
+
+    pub fn kill(&self) {
+        if let Some(child) = &self.child {
+            child.terminate(AcpSignal::Sigkill);
+        } else {
+            let _ = self.process.kill(AcpSignal::Sigkill);
+        }
+    }
 }
 
 impl Drop for AcpCommand {

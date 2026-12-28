@@ -9,6 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_base::{
     log::AgentLogger,
     panic_containment::{defer, test_fault},
@@ -18,6 +19,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use serde_json::{Map, json};
 use tokio::{sync::oneshot, task::spawn_local};
+use tokio_util::sync::CancellationToken;
 
 use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
@@ -88,22 +90,42 @@ impl OpenCodeModelDiscovery {
     }
 
     pub async fn get_models(self: &Rc<Self>) -> Vec<OpenCodeModelOption> {
+        self.get_models_with_signal(None).await.unwrap_or_default()
+    }
+
+    pub async fn get_models_with_signal(
+        self: &Rc<Self>,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<OpenCodeModelOption>> {
         let available = match self.host() {
             Some(host) => host.is_available().await,
             None => false,
         };
         if !available {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if self
             .host()
             .is_some_and(|host| host.is_temporarily_unavailable())
             || self.cache_is_fresh()
         {
-            return self.models();
+            return Ok(self.models());
         }
+        let pending = self.start_refresh();
+        if self.cache.borrow().is_some() {
+            drop(pending);
+            return Ok(self.models());
+        }
+        wait_unless_aborted(
+            async move { Ok::<_, Box<dyn std::error::Error>>(pending.await) },
+            signal,
+        )
+        .await
+    }
+
+    fn start_refresh(self: &Rc<Self>) -> PendingModels {
         let pending = self.pending.borrow().clone();
-        let pending = pending.unwrap_or_else(|| {
+        pending.unwrap_or_else(|| {
             let (send, receive) = oneshot::channel();
             let pending = async move { receive.await.unwrap_or_default() }
                 .boxed_local()
@@ -125,8 +147,7 @@ impl OpenCodeModelDiscovery {
                 }
             });
             pending
-        });
-        pending.await
+        })
     }
 
     pub async fn declared_thinking_modes(

@@ -1,14 +1,11 @@
-use std::{
-    cell::{Cell, RefCell},
-    process::Stdio,
-    rc::Rc,
-    sync::LazyLock,
-};
+use std::{cell::RefCell, io, process::Stdio, rc::Rc, sync::LazyLock, time::Duration};
 
-use futures::FutureExt;
+use futures::{FutureExt, future::LocalBoxFuture};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
     lifecycle::process_group::{ProcessGroupChild, warn_sweep_failure},
-    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe},
+    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
 use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{agents::AgentModelOption, models::FACTORY_MODELS};
@@ -16,7 +13,8 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
 use regex::Regex;
-use tokio::process::Command;
+use tokio::{io::AsyncReadExt, process::Command, time::sleep};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     config::FactoryConfig, env::build_factory_cli_env,
@@ -24,6 +22,11 @@ use crate::{
 };
 
 const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const FAILURE_COOLDOWN_MS: i64 = 15_000;
+const FACTORY_HELP_TIMEOUT: Duration = Duration::from_secs(10);
+const FACTORY_HELP_TERM_GRACE: Duration = Duration::from_millis(500);
+const FACTORY_HELP_REAP_TIMEOUT: Duration = Duration::from_secs(1);
+const DISCOVERY: &str = "catalog";
 
 #[derive(Clone)]
 pub struct FactoryModelMetadata {
@@ -85,7 +88,10 @@ fn build_fallback_catalog() -> FactoryModelCatalog {
     }
 }
 
-async fn read_factory_help_output(config: &FactoryConfig) -> ExecutorResult<String> {
+async fn read_factory_help_output(
+    config: &FactoryConfig,
+    timeout: Duration,
+) -> ExecutorResult<String> {
     let mut command = Command::new(config.binary()?);
     command
         .args(["exec", "--help"])
@@ -96,17 +102,62 @@ async fn read_factory_help_output(config: &FactoryConfig) -> ExecutorResult<Stri
         .stderr(Stdio::piped());
     #[cfg(unix)]
     command.kill_on_drop(true);
-    let output = ProcessGroupChild::spawn(command)
-        .await?
-        .wait_with_output(warn_sweep_failure)
-        .await?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut child = ProcessGroupChild::spawn(command).await?;
+    #[cfg(unix)]
+    let pid = child.pid();
+    #[cfg(windows)]
+    let kill_on_timeout = child.unwind_guard();
+    let mut stdout = child
+        .take_stdout()
+        .ok_or_else(|| io::Error::other("Factory help stdout pipe is unavailable"))?;
+    let mut stderr = child
+        .take_stderr()
+        .ok_or_else(|| io::Error::other("Factory help stderr pipe is unavailable"))?;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let completion = async move {
+        tokio::try_join!(
+            child.reap(warn_sweep_failure),
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err),
+        )
+        .map(|(status, _, _)| (status, out, err))
+    };
+    tokio::pin!(completion);
+    let (status, out, err) = tokio::select! {
+        biased;
+        result = &mut completion => result?,
+        _ = sleep(timeout) => {
+            #[cfg(unix)]
+            {
+                signal_factory_help(pid, TerminationSignal::Sigterm);
+                tokio::select! {
+                    biased;
+                    _ = &mut completion => {}
+                    _ = sleep(FACTORY_HELP_TERM_GRACE) => {
+                        signal_factory_help(pid, TerminationSignal::Sigkill);
+                        let _ = tokio::time::timeout(FACTORY_HELP_REAP_TIMEOUT, &mut completion).await;
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                drop(kill_on_timeout);
+                let _ = tokio::time::timeout(FACTORY_HELP_REAP_TIMEOUT, &mut completion).await;
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Factory help timed out after {} ms", timeout.as_millis()),
+            ).into());
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out);
     let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&err);
         let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
         let details = trim(if stderr.is_empty() { stdout } else { stderr });
-        let code = exit_code(output.status);
+        let code = exit_code(status);
         return Err(if details.is_empty() {
             format!("Factory help failed with code {code}")
         } else {
@@ -115,6 +166,13 @@ async fn read_factory_help_output(config: &FactoryConfig) -> ExecutorResult<Stri
         .into());
     }
     Ok(stdout.to_owned())
+}
+
+#[cfg(unix)]
+fn signal_factory_help(pid: u32, signal: TerminationSignal) {
+    if let Ok(pid) = i32::try_from(pid) {
+        let _ = signal_group(pid, signal);
+    }
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {
@@ -267,71 +325,142 @@ fn merge_factory_models(help: FactoryHelpCatalog) -> FactoryModelCatalog {
     }
 }
 
-async fn load_factory_model_catalog(config: &FactoryConfig) -> FactoryModelCatalog {
-    match read_factory_help_output(config).await {
-        Ok(output) => merge_factory_models(parse_factory_help_output(&output)),
-        Err(_) => build_fallback_catalog(),
-    }
+type ReadFactoryHelp = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>;
+
+#[derive(Clone)]
+struct CachedCatalog {
+    catalog: FactoryModelCatalog,
+    fetched_at: i64,
+}
+
+#[derive(Clone)]
+enum DiscoveryOutcome {
+    Healthy(FactoryModelCatalog),
+    Unavailable,
 }
 
 struct State {
-    config: Rc<FactoryConfig>,
     clock: Rc<dyn Clock>,
-    cached: RefCell<Option<(FactoryModelCatalog, i64)>>,
-    inflight: RefCell<Option<SharedProbe<FactoryModelCatalog>>>,
-    probes: InFlightProbes<FactoryModelCatalog>,
-    next_probe: Cell<u64>,
+    read_help: Rc<ReadFactoryHelp>,
+    cached: RefCell<Option<CachedCatalog>>,
+    failure_retry_at: RefCell<Option<i64>>,
+    probes: InFlightProbes<DiscoveryOutcome>,
 }
 
 pub struct FactoryModelCatalogService(Rc<State>);
 
 impl FactoryModelCatalogService {
     pub fn new(config: Rc<FactoryConfig>, clock: Rc<dyn Clock>) -> Self {
+        let read_help = Rc::new(move || {
+            let config = config.clone();
+            async move { read_factory_help_output(&config, FACTORY_HELP_TIMEOUT).await }
+                .boxed_local()
+        });
+        Self::with_read_help(clock, read_help)
+    }
+
+    fn with_read_help(clock: Rc<dyn Clock>, read_help: Rc<ReadFactoryHelp>) -> Self {
         Self(Rc::new(State {
-            config,
             clock,
+            read_help,
             cached: RefCell::default(),
-            inflight: RefCell::default(),
+            failure_retry_at: RefCell::default(),
             probes: Rc::default(),
-            next_probe: Cell::default(),
         }))
     }
 
-    pub async fn get_catalog(&self, force_refresh: bool) -> ExecutorResult<FactoryModelCatalog> {
-        if !force_refresh {
-            if let Some((catalog, _)) =
-                self.0.cached.borrow().as_ref().filter(|(_, at)| {
-                    self.0.clock.now_ms().saturating_sub(*at) < MODEL_CACHE_TTL_MS
-                })
-            {
-                return Ok(catalog.clone());
-            }
-            let running = self.0.inflight.borrow().clone();
-            if let Some(running) = running {
-                return running.await;
-            }
-        }
-        let id = self.0.next_probe.get();
-        self.0.next_probe.set(id + 1);
+    fn refresh(&self) -> SharedProbe<DiscoveryOutcome> {
         let state = self.0.clone();
-        let running = shared_probe(&self.0.probes, &id.to_string(), || {
+        shared_probe(&self.0.probes, DISCOVERY, || {
             async move {
-                let catalog = load_factory_model_catalog(&state.config).await;
+                let loaded = (state.read_help)().await;
                 microtask_hop().await;
-                state
-                    .cached
-                    .replace(Some((catalog.clone(), state.clock.now_ms())));
-                state.inflight.replace(None);
-                Ok(catalog)
+                let outcome = match loaded {
+                    Ok(output) => {
+                        let catalog = merge_factory_models(parse_factory_help_output(&output));
+                        state.cached.replace(Some(CachedCatalog {
+                            catalog: catalog.clone(),
+                            fetched_at: state.clock.now_ms(),
+                        }));
+                        state.failure_retry_at.replace(None);
+                        DiscoveryOutcome::Healthy(catalog)
+                    }
+                    Err(_) => {
+                        state.failure_retry_at.replace(Some(
+                            state.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
+                        ));
+                        DiscoveryOutcome::Unavailable
+                    }
+                };
+                Ok(outcome)
             }
             .boxed_local()
-        });
-        self.0.inflight.replace(Some(running.clone()));
-        running.await
+        })
+    }
+
+    fn available_catalog(&self, outcome: DiscoveryOutcome) -> FactoryModelCatalog {
+        match outcome {
+            DiscoveryOutcome::Healthy(catalog) => catalog,
+            DiscoveryOutcome::Unavailable => self
+                .0
+                .cached
+                .borrow()
+                .as_ref()
+                .map_or_else(build_fallback_catalog, |cached| cached.catalog.clone()),
+        }
+    }
+
+    pub async fn get_catalog(&self, force_refresh: bool) -> ExecutorResult<FactoryModelCatalog> {
+        self.get_catalog_with_signal(force_refresh, None).await
+    }
+
+    pub async fn get_catalog_with_signal(
+        &self,
+        force_refresh: bool,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<FactoryModelCatalog> {
+        let now = self.0.clock.now_ms();
+        let cached = self.0.cached.borrow().clone();
+        if !force_refresh {
+            if let Some(cached) = cached
+                .as_ref()
+                .filter(|cached| now.saturating_sub(cached.fetched_at) < MODEL_CACHE_TTL_MS)
+            {
+                return Ok(cached.catalog.clone());
+            }
+            let cooling_down = self
+                .0
+                .failure_retry_at
+                .get()
+                .is_some_and(|retry_at| now < retry_at);
+            if cooling_down {
+                return Ok(cached.map_or_else(build_fallback_catalog, |cached| cached.catalog));
+            }
+            let refreshing = self.refresh();
+            if let Some(cached) = cached {
+                drop(refreshing);
+                return Ok(cached.catalog);
+            }
+            let outcome = wait_unless_aborted(refreshing, signal).await?;
+            return Ok(self.available_catalog(outcome));
+        }
+        let outcome = wait_unless_aborted(self.refresh(), signal).await?;
+        Ok(self.available_catalog(outcome))
     }
 
     pub async fn get_models(&self, force_refresh: bool) -> ExecutorResult<Vec<AgentModelOption>> {
-        Ok(self.get_catalog(force_refresh).await?.options)
+        self.get_models_with_signal(force_refresh, None).await
+    }
+
+    pub async fn get_models_with_signal(
+        &self,
+        force_refresh: bool,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        Ok(self
+            .get_catalog_with_signal(force_refresh, signal)
+            .await?
+            .options)
     }
 
     pub async fn get_model_metadata(
@@ -346,15 +475,4 @@ impl FactoryModelCatalogService {
 }
 
 #[cfg(test)]
-mod help_output_tests {
-    use super::*;
-
-    #[test]
-    fn reads_model_listings_with_ecmascript_white_space_and_ascii_case() {
-        let catalog = parse_factory_help_output(
-            "Available Models:\n\u{FEFF}\u{FEFF}gpt-5\u{FEFF}\u{FEFF}GPT 5 (DEFAULT)\u{FEFF}\n\u{85}\u{85}gpt-6  Six\n",
-        );
-        assert_eq!(catalog.default_model, "gpt-5");
-        assert_eq!(catalog.options, [("gpt-5".to_owned(), "GPT 5".to_owned())]);
-    }
-}
+mod tests;

@@ -11,6 +11,9 @@ use tokio::{io::AsyncReadExt, process::Command, time::sleep};
 
 use crate::config::CursorConfig;
 
+const TERMINATION_GRACE: Duration = Duration::from_millis(500);
+const REAP_TIMEOUT: Duration = Duration::from_secs(1);
+
 pub(crate) struct Output {
     pub stdout: String,
     pub stderr: String,
@@ -51,37 +54,56 @@ pub(crate) async fn output(
     let mut out = Vec::new();
     let mut err = Vec::new();
     let stopping = shutdown.map(AcpShutdown::signal);
-    let (exit, _, _) = wait_unless_aborted(
+    let completion = async {
+        tokio::try_join!(
+            async {
+                child
+                    .wait()
+                    .await
+                    .map_err(|error| io::Error::other(error.to_string()))
+            },
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err),
+        )
+        .map(|(exit, _, _)| (exit, out, err))
+    };
+    tokio::pin!(completion);
+    let (exit, out, err) = wait_unless_aborted(
         async {
-            tokio::try_join!(
-                async { Ok::<_, io::Error>(wait_for_exit(&child, timeout).await) },
-                stdout.read_to_end(&mut out),
-                stderr.read_to_end(&mut err),
-            )
+            tokio::select! {
+                biased;
+                result = &mut completion => result,
+                _ = sleep(timeout) => {
+                    child.terminate();
+                    tokio::select! {
+                        biased;
+                        result = &mut completion => result,
+                        _ = sleep(TERMINATION_GRACE) => {
+                            child.kill();
+                            tokio::time::timeout(REAP_TIMEOUT, &mut completion)
+                                .await
+                                .map_err(|_| io::Error::new(
+                                    io::ErrorKind::TimedOut,
+                                    "Cursor CLI did not exit and close its pipes after SIGKILL",
+                                ))?
+                        }
+                    }
+                }
+            }
         },
         stopping.as_ref(),
     )
-    .await?;
+    .await??;
     Ok(Output {
         stdout: decode(&out),
         stderr: decode(&err),
-        exit,
+        exit: Ok(exit),
     })
-}
-
-async fn wait_for_exit(child: &AcpCommand, timeout: Duration) -> io::Result<i32> {
-    let waited = child.wait();
-    tokio::pin!(waited);
-    tokio::select! {
-        biased;
-        result = &mut waited => return result.map_err(|error| io::Error::other(error.to_string())),
-        _ = sleep(timeout) => child.terminate(),
-    }
-    waited
-        .await
-        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn decode(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned()
 }
+
+#[cfg(test)]
+mod tests;

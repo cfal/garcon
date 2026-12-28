@@ -150,25 +150,28 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         }),
         discover: Some(Box::new({
             let runtime = runtime.clone();
-            move |_| {
+            move |request| {
                 let runtime = runtime.clone();
                 async move {
-                    Ok(runtime
-                        .get_models()
+                    runtime
+                        .get_models_for_catalog(&request.signal)
                         .await
-                        .into_iter()
-                        .map(|entry| AgentModelOption {
-                            value: entry.value,
-                            label: entry.label,
-                            supports_images: entry.supports_images,
-                            thinking_modes: entry.thinking_modes,
-                            is_local: None,
-                            api_provider_id: None,
-                            endpoint_id: None,
-                            raw_model: None,
-                            protocol: None,
+                        .map(|models| {
+                            models
+                                .into_iter()
+                                .map(|entry| AgentModelOption {
+                                    value: entry.value,
+                                    label: entry.label,
+                                    supports_images: entry.supports_images,
+                                    thinking_modes: entry.thinking_modes,
+                                    is_local: None,
+                                    api_provider_id: None,
+                                    endpoint_id: None,
+                                    raw_model: None,
+                                    protocol: None,
+                                })
+                                .collect()
                         })
-                        .collect())
                 }
                 .boxed_local()
             }

@@ -17,7 +17,7 @@ use garcon_agents_common::lifecycle::process_group::{ProcessGroupChild, warn_swe
 use garcon_agents_common::{
     execution::admission::check_signal,
     lifecycle::process_control::probe_executable_async,
-    shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
+    shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure_async,
 };
 use garcon_base::errors::{ErrorInput, abort_error};
@@ -348,6 +348,13 @@ impl PiModelCatalogService {
         }))
     }
 
+    fn refresh(&self, lifetime: CancellationToken) -> SharedProbe<DiscoveryOutcome> {
+        let state = self.0.clone();
+        shared_probe(&self.0.inflight, DISCOVERY, || {
+            async move { Ok(state.discover_with_retry(lifetime).await) }.boxed_local()
+        })
+    }
+
     pub async fn get_models_strict(
         &self,
         signal: Option<&CancellationToken>,
@@ -368,10 +375,7 @@ impl PiModelCatalogService {
         {
             return Err(error.clone().into());
         }
-        let state = self.0.clone();
-        let pending = shared_probe(&self.0.inflight, DISCOVERY, || {
-            async move { Ok(state.discover_with_retry(lifetime).await) }.boxed_local()
-        });
+        let pending = self.refresh(lifetime);
         match wait_unless_aborted(pending, signal).await? {
             DiscoveryOutcome::Models(models) => Ok(models),
             DiscoveryOutcome::Unavailable(error) => Err(error.into()),
@@ -383,6 +387,31 @@ impl PiModelCatalogService {
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
+        if let Some(signal) = signal {
+            check_signal(Some(signal))?;
+        }
+        let lifetime = self.0.lifetime.borrow().clone();
+        check_signal(Some(&lifetime))?;
+        let now = self.0.clock.now_ms();
+        let stale = self
+            .0
+            .cache
+            .borrow()
+            .as_ref()
+            .filter(|(until, _)| now >= *until)
+            .map(|(_, models)| models.clone());
+        if let Some(models) = stale {
+            let cooling_down = self
+                .0
+                .failure
+                .borrow()
+                .as_ref()
+                .is_some_and(|(until, _)| now < *until);
+            if !cooling_down {
+                drop(self.refresh(lifetime));
+            }
+            return Ok(models);
+        }
         match self.get_models_strict(signal).await {
             Ok(models) => Ok(models),
             Err(error) => {

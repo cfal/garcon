@@ -1,14 +1,23 @@
-use std::{collections::HashSet, sync::LazyLock, time::Duration};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::LazyLock, time::Duration};
 
+use futures::{FutureExt, future::LocalBoxFuture};
+use garcon_agents_common::shared::shared_probe::{
+    InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted,
+};
 use garcon_base::log::AgentLogger;
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::trim;
+use garcon_js::{Clock, trim};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use crate::{cli_process, config::CursorConfig};
+
+const MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
+const FAILURE_COOLDOWN_MS: i64 = 15_000;
+const DISCOVERY: &str = "catalog";
 
 fn title_case(value: &str) -> String {
     if value == "auto" {
@@ -97,12 +106,23 @@ async fn run_cursor_models(config: &CursorConfig) -> ExecutorResult<String> {
     Ok(output.stdout)
 }
 
-pub async fn get_cursor_models(
-    config: &CursorConfig,
-    logger: &dyn AgentLogger,
-) -> Vec<AgentModelOption> {
-    match run_cursor_models(config).await {
-        Ok(output) => parse_cursor_models_output(&output),
+type RunCursorModels = dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<String>>;
+
+#[derive(Clone)]
+struct CachedModels {
+    models: Vec<AgentModelOption>,
+    fetched_at: i64,
+}
+
+#[derive(Clone)]
+enum DiscoveryOutcome {
+    Healthy(Vec<AgentModelOption>),
+    Unavailable,
+}
+
+fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> DiscoveryOutcome {
+    match result {
+        Ok(output) => DiscoveryOutcome::Healthy(parse_cursor_models_output(&output)),
         Err(error) => {
             logger.warn(
                 "Cursor model discovery failed",
@@ -111,24 +131,124 @@ pub async fn get_cursor_models(
                     json!(error.to_string()).into(),
                 )])),
             );
-            vec![]
+            DiscoveryOutcome::Unavailable
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+struct State {
+    clock: Rc<dyn Clock>,
+    run: Rc<RunCursorModels>,
+    logger: Rc<dyn AgentLogger>,
+    cached: RefCell<Option<CachedModels>>,
+    failure_retry_at: RefCell<Option<i64>>,
+    probes: InFlightProbes<DiscoveryOutcome>,
+}
 
-    #[test]
-    fn reads_model_lines_with_ecmascript_white_space() {
-        let models = parse_cursor_models_output(
-            "- gpt-5\u{FEFF}\u{2014}\u{FEFF}GPT Five\ngpt-6\u{85}- Six\n",
-        );
-        let models: Vec<_> = models
-            .iter()
-            .map(|model| (model.value.as_str(), model.label.as_str()))
-            .collect();
-        assert_eq!(models, [("gpt-5", "GPT Five")]);
+pub struct CursorModelCatalogService(Rc<State>);
+
+impl CursorModelCatalogService {
+    pub fn new(config: CursorConfig, logger: Rc<dyn AgentLogger>, clock: Rc<dyn Clock>) -> Self {
+        let run = Rc::new(move || {
+            let config = config.clone();
+            async move { run_cursor_models(&config).await }.boxed_local()
+        });
+        Self::with_runner(clock, logger, run)
+    }
+
+    fn with_runner(
+        clock: Rc<dyn Clock>,
+        logger: Rc<dyn AgentLogger>,
+        run: Rc<RunCursorModels>,
+    ) -> Self {
+        Self(Rc::new(State {
+            clock,
+            run,
+            logger,
+            cached: RefCell::default(),
+            failure_retry_at: RefCell::default(),
+            probes: Rc::default(),
+        }))
+    }
+
+    fn refresh(&self) -> SharedProbe<DiscoveryOutcome> {
+        let state = self.0.clone();
+        shared_probe(&self.0.probes, DISCOVERY, || {
+            async move {
+                let outcome = discover_models((state.run)().await, state.logger.as_ref());
+                if let DiscoveryOutcome::Healthy(models) = &outcome {
+                    state.cached.replace(Some(CachedModels {
+                        models: models.clone(),
+                        fetched_at: state.clock.now_ms(),
+                    }));
+                    state.failure_retry_at.replace(None);
+                } else {
+                    state.failure_retry_at.replace(Some(
+                        state.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
+                    ));
+                }
+                Ok(outcome)
+            }
+            .boxed_local()
+        })
+    }
+
+    fn available_models(&self, outcome: DiscoveryOutcome) -> Vec<AgentModelOption> {
+        match outcome {
+            DiscoveryOutcome::Healthy(models) => models,
+            DiscoveryOutcome::Unavailable => self
+                .0
+                .cached
+                .borrow()
+                .as_ref()
+                .map_or_else(Vec::new, |cached| cached.models.clone()),
+        }
+    }
+
+    pub async fn get_models_with_signal(
+        &self,
+        force_refresh: bool,
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let now = self.0.clock.now_ms();
+        let cached = self.0.cached.borrow().clone();
+        if !force_refresh {
+            if let Some(cached) = cached
+                .as_ref()
+                .filter(|cached| now.saturating_sub(cached.fetched_at) < MODEL_CACHE_TTL_MS)
+            {
+                return Ok(cached.models.clone());
+            }
+            let cooling_down = self
+                .0
+                .failure_retry_at
+                .get()
+                .is_some_and(|retry_at| now < retry_at);
+            if cooling_down {
+                return Ok(cached.map_or_else(Vec::new, |cached| cached.models));
+            }
+            let refreshing = self.refresh();
+            if let Some(cached) = cached {
+                drop(refreshing);
+                return Ok(cached.models);
+            }
+            let outcome = wait_unless_aborted(refreshing, signal).await?;
+            return Ok(self.available_models(outcome));
+        }
+        let outcome = wait_unless_aborted(self.refresh(), signal).await?;
+        Ok(self.available_models(outcome))
     }
 }
+
+pub async fn get_cursor_models(
+    config: &CursorConfig,
+    logger: &dyn AgentLogger,
+) -> Vec<AgentModelOption> {
+    match discover_models(run_cursor_models(config).await, logger) {
+        DiscoveryOutcome::Healthy(models) => models,
+        DiscoveryOutcome::Unavailable => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
