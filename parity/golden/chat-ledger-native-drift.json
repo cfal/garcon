@@ -672,6 +672,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-amp",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid15}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -717,7 +734,7 @@
           "workspace/synthetic-native-history.jsonl": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid15}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic assistant row already committed to the ledger.\"}]}}\n{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid16}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic row only in native history.\"}]}}\n"
+            "value": "{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid16}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic assistant row already committed to the ledger.\"}]}}\n{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid17}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic row only in native history.\"}]}}\n"
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -853,7 +870,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid18}}",
                   0
                 ]
               ],
@@ -1177,7 +1194,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid18}}",
+                  "{{uuid19}}",
                   0,
                   0
                 ]
@@ -1873,6 +1890,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-amp",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid15}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -1918,7 +1952,7 @@
           "workspace/synthetic-native-history.jsonl": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid15}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic assistant row already committed to the ledger.\"}]}}\n{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid16}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic row only in native history.\"}]}}\n"
+            "value": "{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid16}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic assistant row already committed to the ledger.\"}]}}\n{\"sessionId\":\"{{uuid1}}\",\"type\":\"assistant\",\"uuid\":\"{{uuid17}}\",\"timestamp\":\"{{timestamp}}\",\"cwd\":\"{{projectDir}}\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Synthetic row only in native history.\"}]}}\n"
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -2054,7 +2088,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid17}}",
+                  "{{uuid18}}",
                   0
                 ]
               ],
@@ -2177,7 +2211,7 @@
                   "provider-row",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":{\"entryId\":\"{{uuid15}}\",\"lineNumber\":1,\"withinSourceOrdinal\":0},\"value\":{\"content\":\"Synthetic assistant row already committed to the ledger.\",\"timestamp\":\"{{timestamp}}\",\"type\":\"assistant-message\"}}"
+                  "{\"providerMeta\":{\"entryId\":\"{{uuid16}}\",\"lineNumber\":1,\"withinSourceOrdinal\":0},\"value\":{\"content\":\"Synthetic assistant row already committed to the ledger.\",\"timestamp\":\"{{timestamp}}\",\"type\":\"assistant-message\"}}"
                 ],
                 [
                   "{{new-ledger-contains-native-row.body.transcriptViewId}}",
@@ -2185,7 +2219,7 @@
                   "provider-row",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":{\"entryId\":\"{{uuid16}}\",\"lineNumber\":2,\"withinSourceOrdinal\":0},\"value\":{\"content\":\"Synthetic row only in native history.\",\"timestamp\":\"{{timestamp}}\",\"type\":\"assistant-message\"}}"
+                  "{\"providerMeta\":{\"entryId\":\"{{uuid17}}\",\"lineNumber\":2,\"withinSourceOrdinal\":0},\"value\":{\"content\":\"Synthetic row only in native history.\",\"timestamp\":\"{{timestamp}}\",\"type\":\"assistant-message\"}}"
                 ]
               ],
               "transcript_sessions": [
@@ -2386,7 +2420,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid18}}",
+                  "{{uuid19}}",
                   0,
                   0
                 ]

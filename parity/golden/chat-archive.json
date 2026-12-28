@@ -583,6 +583,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-amp",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid14}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -759,7 +776,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid14}}",
+                  "{{uuid15}}",
                   0
                 ]
               ],
@@ -944,7 +961,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid15}}",
+                  "{{uuid16}}",
                   0,
                   0
                 ]
@@ -1748,6 +1765,23 @@
                     "mode": "any",
                     "tags": []
                   },
+                  "title": "Script: garcon-amp",
+                  "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid14}}",
+                  "kind": "built-in",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
                   "title": "Script: all calls",
                   "updatedAt": "{{timestamp}}"
                 }
@@ -1924,7 +1958,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid14}}",
+                  "{{uuid15}}",
                   0
                 ]
               ],
@@ -2109,7 +2143,7 @@
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid15}}",
+                  "{{uuid16}}",
                   0,
                   0
                 ]
