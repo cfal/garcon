@@ -443,7 +443,7 @@ export function createDeps(chat = createRunningChat()) {
 		),
 		clearLocalNoticesForChat: vi.fn((chatId: string, throughRevision?: number) => {
 			const retained = (chatState.localNoticesByChatId[chatId] ?? []).filter(
-				(notice) => throughRevision === undefined || notice.revision > throughRevision,
+				(notice) => throughRevision !== undefined && notice.revision > throughRevision,
 			);
 			chatState.localNoticesByChatId = {
 				...chatState.localNoticesByChatId,

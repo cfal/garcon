@@ -1,4 +1,4 @@
-import { ApiError } from '$lib/api/client.js';
+import { isExecutionControlAdmissionConflict } from './execution-control-conflict.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
@@ -65,8 +65,4 @@ export async function settleSubmissionFailure(
 	);
 	if (outcomeUnknown && options.refreshControl) void options.refreshControl();
 	return outcomeUnknown ? 'unknown' : 'rejected';
-}
-
-function isExecutionControlAdmissionConflict(error: unknown): boolean {
-	return error instanceof ApiError && error.retryable && error.errorCode === 'SESSION_BUSY';
 }

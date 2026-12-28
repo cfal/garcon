@@ -6,6 +6,7 @@ import type { AcceptedInputSubmissionService } from './accepted-input-submission
 import type { ConversationQueueController } from './conversation-queue-controller.svelte.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import { errorDetail, optimisticUserInput } from './conversation-submission-helpers.js';
+import { isExecutionControlAdmissionConflict } from './execution-control-conflict.js';
 import { settleSubmissionFailure } from './submission-settlement.js';
 import { refreshStaleChatOwnership } from './stale-chat-ownership.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
@@ -47,6 +48,7 @@ export interface SubmissionContext {
 	expectedAgentId?: string;
 	expectedAgentOwnershipEpoch?: string;
 	expectedQueueDestination?: QueueDestination;
+	queueOnBusy?: boolean;
 
 	handoff?: AgentHandoffRequest;
 	images: ChatImage[];
@@ -106,12 +108,12 @@ export async function submitQueueRoute(
 	deps: RouteDeps,
 	acceptedInputs: AcceptedInputSubmissionService,
 	queue: ConversationQueueController,
-	context: SubmissionContext,
+	context: SubmissionContext & { refusedViewId?: string },
 	trackHandoffReceipt?: (clientMessageId: string) => void,
 ): Promise<ConversationSubmissionOutcome> {
-	const transcriptViewId = submissionViewId(deps, context);
+	const transcriptViewId = context.refusedViewId ?? submissionViewId(deps, context);
 	if (!transcriptViewId) return rejectUnloadedTranscript(deps, context);
-	const sequence = queue.beginSubmission(context.chatId);
+	const sequence = queue.beginSubmission(context.chatId, context.refusedViewId === undefined);
 	const response = deps.conversationUi.captureExecutionResponse();
 	const clearedRevision = clearOwnedComposer(deps, context);
 	if (clearedRevision !== null) queue.recordComposerClear(context.chatId, clearedRevision);
@@ -352,6 +354,11 @@ export async function submitRunRoute(
 		}
 		return 'accepted';
 	} catch (error) {
+		if (context.queueOnBusy && error instanceof ApiError && error.status === 409 &&
+			isExecutionControlAdmissionConflict(error)) {
+			deps.chatState.clearOptimisticUserInput(context.chatId, submission.clientMessageId);
+			return submitQueueRoute(deps, acceptedInputs, queue, { ...context, refusedViewId: transcriptViewId });
+		}
 		return settleSubmissionFailure(deps, context, error, {
 			clientMessageId: submission.clientMessageId,
 			composerRevisionAfterClear,
