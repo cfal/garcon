@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import type { ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
 	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
@@ -22,6 +21,7 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import AgentSettingControl from './AgentSettingControl.svelte';
 	import ComposerModeControl from './ComposerModeControl.svelte';
+	import ComposerModeIcon from './ComposerModeIcon.svelte';
 	import ChatScriptPicker from '$lib/components/permissions/ChatScriptPicker.svelte';
 	import ChatScriptPickerMenuItem from './ChatScriptPickerMenuItem.svelte';
 	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
@@ -88,6 +88,7 @@
 	const hiddenScriptSelection = $derived(
 		hiddenScriptChoice ? scriptPicker?.menuSelection() : undefined,
 	);
+	const indicatorClass = $derived(hiddenBypass && hiddenScriptChoice ? 'size-3.5 shrink-0' : 'size-4');
 	const menuLabel = $derived.by(() => {
 		const label = m.chat_composer_more_settings();
 		const firstDetail = hiddenBypass?.label;
@@ -275,13 +276,16 @@
 				? chatScriptTone[hiddenScriptChoice]
 				: 'border-border bg-background hover:bg-muted')}"
 	>
-		{#if hiddenBypass}<ShieldAlert class="size-4" aria-hidden="true" />{/if}
+		{#if hiddenBypass}
+			<ComposerModeIcon iconId={hiddenBypass.iconId} class={indicatorClass} />
+		{/if}
 		{#if hiddenScriptChoice}
-			<ChatScriptIcon choice={hiddenScriptChoice} />
+			<ChatScriptIcon choice={hiddenScriptChoice} class={indicatorClass} />
 		{/if}
 		{#if !hiddenBypass && !hiddenScriptChoice}<Ellipsis class="size-4" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>
 	<DropdownMenuContent
+		aria-label={m.chat_composer_more_settings()}
 		{align}
 		{side}
 		sideOffset={8}

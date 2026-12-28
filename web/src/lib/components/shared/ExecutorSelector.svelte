@@ -156,6 +156,7 @@
 			{@render triggerContent(compact)}
 		</DropdownMenuTrigger>
 		<DropdownMenuContent
+			aria-label={inComposer ? m.executors_label() : undefined}
 			{align}
 			{side}
 			getFocusReturnTarget={() => trigger}

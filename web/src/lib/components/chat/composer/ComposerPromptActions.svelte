@@ -61,6 +61,7 @@
 		class="{button} {ordinary}"><Plus class="size-4" /></DropdownMenuTrigger
 	>
 	<DropdownMenuContent
+		aria-label={label}
 		{align}
 		{side}
 		sideOffset={8}

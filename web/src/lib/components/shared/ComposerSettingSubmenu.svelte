@@ -81,6 +81,7 @@
 	</DropdownMenuSubTrigger>
 	<DropdownMenuSubContent
 		bind:ref={content}
+		aria-label={label}
 		{onOpenAutoFocus}
 		side={narrowViewport.current ? side : 'right'}
 		{align}

@@ -67,6 +67,7 @@
 			{@render icon()}
 		</DropdownMenuTrigger>
 		<DropdownMenuContent
+			aria-label={label}
 			{align}
 			{side}
 			getFocusReturnTarget={() => trigger}

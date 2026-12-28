@@ -159,8 +159,9 @@ describe('ComposerBottomBar', () => {
 			const { container } = render(ComposerBottomBar, controls());
 			await resize(container, 115);
 			await fireEvent.click(screen.getByRole('button', { name }));
-			expect(screen.getByRole('heading', { name })).toBeTruthy();
-			screen.getByRole('menu').focus();
+			const menu = screen.getByRole('menu', { name });
+			expect(menu.textContent).toContain(name);
+			menu.focus();
 			await resize(container, 800);
 			await waitFor(() =>
 				expect(document.activeElement).toBe(screen.getByRole('button', { name: first })),
@@ -192,7 +193,7 @@ describe('ComposerBottomBar', () => {
 		expect(read).not.toHaveBeenCalled();
 		await fireEvent.keyDown(host, { key: 'ArrowRight' });
 		const selected = await screen.findByRole('menuitemradio', { name: /Worker/ });
-		expect(screen.getByRole('heading', { name: 'Executor' })).toBeTruthy();
+		expect(screen.getByRole('menu', { name: 'Executor' }).textContent).toContain('Executor');
 		expect(selected.getAttribute('aria-checked')).toBe('true');
 		expect(selected.getAttribute('aria-disabled')).toBe('true');
 		const local = screen.getByRole('menuitemradio', { name: 'Local' });
@@ -252,7 +253,8 @@ describe('ComposerBottomBar', () => {
 			await fireEvent.keyDown(screen.getByRole('menuitem', { name: /^Permission mode:/ }), { key: 'ArrowRight' });
 		}
 		const choice = await screen.findByRole('menuitemradio', { name: /Bypass Permissions/ });
-		expect(screen.getByRole('heading', { name: 'Permission mode' })).toBeTruthy();
+		const menu = screen.getByRole('menu', { name: 'Permission mode' });
+		expect(menu.textContent).toContain('Permission mode');
 		await rerender({ settingsDisabled: true });
 		expect(choice.getAttribute('aria-disabled')).toBe('true');
 		await fireEvent.click(choice);
@@ -304,6 +306,23 @@ describe('ComposerBottomBar', () => {
 		expect(button.classList).toContain(`border-${tone}-border`);
 		expect(button.classList).toContain(`text-${tone}-foreground`);
 		expect(button.firstElementChild?.localName).toBe('svg');
+	});
+
+	it('keeps folded bypass and privileged Script indicators distinct in one button', async () => {
+		const props = controls();
+		const { container } = render(ComposerBottomBar, {
+			...props,
+			permission: { ...props.permission, selected: 'bypassPermissions' },
+			scriptPermission: { value: 'privileged', resetKey: 'chat-1', onChange: vi.fn() },
+		});
+		await resize(container, 115);
+		const button = screen.getByRole('button', {
+			name: /Bypass Permissions.*Script permissions: privileged/,
+		});
+		const icons = button.querySelectorAll('svg');
+		expect(icons).toHaveLength(2);
+		expect(icons[0].innerHTML).not.toBe(icons[1].innerHTML);
+		for (const icon of icons) expect(icon.classList).toContain('size-3.5');
 	});
 
 	it('keeps the live Script picker keyboard reachable after responsive overflow closes', async () => {
