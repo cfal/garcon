@@ -1,5 +1,6 @@
 use super::*;
 use garcon_contract::script_library::parse_library;
+use ruff_python_ast::Stmt;
 
 const PREAMBLES: [(&str, &str, &str); 6] = [
     (
@@ -34,7 +35,9 @@ const PREAMBLES: [(&str, &str, &str); 6] = [
     ),
 ];
 
-fn search_answer(request: &garcon_contract::workspace_reads::SearchTranscriptsRequest) -> ScriptCallResult {
+fn search_answer(
+    request: &garcon_contract::workspace_reads::SearchTranscriptsRequest,
+) -> ScriptCallResult {
     ScriptCallResult::SearchTranscripts(Box::new(
         serde_json::from_value(json!({
             "query":request.query,"mode":"page","snippetLimit":request.snippet_limit,
@@ -65,7 +68,11 @@ fn read_answer(request: &garcon_contract::workspace_reads::ReadChatRequest) -> S
     )
 }
 
-fn run_example(source: &str, library: garcon_contract::script_library::ScriptLibrary) {
+fn run_example(
+    source: &str,
+    library: garcon_contract::script_library::ScriptLibrary,
+    mut host: impl FnMut(&ScriptCall) -> ScriptCallResult,
+) -> ScriptReturn {
     let mut request = ScriptStepRequest {
         version: SCRIPT_VERSION,
         libraries: vec![library],
@@ -84,11 +91,7 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
             ScriptStepReply::Need { index, call, .. } => {
                 assert_eq!(index as usize, request.answers.len(), "{source}");
                 assert!(call.is_valid(), "{source}: {call:?}");
-                let answer = match &call {
-                    ScriptCall::SearchTranscripts(search) => search_answer(search),
-                    ScriptCall::ReadChat(read) if read.ordinal.is_some() => read_answer(read),
-                    _ => fake_host(&call).0,
-                };
+                let answer = host(&call);
                 request.answers.push(ScriptAnswer {
                     index,
                     call_digest: call.digest().unwrap(),
@@ -97,14 +100,16 @@ fn run_example(source: &str, library: garcon_contract::script_library::ScriptLib
                 calls += 1;
                 assert!(calls <= 16, "{source}");
             }
-            ScriptStepReply::Done { .. } => break,
+            ScriptStepReply::Done { result, .. } => {
+                assert!(calls > 0, "{source}");
+                return result;
+            }
             other => panic!("{source}: {other:?}"),
         }
     }
-    assert!(calls > 0, "{source}");
 }
 
-const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.";
+const BLOCK_GUIDANCE: &str = "To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.";
 
 #[test]
 fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples() {
@@ -164,10 +169,133 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
                 .collect();
             assert!(!group_examples.is_empty(), "{name} has no example");
             for example in group_examples {
-                run_example(example, library.clone());
+                run_example(example, library.clone(), example_answer);
                 examples += 1;
             }
         }
     }
-    assert_eq!(examples, 11);
+    assert_eq!(examples, 12);
+}
+
+fn example_answer(call: &ScriptCall) -> ScriptCallResult {
+    match call {
+        ScriptCall::SearchTranscripts(search) => search_answer(search),
+        ScriptCall::ReadChat(read) if read.ordinal.is_some() => read_answer(read),
+        _ => fake_host(call).0,
+    }
+}
+
+fn ticket_methods(body: &[Stmt]) -> &[Stmt] {
+    body.iter()
+        .find_map(|stmt| match stmt {
+            Stmt::ClassDef(class) if class.name.as_str() == "_Tickets" => {
+                Some(class.body.as_slice())
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn check_call(line: &str, body: &[Stmt]) {
+    let (name, args) = line.strip_suffix(')').unwrap().split_once('(').unwrap();
+    let (name, body) = match name.strip_prefix("tickets.") {
+        Some(method) => (method, ticket_methods(body)),
+        None => (name, body),
+    };
+    let args: Vec<_> = args.split(", ").collect();
+    let positional = args.partition_point(|arg| !arg.ends_with('='));
+    let mut found = false;
+    let mut keywords = std::collections::BTreeSet::new();
+    for statement in body {
+        if let Stmt::FunctionDef(def) = statement
+            && def.name.as_str() == name
+        {
+            found = true;
+            let names: Vec<_> = def
+                .parameters
+                .args
+                .iter()
+                .map(|arg| arg.parameter.name.as_str())
+                .filter(|name| *name != "self")
+                .collect();
+            assert_eq!(names, args[..positional], "{line}");
+            keywords.extend(
+                def.parameters
+                    .kwonlyargs
+                    .iter()
+                    .map(|arg| arg.parameter.name.as_str()),
+            );
+        }
+    }
+    assert!(found, "{line}");
+    for arg in &args[positional..] {
+        assert!(
+            keywords.remove(arg.strip_suffix('=').unwrap()),
+            "{line}: {arg}"
+        );
+    }
+    assert!(keywords.is_empty(), "{line}: {keywords:?}");
+}
+
+#[test]
+fn small_guide_calls_match_the_editor_stub() {
+    let stub = ruff_python_parser::parse_module(include_str!("../../../../docs/garcon_script.pyi"))
+        .unwrap();
+    for (name, _, source) in PREAMBLES {
+        if name == "garcon-captain" {
+            continue;
+        }
+        let parsed = parse_library(source).unwrap();
+        let guidance = &parsed.groups["default"].guidance;
+        let (_, calls) = guidance
+            .split_once("## Calls\n\n")
+            .unwrap_or_else(|| panic!("{name}"));
+        let (calls, _) = calls.split_once("\n\n").unwrap();
+        assert!(!calls.is_empty());
+        for line in calls.lines() {
+            check_call(line, &stub.syntax().body);
+        }
+    }
+}
+
+#[test]
+fn captain_forwards_discovery_and_search_options_and_keeps_a_wide_first_match() {
+    let (_, id, source) = PREAMBLES[0];
+    let library = parse_library(source)
+        .unwrap()
+        .select(id, "default")
+        .unwrap();
+    let block = r#"catalog(executor_id="local")
+find()
+search("sample",role="assistant",snippet_limit=7)
+return models("codex","vendor",executor_id="local")"#;
+    let result = run_example(block, library, |call| {
+        match call {
+            ScriptCall::ListAgents(args) => assert_eq!(args.executor_id.as_deref(), Some("local")),
+            ScriptCall::ListChats(args) => {
+                assert!(args.filter.as_deref().unwrap_or_default().is_empty())
+            }
+            ScriptCall::ListModels(args) => {
+                assert_eq!(args.executor_id.as_deref(), Some("local"));
+                return ScriptCallResult::ListModels(serde_json::from_value(json!({
+                    "executor_id":"local","items":[{"model":"sample","label":"x".repeat(22000),"provider_id":"vendor"},
+                    {"model":"second","label":"second","provider_id":"vendor"}],"total":2
+                })).unwrap());
+            }
+            ScriptCall::SearchTranscripts(args) => {
+                assert_eq!(args.snippet_limit, 7);
+                assert_eq!(
+                    args.role,
+                    Some(garcon_contract::chat_search::ChatSearchRole::Assistant)
+                );
+            }
+            _ => {}
+        }
+        example_answer(call)
+    });
+    let ScriptReturn::Value(data) = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(json!(data)["items"][0]["model"], "sample");
+    assert_eq!(json!(data)["next_offset"], 1);
 }

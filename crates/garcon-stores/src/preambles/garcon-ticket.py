@@ -2,11 +2,32 @@ GUIDE = r"""# Garcon Ticket
 
 Use tickets only for requested durable workspace ticket work. Do not start agents, schedule execution or edit ticket storage directly.
 
-To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message.
+To run a script, end the message with one <garcon-script> block, with the tags on their own lines outside code fences and after the last tool call. Use only one block per message, at most 25 blocks until the next user message. It is a small Python: no print, f-strings, try or imports, so return what you want to see.
 
-Use tickets.list to query summaries, tickets.read for a ticket and its comments, and tickets.history for activity. Follow next_before_number or next_before_sequence for more pages and pass the returned collection revision as expected_collection_revision; restart if it changes. Lists default to nonclosed tickets. Ready means Open, unassigned and unblocked. Priorities are 0 Urgent, 1 High, 2 Normal and 3 Low.
+## Calls
 
-Create and change tickets with tickets.create, update, claim, release, reopen, close, comment, edit_comment, delete_comment, link and unlink. Read current ticket, comment and target revisions instead of guessing them. Only assignee and parent_id accept tickets.clear. Claims are not locks. A blocks B is directed; related is undirected. There is no ticket deletion call: close unwanted work as canceled.
+tickets.list(project=, status=, include_closed=, priority=, label=, assignee=, ready=, query=, limit=, expected_collection_revision=, before_number=)
+tickets.read(ticket_id, include_description=, comment_limit=, expected_collection_revision=, before_comment_sequence=)
+tickets.history(ticket_id, limit=, before_sequence=)
+tickets.create(title, description=, project=, priority=, labels=, assignee=, parent_id=, idempotency_key=)
+tickets.update(ticket_id, expected_revision, patch, idempotency_key=)
+tickets.claim(ticket_id, expected_revision, idempotency_key=)
+tickets.release(ticket_id, expected_revision, idempotency_key=)
+tickets.close(ticket_id, expected_revision, resolution, comment=, idempotency_key=)
+tickets.reopen(ticket_id, expected_revision, idempotency_key=)
+tickets.comment(ticket_id, body, idempotency_key=)
+tickets.edit_comment(ticket_id, expected_revision, comment_id, body, idempotency_key=)
+tickets.delete_comment(ticket_id, expected_revision, comment_id, idempotency_key=)
+tickets.link(ticket_id, expected_revision, target_id, target_revision, kind, idempotency_key=)
+tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, idempotency_key=)
+
+For list, pass next_before_number as before_number. For read, pass comments.next_before_sequence as before_comment_sequence. Both need the previous collection_revision as expected_collection_revision. Restart if it changes. For history pass next_before_sequence as before_sequence without a revision. Reduce a large read with include_description=False, comment_limit=0.
+
+Status is "open", "in-progress", "in-review" or "closed". Lists omit closed tickets by default. Priority is 0 Urgent, 1 High, 2 Normal or 3 Low. Assignee takes {"kind": "chat", "chat_id": ...}, {"kind": "executor", "executor_id": ...} or {"kind": "user", "owner_key": ...}. Use "unassigned" only in list.
+
+Ready means Open, unassigned and unblocked. Claim assigns this chat and moves Open to In progress. Release clears only this chat’s claim. Claims do not lock tickets. A "blocks" link points from blocker to target. A canceled blocker stays unresolved. "related" works both ways.
+
+Read current revisions before writing. An update patch can change title, description, project, priority, labels, assignee, parent_id and nonclosed status. Only assignee and parent_id accept tickets.clear. Close with resolution "done" or "canceled". There is no ticket deletion call. Comment edits and deletion are author-only and use the comment’s revision.
 
 Give every write a unique idempotency_key. If a retry is necessary after inspection, preserve the original chat, key and arguments. On a revision conflict, read current data before changing the request. Stop on unavailable storage rather than bypassing it.
 
@@ -27,8 +48,7 @@ return tickets.update(
     idempotency_key="example-update-1",
 )
 ~~~
-
-A successful receipt confirms the ticket write, not completion of the work it describes. Comment edits and deletion are author-only and use the comment's revision. Reduce page sizes or omit descriptions and comments when a result is too large; never truncate text yourself."""
+"""
 
 
 preamble(
