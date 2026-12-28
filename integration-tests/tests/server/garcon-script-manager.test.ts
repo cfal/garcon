@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { completeScript, prepareScriptWorkspace, resultFromModelInput, workflowDecision } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, workflowDecision } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 function scenario(name: string, exercise: (fixture: IntegrationFixture, id: string) => Promise<void>) {
@@ -20,19 +20,8 @@ function scenario(name: string, exercise: (fixture: IntegrationFixture, id: stri
 }
 
 function manager(fixture: IntegrationFixture, id: string) {
-  const { client, directAgents, executionDirs, fakeProviders: { openAi } } = fixture;
   const chatId = fixture.newChatId();
-  let sequence = 0;
-  const run = async (script: string, pending?: () => Promise<void>) => {
-    const content = `Synthetic manager request ${++sequence} of ${chatId}.`;
-    const request = openAi.holdNext({ matchesLastUserText: text => text.endsWith(content) });
-    const input = { chatId, content, projectPath: executionDirs.project, agent: directAgents.openAi };
-    const turn = sequence === 1
-      ? await client.startDirectChat({ ...input, orderedPreambleIds: [id] })
-      : await client.runDirectChat(input);
-    await withTimeout(request.received, 15_000, () => 'Missing manager request');
-    return completeScript(fixture, chatId, turn.turnId, request, script, pending);
-  };
+  const run = directScriptRunner(fixture, chatId, `manager request of ${chatId}`, [id]);
   const value = async (script: string, pending?: () => Promise<void>) => {
     const result = await run(script, pending);
     expect(result).toMatchObject({ status: 'ok' });

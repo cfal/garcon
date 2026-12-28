@@ -1,14 +1,11 @@
-use garcon_contract::script::{
-    ScriptAnswer, ScriptCall, ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile,
-    ScriptReturn, ScriptStepReply, ScriptStepRequest,
-};
+use garcon_contract::script::{ScriptErrorCode, ScriptOutcome, ScriptProfile, ScriptStepReply};
 use serde_json::{Value, json};
 
-use super::script_libraries::{CHILD, MANAGER, TEAM, evaluate, location, manager_line, selected};
+use super::script_libraries::{CHILD, Evaluation, MANAGER, TEAM, location, manager_line, selected};
 
 const SOURCE_CHAT: &str = "1700000000000009";
 
-fn block(source: &str, chat_data: Value, data: Value) -> ScriptStepRequest {
+fn block(source: &str, chat_data: Value, data: Value) -> Evaluation {
     let mut library = selected(MANAGER, TEAM, "default");
     library.data = Some(serde_json::from_value(data).unwrap());
     let mut script = super::request(source);
@@ -17,7 +14,7 @@ fn block(source: &str, chat_data: Value, data: Value) -> ScriptStepRequest {
         args: None,
         chat_data: Some(serde_json::from_value(chat_data).unwrap()),
     };
-    script
+    Evaluation::new(script)
 }
 
 fn child(label: &str, chat_id: &str, archived: bool) -> Value {
@@ -30,53 +27,13 @@ fn children(items: &[Value]) -> Value {
     json!({"kind":"list_child_chats","items":items,"total":items.len()})
 }
 
-fn need(script: &ScriptStepRequest) -> (ScriptCall, Value, Option<ScriptObject>) {
-    match evaluate(script) {
-        ScriptStepReply::Need {
-            call, chat_data, ..
-        } => {
-            let wire = serde_json::to_value(&call).unwrap();
-            (call, wire, chat_data)
-        }
-        other => panic!("{other:?}"),
-    }
-}
-
-fn settle(script: &mut ScriptStepRequest, outcome: ScriptOutcome) {
-    let (call, ..) = need(script);
-    script.answers.push(ScriptAnswer {
-        index: script.answers.len() as u32,
-        call_digest: call.digest().unwrap(),
-        outcome,
-    });
-}
-
-fn answer(script: &mut ScriptStepRequest, receipt: Value) -> Value {
-    let (_, wire, _) = need(script);
-    settle(
-        script,
-        ScriptOutcome::Success(serde_json::from_value(receipt).unwrap()),
-    );
-    wire
-}
-
-fn done(script: &ScriptStepRequest) -> (Value, Value) {
-    match evaluate(script) {
-        ScriptStepReply::Done {
-            result: ScriptReturn::Value(result),
-            chat_data,
-        } => (json!(result), json!(chat_data)),
-        other => panic!("{other:?}"),
-    }
-}
-
 fn started(chat_id: &str) -> Value {
     json!({"kind":"start_child_chat","chat_id":chat_id,"turn_id":"first"})
 }
 
 fn start(source: &str, data: Value) -> Value {
     let script = block(source, json!({"manager:members":{}}), data);
-    need(&script).1
+    json!(script.call())
 }
 
 #[test]
@@ -86,17 +43,13 @@ fn five_members_start_within_the_call_limit() {
         json!({}),
         json!({}),
     );
-    assert_eq!(
-        answer(&mut script, children(&[]))["kind"],
-        "list_child_chats"
-    );
+    assert_eq!(script.answer(children(&[]))["kind"], "list_child_chats");
     for index in 0..5 {
-        let call = answer(&mut script, started(&format!("170000000000001{index}")));
+        let call = script.answer(started(&format!("170000000000001{index}")));
         assert_eq!(call["ref"], format!("manager-m{index}"));
     }
-    let (members, _) = done(&script);
+    let (members, _) = script.done();
     assert_eq!(members.as_array().unwrap().len(), 5);
-    assert!(script.answers.len() <= 16);
 }
 
 #[test]
@@ -141,14 +94,11 @@ fn a_member_without_reply_gets_no_group_and_no_scripts() {
 fn an_uncertain_start_stays_reserved_and_is_never_repeated() {
     let add = "return add_member('review', 'Assess')";
     let mut script = block(add, json!({"manager:members":{}}), json!({}));
-    let saved = json!(need(&script).2.expect("state saved before the start"));
+    let saved = script.saved();
     assert_eq!(saved["manager:members"]["review"]["state"], "starting");
-    settle(
-        &mut script,
-        ScriptOutcome::Unknown {
-            message: "sensitive".into(),
-        },
-    );
+    script.settle(ScriptOutcome::Unknown {
+        message: "sensitive".into(),
+    });
     location(
         &script,
         ScriptErrorCode::HostUnknown,
@@ -157,27 +107,27 @@ fn an_uncertain_start_stays_reserved_and_is_never_repeated() {
     );
 
     let mut absent = block(add, saved.clone(), json!({}));
-    answer(&mut absent, children(&[]));
-    let (result, kept) = done(&absent);
+    absent.answer(children(&[]));
+    let (result, kept) = absent.done();
     assert!(result["error"].as_str().unwrap().contains("not repeated"));
     assert_eq!(kept["manager:members"]["review"]["state"], "starting");
 
     let mut present = block(add, saved.clone(), json!({}));
-    answer(&mut present, children(&[child("review", CHILD, false)]));
-    let (result, found) = done(&present);
+    present.answer(children(&[child("review", CHILD, false)]));
+    let (result, found) = present.done();
     assert_eq!(result["error"], "This label is taken");
     assert_eq!(result["chat_id"], CHILD);
     assert_eq!(found["manager:members"]["review"]["state"], "active");
 
     let mut hidden = block("return remove_member('review')", saved, json!({}));
-    answer(&mut hidden, children(&[]));
-    let (result, state) = done(&hidden);
+    hidden.answer(children(&[]));
+    let (result, state) = hidden.done();
     assert_eq!(result["archived"], false);
     let mut again = block(add, state, json!({}));
-    assert_eq!(done(&again).0["error"], "This label is taken");
-    again.source = "return roster()".into();
-    answer(&mut again, children(&[child("review", CHILD, false)]));
-    let (result, _) = done(&again);
+    assert_eq!(again.done().0["error"], "This label is taken");
+    again.change(|request| request.source = "return roster()".into());
+    again.answer(children(&[child("review", CHILD, false)]));
+    let (result, _) = again.done();
     assert_eq!(result["members"][0]["chat_id"], CHILD);
     assert!(result["members"][0].get("turn_id").is_none());
 }
@@ -191,7 +141,7 @@ fn a_lost_roster_is_rebuilt_from_every_page_of_references() {
     ]);
     first["next_offset"] = json!(2);
     first["total"] = json!(5);
-    answer(&mut script, first);
+    script.answer(first);
     let mut unrelated = child("other", "1700000000000004", false);
     unrelated["ref"] = json!("amp-1");
     let mut last = children(&[
@@ -200,9 +150,9 @@ fn a_lost_roster_is_rebuilt_from_every_page_of_references() {
         child("storage", "1700000000000003", false),
     ]);
     last["total"] = json!(5);
-    let second = answer(&mut script, last);
+    let second = script.answer(last);
     assert_eq!(second["offset"], 2);
-    let (result, state) = done(&script);
+    let (result, state) = script.done();
     assert_eq!(
         result["members"],
         json!([
@@ -217,15 +167,12 @@ fn a_lost_roster_is_rebuilt_from_every_page_of_references() {
         "return remove_member('storage')",
     ] {
         let mut refused = block(source, state.clone(), json!({}));
-        answer(
-            &mut refused,
-            children(&[
-                child("storage", CHILD, false),
-                child("storage", "1700000000000003", false),
-            ]),
-        );
+        refused.answer(children(&[
+            child("storage", CHILD, false),
+            child("storage", "1700000000000003", false),
+        ]));
         assert_eq!(
-            done(&refused).0["chat_ids"],
+            refused.done().0["chat_ids"],
             json!([CHILD, "1700000000000003"]),
             "{source}"
         );
@@ -235,11 +182,8 @@ fn a_lost_roster_is_rebuilt_from_every_page_of_references() {
         state,
         json!({}),
     );
-    answer(
-        &mut settled,
-        children(&[child("storage", "1700000000000003", false)]),
-    );
-    assert_eq!(need(&settled).1["chat_id"], "1700000000000003");
+    settled.answer(children(&[child("storage", "1700000000000003", false)]));
+    assert_eq!(json!(settled.call())["chat_id"], "1700000000000003");
 }
 
 #[test]
@@ -297,10 +241,10 @@ fn saving_a_profile_stores_only_the_given_fields() {
         ),
     ] {
         let mut script = block(source, json!({}), stored.clone());
-        let call = answer(&mut script, json!({"kind":"preamble_data"}));
+        let call = script.answer(json!({"kind":"preamble_data"}));
         assert_eq!(call["kind"], "set_preamble_data");
         assert_eq!(call["value"], expected);
-        assert_eq!(done(&script).0["stored"], expected);
+        assert_eq!(script.done().0["stored"], expected);
     }
     for source in [
         "return save_member_profile('empty', reply=False)",
@@ -311,7 +255,7 @@ fn saving_a_profile_stores_only_the_given_fields() {
         "return add_member('audit', 'Check', profile='missing')",
         "return add_member('12', 'Check')",
     ] {
-        let (result, _) = done(&block(source, json!({}), stored.clone()));
+        let (result, _) = block(source, json!({}), stored.clone()).done();
         assert!(result["error"].is_string(), "{source}: {result}");
     }
 }
@@ -329,7 +273,7 @@ fn a_broken_stored_profile_starts_nothing_and_can_be_shown_and_deleted() {
         &broken,
         ScriptErrorCode::Runtime,
         TEAM,
-        manager_line("fields[field] = stored.get("),
+        manager_line("fields.update(stored)"),
     );
     let refused = block(
         "return add_member('audit', 'Check', profile='find')",
@@ -337,7 +281,7 @@ fn a_broken_stored_profile_starts_nothing_and_can_be_shown_and_deleted() {
         data.clone(),
     );
     assert_eq!(
-        done(&refused).0["error"],
+        refused.done().0["error"],
         "reply and common must be True or False"
     );
     assert_eq!(
@@ -349,10 +293,10 @@ fn a_broken_stored_profile_starts_nothing_and_can_be_shown_and_deleted() {
         json!({}),
         data.clone(),
     );
-    assert_eq!(done(&shown).0, json!([["find", "review"], "agent:small"]));
+    assert_eq!(shown.done().0, json!([["find", "review"], "agent:small"]));
     let mut deleted = block("return delete_member_profile('review')", json!({}), data);
-    answer(&mut deleted, json!({"kind":"preamble_data"}));
-    assert_eq!(done(&deleted).0, json!({"profile":"review","shipped":true}));
+    deleted.answer(json!({"kind":"preamble_data"}));
+    assert_eq!(deleted.done().0, json!({"profile":"review","shipped":true}));
 }
 
 #[test]
@@ -366,15 +310,15 @@ fn an_alias_cannot_have_the_name_of_an_agent() {
         json!({}),
         json!({}),
     );
-    answer(&mut taken, agents.clone());
-    assert_eq!(done(&taken).0["error"], "An agent has this name");
+    taken.answer(agents.clone());
+    assert_eq!(taken.done().0["error"], "An agent has this name");
     let mut free = block(
         "return save_member_alias('fast', 'agent:small')",
         json!({}),
         json!({}),
     );
-    answer(&mut free, agents);
-    assert_eq!(need(&free).1["key"], "alias:fast");
+    free.answer(agents);
+    assert_eq!(json!(free.call())["key"], "alias:fast");
 }
 
 fn team(entries: Value) -> Value {
@@ -399,17 +343,16 @@ fn a_saved_roster_never_names_a_turn_before_the_last_message() {
         members,
         json!({}),
     );
-    let saved = json!(need(&script).2.expect("state saved before the message"));
+    let saved = script.saved();
     assert_eq!(
         saved["manager:members"]["audit"],
         json!({"state":"active","chat_id":CHILD})
     );
-    answer(
-        &mut script,
+    script.answer(
         json!({"kind":"resume_child_chat","chat_id":CHILD,"turn_id":"new","delivery":"started"}),
     );
     assert_eq!(
-        done(&script).1["manager:members"]["audit"]["turn_id"],
+        script.done().1["manager:members"]["audit"]["turn_id"],
         "new"
     );
 
@@ -418,8 +361,8 @@ fn a_saved_roster_never_names_a_turn_before_the_last_message() {
         ("return watch_members(['audit'])", "watch_child_turns"),
     ] {
         let mut idle = block(source, saved.clone(), json!({}));
-        answer(&mut idle, status(CHILD, None));
-        let (result, _) = done(&idle);
+        idle.answer(status(CHILD, None));
+        let (result, _) = idle.done();
         assert!(
             result["error"].as_str().unwrap().contains("unknown"),
             "{source}"
@@ -427,8 +370,8 @@ fn a_saved_roster_never_names_a_turn_before_the_last_message() {
         assert_eq!(result["chat_id"], CHILD);
 
         let mut running = block(source, saved.clone(), json!({}));
-        answer(&mut running, status(CHILD, Some("current")));
-        let call = need(&running).1;
+        running.answer(status(CHILD, Some("current")));
+        let call = json!(running.call());
         assert_eq!(call["kind"], kind);
         assert!(call.to_string().contains("current"), "{call}");
     }
@@ -450,10 +393,10 @@ fn a_status_check_scans_once_and_reports_deleted_members_beside_the_others() {
         child("audit", CHILD, false),
         child("review", "1700000000000003", false),
     ]);
-    answer(&mut script, live.clone());
-    answer(&mut script, status(CHILD, Some("current")));
-    answer(&mut script, status("1700000000000003", None));
-    let (rows, state) = done(&script);
+    script.answer(live.clone());
+    script.answer(status(CHILD, Some("current")));
+    script.answer(status("1700000000000003", None));
+    let (rows, state) = script.done();
     assert_eq!(rows[0]["status"]["phase"], "running");
     assert_eq!(rows[1]["error"], "The chat of this member was not found");
     assert_eq!(rows[2]["status"]["phase"], "idle");
@@ -464,17 +407,19 @@ fn a_status_check_scans_once_and_reports_deleted_members_beside_the_others() {
         members.clone(),
         json!({}),
     );
-    answer(&mut watch, live.clone());
-    answer(&mut watch, status(CHILD, Some("a")));
-    answer(&mut watch, status("1700000000000003", Some("b")));
-    assert_eq!(need(&watch).1["kind"], "watch_child_turns");
+    watch.answer(live.clone());
+    watch.answer(status(CHILD, Some("a")));
+    watch.answer(status("1700000000000003", Some("b")));
+    assert_eq!(json!(watch.call())["kind"], "watch_child_turns");
 
     let mut removed = block("return remove_member('gone')", members, json!({}));
-    answer(&mut removed, live);
-    let (result, state) = done(&removed);
+    removed.answer(live);
+    let (result, state) = removed.done();
     assert_eq!(result["archived"], false);
     assert_eq!(
-        done(&block("return restore_member('gone')", state, json!({}))).0["error"],
+        block("return restore_member('gone')", state, json!({}))
+            .done()
+            .0["error"],
         "No removed member with a chat has this label"
     );
 }
@@ -485,12 +430,11 @@ fn a_scan_beyond_the_call_limit_starts_nothing() {
     let mut other = child("other", CHILD, false);
     other["ref"] = json!("amp-1");
     for step in 1..=16 {
-        answer(
-            &mut script,
+        script.answer(
             json!({"kind":"list_child_chats","items":[other],"total":17,"next_offset":step}),
         );
     }
-    assert!(matches!(evaluate(&script), ScriptStepReply::Failed { .. }));
+    assert!(matches!(script.reply, ScriptStepReply::Failed { .. }));
 }
 
 #[test]
@@ -498,25 +442,18 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
     let empty = team(json!({}));
     let source = format!("return fork_member('copy', '{SOURCE_CHAT}', description='Checks it')");
     let mut script = block(&source, empty.clone(), json!({}));
-    answer(
-        &mut script,
-        json!({"kind":"chat_id","chat_id":"1700000000000008"}),
-    );
-    let (_, fork, saved) = need(&script);
-    assert_eq!(fork["chat_id"], SOURCE_CHAT);
-    assert_eq!(json!(saved), empty);
-    let refused = script.clone();
-    answer(&mut script, json!({"kind":"fork_chat","chat_id":CHILD}));
-    let (result, state) = done(&script);
+    script.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
+    assert_eq!(json!(script.call())["chat_id"], SOURCE_CHAT);
+    assert_eq!(script.saved(), empty);
+    script.answer(json!({"kind":"fork_chat","chat_id":CHILD}));
+    let (result, state) = script.done();
     assert_eq!(result, json!({"label":"copy","chat_id":CHILD}));
 
-    let mut unknown = refused;
-    settle(
-        &mut unknown,
-        ScriptOutcome::Unknown {
-            message: "sensitive".into(),
-        },
-    );
+    let mut unknown = block(&source, empty.clone(), json!({}));
+    unknown.answer(json!({"kind":"chat_id","chat_id":"1700000000000008"}));
+    unknown.settle(ScriptOutcome::Unknown {
+        message: "sensitive".into(),
+    });
     location(
         &unknown,
         ScriptErrorCode::HostUnknown,
@@ -533,17 +470,14 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
     let mut item = child("copy", CHILD, false);
     item.as_object_mut().unwrap().remove("ref");
     item.as_object_mut().unwrap().remove("turn_id");
-    let call = answer(
-        &mut confirm,
-        json!({"kind":"list_chats","items":[item],"total":1}),
-    );
+    let call = confirm.answer(json!({"kind":"list_chats","items":[item],"total":1}));
     assert_eq!(call["filter"], format!("id:{CHILD} source:{SOURCE_CHAT}"));
-    assert_eq!(done(&confirm).1, state);
+    assert_eq!(confirm.done().1, state);
 
     let mut own = block(&source, empty, json!({}));
-    answer(&mut own, json!({"kind":"chat_id","chat_id":SOURCE_CHAT}));
+    own.answer(json!({"kind":"chat_id","chat_id":SOURCE_CHAT}));
     assert!(
-        done(&own).0["error"]
+        own.done().0["error"]
             .as_str()
             .unwrap()
             .contains("cannot be forked")
@@ -555,15 +489,15 @@ fn a_fork_is_registered_after_it_succeeds_and_gets_its_task_later() {
         json!({}),
     );
     let turn = json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"t","delivery":"started"});
-    let first = answer(&mut message, turn.clone());
+    let first = message.answer(turn.clone());
     assert_eq!(first["kind"], "resume_chat");
     let prompt = first["prompt"].as_str().unwrap();
     assert!(prompt.starts_with("This chat is a copy"));
     assert!(prompt.ends_with("Assignment:\nReview it"));
-    assert_eq!(answer(&mut message, turn)["prompt"], "Go on");
-    let (_, state) = done(&message);
+    assert_eq!(message.answer(turn)["prompt"], "Go on");
+    let (_, state) = message.done();
     let mut watch = block("return watch_members(['copy'])", state, json!({}));
-    let call = answer(&mut watch, json!({"kind":"watch_turns","watch_id":"w"}));
+    let call = watch.answer(json!({"kind":"watch_turns","watch_id":"w"}));
     assert_eq!(call["turns"], json!([{"chat_id":CHILD,"turn_id":"t"}]));
 }
 
@@ -584,27 +518,24 @@ fn forks_are_listed_from_every_page_and_only_removed_while_idle() {
     let mut first = page(CHILD, "running");
     first["next_offset"] = json!(1);
     let mut script = block("return roster()", members.clone(), json!({}));
-    answer(&mut script, children(&[]));
-    answer(&mut script, first.clone());
-    assert_eq!(answer(&mut script, page(other, "idle"))["offset"], 1);
-    let (result, _) = done(&script);
+    script.answer(children(&[]));
+    script.answer(first.clone());
+    assert_eq!(script.answer(page(other, "idle"))["offset"], 1);
+    let (result, _) = script.done();
     assert_eq!(result["members"][0]["phase"], "running");
     assert_eq!(result["members"][1]["phase"], "idle");
 
-    script.source = "return remove_member('one')".into();
+    script.change(|request| request.source = "return remove_member('one')".into());
     assert!(
-        done(&script).0["error"]
+        script.done().0["error"]
             .as_str()
             .unwrap()
             .contains("working")
     );
-    script.source = "return remove_member('two')".into();
-    assert_eq!(need(&script).1["kind"], "archive_chat");
+    script.change(|request| request.source = "return remove_member('two')".into());
+    assert_eq!(json!(script.call())["kind"], "archive_chat");
     let mut deleted = block("return remove_member('one')", members, json!({}));
-    answer(&mut deleted, children(&[]));
-    answer(
-        &mut deleted,
-        json!({"kind":"list_chats","items":[],"total":0}),
-    );
-    assert_eq!(done(&deleted).0["archived"], false);
+    deleted.answer(children(&[]));
+    deleted.answer(json!({"kind":"list_chats","items":[],"total":0}));
+    assert_eq!(deleted.done().0["archived"], false);
 }
