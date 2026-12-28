@@ -356,9 +356,9 @@ async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() 
             };
             let moved_turn = spawn_turn(runtime.clone(), moved);
             harness.wait_for_active(SESSION_ID).await;
-            fake.push_event(settled()).await;
+            harness.fake(1).await.push_event(settled()).await;
             joined(moved_turn).await.unwrap();
-            assert_eq!(harness.spawn_count(), 1);
+            assert_eq!(harness.spawn_count(), 2);
 
             let (request, _drift) = harness.resume(
                 ExecutionOptions {
@@ -371,8 +371,8 @@ async fn reuses_a_warm_session_for_matching_turns_and_respawns_on_model_drift() 
             );
             let drift_turn = spawn_turn(runtime.clone(), request);
             harness.wait_for_active(SESSION_ID).await;
-            assert_eq!(harness.spawn_count(), 2);
-            let replacement = harness.fake(1).await;
+            assert_eq!(harness.spawn_count(), 3);
+            let replacement = harness.fake(2).await;
             assert_eq!(steering_modes(&replacement), 1);
             replacement.push_event(settled()).await;
             joined(drift_turn).await.unwrap();
@@ -832,4 +832,28 @@ async fn fails_the_turn_when_the_resumed_identity_does_not_match_the_registry() 
             runtime.shutdown().await.unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn replaces_plan_process_when_the_tool_set_changes()
+-> garcon_interface::resources::ExecutorResult<()> {
+    use garcon_contract::chat_modes::PermissionMode::{Default, Plan};
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::new(None).await;
+            let runtime = harness.runtime();
+            harness.write_session_file(SESSION_ID, "").await;
+            for (index, mode) in [(0, Plan), (0, Plan), (1, Default), (2, Plan)] {
+                let (mut request, _events) =
+                    harness.resume(ExecutionOptions::default(), SESSION_ID, None);
+                request.execution.permission_mode = mode;
+                let turn = spawn_turn(runtime.clone(), request);
+                harness.wait_for_active(SESSION_ID).await;
+                assert_eq!(harness.spawn_count(), index + 1);
+                harness.fake(index).await.push_event(settled()).await;
+                joined(turn).await?;
+            }
+            runtime.shutdown().await
+        })
+        .await
 }

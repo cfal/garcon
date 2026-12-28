@@ -21,6 +21,7 @@ indexmap.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util = { workspace = true, features = ["rt"] }
@@ -33,5 +34,4 @@ garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 garcon-test-doubles.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

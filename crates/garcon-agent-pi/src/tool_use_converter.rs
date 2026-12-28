@@ -189,3 +189,49 @@ pub fn convert_pi_tool_use(
         },
     }
 }
+
+pub(crate) fn permission_tool(
+    timestamp: &str,
+    tool_id: &str,
+    name: &str,
+    builtin: bool,
+    args: Option<&Opaque>,
+) -> Row {
+    if !builtin && !name.starts_with("mcp__") {
+        return Row::Unknown {
+            timestamp: timestamp.to_owned(),
+            tool_id: tool_id.to_owned(),
+            raw_name: name.to_owned(),
+            input: normalize_tool_input(args.map(Opaque::as_value)),
+        };
+    }
+    let mut tool = convert_pi_tool_use(timestamp, tool_id, name, args);
+    if let Row::Edit {
+        old_string,
+        new_string,
+        ..
+    } = &mut tool
+        && let Some(input) = args
+    {
+        let edits = &input.as_value()["edits"];
+        let parsed;
+        let edits = if let Some(text) = edits.as_str() {
+            parsed = json::from_str::<Value>(text).unwrap_or(Value::Null);
+            &parsed
+        } else {
+            edits
+        };
+        if let Some(edits) = edits.as_array().filter(|edits| edits.len() > 1) {
+            let replacements = |field: &str| {
+                edits
+                    .iter()
+                    .map(|edit| json::stringify(&edit[field]))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            *old_string = Some(replacements("oldText"));
+            *new_string = Some(replacements("newText"));
+        }
+    }
+    tool
+}

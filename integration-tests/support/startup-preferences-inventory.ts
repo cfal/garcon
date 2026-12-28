@@ -38,6 +38,12 @@ export const STARTUP_PREFERENCES_EXCEPTIONS = {
     status: 500,
     reason: 'The transport probe independently observes session refusal; verify no settings write.',
   },
+  brokenPiExtension: {
+    kind: 'verified-refusal',
+    suite: 'pi-scripted-permissions',
+    status: 500,
+    reason: 'Pi must reject startup before saving preferences when the permission extension cannot load.',
+  },
   refusedPiStart: {
     kind: 'verified-refusal',
     suite: 'pi-scripted-ledger',
