@@ -247,6 +247,7 @@ fn saving_a_profile_stores_only_the_given_fields() {
         "return save_member_profile('review', reply='no')",
         "return save_member_profile('-bad', prompt='Text')",
         "return save_member_alias('fast', 'agent')",
+        "return save_member_alias('inherit', 'agent:small')",
         "return add_member('audit', 'Check', profile='missing')",
         "return add_member('12', 'Check')",
     ] {
@@ -306,7 +307,7 @@ fn an_alias_cannot_have_the_name_of_an_agent() {
         json!({}),
     );
     taken.answer(agents.clone());
-    assert_eq!(taken.done().0["error"], "An agent has this name");
+    assert_eq!(taken.done().0["error"], "This name means an agent or inherit");
     let mut free = block(
         "return save_member_alias('fast', 'agent:small')",
         json!({}),

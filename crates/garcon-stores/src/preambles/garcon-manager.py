@@ -130,7 +130,7 @@ default, find, report, review, architect and implement ship with Garcon and use 
 
 - member_profiles() lists profiles and aliases. show_member_profile(name) shows the shipped and the stored part of one.
 - save_member_profile(name, prompt=..., spec=..., provider=..., endpoint=..., reply=..., common=...) stores only the given fields, on top of a shipped profile or as a new one. common=False leaves out the general rules against delegation. delete_member_profile(name) deletes the stored part, so a shipped profile is as before.
-- spec is "inherit", "agent:model", "agent:model:effort", "alias" or "alias:effort". save_member_alias("fast", "claude:haiku") and delete_member_alias("fast") manage aliases; an alias cannot have the name of an agent. provider and endpoint are the provider_id and endpoint_id of list_models(agent_id).
+- spec is "inherit", "agent:model", "agent:model:effort", "alias" or "alias:effort". save_member_alias("fast", "claude:haiku") and delete_member_alias("fast") manage aliases; an alias cannot be named inherit or like an agent. provider and endpoint are the provider_id and endpoint_id of list_models(agent_id).
 
 Profiles and aliases are shared by all chats with this preamble, so never store secrets in them. Change them, or choose one with another model than this chat's, only when the user asked for it. If add_member fails inside this preamble's code without a call, a stored value has the wrong form: look at it with show_member_profile and tell the user.
 
@@ -521,8 +521,8 @@ def save_member_alias(name, target):
     problem = name_error(name)
     if problem or len(target.split(":")) < 2 or not all(target.split(":")):
         return {"error": problem or "Use agent:model or agent:model:effort as the target", "alias": name}
-    if name in [item["agent_id"] for item in list_agents(limit=100)["items"]]:
-        return {"error": "An agent has this name", "alias": name}
+    if name == "inherit" or name in [item["agent_id"] for item in list_agents(limit=100)["items"]]:
+        return {"error": "This name means an agent or inherit", "alias": name}
     set_preamble_data("alias:" + name, target)
     return {"alias": name, "target": target}
 
