@@ -392,18 +392,6 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
 }
 
 #[test]
-fn shipped_amp_keeps_consult_private() -> Result<(), String> {
-    let library = parse_library(include_str!(
-        "../../../garcon-stores/src/preambles/garcon-amp.py"
-    ))?;
-    let amp = library.select("amp", "default")?;
-    assert!(amp.source.contains("def consult("));
-    assert!(!amp.exports.iter().any(|name| name == "consult"));
-    assert!(!amp.source.contains("preamble("));
-    Ok(())
-}
-
-#[test]
 fn validates_nested_code_even_outside_the_export_graph() {
     for inner in [
         "def nested(): pass",

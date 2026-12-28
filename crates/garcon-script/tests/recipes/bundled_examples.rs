@@ -129,7 +129,13 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
     for (name, _, source) in PREAMBLES {
         let parsed = parse_library(source).unwrap();
         for group in parsed.groups.values() {
-            if name != "garcon-amp" || !group.exports.is_empty() {
+            if name == "garcon-amp" && !group.exports.is_empty() {
+                assert!(
+                    group
+                        .guidance
+                        .contains(BLOCK_GUIDANCE.split_once(". ").unwrap().1)
+                );
+            } else if name != "garcon-amp" {
                 assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
             }
             let mut rendered = render_preamble_content(&group.guidance, &values).unwrap();

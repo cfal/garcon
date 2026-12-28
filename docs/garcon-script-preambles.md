@@ -65,19 +65,12 @@ historical and quoted envelopes do not dispatch.
 
 ## Choose Amp specialists
 
-Select **Script: garcon-amp** for the parent chat. By default every specialist
-inherits the caller’s agent, model and effort. Use `return amp_settings()` to
-inspect the aliases, profiles and current choices. For this chat only, use
-`amp_configure(profile="medium")` or `amp_configure(roles={"oracle":["fable"]})`.
-For one review, use `oracle("Review the change", specs=["opus:high"], review=True)`.
-
-To use Fable for Oracle across chats that follow the shared default, run
-`amp_save("profile:" + amp_settings()["default-profile"], {"oracle":["fable"]})`.
-This preserves the other roles. Save aliases with `amp_save("alias:fast", "codex:sample")`
-and choose a shared profile with `amp_save("default-profile", "ultra")`.
-Use `amp_reset("alias:fast")` to delete a saved setting. Resetting a profile
-removes all its saved role choices. Choose another default before resetting
-the current default profile. Shared writes follow the preamble data rule.
+Select **Script: garcon-amp** in the parent chat. Each specialist inherits
+the chat’s agent, model and effort by default. Ask for a change in plain words,
+for example “Use Fable for the Oracle from now on.” This saves the preference
+for all chats using the shared default. Say “in this chat only” to keep it local.
+See the [Amp source](../crates/garcon-stores/src/preambles/garcon-amp.py)
+for the available profiles and functions.
 
 ## Try a team
 
