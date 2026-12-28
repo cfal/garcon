@@ -199,6 +199,21 @@ impl Default for JsonFileStore {
     }
 }
 
+pub fn temporary_file_base(name: &str) -> Option<&str> {
+    let mut parts = name
+        .strip_prefix('.')?
+        .strip_suffix(".tmp")?
+        .rsplitn(3, '.');
+    let id = Uuid::parse_str(parts.next()?).ok()?;
+    let pid = parts.next()?.parse::<u32>().ok()?;
+    let base = parts.next()?;
+    (temporary_file_name(base, pid, id) == name).then_some(base)
+}
+
+fn temporary_file_name(base: &str, pid: u32, id: Uuid) -> String {
+    format!(".{base}.{pid}.{id}.tmp")
+}
+
 impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
     pub fn new(clock: C, uuid: G) -> Self {
         Self { clock, uuid }
@@ -356,7 +371,7 @@ impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
     ) -> Result<(), WriteFileError> {
         let dir = containing_dir(file_path);
         let base = file_name_text(file_path);
-        let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
+        let temporary_name = temporary_file_name(&base, std::process::id(), (self.uuid)());
         let temporary_path = file_path.with_file_name(&temporary_name);
 
         let result = write_candidate(

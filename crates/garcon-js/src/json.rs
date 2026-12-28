@@ -23,6 +23,33 @@ const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
 const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
 const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
+pub fn unique_entries<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
+    decoder: D,
+) -> std::result::Result<std::collections::BTreeMap<String, V>, D::Error> {
+    struct Entries<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Entries<V> {
+        type Value = std::collections::BTreeMap<String, V>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map with unique keys")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let mut entries = std::collections::BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if entries.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate key"));
+                }
+            }
+            Ok(entries)
+        }
+    }
+    decoder.deserialize_map(Entries(std::marker::PhantomData))
+}
+
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     from_slice(text.as_bytes())
 }

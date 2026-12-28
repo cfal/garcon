@@ -145,8 +145,10 @@ impl Engine {
                     let data = libraries
                         .iter_mut()
                         .map(|library| {
-                            (!library.data_unavailable)
-                                .then(|| library.data.take().unwrap_or_default())
+                            (
+                                library.data.take().unwrap_or_default(),
+                                library.data_unavailable,
+                            )
                         })
                         .collect::<Vec<_>>();
                     vars.push(("_g_preambles", value::input(serde_json::json!(data))?));

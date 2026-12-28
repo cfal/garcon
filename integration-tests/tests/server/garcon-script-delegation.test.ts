@@ -32,10 +32,15 @@ test('a failed second start keeps the counter saved before the first launch', as
     const result = await run([
       'chat_data["amp:count"] = 1',
       'start_child_chat("Synthetic task", ref="helper-1")',
-      'start_child_chat("Synthetic task", ref="helper-2", agent_id="missing-agent")',
+      'start_child_chat("Synthetic task", ref="helper-2", endpoint_id="missing-endpoint")',
       'return True',
     ].join('\n'));
-    expect(result).toMatchObject({ status: 'error', chatDataStatus: 'partlySaved' });
+    expect(result).toMatchObject({
+      status: 'error', chatDataStatus: 'partlySaved', error: { callIndex: 1 },
+      effects: expect.arrayContaining([
+        expect.objectContaining({ kind: 'start_child_chat', status: 'accepted', ref: 'helper-1' }),
+      ]),
+    });
     expect(await run('return chat_data["amp:count"]')).toMatchObject({ status: 'ok', value: 1 });
   }, { prepareControllerWorkspace });
 }, 60_000);

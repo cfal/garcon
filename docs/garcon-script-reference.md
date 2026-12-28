@@ -609,7 +609,7 @@ Each step sends all prior answers to the executor again. Sixteen near-64 KiB
 answers can transfer about 8.5 MiB before escaping. A slow connection may
 exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `chat_data` only after checking the returned data.
-The private dictionary commits on success. Prior effects survive later errors.
+Prior effects survive later errors.
 
 Between new input a chat can run 25 script blocks, including reading calls.
 One script block counts as one command regardless of how many host calls it

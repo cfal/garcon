@@ -121,6 +121,17 @@ async function expectPreambleSlashBlocked(request: Promise<unknown>): Promise<vo
 
 const MINUTE_MS = 60_000;
 
+function scheduledTarget(fixture: IntegrationFixture, projectPath: string) {
+  const agent = fixture.directAgents.openAi;
+  return {
+    type: 'new-chat', executorId: fixture.client.executorId, agentId: agent.agentId,
+    projectPath, model: agent.provider.model, apiProviderId: agent.provider.providerId,
+    modelEndpointId: agent.provider.endpointId, modelProtocol: agent.provider.protocol,
+    permissionMode: 'default', thinkingMode: 'none',
+    agentSettingsById: { [agent.agentId]: agent.agentSettings },
+  } as const;
+}
+
 function nextScheduledRun(now = Date.now()): string {
   let nextRunAt = Math.floor(now / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
   if (nextRunAt - now < 10_000) nextRunAt += MINUTE_MS;
@@ -400,11 +411,8 @@ describe('preambles', () => {
       const schedule: ScheduledPromptDefinitionInput = {
         schedule: { type: 'once', runAtUtc: nextScheduledRun(Date.now() + 600_000) },
         target: {
-          type: 'new-chat', executorId: fixture.client.executorId, agentId: agent.agentId,
-          projectPath: fixture.executionDirs.project, model: agent.provider.model,
-          apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
-          modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none',
-          agentSettingsById: { [agent.agentId]: agent.agentSettings }, tags: [],
+          ...scheduledTarget(fixture, fixture.executionDirs.project),
+          tags: [],
           preambleChoice: { mode: 'explicit', orderedPreambleIds },
         },
         prompt: 'Scheduled turn',
@@ -1014,16 +1022,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-default-preambles'],
             preambleChoice: { mode: 'defaults' },
           },
@@ -1035,16 +1034,7 @@ describe('preambles', () => {
         scheduledPrompt: {
           schedule: { type: 'once', runAtUtc },
           target: {
-            type: 'new-chat', executorId: fixture.client.executorId,
-            agentId: agent.agentId,
-            projectPath: fixture.dirs.project,
-            model: agent.provider.model,
-            apiProviderId: agent.provider.providerId,
-            modelEndpointId: agent.provider.endpointId,
-            modelProtocol: agent.provider.protocol,
-            permissionMode: 'default',
-            thinkingMode: 'none',
-            agentSettingsById: { [agent.agentId]: agent.agentSettings },
+            ...scheduledTarget(fixture, fixture.dirs.project),
             tags: ['scheduled-explicit-preambles'],
             preambleChoice: { mode: 'explicit', orderedPreambleIds: [secondId!, firstId!] },
           },

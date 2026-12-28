@@ -54,6 +54,7 @@ fn python_definition(id: &str, title: &str, source: &str) -> BundledPreambleDefi
     BundledPreambleDefinition {
         id: id.to_owned(),
         definition: PreambleDefinition {
+            text_error: None,
             enabled: false,
             title: title.to_owned(),
             snippet_short_name: None,
@@ -165,6 +166,7 @@ pub(super) fn mark_built_in(entry: &mut Preamble) {
         return;
     };
     entry.kind = PreambleKind::BuiltIn;
+    entry.definition.text_error = None;
     entry.definition.title = bundle.definition.title;
     entry.definition.snippet_short_name = bundle.definition.snippet_short_name;
     entry.definition.content.clear();
@@ -196,6 +198,7 @@ pub(super) fn script_definition() -> BundledPreambleDefinition {
     BundledPreambleDefinition {
         id: SCRIPT_PREAMBLE_ID.to_owned(),
         definition: PreambleDefinition {
+            text_error: None,
             enabled: false,
             title: "Script: all calls".to_owned(),
             snippet_short_name: None,

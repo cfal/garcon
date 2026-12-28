@@ -323,6 +323,9 @@ Keep defaults in code. A read returns a copy of the value, or of the whole
 dictionary when called without arguments. A missing key without a default
 raises an error. Reads use the initial snapshot plus this block’s successful
 writes and do not count against the 16 calls. Each set or delete counts once.
+If the code changes while an approval is open, replay keeps the results of
+completed reads and writes. A new data call fails. Check completed effects
+before retrying. Renaming the preamble invalidates an open write approval.
 Deleting a missing key succeeds. A changed key fails with
 `PREAMBLE_DATA_CHANGED`. Changes to other keys do not block a write.
 
@@ -340,7 +343,7 @@ Deleting the preamble removes it. Export and import carry only code.
 Open **Preambles** and choose the database button in the row of a script, or
 **Stored data** in its edit dialog. The list shows each key with a preview, its
 size, its last change and a link to the chat that made it, if that chat still
-exists. All keys and values of a preamble share 64 KiB.
+exists.
 
 Text opens as text. Every other value opens as JSON, and the controller checks
 it when you save. To turn a text into another type, delete the key and add it
@@ -351,24 +354,12 @@ shows the value that is stored now next to yours, and you choose which one to
 keep. If the file cannot be read, the dialog shows the error and offers only
 to clear everything.
 
-## Preamble data API
-
-Send JSON to `/api/v1/preambles/data`. POST reads by `id`. PUT sets a
-`key` with `value` and `expected` (null for a new key). DELETE takes
-`id`, `key` and the expected value. Each value has a `type` of `text` or
-`json` and a `text` string. Keep JSON as text to preserve large integers.
-
-POST to `/api/v1/preambles/data/clear` with `id` and `expectedRevision`.
-Null matches only unreadable data. Successful writes return the full read
-response. Read again after `PREAMBLE_DATA_CHANGED` before editing.
-
 ## Preamble files
 
 Back up both `preambles.json` and the `preambles/` folder in the controller
 workspace while Garcon is stopped. Version 3 of the catalog records settings,
 order, retired IDs and a SHA-256 hash for each body. Each ID has a folder
-containing either `content.txt` or `script.py` in UTF-8. Script settings live
-in `data.json` in the same folder. Leave any `.new`
+containing either `content.txt` or `script.py` in UTF-8. Leave any `.new`
 files in place so Garcon can finish an interrupted save on restart.
 
 On Unix, folders use mode 0700 and files use 0600. On Windows, files inherit
@@ -379,13 +370,8 @@ the catalog revision even if Garcon cannot use it. If the combined text is too
 long, Garcon checks enabled entries in order and skips each one that does
 not fit. The editor keeps the text or Python source. Shorten it and save
 to use it immediately. You can also switch it off in the editor, or turn off
-other preambles and restart Garcon. Existing chats and schedules keep their selections
-and run without unavailable text. New selections cannot include it.
-
-If a file is missing or invalid,
-the row shows the problem and the preamble stays off. Its name remains
-reserved. Save a replacement in that row to repair it without changing its ID.
-The editor remembers whether the preamble was enabled before the error.
+other preambles and restart Garcon. Missing or invalid files leave the
+preamble's name reserved. The editor remembers whether the preamble was enabled before the error.
 
 If Garcon cannot confirm a catalog write or flush the workspace directory,
 it leaves preamble changes locked until restart. Check the controller log

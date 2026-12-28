@@ -513,51 +513,6 @@ function normalizePreambleTagFilter(value: unknown): PreambleTagFilter | null {
   return { mode: raw.mode, tags };
 }
 
-function normalizePreambleDefinitionInput(value: unknown, unavailable: boolean): PreambleDefinition | null {
-  const raw = asRecord(value);
-  if (!raw || !hasOnlyKeys(raw, [
-    'enabled',
-    'title',
-    'snippetShortName',
-    'content',
-    'script',
-    'scope',
-    'agentIds',
-    'tagFilter',
-  ])) return null;
-  const title = normalizePreambleTitle(raw.title);
-  const snippetShortName = raw.snippetShortName;
-  const scope = normalizePreambleScope(raw.scope);
-  const agentIds = normalizePreambleAgentIds(raw.agentIds);
-  const tagFilter = normalizePreambleTagFilter(raw.tagFilter);
-  if (
-    typeof raw.enabled !== 'boolean'
-    || !title
-    || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
-    || typeof raw.content !== 'string'
-    || (unavailable
-      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
-      : raw.script === undefined
-        ? raw.content.trim().length === 0
-        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
-    || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
-    || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
-    || !scope
-    || !agentIds
-    || !tagFilter
-  ) return null;
-  return {
-    enabled: raw.enabled,
-    title,
-    ...(snippetShortName === undefined ? {} : { snippetShortName }),
-    content: raw.content,
-    ...(typeof raw.script === 'string' ? { script: raw.script } : {}),
-    scope,
-    agentIds,
-    tagFilter,
-  };
-}
-
 function normalizePreamble(value: unknown, unavailable: boolean): Preamble | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
@@ -582,21 +537,42 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     || (kind === 'built-in' && raw.snippetShortName !== undefined)
     || (kind === 'script' && typeof raw.script !== 'string')
     || (kind === 'text' && raw.script !== undefined)) return null;
-  const definition = normalizePreambleDefinitionInput({
-    enabled: raw.enabled,
-    title: raw.title,
-    snippetShortName: raw.snippetShortName,
-    content: raw.content,
-    script: raw.script,
-    scope: raw.scope,
-    agentIds: raw.agentIds,
-    tagFilter: raw.tagFilter,
-  }, unavailable);
   const createdAt = timestamp(raw.createdAt);
   const updatedAt = timestamp(raw.updatedAt);
-  return id && definition && createdAt && updatedAt
-    ? { id, ...(kind === undefined ? {} : { kind }), ...definition, createdAt, updatedAt }
-    : null;
+  const title = normalizePreambleTitle(raw.title);
+  const snippetShortName = raw.snippetShortName;
+  const scope = normalizePreambleScope(raw.scope);
+  const agentIds = normalizePreambleAgentIds(raw.agentIds);
+  const tagFilter = normalizePreambleTagFilter(raw.tagFilter);
+  if (
+    !id || !createdAt || !updatedAt
+    || typeof raw.enabled !== 'boolean'
+    || !title
+    || (snippetShortName !== undefined && !isSnippetShortName(snippetShortName))
+    || typeof raw.content !== 'string'
+    || (unavailable || (kind === 'built-in' && raw.content === '' && raw.script === undefined)
+      ? raw.content !== '' || (raw.script !== undefined && (raw.script !== '' || snippetShortName !== undefined))
+      : raw.script === undefined
+        ? raw.content.trim().length === 0
+        : !nonEmptyString(raw.script) || raw.content !== '' || snippetShortName !== undefined)
+    || raw.content.length > PREAMBLE_CONTENT_MAX_LENGTH
+    || raw.content.includes(PREAMBLE_FILE_CONTEXT_SEPARATOR)
+    || !scope
+    || !agentIds
+    || !tagFilter
+  ) return null;
+  return {
+    id, createdAt, updatedAt,
+    ...(kind === undefined ? {} : { kind }),
+    enabled: raw.enabled,
+    title,
+    ...(snippetShortName === undefined ? {} : { snippetShortName }),
+    content: raw.content,
+    ...(typeof raw.script === 'string' ? { script: raw.script } : {}),
+    scope,
+    agentIds,
+    tagFilter,
+  };
 }
 
 function normalizeRestorablePreambles(value: unknown): readonly RestorablePreamble[] | null {

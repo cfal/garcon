@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import * as api from '$lib/api/preamble-data.js';
 import { ApiError } from '$lib/api/client.js';
 import type {
 	ClearPreambleDataRequest,
@@ -20,6 +21,13 @@ export function dataEntry(
 }
 
 export class PreambleDataFake {
+	constructor() {
+		vi.spyOn(api, 'readPreambleData').mockImplementation(this.read);
+		vi.spyOn(api, 'setPreambleData').mockImplementation(this.set);
+		vi.spyOn(api, 'deletePreambleData').mockImplementation(this.remove);
+		vi.spyOn(api, 'clearPreambleData').mockImplementation(this.clear);
+	}
+
 	revision = 1;
 	unreadable: string | null = null;
 	entries: PreambleDataEntry[] = [];

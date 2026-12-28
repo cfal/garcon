@@ -22,6 +22,15 @@ fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+impl PreamblesFile {
+    fn stored_hash(&self, entry: &Preamble) -> String {
+        self.broken
+            .get(&entry.id)
+            .cloned()
+            .unwrap_or_else(|| hash(source(entry).1))
+    }
+}
+
 pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
     let mut value = serde_json::to_value(file)?;
     for (row, entry) in value["preambles"]
@@ -33,13 +42,9 @@ pub(super) fn encode(file: &PreamblesFile) -> Result<Vec<u8>> {
         let fields = row.as_object_mut().ok_or("Invalid serialized preamble")?;
         fields.shift_remove("content");
         fields.shift_remove("script");
-        let (kind, text) = source(entry);
+        let (kind, _) = source(entry);
         fields.insert("kind".into(), kind.into());
-        if let Some(issue) = file.broken.get(&entry.id) {
-            fields.insert("sha256".into(), issue.digest.clone().into());
-        } else {
-            fields.insert("sha256".into(), hash(text).into());
-        }
+        fields.insert("sha256".into(), file.stored_hash(entry).into());
     }
     Ok(serialize_pretty_json_bytes(&value)?)
 }
@@ -63,21 +68,10 @@ async fn regular(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn directory_type(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return false;
-        }
-    }
-    meta.is_dir()
-}
-
 async fn directory(path: &Path, create: bool) -> io::Result<bool> {
     let mut created = false;
     match metadata(path).await? {
-        Some(m) if directory_type(&m) => {}
+        Some(m) if private_file::is_directory(&m) => {}
         Some(_) => {
             return Err(io::Error::other(format!(
                 "Expected a directory at {}",
@@ -125,14 +119,8 @@ fn owned_file(name: &str) -> bool {
     if names.contains(&name) {
         return true;
     }
-    let Some(stem) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".tmp")) else {
-        return false;
-    };
-    let mut parts = stem.rsplitn(3, '.');
-    let (Some(id), Some(pid), Some(base)) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
-    };
-    names.contains(&base) && pid.parse::<u32>().is_ok() && uuid::Uuid::parse_str(id).is_ok()
+    garcon_base::json_file_store::temporary_file_base(name)
+        .is_some_and(|base| names.contains(&base))
 }
 
 fn owned_body_file(name: &str) -> bool {
@@ -207,9 +195,7 @@ async fn stage(
         }
         let old = before.preambles.iter().find(|p| p.id == entry.id);
         let (kind, text) = source(entry);
-        if old.map(source) == Some((kind, text))
-            && (!text.is_empty() || after.broken.contains_key(&entry.id))
-        {
+        if old.map(source) == Some((kind, text)) {
             continue;
         }
         let dir = folder(path, &entry.id, true)
@@ -226,10 +212,7 @@ async fn stage(
             }
         } else if let Some(previous) = old {
             if regular(&body.pending).await? {
-                let digest = before
-                    .broken
-                    .get(&entry.id)
-                    .map_or_else(|| hash(source(previous).1), |issue| issue.digest.clone());
+                let digest = before.stored_hash(previous);
                 if let recovery::Resolution::Finish(_) = body.resolve(&digest).await? {
                     body.finish().await?;
                 }
@@ -330,31 +313,22 @@ async fn read(path: &Path) -> io::Result<Loaded> {
 }
 
 mod recovery;
-pub(super) use recovery::{Broken, inspect, restore};
+pub(super) use recovery::{inspect, restore};
 
 async fn keep(writer: &dyn AtomicBytesWriter, path: &Path, bytes: &[u8]) -> Result<()> {
-    if regular(path).await? {
-        if fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes {
-            return Err(format!(
-                "Cannot convert preambles.json because {} has different contents",
-                path.display()
-            )
-            .into());
-        }
-        OwnerOnly::File.restrict_async(path).await?;
-        fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .await?
-            .sync_all()
-            .await?;
-        sync_directory(containing_dir(path)).await?;
-    } else {
-        writer
-            .write_bytes(path, bytes)
-            .await
-            .map_err(|failure| failure.cause)?;
+    if regular(path).await?
+        && (fs::metadata(path).await?.len() != bytes.len() as u64 || fs::read(path).await? != bytes)
+    {
+        return Err(format!(
+            "Cannot convert preambles.json because {} has different contents",
+            path.display()
+        )
+        .into());
     }
+    writer
+        .write_bytes(path, bytes)
+        .await
+        .map_err(|failure| failure.cause)?;
     Ok(())
 }
 

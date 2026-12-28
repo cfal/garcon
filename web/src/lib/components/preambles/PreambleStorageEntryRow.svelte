@@ -24,7 +24,7 @@
 
 <li class="flex min-w-0 items-start gap-2 px-3 py-2.5" data-slot="preamble-storage-entry">
 	<div class="min-w-0 flex-1 space-y-0.5">
-		<p class="break-all font-mono text-sm font-medium text-foreground">{entry.key}</p>
+		<p class="whitespace-pre-wrap break-all font-mono text-sm font-medium text-foreground">{entry.key}</p>
 		<p class="truncate font-mono text-xs text-muted-foreground">{preambleDataPreview(entry.value)}</p>
 		<div class="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
 			<span>{formatFileTreeSize(entry.bytes)}</span>

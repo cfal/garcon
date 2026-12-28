@@ -74,6 +74,7 @@ impl InputPreambleSelection for Preambles {
             id: PREAMBLE.into(),
             kind: garcon_contract::preambles::PreambleKind::Text,
             definition: PreambleDefinition {
+                text_error: None,
                 script: None,
                 enabled: false,
                 title: "Synthetic preamble".into(),

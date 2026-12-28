@@ -23,7 +23,7 @@ export interface ProjectedDraftSelection {
 export function projectDraftSelection(input: {
 	readonly draftIds: readonly PreambleId[];
 	readonly savedProjection: PreambleSelectionProjection | null;
-	readonly catalog: Pick<PreamblesSnapshot, 'preambles' | 'textErrors' | 'scriptErrors'> & { readonly revision?: number };
+	readonly catalog: Pick<PreamblesSnapshot, 'preambles'> & { readonly revision?: number };
 	readonly canonicalProjectPath: string;
 	readonly executorId?: string | null;
 }): ProjectedDraftSelection {
@@ -41,9 +41,7 @@ export function projectDraftSelection(input: {
 	for (const id of input.draftIds) {
 		const preamble = byId.get(preambleCatalogId(id));
 		const reason = savedUnavailable.get(id) ?? (preamble
-			? input.catalog.textErrors?.[preamble.id] || input.catalog.scriptErrors?.[preamble.id]
-				? 'missing'
-				: candidateUnavailableReason(preamble, input.canonicalProjectPath, input.executorId)
+			? candidateUnavailableReason(preamble, input.canonicalProjectPath, input.executorId)
 			: 'missing');
 		rows.push({ id, title: preamble?.title ?? savedEligible.get(id) ?? null, reason });
 	}

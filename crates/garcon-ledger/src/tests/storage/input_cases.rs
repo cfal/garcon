@@ -66,6 +66,7 @@ fn preamble(at: &str, id: String, title: String, content: String) -> Preamble {
         created_at: at.into(),
         updated_at: at.into(),
         definition: PreambleDefinition {
+            text_error: None,
             script: None,
             enabled: true,
             title,

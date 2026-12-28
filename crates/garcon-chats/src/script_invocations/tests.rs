@@ -1,3 +1,4 @@
+use garcon_contract::script_result::MAX_SCRIPT_DIAGNOSTIC_BYTES;
 use std::path::PathBuf;
 
 use garcon_base::json_file_store::testing::fail_directory_sync;
@@ -2048,13 +2049,15 @@ fn unknown_call_refusal_points_to_instructions_without_name_suggestions() {
 fn executor_cannot_write_for_another_preamble_or_a_group_without_that_operation() {
     let mut snapshots = HashMap::from([(
         "selected".into(),
-        PreambleSnapshot {
-            title: "Example".into(),
-            reads: true,
-            sets: false,
-            deletes: true,
-            values: ScriptObject::new(),
-        },
+        Ok(PreambleSnapshot {
+            access: garcon_stores::preambles::store::data::DataAccess {
+                title: "Example".into(),
+                reads: true,
+                sets: false,
+                deletes: true,
+            },
+            current_values: ScriptObject::new(),
+        }),
     )]);
     for id in ["other", "selected"] {
         let call = ScriptCall::SetPreambleData {
@@ -2094,18 +2097,13 @@ async fn middle_save_rechecks_stop_owner_rights_and_disclosure() {
                     status: Cell::new(ScriptChatDataStatus::Unchanged),
                 };
                 let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
-                let pending = PendingChatData {
-                    state: &state,
-                    data: data.clone(),
-                };
                 if reason == "stop" {
                     signal.cancel();
                 }
                 ports.stale.set(reason == "handoff");
                 ports.chat_data.set(reason != "withdrawn");
-                let result = pending
-                    .state
-                    .save(pending.data, Rc::new(move || reason != "disclosure"))
+                let result = state
+                    .save(data, Rc::new(move || reason != "disclosure"))
                     .await;
                 assert_eq!(result.is_ok(), reason == "approved", "{reason}");
                 assert_eq!(

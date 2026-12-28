@@ -150,8 +150,7 @@ impl ScriptPolicyError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScriptApprovalMode {
     Policy,
-    BroaderChat,
-    Once,
+    Ask,
     ExactTarget,
 }
 
@@ -303,10 +302,10 @@ impl ScriptApprovalBroker {
             }
             _ => {
                 let grant = match mode {
-                    ScriptApprovalMode::Policy | ScriptApprovalMode::BroaderChat => {
+                    ScriptApprovalMode::Policy | ScriptApprovalMode::Ask => {
                         self.matching_grant(policy, &operation)
                     }
-                    ScriptApprovalMode::ExactTarget | ScriptApprovalMode::Once => None,
+                    ScriptApprovalMode::ExactTarget => None,
                 };
                 if let Some(grant) = grant {
                     (Some(grant), false)
@@ -342,7 +341,7 @@ impl ScriptApprovalBroker {
         }
         self.recheck_disclosure(&permit.disclosure)?;
         if let Some(mode) = permit.grant_session {
-            if mode == ScriptApprovalMode::BroaderChat
+            if mode == ScriptApprovalMode::Ask
                 && let Some(message) = permit.operation.presentation.details.last_mut()
             {
                 *message = approval_preview(std::mem::take(message));
@@ -396,10 +395,8 @@ impl ScriptApprovalBroker {
             if state.pending.len() >= MAX_PENDING || state.pending.contains_key(chat_id) {
                 return Err(ScriptPolicyError::Busy);
             }
-            let allows_session = !matches!(
-                mode,
-                ScriptApprovalMode::ExactTarget | ScriptApprovalMode::Once
-            ) && operation.session_scope().is_some()
+            let allows_session = !matches!(mode, ScriptApprovalMode::ExactTarget)
+                && operation.session_scope().is_some()
                 && has_grant_capacity(&state, chat_id);
             state.pending.insert(
                 chat_id.clone(),

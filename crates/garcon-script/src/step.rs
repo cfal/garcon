@@ -7,7 +7,7 @@ use garcon_contract::script::{
     SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
     ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptFailureDetail,
     ScriptFunction, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal,
-    ScriptStepReply, ScriptStepRequest, object_depth_is_valid, returned_value, script_encoded_len,
+    ScriptStepReply, ScriptStepRequest, object_is_valid, returned_value, script_encoded_len,
     script_fits_encoded,
 };
 use garcon_eval_protocol::{
@@ -352,17 +352,8 @@ fn evaluate(
                         let call = parse_call(function, fields, library_id.as_deref())
                             .ok_or_else(refused)?;
                         let Some(answer) = request.answers.get(index) else {
-                            let chat_data = chat_data
-                                .map(serde_json::from_value)
-                                .transpose()
-                                .map_err(|_| {
-                                    Failure::new(
-                                        Code::InvalidChatData,
-                                        "Invalid chat_data dictionary.",
-                                    )
-                                })?;
                             return Ok(ScriptStepReply::Need {
-                                chat_data,
+                                chat_data: decode_chat_data(chat_data)?,
                                 index: index as u32,
                                 call,
                             });
@@ -392,6 +383,20 @@ fn evaluate(
             _ => return Err(PassFailure::Protocol.into()),
         }
     }
+}
+
+fn decode_chat_data(data: Option<Json>) -> Result<Option<ScriptObject>, Failure> {
+    let data = data
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| Failure::new(Code::InvalidChatData, "Invalid chat_data dictionary."))?;
+    if data.as_ref().is_some_and(|object| !object_is_valid(object)) {
+        return Err(Failure::new(
+            Code::InvalidChatData,
+            "ChatData exceeds limit.",
+        ));
+    }
+    Ok(data)
 }
 
 fn finish(
@@ -427,21 +432,11 @@ fn finish(
                         .map_err(|_| Failure::new(Code::InvalidResult, "Invalid script value."))?,
                 )
             };
-            let chat_data: Option<ScriptObject> = chat_data
-                .map(serde_json::from_value)
-                .transpose()
-                .map_err(|_| {
-                    Failure::new(Code::InvalidChatData, "Invalid chat_data dictionary.")
-                })?;
+            let chat_data = decode_chat_data(chat_data)?;
             if !script_fits_encoded(&result, SCRIPT_MAX_VALUE_BYTES) {
                 return Err(
                     Failure::new(Code::ResultTooLarge, "Script result exceeds limit.").into(),
                 );
-            }
-            if chat_data.as_ref().is_some_and(|v| {
-                !object_depth_is_valid(v) || !script_fits_encoded(v, SCRIPT_MAX_VALUE_BYTES)
-            }) {
-                return Err(Failure::new(Code::InvalidChatData, "ChatData exceeds limit.").into());
             }
             Ok(ScriptStepReply::Done { result, chat_data })
         }

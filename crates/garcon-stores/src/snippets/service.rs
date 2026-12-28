@@ -159,7 +159,9 @@ impl SnippetService {
         let preamble = if snippet.is_none() {
             self.preambles
                 .get_by_snippet_short_name(&input.short_name)
-                .filter(|entry| !entry.definition.content.is_empty())
+                .filter(|entry| {
+                    !entry.definition.unavailable() && !entry.definition.content.is_empty()
+                })
         } else {
             None
         };

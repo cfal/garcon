@@ -15,8 +15,7 @@
 		preamble: Preamble;
 		index: number;
 		total: number;
-		textError?: string;
-		scriptError?: string;
+		error?: string;
 		disabled?: boolean;
 		reorderDisabled?: boolean;
 		onEdit: () => void;
@@ -31,8 +30,7 @@
 		preamble,
 		index,
 		total,
-		textError,
-		scriptError,
+		error,
 		disabled = false,
 		reorderDisabled = false,
 		onEdit,
@@ -43,9 +41,9 @@
 		onEnabledChange,
 	}: Props = $props();
 
-	const active = $derived(preamble.enabled && !textError && !scriptError);
-	const scriptErrorNeedsEdit = $derived(
-		scriptError !== undefined && !scriptError.startsWith('The combined preamble text'),
+	const active = $derived(preamble.enabled && !error);
+	const errorNeedsEdit = $derived(
+		error !== undefined && !error.startsWith('The combined preamble text'),
 	);
 
 	function projectPathBadgeLabel(count: number): string {
@@ -92,7 +90,7 @@
 						{projectPathBadgeLabel(preamble.scope.rules.length)}
 					</span>
 				{/if}
-				{#if !active}
+				{#if !preamble.enabled && !error}
 					<span class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
 						{m.preambles_manual_only_badge()}
 					</span>
@@ -101,13 +99,9 @@
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
 				{preamble.script !== undefined ? m.preambles_script_python() : preamble.content}
 			</p>
-			{#if textError}
-				<p data-slot="preamble-row-text-error" class="break-words text-xs text-destructive">
-					{textError}
-				</p>
-			{:else if scriptError}
-				<p data-slot="preamble-row-script-error" class="break-words text-xs text-destructive">
-					{scriptErrorNeedsEdit ? m.preambles_script_outdated({ error: scriptError }) : scriptError}
+			{#if error}
+				<p data-slot="preamble-row-error" class="break-words text-xs text-destructive">
+					{errorNeedsEdit ? m.preambles_script_outdated({ error }) : error}
 				</p>
 			{/if}
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
@@ -164,7 +158,7 @@
 					preamble.script === undefined ? 'col-span-2' : 'self-center',
 				]}
 				checked={active}
-				disabled={disabled || Boolean(scriptError || textError)}
+				disabled={disabled || Boolean(error)}
 				onCheckedChange={onEnabledChange}
 				aria-label={active
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })
@@ -176,8 +170,8 @@
 					size="icon-sm"
 					onclick={onOpenStorage}
 					{disabled}
-					title={m.preamble_storage_open_named({ title: preamble.title })}
-					aria-label={m.preamble_storage_open_named({ title: preamble.title })}
+					title={m.preamble_storage_title({ title: preamble.title })}
+					aria-label={m.preamble_storage_title({ title: preamble.title })}
 				>
 					<Database class="h-4 w-4" />
 				</Button>

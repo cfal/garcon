@@ -227,11 +227,11 @@ impl Operations {
         source: &ScriptOrigin,
         operation: &ScriptOperation,
     ) -> Result<ScriptAuthorization, ScriptResultError> {
-        self.ask_with_mode(request, source, operation, ScriptApprovalMode::Policy)
+        self.authorize_and_save_chat_data(request, source, operation, ScriptApprovalMode::Policy)
             .await
     }
 
-    async fn ask_with_mode(
+    async fn authorize_and_save_chat_data(
         &self,
         request: &ScriptHostRequest<'_>,
         source: &ScriptOrigin,
@@ -683,7 +683,7 @@ impl Operations {
             })
         };
         let permit = self
-            .ask_with_mode(request, &source, &operation, mode)
+            .authorize_and_save_chat_data(request, &source, &operation, mode)
             .await?;
         if !(request.prior_disclosure)()
             || !sender_current(&self.scope, &targets)
