@@ -138,14 +138,14 @@ def pages(query, offset, agent_id, scope):
                 if seen.get(item["chat_id"]):
                     continue
                 seen[item["chat_id"]] = True
-                width = 400 + 2 * len(item.get("title", "")) + 2 * len(item.get("project_path", ""))
+                width = 400 + 4 * len(item.get("title", "")) + 4 * len(item.get("project_path", ""))
                 for tag in item.get("tags", []):
-                    width += 4 + 2 * len(tag)
+                    width += 4 + 4 * len(tag)
             else:
                 text = " ".join([item["model"], item["label"], item.get("provider_name", ""), item.get("provider_id", "")]).lower()
                 if not all([word in text for word in words]):
                     continue
-                width = 260 + 2 * len(text)
+                width = 260 + 4 * len(text)
             if rows and used + width > 43000:
                 result["next_offset"] = offset + index
                 return result

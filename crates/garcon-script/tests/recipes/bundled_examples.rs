@@ -364,12 +364,12 @@ fn captain_find_counts_tags_when_splitting_pages() {
         .select(id, "default")
         .unwrap();
     let tags: Vec<_> = (0..12)
-        .map(|i| format!("tag-{i}-{}", "x".repeat(44)))
+        .map(|i| format!("tag-{i}-{}", "\u{1f600}".repeat(44)))
         .collect();
-    let items: Vec<_> = (0..40)
+    let items: Vec<_> = (0..18)
         .map(|i| {
             json!({
-                "chat_id":format!("17000000000000{i:02}"),"executor_id":"local","title":"Synthetic",
+                "chat_id":format!("17000000000000{i:02}"),"executor_id":"local","title":"\u{1f600}".repeat(120),
                 "agent_id":"codex","project_path":"/work","tags":tags,"pinned":false,"unread":false,
                 "archived":false,"phase":"idle"
             })
@@ -378,7 +378,7 @@ fn captain_find_counts_tags_when_splitting_pages() {
     let result = run_example("return find()", library, |_| {
         workspace_answer(
             ScriptCallResult::ListChats,
-            json!({"items":items,"total":40}),
+            json!({"items":items,"total":18}),
         )
         .0
     });
@@ -387,6 +387,7 @@ fn captain_find_counts_tags_when_splitting_pages() {
     };
     let data = json!(data);
     let count = data["items"].as_array().unwrap().len();
-    assert!((1..40).contains(&count));
+    assert!((1..18).contains(&count));
+    assert!(serde_json::to_vec(&data).unwrap().len() <= 43000);
     assert_eq!(data["next_offset"], count);
 }
