@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ApiError } from '$lib/api/client.js';
-import * as m from '$lib/paraglide/messages.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as client from '$lib/api/client.js';
+import { clearPreambleData } from '$lib/api/preamble-data.js';
 import type { PreambleDataValue } from '$shared/preamble-data';
 import { PreambleStorageState } from '../preamble-storage-state.svelte.js';
 import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
@@ -8,6 +8,15 @@ import { PreambleDataFake, dataEntry } from './preamble-data-fake.js';
 const ID = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const text = (value: string): PreambleDataValue => ({ type: 'text', text: value });
 const json = (value: string): PreambleDataValue => ({ type: 'json', text: value });
+
+it('clears the revision shown in the dialog', async () => {
+	const remove = vi.spyOn(client, 'apiDelete').mockResolvedValue({
+		state: 'ready', revision: 8, totalBytes: 0, entries: [],
+	});
+	await clearPreambleData({ id: ID, expectedRevision: 7 });
+	expect(remove).toHaveBeenCalledWith('/api/v1/preambles/data', { id: ID, expectedRevision: 7 });
+	remove.mockRestore();
+});
 
 describe('PreambleStorageState', () => {
 	let server: PreambleDataFake;
@@ -61,7 +70,7 @@ describe('PreambleStorageState', () => {
 
 	it('keeps the typed text when the controller refuses the value', async () => {
 		server.set.mockRejectedValueOnce(
-			new ApiError(400, 'Line 1: expected a value', 'PREAMBLE_VALIDATION_FAILED'),
+			new client.ApiError(400, 'Line 1: expected a value', 'PREAMBLE_VALIDATION_FAILED'),
 		);
 		storage.edit(storage.entries[1]);
 		storage.draft!.text = '[1,';
@@ -76,17 +85,13 @@ describe('PreambleStorageState', () => {
 		server.put(dataEntry('greeting', text('From a chat')));
 		await storage.save();
 
-		expect(storage.draft).toMatchObject({
-			text: 'Typed',
-			conflict: { current: text('From a chat') },
-		});
-		expect(storage.canSave).toBe(false);
-
+		expect(storage.draft?.text).toBe('Typed');
+		expect(storage.draft?.error).toContain('From a chat');
 		server.put(dataEntry('greeting', text('From a second chat')));
-		await storage.replaceCurrent();
-		expect(storage.draft?.conflict).toEqual({ current: text('From a second chat') });
+		await storage.save();
+		expect(storage.draft?.error).toContain('From a second chat');
 
-		await storage.replaceCurrent();
+		await storage.save();
 		expect(storage.draft).toBeNull();
 		expect(server.entries.find(({ key }) => key === 'greeting')?.value).toEqual(text('Typed'));
 	});
@@ -96,9 +101,9 @@ describe('PreambleStorageState', () => {
 		storage.draft!.text = 'Typed';
 		server.entries = [];
 		await storage.save();
-		expect(storage.draft?.conflict).toEqual({ current: null });
+		expect(storage.draft?.error).toContain('no longer exists');
 
-		await storage.replaceCurrent();
+		await storage.save();
 		expect(server.set).toHaveBeenLastCalledWith(expect.objectContaining({ expected: null }));
 		expect(storage.draft).toBeNull();
 	});
@@ -116,18 +121,12 @@ describe('PreambleStorageState', () => {
 		storage.draft!.text = '[1, 2]';
 		server.set.mockImplementationOnce(async ({ key }) => {
 			server.put(dataEntry(key, json('[1,2]')));
-			throw new ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
+			throw new client.ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
 		});
 		await storage.save();
 
-		expect(storage.draft).toMatchObject({
-			text: '[1, 2]',
-			conflict: { current: json('[1,2]') },
-			error: null,
-		});
-		expect(m.preamble_storage_conflict_changed()).toBe(
-			'This key no longer has the value you opened. Choose which value to keep.',
-		);
+		expect(storage.draft?.text).toBe('[1, 2]');
+		expect(storage.draft?.error).toContain('[1,2]');
 	});
 
 	it('keeps the typed text when the current value cannot be loaded', async () => {
@@ -136,11 +135,11 @@ describe('PreambleStorageState', () => {
 		server.put(dataEntry('greeting', text('From a chat')));
 		server.read.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		await storage.save();
-		expect(storage.draft).toMatchObject({ text: 'Typed', conflict: null });
+		expect(storage.draft).toMatchObject({ text: 'Typed' });
 		expect(storage.draft?.error).toContain('Failed to fetch');
 
 		await storage.save();
-		expect(storage.draft?.conflict).toEqual({ current: text('From a chat') });
+		expect(storage.draft?.error).toContain('From a chat');
 	});
 
 	it('asks again before it deletes a value that changed', async () => {
@@ -160,7 +159,7 @@ describe('PreambleStorageState', () => {
 		server.clear.mockImplementationOnce(async () => {
 			server.entries = [];
 			server.revision += 1;
-			throw new ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
+			throw new client.ApiError(409, 'Read it again.', 'PREAMBLE_DATA_CHANGED');
 		});
 		await storage.confirm();
 

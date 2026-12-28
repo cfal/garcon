@@ -232,18 +232,8 @@ Deleting the preamble removes it. Export and import carry only code.
 ## View and change stored data
 
 Open **Preambles** and choose the database button in the row of a script, or
-**Stored data** in its edit dialog. The list shows each key with a preview, its
-size, its last change and a link to the chat that made it, if that chat still
-exists.
-
-Text opens as text. Every other value opens as JSON, and the controller checks
-it when you save. To turn a text into another type, delete the key and add it
-again as JSON.
-
-If a chat changed the key while you were editing, nothing is saved. The dialog
-shows the value that is stored now next to yours, and you choose which one to
-keep. If the file cannot be read, the dialog shows the error and offers only
-to clear everything.
+**Stored data** in its edit dialog. To change a key from text to JSON or back,
+delete it and add it again with the new type.
 
 ## Preamble files
 

@@ -3,7 +3,6 @@ import * as api from '$lib/api/preamble-data.js';
 import { ApiError } from '$lib/api/client.js';
 import type {
 	ClearPreambleDataRequest,
-	DeletePreambleDataRequest,
 	PreambleDataEntry,
 	PreambleDataResponse,
 	PreambleDataValue,
@@ -24,7 +23,6 @@ export class PreambleDataFake {
 	constructor() {
 		vi.spyOn(api, 'readPreambleData').mockImplementation(this.read);
 		vi.spyOn(api, 'setPreambleData').mockImplementation(this.set);
-		vi.spyOn(api, 'deletePreambleData').mockImplementation(this.remove);
 		vi.spyOn(api, 'clearPreambleData').mockImplementation(this.clear);
 	}
 
@@ -52,12 +50,10 @@ export class PreambleDataFake {
 
 	set = vi.fn(async ({ key, value, expected }: SetPreambleDataRequest) => {
 		this.#check(key, expected);
-		this.put(dataEntry(key, value));
-		return this.#reply();
-	});
-
-	remove = vi.fn(async ({ key, expected }: DeletePreambleDataRequest) => {
-		this.#check(key, expected);
+		if (value) {
+			this.put(dataEntry(key, value));
+			return this.#reply();
+		}
 		this.entries = this.entries.filter((entry) => entry.key !== key);
 		this.revision += 1;
 		return this.#reply();

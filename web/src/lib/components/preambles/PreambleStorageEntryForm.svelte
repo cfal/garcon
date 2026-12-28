@@ -43,7 +43,7 @@
 			autocapitalize="off"
 			spellcheck={false}
 			class="font-mono"
-			readonly={draft.original !== null || draft.conflict !== null}
+			readonly={draft.original !== null}
 			{disabled}
 			aria-invalid={Boolean(keyError)}
 			aria-describedby="{uid}-key-error"
@@ -65,36 +65,15 @@
 		</fieldset>
 	{/if}
 
-	{#if draft.conflict}
-		{@const current = draft.conflict.current}
-		<div
-			{@attach reveal}
-			data-slot="preamble-storage-conflict"
-			class="space-y-1.5 rounded-md border border-destructive/50 p-3"
-		>
-			<p role="alert" class="text-sm text-destructive">
-				{current ? m.preamble_storage_conflict_changed() : m.preamble_storage_conflict_deleted()}
-			</p>
-			{#if current}
-				<label for="{uid}-current" class="text-sm font-medium text-foreground">
-					{m.preamble_storage_current_value()}
-					{#if current.type !== draft.type}
-						({current.type === 'json' ? m.preamble_storage_type_json() : m.preamble_storage_type_text()})
-					{/if}
-				</label>
-				<Textarea id="{uid}-current" value={current.text} readonly class="max-h-32 font-mono" />
-			{/if}
-		</div>
-	{/if}
 	{#if draft.error}
-		<p {@attach reveal} role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+		<p {@attach reveal} role="alert" class="wrap-anywhere rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
 			{draft.error}
 		</p>
 	{/if}
 
 	<div class="space-y-1.5">
 		<label for="{uid}-value" class="text-sm font-medium text-foreground">
-			{draft.conflict ? m.preamble_storage_your_value() : m.preamble_storage_value_label()}
+			{m.preamble_storage_value_label()}
 		</label>
 		<Textarea
 			id="{uid}-value"
