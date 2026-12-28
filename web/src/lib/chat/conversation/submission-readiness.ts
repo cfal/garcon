@@ -80,7 +80,10 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
 		const selection = submissionSelectionSnapshot(input.selection);
 		const changesOwner = !input.inheritsQueuedOwner &&
-			!isSameAgentDestination(selection, input.chat);
+			!isSameAgentDestination(
+				{ agentId: selection.agentId ?? '', executorId: selection.executorId, projectPath: selection.projectPath },
+				input.chat,
+			);
 		const requiresValidatedCatalog = input.chat.status === 'draft' ||
 			input.commandTarget !== null ||
 			changesOwner ||
