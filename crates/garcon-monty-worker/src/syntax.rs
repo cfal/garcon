@@ -90,6 +90,7 @@ fn pinned(x: &str) -> bool {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Symbol {
+    Export,
     Variable,
     Receiver,
     Function,
@@ -268,7 +269,8 @@ impl<'src> Gate<'src> {
             .find_map(|scope| scope.symbols.get(name).copied())
     }
     fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
-        if pinned(name)
+        if self.profile == Profile::Interactive && name == "fail"
+            || pinned(name)
             || self.workflow() && has(SPEC, name)
             || self.interactive_call(name).is_some()
             || self
@@ -349,7 +351,12 @@ impl<'src> Gate<'src> {
             return function.into();
         }
         let (line, column) = self.coordinates(start);
-        format!("_g_checked({line},{column},{function})")
+        let mark = if self.library_offset.is_none() {
+            ",True"
+        } else {
+            ""
+        };
+        format!("_g_checked({line},{column},{function}{mark})")
     }
     fn preserve_keyword_order(&mut self, args: &Arguments) {
         let mut unpacks = args
@@ -372,11 +379,17 @@ impl<'src> Gate<'src> {
         interactive: Option<ScriptFunction>,
     ) -> bool {
         let start = c.func.start().to_usize();
-        if name == "str" && !self.helper {
+        let checked = match name {
+            "str" if !self.helper => Some("_g_str"),
+            "fail" if self.profile == Profile::Interactive => Some("_g_script_fail"),
+            _ if self.symbol(name) == Some(Symbol::Export) => Some(name),
+            _ => None,
+        };
+        if let Some(function) = checked {
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                self.checked(start, "_g_str"),
+                self.checked(start, function),
             ));
             return true;
         }
@@ -717,6 +730,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || matches!(self.symbol(x), Some(Symbol::Coroutine(_)))
                         && !self.callback_sites.remove(&e.start().to_usize())
                     || n.ctx != ExprContext::Load && !self.bind(x, Symbol::Variable)
+                    || self.profile == Profile::Interactive && x == "fail"
                     || has(SCRIPT, x)
                     || self.interactive_call(x).is_some()
                     || has(DECLARE, x)
@@ -938,7 +952,7 @@ fn check<'a>(
         Unit::Helper => {}
         Unit::Entry(exports) => {
             for name in exports {
-                if !gate.bind(name, Symbol::Function) {
+                if !gate.bind(name, Symbol::Export) {
                     return Err(Code::Syntax.into());
                 }
             }

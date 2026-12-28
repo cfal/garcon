@@ -371,6 +371,15 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
             ..
         }
     ));
+    script.source = "for i in range(16): chat_id()\nfail('finished')".into();
+    assert!(matches!(
+        step(&script, &Interrupt::new()),
+        ScriptStepReply::Failed {
+            code: ScriptErrorCode::Runtime,
+            detail: Some(ScriptFailureDetail::ScriptFailed { message }),
+            line: Some(2), ..
+        } if message == "finished"
+    ));
     script.source = "for i in range(16): chat_id()".into();
     assert_eq!(
         step(&script, &Interrupt::new()),

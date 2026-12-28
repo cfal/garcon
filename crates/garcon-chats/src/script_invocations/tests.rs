@@ -1411,6 +1411,16 @@ fn syntax_failures_name_the_construct_and_replacement() {
     use ScriptSyntaxConstruct as Construct;
     for (construct, name, message) in [
         (
+            Construct::Statement,
+            Some("raise"),
+            r#"Scripts cannot use `raise`. Use `fail("message")` instead."#,
+        ),
+        (
+            Construct::Statement,
+            Some("assert"),
+            r#"Scripts cannot use `assert`. Use `fail("message")` instead."#,
+        ),
+        (
             Construct::Call,
             Some("print"),
             "Scripts cannot call `print`. Return the text instead.",

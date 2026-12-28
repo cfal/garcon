@@ -11,7 +11,7 @@ require other keywords, as described under each function.
 
 Omit unused arguments. Passing `None`, a positional options dictionary (even
 `{}`), an unknown keyword or the same argument twice fails. To forward
-computed keywords to an interactive function, unpack a string-keyed dictionary
+computed keywords to an interactive function other than `fail`, unpack a string-keyed dictionary
 with `**`. The same argument rules apply. A ticket `patch` is a dictionary.
 `script_permissions` accepts a preset name or a dictionary.
 
@@ -79,6 +79,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 ## Find and manage chats
 
+- `fail(message)` immediately stops a chat script with runtime error `SCRIPT_FAILED`. Pass one nonblank string by position or as `message=`, without `**`. Garcon reports the calling block line and up to 1,024 bytes of text, cutting at a character boundary after skipping leading whitespace in oversized messages. Inside a `sorted` key callback the interpreter reports a generic error instead. It uses no permission or call slot. Earlier effects and saved chat_data remain. Unsaved changes are discarded.
 - `chat_id()` returns the emitting chat ID.
 - `list_child_chats(*, limit?, offset?)` lists direct children of this chat and
   needs no rule. It includes archived children.

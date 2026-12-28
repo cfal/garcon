@@ -323,6 +323,14 @@ fn syntax_replacements_execute() {
 }
 
 #[test]
+fn workflows_can_define_fail() {
+    let source = "def fail(): return 1\nasync def run(wf, inputs):\n    return fail()\nworkflow(name='w',run=run)";
+    let (worker, event) = workflow_pass(Profile::Inspect, source);
+    assert!(matches!(event, Event::Call { .. }), "{event:?}");
+    worker.end();
+}
+
+#[test]
 fn workflow_still_refuses_tuple_results() {
     let (mut worker, event) = workflow_pass(
         Profile::Workflow,

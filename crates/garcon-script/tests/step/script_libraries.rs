@@ -474,3 +474,68 @@ preamble(name="Example", groups={"default":{"exports":[setting]}})"#;
     script.source = "return setting()".into();
     location(&script, ScriptErrorCode::InvalidArgument, TEAM, 2);
 }
+
+#[test]
+fn explicit_failure_keeps_the_block_line_on_replay() {
+    let library = selected(
+        r#"def helper():
+    fail(message="Unknown alias: opsu")
+def lookup():
+    chat_id()
+    helper()
+preamble(name="Lookup", groups={"default":{"exports":[lookup]}})"#,
+        TEAM,
+        "default",
+    );
+    let mut script = request("x = 1\nlookup()\nchat_id()", vec![library]);
+    record(
+        &mut script,
+        json!({"kind":"chat_id"}),
+        json!({"kind":"chat_id","chat_id":CHILD}),
+    );
+    assert_eq!(failure_message(&script), "Unknown alias: opsu");
+    location(&script, ScriptErrorCode::Runtime, "main", 2);
+}
+
+fn failure_message(script: &ScriptStepRequest) -> String {
+    let reply = evaluate(script);
+    let ScriptStepReply::Failed {
+        code: ScriptErrorCode::Runtime,
+        detail: Some(garcon_contract::script::ScriptFailureDetail::ScriptFailed { message }),
+        ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    message
+}
+
+#[test]
+fn fail_requires_one_nonblank_string_and_bounds_utf8() {
+    for args in ["", "123", "'  '", "'x', 'y'", "other='x'"] {
+        super::assert_failed(
+            &super::request(&format!("fail({args})")),
+            ScriptErrorCode::InvalidArgument,
+        );
+    }
+    super::assert_failed(&super::request("fail = 1"), ScriptErrorCode::Syntax);
+    assert_eq!(
+        failure_message(&request("fail('a' + 'é' * 512)", vec![])),
+        format!("a{}", "é".repeat(511))
+    );
+    assert_eq!(
+        failure_message(&request("fail(' ' * 1024 + 'x')", vec![])),
+        "x"
+    );
+    let library = selected(
+        "def check(value):\n    fail(value)\npreamble(name='Check', groups={'default':{'exports':[check]}})",
+        TEAM,
+        "default",
+    );
+    location(
+        &request("check(1)", vec![library]),
+        ScriptErrorCode::InvalidArgument,
+        TEAM,
+        2,
+    );
+}

@@ -370,79 +370,72 @@ impl Engine {
     }
 
     fn check_failure(&mut self, call: &monty::FunctionCall) -> Failure {
+        use ScriptFailureDetail as Detail;
         let text = |index| call.args.arg(index).and_then(|arg| arg.as_str());
-        let key = call.args.arg(2).and_then(|arg| arg.as_bool()) == Some(true);
-        let name = text(1);
-        let detail = match name {
-            Some("int-range") => Some(ScriptFailureDetail::IntegerRange),
-            Some(name) => Some(ScriptFailureDetail::ValueType {
-                name: name.to_owned(),
-                key,
-            }),
-            None => None,
-        }
-        .filter(ScriptFailureDetail::is_valid);
-        match text(0) {
-            Some("unavailable-data") => Failure {
-                code: Code::InvalidArgument,
-                detail: Some(ScriptFailureDetail::UnavailablePreambleData),
-            },
-            Some("missing-key") => Failure {
-                code: Code::InvalidArgument,
-                detail: name
-                    .map(|key| ScriptFailureDetail::MissingPreambleKey { key: key.into() })
-                    .filter(ScriptFailureDetail::is_valid),
-            },
-            Some("limit") => Code::DataLimit.into(),
-            Some("result") => Failure {
-                code: Code::InvalidResult,
-                detail,
-            },
+        let kind = text(1);
+        let value_type = |function: Option<&str>| {
+            let key = call.args.arg(2).and_then(|arg| arg.as_bool()) == Some(true);
+            kind.map(|name| match (name, function) {
+                ("int-range", _) => Detail::IntegerRange,
+                (name, Some(function)) => Detail::CallValueType {
+                    function: function.into(),
+                    name: name.into(),
+                    key,
+                },
+                (name, None) => Detail::ValueType {
+                    name: name.into(),
+                    key,
+                },
+            })
+        };
+        let (code, detail) = match text(0) {
+            Some("failed") => (
+                Code::Runtime,
+                kind.map(|message| {
+                    let message = if message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES {
+                        message.trim_start()
+                    } else {
+                        message
+                    };
+                    let end = message.floor_char_boundary(MAX_SCRIPT_DIAGNOSTIC_BYTES);
+                    Detail::ScriptFailed {
+                        message: message[..end].into(),
+                    }
+                }),
+            ),
+            Some("unavailable-data") => {
+                (Code::InvalidArgument, Some(Detail::UnavailablePreambleData))
+            }
+            Some("missing-key") => (
+                Code::InvalidArgument,
+                kind.map(|key| Detail::MissingPreambleKey { key: key.into() }),
+            ),
+            Some("limit") => (Code::DataLimit, None),
+            Some("result") => (Code::InvalidResult, value_type(None)),
             Some("chat_data") => {
                 self.position.line = 0;
                 self.position.column = 0;
-                Failure {
-                    code: Code::InvalidChatData,
-                    detail,
-                }
+                (Code::InvalidChatData, value_type(None))
             }
-            Some("str") => Failure {
-                code: Code::InvalidArgument,
-                detail: name
-                    .map(|name| ScriptFailureDetail::StringConversion { name: name.into() })
-                    .filter(ScriptFailureDetail::is_valid),
-            },
-            Some("number") => Failure {
-                code: Code::InvalidArgument,
-                detail: name
-                    .map(|name| ScriptFailureDetail::NumberOperand { name: name.into() })
-                    .filter(ScriptFailureDetail::is_valid),
-            },
-            Some("arguments") => Failure {
-                code: Code::InvalidArgument,
-                detail: name
-                    .map(|function| ScriptFailureDetail::Arguments {
-                        function: function.into(),
-                    })
-                    .filter(ScriptFailureDetail::is_valid),
-            },
-            _ => {
-                let detail = match (text(3), detail) {
-                    (Some(function), Some(ScriptFailureDetail::ValueType { name, key })) => {
-                        Some(ScriptFailureDetail::CallValueType {
-                            function: function.into(),
-                            name,
-                            key,
-                        })
-                        .filter(ScriptFailureDetail::is_valid)
-                    }
-                    (_, detail) => detail,
-                };
-                Failure {
-                    code: Code::InvalidArgument,
-                    detail,
-                }
-            }
+            Some("str") => (
+                Code::InvalidArgument,
+                kind.map(|name| Detail::StringConversion { name: name.into() }),
+            ),
+            Some("number") => (
+                Code::InvalidArgument,
+                kind.map(|name| Detail::NumberOperand { name: name.into() }),
+            ),
+            Some("arguments") => (
+                Code::InvalidArgument,
+                kind.map(|function| Detail::Arguments {
+                    function: function.into(),
+                }),
+            ),
+            _ => (Code::InvalidArgument, value_type(text(3))),
+        };
+        Failure {
+            code,
+            detail: detail.filter(Detail::is_valid),
         }
     }
 

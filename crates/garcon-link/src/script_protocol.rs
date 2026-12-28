@@ -576,6 +576,12 @@ mod tests {
             function: "tickets.create".into()
         })));
         for invalid in [
+            ScriptFailureDetail::ScriptFailed {
+                message: "  ".into(),
+            },
+            ScriptFailureDetail::ScriptFailed {
+                message: "é".repeat(513),
+            },
             ScriptFailureDetail::ValueType {
                 name: "bad name\n".into(),
                 key: false,
