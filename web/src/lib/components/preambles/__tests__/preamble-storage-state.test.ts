@@ -96,6 +96,17 @@ describe('PreambleStorageState', () => {
 		expect(server.entries.find(({ key }) => key === 'greeting')?.value).toEqual(text('Typed'));
 	});
 
+	it('shows the full stored JSON when only the last line changed', async () => {
+		const prefix = '["' + 'a'.repeat(320) + '",\n  ';
+		storage.edit(dataEntry('limit', json(prefix + '1]')));
+		storage.draft!.text = prefix + '2]';
+		const current = prefix + '3]';
+		server.put(dataEntry('limit', json(current)));
+		await storage.save();
+		expect(storage.draft?.error).toContain(`Value stored now (JSON):\n${current}`);
+		expect(storage.draft?.text).toBe(prefix + '2]');
+	});
+
 	it('stores the value again when the key was deleted meanwhile', async () => {
 		storage.edit(storage.entries[0]);
 		storage.draft!.text = 'Typed';

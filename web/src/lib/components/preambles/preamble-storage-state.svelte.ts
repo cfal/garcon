@@ -188,7 +188,7 @@ export class PreambleStorageState {
 		else draft.error = current
 			? m.preamble_storage_save_changed({
 				type: current.type === 'json' ? m.preamble_storage_type_json() : m.preamble_storage_type_text(),
-				value: preambleDataPreview(current),
+				value: current.text,
 			})
 			: m.preamble_storage_save_deleted();
 	}
