@@ -18,6 +18,6 @@ export const openMenuAnchorClass =
 	'opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-100';
 
 const statusOverlayClass =
-	'mr-7 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:mr-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-0';
+	'mr-7 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:mr-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:pointer-events-none';
 export const chatRowStatusOverlayClass = `${statusOverlayClass} [@media(hover:hover)_and_(pointer:fine)]:min-w-6 [@media(hover:hover)_and_(pointer:fine)]:justify-end [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-0`;
 export const workflowRowStatusOverlayClass = `${statusOverlayClass} [@media(hover:hover)_and_(pointer:fine)]:group-has-focus-visible:opacity-0`;

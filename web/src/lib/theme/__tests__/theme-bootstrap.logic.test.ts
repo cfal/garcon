@@ -64,12 +64,10 @@ function bootstrap(stored: Record<string, unknown>, dark = false, stylesheets = 
 
 it('uses edge-to-edge geometry only for the iOS host', () => {
 	const colors: string[] = [];
-	const edgeToEdge: boolean[] = [];
 	const host = {
 		version: 1,
 		appearance: {
 			setBackgroundColor: (hex: string) => colors.push(hex),
-			setEdgeToEdge: (enabled: boolean) => edgeToEdge.push(enabled),
 		},
 	};
 	for (const browser of [undefined, {}, host, { ...host, version: 2, keyboard: {} }]) {
@@ -78,10 +76,8 @@ it('uses edge-to-edge geometry only for the iOS host', () => {
 		expect(result.root.dataset.nativeIos).toBeUndefined();
 	}
 	expect(colors).toEqual([]);
-	expect(edgeToEdge).toEqual([]);
 	const result = bootstrap({}, false, {}, { ...host, keyboard: {} });
 	expect(result.root.dataset.nativeIos).toBe('true');
-	expect(edgeToEdge).toEqual([true]);
 	expect(result.viewport).toBe('width=device-width, viewport-fit=cover');
 	expect(colors).toEqual([result.attributes.get('content')]);
 });

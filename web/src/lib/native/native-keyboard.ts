@@ -4,7 +4,6 @@ export type NativeKeyboardEnvironment = Readonly<{ hardwareConnected: boolean; s
 export type NativePointerRect = Readonly<{ x: number; y: number; width: number; height: number }>;
 export interface NativeAppearance {
 	setBackgroundColor?(hex: string): void;
-	setEdgeToEdge?(enabled: boolean): void;
 }
 
 export interface NativeKeyboard {

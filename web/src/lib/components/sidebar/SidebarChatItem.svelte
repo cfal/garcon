@@ -5,6 +5,7 @@
 	import { getAppShell, getExecutors, getModelCatalog, getWorkspaceWindowDnd } from '$lib/context';
 	import SidebarChatStateBadge from './SidebarChatStateBadge.svelte';
 	import {
+		chatRowStatusOverlayClass,
 		menuTriggerClass,
 		mobileMenuTriggerClass,
 		openMenuAnchorClass,
@@ -314,7 +315,7 @@
 			executorLabel={executorGrouped ? undefined : executorLabel}
 			chatItemLayout={displayOptions.chatItemLayout}
 			titleBadge={stateBadge}
-			hasDesktopOverlayMenu={!isMobile && !isMultiSelectMode}
+			desktopOverlayStatusClass={!isMobile && !isMultiSelectMode ? chatRowStatusOverlayClass : undefined}
 			onTagClick={isMultiSelectMode ? undefined : onTagClick}
 			onManageTags={isMultiSelectMode || !onManageTags ? undefined : () => onManageTags(session)}
 		>

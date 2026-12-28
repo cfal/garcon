@@ -224,16 +224,6 @@ test('iOS pointer policy resets once and allows the previous regions to be publi
   ]);
 });
 
-test('only iOS appearance posts boolean edge-to-edge changes', () => {
-  expect(fixture().window.__GARCON_NATIVE__.appearance).toBeUndefined();
-  const { window, colors } = fixture(false, false, { singleWebview: true });
-  const { appearance } = window.__GARCON_NATIVE__;
-  for (const value of [null, undefined, 0, 1, 'true', 'false', {}]) appearance.setEdgeToEdge(value);
-  expect(colors).toEqual([]);
-  for (const value of [true, true, 'off', true, false, false, true]) appearance.setEdgeToEdge(value);
-  expect(colors).toEqual(['edge-to-edge:on', 'edge-to-edge:off', 'edge-to-edge:on']);
-});
-
 test('iOS appearance accepts only six hex digits and deduplicates normalized colors', () => {
   const { window, colors } = fixture(false, false, { singleWebview: true });
   const { appearance } = window.__GARCON_NATIVE__;

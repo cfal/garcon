@@ -57,6 +57,7 @@ describe('shared sidebar chat row', () => {
 		await fireEvent.keyDown(trigger, { key: 'ArrowDown' });
 		await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]));
 		expect(screen.getByRole('button', { name: 'Chat actions' })).toBe(trigger);
+		expect(trigger.matches('.sidebar-item-menu-anchor [data-state="open"]')).toBe(true);
 	});
 	it.each(['single-line', 'compact', 'detailed'] as const)(
 		'shows an executor pill before the agent only with multiple executors in %s layout',
@@ -298,6 +299,12 @@ describe('shared sidebar chat row', () => {
 		expect(trailing.className).toContain('group-hover:opacity-0');
 		expect(trailing.className).toContain('group-focus-within:opacity-0');
 		expect(trailing.className).toContain('mr-7');
+		expect(trailing.classList).toContain(
+			'[@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:opacity-0',
+		);
+		expect(trailing.classList).toContain(
+			'[@media(hover:hover)_and_(pointer:fine)]:group-has-[.sidebar-item-menu-anchor_[data-state=open]]:pointer-events-none',
+		);
 		expect(trailing.className).toContain('[@media(hover:hover)_and_(pointer:fine)]:min-w-6');
 		expect(trailing.className).toContain('[@media(hover:hover)_and_(pointer:fine)]:mr-0');
 
@@ -441,6 +448,8 @@ describe('shared sidebar chat row', () => {
 		expect(trigger.className).toContain('text-sidebar-chat-item-selected-foreground/75');
 		expect(await fireEvent.contextMenu(trigger, { clientX: 40, clientY: 15 })).toBe(false);
 		expect(await screen.findByRole('menu')).toBeTruthy();
+		expect(trigger.getAttribute('data-state')).toBe('open');
+		expect(trigger.closest('.sidebar-item-menu-anchor')).toBeNull();
 	});
 
 	it('opens mobile chat actions from the visible button without a desktop trigger', async () => {

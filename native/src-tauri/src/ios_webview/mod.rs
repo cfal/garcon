@@ -30,8 +30,7 @@ use objc2_ui_kit::{
     UIKeyboardWillShowNotification, UIMenuAutoFill, UIMenuBuilder, UIMenuFind, UIMenuFormat,
     UIMenuLearn, UIMenuLookup, UIMenuReplace, UIMenuShare, UIMenuSpeech, UIMenuSpelling,
     UIMenuStandardEdit, UIMenuSubstitutions, UIMenuSystem, UIMenuTextStyle, UIMenuTransformations,
-    UIMenuUndoRedo, UIPressPhase, UIPressesEvent, UIScrollView,
-    UIScrollViewContentInsetAdjustmentBehavior, UITouch, UITouchPhase, UITouchType,
+    UIMenuUndoRedo, UIPressPhase, UIPressesEvent, UIScrollView, UITouch, UITouchPhase, UITouchType,
     UITraitCollection, UIUserInterfaceIdiom, UIUserInterfaceStyle, UIView, UIViewController,
     UIWindow,
 };
@@ -242,14 +241,6 @@ fn apply_background(webview: &UIView, color: &UIColor) {
     unsafe {
         let _: () = objc2::msg_send![webview, setUnderPageBackgroundColor: Some(color)];
     }
-}
-
-pub(super) fn set_edge_to_edge(view: &UIView, enabled: bool) {
-    scroll_view(view).setContentInsetAdjustmentBehavior(if enabled {
-        UIScrollViewContentInsetAdjustmentBehavior::Never
-    } else {
-        UIScrollViewContentInsetAdjustmentBehavior::Automatic
-    });
 }
 
 fn scroll_view(view: &UIView) -> Retained<UIScrollView> {

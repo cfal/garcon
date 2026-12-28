@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { chatRowStatusOverlayClass } from '../sidebar/sidebar-row-menu';
 	import type { Snippet } from 'svelte';
 	import Network from '@lucide/svelte/icons/network';
 	import * as m from '$lib/paraglide/messages.js';
@@ -23,7 +22,7 @@
 		chatItemLayout?: ChatItemLayout;
 		titlePrefix?: Snippet;
 		titleBadge?: Snippet;
-		hasDesktopOverlayMenu?: boolean;
+		desktopOverlayStatusClass?: string;
 		onTagClick?: (tag: string) => void;
 		onManageTags?: () => void;
 	}
@@ -40,7 +39,7 @@
 		chatItemLayout = 'detailed',
 		titlePrefix,
 		titleBadge,
-		hasDesktopOverlayMenu = false,
+		desktopOverlayStatusClass,
 		onTagClick,
 		onManageTags,
 	}: ChatSummaryProps = $props();
@@ -75,12 +74,7 @@
 			isUnread && 'font-bold',
 		),
 	);
-	let headerStatusClass = $derived(
-		cn(
-			'ml-auto shrink-0',
-			hasDesktopOverlayMenu && chatRowStatusOverlayClass,
-		),
-	);
+	let headerStatusClass = $derived(cn('ml-auto shrink-0', desktopOverlayStatusClass));
 	let displayProjectPath = $derived(formatCompactProjectPath(projectPath));
 	let boardMetadata = $derived(
 		[session.model, formattedTimestamp?.label].filter((value): value is string => Boolean(value)),

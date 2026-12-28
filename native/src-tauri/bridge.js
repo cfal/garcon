@@ -42,7 +42,6 @@
     const keyboardEnvListeners = new Set();
     let lastRects;
     let lastColor;
-    let lastEdgeToEdge;
     window.addEventListener('garcon-native-keyboard-env', ({ detail }) => {
       if (typeof detail?.hardwareConnected !== 'boolean' || !Number.isFinite(detail.softwareHeight) || detail.softwareHeight < 0) return;
       keyboardEnvSnapshot = Object.freeze({
@@ -63,12 +62,6 @@
     });
     window.webkit?.messageHandlers?.garconKeyboard?.postMessage('environment');
     host.appearance = Object.freeze({
-      setEdgeToEdge(enabled) {
-        if (typeof enabled !== 'boolean') return;
-        if (lastEdgeToEdge === enabled) return;
-        lastEdgeToEdge = enabled;
-        window.webkit?.messageHandlers?.garconAppearance?.postMessage(enabled ? 'edge-to-edge:on' : 'edge-to-edge:off');
-      },
       setBackgroundColor(hex) {
         if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return;
         const normalized = hex.toLowerCase();

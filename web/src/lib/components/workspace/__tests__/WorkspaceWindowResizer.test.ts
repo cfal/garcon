@@ -63,12 +63,10 @@ describe('WorkspaceWindowResizer', () => {
 			lineClasses: ['w-px', 'inset-y-0'],
 			top: '40px',
 			hitAreaClasses: [
+				'-left-1.5',
 				'w-4',
 				'pointer-fine:inset-x-0',
 				'pointer-fine:w-auto',
-				'any-pointer-coarse:-left-1.5',
-				'any-pointer-coarse:right-auto',
-				'any-pointer-coarse:w-4',
 			],
 		},
 		{
@@ -79,8 +77,6 @@ describe('WorkspaceWindowResizer', () => {
 				'h-6',
 				'pointer-fine:inset-y-0',
 				'pointer-fine:h-auto',
-				'any-pointer-coarse:top-auto',
-				'any-pointer-coarse:h-6',
 			],
 		},
 	] as const)(
@@ -98,6 +94,7 @@ describe('WorkspaceWindowResizer', () => {
 			}
 			expect(target.classList.contains('pointer-events-auto')).toBe(true);
 			expect(target.style.top).toBe(top);
+			expect(target.className).not.toContain('any-pointer-coarse:');
 			expect(target.classList.contains('bottom-0')).toBe(true);
 			for (const className of hitAreaClasses) {
 				expect(target.classList.contains(className)).toBe(true);
