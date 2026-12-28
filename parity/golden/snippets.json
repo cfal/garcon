@@ -3689,8 +3689,8 @@
       "expected": {
         "body": {
           "kind": "text-digest",
-          "length": 138334,
-          "sha256": "a5916e2e018fc1c23632a5ea3ed97430dc2f889176baeb3817b850dadc462eea"
+          "length": 136548,
+          "sha256": "c1726174114c085e63afee6dcaefd3296bebc204bba2044764ec150947763673"
         },
         "headers": {
           "content-encoding": "gzip",
