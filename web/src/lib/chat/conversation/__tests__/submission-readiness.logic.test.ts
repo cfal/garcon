@@ -101,6 +101,7 @@ describe('doesCatalogBlockSubmission', () => {
 		['cold empty controller command', { catalogValidated: false, agentAvailable: false, executionPolicy: null, commandTarget: 'controller' }, false],
 		['missing inventory snapshot', { catalogValidated: false, executorHasSnapshot: false }, true],
 		['pending handoff', { catalogValidated: false, hasPendingHandoff: true }, true],
+		['inherited queued owner with a cold failed catalog', { catalogValidated: false, inheritsQueuedOwner: true }, false],
 		['literal chat', { catalogValidated: false, executionPolicy: 'literal' }, true],
 	] as const)('%s', (_, overrides, expected) => {
 		expect(doesCatalogBlockSubmission({ ...base, ...overrides })).toBe(expected);

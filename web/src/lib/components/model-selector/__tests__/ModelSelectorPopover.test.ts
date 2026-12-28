@@ -224,10 +224,11 @@ describe('ModelSelectorPopover', () => {
 
 	it.each([false, true])('shows loading instead of empty model content (compact %s)', async compact => {
 		installMatchMedia(compact);
+		const onChange = vi.fn();
 		const view = render(ModelSelectorPopoverHost, {
 			value: { agentId: 'claude', model: 'model-0' },
-			mode: { agent: 'select', source: 'select', surface: 'composer' },
-			onChange: vi.fn(),
+			mode: { agent: 'fixed', source: 'hidden', surface: 'composer' },
+			onChange,
 			catalogValidated: false,
 			catalogEmpty: true,
 		});
@@ -239,11 +240,23 @@ describe('ModelSelectorPopover', () => {
 		expect(screen.queryByText('No models available')).toBeNull();
 		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
 		expect(content).not.toBeNull();
-		const contentClass = content?.className;
-		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		if (!compact) expect(content?.className).toContain('h-[26rem]');
+		await view.rerender({
+			catalogValidated: true,
+			catalogEmpty: false,
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+		});
 		await within(content as HTMLElement).findByText('Model 0');
 		expect(screen.queryByText('Loading models...')).toBeNull();
-		expect(content?.className).toBe(contentClass);
+		if (!compact) expect(content?.className).toContain('h-[26rem]');
+		if (!compact) {
+			const input = content?.querySelector('[data-slot="model-selector-search-input"]');
+			expect(input).not.toBeNull();
+			await waitFor(() => expect(document.activeElement).toBe(input));
+			await fireEvent.keyDown(input as HTMLInputElement, { key: 'ArrowDown' });
+			await fireEvent.keyDown(input as HTMLInputElement, { key: 'Enter' });
+			expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'claude', model: 'model-1' }));
+		}
 	});
 
 	it('keeps cached models browsable during an unvalidated warm refresh', async () => {
@@ -304,11 +317,47 @@ describe('ModelSelectorPopover', () => {
 		await within(content as HTMLElement).findByText('Endpoint Model');
 		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			modelValue: 'acme-claude:endpoint-model',
 			model: 'endpoint-model',
 			apiProviderId: 'acme',
 			modelEndpointId: 'acme-claude',
 			modelProtocol: 'anthropic-messages',
 			thinkingMode: 'high',
+		}));
+	});
+
+	it('pairs an untouched live value update with an effort-only edit', async () => {
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0', thinkingMode: 'none' },
+			mode: { agent: 'select', source: 'select', surface: 'settings', effort: 'select' },
+			onChange,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await view.rerender({ value: { agentId: 'codex', model: 'codex-model-1', thinkingMode: 'none' } });
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		await within(content as HTMLElement).findByText('Codex Model 1');
+		await fireEvent.click(screen.getByRole('button', { name: /High Thorough reasoning/ }));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			agentId: 'codex', modelValue: 'codex-model-1', model: 'codex-model-1', thinkingMode: 'high',
+		}));
+	});
+
+	it('pairs an untouched live value update with a subsequent model selection', async () => {
+		const onChange = vi.fn();
+		const view = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+			onChange,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Model 0' }));
+		await view.rerender({ value: { agentId: 'codex', model: 'codex-model-1' } });
+		const content = document.querySelector('[data-popover-content], [data-dialog-content]');
+		expect(content).not.toBeNull();
+		await fireEvent.click(await within(content as HTMLElement).findByText('Codex Model 2'));
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			agentId: 'codex', modelValue: 'codex-model-2', model: 'codex-model-2',
 		}));
 	});
 

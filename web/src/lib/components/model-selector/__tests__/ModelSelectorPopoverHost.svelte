@@ -181,9 +181,9 @@
 		getDefaultModel: (agentId: string) => catalogEmpty ? '' : modelsFor(agentId)[0]?.value ?? '',
 		getModelForSelection: modelForSelection,
 		selectionFor: (agentId: string, model: string, endpointId?: string | null) =>
-			resolveModelSelection(modelsFor(agentId), model, endpointId),
+			resolveModelSelection(catalogEmpty ? [] : modelsFor(agentId), model, endpointId),
 		selectionValueFor: (agentId: string, model: string, endpointId?: string | null) =>
-			modelValueForSelection(modelsFor(agentId), model, endpointId),
+			catalogEmpty ? model : modelValueForSelection(modelsFor(agentId), model, endpointId),
 		findEndpoint: (endpointId: string) => {
 			if (endpointId !== 'acme-claude') return null;
 			const endpoint = {

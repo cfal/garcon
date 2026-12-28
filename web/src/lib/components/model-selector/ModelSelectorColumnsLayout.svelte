@@ -32,7 +32,13 @@
 	$effect(() => {
 		if (!selector.open) return;
 		if (selector.isRecentsPaneActive) return;
-		const frame = requestAnimationFrame(() => inputRef?.focus());
+		if (showColdCatalogLoading) return;
+		const frame = requestAnimationFrame(() => {
+			const activeElement = inputRef?.ownerDocument.activeElement ?? document.activeElement;
+			if (activeElement instanceof Element && activeElement.closest('[data-slot="model-selector-executors"]')) return;
+			selector.resetActiveModelIndex();
+			inputRef?.focus({ preventScroll: true });
+		});
 		return () => cancelAnimationFrame(frame);
 	});
 

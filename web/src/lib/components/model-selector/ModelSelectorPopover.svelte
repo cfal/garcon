@@ -113,6 +113,7 @@
 		return 'w-[38rem]';
 	});
 	const contentHeightClass = $derived.by(() => {
+		if (mode.surface === 'composer' && !isCompactLayout && selector.isCatalogLoading) return 'h-[26rem]';
 		return !showAgent && !sourceSelectionEnabled ? 'h-[18rem]' : 'h-[26rem]';
 	});
 	const triggerBaseClass = $derived(

@@ -90,7 +90,13 @@ function requiresValidatedCatalog(input: SubmissionCatalogGateInput): boolean {
 
 export function doesCatalogBlockSubmission(input: SubmissionCatalogGateInput): boolean {
 	if (!input.chat || input.commandTarget === 'controller' || input.catalogValidated) return false;
-	return requiresValidatedCatalog(input) || !input.executorHasSnapshot || !input.agentAvailable;
+	return !skipsCatalogValidation(input) &&
+		(requiresValidatedCatalog(input) || !input.executorHasSnapshot || !input.agentAvailable);
+}
+
+function skipsCatalogValidation(input: SubmissionCatalogGateInput): boolean {
+	return input.chat?.status === 'running' && input.commandTarget === null &&
+		!input.hasPendingHandoff && input.inheritsQueuedOwner;
 }
 
 type BlockReason =
@@ -115,7 +121,7 @@ export function resolveSubmissionReadiness(input: SubmissionReadinessInput): Sub
 	if (input.commandTarget !== 'controller') {
 		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
 		const requiresCatalog = requiresValidatedCatalog(input);
-		if (input.chat.status === 'draft' || input.commandTarget !== null || input.hasPendingHandoff || !input.inheritsQueuedOwner) {
+		if (!skipsCatalogValidation(input)) {
 			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
 			if (!input.catalogValidated) {
 				if (requiresCatalog || !input.executorHasSnapshot || !input.agentAvailable) {
