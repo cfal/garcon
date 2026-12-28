@@ -179,9 +179,14 @@ impl ScriptResultEnvelope {
     pub fn failure(
         view: String,
         ordinal: u64,
-        error: ScriptResultError,
+        mut error: ScriptResultError,
         chat_data: ScriptChatDataStatus,
     ) -> Self {
+        error.message.truncate(
+            error
+                .message
+                .floor_char_boundary(MAX_SCRIPT_DIAGNOSTIC_BYTES),
+        );
         Self {
             request_view_id: view,
             request_ordinal: ordinal,

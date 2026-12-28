@@ -219,11 +219,15 @@
 	/>
 {/if}
 {#if storage.deleteTarget}
+	{@const key = storage.deleteTarget.key}
+	{#snippet description()}
+		<span class="whitespace-pre-wrap">{m.preamble_storage_delete_confirmation({ key })}</span>
+	{/snippet}
 	<ConfirmDialog
 		open
 		compact
 		title={m.preamble_storage_delete_title()}
-		description={m.preamble_storage_delete_confirmation({ key: storage.deleteTarget.key })}
+		{description}
 		cancelLabel={m.preambles_cancel()}
 		cancelVariant="secondary"
 		confirmLabel={storage.writing ? m.common_deleting() : m.preamble_storage_delete()}

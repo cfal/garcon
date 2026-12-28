@@ -752,6 +752,29 @@ fn retired_call_names_fail_as_unknown_script_calls() {
 }
 
 #[test]
+fn non_finite_chat_data_reports_the_reason_at_each_save() {
+    for end in ["export_chat(to_file=True)", "return 1"] {
+        let mut script = request(&format!("chat_data['value'] = 1e308 * 1e308; {end}"));
+        script.profile = ScriptProfile::Interactive {
+            args: None,
+            chat_data: Some(Default::default()),
+        };
+        let reply = step(&script, &Interrupt::new());
+        assert!(
+            matches!(
+                reply,
+                ScriptStepReply::Failed {
+                    code: ScriptErrorCode::InvalidChatData,
+                    detail: Some(ScriptFailureDetail::NonFiniteNumber),
+                    ..
+                }
+            ),
+            "{reply:?}"
+        );
+    }
+}
+
+#[test]
 fn reads_and_inline_exports_ignore_temporary_chat_data() {
     for call in ["chat_id()", "export_chat()", "export_handoff()"] {
         let mut script = request(&format!(

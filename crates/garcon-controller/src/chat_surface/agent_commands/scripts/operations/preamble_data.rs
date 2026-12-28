@@ -1,7 +1,10 @@
 use super::*;
 use garcon_contract::script::ScriptValue;
 use garcon_stores::error::StoreError;
-use garcon_stores::preambles::{errors::preamble_refusal, store::data::DataChange};
+use garcon_stores::preambles::{
+    errors::preamble_refusal,
+    store::data::{DataChange, write_uncertain},
+};
 
 fn display(value: Option<&ScriptValue>) -> Result<String, serde_json::Error> {
     let Some(value) = value else {
@@ -30,13 +33,7 @@ fn write_failure(
     index: u32,
     function: &str,
 ) -> (ScriptEffectStatus, ScriptResultError) {
-    let unknown = match &cause {
-        StoreError::Join(_) => true,
-        StoreError::Write(error) => {
-            matches!(error.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(write) if write.renamed)
-        }
-        _ => false,
-    };
+    let unknown = write_uncertain(&cause);
     let cause: Box<dyn std::error::Error> = cause.into();
     if unknown {
         return (
@@ -261,28 +258,17 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_lost_write_join_is_unknown_and_io_before_rename_is_rejected() {
+    async fn atomic_write_status_depends_on_whether_the_rename_finished() {
+        use garcon_base::json_file_store::{
+            FileAccess, JsonFileStore,
+            testing::{fail_directory_sync, hold_rename},
+        };
         let task = tokio::spawn(std::future::pending::<()>());
         task.abort();
         let (status, failure) =
             write_failure(task.await.unwrap_err().into(), 0, "set_preamble_data");
         assert_eq!(status, ScriptEffectStatus::Unknown);
         assert_eq!(failure.code, "PREAMBLE_DATA_UNKNOWN");
-        let (status, failure) = write_failure(
-            std::io::Error::other("synthetic").into(),
-            0,
-            "set_preamble_data",
-        );
-        assert_eq!(status, ScriptEffectStatus::Rejected);
-        assert_eq!(failure.code, "PREAMBLE_DATA_WRITE_FAILED");
-    }
-
-    #[tokio::test]
-    async fn atomic_write_status_depends_on_whether_the_rename_finished() {
-        use garcon_base::json_file_store::{
-            FileAccess, JsonFileStore,
-            testing::{fail_directory_sync, hold_rename},
-        };
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("data.json");
         let files = JsonFileStore::default();

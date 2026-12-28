@@ -117,7 +117,7 @@ for (const viewport of viewports) {
 
       markPhase('adding a key');
       await storage.getByRole('button', { name: 'Add key' }).click();
-      await storage.getByRole('textbox', { name: 'Key' }).fill('limit');
+      await storage.getByRole('textbox', { name: 'Key' }).fill('item  limit');
       await storage.getByRole('radio', { name: 'JSON' }).check();
       const value = storage.getByRole('textbox', { name: 'Value', exact: true });
       await value.fill('9007199254740993');
@@ -148,13 +148,16 @@ for (const viewport of viewports) {
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Edit models');
       const saved = await client.post<PreambleDataResponse>(dataRoute, { id });
       if (saved.state !== 'ready') throw new Error(saved.error);
-      expect(saved.entries.find(({ key }) => key === 'limit')?.value).toEqual({ type: 'json', text: '9007199254740993' });
+      expect(saved.entries.find(({ key }) => key === 'item  limit')?.value).toEqual({ type: 'json', text: '9007199254740993' });
       expect(JSON.parse(saved.entries.find(({ key }) => key === 'models')!.value.text)).toEqual({ review: 'mine' });
 
       markPhase('deleting a key');
-      const edit = storage.getByRole('button', { name: 'Edit limit' });
-      await storage.getByRole('button', { name: 'Delete limit' }).click();
-      await page.getByRole('dialog', { name: 'Delete Key' }).getByRole('button', { name: 'Delete key' }).click();
+      expect(await storage.innerText()).toContain('item  limit');
+      const edit = storage.getByRole('button', { name: 'Edit item limit' });
+      await storage.getByRole('button', { name: 'Delete item limit' }).click();
+      const confirmation = page.getByRole('dialog', { name: 'Delete Key' });
+      expect(await confirmation.innerText()).toContain('item  limit');
+      await confirmation.getByRole('button', { name: 'Delete key' }).click();
       await edit.waitFor({ state: 'detached' });
 
       markPhase('opening the chat that made an entry');

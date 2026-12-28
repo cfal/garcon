@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -495,6 +496,19 @@ test('a changed preamble cannot read defaults from an older pinned export', asyn
     );
     expect(result).toMatchObject({ status: 'error', error: { message: expect.stringContaining('Check completed effects before retrying.') } });
     expect((await run('return read_setting("key")')).result).toMatchObject({ value: 'edited' });
+  });
+}, 60_000);
+
+test('an unreadable file with a long escaped title produces a reply and a transcript row', async () => {
+  await scenario('script-long-title', async fixture => {
+    const id = await save(fixture, 'A' + '\u{e0061}'.repeat(119), settingsLibrary);
+    await writeFile(join(fixture.dirs.workspace, 'preambles', id, 'data.json'), '{}');
+    const chatId = fixture.newChatId();
+    const { result } = await scripts(fixture, chatId)('return read_setting("key")', [id + ':reader']);
+    expect(result).toMatchObject({ status: 'error', error: { code: 'PREAMBLE_DATA_UNAVAILABLE' } });
+    const { messages } = await fixture.client.getMessages(chatId);
+    expect(messages.some(({ message }) => message.type === 'tool-result'
+      && parseGarconScriptResultContent(message.content)?.status === 'error')).toBeTrue();
   });
 }, 60_000);
 

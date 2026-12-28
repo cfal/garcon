@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use super::{PreambleDomainError, PreambleStore, Result, not_found};
-use crate::persistence::DetachedWrites;
+use crate::{error::StoreError, persistence::DetachedWrites};
 
 const VALUE_LIMIT: usize = 32 * 1024;
 const TOTAL_LIMIT: usize = 64 * 1024;
@@ -151,6 +151,16 @@ pub enum DataChange {
 
 fn invalid(message: &str) -> PreambleDomainError {
     PreambleDomainError::new(PreambleErrorCode::VALIDATION_FAILED, message, 400)
+}
+
+pub fn write_uncertain(cause: &StoreError) -> bool {
+    match cause {
+        StoreError::Join(_) => true,
+        StoreError::Write(error) => {
+            matches!(error.as_ref(),garcon_base::json_file_store::WriteFileError::Atomic(write) if write.renamed)
+        }
+        _ => false,
+    }
 }
 
 fn changed(message: impl Into<String>) -> PreambleDomainError {
@@ -380,7 +390,15 @@ impl PreambleStore {
         id: String,
         change: DataChange,
     ) -> Result<PreambleDataResponse> {
-        self.guarded_data(id, change, Rc::new(|| true)).await
+        self.guarded_data(id, change, Rc::new(|| true))
+            .await
+            .map_err(|error| {
+                if write_uncertain(&error) {
+                    changed("The data may have been saved. Read it again.").into()
+                } else {
+                    error
+                }
+            })
     }
 
     pub async fn guarded_data(
