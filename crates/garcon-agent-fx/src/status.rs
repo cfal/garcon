@@ -181,7 +181,7 @@ impl FxProbes {
         }
     }
 
-    async fn version_checked_binary(
+    pub(crate) async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {

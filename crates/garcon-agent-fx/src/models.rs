@@ -184,6 +184,7 @@ struct ModelListings {
     in_flight: InFlightProbes<Vec<AgentModelOption>>,
     cached: Rc<RefCell<ListingCache>>,
     generation: Rc<Cell<u64>>,
+    strict_listing: Rc<RefCell<Option<(u64, String, u64)>>>,
     run_models: Rc<RunModels>,
 }
 
@@ -203,6 +204,7 @@ impl ModelListings {
             in_flight: Rc::default(),
             cached: Rc::default(),
             generation: Rc::default(),
+            strict_listing: Rc::default(),
             run_models,
         }
     }
@@ -217,6 +219,7 @@ impl ModelListings {
             }
             attempt += 1;
             if attempt == STATUS_GENERATION_ATTEMPTS {
+                let binary = self.probes.version_checked_binary(Some(signal)).await?;
                 return wait_unless_aborted((self.run_models)(binary), Some(signal)).await;
             }
             observation = self.probes.cached_status(Some(signal)).await?;
@@ -259,11 +262,12 @@ impl ModelListings {
             let (binary, status, status_generation) = observation;
             if status_generation == self.probes.current_status_generation() {
                 return self
-                    .list_strict_current(binary, status, signal, force_models)
+                    .list_strict_current(binary, status, status_generation, signal, force_models)
                     .await;
             }
             attempt += 1;
             if attempt == STATUS_GENERATION_ATTEMPTS {
+                let binary = self.probes.version_checked_binary(Some(signal)).await?;
                 return wait_unless_aborted((self.run_models)(binary), Some(signal)).await;
             }
             observation = self.probes.cached_status(Some(signal)).await?;
@@ -274,23 +278,37 @@ impl ModelListings {
         &self,
         binary: String,
         status: FxStatus,
+        status_generation: u64,
         signal: &CancellationToken,
         force_models: bool,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
         let key = listing_key(&binary, &status)?;
-        let key_changed = self.cached.borrow().key != key;
         let cached = self.cached.borrow_mut().select(&key);
-        if force_models || key_changed || cached.as_ref().is_none_or(|cached| !cached.recent()) {
-            self.advance_generation();
-        }
         if !force_models && let Some(cached) = cached.as_ref().filter(|cached| cached.recent()) {
             return cached.result.clone().map_err(Into::into);
         }
-        wait_unless_aborted(
-            self.refresh(binary, &key, self.generation.get()),
-            Some(signal),
-        )
-        .await
+        let generation = if force_models {
+            let generation = self.advance_generation();
+            self.strict_listing
+                .replace(Some((status_generation, key.clone(), generation)));
+            generation
+        } else {
+            let active = self.strict_listing.borrow().clone();
+            match active {
+                Some((active_status, active_key, generation))
+                    if active_status == status_generation && active_key == key =>
+                {
+                    generation
+                }
+                _ => {
+                    let generation = self.advance_generation();
+                    self.strict_listing
+                        .replace(Some((status_generation, key.clone(), generation)));
+                    generation
+                }
+            }
+        };
+        wait_unless_aborted(self.refresh(binary, &key, generation), Some(signal)).await
     }
 
     fn select_key(&self, key: &str) {
@@ -299,8 +317,10 @@ impl ModelListings {
         }
     }
 
-    fn advance_generation(&self) {
-        self.generation.set(self.generation.get().wrapping_add(1));
+    fn advance_generation(&self) -> u64 {
+        let generation = self.generation.get().wrapping_add(1);
+        self.generation.set(generation);
+        generation
     }
 
     fn refresh(
@@ -310,6 +330,7 @@ impl ModelListings {
         generation: u64,
     ) -> SharedProbe<Vec<AgentModelOption>> {
         let current_generation = self.generation.clone();
+        let strict_listing = self.strict_listing.clone();
         let run_models = self.run_models.clone();
         shared_probe(&self.in_flight, &format!("{generation}:{key}"), || {
             let cached = Rc::clone(&self.cached);
@@ -320,6 +341,13 @@ impl ModelListings {
                     cached
                         .borrow_mut()
                         .publish(&key, Listing::from_refresh(&result));
+                }
+                let active_generation = strict_listing
+                    .borrow()
+                    .as_ref()
+                    .map(|(_, _, active_generation)| *active_generation);
+                if active_generation == Some(generation) {
+                    strict_listing.take();
                 }
                 result
             })
@@ -556,6 +584,20 @@ esac
     }
 
     #[cfg(unix)]
+    #[derive(Default)]
+    struct BinaryEnvironment(RefCell<String>);
+
+    #[cfg(unix)]
+    impl garcon_interface::host::AgentEnvironmentReader for BinaryEnvironment {
+        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
+            if name == crate::config::FX_BINARY_VARIABLE {
+                return Ok(Some(self.0.borrow().clone()));
+            }
+            Ok(None)
+        }
+    }
+
+    #[cfg(unix)]
     fn test_status(auth: &str) -> FxStatus {
         FxStatus {
             auth: auth.to_owned(),
@@ -710,11 +752,24 @@ esac
                 });
                 let probes = Rc::new(FxProbes::with_status_runner(config, runner));
                 let model_calls = Rc::new(Cell::new(0));
+                let (release_models, held_models) = oneshot::channel();
+                let (models_started, running_models) = oneshot::channel();
+                let held_models = Rc::new(RefCell::new(Some(held_models)));
+                let models_started = Rc::new(RefCell::new(Some(models_started)));
                 let run_models: Rc<RunModels> = Rc::new({
                     let model_calls = model_calls.clone();
                     move |_| {
                         model_calls.set(model_calls.get() + 1);
-                        async { Ok(vec![model("b", "B", None)]) }.boxed_local()
+                        let held = held_models.borrow_mut().take();
+                        let started = models_started.borrow_mut().take();
+                        async move {
+                            if let Some(started) = started {
+                                let _ = started.send(());
+                            }
+                            held.expect("one shared model probe").await?;
+                            Ok(vec![model("b", "B", None)])
+                        }
+                        .boxed_local()
                     }
                 });
                 let listings = Rc::new(ModelListings::with_models(probes, run_models));
@@ -734,8 +789,15 @@ esac
                 release_a.send(test_status("old")).unwrap();
                 tokio::task::yield_now().await;
                 release_b.send(test_status("new")).unwrap();
+                running_models.await.unwrap();
+                tokio::task::yield_now().await;
+                release_models.send(()).unwrap();
                 assert_eq!(newer.await.unwrap().unwrap()[0].value, "b");
                 assert_eq!(older.await.unwrap().unwrap()[0].value, "b");
+                assert_eq!(
+                    listings.list_strict(&signal, false).await.unwrap()[0].value,
+                    "b"
+                );
                 let key_b = listing_key(&binary.to_string_lossy(), &test_status("new")).unwrap();
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(model_calls.get(), 1);
@@ -747,46 +809,58 @@ esac
     #[cfg(unix)]
     #[tokio::test]
     async fn repeated_status_generation_changes_fall_back_without_mutating_listing_cache() {
-        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
+        use crate::config::FxConfig;
         use crate::status::RunFxStatus;
-        use garcon_test_doubles::TestEnvironment;
         use std::{fs, os::unix::fs::PermissionsExt};
 
         tokio::task::LocalSet::new()
             .run_until(async {
                 let directory = tempfile::tempdir().unwrap();
-                let binary = directory.path().join("fx");
-                fs::write(&binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
-                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-                let environment = TestEnvironment::new([(
-                    FX_BINARY_VARIABLE,
-                    binary.to_string_lossy().into_owned(),
-                )]);
-                let config = FxConfig::new(Rc::new(environment));
+                let binary_a = directory.path().join("fx-a");
+                let binary_b = directory.path().join("fx-b");
+                for binary in [&binary_a, &binary_b] {
+                    fs::write(binary, "#!/bin/sh\necho 0.0.20\n").unwrap();
+                    fs::set_permissions(binary, fs::Permissions::from_mode(0o700)).unwrap();
+                }
+                let environment = Rc::new(BinaryEnvironment::default());
+                environment
+                    .0
+                    .replace(binary_a.to_string_lossy().into_owned());
+                let config = FxConfig::new(environment.clone());
                 let owner = Rc::new(RefCell::new(None::<Rc<FxProbes>>));
                 let calls = Rc::new(Cell::new(0));
                 let runner: Rc<RunFxStatus> = Rc::new({
                     let owner = owner.clone();
                     let calls = calls.clone();
+                    let environment = environment.clone();
+                    let binary_b = binary_b.clone();
                     move |_| {
-                        calls.set(calls.get() + 1);
+                        let attempt = calls.replace(calls.get() + 1);
                         let probes = owner.borrow().as_ref().unwrap().clone();
                         probes.advance_status_generation();
+                        if attempt == 2 {
+                            environment
+                                .0
+                                .replace(binary_b.to_string_lossy().into_owned());
+                        }
                         async { Ok(test_status("same")) }.boxed_local()
                     }
                 });
                 let probes = Rc::new(FxProbes::with_status_runner(config, runner));
                 owner.replace(Some(probes.clone()));
                 let model_calls = Rc::new(Cell::new(0));
+                let model_binaries = Rc::new(RefCell::new(Vec::new()));
                 let run_models: Rc<RunModels> = Rc::new({
                     let model_calls = model_calls.clone();
-                    move |_| {
+                    let model_binaries = model_binaries.clone();
+                    move |binary| {
                         model_calls.set(model_calls.get() + 1);
+                        model_binaries.borrow_mut().push(binary);
                         async { Ok(vec![model("b", "B", None)]) }.boxed_local()
                     }
                 });
                 let listings = ModelListings::with_models(probes.clone(), run_models);
-                let key_b = listing_key(&binary.to_string_lossy(), &test_status("same")).unwrap();
+                let key_b = listing_key(&binary_b.to_string_lossy(), &test_status("same")).unwrap();
                 listings.cached.borrow_mut().select(&key_b);
                 listings.cached.borrow_mut().publish(
                     &key_b,
@@ -802,6 +876,10 @@ esac
                 assert_eq!(models[0].value, "b");
                 assert_eq!(calls.get(), STATUS_GENERATION_ATTEMPTS);
                 assert_eq!(model_calls.get(), 1);
+                assert_eq!(
+                    model_binaries.borrow().as_slice(),
+                    &[binary_b.to_string_lossy().into_owned()]
+                );
                 assert_eq!(listings.cached.borrow().key, key_b);
                 assert_eq!(
                     listings
