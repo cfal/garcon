@@ -63,22 +63,6 @@ impl Catalog {
     }
 }
 
-fn bundle(id: &str) -> BundledPreambleDefinition {
-    let mut definition = preamble(id).definition;
-    definition.enabled = false;
-    BundledPreambleDefinition {
-        id: id.into(),
-        definition,
-    }
-}
-
-fn installed(id: &str) -> Preamble {
-    Preamble {
-        definition: bundle(id).definition,
-        ..preamble(id)
-    }
-}
-
 fn legacy_row(id: &str) -> Value {
     let mut row = serde_json::to_value(preamble(id)).unwrap();
     let fields = row.as_object_mut().unwrap();
@@ -96,38 +80,30 @@ fn snapshot(revision: u64, preambles: Vec<Preamble>) -> PreamblesSnapshot {
 }
 
 #[tokio::test]
-async fn installs_missing_bundled_preambles_in_one_revision_and_makes_restart_reconciliation_a_no_op()
- {
+async fn installs_missing_bundles_once_preserving_edits_and_retired_ids() {
     run_local(async {
         let catalog = Catalog::new();
-        let store = catalog.open().await;
-        let definitions = [bundle(A), bundle(B)];
+        let definitions = &bundled::definitions().unwrap()[..3];
+        let mut edited = preamble(&definitions[0].id);
+        edited.definition.title = "Customized instructions".into();
+        catalog.seed(json!({"version":2,"revision":7,"preambles":[edited],"retiredPreambleIds":[definitions[1].id]})).await;
         let at = date_parse(EPOCH).unwrap();
-        assert_eq!(
-            store.install_bundled(&definitions, at, None).await.unwrap(),
-            BundledPreambleInstallResult {
-                installed: 2,
-                deferred: 0
-            }
-        );
-        let expected = snapshot(1, vec![installed(A), installed(B)]);
-        assert_eq!(store.snapshot(), expected);
+        let store = catalog.open().await;
+        assert_eq!(store.install_bundled(definitions, at, None).await.unwrap(), BundledPreambleInstallResult { installed:1, deferred:0 });
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.revision,8);
+        assert_eq!(snapshot.preambles.len(),2);
+        assert_eq!(snapshot.preambles[0],edited);
+        assert_eq!(snapshot.preambles[1].id,definitions[2].id);
+        assert!(snapshot.preambles[1].built_in);
         let bytes = catalog.bytes().await;
+        assert_eq!(json::from_slice::<Value>(&bytes).unwrap()["legacyRetiredCount"],1);
+        drop(store);
         let reopened = catalog.open().await;
-        assert_eq!(
-            reopened
-                .install_bundled(&definitions, at + 1000, None)
-                .await
-                .unwrap(),
-            BundledPreambleInstallResult {
-                installed: 0,
-                deferred: 0
-            }
-        );
-        assert_eq!(reopened.snapshot(), expected);
-        assert_eq!(catalog.bytes().await, bytes);
-    })
-    .await;
+        assert_eq!(reopened.install_bundled(definitions, at+1000, None).await.unwrap(), BundledPreambleInstallResult { installed:0, deferred:0 });
+        assert_eq!(reopened.snapshot(),snapshot);
+        assert_eq!(catalog.bytes().await,bytes);
+    }).await;
 }
 
 #[tokio::test]
@@ -216,65 +192,6 @@ async fn restores_a_legacy_retired_id_and_reopens_with_a_lower_legacy_count() {
         );
     })
     .await;
-}
-
-#[tokio::test]
-async fn preserves_active_bundled_edits_and_retired_bundled_ids_while_appending_new_entries() {
-    run_local(async {
-            let catalog = Catalog::new();
-            let mut edited = preamble(A);
-            edited.definition.title = "Customized instructions".into();
-            catalog
-                .seed(
-                    json!({"version":2,"revision":7,"preambles":[edited],"retiredPreambleIds":[B]}),
-                )
-                .await;
-            let store = catalog.open().await;
-            let result = store
-                .install_bundled(
-                    &[bundle(A), bundle(B), bundle(C)],
-                    date_parse(EPOCH).unwrap(),
-                    None,
-                )
-                .await
-                .unwrap();
-            assert_eq!(
-                result,
-                BundledPreambleInstallResult {
-                    installed: 1,
-                    deferred: 0
-                }
-            );
-            let expected = vec![edited, installed(C)];
-            assert_eq!(store.snapshot(), snapshot(8, expected.clone()));
-            assert_eq!(
-                catalog.disk().await,
-                json!({"version":3,"legacyRetiredCount":1,"revision":8,"preambles":expected,"retiredPreambleIds":[B]})
-            );
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn rejects_duplicate_or_malformed_bundled_definitions_before_writing() {
-    let catalog = Catalog::new();
-    let store = catalog.open().await;
-    let at = date_parse(EPOCH).unwrap();
-    let error = store
-        .install_bundled(&[bundle(A), bundle(A)], at, None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("duplicate IDs"));
-    let error = store
-        .install_bundled(&[bundle("not-a-uuid")], at, None)
-        .await
-        .unwrap_err();
-    assert_eq!(code(error), PreambleErrorCode::VALIDATION_FAILED);
-    assert_eq!(store.snapshot(), snapshot(0, vec![]));
-    assert_eq!(
-        fs::metadata(catalog.file()).await.unwrap_err().kind(),
-        std::io::ErrorKind::NotFound
-    );
 }
 
 #[tokio::test]

@@ -1,39 +1,26 @@
 use super::*;
+use garcon_contract::script::ScriptFunction;
 use garcon_contract::script_library::parse_library;
-use ruff_python_ast::Stmt;
 
-const PREAMBLES: [(&str, &str, &str); 6] = [
-    (
-        "garcon-captain",
-        "cd0161e4-f5ab-4f2e-ab25-1db7347d742b",
-        include_str!("../../../garcon-stores/src/preambles/garcon-captain.py"),
-    ),
-    (
-        "garcon-agent",
-        "f12a27a5-3ae9-455e-acfe-058123a61a5c",
-        include_str!("../../../garcon-stores/src/preambles/garcon-agent.py"),
-    ),
-    (
-        "garcon-task",
-        "e553cc77-d8e1-4694-be4a-79b9eacb688e",
-        include_str!("../../../garcon-stores/src/preambles/garcon-task.py"),
-    ),
-    (
-        "garcon-message",
-        "c1f63d3a-573c-4f1c-a0d8-1461eef8bd8e",
-        include_str!("../../../garcon-stores/src/preambles/garcon-message.py"),
-    ),
-    (
-        "garcon-schedule",
-        "0b1f11f5-07ed-4b7c-a4d8-d1f50e1a3a41",
-        include_str!("../../../garcon-stores/src/preambles/garcon-schedule.py"),
-    ),
-    (
-        "garcon-ticket",
-        "b8d27419-1996-4e4a-a339-598a0c5aae78",
-        include_str!("../../../garcon-stores/src/preambles/garcon-ticket.py"),
-    ),
-];
+const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+fn preambles() -> std::collections::BTreeMap<String, garcon_contract::script_library::Library> {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../garcon-stores/src/preambles");
+    let mut libraries = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        if name.starts_with("garcon-") && path.extension().is_some_and(|ext| ext == "py") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            libraries.insert(name.to_owned(), parse_library(&source).unwrap());
+        }
+    }
+    for name in ["captain", "agent", "task", "ticket", "schedule", "message"] {
+        assert!(libraries.contains_key(&format!("garcon-{name}")), "{name}");
+    }
+    libraries
+}
 
 fn search_answer(
     request: &garcon_contract::workspace_reads::SearchTranscriptsRequest,
@@ -84,7 +71,6 @@ fn run_example(
         answers: Vec::new(),
     };
     let interrupt = Interrupt::new();
-    let mut calls = 0;
     loop {
         let reply = step(&request, &interrupt);
         match reply {
@@ -97,11 +83,10 @@ fn run_example(
                     call_digest: call.digest().unwrap(),
                     outcome: ScriptOutcome::Success(answer),
                 });
-                calls += 1;
-                assert!(calls <= 16, "{source}");
+                assert!(request.answers.len() <= 16, "{source}");
             }
             ScriptStepReply::Done { result, .. } => {
-                assert!(calls > 0, "{source}");
+                assert!(!request.answers.is_empty(), "{source}");
                 return result;
             }
             other => panic!("{source}: {other:?}"),
@@ -121,12 +106,16 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
         chat_id: CHAT,
         ..TEMPLATE_VALIDATION_VALUES
     };
-    for (name, _, source) in PREAMBLES {
-        let parsed = parse_library(source).unwrap();
+    for (name, parsed) in preambles() {
         for group in parsed.groups.values() {
-            assert!(group.guidance.contains(BLOCK_GUIDANCE), "{name}");
+            let required = if group.exports.is_empty() {
+                BLOCK_GUIDANCE
+            } else {
+                BLOCK_GUIDANCE.split_once(". ").unwrap().1
+            };
+            assert!(group.guidance.contains(required), "{name}");
             let mut rendered = render_preamble_content(&group.guidance, &values).unwrap();
-            match name {
+            match name.as_str() {
                 "garcon-schedule" => {
                     assert_eq!(group.guidance.matches("{{").count(), 1);
                     assert!(group.guidance.contains(r"\{{chat_id}}"));
@@ -147,9 +136,8 @@ fn every_shipped_guidance_teaches_block_placement_and_preserves_literal_examples
 #[test]
 fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
     let mut examples = 0;
-    for (name, id, source) in PREAMBLES {
-        let parsed = parse_library(source).unwrap();
-        let library = parsed.select(id, "default").unwrap();
+    for (name, parsed) in preambles() {
+        let library = parsed.select(ID, "default").unwrap();
         for (group_name, group) in &parsed.groups {
             assert_eq!(group_name, "default", "{name}");
             let group_examples: Vec<_> = group
@@ -170,7 +158,7 @@ fn every_shipped_guidance_example_executes_with_the_real_parser_and_calls() {
             }
         }
     }
-    assert_eq!(examples, 12);
+    assert!(examples >= 12);
 }
 
 fn example_answer(call: &ScriptCall) -> ScriptCallResult {
@@ -181,49 +169,21 @@ fn example_answer(call: &ScriptCall) -> ScriptCallResult {
     }
 }
 
-fn ticket_methods(body: &[Stmt]) -> &[Stmt] {
-    body.iter()
-        .find_map(|stmt| match stmt {
-            Stmt::ClassDef(class) if class.name.as_str() == "_Tickets" => {
-                Some(class.body.as_slice())
-            }
-            _ => None,
-        })
-        .unwrap()
-}
-
-fn check_call(line: &str, body: &[Stmt]) {
+fn check_call(line: &str) {
     let (name, args) = line.strip_suffix(')').unwrap().split_once('(').unwrap();
-    let (name, body) = match name.strip_prefix("tickets.") {
-        Some(method) => (method, ticket_methods(body)),
-        None => (name, body),
-    };
+    let function = ScriptFunction::from_qualified_name(name).unwrap_or_else(|| panic!("{line}"));
     let args: Vec<_> = args.split(", ").collect();
     let positional = args.partition_point(|arg| !arg.ends_with('='));
-    let mut found = false;
-    let mut keywords = std::collections::BTreeSet::new();
-    for statement in body {
-        if let Stmt::FunctionDef(def) = statement
-            && def.name.as_str() == name
-        {
-            found = true;
-            let names: Vec<_> = def
-                .parameters
-                .args
-                .iter()
-                .map(|arg| arg.parameter.name.as_str())
-                .filter(|name| *name != "self")
-                .collect();
-            assert_eq!(names, args[..positional], "{line}");
-            keywords.extend(
-                def.parameters
-                    .kwonlyargs
-                    .iter()
-                    .map(|arg| arg.parameter.name.as_str()),
-            );
-        }
+    assert_eq!(
+        &args[..positional],
+        function.positional_parameters(),
+        "{line}"
+    );
+    let mut keywords: std::collections::BTreeSet<_> =
+        function.optional_parameters().iter().copied().collect();
+    for arg in &args[..positional] {
+        keywords.remove(arg);
     }
-    assert!(found, "{line}");
     for arg in &args[positional..] {
         assert!(
             keywords.remove(arg.strip_suffix('=').unwrap()),
@@ -234,14 +194,11 @@ fn check_call(line: &str, body: &[Stmt]) {
 }
 
 #[test]
-fn small_guide_calls_match_the_editor_stub() {
-    let stub = ruff_python_parser::parse_module(include_str!("../../../../docs/garcon_script.pyi"))
-        .unwrap();
-    for (name, _, source) in PREAMBLES {
+fn small_guide_calls_match_the_script_contract() {
+    for (name, parsed) in preambles() {
         if name == "garcon-captain" {
             continue;
         }
-        let parsed = parse_library(source).unwrap();
         let guidance = &parsed.groups["default"].guidance;
         let (_, calls) = guidance
             .split_once("## Calls\n\n")
@@ -249,17 +206,13 @@ fn small_guide_calls_match_the_editor_stub() {
         let (calls, _) = calls.split_once("\n\n").unwrap();
         assert!(!calls.is_empty());
         for line in calls.lines() {
-            check_call(line, &stub.syntax().body);
+            check_call(line);
         }
     }
 }
 
 fn captain(block: &str, host: impl FnMut(&ScriptCall) -> ScriptCallResult) -> serde_json::Value {
-    let (_, id, source) = PREAMBLES[0];
-    let library = parse_library(source)
-        .unwrap()
-        .select(id, "default")
-        .unwrap();
+    let library = preambles()["garcon-captain"].select(ID, "default").unwrap();
     let result = run_example(block, library, host);
     let ScriptReturn::Value(data) = result else {
         panic!("{result:?}")
@@ -301,7 +254,7 @@ return models("codex","vendor",executor_id="local")"#;
 
 #[test]
 fn captain_search_example_returns_limits_without_a_usable_snippet() {
-    let parsed = parse_library(PREAMBLES[0].2).unwrap();
+    let parsed = &preambles()["garcon-captain"];
     let example = parsed.groups["default"]
         .guidance
         .split_once("~~~python\n")

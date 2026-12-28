@@ -93,13 +93,7 @@ fn scoped(path: &str, executor: Option<&str>, nested: bool, body: &str) -> Pream
 
 async fn restore(store: &Rc<PreambleStore>, ids: Vec<String>, revision: u64) -> Result<()> {
     store
-        .restore_bundled(
-            ids,
-            EPOCH.into(),
-            CatalogTimestamp::fixture(EPOCH),
-            revision,
-            no_references(),
-        )
+        .restore_bundled(ids, date_parse(EPOCH).unwrap(), revision, no_references())
         .await
 }
 

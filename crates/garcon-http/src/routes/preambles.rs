@@ -156,20 +156,25 @@ fn data_route<T: serde::de::DeserializeOwned + 'static>(
     })
 }
 
-pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
-    let route = |mutation| {
+fn mutation_route<T: serde::de::DeserializeOwned + 'static>(
+    preambles: &Rc<PreambleService>,
+    wrap: fn(T) -> PreambleRequest,
+) -> Route {
+    let preambles = preambles.clone();
+    Route::new(Default::default(), move |request, _, _| {
         let preambles = preambles.clone();
-        Route::new(Default::default(), move |request, _, _| {
-            let preambles = preambles.clone();
-            async move {
-                let request = PreambleRequest::read(mutation, request).await?;
-                mutate(&preambles, request)
-                    .await
-                    .or_else(|error| route_failure(error).into_response())
-            }
-        })
-        .workspace_mutation()
-    };
+        async move {
+            let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
+            let input = read_json_request(request, code).await?;
+            mutate(&preambles, wrap(input))
+                .await
+                .or_else(|error| route_failure(error).into_response())
+        }
+    })
+    .workspace_mutation()
+}
+
+pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> RouteMap<Route> {
     RouteMap::from([
         (
             "/api/v1/preambles/data".into(),
@@ -230,30 +235,38 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         (
             "/api/v1/preambles".into(),
             [
-                (Method::POST, route(Mutation::Create)),
-                (Method::PUT, route(Mutation::Update)),
-                (Method::DELETE, route(Mutation::Remove)),
+                (
+                    Method::POST,
+                    mutation_route(preambles, PreambleRequest::Create),
+                ),
+                (
+                    Method::PUT,
+                    mutation_route(preambles, PreambleRequest::Update),
+                ),
+                (
+                    Method::DELETE,
+                    mutation_route(preambles, PreambleRequest::Remove),
+                ),
             ]
             .into(),
         ),
         (
             "/api/v1/preambles/restore".into(),
-            [(Method::POST, route(Mutation::Restore))].into(),
+            [(
+                Method::POST,
+                mutation_route(preambles, PreambleRequest::Restore),
+            )]
+            .into(),
         ),
         (
             "/api/v1/preambles/reorder".into(),
-            [(Method::PUT, route(Mutation::Reorder))].into(),
+            [(
+                Method::PUT,
+                mutation_route(preambles, PreambleRequest::Reorder),
+            )]
+            .into(),
         ),
     ])
-}
-
-#[derive(Clone, Copy)]
-enum Mutation {
-    Create,
-    Update,
-    Remove,
-    Restore,
-    Reorder,
 }
 
 enum PreambleRequest {
@@ -262,19 +275,6 @@ enum PreambleRequest {
     Remove(RemovePreambleBody),
     Restore(RestorePreamblesBody),
     Reorder(ReorderPreamblesBody),
-}
-
-impl PreambleRequest {
-    async fn read(mutation: Mutation, request: HttpRequest) -> Result<Self, Box<dyn Error>> {
-        let code = PreambleErrorCode::VALIDATION_FAILED.as_str();
-        Ok(match mutation {
-            Mutation::Create => Self::Create(read_json_request(request, code).await?),
-            Mutation::Update => Self::Update(read_json_request(request, code).await?),
-            Mutation::Remove => Self::Remove(read_json_request(request, code).await?),
-            Mutation::Restore => Self::Restore(read_json_request(request, code).await?),
-            Mutation::Reorder => Self::Reorder(read_json_request(request, code).await?),
-        })
-    }
 }
 
 #[derive(Deserialize)]

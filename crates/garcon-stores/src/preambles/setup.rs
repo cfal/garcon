@@ -32,21 +32,11 @@ pub async fn initialize_preamble_store(
         }
     };
     let now = clock.now_ms();
-    let installation = match store.install_bundled(&bundles, now, retain.clone()).await {
+    let installation = match store.install_bundled(&bundles, now, retain).await {
         Ok(result) => result,
         Err(error) => {
-            create_logger("preambles").warn(&format!(
-                "Could not install bundled preambles together: {error}"
-            ));
-            for bundle in &bundles {
-                if let Err(error) = store
-                    .install_bundled(std::slice::from_ref(bundle), now, retain.clone())
-                    .await
-                {
-                    create_logger("preambles")
-                        .warn(&format!("Skipped bundled preamble {}: {error}", bundle.id));
-                }
-            }
+            create_logger("preambles")
+                .warn(&format!("Could not install bundled preambles: {error}"));
             return Ok(store);
         }
     };

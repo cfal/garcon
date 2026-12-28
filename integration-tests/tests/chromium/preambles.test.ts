@@ -467,7 +467,7 @@ describe('Chromium preambles', () => {
           '/api/v1/preambles',
           { expectedRevision: catalog.revision, id: deleted.id },
         );
-        await fixture.integration.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+        const updated = await fixture.integration.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
           expectedRevision: removed.snapshot.revision,
           id: edited.id,
           preamble: {
@@ -497,10 +497,19 @@ describe('Chromium preambles', () => {
           const rect = element.getBoundingClientRect();
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
         });
+        const request = fixture.page.waitForRequest(
+          (candidate) => new URL(candidate.url()).pathname === '/api/v1/preambles/restore',
+        );
         await restore.getByRole('button', { name: 'Restore selected' }).click();
+        expect((await request).postDataJSON()).toEqual({
+          expectedRevision: updated.snapshot.revision,
+          ids: [deleted.id, edited.id],
+        });
         await restore.waitFor({ state: 'detached' });
         await manager.getByText('Script: garcon-agent', { exact: true }).waitFor();
         expect(await manager.locator('[data-slot="preamble-built-in"]').count()).toBe(13);
+        await manager.getByText('No deleted or edited built-in preambles to restore.').waitFor();
+        expect(await manager.getByRole('button', { name: 'Restore built-in preambles' }).isDisabled()).toBeTrue();
         expect(bounds.left).toBeGreaterThanOrEqual(-1);
         expect(bounds.top).toBeGreaterThanOrEqual(-1);
         expect(bounds.right).toBeLessThanOrEqual(scenario.width + 1);
