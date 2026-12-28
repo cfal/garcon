@@ -14,8 +14,8 @@ use garcon_agent_antigravity::{
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
     event_converter::{
-        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpRuntimeBoundary,
-        AcpSessionUpdateContext,
+        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpProvisionalAnswerReason,
+        AcpRuntimeBoundary, AcpSessionUpdateContext,
     },
     execution::AcpExecution,
     protocol::AcpSessionUpdateNotification,
@@ -38,6 +38,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession, AgentSessionConfiguration},
+    native_message_source::NativeSourced,
     producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
     resources::ExecutorResult,
     services::AgentSteerResult,
@@ -99,6 +100,22 @@ impl AcpEventConverter for SpyConverter {
         self.inner.take_ended_custom_requests(id)
     }
 
+    fn compare_prompt_boundary(&self, context: &AcpSessionUpdateContext) {
+        self.inner.compare_prompt_boundary(context);
+    }
+
+    fn defer_prompt_boundary(&self, context: &AcpSessionUpdateContext) -> bool {
+        self.inner.defer_prompt_boundary(context)
+    }
+
+    fn take_provisional_answer(
+        &self,
+        context: &AcpSessionUpdateContext,
+        reason: AcpProvisionalAnswerReason,
+    ) -> Vec<ChatMessage> {
+        self.inner.take_provisional_answer(context, reason)
+    }
+
     fn flush_pending(
         &self,
         context: &AcpSessionUpdateContext,
@@ -109,6 +126,10 @@ impl AcpEventConverter for SpyConverter {
 
     fn end_turn(&self, id: &str, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
         self.inner.end_turn(id, context)
+    }
+
+    fn finish_prompt(&self, context: &AcpSessionUpdateContext) -> Vec<NativeSourced<ChatMessage>> {
+        self.inner.finish_prompt(context)
     }
 
     fn take_turn_failure(&self, id: &str) -> Option<String> {

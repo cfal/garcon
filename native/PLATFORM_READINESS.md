@@ -111,11 +111,11 @@ handles used on the main thread. Wry owns the iOS `WKWebView` binding; the
 handle is accessed as its public UIKit `UIView`/`UIResponder` superclass because
 the pinned generated `objc2-web-kit::WKWebView` type is macOS-only.
 
-The single scene accepts indirect input and restores scroll bounce. The WebView
+Each scene accepts indirect input and restores scroll bounce. The WebView
 follows the docked keyboard layout guide and extends to the bottom edge when
 the keyboard hides. The bridge reports hardware keyboard availability and
 docked height. On iPad the host clears populated assistant groups at setup,
-document changes, process recovery and keyboard presentation, with one deferred
+document changes, process recovery, hardware keyboard connection, keyboard frame changes and keyboard presentation, with one deferred
 check on presentation. Foreground activation refreshes the docked height from the layout guide.
 
 The app window handles pure Control+Return while the shortcut is active and
@@ -138,7 +138,9 @@ uncommitted or timed out, including WebContent process recovery. All connection
 refreshes use `garcon-chooser-update`, preserving edited URL/name fields. Reserved launcher
 origins are rejected before persistence, without changing recents or generations.
 
-Chooser return remains staged until a matching local launcher route commits.
+On iPad, opening a chooser creates another scene. Cancelling it prefers the originating server scene, falls back to another live server scene and requests destruction of the chooser session. A disconnect preserves its saved route. Explicit close forgets the binding.
+
+In-place chooser return remains staged until a matching local launcher route commits.
 Staging preserves desired shortcut state without treating the request as a
 document commit. Navigation failure cancels immediately, and a five-second
 timeout fenced by both deployment and document generations cancels a missing
@@ -211,7 +213,7 @@ an in-deployment commit completes the attempt. Chooser return finalizes only on 
 matching launcher commit; navigation failure or a five-second timeout fenced by
 both deployment and document generations cancels the stage and preserves the
 active deployment for retry. Late launcher commits still reconcile to a
-functional chooser. Cancel/Escape cannot hide that window. Exiting and reopening
+functional chooser. Cancel can dismiss an extra iPad chooser. Process recovery reloads an active deployment once and returns to its chooser if dispatch fails, no commit arrives within ten seconds, or a second termination occurs within 15 seconds even after a finished load. Recovery uses the latest validated in-mount route and keeps the saved binding. Exiting and reopening
 the app remains the recovery path when the WebView itself is unusable. Physical
 failed-load, retry, and background/resume behavior remains unverified.
 

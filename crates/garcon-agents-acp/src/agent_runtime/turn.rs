@@ -26,8 +26,8 @@ use garcon_agents_common::execution::runtime_events::{
 use super::*;
 use crate::client::AcpPromptSessionParams;
 use crate::event_converter::{
-    AcpBlockingRequestToolUse, AcpCustomRequest, AcpRuntimeBoundary, AcpSessionUpdateContext,
-    as_object, as_string,
+    AcpBlockingRequestToolUse, AcpCustomRequest, AcpProvisionalAnswerReason, AcpRuntimeBoundary,
+    AcpSessionUpdateContext, as_object, as_string,
 };
 use crate::policy::{AcpPrompt, configure_session_for};
 use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
@@ -407,8 +407,42 @@ impl AcpAgentRuntime {
             return;
         }
         let cancelled = admission.is_some_and(CancellationToken::is_cancelled);
+        let can_finish = !turn.borrow().aborted && !cancelled;
         let context = self.session_update_context(session);
-        let rows = if boundary.succeeded && !turn.borrow().aborted && !cancelled {
+        let (failure, succeeded) = match boundary {
+            AcpPromptBoundary::Superseded => {
+                self.0.converter.compare_prompt_boundary(&context);
+                return;
+            }
+            AcpPromptBoundary::RefusedAfterPredecessor => {
+                if can_finish {
+                    let rows = self.0.converter.take_provisional_answer(
+                        &context,
+                        AcpProvisionalAnswerReason::RefusedAfterPredecessor,
+                    );
+                    if !rows.is_empty() {
+                        let response = final_response_text(rows.iter());
+                        self.publish_messages(turn, rows);
+                        turn.borrow_mut().final_response_text = response;
+                    }
+                }
+                return;
+            }
+            AcpPromptBoundary::Provisional => {
+                if self.0.converter.defer_prompt_boundary(&context) {
+                    turn.borrow_mut().final_response_text = None;
+                    return;
+                }
+                (None, false)
+            }
+            AcpPromptBoundary::Terminal { failure, succeeded } => (failure, succeeded),
+        };
+        let held = self
+            .0
+            .converter
+            .take_provisional_answer(&context, AcpProvisionalAnswerReason::Terminal);
+        self.publish_messages(turn, held);
+        let rows = if succeeded && can_finish {
             self.0.converter.finish_prompt(&context)
         } else {
             self.0
@@ -418,22 +452,18 @@ impl AcpAgentRuntime {
                 .map(NativeSourced::new)
                 .collect()
         };
-        let mut answers = Vec::new();
-        for row in &rows {
-            match &row.value {
-                ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_) => answers.clear(),
-                ChatMessage::Assistant(answer) => answers.push(answer.content.as_str()),
-                _ => {}
-            }
-        }
-        let final_response_text = (!answers.is_empty()).then(|| answers.join("\n\n"));
+        let final_response_text = if can_finish {
+            final_response_text(rows.iter().map(|row| &row.value))
+        } else {
+            None
+        };
         self.publish_sourced_messages(turn, rows);
         let aborted = {
             let mut turn = turn.borrow_mut();
             turn.final_response_text = final_response_text;
             turn.aborted
         };
-        if let Some(failure) = boundary.failure.filter(|failure| !failure.is_empty())
+        if let Some(failure) = failure.filter(|failure| !failure.is_empty())
             && !aborted
             && !cancelled
         {
@@ -594,6 +624,18 @@ impl AcpAgentRuntime {
     fn timestamp(&self) -> String {
         to_iso_string(self.0.clock.now_ms()).expect("the timestamp is in the Date range")
     }
+}
+
+fn final_response_text<'a>(rows: impl IntoIterator<Item = &'a ChatMessage>) -> Option<String> {
+    let mut answers = Vec::new();
+    for row in rows {
+        match row {
+            ChatMessage::ToolUse(_) | ChatMessage::ToolResult(_) => answers.clear(),
+            ChatMessage::Assistant(answer) => answers.push(answer.content.as_str()),
+            _ => {}
+        }
+    }
+    (!answers.is_empty()).then(|| answers.join("\n\n"))
 }
 
 fn session_client(session: &SessionRef) -> (String, Rc<AcpClient>) {

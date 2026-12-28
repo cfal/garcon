@@ -64,16 +64,20 @@ for (const family of ['iPhone', 'iPad']) {
 async function exerciseLauncher(device, family) {
   const cwd = await mkdtemp(resolve(artifacts, 'launcher-'));
   await cp(resolve(root, 'tests/ios'), cwd, { recursive: true });
+  const isIPad = family === 'iPad';
   let visits = 0;
   const server = Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
       if (new URL(request.url).pathname !== '/mount/') return new Response(null, { status: 404 });
-      const reload = visits++ === 0;
-      return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${reload ? 'Reload fixture' : 'Return from reload'}</button>
+      const visit = visits++;
+      const label = ['Reload fixture', 'Return from reload'][visit] ?? 'Restored fixture';
+      return new Response(`<meta name="viewport" content="width=device-width"><button hidden>${label}</button>
+        <button hidden id="close">Close window</button>
         <script type="module">
           const host = window.__GARCON_NATIVE__;
           if (host.version !== 1 || host.titlebar || !host.keyboard
+            || typeof host.closeWindow !== '${isIPad ? 'function' : 'undefined'}'
             || typeof host.keyboard.setSteerShortcutActive !== 'function') throw Error('Invalid native bridge');
           const internals = window.__TAURI_INTERNALS__;
           if (!internals) throw Error('Missing native internals');
@@ -82,8 +86,16 @@ async function exerciseLauncher(device, family) {
           if (!denied) throw Error('Remote invocation was not denied');
           const button = document.querySelector('button');
           button.hidden = false;
-          button.onclick = () => host.${reload ? 'lifecycle.requestReload' : 'requestServerChooser'}();
-        </script>`, { headers: { 'Content-Type': 'text/html' } });
+          button.onclick = () => {
+            if (button.textContent === 'Reload fixture') return host.lifecycle.requestReload();
+            if (host.closeWindow) {
+              const close = document.querySelector('#close');
+              close.onclick = host.closeWindow;
+              close.hidden = false;
+            }
+            host.requestServerChooser();
+          };
+        </script>`, { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' } });
     },
   });
   let stalledRequests = 0;
@@ -98,6 +110,7 @@ async function exerciseLauncher(device, family) {
   });
   try {
     await Bun.write(resolve(cwd, 'Fixture.swift'), `let fixtureURL = "http://127.0.0.1:${server.port}/mount/"
+let isIPad = ${isIPad}
 let stalledURL = "http://127.0.0.1:${stalled.port}/"
 `);
     const bundle = resolve(artifacts, `ios-${family}.xcresult`);

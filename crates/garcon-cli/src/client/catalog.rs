@@ -1,8 +1,4 @@
-use garcon_contract::{
-    preambles::{PreamblesSnapshot, normalize_preambles_snapshot},
-    settings::CliExecutionSettings,
-    strict_json,
-};
+use garcon_contract::{js_safe_u64::JsSafeU64, settings::CliExecutionSettings, strict_json};
 use http::Method;
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -56,7 +52,7 @@ impl GarconClient {
     pub async fn get_preambles(
         &self,
         signal: Option<&CancellationToken>,
-    ) -> Result<PreamblesSnapshot, GarconClientError> {
+    ) -> Result<Value, GarconClientError> {
         let phase = CliErrorPhase::CatalogResolution;
         let value = self
             .request(
@@ -68,14 +64,19 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        normalize_preambles_snapshot(&value).ok_or_else(|| {
-            CliError::new(
+        if strict_json::decode::<JsSafeU64>(&value["revision"]).is_err()
+            || !value["preambles"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|row| row["id"].is_string()))
+        {
+            return Err(CliError::new(
                 phase,
                 "server returned an invalid preamble catalog",
                 CliExitCode::ConnectionFailure,
             )
-            .into()
-        })
+            .into());
+        }
+        Ok(value)
     }
 
     pub async fn get_model_catalog(
@@ -120,6 +121,30 @@ mod tests {
     use crate::client::fake_runtime::{FakeRuntime, Reply, failure};
     use crate::errors::{CliErrorPhase, CliExitCode};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn forwards_preamble_content_and_checks_the_envelope() {
+        let mut runtime = FakeRuntime::start().await;
+        let client = runtime.client().await;
+        let reply = json!({"revision":2,"preambles":[{"id":"a","script":"unknown()"},{"id":"b"}],
+            "scriptErrors":{"a":"Old script"},"textErrors":{"b":"Missing"},"extra":true});
+        let (result, _) = runtime
+            .serve([Reply::ok(reply.clone())], client.get_preambles(None))
+            .await;
+        assert_eq!(result.unwrap(), reply);
+        for invalid in [
+            json!({"revision":9007199254740992_u64,"preambles":[]}),
+            json!({"revision":1.5,"preambles":[]}),
+            json!({"revision":1,"preambles":{}}),
+            json!({"revision":1,"preambles":[["id"]]}),
+            json!({"revision":1,"preambles":[{"id":1}]}),
+        ] {
+            let (result, _) = runtime
+                .serve([Reply::ok(invalid)], client.get_preambles(None))
+                .await;
+            assert_eq!(failure(result).2, CliExitCode::ConnectionFailure);
+        }
+    }
 
     #[tokio::test]
     async fn preserves_catalog_extensions_and_requires_both_arrays() {

@@ -78,10 +78,6 @@ impl PreamblesFile {
         self.read_only = Some(reason);
     }
 
-    fn byte_payload(&self) -> Result<Vec<u8>> {
-        files::encode(self)
-    }
-
     fn lifetime_id_count(&self) -> usize {
         self.preambles.len() + self.retired_preamble_ids.len()
     }
@@ -284,7 +280,7 @@ impl CatalogPolicy for PreamblePolicy {
     }
 
     fn serialize(state: &Self::State) -> Result<Vec<u8>> {
-        state.byte_payload()
+        files::encode(state, state.revision)
     }
 
     async fn write(
@@ -495,19 +491,7 @@ impl PreambleStore {
     ) -> Result<BundledPreambleInstallResult> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
-        let mut ids = HashSet::new();
         for definition in definitions {
-            if !ids.insert(definition.id.as_str()) {
-                return Err("Bundled preambles contain duplicate IDs".into());
-            }
-            if definition.definition.enabled {
-                return Err(PreambleDomainError::new(
-                    PreambleErrorCode::VALIDATION_FAILED,
-                    "Bundled preambles must be disabled by default",
-                    500,
-                )
-                .into());
-            }
             normalized.push(normalize_created(Preamble {
                 id: definition.id.clone(),
                 definition: definition.definition.clone(),
