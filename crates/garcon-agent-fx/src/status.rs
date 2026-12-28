@@ -562,6 +562,8 @@ esac
                 )]);
                 let config = FxConfig::new(Rc::new(environment));
                 let (release, held) = oneshot::channel();
+                let (started, running) = oneshot::channel();
+                let started = Rc::new(RefCell::new(Some(started)));
                 let held = Rc::new(RefCell::new(Some(held)));
                 let calls = Rc::new(Cell::new(0));
                 let runner: Rc<RunFxStatus> = Rc::new({
@@ -575,6 +577,10 @@ esac
                         };
                         async move {
                             if attempt == 0 {
+                                let started = started.borrow_mut().take();
+                                if let Some(started) = started {
+                                    let _ = started.send(());
+                                }
                                 return Ok(held.unwrap().await?);
                             }
                             Ok(FxStatus {
@@ -590,8 +596,11 @@ esac
                     }
                 });
                 let probes = Rc::new(FxProbes::with_status_runner(config, runner));
-                let mut ordinary = Box::pin(probes.cached_status(None));
-                assert!(futures::poll!(ordinary.as_mut()).is_pending());
+                let ordinary = tokio::task::spawn_local({
+                    let probes = probes.clone();
+                    async move { probes.cached_status(None).await }
+                });
+                running.await.unwrap();
                 let strict = probes.status(None).await.unwrap().1;
                 assert_eq!(strict.auth, "new");
                 release
@@ -604,7 +613,7 @@ esac
                         team: None,
                     })
                     .unwrap();
-                assert_eq!(ordinary.await.unwrap().1.auth, "old");
+                assert_eq!(ordinary.await.unwrap().unwrap().1.auth, "old");
                 assert_eq!(probes.cached_status(None).await.unwrap().1.auth, "new");
                 assert_eq!(calls.get(), 2);
             })

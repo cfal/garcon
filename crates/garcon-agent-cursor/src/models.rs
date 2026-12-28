@@ -162,6 +162,7 @@ fn discover_models(result: ExecutorResult<String>, logger: &dyn AgentLogger) -> 
 }
 
 struct State {
+    config: RefCell<Option<CursorConfig>>,
     clock: Rc<dyn Clock>,
     run: Rc<RunCursorModels>,
     logger: Rc<dyn AgentLogger>,
@@ -174,11 +175,14 @@ pub struct CursorModelCatalogService(Rc<State>);
 
 impl CursorModelCatalogService {
     pub fn new(config: CursorConfig, logger: Rc<dyn AgentLogger>, clock: Rc<dyn Clock>) -> Self {
+        let run_config = config.clone();
         let run = Rc::new(move || {
-            let config = config.clone();
+            let config = run_config.clone();
             async move { run_cursor_models(&config).await }.boxed_local()
         });
-        Self::with_runner(clock, logger, run)
+        let service = Self::with_runner(clock, logger, run);
+        service.0.config.replace(Some(config));
+        service
     }
 
     fn with_runner(
@@ -187,6 +191,7 @@ impl CursorModelCatalogService {
         run: Rc<RunCursorModels>,
     ) -> Self {
         Self(Rc::new(State {
+            config: RefCell::default(),
             clock,
             run,
             logger,
@@ -196,26 +201,38 @@ impl CursorModelCatalogService {
         }))
     }
 
+    fn store_outcome(&self, outcome: &DiscoveryOutcome) {
+        if let DiscoveryOutcome::Healthy(models) = outcome {
+            self.cached.replace(Some(CachedModels {
+                models: models.clone(),
+                fetched_at: self.clock.now_ms(),
+            }));
+            self.failure_retry_at.replace(None);
+        } else {
+            self.failure_retry_at.replace(Some(
+                self.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
+            ));
+        }
+    }
+
     fn refresh(&self) -> SharedProbe<DiscoveryOutcome> {
         let state = self.0.clone();
         shared_probe(&self.0.probes, DISCOVERY, || {
             async move {
                 let outcome = discover_models((state.run)().await, state.logger.as_ref());
-                if let DiscoveryOutcome::Healthy(models) = &outcome {
-                    state.cached.replace(Some(CachedModels {
-                        models: models.clone(),
-                        fetched_at: state.clock.now_ms(),
-                    }));
-                    state.failure_retry_at.replace(None);
-                } else {
-                    state.failure_retry_at.replace(Some(
-                        state.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),
-                    ));
-                }
+                state.store_outcome(&outcome);
                 Ok(outcome)
             }
             .boxed_local()
         })
+    }
+
+    async fn ensure_binary(&self, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
+        let config = self.0.config.borrow().clone();
+        if let Some(config) = config {
+            wait_unless_aborted(cli_process::ensure_binary(&config), signal).await?;
+        }
+        Ok(())
     }
 
     fn available_models(&self, outcome: DiscoveryOutcome) -> Vec<AgentModelOption> {
@@ -259,6 +276,17 @@ impl CursorModelCatalogService {
                     .filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)
                     .map_or_else(Vec::new, |cached| cached.models));
             }
+        }
+        if let Err(error) = self.ensure_binary(signal).await {
+            let outcome = discover_models(Err(error), self.0.logger.as_ref());
+            self.0.store_outcome(&outcome);
+            return match outcome {
+                DiscoveryOutcome::Healthy(models) => Ok(models),
+                DiscoveryOutcome::Unavailable(error) if force_refresh => Err(error.into()),
+                outcome => Ok(self.available_models(outcome)),
+            };
+        }
+        if !force_refresh {
             let refreshing = self.refresh();
             if let Some(cached) =
                 cached.filter(|cached| now.saturating_sub(cached.fetched_at) < MAX_STALE_AGE_MS)

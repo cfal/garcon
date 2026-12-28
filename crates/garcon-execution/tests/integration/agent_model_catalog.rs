@@ -265,7 +265,8 @@ impl AgentCatalog for Integration {
         &self,
         request: AgentCatalogRequest,
     ) -> ExecutionOperationResult<AgentCatalogSnapshot> {
-        let attempt = self.calls.replace(self.calls.get() + 1);
+        let attempt = self.calls.get() + 1;
+        self.calls.set(attempt);
         self.effects.borrow_mut().push(json!([
             "snapshot",
             request.strict,
@@ -319,11 +320,9 @@ impl AgentCatalog for Integration {
             "slow" => {
                 self.clock.as_ref().unwrap().advance(1_000);
             }
-            "gated" => {
-                if attempt > 1 {
-                    let release = self.release.borrow_mut().take().unwrap();
-                    release.await.unwrap();
-                }
+            "gated" if attempt > 1 => {
+                let release = self.release.borrow_mut().take().unwrap();
+                release.await.unwrap();
             }
             _ => {}
         }
@@ -1001,6 +1000,7 @@ async fn a_long_idle_read_awaits_fresh_models_instead_of_reswarming_the_stale_sn
             integration.release.replace(Some(pending));
             clock.advance(900_000);
             let mut refreshing = Box::pin(read());
+            tokio::task::yield_now().await;
             assert!(futures::poll!(refreshing.as_mut()).is_pending());
             resolve.send(()).unwrap();
             let refreshed = refreshing.await.unwrap();

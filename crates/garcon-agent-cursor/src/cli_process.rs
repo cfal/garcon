@@ -21,6 +21,15 @@ pub(crate) struct Output {
     pub exit: io::Result<i32>,
 }
 
+pub(crate) async fn ensure_binary(config: &CursorConfig) -> ExecutorResult<()> {
+    let binary = config.binary()?;
+    let path = std::env::var_os("PATH");
+    if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
+        return Err(spawn_failure_async(&binary, error).await.into());
+    }
+    Ok(())
+}
+
 pub(crate) async fn output(
     config: &CursorConfig,
     arguments: &[&str],
@@ -29,10 +38,6 @@ pub(crate) async fn output(
     let binary = config.binary()?;
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
-    let path = std::env::var_os("PATH");
-    if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
-        return Err(spawn_failure_async(&binary, error).await.into());
-    }
     let mut command = Command::new(&binary);
     command
         .args(arguments)

@@ -64,6 +64,7 @@ pub async fn get_cursor_auth_status(config: &CursorConfig) -> ExecutorResult<Age
         });
     }
     let result = async {
+        cli_process::ensure_binary(config).await?;
         let result = cli_process::output(
             config,
             &["status", "--format", "json"],
