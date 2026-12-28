@@ -571,6 +571,8 @@ def specialists():
         listing = list_child_chats(limit=100, offset=offset)
         left -= 1
         for child in listing["items"]:
+            if child["archived"]:
+                continue
             parts = child.get("ref", "").split("-")
             ref = "-".join(parts[:3])
             if len(parts) == 4 and batch(ref) and parts[3].isdigit():
@@ -592,7 +594,7 @@ def amp_collect(ref=""):
         if ref and ref != name:
             continue
         ordered = [children[position] for position in sorted(children)]
-        ordered = [child for child in ordered if not child["archived"] and child.get("turn_id")]
+        ordered = [child for child in ordered if child.get("turn_id")]
         if not ordered:
             continue
         if name.startswith("amp-reporter-"):

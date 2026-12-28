@@ -481,4 +481,6 @@ fn collection_skips_archives_and_unbound_children() {
         value(&script),
         json!({"watching":[],"reporters":[],"later":[]})
     );
+    script.source = "return amp_delete('amp-finder-1')".into();
+    assert_eq!(value(&script), json!([]));
 }
