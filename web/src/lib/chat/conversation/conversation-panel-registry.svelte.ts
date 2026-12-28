@@ -38,6 +38,11 @@ import type {
 	ChatSurfaceTransferPort,
 } from '$lib/workspace/chat-surface-transfer.js';
 import type { WorkspacePublication } from '$lib/workspace/workspace-commit.js';
+import {
+	waitForSnapshot,
+	type ActivePanelReconnectReplay,
+	type SnapshotLoad,
+} from './conversation-snapshot-load.js';
 
 export interface ConversationPanelDescriptor extends VisibleChatPresentation {
 	readonly snapshotAdmission: ConversationPanelSnapshotAdmission;
@@ -71,47 +76,6 @@ interface StoredRestoreTarget {
 interface PendingSurfaceTransfer extends StoredRestoreTarget {
 	readonly token: number;
 	readonly sourceSurfaceId: ChatViewSurfaceId;
-}
-
-interface SnapshotLoad {
-	options: ChatLoadMessagesOptions;
-	readonly resolve: (result: boolean | PromiseLike<boolean>) => void;
-	minimumLimit: number;
-	purpose: ChatLoadMessagesOptions['purpose'];
-	readonly promise: Promise<boolean>;
-	controller: AbortController;
-	refreshRequired: boolean;
-	forceRequired: boolean;
-	wakeReplayWait: (() => void) | null;
-}
-
-interface ActivePanelReconnectReplay {
-	readonly token: number;
-	readonly replayToken: number;
-	readonly replay: TranscriptReconnectReplayState;
-	readonly settled: Promise<void>;
-	readonly settle: () => void;
-}
-
-function waitForSnapshot(snapshot: Promise<unknown>, signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.reject(signal.reason);
-	return new Promise((resolve, reject) => {
-		const abort = () => {
-			signal.removeEventListener('abort', abort);
-			reject(signal.reason);
-		};
-		signal.addEventListener('abort', abort, { once: true });
-		void snapshot.then(
-			() => {
-				signal.removeEventListener('abort', abort);
-				resolve();
-			},
-			(error: unknown) => {
-				signal.removeEventListener('abort', abort);
-				reject(error);
-			},
-		);
-	});
 }
 
 export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
