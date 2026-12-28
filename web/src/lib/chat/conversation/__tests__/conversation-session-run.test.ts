@@ -471,17 +471,18 @@ describe('ConversationSessionController', () => {
 		});
 	});
 
-	it('removes the optimistic row and refreshes control once on direct admission conflict', async () => {
+	it('restores a refused slash command without queueing it', async () => {
 		mockRunChat.mockRejectedValueOnce(
 			new ApiError(409, 'Another turn acquired execution first', 'SESSION_BUSY', undefined, true),
 		);
 		const { deps } = createDeps();
 		deps.agentState.model = 'opus';
-		deps.composerState.inputText = 'preserve this message';
+		deps.composerState.inputText = '/review this message';
 
 		const outcome = await new ConversationSessionController(deps).submitForChat('chat-1');
 
 		expect(outcome).toBe('rejected');
+		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		expect(deps.chatState.clearOptimisticUserInput).toHaveBeenCalledOnce();
 		expect(deps.chatState.optimisticUserInputs).toEqual([]);
 		expect(mockGetChatExecutionControl).toHaveBeenCalledTimes(1);
@@ -489,7 +490,7 @@ describe('ConversationSessionController', () => {
 			'chat-1',
 			emptyControl(),
 		);
-		expect(deps.composerState.inputText).toBe('preserve this message');
+		expect(deps.composerState.inputText).toBe('/review this message');
 		expect(deps.lifecycle.clearTurnStatus).not.toHaveBeenCalled();
 		expect(deps.sessions.applyProcessingEvent).not.toHaveBeenCalledWith('chat-1', false);
 	});
