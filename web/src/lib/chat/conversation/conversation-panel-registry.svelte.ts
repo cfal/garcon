@@ -182,6 +182,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 					handoff.forceRequired,
 				);
 			}
+			this.#snapshotLoads.linkHandoff(handoff);
 			handoff.resolve(this.#snapshotLoads.pendingPromise(handoff.chatId) ?? false);
 		}
 	}

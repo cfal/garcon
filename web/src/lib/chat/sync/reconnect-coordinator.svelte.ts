@@ -29,8 +29,7 @@ import type {
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 
 interface ReconnectPanel {
-	readonly transcript: Pick<ActiveTranscriptState,
-		'captureReconnectReplayError' | 'clearReconnectReplayError'>;
+	readonly transcript: Pick<ActiveTranscriptState, 'captureReconnectReplayError'>;
 }
 
 interface ReconnectWsPort {

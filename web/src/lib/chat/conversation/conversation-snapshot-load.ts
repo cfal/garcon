@@ -26,6 +26,7 @@ export interface ConversationSnapshotLoadHost {
 
 export interface SnapshotLoadHandoff {
 	readonly chatId: string;
+	readonly operation: SnapshotLoad;
 	readonly options: ChatLoadMessagesOptions;
 	readonly refreshRequired: boolean;
 	readonly forceRequired: boolean;
@@ -47,6 +48,7 @@ export class SnapshotLoad {
 	readonly reject: (reason?: unknown) => void;
 	#wakeReplayWait: (() => void) | null = null;
 	#completedDemand: ChatLoadMessagesOptions | null = null;
+	#handoffTarget: SnapshotLoad | null = null;
 
 	constructor(options: ChatSnapshotLoadOptions, forceRequired: boolean) {
 		this.options = {
@@ -68,7 +70,6 @@ export class SnapshotLoad {
 
 	force(options: ChatSnapshotLoadOptions): void {
 		this.#mergeDemand(options);
-		this.refreshRequired = true;
 		this.forceRequired = true;
 		if (options.purpose === undefined) this.downgradeActivation();
 		this.cancel();
@@ -103,18 +104,32 @@ export class SnapshotLoad {
 		this.#completedDemand = { ...this.options };
 	}
 
+	handOffTo(next: SnapshotLoad | null): void {
+		this.#handoffTarget = next;
+	}
+
 	coversCompletedDemand(
 		options: ChatSnapshotLoadOptions,
 		combineMessages: boolean,
 		snapshot: ChatTranscriptSnapshot | null,
 	): boolean {
-		const completed = this.#completedDemand;
+		const completed = this.#terminalOperation().#completedDemand;
 		if (!completed || !snapshot || snapshot.stale) return false;
 		const requestedLimit = combineMessages ? 0 : options.minimumLimit ?? 0;
 		const completedLimit = combineMessages ? 0 : completed.minimumLimit ?? 0;
 		return completedLimit >= requestedLimit
 			&& (options.purpose === undefined || completed.purpose === options.purpose)
 			&& (snapshot.nextBeforeOrdinal === null || snapshot.messages.length >= requestedLimit);
+	}
+
+	#terminalOperation(): SnapshotLoad {
+		let current = this;
+		const visited = new Set<SnapshotLoad>();
+		while (current.#handoffTarget && !visited.has(current)) {
+			visited.add(current);
+			current = current.#handoffTarget;
+		}
+		return current;
 	}
 
 	effectiveMinimumLimit(combineMessages: boolean): number {
@@ -197,9 +212,8 @@ export class ConversationSnapshotLoadCoordinator {
 		return this.#loads.get(chatId)?.promise;
 	}
 
-	pendingOptions(chatId: string): ChatLoadMessagesOptions | undefined {
-		const pending = this.#loads.get(chatId);
-		return pending ? { ...pending.options } : undefined;
+	linkHandoff(handoff: SnapshotLoadHandoff): void {
+		handoff.operation.handOffTo(this.#loads.get(handoff.chatId) ?? null);
 	}
 
 	takeAll(): SnapshotLoadHandoff[] {
@@ -207,6 +221,7 @@ export class ConversationSnapshotLoadCoordinator {
 			operation.cancel();
 			return {
 				chatId,
+				operation,
 				options: { ...operation.options },
 				refreshRequired: operation.refreshRequired,
 				forceRequired: operation.forceRequired,
@@ -259,7 +274,7 @@ export class ConversationSnapshotLoadCoordinator {
 				if (attempt.kind === 'error'
 					&& !operation.refreshRequired
 					&& !attempt.aborted
-					&& this.host.isPanelActive(loader)) {
+					&& (retriedAfterRemoval || this.host.isPanelActive(loader))) {
 					throw attempt.error;
 				}
 				const refreshRequired = operation.refreshRequired || attempt.aborted;
@@ -312,8 +327,13 @@ export class ConversationSnapshotLoadCoordinator {
 		const currentPanels = this.host.panelsForChat(chatId);
 		if (currentPanels.length === 0) return false;
 		if (settledByReplay) {
-			for (const panel of currentPanels) {
-				if (panel.transcript.loadStatus === 'idle') panel.transcript.installCachedSnapshot(chatId);
+			const cursor = this.host.readCursor(chatId);
+			for (const { transcript } of currentPanels) {
+				const behindCache = cursor !== null && !transcript.isLoadingMessages && (
+					transcript.transcriptViewId !== cursor.transcriptViewId
+					|| (!transcript.hasLaterMessages && transcript.lastOrdinal < cursor.lastOrdinal)
+				);
+				if (transcript.loadStatus === 'idle' || behindCache) transcript.installCachedSnapshot(chatId);
 			}
 			return true;
 		}

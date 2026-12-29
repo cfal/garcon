@@ -2126,7 +2126,84 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.loadError).toBe('Malformed history');
 	});
 
-	it('retries a superseded plain stale-view response instead of rejecting it', async () => {
+	it('preserves fresh-view rows through a view-changed retry and abort', () => {
+		const chat = new OverlayBackedTranscript();
+		chat.activeChatId = 'chat-1';
+		const epoch = chat.beginSnapshotLoad();
+		applyMessages(chat, 'chat-1', 'view-a', [entry(1, assistant('old view'))]);
+		chat.transcriptCache.replace('chat-1', 'view-b', [entry(1, assistant('new view one'))], 1, null);
+		const retryPage = page({
+			transcriptViewId: 'view-b',
+			messages: [entry(1, assistant('new view one')), entry(2, assistant('new view two'))],
+			lastOrdinal: 2,
+			pageNewestOrdinal: 2,
+		});
+
+		expect(chat.setFromPage('chat-1', retryPage, epoch)).toBe('view-changed');
+		applyMessages(chat, 'chat-1', 'view-b', [
+			entry(1, assistant('new view one')),
+			entry(2, assistant('new view two')),
+		]);
+		const retryEpoch = chat.beginSnapshotLoad();
+		chat.abortSnapshotLoad(retryEpoch);
+
+		expect(chat.transcriptViewId).toBe('view-b');
+		expect(chat.chatMessages.map(contentOf)).toEqual(['new view one', 'new view two']);
+		expect(chat.transcriptCache.readAppliedCursor('chat-1')?.stale).toBe(false);
+	});
+
+	it('restores a prior error when recovered-message observation throws during cached install', () => {
+		let throwOnRecovered = false;
+		const chat = new OverlayBackedTranscript(undefined, {
+			onRecoveredMessages: () => {
+				if (throwOnRecovered) throw new Error('recovered observation failed');
+			},
+		});
+		seedTranscript(chat, 'chat-1', 'view-a', [entry(1, assistant('existing'))], {
+			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+		});
+		const epoch = chat.beginSnapshotLoad();
+		chat.failSnapshotLoad('chat-1', epoch, 'prior error', true);
+		throwOnRecovered = true;
+
+		expect(() => chat.installCachedSnapshot('chat-1')).toThrow('recovered observation failed');
+		expect(chat.isLoadingMessages).toBe(false);
+		expect(chat.loadStatus).toBe('error');
+		expect(chat.loadError).toBe('prior error');
+	});
+
+	it('disarms replayed batches after a direct gap result', () => {
+		const chat = new OverlayBackedTranscript();
+		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
+			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+		});
+		const epoch = chat.beginSnapshotLoad();
+		applyMessages(chat, 'chat-1', 'generation-1', [entry(5, assistant('gap'))]);
+
+		expect(chat.setFromPage('chat-1', page({ messages: [entry(1, assistant('existing'))] }), epoch)).toBe('gap-detected');
+		expect(chat.isLoadingMessages).toBe(false);
+		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('next live'))])).toBe('applied');
+		expect(chat.chatMessages.map(contentOf)).toEqual(['existing', 'next live']);
+	});
+
+	it('publishes cursor-ahead retry exhaustion exactly once', async () => {
+		const chat = new OverlayBackedTranscript(undefined, {
+			combineMessages: true,
+			recoverTranscript: vi.fn(async () => undefined),
+		});
+		chat.activeChatId = 'chat-1';
+		const failure = vi.spyOn(chat, 'failSnapshotLoad');
+		vi.mocked(getCombinedChatMessages).mockRejectedValue(
+			new ApiError(409, 'Cursor ahead', 'TRANSCRIPT_CURSOR_AHEAD'),
+		);
+
+		await expect(chat.loadMessages('chat-1')).rejects.toThrow('Chat generation changed while loading messages');
+		expect(failure).toHaveBeenCalledOnce();
+		expect(chat.loadStatus).toBe('error');
+		expect(chat.loadError).toBe('Chat generation changed while loading messages');
+	});
+
+	it('resolves a superseded plain stale-view response instead of rejecting it', async () => {
 		const chat = new OverlayBackedTranscript();
 		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, assistant('existing'))], {
 			lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,

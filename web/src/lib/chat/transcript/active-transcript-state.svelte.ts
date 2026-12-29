@@ -444,23 +444,22 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 			&& cursor.lastOrdinal === this.lastOrdinal;
 	}
 
-	#drainSnapshotLoad(epoch: number): boolean {
-		if (epoch !== this.#loadEpoch) return false;
+	#drainSnapshotLoad(epoch: number): void {
+		if (epoch !== this.#loadEpoch) return;
 		const buffer = this.#commitBuffer;
 		this.#commitBuffer = null;
 		this.isLoadingMessages = false;
-		if (buffer?.owner !== 'snapshot' || !buffer.chatId) return buffer?.owner === 'snapshot';
+		if (buffer?.owner !== 'snapshot' || !buffer.chatId) return;
 		const cached = this.transcriptCache.readAppliedCursor(buffer.chatId);
 		let batches = buffer.batches;
 		if (cached && !cached.stale) {
-			if (this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId) return true;
+			if (this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId) return;
 			batches = batches.filter(batch => batch.transcriptViewId === cached.transcriptViewId);
-			if (buffer.batches.length > 0 && batches.length === 0) return true;
+			if (buffer.batches.length > 0 && batches.length === 0) return;
 		}
 		if (this.#replayBufferedBatches(buffer.chatId, batches) !== 'applied') {
 			this.transcriptCache.markStale(buffer.chatId);
 		}
-		return true;
 	}
 
 	#takeBufferedBatches(): TranscriptAppendBatch[] {
@@ -505,50 +504,47 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		demanded?: DemandedTranscriptWindow,
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
+		const hasBufferedGenerationChange = this.#commitBuffer?.batches.some(
+			batch => batch.transcriptViewId !== page.transcriptViewId,
+		) ?? false;
+		if (hasBufferedGenerationChange) {
+			this.#invalidatePageLoad();
+			return 'view-changed';
+		}
 
 		const snapshotContinuation = this.#commitBuffer?.owner === 'snapshot'
 			? { chatId: this.#commitBuffer.chatId, settled: this.#commitBuffer.settled }
 			: null;
 		const buffered = this.#takeBufferedBatches();
-		const restoreSnapshotContinuation = () => {
-			if (snapshotContinuation) {
-				this.#commitBuffer = { owner: 'snapshot', ...snapshotContinuation, batches: [] };
+		try {
+			this.invalidatePendingHistoryLoad();
+			this.historyState = { kind: 'complete' };
+			const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
+			if (installMode === 'replace') this.#invalidatePageLoad();
+			this.#snapshots.installWindow(chatId, page, installMode);
+			this.options.onRecoveredMessages?.(chatId, page.messages);
+			if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
+			if (page.resendCandidates !== undefined) {
+				this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
 			}
-		};
-		const hasBufferedGenerationChange = buffered.some(
-			(batch) => batch.transcriptViewId !== page.transcriptViewId,
-		);
-		if (hasBufferedGenerationChange) {
-			this.#invalidatePageLoad();
+			if (this.combineMessages) {
+				if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
+				else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
+				else this.#pageLoader.seedRestoredAnchorTarget(chatId);
+			}
+			this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
+			this.loadError = null;
+			this.#loadErrorReplayClearable = false;
 			this.isLoadingMessages = false;
-			restoreSnapshotContinuation();
-			return 'view-changed';
+		} catch (error) {
+			if (snapshotContinuation) {
+				this.#commitBuffer = { owner: 'snapshot', ...snapshotContinuation, batches: buffered };
+				this.isLoadingMessages = true;
+			}
+			throw error;
 		}
-
-		this.invalidatePendingHistoryLoad();
-		this.historyState = { kind: 'complete' };
-		const installMode = requiredInstallMode ?? transcriptSnapshotInstallMode(this, chatId, page);
-		if (installMode === 'replace') this.#invalidatePageLoad();
-		this.#snapshots.installWindow(chatId, page, installMode);
-		this.options.onRecoveredMessages?.(chatId, page.messages);
-		if (requiredInstallMode === 'replace') this.#windowSelectionRevision += 1;
-		if (page.resendCandidates !== undefined) {
-			this.#snapshots.publishResendCandidates(chatId, page.resendCandidates, demanded?.page ?? page);
-		}
-		if (this.combineMessages) {
-			if (installMode === 'preserve-window') this.#pageLoader.seed('earlier', null);
-			else if (demanded?.finalChunk) this.#pageLoader.seedAnchorSnapshot(chatId, demanded.finalChunk);
-			else this.#pageLoader.seedRestoredAnchorTarget(chatId);
-		}
-		this.loadStatus = this.entries.length === 0 ? 'empty' : 'loaded';
-		this.loadError = null;
-		this.#loadErrorReplayClearable = false;
-		this.isLoadingMessages = false;
 		const result = this.#replayBufferedBatches(chatId, buffered);
-		if (result !== 'applied') {
-			this.transcriptCache.markStale(chatId);
-			restoreSnapshotContinuation();
-		}
+		if (result !== 'applied') this.transcriptCache.markStale(chatId);
 		return result;
 	}
 
