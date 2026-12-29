@@ -194,6 +194,33 @@ describe('model selector executor selection', () => {
 		}));
 	});
 
+	it.each([
+		{ name: 'shifts the highlighted model', initial: ['A', 'B', 'C'], replacement: ['B', 'C'], expected: 'B' },
+		{ name: 'shrinks the highlighted model list', initial: ['A', 'B'], replacement: ['B'], expected: 'B' },
+	])('remaps the active row by value when a warm refresh $name', async ({ initial, replacement, expected }) => {
+		const { selector, remote, onChange } = fixture();
+		selector.openDraft();
+		remote.agentMetadata = { sample: metadata('sample') };
+		remote.agentModels = {
+			sample: initial.map(value => ({ value, label: value })),
+		};
+		remote.lastValidatedAt = Date.now();
+		const response = Promise.withResolvers<void>();
+		vi.mocked(remote.refreshIfStale).mockReturnValue(response.promise);
+		const pending = selector.selectExecutor(remoteExecutor.id);
+		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'ArrowDown' }), 6);
+		expect(selector.activeModelIndex).toBe(1);
+		remote.agentModels = { sample: replacement.map(value => ({ value, label: value })) };
+		remote.version += 1;
+		response.resolve();
+		await pending;
+		expect(selector.activeModelIndex).toBe(0);
+		selector.handleModelKeydown(new KeyboardEvent('keydown', { key: 'Enter' }), 6);
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+			executorId: remoteExecutor.id, agentId: 'sample', model: expected,
+		}));
+	});
+
 	it('discards a pending executor selection on close and rejects offline commits', async () => {
 		const { selector, executors, remote, onChange } = fixture();
 		selector.openDraft();

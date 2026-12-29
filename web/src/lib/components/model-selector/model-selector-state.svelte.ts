@@ -79,6 +79,7 @@ export class ModelSelectorState {
 	activeModelIndex = $state(0);
 	contentPane = $state<ModelSelectorContentPane>('browse');
 	#draft = $state.raw<ModelSelectorDraft | null>(null);
+	#activeModelTarget: { executorId: string; agentId: string; sourceKey: string | null; value: string } | null = null;
 	#draftOriginExecutorId: string | null = null;
 
 	readonly #options: ModelSelectorStateOptions;
@@ -192,19 +193,27 @@ export class ModelSelectorState {
 		this.query = '';
 		this.#rowsCache.clear();
 		this.showBrowsePane();
-		const wasEmpty = this.selectableAgentIds.length === 0;
 		this.resetActiveModelIndex();
 		const catalog = this.modelCatalog;
 		await catalog.refreshIfStale();
 		const latestDraft = this.#draft;
 		if (!latestDraft || latestDraft.executorId !== executorId) return;
 		const fallbackAgentId = this.selectableAgentIds[0];
-		let resetIndex = wasEmpty && this.selectableAgentIds.length > 0;
 		if (fallbackAgentId && !this.selectableAgentIds.includes(latestDraft.agentId)) {
 			this.#draft = { executorId, agentId: fallbackAgentId, modelValue: '', sourceKey: null };
-			resetIndex = true;
+			this.resetActiveModelIndex();
+			return;
 		}
-		if (resetIndex) this.resetActiveModelIndex();
+		const target = this.#activeModelTarget;
+		const sameTarget = target !== null &&
+			target.executorId === this.executorId &&
+			target.agentId === this.agentId &&
+			target.sourceKey === this.sourceKey;
+		const matchedIndex = sameTarget && target
+			? this.filteredModelRows.items.findIndex((row) => row.value === target.value)
+			: -1;
+		if (matchedIndex >= 0) this.setActiveModelIndex(matchedIndex);
+		else this.resetActiveModelIndex();
 	}
 
 	reconcileExecutor(): void {
@@ -449,6 +458,7 @@ export class ModelSelectorState {
 		this.activeModelIndex = 0;
 		this.contentPane = 'browse';
 		this.#draft = null;
+		this.#activeModelTarget = null;
 	}
 
 	showRecentsPane(): void {
@@ -470,21 +480,35 @@ export class ModelSelectorState {
 		const rows = this.filteredModelRows.items;
 		const selectedIndex = rows.findIndex((row) => row.value === this.currentModelValue);
 		this.activeModelIndex = selectedIndex >= 0 ? selectedIndex : 0;
+		this.#recordActiveModelTarget(rows);
 	}
 
 	moveActiveModel(delta: number): void {
 		const rows = this.filteredModelRows.items;
-		if (rows.length === 0) return;
+		if (rows.length === 0) {
+			this.#activeModelTarget = null;
+			return;
+		}
 		this.activeModelIndex = Math.min(Math.max(this.activeModelIndex + delta, 0), rows.length - 1);
+		this.#recordActiveModelTarget(rows);
 	}
 
 	setActiveModelIndex(index: number): void {
 		const rows = this.filteredModelRows.items;
 		if (rows.length === 0) {
 			this.activeModelIndex = 0;
+			this.#activeModelTarget = null;
 			return;
 		}
 		this.activeModelIndex = Math.min(Math.max(index, 0), rows.length - 1);
+		this.#recordActiveModelTarget(rows);
+	}
+
+	#recordActiveModelTarget(rows: readonly ModelSelectorRow[]): void {
+		const row = rows[this.activeModelIndex];
+		this.#activeModelTarget = row
+			? { executorId: this.executorId, agentId: this.agentId, sourceKey: this.sourceKey, value: row.value }
+			: null;
 	}
 
 	handleModelKeydown(event: KeyboardEvent, visiblePageSize: number): boolean {
