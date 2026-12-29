@@ -22,7 +22,6 @@
 		getFocusReturnTarget?: () => HTMLElement | null;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
 	const layerId = allocateTransientLayerId('popover');
@@ -51,7 +50,7 @@
 <PopoverPortal {...portalProps}>
 	<PopoverPrimitive.Content
 		bind:ref
-		onInteractOutside={handleInteractOutside}
+		onInteractOutside={(event) => guardInteractOutside(event, onInteractOutside)}
 		data-slot="popover-content"
 		{sideOffset}
 		{align}

@@ -820,7 +820,7 @@
 			onclick={mobileDrawer.close}
 		/>
 		<DialogPrimitive.Content
-			onInteractOutside={guardInteractOutside()}
+			onInteractOutside={guardInteractOutside}
 			data-mobile-sidebar-drawer
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}

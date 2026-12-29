@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, expect, it, vi } from 'vitest';
 import MessageTextSelectionDialog from '../MessageTextSelectionDialog.svelte';
 
@@ -12,8 +14,26 @@ afterEach(() => {
 	copyToClipboard.mockClear();
 });
 
+async function dispatchCopy(target: HTMLElement, data: Pick<DataTransfer, 'clearData' | 'setData'>) {
+	const event = new Event('copy', { bubbles: true, cancelable: true });
+	Object.defineProperty(event, 'clipboardData', { value: data });
+	await fireEvent(target, event);
+	return event.defaultPrevented;
+}
+
 function setup() {
-	const view = render(MessageTextSelectionDialog, { open: true, text, onClose: vi.fn() });
+	const source = new SvelteMap([['text', text]]);
+	const setText = async (value: string) => {
+		source.set('text', value);
+		await tick();
+	};
+	render(MessageTextSelectionDialog, {
+		open: true,
+		get text() {
+			return source.get('text')!;
+		},
+		onClose: vi.fn(),
+	});
 	const surface = screen.getByRole('region');
 	const button = screen.getByRole('button', { name: 'Copy' });
 	const select = (start: number, end: number, node = surface.firstChild!) => {
@@ -23,25 +43,19 @@ function setup() {
 		window.getSelection()!.removeAllRanges();
 		window.getSelection()!.addRange(range);
 	};
-	return { surface, button, select, view };
+	return { surface, button, select, setText };
 }
 
 it('writes only the exact selection for native copy and ignores outside or collapsed selections', async () => {
 	const { surface, select } = setup();
 	const data = { clearData: vi.fn(), setData: vi.fn() };
-	async function copy() {
-		const event = new Event('copy', { bubbles: true, cancelable: true });
-		Object.defineProperty(event, 'clipboardData', { value: data });
-		await fireEvent(surface, event);
-		return event.defaultPrevented;
-	}
 	select(5, 7);
-	expect(await copy()).toBe(true);
+	expect(await dispatchCopy(surface, data)).toBe(true);
 	expect(data.setData).toHaveBeenCalledWith('text/plain', '  ');
 	select(0, 0);
-	expect(await copy()).toBe(false);
+	expect(await dispatchCopy(surface, data)).toBe(false);
 	select(0, 1, screen.getByRole('heading').firstChild!);
-	expect(await copy()).toBe(false);
+	expect(await dispatchCopy(surface, data)).toBe(false);
 	expect(data.clearData).toHaveBeenCalledOnce();
 	expect(data.setData).toHaveBeenCalledOnce();
 });
@@ -73,13 +87,29 @@ it.each(['outside', 'keyboard', 'cancel', 'drag-off', 'window blur', 'button blu
 	select(0, 5);
 	await fireEvent.pointerDown(button, { pointerId: 1, button: 0 });
 	window.getSelection()!.removeAllRanges();
-	if (action === 'drag-off') await fireEvent.pointerUp(surface, { pointerId: 1 });
-	if (action === 'outside cancel') await fireEvent.pointerCancel(surface, { pointerId: 1 });
-	if (action === 'window blur') window.dispatchEvent(new Event('blur'));
-	if (action === 'button blur') await fireEvent.blur(button);
-	if (action === 'outside') await fireEvent.pointerDown(surface);
-	if (action === 'keyboard') await fireEvent.keyDown(button, { key: 'Enter' });
-	if (action === 'cancel') await fireEvent.pointerCancel(button);
+	switch (action) {
+		case 'drag-off':
+			await fireEvent.pointerUp(surface, { pointerId: 1 });
+			break;
+		case 'outside cancel':
+			await fireEvent.pointerCancel(surface, { pointerId: 1 });
+			break;
+		case 'window blur':
+			window.dispatchEvent(new Event('blur'));
+			break;
+		case 'button blur':
+			await fireEvent.blur(button);
+			break;
+		case 'outside':
+			await fireEvent.pointerDown(surface);
+			break;
+		case 'keyboard':
+			await fireEvent.keyDown(button, { key: 'Enter' });
+			break;
+		case 'cancel':
+			await fireEvent.pointerCancel(button);
+			break;
+	}
 	await fireEvent.click(button);
 	expect(copyToClipboard.mock.calls[0][0]).toBe(text);
 });
@@ -90,10 +120,7 @@ it.each(['Select All', 'dialog'])('intercepts native copy targeted at %s', async
 	element.focus();
 	select(0, 5);
 	const data = { clearData: vi.fn(), setData: vi.fn() };
-	const event = new Event('copy', { bubbles: true, cancelable: true });
-	Object.defineProperty(event, 'clipboardData', { value: data });
-	await fireEvent(element, event);
-	expect(event.defaultPrevented).toBe(true);
+	expect(await dispatchCopy(element, data)).toBe(true);
 	expect(data.setData).toHaveBeenCalledWith('text/plain', 'first');
 });
 
@@ -108,6 +135,7 @@ it('clamps the final line at the footer boundary but rejects selected footer tex
 	selection.addRange(range);
 	await fireEvent.click(button);
 	expect(copyToClipboard.mock.calls[0][0]).toBe('second');
+	expect(selection.getRangeAt(0).endContainer).toBe(cancel.parentElement);
 	range.setEndAfter(cancel);
 	selection.removeAllRanges();
 	selection.addRange(range);
@@ -115,12 +143,13 @@ it('clamps the final line at the footer boundary but rejects selected footer tex
 	expect(copyToClipboard.mock.calls[1][0]).toBe(text);
 });
 
-it('discards a snapshot when the source changes', async () => {
-	const { view, button, select } = setup();
+it.each(['updated', text])('discards a snapshot after a source change ending at %s', async (finalText) => {
+	const { setText, button, select } = setup();
 	select(0, 5);
 	await fireEvent.pointerDown(button, { pointerId: 1, button: 0 });
 	window.getSelection()!.removeAllRanges();
-	await view.rerender({ text: 'updated' });
+	await setText('updated');
+	if (finalText === text) await setText(text);
 	await fireEvent.click(button);
-	expect(copyToClipboard.mock.calls[0][0]).toBe('updated');
+	expect(copyToClipboard.mock.calls[0][0]).toBe(finalText);
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { getAbortSignal } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -26,13 +26,6 @@
 	}
 
 	$effect(() => {
-		if (!open) {
-			pendingSelection = null;
-			clipboard.reset();
-		}
-	});
-
-	$effect(() => {
 		const source = text;
 		if (pendingSelection && pendingSelection.sourceText !== source) clearPendingSelection();
 	});
@@ -43,16 +36,27 @@
 
 	$effect(() => {
 		if (!open) return;
-		const controller = new AbortController();
-		const options = { signal: controller.signal, capture: true };
-		window.addEventListener('pointerup', (event) => {
-			if (pendingSelection?.pointerId === event.pointerId) clearIfOutside(event);
-		}, options);
-		window.addEventListener('pointercancel', (event) => {
-			if (pendingSelection?.pointerId === event.pointerId) clearPendingSelection();
-		}, options);
-		window.addEventListener('blur', clearPendingSelection, { signal: controller.signal });
-		return () => controller.abort();
+		const signal = getAbortSignal();
+		const capture = { signal, capture: true };
+		window.addEventListener(
+			'pointerup',
+			(event) => {
+				if (pendingSelection?.pointerId === event.pointerId) clearIfOutside(event);
+			},
+			capture,
+		);
+		window.addEventListener(
+			'pointercancel',
+			(event) => {
+				if (pendingSelection?.pointerId === event.pointerId) clearPendingSelection();
+			},
+			capture,
+		);
+		window.addEventListener('blur', clearPendingSelection, { signal });
+		return () => {
+			clearPendingSelection();
+			clipboard.reset();
+		};
 	});
 
 	function selectAllDialogText(): void {
@@ -69,28 +73,20 @@
 	function selectedDialogText(): string | null {
 		const selection = window.getSelection();
 		const surface = textSurfaceRef;
-		if (!surface || !selection || selection.isCollapsed || !selection.rangeCount) return null;
+		if (!surface || !selection || selection.isCollapsed) return null;
 		let selected = '';
 		for (let i = 0; i < selection.rangeCount; i++) {
-			const range = selection.getRangeAt(i);
+			const range = selection.getRangeAt(i).cloneRange();
 			if (!surface.contains(range.startContainer)) return null;
-			if (surface.contains(range.endContainer)) {
-				selected += range.toString();
-				continue;
-			}
-			try {
-				const tail = document.createRange();
+			if (!surface.contains(range.endContainer)) {
+				const tail = range.cloneRange();
 				tail.setStartAfter(surface);
-				tail.setEnd(range.endContainer, range.endOffset);
 				if (tail.toString().trim().length) return null;
-				const clamped = range.cloneRange();
-				clamped.setEnd(surface, surface.childNodes.length);
-				selected += clamped.toString();
-			} catch {
-				return null;
+				range.setEnd(surface, surface.childNodes.length);
 			}
+			selected += range.toString();
 		}
-		return selected.length ? selected : null;
+		return selected || null;
 	}
 
 	function handleCopy(event: ClipboardEvent): void {
@@ -118,11 +114,9 @@
 		const container = (event.currentTarget as HTMLElement)?.closest('[role="dialog"]') ?? undefined;
 		const snapshot = pendingSelection?.sourceText === text ? pendingSelection.text : null;
 		const value = selectedDialogText() ?? snapshot ?? text;
-		pendingSelection = null;
+		clearPendingSelection();
 		return clipboard.copy(value, container);
 	}
-
-	onDestroy(() => clipboard.reset());
 </script>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>

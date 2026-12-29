@@ -24,7 +24,6 @@
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof SelectPortal>>;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
 	const layerId = allocateTransientLayerId('select');
@@ -53,7 +52,7 @@
 <SelectPortal {...portalProps}>
 	<SelectPrimitive.Content
 		bind:ref
-		onInteractOutside={handleInteractOutside}
+		onInteractOutside={(event) => guardInteractOutside(event, onInteractOutside)}
 		{sideOffset}
 		{preventScroll}
 		data-slot="select-content"

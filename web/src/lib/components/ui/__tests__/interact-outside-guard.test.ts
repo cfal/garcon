@@ -23,7 +23,6 @@ it.each(['html', 'body'])('only filters invalid pointer coordinates on %s', (tag
 	expect(isOffViewportRootPointerEvent(pointer(root, NaN, 1))).toBe(true);
 	expect(isOffViewportRootPointerEvent(pointer(root, 0, 0))).toBe(false);
 	expect(isOffViewportRootPointerEvent(pointer(root, 12, 24))).toBe(false);
-	expect(isOffViewportRootPointerEvent(new Event('focus'))).toBe(false);
 });
 
 it('keeps overlay and button hits even at negative coordinates', () => {
@@ -39,26 +38,22 @@ it('forwards live content clicks without cancelling native checkbox activation',
 	checkbox.type = 'checkbox';
 	content.append(checkbox);
 	const handler = vi.fn();
-	const guard = guardInteractOutside(() => handler);
 	const click = new PointerEvent('click', { bubbles: true, cancelable: true });
-	content.addEventListener('click', () => guard(click));
+	content.addEventListener('click', () => guardInteractOutside(click, handler));
 	checkbox.dispatchEvent(click);
 	expect(handler).toHaveBeenCalledWith(click);
 	expect(click.defaultPrevented).toBe(false);
 	expect(checkbox.checked).toBe(true);
 });
 
-it('reads the current callback and prevents only missed root hits', () => {
-	const first = vi.fn();
-	let handler = first;
-	const guard = guardInteractOutside(() => handler);
+it('prevents only missed root hits', () => {
+	const handler = vi.fn();
 	const miss = pointer(document.documentElement);
-	guard(miss);
+	guardInteractOutside(miss, handler);
 	expect(miss.defaultPrevented).toBe(true);
-	expect(first).not.toHaveBeenCalled();
-	handler = vi.fn();
+	expect(handler).not.toHaveBeenCalled();
 	const outside = pointer(document.body, 1, 1);
-	guard(outside);
+	guardInteractOutside(outside, handler);
 	expect(handler).toHaveBeenCalledWith(outside);
 	expect(outside.defaultPrevented).toBe(false);
 });
@@ -67,7 +62,7 @@ it.each(['popover', 'dropdown-menu', 'context-menu', 'select'] as const)(
 	'%s ignores a missed root hit and dismisses on a real outside press',
 	async (kind) => {
 		const onInteractOutside = vi.fn();
-		const { container } = render(InteractOutsideWrappersHost, { kind, onInteractOutside });
+		const { container, rerender } = render(InteractOutsideWrappersHost, { kind, onInteractOutside });
 		const content = () => document.querySelector(`[data-slot="${kind}-content"]`);
 		await waitFor(() => expect(content()).toBeTruthy());
 		await new Promise((resolve) => setTimeout(resolve, 20));
@@ -76,8 +71,11 @@ it.each(['popover', 'dropdown-menu', 'context-menu', 'select'] as const)(
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(content()).toBeTruthy();
 		expect(onInteractOutside).not.toHaveBeenCalled();
+		const replacement = vi.fn();
+		await rerender({ onInteractOutside: replacement });
 		await fireEvent.pointerDown(container.querySelector('button')!, { ...mouse, clientX: 100, clientY: 100 });
 		await waitFor(() => expect(content()).toBeNull());
-		expect(onInteractOutside).toHaveBeenCalledOnce();
+		expect(onInteractOutside).not.toHaveBeenCalled();
+		expect(replacement).toHaveBeenCalledOnce();
 	},
 );

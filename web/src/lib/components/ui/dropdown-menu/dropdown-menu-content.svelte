@@ -25,7 +25,6 @@
 		usePointerBackdrop?: boolean;
 	} = $props();
 
-	const handleInteractOutside = guardInteractOutside(() => onInteractOutside);
 	const blockWithBackdrop = $derived(usePointerBackdrop && !restProps.forceMount);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
@@ -62,7 +61,7 @@
 	{/if}
 	<DropdownMenuPrimitive.Content
 		bind:ref
-		onInteractOutside={handleInteractOutside}
+		onInteractOutside={(event) => guardInteractOutside(event, onInteractOutside)}
 		data-slot="dropdown-menu-content"
 		{sideOffset}
 		preventScroll={blockWithBackdrop ? false : preventScroll}

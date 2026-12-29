@@ -1,3 +1,15 @@
+function restoreDomSelection(selection: Selection, ranges: Range[]): void {
+	try {
+		selection.removeAllRanges();
+		for (const range of ranges) {
+			if (range.startContainer.isConnected && range.endContainer.isConnected) {
+				selection.addRange(range);
+			}
+		}
+	} catch {
+	}
+}
+
 function copyWithLegacyExecCommand(text: string, container: Element = document.body): boolean {
 	const textarea = document.createElement('textarea');
 	const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -36,17 +48,7 @@ function copyWithLegacyExecCommand(text: string, container: Element = document.b
 		document.removeEventListener('copy', writePlainText, true);
 		container.removeChild(textarea);
 		previouslyFocused?.focus?.();
-		if (selection && savedRanges.length) {
-			try {
-				selection.removeAllRanges();
-				for (const range of savedRanges) {
-					if (range.startContainer.isConnected && range.endContainer.isConnected) {
-						selection.addRange(range);
-					}
-				}
-			} catch {
-			}
-		}
+		if (selection && savedRanges.length) restoreDomSelection(selection, savedRanges);
 	}
 }
 
