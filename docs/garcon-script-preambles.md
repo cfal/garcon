@@ -40,6 +40,13 @@ and steering inputs skip the preamble boundary altogether.
 See [Garcon Script](garcon-script.md) for block placement and how Garcon
 delivers results.
 
+## Write a workflow
+
+Select **Script: garcon-workflow** to turn a recurring task into a
+[workflow](workflow-engine.md). The guide shows how to run parallel reviews
+and how to pause after a failed test for a decision. Saving and starting are
+separate actions. Answer questions in the run view or tell the chat your choice.
+
 ## Choose Amp specialists
 
 Select **Script: garcon-amp** in the parent chat. Each specialist inherits

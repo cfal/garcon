@@ -84,7 +84,7 @@ fn bundled_definitions_are_valid_disabled_global_and_fit_in_their_groups() {
     let (script, garcon): (Vec<_>, Vec<_>) = enabled
         .into_iter()
         .partition(|entry| entry.definition.title.starts_with("Script:"));
-    assert_eq!((script.len(), garcon.len()), (9, 6));
+    assert_eq!((script.len(), garcon.len()), (10, 6));
     for entries in [script, garcon] {
         assert!(composition_violation(&entries).unwrap().is_none());
     }

@@ -17,7 +17,7 @@ fn preambles() -> std::collections::BTreeMap<String, garcon_contract::script_lib
         }
     }
     for name in [
-        "captain", "agent", "task", "ticket", "schedule", "message", "amp", "manager",
+        "captain", "agent", "task", "ticket", "schedule", "message", "amp", "manager", "workflow",
     ] {
         assert!(libraries.contains_key(&format!("garcon-{name}")), "{name}");
     }
