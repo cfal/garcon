@@ -59,7 +59,6 @@ impl<T> Gated<T> {
 
     fn release(&self, index: usize) {
         let (release, value) = self.releases.borrow_mut().remove(index).unwrap();
-        self.hold.set(false);
         release.send(value).ok().expect("gated receiver dropped");
     }
 }
@@ -218,6 +217,7 @@ async fn strict_read_does_not_join_an_expired_background_listing() {
                 models,
                 clock,
                 _directory,
+                ..
             } = fixture(
                 vec![
                     test_status("same"),
@@ -277,6 +277,7 @@ async fn converging_strict_readers_share_one_model_probe() {
                 status,
                 models,
                 _directory,
+                ..
             } = fixture(
                 vec![
                     test_status("same"),
@@ -335,6 +336,7 @@ async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
                 models,
                 clock,
                 _directory,
+                ..
             } = fixture(
                 vec![
                     test_status("same"),
@@ -392,6 +394,7 @@ async fn old_status_cannot_evict_newer_key(strict: bool) {
         models,
         binary,
         _directory,
+        ..
     } = fixture(
         vec![test_status("old"), test_status("new")],
         vec![vec![model("b", "B", None)], vec![model("a", "A", None)]],
