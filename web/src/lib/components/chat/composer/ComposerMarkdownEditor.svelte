@@ -440,7 +440,12 @@
 			},
 			editorProps: {
 				attributes: (): Record<string, string> => ({
-					...(viewOptions.disableAutocorrect ? { autocorrect: 'off', spellcheck: 'false', writingsuggestions: 'false' } : {}),
+					...(viewOptions.disableAutocorrect ? {
+						autocorrect: 'off',
+						autocapitalize: 'none',
+						spellcheck: 'false',
+						writingsuggestions: 'false',
+					} : {}),
 					role: 'textbox',
 					tabindex: viewOptions.editable ? '0' : '-1',
 					'aria-label': viewOptions.label,

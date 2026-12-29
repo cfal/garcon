@@ -177,10 +177,12 @@ describe('formatted composer integration', () => {
 			},
 		} };
 		const { editor } = await formatted({ source: 'Draft' });
-		const attributes = () => ['autocorrect', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
+		const attributes = () =>
+			['autocorrect', 'autocapitalize', 'spellcheck', 'writingsuggestions'].map(key => editor.getAttribute(key));
 		const defaults = attributes();
+		expect(editor.getAttribute('autocapitalize')).toBeNull();
 		update(true);
-		await waitFor(() => expect(attributes()).toEqual(['off', 'false', 'false']));
+		await waitFor(() => expect(attributes()).toEqual(['off', 'none', 'false', 'false']));
 		update(false);
 		await waitFor(() => expect(attributes()).toEqual(defaults));
 	});

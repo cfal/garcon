@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
 	import { Popover as PopoverPrimitive } from 'bits-ui';
 	import PopoverPortal from './popover-portal.svelte';
 	import { cn, type WithoutChildrenOrChild } from '$lib/utils/cn.js';
@@ -14,11 +15,13 @@
 		align = 'center',
 		portalProps,
 		getFocusReturnTarget,
+		onInteractOutside,
 		...restProps
 	}: PopoverPrimitive.ContentProps & {
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof PopoverPortal>>;
 		getFocusReturnTarget?: () => HTMLElement | null;
 	} = $props();
+
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
 	const layerId = allocateTransientLayerId('popover');
@@ -47,6 +50,7 @@
 <PopoverPortal {...portalProps}>
 	<PopoverPrimitive.Content
 		bind:ref
+		onInteractOutside={(event) => guardInteractOutside(event, onInteractOutside)}
 		data-slot="popover-content"
 		{sideOffset}
 		{align}

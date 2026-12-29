@@ -1,11 +1,33 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import DialogFocusRestoreHost from './DialogFocusRestoreHost.svelte';
 
 describe('Dialog content focus restoration', () => {
 	afterEach(() => {
 		cleanup();
 		document.body.innerHTML = '';
+	});
+
+	it('ignores a missed root hit but forwards and dismisses an overlay press', async () => {
+		const onInteractOutside = vi.fn();
+		render(DialogFocusRestoreHost, { onInteractOutside });
+		await fireEvent.click(screen.getByRole('button', { name: 'Open focus dialog' }));
+		const dialog = await screen.findByRole('dialog');
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dialog action' })));
+		const pointer = { button: 0, pointerType: 'mouse', clientX: -1, clientY: -1 };
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			await fireEvent.pointerDown(document.documentElement, pointer);
+			await vi.runOnlyPendingTimersAsync();
+			expect(onInteractOutside).not.toHaveBeenCalled();
+			expect(screen.getByRole('dialog')).toBe(dialog);
+			await fireEvent.pointerDown(document.querySelector('[data-slot="dialog-overlay"]')!, pointer);
+			await vi.runOnlyPendingTimersAsync();
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(onInteractOutside).toHaveBeenCalledOnce();
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
 	it('labels the close button independently of its decorative terminal glyph', async () => {

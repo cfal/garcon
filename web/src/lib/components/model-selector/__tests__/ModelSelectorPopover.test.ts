@@ -53,6 +53,11 @@ async function closePopoverByOutsideClick(): Promise<void> {
 		).toBeTruthy();
 	});
 	await new Promise((resolve) => setTimeout(resolve, 20));
+	await fireEvent.pointerDown(document.documentElement, {
+		button: 0, clientX: -1, clientY: -1, pointerType: 'mouse',
+	});
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(screen.getByRole('listbox', { name: 'Model' })).toBeTruthy();
 	const overlay = document.querySelector('[data-dialog-overlay]');
 	const outsideTarget = overlay ?? document.createElement('button');
 	if (!overlay) document.body.append(outsideTarget);
