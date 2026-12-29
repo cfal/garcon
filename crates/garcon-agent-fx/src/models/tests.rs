@@ -100,10 +100,11 @@ fn gated_results<T: 'static>(values: Vec<ExecutorResult<T>>) -> (GatedRunner<T>,
         move |binary| {
             arguments.borrow_mut().push(binary);
             let attempt = calls.replace(calls.get() + 1);
-            let _ = started.send(attempt);
             let value = values.borrow_mut().pop_front().unwrap();
-            if hold.get() > 0 {
-                hold.set(hold.get() - 1);
+            let remaining = hold.get();
+            if remaining > 0 {
+                hold.set(remaining - 1);
+                let _ = started.send(attempt);
                 let (release, held) = oneshot::channel();
                 releases.borrow_mut().push_back((release, value));
                 async move { held.await? }.boxed_local()
@@ -581,7 +582,9 @@ async fn stale_key_switch_cannot_evict_the_current_cached_key() {
         .run_until(async {
             let Fixture {
                 listings,
+                status,
                 models,
+                binary,
                 _directory,
                 ..
             } = fixture(
@@ -589,7 +592,6 @@ async fn stale_key_switch_cannot_evict_the_current_cached_key() {
                 vec![
                     vec![model("b-cached", "B cached", None)],
                     vec![model("a-late", "A late", None)],
-                    vec![model("b-current", "B current", None)],
                 ],
             );
             let listings = Rc::new(listings);
@@ -597,27 +599,31 @@ async fn stale_key_switch_cannot_evict_the_current_cached_key() {
                 listings.list(&CancellationToken::new()).await.unwrap()[0].value,
                 "b-cached"
             );
-            models.hold_next();
+            status.hold_next();
             let older = tokio::task::spawn_local({
                 let listings = listings.clone();
                 async move { listings.list_strict(&CancellationToken::new(), false).await }
             });
-            models.started().await;
+            status.started().await;
             assert_eq!(
                 listings
                     .list_strict(&CancellationToken::new(), false)
                     .await
                     .unwrap()[0]
                     .value,
-                "b-current"
+                "b-cached"
             );
-            models.release_next();
+            status.release_next();
             assert_eq!(older.await.unwrap().unwrap()[0].value, "a-late");
             assert_eq!(
                 listings.list(&CancellationToken::new()).await.unwrap()[0].value,
-                "b-current"
+                "b-cached"
             );
-            assert_eq!(models.calls.get(), 3);
+            assert_eq!(
+                listings.cached.borrow().key,
+                listing_key(&binary, &test_status("b")).unwrap()
+            );
+            assert_eq!(models.calls.get(), 2);
         })
         .await;
 }
