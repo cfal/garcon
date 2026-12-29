@@ -1825,7 +1825,7 @@ describe('AppShell responsive workspace binding', () => {
 		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
 	});
 
-	it('renders the standalone top inset strip outside the shell, reserves a coarse gutter when docked right, and subtracts left offset in the mobile drawer', async () => {
+	it('renders the standalone top inset strip outside the shell, keeps right-docked content flush, and subtracts left offset in the mobile drawer', async () => {
 		const workspace = installContext();
 		const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
 		const { container } = render(AppShell);
@@ -1841,9 +1841,8 @@ describe('AppShell responsive workspace binding', () => {
 		expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(false);
 
 		settings.chatListDock = 'right';
-		await waitFor(() =>
-			expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(true),
-		);
+		await waitFor(() => expect(chatList.classList.contains('order-last')).toBe(true));
+		expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(false);
 
 		const appShell = testContext.current!.appShell as AppShellStore;
 		appShell.sidebarOpen = true;

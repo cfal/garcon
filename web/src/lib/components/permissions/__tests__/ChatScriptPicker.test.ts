@@ -100,9 +100,12 @@ describe('ChatScriptPicker', () => {
 		trigger.focus();
 		expect(document.activeElement).toBe(trigger);
 		await fireEvent.click(trigger);
+		expect(await screen.findByRole('heading', { name: 'Script permissions' })).toBeTruthy();
+		expect(screen.queryByText('Script permissions: Use executor settings')).toBeNull();
 
 		for (const choice of ['executor', 'off', 'read-only', 'standard', 'privileged', 'custom']) {
-			expect(document.querySelector(`[data-script-permission-choice="${choice}"]`)).toBeTruthy();
+			const button = document.querySelector(`[data-script-permission-choice="${choice}"]`);
+			expect(button?.firstElementChild?.localName).toBe('svg');
 		}
 		await fireEvent.click(screen.getByRole('button', { name: /^Read-only / }));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('read-only');

@@ -1,57 +1,90 @@
 <script lang="ts">
-	import MenuValueLabel from '$lib/components/shared/MenuValueLabel.svelte';
-	import { DropdownMenuItem } from '$lib/components/ui/dropdown-menu';
-	import * as m from '$lib/paraglide/messages.js';
-	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import {
-		chatScriptPickerChoice,
-		chatScriptTone,
-	} from '$lib/components/permissions/chat-script-picker';
-	import type { ScriptPermissions } from '$shared/script-permissions';
+	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
+	import ChatScriptPickerChoices from '$lib/components/permissions/ChatScriptPickerChoices.svelte';
+	import { chatScriptPickerChoice, chatScriptPickerStatus } from '$lib/components/permissions/chat-script-picker';
+	import { chatScriptChoiceLabel } from '$lib/components/permissions/chat-script-picker-labels';
+	import ComposerSettingSubmenu from '$lib/components/shared/ComposerSettingSubmenu.svelte';
+	import { DropdownMenuItem, DropdownMenuSeparator } from '$lib/components/ui/dropdown-menu';
+	import * as m from '$lib/paraglide/messages.js';
+	import type { ComposerScriptPermissionSelection } from './composer-toolbar-types';
 
 	let {
-		selection,
-		value,
-		error,
-		disabled,
-		onSelect,
+		settings,
+		retryLabel,
+		align,
+		side,
+		disabled = false,
+		onCustom,
 	}: {
-		selection?: { summary: string; title: string };
-		value: ScriptPermissions;
-		error?: string | null;
+		settings: ComposerScriptPermissionSelection;
+		retryLabel?: string;
+		align: 'start' | 'end';
+		side: 'top' | 'bottom';
 		disabled?: boolean;
-		onSelect: () => void;
+		onCustom: () => void;
 	} = $props();
-	const choice = $derived(chatScriptPickerChoice(value));
-	const retryLabel = $derived(
-		error
-			? m.chat_composer_script_policy_retry({
-					label: m.chat_script_picker_label(),
-					error,
-					action: m.common_retry(),
-				})
-			: undefined,
-	);
+	const choice = $derived(chatScriptPickerChoice(settings.value));
+	const selection = $derived(chatScriptChoiceLabel(choice));
+	const status = $derived(chatScriptPickerStatus(settings));
+	const notice = $derived(settings.error || status.limitsNotice || status.offNotice);
+	let submenu = $state<ComposerSettingSubmenu>();
+	let noticeItem = $state<HTMLElement | null>(null);
+
+	let previousTarget: string | number | undefined;
+	let previousPolicy: string | number | undefined;
+
+	$effect.pre(() => {
+		const target = settings.targetKey ?? settings.resetKey;
+		if (target !== previousTarget || (previousPolicy !== undefined && previousPolicy !== settings.resetKey)) {
+			submenu?.dismiss();
+		}
+		previousTarget = target;
+		previousPolicy = settings.ceiling ? settings.resetKey : undefined;
+	});
+
+	$effect.pre(() => {
+		if (notice && (status.retry || disabled || settings.limitsLoading)) return;
+		if (noticeItem && document.activeElement === noticeItem) submenu?.focus();
+	});
 </script>
 
-<DropdownMenuItem
-	{onSelect}
-	{disabled}
-	title={retryLabel ?? selection?.title}
-	textValue={retryLabel ?? m.chat_script_picker_label()}
-	data-composer-control="script-permission"
-	class="group"
+<ComposerSettingSubmenu
+	bind:this={submenu}
+	id="script-permission"
+	name={retryLabel ?? m.chat_script_picker_current({ selection })}
+	label={m.chat_script_picker_label()}
+	value={settings.error ?? selection}
+	{disabled} {align} {side}
+	contentClass="w-96"
+	onOpenChange={(open) => {
+		if (open && !retryLabel) settings.onRefresh?.();
+	}}
 >
-	{#if retryLabel}
-		<span class="grid size-6 shrink-0 place-items-center rounded-md {chatScriptTone.off}">
-			<TriangleAlert class="size-4" aria-hidden="true" />
-		</span>
-		<span class="min-w-0 flex-1 text-start font-medium wrap-anywhere">{retryLabel}</span>
-	{:else}
-		<span class="grid size-6 shrink-0 place-items-center rounded-md {chatScriptTone[choice]}">
+	{#snippet icon()}
+		{#if retryLabel}
+			<TriangleAlert class="size-4 text-status-error-foreground" aria-hidden="true" />
+		{:else}
 			<ChatScriptIcon {choice} />
-		</span>
-		<MenuValueLabel label={m.chat_script_picker_label()} value={selection?.summary ?? ''} wrapValue />
+		{/if}
+	{/snippet}
+	{#if notice}
+		<DropdownMenuItem
+			bind:ref={noticeItem}
+			disabled={disabled || settings.limitsLoading || !status.retry}
+			closeOnSelect={false}
+			onSelect={status.retry}
+		>
+			<span class="min-w-0 flex-1 wrap-anywhere">{notice}</span>
+			{#if status.retry}<span class="shrink-0 underline">{m.common_retry()}</span>{/if}
+		</DropdownMenuItem>
+		<DropdownMenuSeparator />
 	{/if}
-</DropdownMenuItem>
+	<ChatScriptPickerChoices
+		menu
+		selected={choice}
+		disabled={disabled || !!retryLabel}
+		canSelect={status.canSelect}
+		onSelect={(next) => next === 'custom' ? onCustom() : settings.onChange(next)}
+	/>
+</ComposerSettingSubmenu>

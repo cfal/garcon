@@ -5,6 +5,7 @@
 		DropdownMenuContent,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
+	import ComposerMenuHeading from '$lib/components/shared/ComposerMenuHeading.svelte';
 	import ComposerSettingSubmenu from '$lib/components/shared/ComposerSettingSubmenu.svelte';
 	import { COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
 	import type { ComposerControlPlacement } from '$lib/chat/composer/composer-toolbar-layout';
@@ -66,6 +67,7 @@
 			{@render icon()}
 		</DropdownMenuTrigger>
 		<DropdownMenuContent
+			aria-label={label}
 			{align}
 			{side}
 			getFocusReturnTarget={() => trigger}
@@ -75,6 +77,7 @@
 			}}
 			class="w-64"
 		>
+			<ComposerMenuHeading {label} />
 			{@render children()}
 		</DropdownMenuContent>
 	</DropdownMenu>

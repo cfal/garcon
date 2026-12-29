@@ -781,7 +781,7 @@ describe('WorkspaceRoot', () => {
 		expect(localSettings.highlightActiveWindow).toBe(true);
 	});
 
-	it('keeps fine-pointer content flush while reserving coarse-pointer separator gutters', () => {
+	it('keeps split panes and the composer flush for fine and coarse pointers', () => {
 		const { layout } = installContext();
 		layout.publish(
 			layout.revision,
@@ -807,26 +807,13 @@ describe('WorkspaceRoot', () => {
 		const edgeContent = contentFor('window-edge');
 		const composerBody = container.querySelector<HTMLElement>('[data-workspace-live-chat-body]')!;
 
-		function expectGutters(
-			element: HTMLElement,
-			expected: { left: boolean; right: boolean },
-		): void {
-			expect(element.classList.contains('ml-3')).toBe(false);
-			expect(element.classList.contains('mr-3')).toBe(false);
-			expect(element.classList.contains('any-pointer-coarse:ml-3')).toBe(expected.left);
-			expect(element.classList.contains('any-pointer-coarse:mr-3')).toBe(expected.right);
-			expect(element.getAttribute('data-workspace-left-separator')).toBe(
-				expected.left ? 'true' : null,
-			);
-			expect(element.getAttribute('data-workspace-right-separator')).toBe(
-				expected.right ? 'true' : null,
-			);
+		for (const element of [chatContent, composerBody, filesContent, edgeContent]) {
+			for (const margin of ['ml-3', 'mr-3', 'any-pointer-coarse:ml-3', 'any-pointer-coarse:mr-3']) {
+				expect(element.classList).not.toContain(margin);
+			}
+			expect(element.hasAttribute('data-workspace-left-separator')).toBe(false);
+			expect(element.hasAttribute('data-workspace-right-separator')).toBe(false);
 		}
-
-		expectGutters(chatContent, { left: false, right: true });
-		expectGutters(composerBody, { left: false, right: true });
-		expectGutters(filesContent, { left: true, right: true });
-		expectGutters(edgeContent, { left: true, right: false });
 	});
 
 	it('admits a placed draft only when its catalog record becomes server-backed', async () => {

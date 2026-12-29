@@ -159,7 +159,9 @@ describe('ComposerBottomBar', () => {
 			const { container } = render(ComposerBottomBar, controls());
 			await resize(container, 115);
 			await fireEvent.click(screen.getByRole('button', { name }));
-			screen.getByRole('menu').focus();
+			const menu = screen.getByRole('menu', { name });
+			expect(menu.textContent).toContain(name);
+			menu.focus();
 			await resize(container, 800);
 			await waitFor(() =>
 				expect(document.activeElement).toBe(screen.getByRole('button', { name: first })),
@@ -191,6 +193,7 @@ describe('ComposerBottomBar', () => {
 		expect(read).not.toHaveBeenCalled();
 		await fireEvent.keyDown(host, { key: 'ArrowRight' });
 		const selected = await screen.findByRole('menuitemradio', { name: /Worker/ });
+		expect(screen.getByRole('menu', { name: 'Executor' }).textContent).toContain('Executor');
 		expect(selected.getAttribute('aria-checked')).toBe('true');
 		expect(selected.getAttribute('aria-disabled')).toBe('true');
 		const local = screen.getByRole('menuitemradio', { name: 'Local' });
@@ -250,6 +253,8 @@ describe('ComposerBottomBar', () => {
 			await fireEvent.keyDown(screen.getByRole('menuitem', { name: /^Permission mode:/ }), { key: 'ArrowRight' });
 		}
 		const choice = await screen.findByRole('menuitemradio', { name: /Bypass Permissions/ });
+		const menu = screen.getByRole('menu', { name: 'Permission mode' });
+		expect(menu.textContent).toContain('Permission mode');
 		await rerender({ settingsDisabled: true });
 		expect(choice.getAttribute('aria-disabled')).toBe('true');
 		await fireEvent.click(choice);
@@ -283,7 +288,44 @@ describe('ComposerBottomBar', () => {
 		expect(props.send.onSend).not.toHaveBeenCalled();
 	});
 
-	it('keeps the live Script picker keyboard reachable after responsive overflow closes', async () => {
+	it.each([
+		['executor', 'composer-agent-setting'],
+		['off', 'status-error'],
+		['read-only', 'status-info'],
+		['standard', 'status-success'],
+		['privileged', 'status-warning'],
+		[{ rules: {} }, 'tag-indigo'],
+	] as const)('colors the entire Script button with %s selected', async (value, tone) => {
+		const { container } = render(ComposerBottomBar, {
+			...controls(),
+			scriptPermission: { value, resetKey: 'chat-1', onChange: vi.fn() },
+		});
+		await resize(container, 800);
+		const button = screen.getByRole('button', { name: /^Script permissions:/ });
+		expect(button.classList).toContain(`bg-${tone}`);
+		expect(button.classList).toContain(`border-${tone}-border`);
+		expect(button.classList).toContain(`text-${tone}-foreground`);
+		expect(button.firstElementChild?.localName).toBe('svg');
+	});
+
+	it('keeps folded bypass and privileged Script indicators distinct in one button', async () => {
+		const props = controls();
+		const { container } = render(ComposerBottomBar, {
+			...props,
+			permission: { ...props.permission, selected: 'bypassPermissions' },
+			scriptPermission: { value: 'privileged', resetKey: 'chat-1', onChange: vi.fn() },
+		});
+		await resize(container, 115);
+		const button = screen.getByRole('button', {
+			name: /Bypass Permissions.*Script permissions: privileged/,
+		});
+		const icons = button.querySelectorAll('svg');
+		expect(icons).toHaveLength(2);
+		expect(icons[0].innerHTML).not.toBe(icons[1].innerHTML);
+		for (const icon of icons) expect(icon.classList).toContain('size-3.5');
+	});
+
+	it('opens folded Script permissions as a keyboard submenu and returns focus after selection', async () => {
 		const onChange = vi.fn();
 		const onRefresh = vi.fn();
 		const { container, rerender } = render(ComposerBottomBar, {
@@ -302,11 +344,14 @@ describe('ComposerBottomBar', () => {
 		expect(document.activeElement).toBe(more);
 		await fireEvent.keyDown(more, { key: 'Enter' });
 		const item = await screen.findByRole('menuitem', { name: /Script permissions/ });
-		await fireEvent.keyDown(item, { key: 'Enter' });
-		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
-		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await fireEvent.keyDown(item, { key: 'ArrowRight' });
+		expect(await screen.findByRole('menu', { name: 'Script permissions' })).toBeTruthy();
+		expect(screen.getByRole('menuitemradio', { name: /^Use executor settings/ }).getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('menuitemradio', { name: /^Custom/ }).getAttribute('aria-disabled')).toBe('true');
 		expect(onRefresh).toHaveBeenCalledOnce();
-		await fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+		await fireEvent.click(screen.getByRole('menuitemradio', { name: /^Off\b/ }));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(more));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('off');
 
 		await rerender({
@@ -327,6 +372,7 @@ describe('ComposerBottomBar', () => {
 
 	it('refreshes before inline opening and retries a failed policy read', async () => {
 		const onRefresh = vi.fn();
+		const onRetryLimits = vi.fn();
 		const onChange = vi.fn();
 		const { container, rerender } = render(ComposerBottomBar, {
 			...controls(),
@@ -354,13 +400,15 @@ describe('ComposerBottomBar', () => {
 				error: 'Synthetic policy read failure',
 				resetKey: 'chat-1:view-1:epoch-1',
 				onRefresh,
+				onRetryLimits,
 				onChange,
 			},
 		});
 		const retry = screen.getByRole('button', { name: /Synthetic policy read failure.*Retry/ });
 		expect(retry).toHaveProperty('disabled', false);
 		await fireEvent.click(retry);
-		expect(onRefresh).toHaveBeenCalledTimes(2);
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(onRetryLimits).toHaveBeenCalledOnce();
 		expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull();
 		expect(onChange).not.toHaveBeenCalled();
 	});
