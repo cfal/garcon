@@ -151,10 +151,10 @@ impl CachedStatus {
     }
 }
 
-#[derive(Clone)]
 pub(crate) struct FxStatusSnapshot {
     pub binary: String,
     pub status: FxStatus,
+    pub refresh: Option<(u64, SharedProbe<FxStatus>)>,
 }
 
 pub(crate) type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
@@ -173,7 +173,7 @@ pub(crate) struct FxProbes {
 impl FxProbes {
     pub(crate) fn new(config: FxConfig) -> Self {
         let run_config = config.clone();
-        Self::with_status_runner(
+        Self::with_status_runner_and_clock(
             config,
             Rc::new(move |binary| {
                 let config = run_config.clone();
@@ -183,11 +183,8 @@ impl FxProbes {
                 }
                 .boxed_local()
             }),
+            Rc::new(SystemClock),
         )
-    }
-
-    pub(crate) fn with_status_runner(config: FxConfig, run_status: Rc<RunFxStatus>) -> Self {
-        Self::with_status_runner_and_clock(config, run_status, Rc::new(SystemClock))
     }
 
     pub(crate) fn with_status_runner_and_clock(
@@ -207,7 +204,15 @@ impl FxProbes {
         }
     }
 
-    async fn version_checked_binary(
+    pub(crate) fn is_current_binary(&self, binary: &str) -> bool {
+        self.version_checked_path.borrow().as_deref() == Some(binary)
+    }
+
+    pub(crate) fn is_current_status(&self, binary: &str, generation: u64) -> bool {
+        self.is_current_binary(binary) && self.status_generation.get() == generation
+    }
+
+    pub(crate) async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {
@@ -267,6 +272,7 @@ impl FxProbes {
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(probe, signal).await?,
+            refresh: None,
         })
     }
 
@@ -282,23 +288,29 @@ impl FxProbes {
             .as_ref()
             .filter(|cached| cached.binary == binary)
             .cloned();
-        if let Some(cached) = cached.as_ref().filter(|cached| cached.fresh(now)) {
-            return Ok(FxStatusSnapshot {
-                binary,
-                status: cached.status.clone(),
-            });
+        if let Some(cached) = cached {
+            if cached.fresh(now) {
+                return Ok(FxStatusSnapshot {
+                    binary,
+                    status: cached.status,
+                    refresh: None,
+                });
+            }
+            if cached.can_revalidate(now) {
+                let generation = self.status_generation.get();
+                let refresh = self.refresh_status(&binary, generation);
+                return Ok(FxStatusSnapshot {
+                    binary,
+                    status: cached.status,
+                    refresh: Some((generation, refresh)),
+                });
+            }
         }
         let refreshing = self.refresh_status(&binary, self.status_generation.get());
-        if let Some(cached) = cached.filter(|cached| cached.can_revalidate(now)) {
-            drop(refreshing);
-            return Ok(FxStatusSnapshot {
-                binary,
-                status: cached.status,
-            });
-        }
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(refreshing, signal).await?,
+            refresh: None,
         })
     }
 }
@@ -644,7 +656,11 @@ mod tests {
                         .boxed_local()
                     }
                 });
-                let probes = Rc::new(FxProbes::with_status_runner(config, runner));
+                let probes = Rc::new(FxProbes::with_status_runner_and_clock(
+                    config,
+                    runner,
+                    Rc::new(SystemClock),
+                ));
                 let ordinary = tokio::task::spawn_local({
                     let probes = probes.clone();
                     async move { probes.cached_status(None).await }

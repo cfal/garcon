@@ -53,6 +53,16 @@ fn values(models: &[AgentModelOption]) -> Vec<&str> {
     models.iter().map(|model| model.value.as_str()).collect()
 }
 
+async fn ordinary_values(service: &CursorModelCatalogService) -> Vec<String> {
+    service
+        .get_models_with_policy(false, false, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|model| model.value)
+        .collect()
+}
+
 #[test]
 fn reads_model_lines_with_ecmascript_white_space() {
     let models =
@@ -73,73 +83,25 @@ async fn warm_stale_reads_refresh_once_and_failed_refreshes_keep_healthy_models(
                 Err("temporary failure".into()),
                 Ok("recovered\n".into()),
             ]);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             clock.set(MODEL_CACHE_TTL_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(calls.get(), 2);
             assert!(matches!(
                 running(&service).await.unwrap(),
                 DiscoveryOutcome::Unavailable(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(calls.get(), 2);
 
             clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert!(matches!(
                 running(&service).await.unwrap(),
                 DiscoveryOutcome::Healthy(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["recovered"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["recovered"]);
         })
         .await;
 }
@@ -153,33 +115,13 @@ async fn cold_failures_cool_down_and_forced_reads_stay_fresh() {
                 Ok("first\n".into()),
                 Ok("forced\n".into()),
             ]);
-            assert!(
-                service
-                    .get_models_with_policy(false, false, None)
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(ordinary_values(&service).await.is_empty());
             clock.set(FAILURE_COOLDOWN_MS - 1);
-            assert!(
-                service
-                    .get_models_with_policy(false, false, None)
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(ordinary_values(&service).await.is_empty());
             assert_eq!(calls.get(), 1);
             assert_eq!(logger.warnings().len(), 1);
             clock.set(FAILURE_COOLDOWN_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(
                 values(
                     &service
@@ -203,62 +145,22 @@ async fn empty_results_use_failure_cooldown_and_never_replace_healthy_models() {
                 Ok(String::new()),
                 Ok("populated\n".into()),
             ]);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             clock.set(MODEL_CACHE_TTL_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert!(matches!(
                 running(&service).await.unwrap(),
                 DiscoveryOutcome::Unavailable(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(calls.get(), 2);
             clock.set(MODEL_CACHE_TTL_MS + FAILURE_COOLDOWN_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert!(matches!(
                 running(&service).await.unwrap(),
                 DiscoveryOutcome::Healthy(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["populated"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["populated"]);
             assert_eq!(calls.get(), 3);
         })
         .await;
@@ -285,15 +187,7 @@ async fn strict_failures_and_long_idle_reads_do_not_return_stale_success() {
                     .is_err()
             );
             clock.set(MODEL_CACHE_TTL_MS + MAX_STALE_AGE_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["long-idle"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["long-idle"]);
             assert_eq!(calls.get(), 3);
         })
         .await;
@@ -383,15 +277,7 @@ async fn cancelling_a_cold_waiter_leaves_the_shared_probe_to_populate_the_cache(
                 refreshed.await.unwrap(),
                 DiscoveryOutcome::Healthy(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["cached-after-abort"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["cached-after-abort"]);
         })
         .await;
 }
@@ -437,39 +323,15 @@ async fn warm_stale_reads_do_not_wait_for_the_shared_background_model_run() {
                 .await
                 .unwrap();
             clock.set(MODEL_CACHE_TTL_MS);
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["first"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["first"]);
+            assert_eq!(ordinary_values(&service).await, ["first"]);
             assert_eq!(run_calls.get(), 2);
             release.send(()).unwrap();
             assert!(matches!(
                 running(&service).await.unwrap(),
                 DiscoveryOutcome::Healthy(_)
             ));
-            assert_eq!(
-                values(
-                    &service
-                        .get_models_with_policy(false, false, None)
-                        .await
-                        .unwrap()
-                ),
-                ["fresh"]
-            );
+            assert_eq!(ordinary_values(&service).await, ["fresh"]);
             assert_eq!(run_calls.get(), 2);
         })
         .await;
@@ -505,7 +367,7 @@ async fn shutdown_stop_and_drain_allow_restart_without_cooldown() {
             let stopping = shutdown.stop();
             service.drain_pending().await;
             stopping.await.unwrap();
-            assert!(pending.await.is_err());
+            assert!(service.0.probes.borrow().is_empty());
             assert!(service.0.failure_retry_at.get().is_none());
             assert!(logger.warnings().is_empty());
             shutdown.restart();
@@ -518,6 +380,7 @@ async fn shutdown_stop_and_drain_allow_restart_without_cooldown() {
                 ),
                 ["fresh"]
             );
+            assert!(pending.await.is_err());
             assert_eq!(calls.get(), 2);
         })
         .await;

@@ -416,9 +416,7 @@ impl PiModelCatalogService {
         match self.get_models_strict(signal).await {
             Ok(models) => Ok(models),
             Err(error) => {
-                if let Some(signal) = signal {
-                    check_signal(Some(signal))?;
-                }
+                check_signal(signal)?;
                 check_signal(Some(&self.0.lifetime.borrow()))?;
                 Ok(error
                     .downcast_ref::<ModelDiscoveryUnavailableError>()

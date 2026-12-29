@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc, time::Duration};
 
 use futures::future::try_join_all;
 use garcon_base::{
@@ -40,7 +40,7 @@ use crate::{
 };
 use garcon_remote_client::directory::AgentDirectory;
 
-const SLOW_CATALOG_DISCOVERY_MS: i64 = 1_000;
+const SLOW_CATALOG_DISCOVERY: Duration = Duration::from_secs(1);
 
 pub struct CatalogQuerySignal<'a> {
     pub token: &'a CancellationToken,
@@ -233,25 +233,24 @@ impl AgentCatalogService {
 
     fn warn_if_slow(
         &self,
-        event: &str,
         agent_id: Option<&str>,
         executor_id: Option<&str>,
         started: Instant,
         outcome: &str,
     ) {
         let duration = started.elapsed();
-        if duration < std::time::Duration::from_millis(SLOW_CATALOG_DISCOVERY_MS as u64) {
+        if duration < SLOW_CATALOG_DISCOVERY {
             return;
         }
         let duration = duration.as_millis();
         let executor_id = effective_executor_id(executor_id);
         if let Some(agent_id) = agent_id {
             self.logger.warn(&format!(
-                "Agent catalog discovery slow. ({event}, agentId={agent_id}, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
+                "Agent catalog discovery slow. (CATALOG_DISCOVERY_SLOW, agentId={agent_id}, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
             ));
         } else {
             self.logger.warn(&format!(
-                "Agent catalog build slow. ({event}, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
+                "Agent catalog build slow. (CATALOG_BUILD_SLOW, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
             ));
         }
     }
@@ -330,7 +329,6 @@ impl AgentCatalogService {
         let started = Instant::now();
         let result = self.build_agent_catalog_entry(agent_id, &query).await;
         self.warn_if_slow(
-            "CATALOG_DISCOVERY_SLOW",
             Some(agent_id),
             query.executor_id,
             started,
@@ -422,7 +420,6 @@ impl AgentCatalogService {
             .build_agent_catalog_entries(executor_id, confirming_agents)
             .await;
         self.warn_if_slow(
-            "CATALOG_BUILD_SLOW",
             None,
             executor_id,
             started,

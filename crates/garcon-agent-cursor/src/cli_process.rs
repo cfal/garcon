@@ -32,64 +32,41 @@ pub(crate) async fn output(
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
     let stopping = shutdown.map(AcpShutdown::signal);
     let path = std::env::var_os("PATH");
-    wait_unless_aborted(
+    let timed_out = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
+        )
+    };
+    let launch = async {
+        if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
+            return Err(spawn_failure_async(&binary, error).await.into());
+        }
+        let mut command = Command::new(&binary);
+        command
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        command.kill_on_drop(true);
+        match AcpCommand::spawn(command, shutdown, Into::into).await {
+            Ok(child) => Ok(child),
+            Err(error) => Err(match error.downcast::<io::Error>() {
+                Ok(error) => spawn_failure_async(&binary, *error).await.into(),
+                Err(error) => error,
+            }),
+        }
+    };
+    let child = wait_unless_aborted(
         async {
-            tokio::time::timeout_at(deadline, async {
-                if let Err(error) = probe_executable_async(&binary, path.as_deref()).await {
-                    return Err(spawn_failure_async(&binary, error).await.into());
-                }
-                Ok::<(), Box<dyn std::error::Error>>(())
-            })
-            .await
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "Cursor binary validation timed out after {} ms",
-                        timeout.as_millis()
-                    ),
-                )
-            })?
+            tokio::time::timeout_at(deadline, launch)
+                .await
+                .map_err(|_| timed_out())?
         },
         stopping.as_ref(),
     )
     .await?;
-    let mut command = Command::new(&binary);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    command.kill_on_drop(true);
-    let spawned =
-        tokio::time::timeout_at(deadline, AcpCommand::spawn(command, shutdown, Into::into)).await;
-    let child = match spawned {
-        Ok(Ok(child)) => child,
-        Ok(Err(error)) => {
-            return Err(match error.downcast::<io::Error>() {
-                Ok(error) => {
-                    tokio::time::timeout_at(deadline, spawn_failure_async(&binary, *error))
-                        .await
-                        .map_err(|_| {
-                            io::Error::new(
-                                io::ErrorKind::TimedOut,
-                                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
-                            )
-                        })?
-                        .into()
-                }
-                Err(error) => error,
-            });
-        }
-        Err(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
-            )
-            .into());
-        }
-    };
     let mut stdout = child.take_stdout().expect("stdout pipe");
     let mut stderr = child.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
@@ -132,11 +109,7 @@ pub(crate) async fn output(
                 .await;
             }
             check_signal(stopping.as_ref())?;
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("Cursor CLI timed out after {} ms", timeout.as_millis()),
-            )
-            .into());
+            return Err(timed_out().into());
         }
     };
     Ok(Output {

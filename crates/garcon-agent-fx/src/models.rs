@@ -16,7 +16,6 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
 };
-use indexmap::IndexMap;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -26,7 +25,6 @@ use crate::{
 };
 
 const DEFAULT_MODEL: &str = "default";
-const MAX_CACHED_KEYS: usize = 4;
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
 const MODEL_LISTING_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
@@ -164,88 +162,79 @@ fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
     ))?)
 }
 
-fn probe_key(epoch: u64, key: &str) -> String {
-    format!("{epoch}:{key}")
-}
-
-struct KeyEntry {
-    listing: Option<Listing>,
-    epoch: u64,
-    strict_epoch: u64,
-}
-
-fn strict_epoch(epoch: u64, read: ListingRead) -> u64 {
-    if read == ListingRead::Strict {
-        epoch
-    } else {
-        0
-    }
+enum ListingPlan {
+    Cached(ExecutorResult<Vec<AgentModelOption>>),
+    Revalidate {
+        result: ExecutorResult<Vec<AgentModelOption>>,
+        epoch: u64,
+    },
+    Refresh(u64),
 }
 
 #[derive(Default)]
 struct ListingCache {
-    entries: IndexMap<String, KeyEntry>,
-    next_epoch: u64,
+    key: String,
+    epoch: u64,
+    listing: Option<Listing>,
 }
 
 impl ListingCache {
-    fn next_epoch(&mut self) -> u64 {
-        self.next_epoch += 1;
-        self.next_epoch
-    }
-
-    fn prepare(
-        &mut self,
-        key: &str,
-        read: ListingRead,
-        now: i64,
-        has_in_flight: impl FnOnce(u64) -> bool,
-    ) -> (Option<Listing>, u64) {
-        if let Some(index) = self.entries.get_index_of(key) {
-            let last = self.entries.len() - 1;
-            if index != last {
-                self.entries.move_index(index, last);
+    fn plan(&mut self, key: &str, read: ListingRead, now: i64) -> ListingPlan {
+        if self.key != key {
+            self.key.clear();
+            self.key.push_str(key);
+            self.epoch += 1;
+            self.listing = None;
+            return ListingPlan::Refresh(self.epoch);
+        }
+        if read == ListingRead::NativeConfirmation {
+            self.epoch += 1;
+            return ListingPlan::Refresh(self.epoch);
+        }
+        if let Some(listing) = self.listing.as_ref() {
+            if listing.recent(now) {
+                return ListingPlan::Cached(listing.result.clone().map_err(Into::into));
             }
-            let needs_new_epoch = self.entries.get(key).is_some_and(|entry| match read {
-                ListingRead::NativeConfirmation => true,
-                ListingRead::Strict => {
-                    !entry.listing.as_ref().is_some_and(|l| l.recent(now))
-                        && !(entry.strict_epoch == entry.epoch && has_in_flight(entry.epoch))
-                }
-                ListingRead::Ordinary => false,
-            });
-            let new_epoch = needs_new_epoch.then(|| self.next_epoch());
-            if let Some(entry) = self.entries.get_mut(key) {
-                if let Some(epoch) = new_epoch {
-                    entry.epoch = epoch;
-                    entry.strict_epoch = strict_epoch(epoch, read);
-                }
-                return (entry.listing.clone(), entry.epoch);
+            if read == ListingRead::Ordinary && listing.can_revalidate(now) {
+                return ListingPlan::Revalidate {
+                    result: listing.result.clone().map_err(Into::into),
+                    epoch: self.epoch,
+                };
             }
         }
-        while self.entries.len() >= MAX_CACHED_KEYS {
-            self.entries.shift_remove_index(0);
-        }
-        let epoch = self.next_epoch();
-        let entry = KeyEntry {
-            listing: None,
-            epoch,
-            strict_epoch: strict_epoch(epoch, read),
-        };
-        self.entries.insert(key.to_owned(), entry);
-        (None, epoch)
+        ListingPlan::Refresh(self.epoch)
     }
 
-    fn publish(&mut self, key: &str, epoch: u64, listing: Option<Listing>) {
-        if let Some(entry) = self.entries.get_mut(key)
-            && entry.epoch == epoch
-        {
-            entry.listing = listing;
+    fn publish(&mut self, epoch: u64, listing: Option<Listing>) {
+        if self.epoch == epoch {
+            self.listing = listing;
         }
     }
 }
 
 type RunModels = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<Vec<AgentModelOption>>>;
+
+fn start_refresh(
+    in_flight: &InFlightProbes<Vec<AgentModelOption>>,
+    probes: Rc<FxProbes>,
+    cached: Rc<RefCell<ListingCache>>,
+    run_models: Rc<RunModels>,
+    clock: Rc<dyn garcon_js::Clock>,
+    binary: String,
+    epoch: u64,
+) -> SharedProbe<Vec<AgentModelOption>> {
+    shared_probe(in_flight, &epoch.to_string(), || {
+        Box::pin(async move {
+            let result = run_models(binary.clone()).await;
+            if probes.is_current_binary(&binary) {
+                cached
+                    .borrow_mut()
+                    .publish(epoch, Listing::from_refresh(&result, clock.now_ms()));
+            }
+            result
+        })
+    })
+}
 
 struct ModelListings {
     probes: Rc<FxProbes>,
@@ -279,24 +268,7 @@ impl ModelListings {
         }
     }
 
-    async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        self.list_models(ListingRead::Ordinary, signal).await
-    }
-
-    async fn list_strict(
-        &self,
-        signal: &CancellationToken,
-        force_models: bool,
-    ) -> ExecutorResult<Vec<AgentModelOption>> {
-        let read = if force_models {
-            ListingRead::NativeConfirmation
-        } else {
-            ListingRead::Strict
-        };
-        self.list_models(read, signal).await
-    }
-
-    async fn list_models(
+    async fn list(
         &self,
         read: ListingRead,
         signal: &CancellationToken,
@@ -306,44 +278,101 @@ impl ModelListings {
         } else {
             self.probes.status(Some(signal)).await?
         };
+        if !self.probes.is_current_binary(&snapshot.binary) {
+            return self.run_uncached(signal).await;
+        }
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
-        let now = self.clock.now_ms();
-        let (cached, epoch) = self.cached.borrow_mut().prepare(&key, read, now, |epoch| {
-            self.in_flight
-                .borrow()
-                .contains_key(&probe_key(epoch, &key))
-        });
-        if read != ListingRead::NativeConfirmation
-            && let Some(cached) = cached.as_ref().filter(|listing| listing.recent(now))
-        {
-            return cached.result.clone().map_err(Into::into);
+        let plan = self
+            .cached
+            .borrow_mut()
+            .plan(&key, read, self.clock.now_ms());
+        match plan {
+            ListingPlan::Cached(result) => result,
+            ListingPlan::Revalidate { result, epoch } => {
+                if let Some((generation, status_refresh)) = snapshot.refresh {
+                    self.revalidate_after_status(snapshot.binary, generation, status_refresh);
+                } else {
+                    drop(self.refresh(snapshot.binary, epoch));
+                }
+                result
+            }
+            ListingPlan::Refresh(epoch) => {
+                let epoch = if let Some((generation, status_refresh)) = snapshot.refresh {
+                    let fresh = wait_unless_aborted(status_refresh, Some(signal)).await?;
+                    if !self.probes.is_current_status(&snapshot.binary, generation) {
+                        return self.run_uncached(signal).await;
+                    }
+                    let fresh_key = listing_key(&snapshot.binary, &fresh)?;
+                    match self
+                        .cached
+                        .borrow_mut()
+                        .plan(&fresh_key, read, self.clock.now_ms())
+                    {
+                        ListingPlan::Cached(result) => return result,
+                        ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => {
+                            epoch
+                        }
+                    }
+                } else {
+                    epoch
+                };
+                wait_unless_aborted(self.refresh(snapshot.binary, epoch), Some(signal)).await
+            }
         }
-        if read == ListingRead::Ordinary
-            && let Some(cached) = cached.filter(|listing| listing.can_revalidate(now))
-        {
-            drop(self.refresh(snapshot.binary, &key, epoch));
-            return cached.result.map_err(Into::into);
-        }
-        wait_unless_aborted(self.refresh(snapshot.binary, &key, epoch), Some(signal)).await
     }
 
-    fn refresh(&self, binary: String, key: &str, epoch: u64) -> SharedProbe<Vec<AgentModelOption>> {
-        let probe_key = probe_key(epoch, key);
+    async fn run_uncached(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let binary = self.probes.version_checked_binary(Some(signal)).await?;
+        wait_unless_aborted((self.run_models)(binary), Some(signal)).await
+    }
+
+    fn revalidate_after_status(
+        &self,
+        binary: String,
+        generation: u64,
+        status_refresh: SharedProbe<FxStatus>,
+    ) {
+        let probes = self.probes.clone();
         let cached = self.cached.clone();
-        let key = key.to_owned();
+        let in_flight = self.in_flight.clone();
         let run_models = self.run_models.clone();
         let clock = self.clock.clone();
-        shared_probe(&self.in_flight, &probe_key, || {
-            Box::pin(async move {
-                let result = run_models(binary).await;
-                cached.borrow_mut().publish(
-                    &key,
-                    epoch,
-                    Listing::from_refresh(&result, clock.now_ms()),
-                );
-                result
-            })
-        })
+        tokio::task::spawn_local(async move {
+            let Ok(status) = status_refresh.await else {
+                return;
+            };
+            if !probes.is_current_status(&binary, generation) {
+                return;
+            }
+            let Ok(key) = listing_key(&binary, &status) else {
+                return;
+            };
+            let epoch = match cached
+                .borrow_mut()
+                .plan(&key, ListingRead::Ordinary, clock.now_ms())
+            {
+                ListingPlan::Cached(_) => return,
+                ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => epoch,
+            };
+            drop(start_refresh(
+                &in_flight, probes, cached, run_models, clock, binary, epoch,
+            ));
+        });
+    }
+
+    fn refresh(&self, binary: String, epoch: u64) -> SharedProbe<Vec<AgentModelOption>> {
+        start_refresh(
+            &self.in_flight,
+            self.probes.clone(),
+            self.cached.clone(),
+            self.run_models.clone(),
+            self.clock.clone(),
+            binary,
+            epoch,
+        )
     }
 }
 
@@ -382,13 +411,14 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
         discover: Some(Box::new(move |request| {
             let listings = Rc::clone(&listings);
             Box::pin(async move {
-                if request.strict || request.require_native_discovery.is_some() {
-                    listings
-                        .list_strict(&request.signal, request.require_native_discovery.is_some())
-                        .await
+                let read = if request.require_native_discovery.is_some() {
+                    ListingRead::NativeConfirmation
+                } else if request.strict {
+                    ListingRead::Strict
                 } else {
-                    listings.list(&request.signal).await
-                }
+                    ListingRead::Ordinary
+                };
+                listings.list(read, &request.signal).await
             })
         })),
     }

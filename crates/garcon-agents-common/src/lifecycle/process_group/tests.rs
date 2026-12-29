@@ -159,7 +159,7 @@ async fn output_timeout_kills_and_reaps_the_process_group() {
     .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert!(binary.with_extension("trapped").exists());
-    assert_process_gone(leader_pid).await;
+    assert!(!std::path::Path::new(&format!("/proc/{leader_pid}/stat")).exists());
     grandchild.assert_gone().await;
 }
 
@@ -230,7 +230,9 @@ fn process_exited(pid: i32) -> bool {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
         Err(error) => panic!("could not inspect detached process {pid}: {error}"),
     };
-    stat.split_whitespace().nth(2) == Some("Z")
+    stat.rsplit_once(") ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        == Some("Z")
 }
 
 #[cfg(target_os = "linux")]
@@ -279,13 +281,13 @@ printf '%s\n' 'detached output'
     let leader_pid = detached_pid(&binary.with_extension("leader")).await;
     let detached = detached_pid(&binary.with_extension("child")).await;
     let cleanup = KillDetachedOnDrop(Some(detached));
-    assert!(std::path::Path::new(&format!("/proc/{detached}/stat")).exists());
     let error = tokio::time::timeout(Duration::from_secs(5), output)
         .await
         .expect("detached output pipes were not bounded")
         .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
     assert_process_gone(leader_pid).await;
+    assert!(std::path::Path::new(&format!("/proc/{detached}/stat")).exists());
     drop(cleanup);
     assert_detached_exit(detached).await;
 }

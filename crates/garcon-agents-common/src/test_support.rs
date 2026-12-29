@@ -12,7 +12,6 @@ mod owned_grandchild;
 #[cfg(unix)]
 pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
 
-#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CLI_PROBES: RefCell<Option<Vec<(OsString, bool)>>> = const { RefCell::new(None) };
 }
