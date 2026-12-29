@@ -93,7 +93,7 @@
 		onOpenAutoFocus={handleOpenAutoFocus}
 	>
 		<Dialog.Header class="shrink-0 px-4 pt-5 pb-3 text-left sm:px-6 sm:pt-6 sm:pb-4">
-			<div class="flex items-center justify-between gap-3 pr-6 text-xs text-muted-foreground">
+			<div class="mb-2 flex items-center justify-between gap-3 pr-6 text-xs text-muted-foreground">
 				<p class="font-medium">{m.onboarding_wizard_title()}</p>
 				<span aria-live="polite" aria-atomic="true">
 					{m.onboarding_step_label({ current: wizard.pageIndex + 1, total: wizard.pageCount })}
