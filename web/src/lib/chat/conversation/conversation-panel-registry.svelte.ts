@@ -176,7 +176,11 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		for (const restore of restores) restore();
 		for (const handoff of pending) {
 			if (handoff.refreshRequired || handoff.forceRequired) {
-				this.#snapshotLoads.requireRegroupedRefresh(handoff.chatId, handoff.forceRequired);
+				this.#snapshotLoads.requireRegroupedRefresh(
+					handoff.chatId,
+					handoff.refreshRequired,
+					handoff.forceRequired,
+				);
 			}
 			handoff.resolve(this.#snapshotLoads.pendingPromise(handoff.chatId) ?? false);
 		}

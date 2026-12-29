@@ -2137,7 +2137,7 @@ describe('ActiveTranscriptState', () => {
 			.mockResolvedValueOnce({
 				chatId: 'chat-1',
 				limit: 50,
-				...page({ messages: [entry(1, assistant('current'))] }),
+				...page({ transcriptViewId: 'generation-2', messages: [entry(1, assistant('current'))] }),
 			});
 		chat.transcriptCache.markStale('chat-1');
 		const load = chat.loadMessages('chat-1');

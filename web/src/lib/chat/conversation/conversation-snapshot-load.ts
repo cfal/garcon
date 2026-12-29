@@ -218,11 +218,13 @@ export class ConversationSnapshotLoadCoordinator {
 		return handoffs;
 	}
 
-	requireRegroupedRefresh(chatId: string, forceRequired: boolean): void {
+	requireRegroupedRefresh(chatId: string, refreshRequired: boolean, forceRequired: boolean): void {
 		const pending = this.#loads.get(chatId);
 		if (!pending) return;
-		pending.requireRefresh();
-		pending.downgradeActivation();
+		if (refreshRequired) {
+			pending.requireRefresh();
+			pending.downgradeActivation();
+		}
 		if (forceRequired) pending.requireForcedRead();
 	}
 
