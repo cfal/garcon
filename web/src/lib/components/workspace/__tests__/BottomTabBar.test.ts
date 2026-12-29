@@ -38,7 +38,7 @@ describe('BottomTabBar', () => {
 		expect(nav.classList).toContain('bg-card');
 		expect(nav.classList).not.toContain('pb-safe');
 		expect(nav.firstElementChild?.classList).toContain('pt-1');
-		expect(nav.firstElementChild?.classList).toContain('pb-[max(var(--spacing),calc(env(safe-area-inset-bottom,0px)-calc(var(--spacing)*1.5)))]');
+		expect(nav.firstElementChild?.classList).toContain('pb-[max(var(--spacing),calc(env(safe-area-inset-bottom,0px)*0.35))]');
 	});
 
 	it('opens agent tabs and creates browser tabs on the chosen executor', async () => {
