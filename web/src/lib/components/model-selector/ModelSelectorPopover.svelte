@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOffViewportRootPointerEvent } from '$lib/components/ui/interact-outside-guard.js';
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -194,6 +195,7 @@
 		}, 0);
 
 		function handleDocumentPointerDown(event: PointerEvent): void {
+			if (isOffViewportRootPointerEvent(event)) return;
 			const target = event.target;
 			if (!(target instanceof Element)) return;
 			if (

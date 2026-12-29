@@ -9,7 +9,12 @@
 	let {
 		claimFocusOnClose = false,
 		showCloseButton = false,
-	}: { claimFocusOnClose?: boolean; showCloseButton?: boolean } = $props();
+		onInteractOutside,
+	}: {
+		claimFocusOnClose?: boolean;
+		showCloseButton?: boolean;
+		onInteractOutside?: (event: PointerEvent) => void;
+	} = $props();
 	let open = $state(false);
 	let outsideFocusTarget: HTMLButtonElement;
 
@@ -23,7 +28,7 @@
 
 <Dialog.Root bind:open>
 	<Dialog.Trigger>Open focus dialog</Dialog.Trigger>
-	<Dialog.Content {showCloseButton} onCloseAutoFocus={handleCloseAutoFocus}>
+	<Dialog.Content {onInteractOutside} {showCloseButton} onCloseAutoFocus={handleCloseAutoFocus}>
 		<Dialog.Title>Focus restore dialog</Dialog.Title>
 		<button type="button">Dialog action</button>
 	</Dialog.Content>

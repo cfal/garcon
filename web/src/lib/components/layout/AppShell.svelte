@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
 	import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -819,6 +820,7 @@
 			onclick={mobileDrawer.close}
 		/>
 		<DialogPrimitive.Content
+			onInteractOutside={guardInteractOutside}
 			data-mobile-sidebar-drawer
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}
