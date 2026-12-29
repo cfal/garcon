@@ -75,8 +75,8 @@ export class TerminalRuntime {
 	#fitFrame = 0;
 	#blurFrame = 0;
 	#lastSentSize: { cols: number; rows: number } | null = null;
-	#pasteCleanup: (() => void) | null = null;
-	#focusCleanup: (() => void) | null = null;
+	#pasting = false;
+	#domCleanup: (() => void) | null = null;
 	#disposed = false;
 	#queuedOutputBytes = 0;
 
@@ -101,7 +101,9 @@ export class TerminalRuntime {
 		});
 		this.terminal.loadAddon(this.fitAddon);
 		this.terminal.loadAddon(this.webLinksAddon);
-		this.terminal.onData((data) => options.onInput(this.inputControls.transformInput(data)));
+		this.terminal.onData((data) =>
+			options.onInput(this.#pasting ? data : this.inputControls.transformInput(data)),
+		);
 		this.terminal.attachCustomKeyEventHandler((event) => this.#handleKey(event));
 	}
 
@@ -288,8 +290,7 @@ export class TerminalRuntime {
 		this.#presentationActive = false;
 		cancelAnimationFrame(this.#fitFrame);
 		cancelAnimationFrame(this.#blurFrame);
-		this.#pasteCleanup?.();
-		this.#focusCleanup?.();
+		this.#domCleanup?.();
 		this.inputControls.reset();
 		this.terminal.dispose();
 		this.#host = null;
@@ -318,11 +319,19 @@ export class TerminalRuntime {
 
 	#installDomHandlers(): void {
 		const textarea = this.terminal.textarea;
+		const element = this.terminal.element;
 		const onPaste = (event: ClipboardEvent) => {
-			const text = event.clipboardData?.getData('text');
-			if (!text) return;
 			event.preventDefault();
-			this.#options.onInput(text);
+			if (!this.inputControls.hasActiveModifiers) return;
+			event.stopImmediatePropagation();
+			const text = event.clipboardData?.getData('text/plain');
+			if (!text) return;
+			this.#pasting = true;
+			try {
+				this.terminal.paste(text);
+			} finally {
+				this.#pasting = false;
+			}
 		};
 		const syncFocus = () => {
 			this.isFocused = document.activeElement === textarea;
@@ -331,11 +340,11 @@ export class TerminalRuntime {
 			cancelAnimationFrame(this.#blurFrame);
 			this.#blurFrame = requestAnimationFrame(syncFocus);
 		};
-		textarea?.addEventListener('paste', onPaste);
+		element?.addEventListener('paste', onPaste, true);
 		textarea?.addEventListener('focus', syncFocus);
 		textarea?.addEventListener('blur', onBlur);
-		this.#pasteCleanup = () => textarea?.removeEventListener('paste', onPaste);
-		this.#focusCleanup = () => {
+		this.#domCleanup = () => {
+			element?.removeEventListener('paste', onPaste, true);
 			textarea?.removeEventListener('focus', syncFocus);
 			textarea?.removeEventListener('blur', onBlur);
 		};
