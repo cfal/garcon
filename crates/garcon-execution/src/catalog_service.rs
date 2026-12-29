@@ -1,10 +1,10 @@
-use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc, time::Duration};
 
 use futures::future::try_join_all;
 use garcon_base::{
-    errors::ErrorInput,
+    errors::{ErrorInput, abort_error},
     keyed_lock::LockAborted,
-    log::{Logger, ScopedLogger, create_logger},
+    log::{Logger, create_logger},
 };
 use garcon_contract::{
     agent_integration::AgentDescriptor,
@@ -31,7 +31,7 @@ use garcon_js::json::Opaque;
 use garcon_stores::api_providers::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput,
 };
-use tokio::task::spawn_local;
+use tokio::{task::spawn_local, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -39,6 +39,8 @@ use crate::{
     types::{ExecutionOperationResult, execution_error_input},
 };
 use garcon_remote_client::directory::AgentDirectory;
+
+const SLOW_CATALOG_DISCOVERY: Duration = Duration::from_secs(1);
 
 pub struct CatalogQuerySignal<'a> {
     pub token: &'a CancellationToken,
@@ -201,7 +203,7 @@ pub struct AgentCatalogService {
     directory: Rc<dyn CatalogDirectory>,
     endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
     requires_strict_by_agent: RefCell<HashSet<(String, String)>>,
-    logger: ScopedLogger,
+    logger: Rc<dyn Logger>,
 }
 
 impl AgentCatalogService {
@@ -209,11 +211,47 @@ impl AgentCatalogService {
         directory: Rc<dyn CatalogDirectory>,
         endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
     ) -> Self {
+        Self::with_observability(
+            directory,
+            endpoint_resolver,
+            Rc::new(create_logger("agents:catalog-service")),
+        )
+    }
+
+    pub fn with_observability(
+        directory: Rc<dyn CatalogDirectory>,
+        endpoint_resolver: Rc<dyn CatalogEndpointResolver>,
+        logger: Rc<dyn Logger>,
+    ) -> Self {
         Self {
             directory,
             endpoint_resolver,
             requires_strict_by_agent: RefCell::default(),
-            logger: create_logger("agents:catalog-service"),
+            logger,
+        }
+    }
+
+    fn warn_if_slow(
+        &self,
+        agent_id: Option<&str>,
+        executor_id: Option<&str>,
+        started: Instant,
+        outcome: &str,
+    ) {
+        let duration = started.elapsed();
+        if duration < SLOW_CATALOG_DISCOVERY {
+            return;
+        }
+        let duration = duration.as_millis();
+        let executor_id = effective_executor_id(executor_id);
+        if let Some(agent_id) = agent_id {
+            self.logger.warn(&format!(
+                "Agent catalog discovery slow. (CATALOG_DISCOVERY_SLOW, agentId={agent_id}, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
+            ));
+        } else {
+            self.logger.warn(&format!(
+                "Agent catalog build slow. (CATALOG_BUILD_SLOW, executorId={executor_id}, durationMs={duration}, outcome={outcome})"
+            ));
         }
     }
 
@@ -288,10 +326,26 @@ impl AgentCatalogService {
         agent_id: &str,
         query: AgentModelQuery<'_>,
     ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        let started = Instant::now();
+        let result = self.build_agent_catalog_entry(agent_id, &query).await;
+        self.warn_if_slow(
+            Some(agent_id),
+            query.executor_id,
+            started,
+            if result.is_ok() { "success" } else { "failure" },
+        );
+        result
+    }
+
+    async fn build_agent_catalog_entry(
+        &self,
+        agent_id: &str,
+        query: &AgentModelQuery<'_>,
+    ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
         let Some(integration) = self.directory.get(agent_id, query.executor_id) else {
             return Ok(None);
         };
-        let snapshot = self.snapshot(agent_id, &query).await?;
+        let snapshot = self.snapshot(agent_id, query).await?;
         let descriptor = integration.descriptor();
         let capabilities = integration.capabilities();
         let mut models = snapshot.models;
@@ -361,7 +415,27 @@ impl AgentCatalogService {
         executor_id: Option<&str>,
         confirming_agents: &[String],
     ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+        let started = Instant::now();
+        let result = self
+            .build_agent_catalog_entries(executor_id, confirming_agents)
+            .await;
+        self.warn_if_slow(
+            None,
+            executor_id,
+            started,
+            if result.is_ok() { "success" } else { "failure" },
+        );
+        result
+    }
+
+    async fn build_agent_catalog_entries(
+        self: &Rc<Self>,
+        executor_id: Option<&str>,
+        confirming_agents: &[String],
+    ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
         let integrations = self.directory.list(executor_id)?;
+        let cancellation = CancellationToken::new();
+        let _cancel_on_exit = cancellation.clone().drop_guard();
         let operations = integrations.iter().map(|integration| {
             let agent_id = integration.descriptor().id.clone();
             let owner = self.clone();
@@ -369,13 +443,19 @@ impl AgentCatalogService {
             let require_native_discovery = confirming_agents
                 .contains(&agent_id)
                 .then_some(RequireNativeDiscovery);
+            let signal = cancellation.child_token();
             let task = spawn_local(async move {
+                let reason = || abort_error();
                 owner
                     .get_agent_catalog_entry(
                         &agent_id,
                         AgentModelQuery {
                             executor_id: executor_id.as_deref(),
                             require_native_discovery,
+                            signal: Some(CatalogQuerySignal {
+                                token: &signal,
+                                reason: &reason,
+                            }),
                             ..AgentModelQuery::default()
                         },
                     )

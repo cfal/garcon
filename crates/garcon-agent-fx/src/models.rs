@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
@@ -16,7 +17,6 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use serde_json::Value;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
 
 const DEFAULT_MODEL: &str = "default";
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
+const MODEL_LISTING_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
 pub(crate) const FX_THINKING_MODES: &[ThinkingMode] = &[
     ThinkingMode::None,
@@ -110,31 +111,43 @@ fn parse_fx_models(stdout: &str) -> Result<Vec<AgentModelOption>, AgentIntegrati
     Ok(options)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListingRead {
+    Ordinary,
+    Strict,
+    NativeConfirmation,
+}
+
 #[derive(Clone)]
 struct Listing {
     result: Result<Vec<AgentModelOption>, AgentIntegrationError>,
-    listed_at: Instant,
+    listed_at: i64,
 }
 
 impl Listing {
-    fn from_refresh(result: &ExecutorResult<Vec<AgentModelOption>>) -> Option<Self> {
+    fn from_refresh(result: &ExecutorResult<Vec<AgentModelOption>>, now: i64) -> Option<Self> {
         let result = match result {
             Ok(models) => Ok(models.clone()),
             Err(error) => Err(error.downcast_ref::<AgentIntegrationError>()?.clone()),
         };
         Some(Self {
             result,
-            listed_at: Instant::now(),
+            listed_at: now,
         })
     }
 
-    fn recent(&self) -> bool {
+    fn recent(&self, now: i64) -> bool {
         let limit = if self.result.is_ok() {
             MODEL_LISTING_REUSE
         } else {
             MODEL_LISTING_FAILURE_COOLDOWN
         };
-        self.listed_at.elapsed() < limit
+        now.saturating_sub(self.listed_at) < limit.as_millis() as i64
+    }
+
+    fn can_revalidate(&self, now: i64) -> bool {
+        self.result.is_ok()
+            && now.saturating_sub(self.listed_at) < MODEL_LISTING_MAX_STALE.as_millis() as i64
     }
 }
 
@@ -149,72 +162,265 @@ fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
     ))?)
 }
 
+enum ListingPlan {
+    Cached(ExecutorResult<Vec<AgentModelOption>>),
+    Revalidate {
+        result: ExecutorResult<Vec<AgentModelOption>>,
+        epoch: u64,
+    },
+    Refresh(u64),
+    Uncached,
+}
+
 #[derive(Default)]
 struct ListingCache {
     key: String,
+    status_generation: u64,
+    epoch: u64,
     listing: Option<Listing>,
 }
 
 impl ListingCache {
-    fn select(&mut self, key: &str) -> Option<Listing> {
-        if self.key != key {
-            key.clone_into(&mut self.key);
-            self.listing = None;
+    fn plan(
+        &mut self,
+        key: &str,
+        status_generation: u64,
+        read: ListingRead,
+        now: i64,
+    ) -> ListingPlan {
+        if status_generation < self.status_generation
+            && (read == ListingRead::NativeConfirmation
+                || (!self.key.is_empty() && self.key != key))
+        {
+            return ListingPlan::Uncached;
         }
-        self.listing.clone()
+        self.status_generation = self.status_generation.max(status_generation);
+        if self.key != key {
+            self.key.clear();
+            self.key.push_str(key);
+            self.epoch += 1;
+            self.listing = None;
+            return ListingPlan::Refresh(self.epoch);
+        }
+        if read == ListingRead::NativeConfirmation {
+            self.epoch += 1;
+            return ListingPlan::Refresh(self.epoch);
+        }
+        if let Some(listing) = self.listing.as_ref() {
+            if listing.recent(now) {
+                return ListingPlan::Cached(listing.result.clone().map_err(Into::into));
+            }
+            if read == ListingRead::Ordinary && listing.can_revalidate(now) {
+                return ListingPlan::Revalidate {
+                    result: listing.result.clone().map_err(Into::into),
+                    epoch: self.epoch,
+                };
+            }
+        }
+        ListingPlan::Refresh(self.epoch)
     }
 
-    fn publish(&mut self, key: &str, listing: Option<Listing>) {
-        if self.key == key {
+    fn publish(&mut self, epoch: u64, listing: Option<Listing>) {
+        if self.epoch == epoch {
             self.listing = listing;
         }
     }
+}
+
+type RunModels = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<Vec<AgentModelOption>>>;
+
+fn start_refresh(
+    in_flight: &InFlightProbes<Vec<AgentModelOption>>,
+    probes: Rc<FxProbes>,
+    cached: Rc<RefCell<ListingCache>>,
+    run_models: Rc<RunModels>,
+    clock: Rc<dyn garcon_js::Clock>,
+    binary: String,
+    epoch: u64,
+) -> SharedProbe<Vec<AgentModelOption>> {
+    shared_probe(in_flight, &epoch.to_string(), || {
+        Box::pin(async move {
+            let result = run_models(binary.clone()).await;
+            if probes.is_current_binary(&binary) {
+                cached
+                    .borrow_mut()
+                    .publish(epoch, Listing::from_refresh(&result, clock.now_ms()));
+            }
+            result
+        })
+    })
 }
 
 struct ModelListings {
     probes: Rc<FxProbes>,
     in_flight: InFlightProbes<Vec<AgentModelOption>>,
     cached: Rc<RefCell<ListingCache>>,
+    run_models: Rc<RunModels>,
+    clock: Rc<dyn garcon_js::Clock>,
 }
 
 impl ModelListings {
     fn new(probes: Rc<FxProbes>) -> Self {
+        let config = probes.config.clone();
+        let run_models = Rc::new(move |binary: String| {
+            let config = config.clone();
+            async move { get_models(&config, &binary).await }.boxed_local()
+        });
+        Self::with_models_and_clock(probes, run_models, Rc::new(garcon_js::SystemClock))
+    }
+
+    fn with_models_and_clock(
+        probes: Rc<FxProbes>,
+        run_models: Rc<RunModels>,
+        clock: Rc<dyn garcon_js::Clock>,
+    ) -> Self {
         Self {
             probes,
             in_flight: Rc::default(),
             cached: Rc::default(),
+            run_models,
+            clock,
         }
     }
 
-    async fn list(&self, signal: &CancellationToken) -> ExecutorResult<Vec<AgentModelOption>> {
-        let (binary, status) = self.probes.status(Some(signal)).await?;
-        let key = listing_key(&binary, &status)?;
-        let cached = self.cached.borrow_mut().select(&key);
-        if let Some(cached) = cached {
-            if cached.recent() {
-                return cached.result.map_err(Into::into);
-            }
-            if let Ok(models) = cached.result {
-                drop(self.refresh(binary, &key));
-                return Ok(models);
-            }
+    async fn list(
+        &self,
+        read: ListingRead,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let snapshot = if read == ListingRead::Ordinary {
+            self.probes.cached_status(Some(signal)).await?
+        } else {
+            self.probes.status(Some(signal)).await?
+        };
+        if !self.probes.is_current_binary(&snapshot.binary) {
+            return self.run_uncached(signal).await;
         }
-        wait_unless_aborted(self.refresh(binary, &key), Some(signal)).await
-    }
-
-    fn refresh(&self, binary: String, key: &str) -> SharedProbe<Vec<AgentModelOption>> {
-        shared_probe(&self.in_flight, key, || {
-            let config = self.probes.config.clone();
-            let cached = Rc::clone(&self.cached);
-            let key = key.to_owned();
-            Box::pin(async move {
-                let result = get_models(&config, &binary).await;
-                cached
-                    .borrow_mut()
-                    .publish(&key, Listing::from_refresh(&result));
+        let key = listing_key(&snapshot.binary, &snapshot.status)?;
+        if !self
+            .probes
+            .is_current_status(&snapshot.binary, snapshot.generation)
+            && self
+                .probes
+                .current_cached_status(&snapshot.binary)
+                .is_some_and(|current| {
+                    listing_key(&snapshot.binary, &current).ok().as_deref() != Some(key.as_str())
+                })
+        {
+            return self.run_uncached(signal).await;
+        }
+        let plan =
+            self.cached
+                .borrow_mut()
+                .plan(&key, snapshot.generation, read, self.clock.now_ms());
+        match plan {
+            ListingPlan::Cached(result) => result,
+            ListingPlan::Uncached => self.run_uncached(signal).await,
+            ListingPlan::Revalidate { result, epoch } => {
+                if snapshot.cached {
+                    let status_refresh = snapshot.refresh.unwrap_or_else(|| {
+                        self.probes
+                            .revalidate_status(&snapshot.binary, snapshot.generation)
+                    });
+                    self.revalidate_after_status(
+                        snapshot.binary,
+                        snapshot.generation,
+                        status_refresh,
+                    );
+                } else {
+                    drop(self.refresh(snapshot.binary, epoch));
+                }
                 result
-            })
-        })
+            }
+            ListingPlan::Refresh(epoch) => {
+                let epoch = if snapshot.cached {
+                    let status_refresh = snapshot.refresh.unwrap_or_else(|| {
+                        self.probes
+                            .revalidate_status(&snapshot.binary, snapshot.generation)
+                    });
+                    let fresh = wait_unless_aborted(status_refresh, Some(signal)).await?;
+                    if !self
+                        .probes
+                        .is_current_status(&snapshot.binary, snapshot.generation)
+                    {
+                        return self.run_uncached(signal).await;
+                    }
+                    let fresh_key = listing_key(&snapshot.binary, &fresh)?;
+                    let fresh_plan = self.cached.borrow_mut().plan(
+                        &fresh_key,
+                        snapshot.generation,
+                        read,
+                        self.clock.now_ms(),
+                    );
+                    match fresh_plan {
+                        ListingPlan::Cached(result) => return result,
+                        ListingPlan::Uncached => return self.run_uncached(signal).await,
+                        ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => {
+                            epoch
+                        }
+                    }
+                } else {
+                    epoch
+                };
+                wait_unless_aborted(self.refresh(snapshot.binary, epoch), Some(signal)).await
+            }
+        }
+    }
+
+    async fn run_uncached(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<AgentModelOption>> {
+        let binary = self.probes.version_checked_binary(Some(signal)).await?;
+        wait_unless_aborted((self.run_models)(binary), Some(signal)).await
+    }
+
+    fn revalidate_after_status(
+        &self,
+        binary: String,
+        generation: u64,
+        status_refresh: SharedProbe<FxStatus>,
+    ) {
+        let probes = self.probes.clone();
+        let cached = self.cached.clone();
+        let in_flight = self.in_flight.clone();
+        let run_models = self.run_models.clone();
+        let clock = self.clock.clone();
+        tokio::task::spawn_local(async move {
+            let Ok(status) = status_refresh.await else {
+                return;
+            };
+            if !probes.is_current_status(&binary, generation) {
+                return;
+            }
+            let Ok(key) = listing_key(&binary, &status) else {
+                return;
+            };
+            let epoch = match cached.borrow_mut().plan(
+                &key,
+                generation,
+                ListingRead::Ordinary,
+                clock.now_ms(),
+            ) {
+                ListingPlan::Cached(_) | ListingPlan::Uncached => return,
+                ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => epoch,
+            };
+            drop(start_refresh(
+                &in_flight, probes, cached, run_models, clock, binary, epoch,
+            ));
+        });
+    }
+
+    fn refresh(&self, binary: String, epoch: u64) -> SharedProbe<Vec<AgentModelOption>> {
+        start_refresh(
+            &self.in_flight,
+            self.probes.clone(),
+            self.cached.clone(),
+            self.run_models.clone(),
+            self.clock.clone(),
+            binary,
+            epoch,
+        )
     }
 }
 
@@ -252,220 +458,19 @@ pub(crate) fn create_fx_catalog(probes: Rc<FxProbes>, logger: Rc<dyn AgentLogger
         generation: None,
         discover: Some(Box::new(move |request| {
             let listings = Rc::clone(&listings);
-            Box::pin(async move { listings.list(&request.signal).await })
+            Box::pin(async move {
+                let read = if request.require_native_discovery.is_some() {
+                    ListingRead::NativeConfirmation
+                } else if request.strict {
+                    ListingRead::Strict
+                } else {
+                    ListingRead::Ordinary
+                };
+                listings.list(read, &request.signal).await
+            })
         })),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_late_refresh_cannot_replace_or_clear_another_connections_listing() {
-        let mut cache = ListingCache::default();
-        let listing = |value| Listing {
-            result: Ok(vec![model(value, value, None)]),
-            listed_at: Instant::now(),
-        };
-        assert!(cache.select("a").is_none());
-        cache.publish("a", Some(listing("old")));
-        assert!(cache.select("b").is_none());
-        cache.publish("b", Some(listing("current")));
-        cache.publish("a", Some(listing("late")));
-        cache.publish("a", None);
-        assert_eq!(
-            cache.select("b").unwrap().result.unwrap()[0].value,
-            "current"
-        );
-    }
-
-    #[test]
-    fn listing_identity_tracks_the_executable_and_connection() {
-        let mut status = crate::status::parse_fx_status(
-            r#"{"kind":"status","permission_mode":"ask","auth":"fx login","model_source":"first"}"#,
-        )
-        .unwrap();
-        let key = listing_key("/first/fx", &status).unwrap();
-        assert_ne!(key, listing_key("/second/fx", &status).unwrap());
-        status.model_source = Some("second".to_owned());
-        assert_ne!(key, listing_key("/first/fx", &status).unwrap());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn fresh_listings_are_reused_stale_successes_refresh_and_failures_cool_down() {
-        use crate::config::{FX_BINARY_VARIABLE, FxConfig};
-        use garcon_test_doubles::TestEnvironment;
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let directory = tempfile::tempdir().unwrap();
-                let binary = directory.path().join("fx");
-                let calls = directory.path().join("fx.calls");
-                let fail = directory.path().join("fx.fail");
-                fs::write(
-                    &binary,
-                    r#"#!/bin/sh
-case "$1" in
-  --version) echo 0.0.20 ;;
-  status) echo '{"kind":"status","permission_mode":"ask","auth":"fx login"}' ;;
-  models)
-    printf x >> "$0.calls"
-    test ! -e "$0.fail" || exit 1
-    echo '{"kind":"models","ids":["synthetic"]}' ;;
-esac
-"#,
-                )
-                .unwrap();
-                fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
-                let environment = TestEnvironment::new([(
-                    FX_BINARY_VARIABLE,
-                    binary.to_string_lossy().into_owned(),
-                )]);
-                let config = FxConfig::new(Rc::new(environment));
-                let listings = ModelListings::new(Rc::new(FxProbes::new(config)));
-                let signal = CancellationToken::new();
-                let first = listings.list(&signal).await.unwrap();
-                assert_eq!(listings.list(&signal).await.unwrap(), first);
-                assert!(listings.in_flight.borrow().is_empty());
-                assert_eq!(fs::read_to_string(&calls).unwrap(), "x");
-                listings
-                    .cached
-                    .borrow_mut()
-                    .listing
-                    .as_mut()
-                    .unwrap()
-                    .listed_at -= MODEL_LISTING_REUSE;
-                fs::write(&fail, "").unwrap();
-                assert_eq!(listings.list(&signal).await.unwrap(), first);
-                let refreshing = listings.in_flight.borrow().values().next().unwrap().clone();
-                assert!(refreshing.await.is_err());
-                fs::remove_file(&fail).unwrap();
-                assert!(listings.list(&signal).await.is_err());
-                assert_eq!(fs::read_to_string(&calls).unwrap(), "xx");
-                listings
-                    .cached
-                    .borrow_mut()
-                    .listing
-                    .as_mut()
-                    .unwrap()
-                    .listed_at -= MODEL_LISTING_FAILURE_COOLDOWN;
-                assert_eq!(listings.list(&signal).await.unwrap(), first);
-                assert_eq!(fs::read_to_string(&calls).unwrap(), "xxx");
-            })
-            .await;
-    }
-
-    const CATALOG: &str = concat!(
-        "{\"kind\":\"models\",\"count\":3,\"shown_count\":3,\"more_count\":0,\"private_models_hidden\":true,",
-        "\"ids\":[\"synthetic/ladder\",\"synthetic/plain\",\"synthetic/ladder\"],",
-        "\"models\":[",
-        "{\"id\":\"synthetic/ladder\",\"name\":\"Synthetic Ladder\",\"efforts\":[\"low\",\"medium\",\"high\",\"xhigh\",\"max\",\"instant\"],\"fast\":true,\"ultrafast\":false},",
-        "{\"id\":\"synthetic/plain\",\"name\":\"\",\"efforts\":[],\"fast\":false,\"ultrafast\":false}],",
-        "\"connections\":[{\"name\":\"other\",\"source\":\"settings\",\"ids\":[\"other/hidden\"]}]}"
-    );
-
-    #[test]
-    fn offers_the_listed_connection_once_with_only_mapped_efforts() {
-        let options = parse_fx_models(CATALOG).unwrap();
-        assert_eq!(
-            options
-                .iter()
-                .map(|option| (option.value.as_str(), option.label.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                ("synthetic/ladder", "Synthetic Ladder"),
-                ("synthetic/plain", "synthetic/plain"),
-            ],
-            "other connections and repeated ids stay out of the catalog"
-        );
-        assert_eq!(
-            options[0].thinking_modes,
-            Some(vec![
-                ThinkingMode::None,
-                ThinkingMode::Low,
-                ThinkingMode::Medium,
-                ThinkingMode::High,
-                ThinkingMode::Xhigh,
-                ThinkingMode::Max,
-            ]),
-            "fx auto stays the default and unmapped efforts are not offered"
-        );
-        assert_eq!(options[1].thinking_modes, Some(vec![ThinkingMode::None]));
-        assert!(
-            options
-                .iter()
-                .all(|option| option.supports_images.is_none())
-        );
-    }
-
-    #[test]
-    fn accepts_a_connection_without_details_and_an_empty_catalog() {
-        let options =
-            parse_fx_models("{\"kind\":\"models\",\"count\":1,\"ids\":[\"synthetic/only\"]}")
-                .unwrap();
-        assert_eq!(options[0].label, "synthetic/only");
-        assert_eq!(options[0].thinking_modes, Some(vec![ThinkingMode::None]));
-        assert!(
-            parse_fx_models("{\"kind\":\"models\",\"count\":0,\"ids\":[]}")
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn refuses_output_that_is_not_a_complete_fx_catalog() {
-        for (name, output) in [
-            ("empty", String::new()),
-            ("not json", "synthetic/model".to_owned()),
-            ("another kind", "{\"kind\":\"status\",\"ids\":[]}".to_owned()),
-            ("no ids", "{\"kind\":\"models\",\"count\":1}".to_owned()),
-            ("blank id", "{\"kind\":\"models\",\"ids\":[\" \"]}".to_owned()),
-            (
-                "truncated",
-                "{\"kind\":\"models\",\"more_count\":2,\"ids\":[\"synthetic/a\"]}".to_owned(),
-            ),
-            (
-                "transport failure",
-                "{\"kind\":\"models\",\"error\":\"could not list models: Unavailable\",\"code\":\"Unavailable\"}".to_owned(),
-            ),
-        ] {
-            let error = parse_fx_models(&output).unwrap_err();
-            assert_eq!(
-                error.code,
-                Code::UNAVAILABLE,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn reads_a_complete_catalog_from_the_javascript_number_wire_parser() {
-        let options = parse_fx_models(
-            "{\"kind\":\"models\",\"more_count\":0.0,\"ids\":[\"synthetic/model\"]}",
-        )
-        .unwrap();
-        assert_eq!(options.len(), 1);
-        for more_count in ["0.5", "-1", "null", "\"0\""] {
-            let output = format!(
-                "{{\"kind\":\"models\",\"more_count\":{more_count},\"ids\":[\"synthetic/model\"]}}"
-            );
-            assert!(parse_fx_models(&output).is_err(), "{more_count}");
-        }
-    }
-
-    #[test]
-    fn maps_only_the_effort_ladder() {
-        for effort in ["low", "medium", "high", "xhigh", "max"] {
-            assert_eq!(
-                thinking_mode(effort).map(|mode| mode.as_str()),
-                Some(effort)
-            );
-        }
-        for effort in ["auto", "none", "minimal", "instant", "ultra", "High", ""] {
-            assert_eq!(thinking_mode(effort), None, "{effort}");
-        }
-    }
-}
+mod tests;

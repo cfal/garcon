@@ -236,6 +236,9 @@ async fn cache_trace(mode: &str) -> Value {
                 read(Some("second")).await.unwrap()
             } else {
                 clock.advance(1);
+                let stale = read(Some("first")).await.unwrap();
+                assert!(Rc::ptr_eq(&first, &stale));
+                tokio::task::yield_now().await;
                 read(Some("first")).await.unwrap()
             };
             values.push(inspect(&replacement));
@@ -250,6 +253,7 @@ struct Integration {
     descriptor: AgentDescriptor,
     settings: Vec<AgentSettingDescriptor>,
     signal: CancellationToken,
+    entered: RefCell<Option<oneshot::Sender<()>>>,
     effects: RefCell<Vec<Value>>,
 }
 
@@ -259,6 +263,10 @@ impl AgentCatalog for Integration {
         &self,
         request: AgentCatalogRequest,
     ) -> ExecutionOperationResult<AgentCatalogSnapshot> {
+        let entered = self.entered.borrow_mut().take();
+        if let Some(entered) = entered {
+            let _ = entered.send(());
+        }
         self.effects.borrow_mut().push(json!([
             "snapshot",
             request.strict,
@@ -303,6 +311,14 @@ impl AgentCatalog for Integration {
                     self.signal.cancel();
                 }
                 return Err(std::io::Error::other("provider failure").into());
+            }
+            "held" => {
+                request.signal.cancelled().await;
+                self.effects.borrow_mut().push(json!("sibling-cancelled"));
+                return Err(garcon_base::errors::abort_error());
+            }
+            "slow" => {
+                tokio::time::advance(std::time::Duration::from_secs(1)).await;
             }
             _ => {}
         }
@@ -392,6 +408,34 @@ impl CatalogDirectory for Directory {
     }
 }
 
+struct FanoutDirectory(Vec<Rc<Integration>>);
+
+impl CatalogDirectory for FanoutDirectory {
+    fn get(&self, agent: &str, _: Option<&str>) -> Option<Rc<dyn CatalogIntegration>> {
+        self.0
+            .iter()
+            .find(|integration| integration.descriptor.id == agent)
+            .map(|integration| integration.clone() as Rc<dyn CatalogIntegration>)
+    }
+
+    fn require(
+        &self,
+        agent: &str,
+        _: Option<&str>,
+    ) -> ExecutionOperationResult<Rc<dyn CatalogIntegration>> {
+        self.get(agent, None)
+            .ok_or_else(|| "missing fixture agent".into())
+    }
+
+    fn list(&self, _: Option<&str>) -> ExecutionOperationResult<Vec<Rc<dyn CatalogIntegration>>> {
+        Ok(self
+            .0
+            .iter()
+            .map(|integration| integration.clone() as Rc<dyn CatalogIntegration>)
+            .collect())
+    }
+}
+
 impl CatalogEndpointResolver for Integration {
     fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
         if self.mode == "provider-storage-unavailable" {
@@ -440,6 +484,7 @@ fn test_integration(mode: &str, signal: CancellationToken) -> Rc<Integration> {
     Rc::new(Integration {
         mode: mode.into(),
         signal,
+        entered: RefCell::default(),
         effects: RefCell::default(),
         settings: typed(&settings()),
         descriptor: typed(&json!({
@@ -448,6 +493,12 @@ fn test_integration(mode: &str, signal: CancellationToken) -> Rc<Integration> {
             "requiresNativePathForProjectPathUpdate":false,"supportedEndpointProtocols":["openai-compatible"],"configuration":[]
         })),
     })
+}
+
+fn identified_integration(mode: &str, id: &str) -> Rc<Integration> {
+    let mut integration = test_integration(mode, CancellationToken::new());
+    Rc::get_mut(&mut integration).unwrap().descriptor.id = id.into();
+    integration
 }
 
 async fn service_trace(mode: &str) -> Value {
@@ -519,6 +570,85 @@ async fn provider_storage_unavailability_omits_only_endpoint_options() {
             .collect::<Vec<_>>(),
         ["sample-model"]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_early_fanout_failure_cancels_sibling_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            let failing = identified_integration("session-loss", "a-failing");
+            let held = identified_integration("held", "b-held");
+            let service = Rc::new(AgentCatalogService::new(
+                Rc::new(FanoutDirectory(vec![failing.clone(), held.clone()])),
+                failing,
+            ));
+            let error = service
+                .get_agent_catalog_entries(Some(REMOTE), &[])
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "Call was not sent");
+            tokio::task::yield_now().await;
+            assert!(held.effects.borrow().contains(&json!("sibling-cancelled")));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropping_aggregate_discovery_cancels_every_sibling() {
+    LocalSet::new()
+        .run_until(async {
+            let first = identified_integration("held", "a-held");
+            let second = identified_integration("held", "b-held");
+            let service = Rc::new(AgentCatalogService::new(
+                Rc::new(FanoutDirectory(vec![first.clone(), second.clone()])),
+                first.clone(),
+            ));
+            let (first_entered, first_entry) = oneshot::channel();
+            let (second_entered, second_entry) = oneshot::channel();
+            first.entered.replace(Some(first_entered));
+            second.entered.replace(Some(second_entered));
+            let mut reading = Box::pin(service.get_agent_catalog_entries(Some(REMOTE), &[]));
+            assert!(futures::poll!(reading.as_mut()).is_pending());
+            first_entry.await.unwrap();
+            second_entry.await.unwrap();
+            drop(reading);
+            tokio::task::yield_now().await;
+            for integration in [first, second] {
+                assert!(
+                    integration
+                        .effects
+                        .borrow()
+                        .contains(&json!("sibling-cancelled"))
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_provider_and_aggregate_discovery_emit_structured_timing_logs() {
+    LocalSet::new()
+        .run_until(async {
+            let logger = Rc::new(RecordingLogger::default());
+            let integration = test_integration("slow", CancellationToken::new());
+            let service = Rc::new(AgentCatalogService::with_observability(
+                Rc::new(Directory(integration.clone())),
+                integration,
+                logger.clone(),
+            ));
+            service
+                .get_agent_catalog_entries(Some(REMOTE), &[])
+                .await
+                .unwrap();
+            let warnings = logger.messages(LogLevel::Warn);
+            assert!(warnings.iter().any(|message| message.contains(
+                "CATALOG_DISCOVERY_SLOW, agentId=sample-agent, executorId=22222222-2222-4222-8222-222222222222, durationMs=1000, outcome=success"
+            )));
+            assert!(warnings.iter().any(|message| message.contains(
+                "CATALOG_BUILD_SLOW, executorId=22222222-2222-4222-8222-222222222222, durationMs=1000, outcome=success"
+            )));
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -766,6 +896,125 @@ async fn a_stale_catalog_panic_cannot_evict_a_replacement_entry() {
                 );
                 assert_eq!(ports.calls.get(), 2);
             }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn warm_stale_reads_share_a_refresh_and_clear_blocks_for_a_replacement() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::default(),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
+            let clock = Rc::new(ManualClock::new(2_000));
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                clock.clone(),
+                Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
+            ));
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let first = read().await.unwrap();
+            let (old_resolve, old_pending) = oneshot::channel();
+            ports.pending.replace(Some(old_pending));
+            clock.advance(60_000);
+            let stale = read().await.unwrap();
+            assert!(Rc::ptr_eq(&first, &stale));
+            let concurrent = read().await.unwrap();
+            assert!(Rc::ptr_eq(&first, &concurrent));
+            assert_eq!(ports.next.get(), 2);
+
+            cache.clear(Some(REMOTE));
+            let (new_resolve, new_pending) = oneshot::channel();
+            ports.pending.replace(Some(new_pending));
+            let mut replacement = Box::pin(read());
+            assert!(futures::poll!(replacement.as_mut()).is_pending());
+            assert_eq!(ports.next.get(), 3);
+            old_resolve.send(Ok(vec![agent("old-stale")])).unwrap();
+            tokio::task::yield_now().await;
+            assert!(futures::poll!(replacement.as_mut()).is_pending());
+            new_resolve.send(Ok(vec![agent("replacement")])).unwrap();
+            let replacement = replacement.await.unwrap();
+            assert_eq!(
+                replacement.body.catalog.agents[0].id.as_str(),
+                "replacement"
+            );
+            assert!(Rc::ptr_eq(&replacement, &read().await.unwrap()));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_idle_read_awaits_fresh_models_instead_of_reswarming_the_stale_snapshot() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::default(),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
+            let clock = Rc::new(ManualClock::new(2_000));
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                clock.clone(),
+                Rc::new(DetachedFailures::new(Rc::new(create_logger("test")))),
+            ));
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let first = read().await.unwrap();
+            let (resolve, pending) = oneshot::channel();
+            ports.pending.replace(Some(pending));
+            clock.advance(900_000);
+            let mut refreshing = Box::pin(read());
+            assert!(futures::poll!(refreshing.as_mut()).is_pending());
+            resolve.send(Ok(vec![agent("fresh-after-idle")])).unwrap();
+            let refreshed = refreshing.await.unwrap();
+            assert_eq!(
+                refreshed.body.catalog.agents[0].id.as_str(),
+                "fresh-after-idle"
+            );
+            assert_eq!(refreshed.created_at, 902_000);
+            assert!(!Rc::ptr_eq(&first, &refreshed));
+            assert_eq!(ports.next.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_detached_stale_refresh_failure_is_reported_and_does_not_become_empty_success() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::default(),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
+            let clock = Rc::new(ManualClock::new(2_000));
+            let logger = Rc::new(RecordingLogger::default());
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                clock.clone(),
+                Rc::new(DetachedFailures::new(logger.clone())),
+            ));
+            let read = || cache.get_snapshot(ports.clone(), Some(REMOTE), Some("worker"));
+            let first = read().await.unwrap();
+            let (resolve, pending) = oneshot::channel();
+            ports.pending.replace(Some(pending));
+            clock.advance(60_000);
+            assert!(Rc::ptr_eq(&first, &read().await.unwrap()));
+            resolve
+                .send(Err(std::io::Error::other("stale refresh failed").into()))
+                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(1),
+                logger.wait_for(|message, _| message.contains("stale refresh failed")),
+            )
+            .await
+            .unwrap();
+            let rebuilt = read().await.unwrap();
+            assert_eq!(rebuilt.body.catalog.agents[0].id.as_str(), "agent-3");
+            assert_eq!(ports.next.get(), 3);
         })
         .await;
 }
