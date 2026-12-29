@@ -107,11 +107,11 @@ async fn warm_stale_reads_refresh_once_and_failed_refreshes_keep_healthy_models(
 }
 
 #[tokio::test(start_paused = true)]
-async fn normal_load_after_login_waits_for_models_and_forced_reads_stay_fresh() {
+async fn cold_failures_cool_down_and_forced_reads_stay_fresh() {
     LocalSet::new()
         .run_until(async {
             let (service, clock, calls, logger) = scripted_service([
-                Err("login required".into()),
+                Err("missing cursor".into()),
                 Ok("first\n".into()),
                 Ok("forced\n".into()),
             ]);

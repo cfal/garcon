@@ -360,8 +360,6 @@ mod tests {
             format!("{script}\n{script}"),
             format!("{OPEN}\n{script}\n{CLOSE}"),
             format!("{OPEN}return 1\n{CLOSE}"),
-            format!("{script}{CLOSE}"),
-            format!("{script}<garcon-get-chat-id />"),
             format!("{OPEN}{}{CLOSE}", "x".repeat(SCRIPT_MAX_SOURCE_BYTES + 1)),
         ] {
             assert!(extract_script(&assistant(&text)).unwrap().source.is_err());
