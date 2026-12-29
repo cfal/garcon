@@ -22,10 +22,11 @@
 	let visiblePageSize = $state(6);
 
 	const hasFilteredModels = $derived(selector.filteredModelRows.items.length > 0);
+	const isCatalogCold = $derived(selector.isCatalogCold);
 
 	$effect(() => {
 		if (!selector.open) return;
-		if (selector.isRecentsPaneActive || selector.isCatalogCold) return;
+		if (selector.isRecentsPaneActive || isCatalogCold) return;
 		const frame = requestAnimationFrame(() => {
 			selector.resetActiveModelIndex();
 			if (inputRef?.ownerDocument.activeElement?.closest('[data-slot="model-selector-executors"]')) return;
@@ -58,7 +59,7 @@
 	{#if selector.showExecutorPicker}
 		<div class="min-h-0 w-44 shrink-0 border-r border-border"><ModelSelectorExecutorPicker {selector} /></div>
 	{/if}
-	{#if selector.isCatalogCold}
+	{#if isCatalogCold}
 		<div class="flex min-h-0 min-w-0 flex-1 items-center justify-center">
 			<ModelSelectorCatalogLoading />
 		</div>

@@ -254,7 +254,11 @@ describe('ModelSelectorPopover', () => {
 		const content = popoverContent();
 		if (!compact) expect(content?.className).toContain('h-[26rem]');
 		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-		await view.rerender({ catalogValidated: true, catalogEmpty: false });
+		await view.rerender({
+			catalogValidated: true,
+			catalogEmpty: false,
+			mode: { agent: 'select', source: 'select', surface: 'composer' },
+		});
 		await within(content).findByText('Model 0');
 		expect(screen.queryByText('Loading models...')).toBeNull();
 		if (!compact) expect(content?.className).toContain('h-[26rem]');
@@ -288,6 +292,27 @@ describe('ModelSelectorPopover', () => {
 		expect(input).not.toBeNull();
 		await waitFor(() => expect(input?.getAttribute('aria-activedescendant')).toMatch(/-option-5$/));
 		expect(document.activeElement).toBe(executorButton);
+	});
+
+	it('preserves the active row across an equivalent ready inventory update', async () => {
+		installMatchMedia(false);
+		const onChange = vi.fn();
+		const { component } = render(ModelSelectorPopoverHost, {
+			value: { agentId: 'claude', model: 'model-0' },
+			mode: { executor: 'select', agent: 'select', source: 'select', surface: 'composer' },
+			executors: [localExecutor, remoteExecutor],
+			onChange,
+		});
+		await openPopover();
+		const content = popoverContent();
+		const input = content.querySelector('[data-slot="model-selector-search-input"]')!;
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		await waitFor(() => expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/));
+		component.applyExecutors([localExecutor, remoteExecutor]);
+		await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+		expect(input.getAttribute('aria-activedescendant')).toMatch(/-option-1$/);
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'claude', model: 'model-1' }));
 	});
 
 	it('keeps fixed composer height stable through cold-to-warm hydration', async () => {

@@ -194,9 +194,10 @@ export class ModelSelectorState {
 		this.showBrowsePane();
 		const catalog = this.modelCatalog;
 		await catalog.refreshIfStale();
-		if (!this.open || this.#draft !== draft || this.executorId !== executorId) return;
-		if (!this.selectableAgentIds.includes(draft.agentId)) {
-			this.#draft = { ...draft, agentId: this.selectableAgentIds[0] ?? '' };
+		const latestDraft = this.#draft;
+		if (!latestDraft || latestDraft.executorId !== executorId) return;
+		if (!this.selectableAgentIds.includes(latestDraft.agentId)) {
+			this.#draft = { ...latestDraft, agentId: this.selectableAgentIds[0] ?? latestDraft.agentId };
 		}
 		this.resetActiveModelIndex();
 	}
@@ -522,35 +523,32 @@ export class ModelSelectorState {
 		if (!this.isAgentSelectable(agentId)) return;
 		this.showBrowsePane();
 		if (agentId === this.agentId) return;
-		const executorId = this.executorId;
 		const currentSourceKey = this.sourceKey;
 		const sources = this.sourcesFor(agentId);
 		const source = sources.find((entry) => entry.key === currentSourceKey) ?? sources[0] ?? null;
 		const modelValue = this.#committedModelValueFor(agentId, source?.key ?? null);
 		this.query = '';
-		this.#setDraftSelection(agentId, modelValue, source?.key ?? null, executorId);
+		this.#setDraftSelection(agentId, modelValue, source?.key ?? null);
 		this.resetActiveModelIndex();
 	}
 
 	selectSource(sourceKey: string): void {
 		this.showBrowsePane();
 		if (sourceKey === this.sourceKey) return;
-		const executorId = this.executorId;
 		const agentId = this.agentId;
 		const sources = this.sources;
 		const source = sources.find((entry) => entry.key === sourceKey) ?? null;
 		const modelValue = this.#committedModelValueFor(agentId, source?.key ?? null);
 		this.query = '';
-		this.#setDraftSelection(agentId, modelValue, source?.key ?? null, executorId);
+		this.#setDraftSelection(agentId, modelValue, source?.key ?? null);
 		this.resetActiveModelIndex();
 	}
 
 	selectModel(modelValue: string): void {
 		this.showBrowsePane();
-		const executorId = this.executorId;
 		const agentId = this.agentId;
 		const sourceKey = this.sourceKey;
-		this.#setDraftSelection(agentId, modelValue, sourceKey, executorId);
+		this.#setDraftSelection(agentId, modelValue, sourceKey);
 		this.resetActiveModelIndex();
 		if (!this.effortSelectionEnabled) {
 			this.#commitDraftSelection();

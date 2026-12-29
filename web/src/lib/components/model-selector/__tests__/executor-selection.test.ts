@@ -123,6 +123,45 @@ describe('model selector executor selection', () => {
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ executorId: remoteExecutor.id, agentId: 'remote-only' }));
 	});
 
+	it('retains the preferred agent when an empty first refresh is followed by a populated catalog', async () => {
+		const { selector, remote } = fixture();
+		selector.openDraft();
+		remote.agentMetadata = {};
+		remote.agentModels = {};
+		await selector.selectExecutor(remoteExecutor.id);
+		expect(selector.agentId).toBe('sample');
+		vi.mocked(remote.refreshIfStale).mockImplementationOnce(async () => {
+			remote.agentMetadata = { sample: metadata('sample') };
+			remote.agentModels = { sample: [{ value: 'same', label: 'Recovered worker model' }] };
+			remote.lastValidatedAt = Date.now();
+			remote.version += 1;
+		});
+		await remote.refreshIfStale();
+		expect(selector.agentId).toBe('sample');
+		expect(selector.filteredModelRows.items.map(row => row.label)).toContain('Recovered worker model');
+	});
+
+	it('reconciles a same-executor agent choice that disappears during refresh', async () => {
+		const { selector, remote } = fixture();
+		selector.openDraft();
+		const response = Promise.withResolvers<void>();
+		remote.agentMetadata = { sample: metadata('sample'), other: metadata('other') };
+		remote.agentModels = {
+			sample: [{ value: 'same', label: 'Worker model' }],
+			other: [{ value: 'other', label: 'Other model' }],
+		};
+		vi.mocked(remote.refreshIfStale).mockReturnValue(response.promise);
+		const pending = selector.selectExecutor(remoteExecutor.id);
+		selector.selectAgent('other');
+		remote.agentMetadata = { sample: metadata('sample') };
+		remote.agentModels = { sample: [{ value: 'same', label: 'Worker model' }] };
+		remote.version += 1;
+		response.resolve();
+		await pending;
+		expect(selector.agentId).toBe('sample');
+		expect(selector.filteredModelRows.items.map(row => row.label)).toContain('Worker model');
+	});
+
 	it('discards a pending executor selection on close and rejects offline commits', async () => {
 		const { selector, executors, remote, onChange } = fixture();
 		selector.openDraft();
