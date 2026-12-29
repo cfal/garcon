@@ -16,6 +16,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
 };
+use indexmap::IndexMap;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -25,6 +26,7 @@ use crate::{
 };
 
 const DEFAULT_MODEL: &str = "default";
+const MAX_CACHED_KEYS: usize = 4;
 const MODEL_LISTING_REUSE: Duration = Duration::from_secs(5 * 60);
 const MODEL_LISTING_MAX_STALE: Duration = Duration::from_secs(15 * 60);
 const MODEL_LISTING_FAILURE_COOLDOWN: Duration = Duration::from_secs(15);
@@ -162,74 +164,83 @@ fn listing_key(binary: &str, status: &FxStatus) -> ExecutorResult<String> {
     ))?)
 }
 
-fn probe_key(incarnation: u64, key: &str) -> String {
-    format!("{incarnation}:{key}")
+fn probe_key(epoch: u64, key: &str) -> String {
+    format!("{epoch}:{key}")
+}
+
+struct KeyEntry {
+    listing: Option<Listing>,
+    epoch: u64,
+    strict_epoch: u64,
+}
+
+fn strict_epoch(epoch: u64, read: ListingRead) -> u64 {
+    if read == ListingRead::Strict {
+        epoch
+    } else {
+        0
+    }
 }
 
 #[derive(Default)]
 struct ListingCache {
-    key: String,
-    latest_observed: u64,
-    incarnation: u64,
-    strict_incarnation: u64,
-    listing: Option<Listing>,
-}
-
-enum SelectOutcome {
-    Selected {
-        cached: Option<Listing>,
-        incarnation: u64,
-    },
-    Superseded,
+    entries: IndexMap<String, KeyEntry>,
+    next_epoch: u64,
 }
 
 impl ListingCache {
-    fn select(
+    fn next_epoch(&mut self) -> u64 {
+        self.next_epoch += 1;
+        self.next_epoch
+    }
+
+    fn prepare(
         &mut self,
         key: &str,
-        observed: u64,
         read: ListingRead,
         now: i64,
         has_in_flight: impl FnOnce(u64) -> bool,
-    ) -> SelectOutcome {
-        if self.key != key {
-            if observed < self.latest_observed {
-                return SelectOutcome::Superseded;
+    ) -> (Option<Listing>, u64) {
+        if let Some(index) = self.entries.get_index_of(key) {
+            let last = self.entries.len() - 1;
+            if index != last {
+                self.entries.move_index(index, last);
             }
-            self.key = key.to_owned();
-            self.latest_observed = observed;
-            self.incarnation += 1;
-            self.strict_incarnation = if read == ListingRead::Strict {
-                self.incarnation
-            } else {
-                0
-            };
-            self.listing = None;
-        } else {
-            self.latest_observed = self.latest_observed.max(observed);
-            if read == ListingRead::NativeConfirmation {
-                self.incarnation += 1;
-                self.strict_incarnation = 0;
-            } else if read == ListingRead::Strict
-                && !self
-                    .listing
-                    .as_ref()
-                    .is_some_and(|listing| listing.recent(now))
-                && !(self.strict_incarnation == self.incarnation && has_in_flight(self.incarnation))
-            {
-                self.incarnation += 1;
-                self.strict_incarnation = self.incarnation;
+            let needs_new_epoch = self.entries.get(key).is_some_and(|entry| match read {
+                ListingRead::NativeConfirmation => true,
+                ListingRead::Strict => {
+                    !entry.listing.as_ref().is_some_and(|l| l.recent(now))
+                        && !(entry.strict_epoch == entry.epoch && has_in_flight(entry.epoch))
+                }
+                ListingRead::Ordinary => false,
+            });
+            let new_epoch = needs_new_epoch.then(|| self.next_epoch());
+            if let Some(entry) = self.entries.get_mut(key) {
+                if let Some(epoch) = new_epoch {
+                    entry.epoch = epoch;
+                    entry.strict_epoch = strict_epoch(epoch, read);
+                }
+                return (entry.listing.clone(), entry.epoch);
             }
         }
-        SelectOutcome::Selected {
-            cached: self.listing.clone(),
-            incarnation: self.incarnation,
+        while self.entries.len() >= MAX_CACHED_KEYS {
+            self.entries.shift_remove_index(0);
         }
+        let epoch = self.next_epoch();
+        let entry = KeyEntry {
+            listing: None,
+            epoch,
+            strict_epoch: strict_epoch(epoch, read),
+        };
+        self.entries.insert(key.to_owned(), entry);
+        (None, epoch)
     }
 
-    fn publish(&mut self, key: &str, incarnation: u64, listing: Option<Listing>) {
-        if self.key == key && self.incarnation == incarnation {
-            self.listing = listing;
+    fn publish(&mut self, key: &str, epoch: u64, listing: Option<Listing>) {
+        if let Some(entry) = self.entries.get_mut(key)
+            && entry.epoch == epoch
+        {
+            entry.listing = listing;
         }
     }
 }
@@ -297,50 +308,27 @@ impl ModelListings {
         };
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
         let now = self.clock.now_ms();
-        let selected =
-            self.cached
-                .borrow_mut()
-                .select(&key, snapshot.generation, read, now, |incarnation| {
-                    self.in_flight
-                        .borrow()
-                        .contains_key(&probe_key(incarnation, &key))
-                });
-        match selected {
-            SelectOutcome::Superseded => {
-                let binary = self.probes.version_checked_binary(Some(signal)).await?;
-                wait_unless_aborted((self.run_models)(binary), Some(signal)).await
-            }
-            SelectOutcome::Selected {
-                cached,
-                incarnation,
-            } => {
-                if read != ListingRead::NativeConfirmation
-                    && let Some(cached) = cached.as_ref().filter(|listing| listing.recent(now))
-                {
-                    return cached.result.clone().map_err(Into::into);
-                }
-                if read == ListingRead::Ordinary
-                    && let Some(cached) = cached.filter(|listing| listing.can_revalidate(now))
-                {
-                    drop(self.refresh(snapshot.binary, &key, incarnation));
-                    return cached.result.map_err(Into::into);
-                }
-                wait_unless_aborted(
-                    self.refresh(snapshot.binary, &key, incarnation),
-                    Some(signal),
-                )
-                .await
-            }
+        let (cached, epoch) = self.cached.borrow_mut().prepare(&key, read, now, |epoch| {
+            self.in_flight
+                .borrow()
+                .contains_key(&probe_key(epoch, &key))
+        });
+        if read != ListingRead::NativeConfirmation
+            && let Some(cached) = cached.as_ref().filter(|listing| listing.recent(now))
+        {
+            return cached.result.clone().map_err(Into::into);
         }
+        if read == ListingRead::Ordinary
+            && let Some(cached) = cached.filter(|listing| listing.can_revalidate(now))
+        {
+            drop(self.refresh(snapshot.binary, &key, epoch));
+            return cached.result.map_err(Into::into);
+        }
+        wait_unless_aborted(self.refresh(snapshot.binary, &key, epoch), Some(signal)).await
     }
 
-    fn refresh(
-        &self,
-        binary: String,
-        key: &str,
-        incarnation: u64,
-    ) -> SharedProbe<Vec<AgentModelOption>> {
-        let probe_key = probe_key(incarnation, key);
+    fn refresh(&self, binary: String, key: &str, epoch: u64) -> SharedProbe<Vec<AgentModelOption>> {
+        let probe_key = probe_key(epoch, key);
         let cached = self.cached.clone();
         let key = key.to_owned();
         let run_models = self.run_models.clone();
@@ -350,7 +338,7 @@ impl ModelListings {
                 let result = run_models(binary).await;
                 cached.borrow_mut().publish(
                     &key,
-                    incarnation,
+                    epoch,
                     Listing::from_refresh(&result, clock.now_ms()),
                 );
                 result

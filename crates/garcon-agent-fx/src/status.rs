@@ -155,7 +155,6 @@ impl CachedStatus {
 pub(crate) struct FxStatusSnapshot {
     pub binary: String,
     pub status: FxStatus,
-    pub generation: u64,
 }
 
 pub(crate) type RunFxStatus = dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<FxStatus>>;
@@ -208,7 +207,7 @@ impl FxProbes {
         }
     }
 
-    pub(crate) async fn version_checked_binary(
+    async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<String> {
@@ -268,7 +267,6 @@ impl FxProbes {
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(probe, signal).await?,
-            generation,
         })
     }
 
@@ -277,7 +275,6 @@ impl FxProbes {
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<FxStatusSnapshot> {
         let binary = self.version_checked_binary(signal).await?;
-        let generation = self.status_generation.get();
         let now = self.clock.now_ms();
         let cached = self
             .status_cache
@@ -289,22 +286,19 @@ impl FxProbes {
             return Ok(FxStatusSnapshot {
                 binary,
                 status: cached.status.clone(),
-                generation,
             });
         }
-        let refreshing = self.refresh_status(&binary, generation);
+        let refreshing = self.refresh_status(&binary, self.status_generation.get());
         if let Some(cached) = cached.filter(|cached| cached.can_revalidate(now)) {
             drop(refreshing);
             return Ok(FxStatusSnapshot {
                 binary,
                 status: cached.status,
-                generation,
             });
         }
         Ok(FxStatusSnapshot {
             binary,
             status: wait_unless_aborted(refreshing, signal).await?,
-            generation,
         })
     }
 }

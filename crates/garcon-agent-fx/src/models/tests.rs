@@ -9,8 +9,6 @@ use std::{
 #[cfg(unix)]
 use futures::FutureExt;
 #[cfg(unix)]
-use garcon_interface::host::AgentEnvironmentReader;
-#[cfg(unix)]
 use garcon_js::ManualClock;
 #[cfg(unix)]
 use tokio::{
@@ -51,7 +49,6 @@ struct Gated<T> {
     started: RefCell<Option<mpsc::UnboundedReceiver<usize>>>,
     hold: Rc<Cell<usize>>,
     releases: Rc<RefCell<VecDeque<HeldRelease<T>>>>,
-    arguments: Rc<RefCell<Vec<String>>>,
 }
 
 #[cfg(unix)]
@@ -90,15 +87,12 @@ fn gated_results<T: 'static>(values: Vec<ExecutorResult<T>>) -> (GatedRunner<T>,
     let releases = Rc::new(RefCell::new(VecDeque::new()));
     let values = Rc::new(RefCell::new(values.into_iter().collect::<VecDeque<_>>()));
     let hold = Rc::new(Cell::new(0usize));
-    let arguments = Rc::new(RefCell::new(Vec::new()));
     let runner = Rc::new({
         let calls = calls.clone();
         let releases = releases.clone();
         let values = values.clone();
         let hold = hold.clone();
-        let arguments = arguments.clone();
-        move |binary| {
-            arguments.borrow_mut().push(binary);
+        move |_| {
             let attempt = calls.replace(calls.get() + 1);
             let value = values.borrow_mut().pop_front().unwrap();
             let remaining = hold.get();
@@ -120,7 +114,6 @@ fn gated_results<T: 'static>(values: Vec<ExecutorResult<T>>) -> (GatedRunner<T>,
             started: RefCell::new(Some(receive)),
             hold,
             releases,
-            arguments,
         }),
     )
 }
@@ -191,53 +184,55 @@ fn cached(value: &str) -> Listing {
     }
 }
 
-fn select(cache: &mut ListingCache, key: &str, observed: u64, read: ListingRead) -> SelectOutcome {
-    cache.select(key, observed, read, 0, |_| false)
-}
-
-fn selected_models(outcome: SelectOutcome) -> (Option<Listing>, u64) {
-    let SelectOutcome::Selected {
-        cached,
-        incarnation,
-    } = outcome
-    else {
-        panic!("listing was unexpectedly superseded");
-    };
-    (cached, incarnation)
+fn prepare(cache: &mut ListingCache, key: &str, read: ListingRead) -> (Option<Listing>, u64) {
+    cache.prepare(key, read, 0, |_| false)
 }
 
 #[test]
-fn a_late_refresh_cannot_replace_or_clear_another_connections_listing() {
+fn distinct_keys_stay_isolated_and_lru_eviction_fences_stale_probes() {
     let mut cache = ListingCache::default();
-    let (cached_a, incarnation_a) =
-        selected_models(select(&mut cache, "a", 1, ListingRead::Ordinary));
+    let (cached_a, epoch_a) = prepare(&mut cache, "a", ListingRead::Ordinary);
     assert!(cached_a.is_none());
-    cache.publish("a", incarnation_a, Some(cached("old")));
-    let (_, incarnation_b) = selected_models(select(&mut cache, "b", 2, ListingRead::Strict));
-    cache.publish("b", incarnation_b, Some(cached("current")));
-    cache.publish("a", incarnation_a, Some(cached("late")));
-    cache.publish("a", incarnation_a, None);
-    let (current, _) = selected_models(select(&mut cache, "b", 2, ListingRead::Ordinary));
-    assert_eq!(current.unwrap().result.unwrap()[0].value, "current");
-    assert!(matches!(
-        select(&mut cache, "a", 1, ListingRead::Strict),
-        SelectOutcome::Superseded
-    ));
+    cache.publish("a", epoch_a, Some(cached("a-models")));
+    let (_, epoch_b) = prepare(&mut cache, "b", ListingRead::Strict);
+    cache.publish("b", epoch_b, Some(cached("b-models")));
+    let (current_a, _) = prepare(&mut cache, "a", ListingRead::Ordinary);
+    assert_eq!(current_a.unwrap().result.unwrap()[0].value, "a-models");
+    let (current_b, _) = prepare(&mut cache, "b", ListingRead::Ordinary);
+    assert_eq!(current_b.unwrap().result.unwrap()[0].value, "b-models");
+
+    let (_, epoch_c) = prepare(&mut cache, "c", ListingRead::Ordinary);
+    cache.publish("c", epoch_c, Some(cached("c-models")));
+    let (_, epoch_d) = prepare(&mut cache, "d", ListingRead::Ordinary);
+    cache.publish("d", epoch_d, Some(cached("d-models")));
+    let _ = prepare(&mut cache, "a", ListingRead::Ordinary);
+    let (_, epoch_e) = prepare(&mut cache, "e", ListingRead::Ordinary);
+    cache.publish("e", epoch_e, Some(cached("e-models")));
+    assert_eq!(cache.entries.len(), MAX_CACHED_KEYS);
+    assert!(cache.entries.contains_key("a"));
+    assert!(!cache.entries.contains_key("b"));
+    cache.publish("b", epoch_b, Some(cached("late-b")));
+    assert!(!cache.entries.contains_key("b"));
+
+    let (recreated_b, new_epoch_b) = prepare(&mut cache, "b", ListingRead::Ordinary);
+    assert!(recreated_b.is_none());
+    assert!(new_epoch_b > epoch_b);
+    cache.publish("b", epoch_b, Some(cached("stale-b")));
+    assert!(cache.entries.get("b").unwrap().listing.is_none());
 }
 
 #[test]
-fn native_confirmation_fences_the_previous_incarnation() {
+fn native_confirmation_fences_the_previous_epoch() {
     let mut cache = ListingCache::default();
-    let (_, ordinary) = selected_models(select(&mut cache, "a", 1, ListingRead::Ordinary));
+    let (_, ordinary) = prepare(&mut cache, "a", ListingRead::Ordinary);
     cache.publish("a", ordinary, Some(cached("old")));
-    let (_, confirmed) =
-        selected_models(select(&mut cache, "a", 2, ListingRead::NativeConfirmation));
-    assert_eq!(confirmed, ordinary + 1);
+    let (_, confirmed) = prepare(&mut cache, "a", ListingRead::NativeConfirmation);
+    assert!(confirmed > ordinary);
     cache.publish("a", ordinary, Some(cached("pre-confirmation")));
     cache.publish("a", ordinary, None);
     cache.publish("a", confirmed, Some(cached("confirmed")));
-    let (current, incarnation) = selected_models(select(&mut cache, "a", 2, ListingRead::Strict));
-    assert_eq!(incarnation, confirmed);
+    let (current, epoch) = prepare(&mut cache, "a", ListingRead::Strict);
+    assert_eq!(epoch, confirmed);
     assert_eq!(current.unwrap().result.unwrap()[0].value, "confirmed");
 }
 
@@ -577,7 +572,7 @@ async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn stale_key_switch_cannot_evict_the_current_cached_key() {
+async fn overlapping_status_for_another_key_keeps_current_key_cached() {
     LocalSet::new()
         .run_until(async {
             let Fixture {
@@ -619,72 +614,16 @@ async fn stale_key_switch_cannot_evict_the_current_cached_key() {
                 listings.list(&CancellationToken::new()).await.unwrap()[0].value,
                 "b-cached"
             );
-            assert_eq!(
-                listings.cached.borrow().key,
-                listing_key(&binary, &test_status("b")).unwrap()
-            );
+            let key_b = listing_key(&binary, &test_status("b")).unwrap();
+            let cached_b = listings
+                .cached
+                .borrow()
+                .entries
+                .get(&key_b)
+                .and_then(|entry| entry.listing.clone())
+                .unwrap();
+            assert_eq!(cached_b.result.unwrap()[0].value, "b-cached");
             assert_eq!(models.calls.get(), 2);
-        })
-        .await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_key_bounce_starts_a_new_probe_instead_of_joining_the_old_key() {
-    LocalSet::new()
-        .run_until(async {
-            let Fixture {
-                listings,
-                models,
-                binary,
-                _directory,
-                ..
-            } = fixture(
-                vec![test_status("a"), test_status("b"), test_status("a")],
-                vec![
-                    vec![model("a-old", "A old", None)],
-                    vec![model("b", "B", None)],
-                    vec![model("a-current", "A current", None)],
-                ],
-            );
-            let listings = Rc::new(listings);
-            models.hold_next();
-            let old = tokio::task::spawn_local({
-                let listings = listings.clone();
-                async move { listings.list(&CancellationToken::new()).await }
-            });
-            models.started().await;
-            assert_eq!(
-                listings
-                    .list_strict(&CancellationToken::new(), false)
-                    .await
-                    .unwrap()[0]
-                    .value,
-                "b"
-            );
-            assert_eq!(
-                listings
-                    .list_strict(&CancellationToken::new(), false)
-                    .await
-                    .unwrap()[0]
-                    .value,
-                "a-current"
-            );
-            assert_eq!(models.calls.get(), 3);
-            let key_a = listing_key(&binary, &test_status("a")).unwrap();
-            assert!(
-                listings
-                    .in_flight
-                    .borrow()
-                    .contains_key(&probe_key(1, &key_a))
-            );
-            models.release_next();
-            assert_eq!(old.await.unwrap().unwrap()[0].value, "a-old");
-            assert_eq!(
-                listings.list(&CancellationToken::new()).await.unwrap()[0].value,
-                "a-current"
-            );
-            assert_eq!(models.calls.get(), 3);
         })
         .await;
 }
@@ -700,6 +639,7 @@ async fn background_swr_settles_before_strict(background_fails: bool) {
         listings,
         models,
         clock,
+        binary,
         _directory,
         ..
     } = fixture_with_results(
@@ -742,7 +682,14 @@ async fn background_swr_settles_before_strict(background_fails: bool) {
     } else {
         assert_eq!(background_result.unwrap()[0].value, "pre-confirmation");
     }
-    let cached = listings.cached.borrow().listing.clone().unwrap();
+    let key = listing_key(&binary, &test_status("same")).unwrap();
+    let cached = listings
+        .cached
+        .borrow()
+        .entries
+        .get(&key)
+        .and_then(|entry| entry.listing.clone())
+        .unwrap();
     assert_eq!(cached.result.unwrap()[0].value, "old");
     models.release_next();
     assert_eq!(strict.await.unwrap().unwrap()[0].value, "fresh");
@@ -755,7 +702,7 @@ async fn background_swr_settles_before_strict(background_fails: bool) {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn background_success_or_failure_cannot_publish_over_a_strict_incarnation() {
+async fn background_success_or_failure_cannot_publish_over_a_strict_epoch() {
     LocalSet::new()
         .run_until(async {
             for background_fails in [false, true] {
@@ -826,114 +773,6 @@ async fn cold_read_at_max_stale_joins_the_background_probe_started_before_the_bo
                 "fresh"
             );
         })
-        .await;
-}
-
-#[cfg(unix)]
-struct BinaryEnvironment(Rc<RefCell<String>>);
-
-#[cfg(unix)]
-impl AgentEnvironmentReader for BinaryEnvironment {
-    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
-        Ok((name == FX_BINARY_VARIABLE).then(|| self.0.borrow().clone()))
-    }
-}
-
-#[cfg(unix)]
-struct SwitchFixture {
-    listings: Rc<ModelListings>,
-    status: Rc<Gated<FxStatus>>,
-    models: Rc<Gated<Vec<AgentModelOption>>>,
-    selected_binary: Rc<RefCell<String>>,
-    second_binary: String,
-    _directory: tempfile::TempDir,
-}
-
-#[cfg(unix)]
-fn switch_fixture() -> SwitchFixture {
-    let directory = tempfile::tempdir().unwrap();
-    let first_binary = directory.path().join("fx-a");
-    let second_binary = directory.path().join("fx-b");
-    write_binary(&first_binary);
-    write_binary(&second_binary);
-    let selected_binary = Rc::new(RefCell::new(first_binary.to_string_lossy().into_owned()));
-    let environment = Rc::new(BinaryEnvironment(selected_binary.clone()));
-    let clock = Rc::new(ManualClock::new(0));
-    let (status_runner, status) = gated(vec![test_status("old"), test_status("new")]);
-    let probes = Rc::new(FxProbes::with_status_runner_and_clock(
-        FxConfig::new(environment),
-        status_runner,
-        clock.clone(),
-    ));
-    let (model_runner, models) = gated(vec![
-        vec![model("b-cached", "B cached", None)],
-        vec![model("b-rerun", "B rerun", None)],
-    ]);
-    SwitchFixture {
-        listings: Rc::new(ModelListings::with_models_and_clock(
-            probes,
-            model_runner,
-            clock,
-        )),
-        status,
-        models,
-        selected_binary,
-        second_binary: second_binary.to_string_lossy().into_owned(),
-        _directory: directory,
-    }
-}
-
-#[cfg(unix)]
-async fn superseded_read_re_resolves_the_current_binary(strict: bool) {
-    let SwitchFixture {
-        listings,
-        status,
-        models,
-        selected_binary,
-        second_binary,
-        _directory,
-    } = switch_fixture();
-    status.hold_next();
-    let older = tokio::task::spawn_local({
-        let listings = listings.clone();
-        async move { read_models(&listings, &CancellationToken::new(), strict).await }
-    });
-    status.started().await;
-    *selected_binary.borrow_mut() = second_binary.clone();
-    assert_eq!(
-        listings
-            .list_strict(&CancellationToken::new(), false)
-            .await
-            .unwrap()[0]
-            .value,
-        "b-cached"
-    );
-    status.release_next();
-    assert_eq!(older.await.unwrap().unwrap()[0].value, "b-rerun");
-    assert_eq!(
-        *models.arguments.borrow(),
-        [second_binary.clone(), second_binary]
-    );
-    assert_eq!(
-        listings.list(&CancellationToken::new()).await.unwrap()[0].value,
-        "b-cached"
-    );
-    assert_eq!(models.calls.get(), 2);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn superseded_ordinary_read_re_resolves_the_current_binary() {
-    LocalSet::new()
-        .run_until(superseded_read_re_resolves_the_current_binary(false))
-        .await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn superseded_strict_read_re_resolves_the_current_binary() {
-    LocalSet::new()
-        .run_until(superseded_read_re_resolves_the_current_binary(true))
         .await;
 }
 
@@ -1036,7 +875,7 @@ fn maps_only_the_effort_ladder() {
             Some(effort)
         );
     }
-    for effort in ["auto", "none", "minimal", "instant", "ultra", "High", ""] {
-        assert_eq!(thinking_mode(effort), None, "{effort}");
+    for ignored in ["", "none", "auto", "instant", "HIGH"] {
+        assert_eq!(thinking_mode(ignored), None, "{ignored}");
     }
 }
