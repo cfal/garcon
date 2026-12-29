@@ -28,6 +28,7 @@ import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixture
 import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import type { ChatListResponse } from '$shared/chat-list';
 import { COLD_START_SOCKET_WAIT_MS } from '$lib/chat/sessions/chat-list-fetch-coordinator.js';
+import { afterMicrotasks, abortablePendingRead } from '$lib/chat/transcript/__tests__/snapshot-test-helpers.js';
 
 const TS = '2024-01-01T00:00:00.000Z';
 
@@ -194,18 +195,6 @@ async function flushUntil(predicate: () => boolean): Promise<void> {
 	throw new Error('Condition was not reached');
 }
 
-function afterMicrotasks(count: number, action: () => void): void {
-	const advance = () => {
-		if (count <= 1) {
-			action();
-			return;
-		}
-		count -= 1;
-		queueMicrotask(advance);
-	};
-	queueMicrotask(advance);
-}
-
 function createReconnectDeps(
 	options: {
 		selectedChatId?: string | null;
@@ -223,15 +212,15 @@ function createReconnectDeps(
 		loadStatus: 'idle' as 'idle' | 'error',
 		transcriptViewId: selectedCursor.transcriptViewId,
 		errorEpoch: 0,
-		captureReconnectReplayError: vi.fn((): { transcriptViewId: string; errorEpoch: number } | null => null),
+		captureReconnectReplayError: vi.fn((): (() => boolean) | null => null),
 		clearReconnectReplayError: vi.fn((_transcriptViewId: string, _errorEpoch: number) => false),
 	};
 	renderedTranscript.captureReconnectReplayError.mockImplementation(() =>
 		renderedTranscript.loadStatus === 'error'
-			? {
-					transcriptViewId: renderedTranscript.transcriptViewId,
-					errorEpoch: renderedTranscript.errorEpoch,
-				}
+			? () => renderedTranscript.clearReconnectReplayError(
+					renderedTranscript.transcriptViewId,
+					renderedTranscript.errorEpoch,
+				)
 			: null,
 	);
 	const renderedPanel = { transcript: renderedTranscript };
@@ -330,12 +319,13 @@ function createReconnectDeps(
 		},
 		visibleChatIds: vi.fn(() => (sessions.selectedChatId ? [sessions.selectedChatId] : [])),
 		visibleErroredChatIds: vi.fn(() =>
-			renderedTranscript.loadStatus === 'error' && sessions.selectedChatId
+			renderedTranscript.loadStatus === 'error'
+				&& sessions.selectedChatId
+				&& !replayTokens.has(sessions.selectedChatId)
 				? [sessions.selectedChatId]
 				: [],
 		),
 		panelsForChat: vi.fn((chatId: string) => (chatId === sessions.selectedChatId ? [renderedPanel] : [])),
-		hasReconnectReplay: vi.fn((chatId: string) => replayTokens.has(chatId)),
 		hasInactiveWindow: vi.fn((_chatId: string) => false),
 		discardFullscreenHiddenPanels: vi.fn(),
 		clearResendExclusionsAfterRestart: vi.fn(),
@@ -451,7 +441,6 @@ function clearConnectionCalls(deps: ReturnType<typeof createReconnectDeps>): voi
 		deps.panels.visibleChatIds,
 		deps.panels.visibleErroredChatIds,
 		deps.panels.panelsForChat,
-		deps.panels.hasReconnectReplay,
 		deps.panels.hasInactiveWindow,
 		deps.panels.markChatStale,
 		deps.panels.transcriptCache.markValidated,
@@ -523,35 +512,33 @@ function snapshotRecoveryFixture(messageCount: number) {
 	return { cache, panels, descriptor, messages, page };
 }
 
+function withSnapshotRecovery(messageCount: number) {
+	const fixture = snapshotRecoveryFixture(messageCount);
+	fixture.cache.replaceFromPage('chat-1', fixture.page(messageCount));
+	return fixture;
+}
+
+function windowDescriptor(chatId: string, surface: `window-${string}`): ConversationPanelDescriptor {
+	return {
+		surfaceId: `chat-view:${surface}`,
+		chatId,
+		presentation: surface,
+		windowId: surface,
+		snapshotAdmission: 'admitted',
+	};
+}
+
+function failTranscript(
+	transcript: { beginSnapshotLoad(): number; failSnapshotLoad(chatId: string, epoch: number, message: string, replayClearable: boolean): boolean },
+	chatId: string,
+	message = 'transient failure',
+	replayClearable = true,
+): void {
+	const epoch = transcript.beginSnapshotLoad();
+	transcript.failSnapshotLoad(chatId, epoch, message, replayClearable);
+}
+
 describe('ChatReconnectCoordinator', () => {
-	it.each([
-		{ name: 'zero-delta', messages: [] },
-		{ name: 'non-empty', messages: [messageJson(3, 'replayed row')] },
-	])('clears a captured transient panel error after validated $name replay', async ({ messages }) => {
-		const deps = createReconnectDeps({
-			subscribeResponses: {
-				'chat-1': deltaResponse('chat-1', 'generation-selected', messages),
-			},
-		});
-		deps.renderedTranscript.loadStatus = 'error';
-		deps.renderedTranscript.errorEpoch = 7;
-		deps.renderedTranscript.clearReconnectReplayError.mockImplementation((viewId, errorEpoch) => {
-			if (viewId !== deps.renderedTranscript.transcriptViewId || errorEpoch !== deps.renderedTranscript.errorEpoch) {
-				return false;
-			}
-			deps.renderedTranscript.loadStatus = 'idle';
-			return true;
-		});
-
-		await reconnectAfterFirstConnection(deps);
-
-		expect(deps.renderedTranscript.clearReconnectReplayError).toHaveBeenCalledExactlyOnceWith(
-			'generation-selected',
-			7,
-		);
-		expect(deps.renderedTranscript.loadStatus).toBe('idle');
-	});
-
 	it('runs one replacement read after an aborted snapshot and gapped replay', async () => {
 		localStorage.clear();
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
@@ -681,8 +668,9 @@ describe('ChatReconnectCoordinator', () => {
 			await coordinator.handleConnectionState(false);
 			const reconnect = coordinator.handleConnectionState(true);
 
-			const [outcome] = await Promise.allSettled([pending, reconnect]);
+			const [outcome, reconnectOutcome] = await Promise.allSettled([pending, reconnect]);
 
+			expect(reconnectOutcome.status).toBe('fulfilled');
 			if (outcome.status === 'rejected') expect(outcome.reason).toEqual(new Error('HTTP retry failed'));
 			else expect(outcome.value).toBe(true);
 			expect(read).toHaveBeenCalledTimes(3);
@@ -720,19 +708,8 @@ describe('ChatReconnectCoordinator', () => {
 				transcript.transcriptViewId = 'stale-view';
 			});
 		}
-		let reads = 0;
-		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => {
-			reads += 1;
-			if (reads > 1) return Promise.resolve(page(1));
-			return new Promise<never>((_resolve, reject) => {
-				const signal = options?.signal;
-				if (!signal) {
-					reject(new Error('Expected an attempt signal'));
-					return;
-				}
-				signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-			});
-		});
+		const pendingRead = abortablePendingRead(page(1));
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation((_request, options) => pendingRead(options));
 		const deps = createReconnectDeps({
 			subscribeResponses: {
 				'chat-1': deltaResponse('chat-1', 'generation-selected', [], 1),
@@ -898,13 +875,9 @@ describe('ChatReconnectCoordinator', () => {
 			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
 			const failedEpoch = transcript.beginSnapshotLoad();
 			transcript.failSnapshotLoad('chat-1', failedEpoch, 'transient read failure', true);
-			const errorEpoch = transcript.errorEpoch;
 			const pending = panels.loadChatSnapshot('chat-1');
 			expect(transcript.loadStatus).toBe('loading');
-			expect(transcript.captureReconnectReplayError()).toEqual({
-				transcriptViewId: 'generation-selected',
-				errorEpoch,
-			});
+			expect(transcript.captureReconnectReplayError()).toBeTypeOf('function');
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			const reconnect = coordinator.handleConnectionState(true);
@@ -940,7 +913,6 @@ describe('ChatReconnectCoordinator', () => {
 			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
 			read.mockRejectedValueOnce(new DOMException('first', 'TimeoutError'));
 			await expect(transcript.loadMessages('chat-1')).rejects.toMatchObject({ name: 'TimeoutError' });
-			const capturedEpoch = transcript.errorEpoch;
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			const reconnect = coordinator.handleConnectionState(true);
@@ -948,12 +920,10 @@ describe('ChatReconnectCoordinator', () => {
 				'type' in request && request.type === 'chat-subscribe'));
 			read.mockRejectedValueOnce(new DOMException('second', 'NetworkError'));
 			await expect(transcript.loadMessages('chat-1')).rejects.toMatchObject({ name: 'NetworkError' });
-			expect(transcript.errorEpoch).toBeGreaterThan(capturedEpoch);
 			replay.resolve(deltaResponse('chat-1', 'generation-selected', [], 1));
 
 			await reconnect;
 
-			expect(transcript.errorEpoch).toBeGreaterThan(capturedEpoch);
 			expect(transcript.loadStatus).toBe('error');
 			expect(transcript.loadError).toBe('The connection was interrupted. Please try again.');
 		} finally {
@@ -985,16 +955,14 @@ describe('ChatReconnectCoordinator', () => {
 			const transcript = panels.panel(descriptor.surfaceId)!.transcript;
 			const failedEpoch = transcript.beginSnapshotLoad();
 			transcript.failSnapshotLoad('chat-1', failedEpoch, 'transient read failure', true);
-			const errorEpoch = transcript.errorEpoch;
 			const clearError = vi.spyOn(transcript, 'clearReconnectReplayError');
 			await coordinator.handleConnectionState(true);
 			await coordinator.handleConnectionState(false);
 			await coordinator.handleConnectionState(true);
 
-			expect(clearError).toHaveBeenCalledExactlyOnceWith('generation-selected', errorEpoch);
+			expect(clearError).toHaveBeenCalledExactlyOnceWith('generation-selected', expect.any(Number));
 			expect(transcript.loadStatus).toBe('loaded');
 			expect(transcript.loadError).toBeNull();
-			expect(transcript.errorEpoch).toBe(errorEpoch);
 			expect(cache.readAppliedCursor('chat-1')?.stale).toBe(false);
 			expect(read).toHaveBeenCalledOnce();
 		} finally {
@@ -1049,6 +1017,31 @@ describe('ChatReconnectCoordinator', () => {
 		}
 	});
 
+	it('recovers a newly failed chat while another foreground retry is held', async () => {
+		const { cache, panels, descriptor } = withSnapshotRecovery(1);
+		const second = windowDescriptor('chat-b', 'window-two');
+		cache.replace('chat-b', 'generation-b', [{ ordinal: 1, message: new AssistantMessage(TS, 'B') }], 1, null);
+		panels.reconcile([descriptor, second]);
+		failTranscript(panels.panel(descriptor.surfaceId)!.transcript, 'chat-1');
+		const held = Promise.withResolvers<boolean>();
+		const load = vi.spyOn(panels, 'loadChatSnapshot').mockImplementation(chatId =>
+			chatId === 'chat-1' ? held.promise : Promise.resolve(true),
+		);
+		const coordinator = new ChatReconnectCoordinator({ ...createReconnectDeps(), panels });
+		const first = coordinator.recoverVisibleErroredPanels();
+		failTranscript(panels.panel(second.surfaceId)!.transcript, 'chat-b');
+
+		const secondRecovery = coordinator.recoverVisibleErroredPanels();
+		await secondRecovery;
+
+		expect(load).toHaveBeenCalledWith('chat-b', { force: true });
+		expect(load.mock.calls.filter(([chatId]) => chatId === 'chat-1')).toHaveLength(1);
+		held.resolve(true);
+		await first;
+		panels.destroy();
+		cache.flush();
+	});
+
 	it('coalesces foreground recovery once per unique errored chat without a socket drop', async () => {
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
 		cache.replaceFromPage('chat-1', page(1));
@@ -1087,38 +1080,6 @@ describe('ChatReconnectCoordinator', () => {
 		expect(deps.renderedTranscript.clearReconnectReplayError).not.toHaveBeenCalled();
 		expect(deps.renderedTranscript.loadStatus).toBe('error');
 		expect(deps.panels.loadChatSnapshot).toHaveBeenCalledWith('chat-1', { force: true });
-	});
-
-	it('does not clear a newer error epoch after the captured replay settles', async () => {
-		const replay = Promise.withResolvers<Record<string, unknown>>();
-		const deps = createReconnectDeps();
-		deps.sendRequest.mockImplementation(async request => {
-			if ('type' in request && request.type === 'chat-subscribe') return replay.promise;
-			return reconnectStateResponse();
-		});
-		deps.renderedTranscript.loadStatus = 'error';
-		deps.renderedTranscript.errorEpoch = 4;
-		deps.renderedTranscript.clearReconnectReplayError.mockImplementation((viewId, errorEpoch) => {
-			return viewId === deps.renderedTranscript.transcriptViewId
-				&& errorEpoch === deps.renderedTranscript.errorEpoch;
-		});
-		const coordinator = new ChatReconnectCoordinator(deps);
-		await coordinator.handleConnectionState(true);
-		clearConnectionCalls(deps);
-		await coordinator.handleConnectionState(false);
-		const reconnect = coordinator.handleConnectionState(true);
-		await flushUntil(() => deps.sendRequest.mock.calls.some(([request]) =>
-			'type' in request && request.type === 'chat-subscribe'));
-		deps.renderedTranscript.errorEpoch = 5;
-		replay.resolve(deltaResponse('chat-1', 'generation-selected'));
-
-		await reconnect;
-
-		expect(deps.renderedTranscript.clearReconnectReplayError).toHaveBeenCalledExactlyOnceWith(
-			'generation-selected',
-			4,
-		);
-		expect(deps.renderedTranscript.loadStatus).toBe('error');
 	});
 
 	it.each([

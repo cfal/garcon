@@ -14,7 +14,6 @@ export class ForegroundRecoveryCoordinator {
 	#supersedeStartedBefore = 0;
 	#pending: Promise<void> | null = null;
 	#transcriptRecovery: (() => Promise<void>) | null = null;
-	#transcriptPending: Promise<void> | null = null;
 
 	constructor(private readonly dependencies: RecoveryDependencies) {}
 
@@ -48,17 +47,8 @@ export class ForegroundRecoveryCoordinator {
 	}
 
 	recover(): Promise<void> {
-		if (this.dependencies.canRecover()) this.#recoverTranscript();
+		if (this.dependencies.canRecover()) void this.#transcriptRecovery?.().catch(() => {});
 		return this.#recoverRequests();
-	}
-
-	#recoverTranscript(): void {
-		const recover = this.#transcriptRecovery;
-		if (!recover || this.#transcriptPending) return;
-		const pending = recover().finally(() => {
-			if (this.#transcriptPending === pending) this.#transcriptPending = null;
-		});
-		this.#transcriptPending = pending;
 	}
 
 	#recoverRequests(): Promise<void> {
@@ -82,6 +72,5 @@ export class ForegroundRecoveryCoordinator {
 	dispose(): void {
 		this.#pending = null;
 		this.#transcriptRecovery = null;
-		this.#transcriptPending = null;
 	}
 }

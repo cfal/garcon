@@ -92,22 +92,25 @@ export interface SharedTranscriptCommit {
 	readonly outcome: Extract<ChatTranscriptApplyResult, { status: 'applied' }>;
 }
 
-export interface TranscriptReplayErrorCapture {
-	readonly transcriptViewId: string;
-	readonly errorEpoch: number;
+interface SnapshotSettledState {
+	loadStatus: ChatLoadStatus;
+	loadError: string | null;
+	replayClearable: boolean;
 }
+
+type TranscriptCommitBuffer =
+	| {
+			owner: 'snapshot';
+			chatId: string | null;
+			settled: SnapshotSettledState;
+			batches: TranscriptAppendBatch[];
+	  }
+	| { owner: number; batches: TranscriptAppendBatch[] };
 
 export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	readonly transcriptCache: ChatTranscriptCache;
 	pagingRevision = $state(0);
-	#commitBuffer: { owner: 'snapshot' | number; batches: TranscriptAppendBatch[] } | null = null;
-	#settledSnapshotState: {
-		loadStatus: ChatLoadStatus;
-		loadError: string | null;
-		errorEpoch: number;
-		replayClearable: boolean;
-	} | null = null;
-	#snapshotChatId: string | null = null;
+	#commitBuffer: TranscriptCommitBuffer | null = null;
 	#loadErrorReplayClearable = false;
 	#errorEpoch = 0;
 	#loadEpoch = 0;
@@ -350,16 +353,15 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 
 	beginSnapshotLoad(chatId = this.activeChatId): number {
 		const epoch = this.#beginLoadEpoch();
-		if (this.#commitBuffer?.owner !== 'snapshot') {
-			this.#settledSnapshotState = {
-				loadStatus: this.loadStatus,
-				loadError: this.loadError,
-				errorEpoch: this.#errorEpoch,
-				replayClearable: this.#loadErrorReplayClearable,
-			};
-		}
-		this.#snapshotChatId = chatId;
-		this.#commitBuffer = { owner: 'snapshot', batches: this.#commitBuffer?.batches ?? [] };
+		const settled = this.#commitBuffer?.owner === 'snapshot'
+			? this.#commitBuffer.settled
+			: {
+					loadStatus: this.loadStatus,
+					loadError: this.loadError,
+					replayClearable: this.#loadErrorReplayClearable,
+				};
+		const batches = this.#commitBuffer?.batches ?? [];
+		this.#commitBuffer = { owner: 'snapshot', chatId, settled, batches };
 		this.isLoadingMessages = true;
 		this.loadStatus = 'loading';
 		this.loadError = null;
@@ -369,27 +371,13 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 
 	abortSnapshotLoad(epoch: number): void {
 		if (epoch !== this.#loadEpoch) return;
-		const chatId = this.#snapshotChatId ?? this.activeChatId;
-		const settled = this.#settledSnapshotState;
-		const buffered = this.#takeBufferedBatches();
-		this.#settledSnapshotState = null;
-		this.#snapshotChatId = null;
-		this.isLoadingMessages = false;
-		if (settled) {
+		if (this.#commitBuffer?.owner === 'snapshot') {
+			const { settled } = this.#commitBuffer;
 			this.loadStatus = settled.loadStatus;
 			this.loadError = settled.loadError;
 			this.#loadErrorReplayClearable = settled.replayClearable;
 		}
-		if (!chatId) return;
-		const cached = this.transcriptCache.readAppliedCursor(chatId);
-		const supersedesPanel = cached && !cached.stale && (
-			(this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId)
-			|| buffered.some(batch => batch.transcriptViewId !== cached.transcriptViewId)
-		);
-		if (supersedesPanel) return;
-		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
-			this.transcriptCache.markStale(chatId);
-		}
+		this.#drainSnapshotLoad(epoch);
 	}
 
 	failSnapshotLoad(
@@ -398,7 +386,12 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		message: string,
 		replayClearable: boolean,
 	): boolean {
-		if (!this.#finishFailedSnapshotLoad(chatId, epoch)) return false;
+		if (epoch !== this.#loadEpoch) return false;
+		if (this.activeChatId && this.activeChatId !== chatId) {
+			this.abortSnapshotLoad(epoch);
+			return false;
+		}
+		this.#drainSnapshotLoad(epoch);
 		this.#errorEpoch += 1;
 		this.loadStatus = 'error';
 		this.loadError = message;
@@ -406,23 +399,20 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		return true;
 	}
 
-	get errorEpoch(): number {
-		return this.#errorEpoch;
-	}
-
-	captureReconnectReplayError(): TranscriptReplayErrorCapture | null {
+	captureReconnectReplayError(): (() => boolean) | null {
 		if (this.historyState.kind !== 'complete') return null;
 		if (this.loadStatus === 'error' && this.#loadErrorReplayClearable) {
-			return { transcriptViewId: this.transcriptViewId, errorEpoch: this.#errorEpoch };
+			const transcriptViewId = this.transcriptViewId;
+			const errorEpoch = this.#errorEpoch;
+			return () => this.clearReconnectReplayError(transcriptViewId, errorEpoch);
 		}
-		const settled = this.#settledSnapshotState;
-		if (
-			this.isLoadingMessages
-			&& this.#commitBuffer?.owner === 'snapshot'
-			&& settled?.loadStatus === 'error'
-			&& settled.replayClearable
-		) {
-			return { transcriptViewId: this.transcriptViewId, errorEpoch: settled.errorEpoch };
+		if (this.isLoadingMessages && this.#commitBuffer?.owner === 'snapshot') {
+			const { settled } = this.#commitBuffer;
+			if (settled.loadStatus === 'error' && settled.replayClearable) {
+				const transcriptViewId = this.transcriptViewId;
+				const errorEpoch = this.#errorEpoch;
+				return () => this.clearReconnectReplayError(transcriptViewId, errorEpoch);
+			}
 		}
 		return null;
 	}
@@ -454,19 +444,21 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 			&& cursor.lastOrdinal === this.lastOrdinal;
 	}
 
-	#finishFailedSnapshotLoad(chatId: string, epoch: number): boolean {
+	#drainSnapshotLoad(epoch: number): boolean {
 		if (epoch !== this.#loadEpoch) return false;
-		if (this.activeChatId && this.activeChatId !== chatId) {
-			this.abortSnapshotLoad(epoch);
-			return false;
-		}
-
-		const buffered = this.#takeBufferedBatches();
-		this.#settledSnapshotState = null;
-		this.#snapshotChatId = null;
+		const buffer = this.#commitBuffer;
+		this.#commitBuffer = null;
 		this.isLoadingMessages = false;
-		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
-			this.transcriptCache.markStale(chatId);
+		if (buffer?.owner !== 'snapshot' || !buffer.chatId) return buffer?.owner === 'snapshot';
+		const cached = this.transcriptCache.readAppliedCursor(buffer.chatId);
+		let batches = buffer.batches;
+		if (cached && !cached.stale) {
+			if (this.transcriptViewId !== '' && cached.transcriptViewId !== this.transcriptViewId) return true;
+			batches = batches.filter(batch => batch.transcriptViewId === cached.transcriptViewId);
+			if (buffer.batches.length > 0 && batches.length === 0) return true;
+		}
+		if (this.#replayBufferedBatches(buffer.chatId, batches) !== 'applied') {
+			this.transcriptCache.markStale(buffer.chatId);
 		}
 		return true;
 	}
@@ -514,13 +506,22 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
 
+		const snapshotContinuation = this.#commitBuffer?.owner === 'snapshot'
+			? { chatId: this.#commitBuffer.chatId, settled: this.#commitBuffer.settled }
+			: null;
 		const buffered = this.#takeBufferedBatches();
+		const restoreSnapshotContinuation = () => {
+			if (snapshotContinuation) {
+				this.#commitBuffer = { owner: 'snapshot', ...snapshotContinuation, batches: [] };
+			}
+		};
 		const hasBufferedGenerationChange = buffered.some(
 			(batch) => batch.transcriptViewId !== page.transcriptViewId,
 		);
 		if (hasBufferedGenerationChange) {
 			this.#invalidatePageLoad();
 			this.isLoadingMessages = false;
+			restoreSnapshotContinuation();
 			return 'view-changed';
 		}
 
@@ -544,11 +545,9 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.#loadErrorReplayClearable = false;
 		this.isLoadingMessages = false;
 		const result = this.#replayBufferedBatches(chatId, buffered);
-		if (result === 'applied') {
-			this.#settledSnapshotState = null;
-			this.#snapshotChatId = null;
-		} else {
+		if (result !== 'applied') {
 			this.transcriptCache.markStale(chatId);
+			restoreSnapshotContinuation();
 		}
 		return result;
 	}
@@ -621,17 +620,8 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 
 	regroup(chatId: string, enabled: boolean): void {
 		this.combineMessages = enabled;
+		if (this.#commitBuffer?.owner === 'snapshot') this.abortSnapshotLoad(this.#loadEpoch);
 		this.#loadEpoch += 1;
-		if (this.#commitBuffer?.owner === 'snapshot') {
-			const buffered = this.#takeBufferedBatches();
-			this.#settledSnapshotState = null;
-			this.#snapshotChatId = null;
-			this.isLoadingMessages = false;
-			this.loadStatus = this.transcriptViewId ? 'loaded' : 'idle';
-			if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
-				this.transcriptCache.markStale(chatId);
-			}
-		}
 		this.#invalidatePageLoad();
 		this.invalidatePendingWindowNavigation();
 		this.windowRevision += 1;
@@ -663,8 +653,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.#windowNavigationEpoch += 1;
 		this.#pageLoader.suspend();
 		const buffered = this.#takeBufferedBatches();
-		this.#settledSnapshotState = null;
-		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
 		for (const batch of buffered) {
 			if (batch.transcriptViewId !== this.transcriptViewId) return false;
@@ -698,8 +686,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState {
 		this.#loadEpoch += 1;
 		this.#windowNavigationEpoch += 1;
 		this.#commitBuffer = null;
-		this.#settledSnapshotState = null;
-		this.#snapshotChatId = null;
 		this.isLoadingMessages = false;
 	}
 

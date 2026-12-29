@@ -46,7 +46,7 @@ it('runs registered transcript recovery on pageshow without adding socket recove
 	expect(recoverTranscript).toHaveBeenCalledOnce();
 });
 
-it('fires immediately on visibility, coalesces in flight, and starts again after settlement', async () => {
+it('fires immediately on visibility and starts again after settlement', async () => {
 	const first = Promise.withResolvers<void>();
 	const { recovery, inventory } = fixture();
 	const recoverTranscript = vi.fn()
@@ -57,9 +57,6 @@ it('fires immediately on visibility, coalesces in flight, and starts again after
 
 	recovery.visibilityChanged(false);
 
-	expect(recoverTranscript).toHaveBeenCalledOnce();
-	void recovery.recover();
-	void recovery.recover();
 	expect(recoverTranscript).toHaveBeenCalledOnce();
 	first.resolve();
 	await first.promise;

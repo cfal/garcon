@@ -123,7 +123,6 @@ async function readPage(request: PageRequest, options: Demand): Promise<
 	} catch (error) {
 		if (options.signal?.aborted) throw error;
 		if (anchored && !options.isCurrent()) return { kind: 'invalidated' };
-		if (!options.isCurrent()) throw error;
 		if (error instanceof ApiError) {
 			if (error.errorCode === 'STALE_TRANSCRIPT_VIEW') return { kind: 'view-changed' };
 			if (anchored && error.errorCode === 'TRANSCRIPT_CURSOR_AHEAD') {
