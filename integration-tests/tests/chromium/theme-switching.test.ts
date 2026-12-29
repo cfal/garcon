@@ -124,7 +124,7 @@ describe("theme switching", () => {
         themeId: "colorblind-dark",
         dark: true,
         colorScheme: "dark",
-        themeColor: "#0c1117",
+        themeColor: "#1a1a1a",
       });
       await page.emulateMedia({ colorScheme: "light" });
       expect((await rootThemeProjection(page)).themeId).toBe("colorblind-dark");

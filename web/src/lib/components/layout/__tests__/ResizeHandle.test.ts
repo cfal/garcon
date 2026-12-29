@@ -19,6 +19,8 @@ describe('ResizeHandle', () => {
 		const separator = screen.getByRole('separator') as HTMLElement;
 		separator.setPointerCapture = vi.fn();
 		expect(separator.parentElement?.classList).toContain(positionClass);
+		expect(separator.classList).toContain('pointer-coarse:w-4');
+		expect(separator.classList).toContain('pointer-coarse:-' + edge + '-2');
 
 		await fireEvent.pointerDown(separator, { pointerId: 4, clientX: 500, isPrimary: true });
 		await fireEvent.pointerMove(separator, { pointerId: 4, clientX: 550 });
@@ -118,9 +120,7 @@ describe('ResizeHandle', () => {
 		expect(separator.parentElement?.classList).toContain('z-50');
 		expect(separator.classList).toContain('w-2');
 		expect(separator.classList).toContain('end-0');
-		expect(separator.classList).toContain('any-pointer-coarse:w-6');
-		expect(separator.classList).toContain('any-pointer-coarse:-end-3');
-		expect(separator.classList).toContain('any-pointer-coarse:top-10');
+		expect(separator.classList).toContain('pointer-coarse:top-10');
 		expect(separator.classList).not.toContain('-left-2');
 
 		document.body.style.userSelect = 'text';

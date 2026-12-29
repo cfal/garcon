@@ -22,7 +22,7 @@
 		chatItemLayout?: ChatItemLayout;
 		titlePrefix?: Snippet;
 		titleBadge?: Snippet;
-		hasDesktopOverlayMenu?: boolean;
+		desktopOverlayStatusClass?: string;
 		onTagClick?: (tag: string) => void;
 		onManageTags?: () => void;
 	}
@@ -39,7 +39,7 @@
 		chatItemLayout = 'detailed',
 		titlePrefix,
 		titleBadge,
-		hasDesktopOverlayMenu = false,
+		desktopOverlayStatusClass,
 		onTagClick,
 		onManageTags,
 	}: ChatSummaryProps = $props();
@@ -74,13 +74,7 @@
 			isUnread && 'font-bold',
 		),
 	);
-	let headerStatusClass = $derived(
-		cn(
-			'ml-auto shrink-0',
-			hasDesktopOverlayMenu &&
-				'mr-6 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:mr-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:pointer-events-none [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-0',
-		),
-	);
+	let headerStatusClass = $derived(cn('ml-auto shrink-0', desktopOverlayStatusClass));
 	let displayProjectPath = $derived(formatCompactProjectPath(projectPath));
 	let boardMetadata = $derived(
 		[session.model, formattedTimestamp?.label].filter((value): value is string => Boolean(value)),

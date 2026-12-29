@@ -4460,6 +4460,7 @@ describe('workflow rows in the virtual sidebar list', () => {
 				const slot = time?.parentElement;
 				expect(slot?.getAttribute('data-slot')).toBe('sidebar-workflow-run-status-slot');
 				expect(slot?.classList.contains('col-start-3')).toBe(true);
+				expect(slot?.classList.contains('mr-7')).toBe(!isMobile);
 				if (!isMobile) expect(slot?.className).toContain('group-hover:opacity-0');
 			} else expect(time).toBeNull();
 			expect(menu.closest('.sidebar-item-menu-anchor') !== null).toBe(!isMobile);
