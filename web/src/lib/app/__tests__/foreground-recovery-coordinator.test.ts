@@ -20,7 +20,7 @@ function fixture() {
 	return { ...dependencies, inventory, recovery: new ForegroundRecoveryCoordinator(dependencies) };
 }
 
-it('coalesces visible and pageshow until inventory settles', async () => {
+it('coalesces visible recovery until inventory settles', async () => {
 	const { recovery, inventory, executors, modelCatalog } = fixture();
 	recovery.visibilityChanged(true);
 	recovery.visibilityChanged(false);
@@ -35,12 +35,94 @@ it('coalesces visible and pageshow until inventory settles', async () => {
 	});
 });
 
+it('joins boot demand on the initial connection and supersedes it only on a later reconnect', async () => {
+	const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+	try {
+		const { recovery, inventory, executors, modelCatalog, apiProviders } = fixture();
+		void executors.refresh();
+		const initial = recovery.connect();
+		expect(executors.refresh).toHaveBeenCalledTimes(2);
+		expect(executors.refresh).toHaveBeenLastCalledWith({ supersedeStartedBefore: 0 });
+		expect(apiProviders.reconcileOnReconnect).not.toHaveBeenCalled();
+		expect(modelCatalog.markAllReconnectStale).not.toHaveBeenCalled();
+		inventory.resolve();
+		await initial;
+		expect(modelCatalog.recoverActive).toHaveBeenCalledOnce();
+
+		clock.mockReturnValue(200);
+		executors.refresh.mockResolvedValue(undefined);
+		await recovery.connect();
+		expect(executors.refresh).toHaveBeenLastCalledWith({ supersedeStartedBefore: 200 });
+		expect(apiProviders.reconcileOnReconnect).toHaveBeenCalledOnce();
+		expect(modelCatalog.markAllReconnectStale).toHaveBeenCalledOnce();
+		expect(modelCatalog.recoverActive).toHaveBeenCalledTimes(2);
+	} finally { clock.mockRestore(); }
+});
+
+it('treats a later connect as a reconnect after an outage-driven first reconnect', async () => {
+	const { recovery, inventory, executors, modelCatalog, apiProviders } = fixture();
+	inventory.resolve();
+	await recovery.reconnect();
+	executors.refresh.mockResolvedValue(undefined);
+	await recovery.connect();
+	expect(apiProviders.reconcileOnReconnect).toHaveBeenCalledTimes(2);
+	expect(modelCatalog.markAllReconnectStale).toHaveBeenCalledTimes(2);
+});
+
+it('joins cold in-flight Local and remote catalog requests on the initial connection', async () => {
+	const inventory = [localExecutor, remoteExecutor];
+	const executors = new ExecutorsStore(async () => inventory);
+	const modelCatalog = createModelCatalogStore();
+	const recoverActive = vi.spyOn(modelCatalog, 'recoverActive');
+	const unsubscribe = executors.onChanged(() => modelCatalog.reconcileExecutors(executors.executors));
+	const recovery = new ForegroundRecoveryCoordinator({
+		...fixture(), executors, modelCatalog,
+		activeExecutorIds: () => [localExecutor.id, remoteExecutor.id],
+	});
+	const responses = new Map<string, PromiseWithResolvers<Response>>();
+	const signals: AbortSignal[] = [];
+	const fetchCatalog = vi.fn((url: string, init?: RequestInit) => {
+		const id = new URL(url, 'https://example.test').searchParams.get('executorId') ?? 'local';
+		const pending = Promise.withResolvers<Response>();
+		responses.set(id, pending);
+		if (init?.signal) signals.push(init.signal);
+		return pending.promise;
+	});
+	vi.stubGlobal('fetch', fetchCatalog);
+	try {
+		executors.applySnapshot(inventory);
+		const local = modelCatalog.refreshIfStale();
+		const remote = modelCatalog.forExecutor(remoteExecutor.id).refreshIfStale();
+		const connected = recovery.connect();
+		await vi.waitFor(() => expect(recoverActive).toHaveBeenCalled());
+		expect(fetchCatalog).toHaveBeenCalledTimes(2);
+		expect(signals.every(signal => !signal.aborted)).toBe(true);
+		for (const executor of inventory) {
+			responses.get(executor.id)?.resolve(Response.json({
+				catalog: { agents: [nativeCatalogAgent('sample')], apiProviders: [] },
+			}, { headers: { [CATALOG_INSTANCE_HEADER]: executor.instanceId, etag: executor.instanceId } }));
+		}
+		await Promise.all([local, remote, connected]);
+		expect(fetchCatalog).toHaveBeenCalledTimes(2);
+		expect(modelCatalog.isValidated).toBe(true);
+		expect(modelCatalog.forExecutor(remoteExecutor.id).isValidated).toBe(true);
+	} finally {
+		recovery.dispose();
+		unsubscribe();
+		modelCatalog.dispose();
+		executors.destroy();
+		vi.unstubAllGlobals();
+	}
+});
+
 it('runs registered transcript recovery on pageshow without adding socket recovery', async () => {
 	const { recovery, inventory } = fixture();
 	inventory.resolve();
 	const recoverTranscript = vi.fn(async () => {});
 	recovery.registerTranscriptRecovery(recoverTranscript);
-	await recovery.recover();
+	await recovery.pageshow();
+	expect(recoverTranscript).toHaveBeenCalledOnce();
+	await recovery.connect();
 	expect(recoverTranscript).toHaveBeenCalledOnce();
 	await recovery.reconnect();
 	expect(recoverTranscript).toHaveBeenCalledOnce();
@@ -112,7 +194,7 @@ it('defers hidden recovery and fences disposal', async () => {
 	expect(modelCatalog.recoverActive).not.toHaveBeenCalled();
 });
 
-it.each(['online', 'reconnect'] as const)('supersedes a hung inventory on %s', async trigger => {
+it.each(['online', 'pageshow', 'reconnect'] as const)('supersedes a hung inventory on %s', async trigger => {
 	const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
 	try {
 		const { recovery, inventory, executors, modelCatalog } = fixture();

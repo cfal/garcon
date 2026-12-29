@@ -157,6 +157,7 @@ export interface SessionControllerDeps {
 	): Pick<ConversationExecutionSelection, 'permissionMode' | 'thinkingMode' | 'agentSettings'>;
 	modelCatalogForExecutor(executorId: string): SessionControllerDeps['modelCatalog'];
 	canSubmitToExecutor(executorId: string): boolean;
+	hasExecutorSnapshot(): boolean;
 	appShell: {
 		openNewChatDialog: (opts: { prefill: string }) => void;
 	};

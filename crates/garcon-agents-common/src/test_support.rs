@@ -12,12 +12,37 @@ mod owned_grandchild;
 #[cfg(unix)]
 pub use owned_grandchild::{GrandchildTerm, OwnedGrandchild};
 
-tokio::task_local! {
-    static CLI_PROBES: RefCell<Vec<(OsString, bool)>>;
+thread_local! {
+    static CLI_PROBES: RefCell<Option<Vec<(OsString, bool)>>> = const { RefCell::new(None) };
+}
+
+struct CliProbeRegistration;
+
+impl CliProbeRegistration {
+    fn new(binary: &OsStr) -> Self {
+        CLI_PROBES.with(|probes| {
+            assert!(
+                probes.borrow().is_none(),
+                "duplicate concurrent CLI probe registration for {binary:?}"
+            );
+            *probes.borrow_mut() = Some(Vec::new());
+        });
+        Self
+    }
+}
+
+impl Drop for CliProbeRegistration {
+    fn drop(&mut self) {
+        CLI_PROBES.with(|probes| *probes.borrow_mut() = None);
+    }
 }
 
 pub(crate) fn record_cli_probe(binary: &OsStr, attempted: bool) {
-    let _ = CLI_PROBES.try_with(|probes| probes.borrow_mut().push((binary.to_owned(), attempted)));
+    CLI_PROBES.with(|probes| {
+        if let Some(probes) = probes.borrow_mut().as_mut() {
+            probes.push((binary.to_owned(), attempted));
+        }
+    });
 }
 
 pub async fn assert_cli_probe_skipped<T>(
@@ -25,15 +50,16 @@ pub async fn assert_cli_probe_skipped<T>(
     count: usize,
     probe: impl Future<Output = T>,
 ) -> T {
-    CLI_PROBES
-        .scope(RefCell::default(), async {
-            let outcome = probe.await;
-            CLI_PROBES.with(|probes| {
-                assert_eq!(*probes.borrow(), vec![(binary.to_owned(), false); count])
-            });
-            outcome
-        })
-        .await
+    let registration = CliProbeRegistration::new(binary);
+    let outcome = probe.await;
+    CLI_PROBES.with(|probes| {
+        assert_eq!(
+            probes.borrow().as_ref(),
+            Some(&vec![(binary.to_owned(), false); count])
+        );
+    });
+    drop(registration);
+    outcome
 }
 
 pub struct TimerGapControl {

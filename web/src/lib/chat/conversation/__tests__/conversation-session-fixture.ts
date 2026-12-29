@@ -679,7 +679,7 @@ export function createDeps(chat = createRunningChat()) {
 			openNewChatDialog: vi.fn(),
 		},
 		modelCatalog: {
-			isValidated: true,
+			isValidated: true as boolean,
 			apiProviderCatalog: [],
 			syncWithServer: vi.fn().mockResolvedValue(undefined),
 			getAgent: vi.fn<SessionControllerDeps['modelCatalog']['getAgent']>((id) => ({
@@ -749,6 +749,7 @@ export function createDeps(chat = createRunningChat()) {
 			return this.modelCatalog;
 		},
 		canSubmitToExecutor: vi.fn((_executorId: string) => true),
+		hasExecutorSnapshot: vi.fn(() => true),
 		getExecutionDefaults: (agentId: string) => ({
 			permissionMode: 'default',
 			thinkingMode: 'none',

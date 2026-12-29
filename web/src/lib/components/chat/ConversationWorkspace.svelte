@@ -273,8 +273,8 @@
 			return modelCatalog;
 		},
 		modelCatalogForExecutor: (executorId) => rootModelCatalog.forExecutor(executorId),
-		canSubmitToExecutor: (executorId) =>
-			executors.isReady(executorId) && rootModelCatalog.forExecutor(executorId).isValidated,
+		canSubmitToExecutor: (executorId) => executors.isReady(executorId),
+		hasExecutorSnapshot: () => executors.hasSnapshot,
 		getExecutionDefaults: (agentId, executorId) => {
 			const modelCatalog = rootModelCatalog.forExecutor(executorId ?? agentState.executorId);
 			const defaults = executionDefaultsForAgent(
@@ -383,6 +383,7 @@
 		controller.executionSettingsLocked(sessions.selectedChatId),
 	);
 	const inheritsQueuedOwner = $derived(controller.inheritsQueuedOwner(sessions.selectedChatId));
+	const hasPendingHandoff = $derived(controller.pendingAgentHandoff(sessions.selectedChatId) !== null);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -792,6 +793,7 @@
 			{executionSettingsLocked}
 			restoringQueuedSettings={controller.restoringQueuedSettings(sessions.selectedChatId)}
 			{inheritsQueuedOwner}
+			{hasPendingHandoff}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

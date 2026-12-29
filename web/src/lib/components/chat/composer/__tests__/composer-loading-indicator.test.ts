@@ -7,25 +7,26 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it('delays loading feedback and cancels both stages on recovery and destruction', () => {
+it('delays only the spinner and cancels it on recovery and destruction', () => {
 	vi.useFakeTimers();
 	const catalogs = new SvelteMap([['active', 'a']]);
 	const indicator = new ComposerLoadingIndicator(() => catalogs.get('active'));
 	flushSync();
-	vi.advanceTimersByTime(3_999);
-	expect(indicator.showSpinner).toBe(true);
-	flushSync(() => catalogs.set('active', 'b'));
 	vi.advanceTimersByTime(349);
 	expect(indicator.showSpinner).toBe(false);
 	vi.advanceTimersByTime(1);
 	expect(indicator.showSpinner).toBe(true);
-	vi.advanceTimersByTime(3_649);
-	expect(indicator.showNotice).toBe(false);
+	vi.advanceTimersByTime(4_000);
+	expect(indicator.showSpinner).toBe(true);
+	flushSync(() => catalogs.set('active', 'b'));
+	expect(indicator.showSpinner).toBe(false);
+	vi.advanceTimersByTime(349);
+	expect(indicator.showSpinner).toBe(false);
 	vi.advanceTimersByTime(1);
-	expect(indicator.showNotice).toBe(true);
+	expect(indicator.showSpinner).toBe(true);
 	flushSync(() => catalogs.clear());
 	expect(indicator.showSpinner).toBe(false);
-	expect(indicator.showNotice).toBe(false);
+	expect(vi.getTimerCount()).toBe(0);
 	flushSync(() => catalogs.set('active', 'c'));
 	indicator.destroy();
 	expect(vi.getTimerCount()).toBe(0);

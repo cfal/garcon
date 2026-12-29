@@ -129,9 +129,17 @@ impl AgentIntegrationDefinition for FactoryAgentIntegration {
             }),
             discover: Some(Box::new({
                 let models = models.clone();
-                move |_| {
+                move |request| {
                     let models = models.clone();
-                    async move { models.get_models(false).await }.boxed_local()
+                    async move {
+                        models
+                            .get_models_with_signal(
+                                request.strict || request.require_native_discovery.is_some(),
+                                Some(&request.signal),
+                            )
+                            .await
+                    }
+                    .boxed_local()
                 }
             })),
         };

@@ -132,12 +132,20 @@ impl AcpCommand {
         self.process.wait()
     }
 
-    pub fn terminate(&self) {
+    fn send(&self, signal: AcpSignal) {
         if let Some(child) = &self.child {
-            child.terminate(AcpSignal::Sigterm);
+            child.terminate(signal);
         } else {
-            let _ = self.process.kill(AcpSignal::Sigterm);
+            let _ = self.process.kill(signal);
         }
+    }
+
+    pub fn terminate(&self) {
+        self.send(AcpSignal::Sigterm);
+    }
+
+    pub fn kill(&self) {
+        self.send(AcpSignal::Sigkill);
     }
 }
 

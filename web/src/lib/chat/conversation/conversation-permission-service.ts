@@ -115,13 +115,13 @@ export class ConversationPermissionService {
 		const { deps } = this.options;
 		const chat = deps.sessions.byId[chatId];
 		if (!chat) return;
+		const executorId = chat.executorId ?? 'local';
+		const catalog = deps.modelCatalogForExecutor(executorId);
 		if (
 			(choice === 'bypass' || choice === 'approve-edits') &&
-			(!deps.canSubmitToExecutor(chat.executorId ?? 'local') ||
-				!isCustomProviderSelectionAvailable(
-					deps.modelCatalogForExecutor(chat.executorId ?? 'local'),
-					chat,
-				))
+			(!deps.canSubmitToExecutor(executorId) ||
+				!catalog.isValidated ||
+				!isCustomProviderSelectionAvailable(catalog, chat))
 		) {
 			deps.chatState.appendLocalNoticeForChat(
 				chatId,

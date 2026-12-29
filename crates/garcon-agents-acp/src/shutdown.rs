@@ -155,7 +155,7 @@ impl AcpShutdown {
         self.0.pending.close();
     }
 
-    pub(crate) fn restart(&self) {
+    pub fn restart(&self) {
         if self.0.pending.is_closed()
             && self.0.pending.is_empty()
             && self.0.live.borrow().is_empty()
@@ -170,6 +170,13 @@ impl AcpShutdown {
         for child in live {
             child.terminate(TerminationSignal::Sigterm);
         }
+    }
+
+    pub fn stop(&self) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
+        self.seal();
+        self.terminate_children();
+        let shutdown = self.clone();
+        async move { shutdown.drain().await }
     }
 
     pub(crate) async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {

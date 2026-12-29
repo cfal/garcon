@@ -35,11 +35,11 @@
 			retryResetKey={chatId + ':' + notice.kind}
 			onChooseFolder={onChooseProjectFolder}
 		/>
-	{:else if notice.kind === 'catalog-failed' || notice.kind === 'catalog-loading'}
+	{:else if notice.kind === 'catalog-failed'}
 		<AvailabilityNotice
 			{retrying}
-			title={notice.kind === 'catalog-failed' ? m.chat_composer_catalog_failed() : m.chat_composer_loading_models()}
-			detail={notice.kind === 'catalog-failed' ? notice.message : m.chat_composer_catalog_loading_detail()}
+			title={m.chat_composer_catalog_failed()}
+			detail={notice.message}
 			{onRetry}
 			retryResetKey={chatId + ':' + notice.kind}
 		/>

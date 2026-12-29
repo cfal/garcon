@@ -44,6 +44,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
     versioned_settings::VersionedSettings,
 };
+use garcon_js::SystemClock;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -52,7 +53,7 @@ use crate::{
     acp_policy::create_cursor_acp_policy,
     auth::get_cursor_auth_status,
     config::CursorConfig,
-    models::get_cursor_models,
+    models::CursorModelCatalogService,
     native_path::{
         CURSOR_AGENT_ID, create_cursor_acp_native_path,
         get_cursor_agent_session_id_from_native_path,
@@ -138,6 +139,11 @@ impl CursorAgentIntegration {
             let evidence = evidence.clone();
             async move |request| evidence.load(request).await
         });
+        let models = Rc::new(CursorModelCatalogService::new(
+            config.clone(),
+            logger.clone(),
+            Rc::new(SystemClock),
+        ));
         let catalog = ModelCatalog {
             logger: host.logger,
             default_model: String::new(),
@@ -146,14 +152,21 @@ impl CursorAgentIntegration {
             generation: None,
             discover: Some(Box::new({
                 let config = config.clone();
-                move |_| {
+                let models = models.clone();
+                move |request| {
                     let config = config.clone();
-                    let logger = logger.clone();
+                    let models = models.clone();
                     Box::pin(async move {
                         if let Some(shutdown) = &config.shutdown {
                             shutdown.assert_open()?;
                         }
-                        Ok(get_cursor_models(&config, &*logger).await)
+                        models
+                            .get_models_with_policy(
+                                request.strict,
+                                request.require_native_discovery.is_some(),
+                                Some(&request.signal),
+                            )
+                            .await
                     })
                 }
             })),
@@ -171,8 +184,11 @@ impl CursorAgentIntegration {
             })),
             stop: Some(Box::new(move || {
                 let runtime = runtime.clone();
+                let models = models.clone();
                 Box::pin(async move {
-                    runtime.shutdown().await?;
+                    let stopped = runtime.shutdown().await;
+                    models.drain_pending().await;
+                    stopped?;
                     Ok(())
                 })
             })),
