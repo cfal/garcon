@@ -35,15 +35,14 @@ fn test_status(auth: &str) -> FxStatus {
 struct Gated<T> {
     calls: Rc<Cell<usize>>,
     started: RefCell<Option<mpsc::UnboundedReceiver<usize>>>,
-    hold: Rc<Cell<bool>>,
-    values: Rc<RefCell<VecDeque<T>>>,
+    hold: Rc<Cell<usize>>,
     releases: Rc<RefCell<VecDeque<(oneshot::Sender<T>, T)>>>,
 }
 
 #[cfg(unix)]
 impl<T> Gated<T> {
     fn hold_next(&self) {
-        self.hold.set(true);
+        self.hold.set(self.hold.get() + 1);
     }
 
     async fn started(&self) -> usize {
@@ -55,7 +54,6 @@ impl<T> Gated<T> {
 
     fn release_next(&self) {
         let (release, value) = self.releases.borrow_mut().pop_front().unwrap();
-        self.hold.set(false);
         release.send(value).ok().expect("gated receiver dropped");
     }
 
@@ -77,7 +75,7 @@ fn gated<T: 'static>(
     let calls = Rc::new(Cell::new(0));
     let releases = Rc::new(RefCell::new(VecDeque::new()));
     let values = Rc::new(RefCell::new(values.into_iter().collect::<VecDeque<_>>()));
-    let hold = Rc::new(Cell::new(false));
+    let hold = Rc::new(Cell::new(0usize));
     let runner = Rc::new({
         let calls = calls.clone();
         let releases = releases.clone();
@@ -87,7 +85,8 @@ fn gated<T: 'static>(
             let attempt = calls.replace(calls.get() + 1);
             started.send(attempt).unwrap();
             let value = values.borrow_mut().pop_front().unwrap();
-            if hold.get() {
+            if hold.get() > 0 {
+                hold.set(hold.get() - 1);
                 let (release, held) = oneshot::channel();
                 releases.borrow_mut().push_back((release, value));
                 async move { Ok(held.await?) }.boxed_local()
@@ -102,7 +101,6 @@ fn gated<T: 'static>(
             calls,
             started: RefCell::new(Some(receive)),
             hold,
-            values,
             releases,
         }),
     )
@@ -123,15 +121,17 @@ fn config(directory: &tempfile::TempDir) -> crate::config::FxConfig {
 }
 
 #[cfg(unix)]
-fn fixture(
-    statuses: Vec<FxStatus>,
-    models: Vec<Vec<AgentModelOption>>,
-) -> (
-    ModelListings,
-    Rc<Gated<FxStatus>>,
-    Rc<Gated<Vec<AgentModelOption>>>,
-    Rc<ManualClock>,
-) {
+struct Fixture {
+    listings: ModelListings,
+    status: Rc<Gated<FxStatus>>,
+    models: Rc<Gated<Vec<AgentModelOption>>>,
+    clock: Rc<ManualClock>,
+    _directory: tempfile::TempDir,
+    binary: String,
+}
+
+#[cfg(unix)]
+fn fixture(statuses: Vec<FxStatus>, models: Vec<Vec<AgentModelOption>>) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let clock = Rc::new(ManualClock::new(0));
     let (status_runner, status_gate) = gated(statuses);
@@ -141,12 +141,14 @@ fn fixture(
         clock.clone(),
     ));
     let (model_runner, model_gate) = gated(models);
-    (
-        ModelListings::with_models_and_clock(probes, model_runner, clock.clone()),
-        status_gate,
-        model_gate,
+    Fixture {
+        listings: ModelListings::with_models_and_clock(probes, model_runner, clock.clone()),
+        status: status_gate,
+        models: model_gate,
         clock,
-    )
+        binary: directory.path().join("fx").to_string_lossy().into_owned(),
+        _directory: directory,
+    }
 }
 
 fn cached(value: &str, observed: u64) -> Listing {
@@ -211,7 +213,12 @@ fn freshness_uses_the_injected_clock_without_timestamp_arithmetic() {
 async fn strict_read_does_not_join_an_expired_background_listing() {
     LocalSet::new()
         .run_until(async {
-            let (listings, _status, models, clock) = fixture(
+            let Fixture {
+                listings,
+                models,
+                clock,
+                ..
+            } = fixture(
                 vec![
                     test_status("same"),
                     test_status("same"),
@@ -242,7 +249,15 @@ async fn strict_read_does_not_join_an_expired_background_listing() {
                     .value,
                 "fresh"
             );
+            let background = listings
+                .in_flight
+                .borrow()
+                .values()
+                .next()
+                .cloned()
+                .unwrap();
             models.release_next();
+            background.await.unwrap();
             assert_eq!(
                 listings.list(&CancellationToken::new()).await.unwrap()[0].value,
                 "fresh"
@@ -257,11 +272,22 @@ async fn strict_read_does_not_join_an_expired_background_listing() {
 async fn converging_strict_readers_share_one_model_probe() {
     LocalSet::new()
         .run_until(async {
-            let (listings, _status, models, _clock) = fixture(
-                vec![test_status("same"), test_status("same")],
+            let Fixture {
+                listings,
+                status,
+                models,
+                ..
+            } = fixture(
+                vec![
+                    test_status("same"),
+                    test_status("same"),
+                    test_status("same"),
+                ],
                 vec![vec![model("b", "B", None)]],
             );
             let listings = Rc::new(listings);
+            status.hold_next();
+            status.hold_next();
             models.hold_next();
             let first = tokio::task::spawn_local({
                 let listings = listings.clone();
@@ -271,7 +297,16 @@ async fn converging_strict_readers_share_one_model_probe() {
                 let listings = listings.clone();
                 async move { listings.list_strict(&CancellationToken::new(), false).await }
             });
+            status.started().await;
+            status.started().await;
+            status.release(0);
+            status.release(0);
             models.started().await;
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            assert!(!first.is_finished());
+            assert!(!second.is_finished());
+            assert_eq!(models.calls.get(), 1);
             models.release_next();
             assert_eq!(first.await.unwrap().unwrap()[0].value, "b");
             assert_eq!(second.await.unwrap().unwrap()[0].value, "b");
@@ -285,6 +320,7 @@ async fn converging_strict_readers_share_one_model_probe() {
                 "b"
             );
             assert_eq!(models.calls.get(), 1);
+            assert_eq!(status.calls.get(), 3);
         })
         .await;
 }
@@ -294,7 +330,12 @@ async fn converging_strict_readers_share_one_model_probe() {
 async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
     LocalSet::new()
         .run_until(async {
-            let (listings, _status, models, clock) = fixture(
+            let Fixture {
+                listings,
+                models,
+                clock,
+                ..
+            } = fixture(
                 vec![
                     test_status("same"),
                     test_status("same"),
@@ -325,7 +366,15 @@ async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
                     .value,
                 "confirmed"
             );
+            let background = listings
+                .in_flight
+                .borrow()
+                .values()
+                .next()
+                .cloned()
+                .unwrap();
             models.release_next();
+            background.await.unwrap();
             assert_eq!(
                 listings.list(&CancellationToken::new()).await.unwrap()[0].value,
                 "confirmed"
@@ -337,12 +386,19 @@ async fn native_confirmation_forces_fresh_models_and_fences_older_runs() {
 
 #[cfg(unix)]
 async fn old_status_cannot_evict_newer_key(strict: bool) {
-    let (listings, status, models, _clock) = fixture(
+    let Fixture {
+        listings,
+        status,
+        models,
+        binary,
+        ..
+    } = fixture(
         vec![test_status("old"), test_status("new")],
         vec![vec![model("b", "B", None)], vec![model("a", "A", None)]],
     );
     let listings = Rc::new(listings);
     let signal = CancellationToken::new();
+    status.hold_next();
     status.hold_next();
     let older = tokio::task::spawn_local({
         let listings = listings.clone();
@@ -359,13 +415,7 @@ async fn old_status_cannot_evict_newer_key(strict: bool) {
     let newer = tokio::task::spawn_local({
         let listings = listings.clone();
         let signal = signal.clone();
-        async move {
-            if strict {
-                listings.list_strict(&signal, false).await
-            } else {
-                listings.list(&signal).await
-            }
-        }
+        async move { listings.list_strict(&signal, false).await }
     });
     status.started().await;
     status.release(1);
@@ -374,7 +424,7 @@ async fn old_status_cannot_evict_newer_key(strict: bool) {
     status.release(0);
     let older = older.await.unwrap().unwrap();
     assert_eq!(older[0].value, "a");
-    let key_b = listing_key("fx", &test_status("new")).unwrap();
+    let key_b = listing_key(&binary, &test_status("new")).unwrap();
     assert_eq!(listings.cached.borrow().key, key_b);
     assert_eq!(models.calls.get(), 2);
 }

@@ -233,7 +233,7 @@ impl CursorModelCatalogService {
                 if let Some(shutdown) = state.shutdown.as_ref() {
                     shutdown.assert_open()?;
                 }
-                let result = wait_unless_aborted((state.run)(), stopping.as_ref()).await?;
+                let result = wait_unless_aborted((state.run)(), stopping.as_ref()).await;
                 if state
                     .shutdown
                     .as_ref()

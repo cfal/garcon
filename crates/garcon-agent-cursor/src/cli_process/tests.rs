@@ -60,7 +60,7 @@ async fn timeout_escalates_to_sigkill_and_reaps_the_whole_process_group() {
             let binary = directory.path().join("cursor-agent");
             let grandchild = OwnedGrandchild::default();
             let script = format!(
-                "trap '' TERM\n{}\n",
+                "#!/bin/sh\ntrap '' TERM\n{}\n",
                 grandchild.script(
                     GrandchildTerm::Ignore,
                     "printf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\nwait"
@@ -73,13 +73,15 @@ async fn timeout_escalates_to_sigkill_and_reaps_the_whole_process_group() {
                 binary.to_str().unwrap(),
             )])))
             .with_shutdown(shutdown.clone());
-            let pending = output(&config, &["models"], Duration::from_millis(300));
-            tokio::pin!(pending);
-            assert!(futures::poll!(pending.as_mut()).is_pending());
+            let pending = tokio::task::spawn_local({
+                let config = config.clone();
+                async move { output(&config, &["models"], Duration::from_millis(300)).await }
+            });
             let leader = wait_for_cursor_leader(&binary).await;
             let error = tokio::time::timeout(Duration::from_secs(5), pending)
                 .await
                 .expect("Cursor discovery cleanup exceeded its real-time bound")
+                .unwrap()
                 .unwrap_err();
             assert_eq!(
                 error.downcast_ref::<std::io::Error>().unwrap().kind(),
@@ -113,7 +115,7 @@ async fn sigterm_trapping_exit_zero_still_returns_timed_out() {
             let binary = directory.path().join("cursor-agent");
             let grandchild = OwnedGrandchild::default();
             let script = format!(
-                "trap 'printf trapped > \"$0.trapped\"; exit 0' TERM\n{}\n",
+                "#!/bin/sh\ntrap 'printf trapped > \"$0.trapped\"; exit 0' TERM\n{}\n",
                 grandchild.script(
                     GrandchildTerm::Default,
                     "printf '%s\\n' \"$$\" > \"$0.leader\"\n: > \"$0.ready\"\nwait"
@@ -126,13 +128,15 @@ async fn sigterm_trapping_exit_zero_still_returns_timed_out() {
                 binary.to_str().unwrap(),
             )])))
             .with_shutdown(shutdown.clone());
-            let pending = output(&config, &["models"], Duration::from_millis(300));
-            tokio::pin!(pending);
-            assert!(futures::poll!(pending.as_mut()).is_pending());
+            let pending = tokio::task::spawn_local({
+                let config = config.clone();
+                async move { output(&config, &["models"], Duration::from_millis(300)).await }
+            });
             let leader = wait_for_cursor_leader(&binary).await;
             let error = tokio::time::timeout(Duration::from_secs(5), pending)
                 .await
                 .expect("Cursor exit-zero wrapper was not bounded")
+                .unwrap()
                 .unwrap_err();
             assert_eq!(
                 error.downcast_ref::<std::io::Error>().unwrap().kind(),
@@ -181,15 +185,16 @@ wait
                 binary.to_str().unwrap(),
             )])))
             .with_shutdown(shutdown.clone());
-            let pending = output(&config, &["models"], Duration::from_secs(30));
-            tokio::pin!(pending);
-            assert!(futures::poll!(pending.as_mut()).is_pending());
+            let pending = tokio::task::spawn_local({
+                let config = config.clone();
+                async move { output(&config, &["models"], Duration::from_secs(30)).await }
+            });
             let _leader = wait_for_cursor_leader(&binary).await;
             let stopping = tokio::task::spawn_local({
                 let shutdown = shutdown.clone();
                 async move { shutdown.stop().await }
             });
-            assert!(pending.await.is_err());
+            assert!(pending.await.unwrap().is_err());
             stopping.await.unwrap().unwrap();
         })
         .await;

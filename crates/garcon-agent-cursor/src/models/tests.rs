@@ -509,7 +509,7 @@ async fn shutdown_cancels_discovery_without_cooldown_or_a_reopened_run() {
             let stopping = shutdown.stop();
             release.send(()).unwrap();
             assert!(pending.await.is_err());
-            stopping.await.unwrap().unwrap();
+            stopping.await.unwrap();
             assert!(service.0.failure_retry_at.get().is_none());
             assert!(
                 service
