@@ -21,6 +21,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--with-local-executor`, `--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | Khởi động worker Local được quản lý theo mặc định, hoặc tắt nó để chỉ thực thi từ xa |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | Đường dẫn worker Local, mặc định là tệp thực thi nằm cạnh bộ điều khiển |
 | Chỉ biến môi trường | `GARCON_MAX_SESSIONS` | Giới hạn phiên dùng chung cho trình thực thi Local và từ xa. Mặc định là 50. Dùng `0` để không giới hạn phiên. Các bước quy trình sẽ chờ đến khi có chỗ. |
+| `--disable-auth` | `GARCON_DISABLE_AUTH` | Không cần đăng nhập hay tạo tài khoản. Bất kỳ ai kết nối được với máy chủ đều có toàn quyền truy cập |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | Dùng địa chỉ máy khách được chuyển tiếp cho giới hạn tần suất khi đứng sau [proxy đáng tin cậy](/vi/deployment/#reverse-proxy) |
 | `--config-dir` | `GARCON_CONFIG_DIR` | Thư mục gốc cấu hình, mặc định `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | Không gian làm việc của bộ điều khiển có tên nằm dưới thư mục gốc cấu hình |

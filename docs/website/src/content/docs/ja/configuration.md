@@ -21,6 +21,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--with-local-executor`、`--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | 管理対象のローカルワーカーをデフォルトで起動するか、リモートのみの実行のために無効にするかを指定 |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | ローカルワーカーのパス。デフォルトはコントローラーの隣にある実行ファイル |
 | 環境変数のみ | `GARCON_MAX_SESSIONS` | ローカルとリモートの実行環境で共有するセッション数の上限。デフォルトは 50。`0` を指定するとセッション数は無制限になる。ワークフローのステップはセッションに空きができるまで待つ |
+| `--disable-auth` | `GARCON_DISABLE_AUTH` | サインインとアカウントのセットアップを無効にする。サーバーに接続できる人は誰でもフルアクセスできる |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | [信頼するプロキシ](/ja/deployment/#reverse-proxy)の背後で、レート制限に転送されたクライアントアドレスを使う |
 | `--config-dir` | `GARCON_CONFIG_DIR` | 設定ルート。デフォルトは `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | 設定ルート配下の名前付きコントローラーワークスペース |

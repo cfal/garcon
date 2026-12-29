@@ -21,6 +21,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--with-local-executor`、`--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | 默认启动受托管的本地工作进程，或禁用它只使用远程执行 |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | 本地工作进程的二进制文件路径，默认取控制器旁边的可执行文件 |
 | 仅环境变量 | `GARCON_MAX_SESSIONS` | 本地和远程执行器共享的会话总数上限。默认 50。用 `0` 表示不限数量。工作流步骤会等待空闲容量。 |
+| `--disable-auth` | `GARCON_DISABLE_AUTH` | 关闭登录和初始账号设置。任何能访问服务器的人都会获得完全访问权限 |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | 在[受信任的代理](/zh-cn/deployment/#reverse-proxy)之后使用转发头中的客户端地址做限流 |
 | `--config-dir` | `GARCON_CONFIG_DIR` | 配置根目录，默认 `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | 配置根目录下命名的工作区 |

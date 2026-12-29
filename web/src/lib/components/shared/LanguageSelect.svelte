@@ -9,11 +9,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { locales } from '$lib/paraglide/runtime.js';
 
-	let {
-		id,
-		class: className = '',
-		'aria-label': ariaLabel,
-	}: { id: string; class?: string; 'aria-label'?: string } = $props();
+	let { id, class: className = '' }: { id: string; class?: string } = $props();
 
 	const applied = appliedLanguage();
 	let saved = $state(savedLanguage());
@@ -32,13 +28,7 @@
 <svelte:window onstorage={() => (saved = savedLanguage())} />
 
 <div class="flex min-w-0 flex-col gap-1 {className}">
-	<select
-		{id}
-		class="select-native w-full"
-		aria-label={ariaLabel}
-		value={saved}
-		onchange={handleChange}
-	>
+	<select {id} class="select-native w-full" value={saved} onchange={handleChange}>
 		<option value={AUTOMATIC_LANGUAGE}>{m.settings_language_automatic()}</option>
 		{#each locales as locale (locale)}
 			<option value={locale} lang={locale}>{LANGUAGE_NAMES[locale]}</option>

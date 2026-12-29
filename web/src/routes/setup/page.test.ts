@@ -81,7 +81,7 @@ it('starts with the language and continues to the account', async () => {
 
 it('leaves language out of the account step but can go back to it', async () => {
 	renderAccountStep();
-	expect(screen.getByRole('heading', { name: m.settings_tab_authentication() })).toBeTruthy();
+	expect(screen.getByRole('heading', { name: m.auth_setup_account_title() })).toBeTruthy();
 	expect(screen.queryByRole('radio')).toBeNull();
 	expect(screen.queryByRole('combobox')).toBeNull();
 	await fireEvent.click(screen.getByRole('button', { name: m.onboarding_back() }));

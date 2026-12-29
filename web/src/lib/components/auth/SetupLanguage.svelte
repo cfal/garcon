@@ -6,18 +6,16 @@
 	import {
 		AUTOMATIC_LANGUAGE,
 		LANGUAGE_NAMES,
+		LANGUAGE_PREFERENCES,
 		appliedLanguage,
 		resolveLanguage,
 		saveLanguage,
 		savedLanguage,
-		type LanguagePreference,
 	} from '$lib/i18n/language';
 	import * as m from '$lib/paraglide/messages.js';
-	import { locales } from '$lib/paraglide/runtime.js';
 
 	let { next }: { next: string } = $props();
 
-	const preferences: readonly LanguagePreference[] = [AUTOMATIC_LANGUAGE, ...locales];
 	const detected = resolveLanguage(AUTOMATIC_LANGUAGE, navigator.languages).locale;
 	let selected = $state(savedLanguage());
 	let saveFailed = $state(false);
@@ -45,7 +43,7 @@
 				{m.settings_language({}, { locale })}
 			</legend>
 			<div class="space-y-0.5 rounded-lg border border-border bg-card p-1">
-				{#each preferences as preference (preference)}
+				{#each LANGUAGE_PREFERENCES as preference (preference)}
 					<label
 						class="group flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 text-sm text-foreground transition-colors hover:bg-accent has-checked:bg-primary has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-offset-1 has-focus-visible:ring-offset-background sm:min-h-9"
 					>

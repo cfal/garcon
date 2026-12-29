@@ -7,7 +7,6 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { getAuth } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
-	import Shield from '@lucide/svelte/icons/shield';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 
@@ -75,21 +74,8 @@
 		>
 			{#if onAccountStep}
 				<div class="border-b border-border px-6 py-4">
-					<div
-						class="inline-flex items-center gap-2 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground"
-					>
-						<Shield class="size-3.5" />
-						{m.auth_setup_badge()}
-					</div>
-					<h1 class="mt-3 text-xl font-semibold text-foreground">
-						{m.settings_tab_authentication()}
-					</h1>
-					<p class="mt-1 text-sm text-muted-foreground">
-						{m.auth_setup_internet_exposure_notice()}
-					</p>
-					<p class="mt-2 text-sm text-muted-foreground">
-						{m.auth_setup_disable_auth_hint()}
-					</p>
+					<h1 class="text-xl font-semibold text-foreground">{m.auth_setup_account_title()}</h1>
+					<p class="mt-1 text-sm text-muted-foreground">{m.auth_setup_account_description()}</p>
 				</div>
 
 				<div class="px-6 py-5">
@@ -122,6 +108,7 @@
 									bind:value={password}
 									placeholder={m.auth_login_placeholders_password()}
 									autocomplete="new-password"
+									aria-describedby="password-hint"
 									required
 									disabled={isSubmitting}
 									class="pr-10"
@@ -141,6 +128,9 @@
 									{/if}
 								</Button>
 							</div>
+							<p id="password-hint" class="mt-1 text-xs text-muted-foreground">
+								{m.auth_setup_password_hint()}
+							</p>
 						</div>
 
 						<div>

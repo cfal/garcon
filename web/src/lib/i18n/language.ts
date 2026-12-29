@@ -15,6 +15,7 @@ import {
 
 export const AUTOMATIC_LANGUAGE = 'auto';
 export type LanguagePreference = Locale | typeof AUTOMATIC_LANGUAGE;
+export const LANGUAGE_PREFERENCES: readonly LanguagePreference[] = [AUTOMATIC_LANGUAGE, ...locales];
 
 export const LANGUAGE_NAMES: Readonly<Record<Locale, string>> = {
 	en: 'English',

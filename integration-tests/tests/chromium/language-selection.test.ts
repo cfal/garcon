@@ -34,13 +34,18 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
       await browserExpect(html).toHaveAttribute('data-first-heading', `ja: ${ja.auth_login_title}`);
       await browserExpect(page.getByRole('heading', { name: ja.auth_login_title, exact: true })).toBeVisible();
 
-      const language = page.getByRole('combobox', { name: ja.settings_language, exact: true });
-      await browserExpect(language).toHaveValue('auto');
+      await page.getByRole('button', { name: ja.settings_language, exact: true }).click();
+      await browserExpect(page.getByRole('menuitemradio', { name: ja.settings_language_automatic, exact: true })).toBeChecked();
       const reloaded = page.waitForEvent('load');
-      await language.selectOption('es');
+      await page.getByRole('menuitemradio', { name: 'Español', exact: true }).click();
       await reloaded;
       await browserExpect(html).toHaveAttribute('data-first-heading', `es: ${es.auth_login_title}`);
       await browserExpect(page.getByRole('heading', { name: es.auth_login_title, exact: true })).toBeVisible();
+
+      await page.getByRole('button', { name: es.settings_language, exact: true }).click();
+      await browserExpect(page.getByRole('menuitemradio', { checked: true })).toHaveText('Español');
+      await page.keyboard.press('Escape');
+      await browserExpect(page.getByRole('menu')).toHaveCount(0);
 
       await page.getByLabel(es.auth_login_username, { exact: true }).fill(integration.garcon.credentials!.username);
       await page.getByLabel(es.auth_login_password, { exact: true }).fill(integration.garcon.credentials!.password);
@@ -66,7 +71,8 @@ test('browser language, sign-in selection, reload and logout restore Automatic',
 
       await browserExpect(html).toHaveAttribute('lang', 'ja');
       await browserExpect(page.getByRole('heading', { name: ja.auth_login_title, exact: true })).toBeVisible();
-      await browserExpect(page.getByRole('combobox', { name: ja.settings_language, exact: true })).toHaveValue('auto');
+      await page.getByRole('button', { name: ja.settings_language, exact: true }).click();
+      await browserExpect(page.getByRole('menuitemradio', { name: ja.settings_language_automatic, exact: true })).toBeChecked();
       assertNoBrowserErrors();
     } finally {
       await context.close();
@@ -98,7 +104,7 @@ test('first-run setup asks for the language before the account', async () => {
       const next = page.getByRole('button', { name: ja.onboarding_continue, exact: true });
       await browserExpect(next).toBeInViewport({ ratio: 1 });
       await next.click();
-      await browserExpect(page.getByRole('heading', { name: ja.settings_tab_authentication, exact: true })).toBeInViewport({ ratio: 1 });
+      await browserExpect(page.getByRole('heading', { name: ja.auth_setup_account_title, exact: true })).toBeInViewport({ ratio: 1 });
       await page.getByRole('button', { name: ja.onboarding_back, exact: true }).click();
       await browserExpect(page.getByRole('heading', { name: ja.auth_setup_title, exact: true })).toBeInViewport({ ratio: 1 });
       await page.setViewportSize(desktop);

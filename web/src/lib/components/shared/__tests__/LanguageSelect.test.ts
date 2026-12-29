@@ -23,12 +23,18 @@ it('lists every language by its own name and saves the choice before reloading',
 	vi.spyOn(window.location, 'reload').mockImplementation(() => {
 		saved.push(localStorage.getItem(LOCAL_STORAGE_KEYS.language));
 	});
-	render(LanguageSelect, { id: 'language', 'aria-label': 'Language' });
-	const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Language' });
+	render(LanguageSelect, { id: 'language' });
+	const select = screen.getByRole<HTMLSelectElement>('combobox');
 
 	expect(select.value).toBe('auto');
 	expect([...select.options].map((option) => option.textContent)).toEqual([
-		'Automatic', 'English', '简体中文', '繁體中文', '日本語', 'Tiếng Việt', 'Español',
+		'Automatic',
+		'English',
+		'简体中文',
+		'繁體中文',
+		'日本語',
+		'Tiếng Việt',
+		'Español',
 	]);
 	expect([...select.options].slice(1).map((option) => option.lang)).toEqual([...locales]);
 
@@ -38,8 +44,8 @@ it('lists every language by its own name and saves the choice before reloading',
 
 it('shows the new choice and line when the page stays and clears them by choosing the applied language', async () => {
 	const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
-	render(LanguageSelect, { id: 'language', 'aria-label': 'Language' });
-	const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Language' });
+	render(LanguageSelect, { id: 'language' });
+	const select = screen.getByRole<HTMLSelectElement>('combobox');
 
 	await fireEvent.change(select, { target: { value: 'ja' } });
 	expect(reload).toHaveBeenCalledOnce();
@@ -60,8 +66,8 @@ it('shows an inline error and restores the picker when saving fails', async () =
 		BROWSER_LOGOUT_CLEANUP_KEY,
 		JSON.stringify({ epoch: 'blocked', deadline: Date.now() + 5_000 }),
 	);
-	render(LanguageSelect, { id: 'language', 'aria-label': 'Language' });
-	const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Language' });
+	render(LanguageSelect, { id: 'language' });
+	const select = screen.getByRole<HTMLSelectElement>('combobox');
 
 	await fireEvent.change(select, { target: { value: 'ja' } });
 	expect(reload).not.toHaveBeenCalled();
@@ -71,12 +77,14 @@ it('shows an inline error and restores the picker when saving fails', async () =
 
 it('shows the line after another tab saves a language and reloads on the button', async () => {
 	const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
-	render(LanguageSelect, { id: 'language', 'aria-label': 'Language' });
-	const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Language' });
+	render(LanguageSelect, { id: 'language' });
+	const select = screen.getByRole<HTMLSelectElement>('combobox');
 
 	localStorage.setItem(LOCAL_STORAGE_KEYS.language, 'es');
 	window.dispatchEvent(new StorageEvent('storage', { key: LOCAL_STORAGE_KEYS.language }));
-	await vi.waitFor(() => expect(screen.getByText(m.settings_language_reload_needed())).toBeTruthy());
+	await vi.waitFor(() =>
+		expect(screen.getByText(m.settings_language_reload_needed())).toBeTruthy(),
+	);
 	expect(select.value).toBe('es');
 	expect(reload).not.toHaveBeenCalled();
 

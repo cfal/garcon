@@ -21,6 +21,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--with-local-executor`, `--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | Iniciar el worker Local administrado por defecto o desactivarlo para ejecución solo remota |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | Ruta del worker Local; por defecto, el ejecutable junto al controlador |
 | Solo entorno | `GARCON_MAX_SESSIONS` | Límite compartido de sesiones para ejecutores Local y remotos. Valor predeterminado: 50. Usa `0` para sesiones ilimitadas. Los pasos de flujos de trabajo esperan a que haya capacidad. |
+| `--disable-auth` | `GARCON_DISABLE_AUTH` | Desactivar el inicio de sesión y la configuración inicial de la cuenta. Cualquier persona que pueda conectarse al servidor obtiene acceso completo |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | Usar las direcciones de cliente reenviadas para los límites de solicitudes detrás de un [proxy de confianza](/es/deployment/#reverse-proxy) |
 | `--config-dir` | `GARCON_CONFIG_DIR` | Raíz de configuración; por defecto, `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | Espacio de trabajo con nombre del controlador bajo la raíz de configuración |

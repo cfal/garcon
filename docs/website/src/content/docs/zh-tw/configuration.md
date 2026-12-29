@@ -21,6 +21,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--with-local-executor`、`--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | 預設啟動受管理的本機工作程序，或停用它以僅執行遠端工作 |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | 本機工作程序路徑，預設為控制器旁邊的可執行檔 |
 | 僅限環境變數 | `GARCON_MAX_SESSIONS` | 本機與遠端執行器共用的工作階段上限。預設為 50。設為 `0` 表示不限數量。工作流程步驟會等待容量。 |
+| `--disable-auth` | `GARCON_DISABLE_AUTH` | 停用登入和初次帳號設定。任何能連上伺服器的人都能取得完整存取權限 |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | 在[受信任的 Proxy](/zh-tw/deployment/#reverse-proxy) 後方使用轉發的用戶端位址來計算速率限制 |
 | `--config-dir` | `GARCON_CONFIG_DIR` | 設定根目錄，預設為 `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | 設定根目錄下具名的控制器工作區 |
