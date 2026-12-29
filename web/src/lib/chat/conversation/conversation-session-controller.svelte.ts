@@ -444,12 +444,13 @@ export class ConversationSessionController {
 		chatId: string,
 		transcript: SessionTranscriptLoadTarget,
 		loadPanelSnapshot: PanelTranscriptSnapshotLoader,
+		options: TranscriptActivationOptions = {},
 	): Promise<void> {
 		try {
 			await loadChatTranscript(
 				this.deps,
 				chatId,
-				{ restoreBottom: false },
+				{ ...options, restoreBottom: false },
 				transcript,
 				loadPanelSnapshot,
 			);

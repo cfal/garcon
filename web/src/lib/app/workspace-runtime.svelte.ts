@@ -498,6 +498,7 @@ export function createWorkspaceRuntime(
 		readReceiptOutbox,
 		modelCatalog,
 		ghCapability,
+		recovery,
 		ticketChat,
 		minuteClock,
 		sidebarSearch,

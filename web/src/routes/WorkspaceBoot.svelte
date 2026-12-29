@@ -22,6 +22,7 @@
 		setSidebarProjectCollapse,
 		setMinuteClock,
 		setGhCapability,
+		setForegroundRecovery,
 		setScheduledPrompts,
 		setPreambles,
 		setExecutors,
@@ -94,6 +95,7 @@
 	setReadReceiptOutbox(runtime.readReceiptOutbox);
 	setModelCatalog(runtime.modelCatalog);
 	setGhCapability(runtime.ghCapability);
+	setForegroundRecovery(runtime.recovery);
 	setNotifications(runtime.notifications);
 	setSidebarSearch(runtime.sidebarSearch);
 	setSidebarProjectCollapse(runtime.sidebarProjectCollapse);

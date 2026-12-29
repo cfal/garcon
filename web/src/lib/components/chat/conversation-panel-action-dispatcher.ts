@@ -55,8 +55,11 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
 		reload(surfaceId, chatId) {
 			const panel = assertRenderedPanel(surfaceId, chatId);
-			void controller.loadPanelChat(chatId, panel.transcript, (options) =>
-				conversationPanels.loadChatSnapshot(chatId, options),
+			void controller.loadPanelChat(
+				chatId,
+				panel.transcript,
+				(options) => conversationPanels.loadChatSnapshot(chatId, options),
+				{ force: true },
 			);
 		},
 		decidePermission(surfaceId, chatId, permissionOccurrenceId, decision) {

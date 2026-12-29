@@ -34,6 +34,7 @@ import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { ChatReconnectCoordinator } from '$lib/chat/sync/reconnect-coordinator.svelte.js';
 import { chatEntry } from '$lib/app/__tests__/fixtures.js';
 import WorkspaceBootHarness from './WorkspaceBootHarness.svelte';
 
@@ -353,6 +354,10 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 	const refresh = vi.spyOn(ChatSessionsStore.prototype, 'quietRefreshChats');
 	const identity = vi.spyOn(TerminalClientIdentity.prototype, 'destroy');
 	const terminalAuth = vi.spyOn(TerminalRegistry.prototype, 'authChanged');
+	vi.spyOn(ExecutorsStore.prototype, 'refresh').mockResolvedValue();
+	vi.spyOn(ModelCatalogStore.prototype, 'recoverActive').mockResolvedValue();
+	const transcriptRecovery = vi.spyOn(ChatReconnectCoordinator.prototype, 'recoverVisibleErroredPanels')
+		.mockResolvedValue();
 	const view = boot();
 	terminalAuth.mockClear();
 	const show = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
@@ -365,10 +370,15 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 	show();
 	expect(resume).toHaveBeenCalledOnce();
 	expect(refresh).toHaveBeenCalledOnce();
+	await vi.waitFor(() => expect(transcriptRecovery).toHaveBeenCalledOnce());
+	document.dispatchEvent(new Event('visibilitychange'));
+	await vi.waitFor(() => expect(transcriptRecovery).toHaveBeenCalledTimes(2));
+	expect(refresh).toHaveBeenCalledTimes(2);
 	await view.rerender({ visible: false });
 	document.dispatchEvent(new Event('visibilitychange'));
 	expect(invalidate).toHaveBeenCalled();
-	expect(refresh).toHaveBeenCalledOnce();
+	expect(refresh).toHaveBeenCalledTimes(2);
+	expect(transcriptRecovery).toHaveBeenCalledTimes(2);
 	view.unmount();
 	expect(identity).toHaveBeenCalledTimes(2);
 	expect(identity.mock.contexts[1]).not.toBe(identity.mock.contexts[0]);
@@ -378,7 +388,7 @@ it('suspends on page hide, resumes persisted pages and stops listening after tea
 	document.dispatchEvent(new Event('visibilitychange'));
 	auth.availability = 'reauth-required';
 	flushSync();
-	for (const call of [persist, suspend, resume, invalidate, refresh, identity]) expect(call).not.toHaveBeenCalled();
+	for (const call of [persist, suspend, resume, invalidate, refresh, identity, transcriptRecovery]) expect(call).not.toHaveBeenCalled();
 });
 
 it('refreshes on connection and reconciles executor snapshots without refreshing unchanged lists', async () => {
