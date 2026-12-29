@@ -3,6 +3,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     rc::Rc,
+    time::Duration,
 };
 
 #[cfg(unix)]
@@ -484,12 +485,13 @@ async fn converging_strict_readers_share_one_model_probe() {
                 .next()
                 .cloned()
                 .unwrap();
-            for _ in 0..8 {
-                if probe.handles() == 4 {
-                    break;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while probe.handles() != 4 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-                tokio::task::yield_now().await;
-            }
+            })
+            .await
+            .unwrap();
             assert_eq!(probe.handles(), 4);
             assert!(!first.is_finished());
             assert!(!second.is_finished());
@@ -799,12 +801,13 @@ async fn cold_read_at_max_stale_joins_the_background_probe_started_before_the_bo
                 let listings = listings.clone();
                 async move { listings.list(&CancellationToken::new()).await }
             });
-            for _ in 0..8 {
-                if background.handles() == 3 {
-                    break;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while background.handles() != 3 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-                tokio::task::yield_now().await;
-            }
+            })
+            .await
+            .unwrap();
             assert_eq!(background.handles(), 3);
             assert!(!cold.is_finished());
             assert_eq!(models.calls.get(), 2);
