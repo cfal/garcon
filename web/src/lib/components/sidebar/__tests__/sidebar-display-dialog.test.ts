@@ -49,6 +49,7 @@ function summary() {
 it('previews nested drafts without writes and discards Cancel', async () => {
 	const { settings, apply } = setup();
 	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
+	await fireEvent.click(toggle('Collapse delegated chat trees by default'));
 	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
 	expect(summary()).toContain('Failed build (Unread, Chat error), delegate of Verify release');
 	await fireEvent.click(tab('Grouping'));
@@ -148,6 +149,7 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 });
 
 it('previews and saves idle filtering independently of the collapse default', async () => {
+	createSettings().set('collapseDelegatedChatsByDefault', false);
 	const { settings } = setup();
 	const collapse = 'Collapse delegated chat trees by default';
 	expect(summary()).toContain('Showing 5 of 6 sample chats');
@@ -185,7 +187,7 @@ it.each(['Escape', 'Apply'])('resets the draft only until Apply (%s)', async (ac
 	settings.set('chatListDock', 'right');
 	settings.set('chatListAutohide', true);
 	settings.set('fullscreenCoversSidebar', false);
-	settings.set('collapseDelegatedChatsByDefault', true);
+	settings.set('collapseDelegatedChatsByDefault', false);
 	settings.set('sidebarChatItemLayout', 'detailed');
 	const original = pickSidebarDisplayPreferences(settings);
 	render(SidebarDisplayDialogHost, { settings });

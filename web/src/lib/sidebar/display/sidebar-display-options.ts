@@ -76,7 +76,7 @@ export function defaultSidebarDisplayPreferences(
 		chatListDock: preserveDesktopFrom?.chatListDock ?? DEFAULT_CHAT_LIST_DOCK,
 		chatListAutohide: preserveDesktopFrom?.chatListAutohide ?? false,
 		fullscreenCoversSidebar: preserveDesktopFrom?.fullscreenCoversSidebar ?? true,
-		collapseDelegatedChatsByDefault: false,
+		collapseDelegatedChatsByDefault: true,
 		sidebarGroupingFields: defaultSidebarGroupingFields(),
 		sidebarNestDelegatedChats: true,
 		sidebarSeparateArchivedBranches: true,
