@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
 	import { cn, type WithoutChildrenOrChild } from '$lib/utils/cn.js';
 	import DropdownMenuPortal from './dropdown-menu-portal.svelte';
 	import { DropdownMenu as DropdownMenuPrimitive } from 'bits-ui';
@@ -16,12 +17,15 @@
 		preventScroll,
 		strategy,
 		class: className,
+		onInteractOutside,
 		...restProps
 	}: DropdownMenuPrimitive.ContentProps & {
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof DropdownMenuPortal>>;
 		getFocusReturnTarget?: () => HTMLElement | null;
 		usePointerBackdrop?: boolean;
 	} = $props();
+
+	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
 	const blockWithBackdrop = $derived(usePointerBackdrop && !restProps.forceMount);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
@@ -58,6 +62,7 @@
 	{/if}
 	<DropdownMenuPrimitive.Content
 		bind:ref
+		onInteractOutside={handleInteractOutside}
 		data-slot="dropdown-menu-content"
 		{sideOffset}
 		preventScroll={blockWithBackdrop ? false : preventScroll}

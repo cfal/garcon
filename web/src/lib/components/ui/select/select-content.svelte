@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
 	import { Select as SelectPrimitive } from 'bits-ui';
 	import SelectPortal from './select-portal.svelte';
 	import SelectScrollUpButton from './select-scroll-up-button.svelte';
@@ -17,10 +18,13 @@
 		portalProps,
 		children,
 		preventScroll = true,
+		onInteractOutside,
 		...restProps
 	}: WithoutChild<SelectPrimitive.ContentProps> & {
 		portalProps?: WithoutChildrenOrChild<ComponentProps<typeof SelectPortal>>;
 	} = $props();
+
+	const handleInteractOutside = guardInteractOutside(() => ref, () => onInteractOutside);
 	const transientLayers = getOptionalTransientLayers();
 	const layerControl = getTransientLayerControl();
 	const layerId = allocateTransientLayerId('select');
@@ -49,6 +53,7 @@
 <SelectPortal {...portalProps}>
 	<SelectPrimitive.Content
 		bind:ref
+		onInteractOutside={handleInteractOutside}
 		{sideOffset}
 		{preventScroll}
 		data-slot="select-content"

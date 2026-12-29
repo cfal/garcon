@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { guardInteractOutside } from '$lib/components/ui/interact-outside-guard.js';
 	import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
@@ -113,6 +114,7 @@
 	});
 	const sidebarProjection = $derived(sidebarWorkflows.projection);
 	const displayedSidebarChatIds = $derived(sidebarProjection.rowModel.visibleChatIds);
+	let drawerContent = $state<HTMLElement | null>(null);
 	const mobileDrawer = createAppShellMobileDrawer(handleChatSelect);
 	const archiveUndo = new ArchiveUndoController(sessions, notifications);
 	$effect(() => archiveUndo.reconcile());
@@ -819,6 +821,8 @@
 			onclick={mobileDrawer.close}
 		/>
 		<DialogPrimitive.Content
+			bind:ref={drawerContent}
+			onInteractOutside={guardInteractOutside(() => drawerContent)}
 			data-mobile-sidebar-drawer
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}
