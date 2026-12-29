@@ -227,6 +227,7 @@ export interface PreambleDefinition {
 
 export interface Preamble extends PreambleDefinition {
   readonly id: string;
+  readonly builtIn?: true;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -242,9 +243,16 @@ export interface PreambleDefinitionInput {
   readonly tagFilter?: PreambleTagFilter;
 }
 
+export interface RestorablePreamble {
+  readonly id: PreambleId;
+  readonly title: string;
+  readonly deleted: boolean;
+}
+
 export interface PreamblesSnapshot {
   readonly revision: number;
   readonly preambles: readonly Preamble[];
+  readonly restorablePreambles?: readonly RestorablePreamble[];
   readonly textErrors?: Readonly<Record<string, string>>;
   readonly scriptErrors?: Readonly<Record<string, string>>;
 }
@@ -261,6 +269,11 @@ export interface UpdatePreambleRequest extends CreatePreambleRequest {
 export interface RemovePreambleRequest {
   readonly expectedRevision: number;
   readonly id: string;
+}
+
+export interface RestorePreamblesRequest {
+  readonly expectedRevision: number;
+  readonly ids: readonly PreambleId[];
 }
 
 export interface ReorderPreamblesRequest {
@@ -502,6 +515,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'id',
+    'builtIn',
     'enabled',
     'title',
     'snippetShortName',
@@ -516,6 +530,8 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
     return null;
   }
   const id = isPreambleId(raw.id) ? raw.id : null;
+  const builtIn = raw.builtIn === true;
+  if (raw.builtIn !== undefined && raw.builtIn !== true) return null;
   const createdAt = timestamp(raw.createdAt);
   const updatedAt = timestamp(raw.updatedAt);
   const title = normalizePreambleTitle(raw.title);
@@ -542,6 +558,7 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
   ) return null;
   return {
     id, createdAt, updatedAt,
+    ...(builtIn ? { builtIn: true as const } : {}),
     enabled: raw.enabled,
     title,
     ...(snippetShortName === undefined ? {} : { snippetShortName }),
@@ -553,16 +570,35 @@ function normalizePreamble(value: unknown, unavailable: boolean): Preamble | nul
   };
 }
 
+function normalizeRestorablePreambles(value: unknown): readonly RestorablePreamble[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: RestorablePreamble[] = [];
+  const ids = new Set<string>();
+  for (const item of value) {
+    const raw = asRecord(item);
+    const title = raw ? nonEmptyString(raw.title) : null;
+    if (!raw || !hasOnlyKeys(raw, ['id', 'title', 'deleted']) || !isPreambleId(raw.id)
+      || !title || typeof raw.deleted !== 'boolean' || ids.has(raw.id)) return null;
+    ids.add(raw.id);
+    result.push({ id: raw.id, title, deleted: raw.deleted });
+  }
+  return result;
+}
+
 export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | null {
   const raw = asRecord(value);
   if (
     !raw
-    || !hasOnlyKeys(raw, ['revision', 'preambles', 'scriptErrors', 'textErrors'])
+    || !hasOnlyKeys(raw, ['revision', 'preambles', 'restorablePreambles', 'scriptErrors', 'textErrors'])
     || !Number.isSafeInteger(raw.revision)
     || (raw.revision as number) < 0
     || !Array.isArray(raw.preambles)
     || raw.preambles.length > PREAMBLE_MAX_COUNT
   ) return null;
+  const restorablePreambles = raw.restorablePreambles === undefined
+    ? []
+    : normalizeRestorablePreambles(raw.restorablePreambles);
+  if (!restorablePreambles) return null;
   const textErrors = raw.textErrors === undefined ? {} : asRecord(raw.textErrors);
   const errors = raw.scriptErrors === undefined ? {} : asRecord(raw.scriptErrors);
   if (!textErrors || !Object.values(textErrors).every(nonEmptyString)
@@ -574,8 +610,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
     const row = asRecord(item);
     if (!row || typeof row.id !== 'string') return null;
     const brokenText = Object.hasOwn(textErrors, row.id);
-    if (brokenText && row.script !== undefined) return null;
-    const preamble = normalizePreamble(item, (brokenText && row.content === '') || (row.script === '' && Object.hasOwn(errors, row.id)));
+    const preamble = normalizePreamble(item, (brokenText && row.script === undefined && row.content === '') || (row.script === '' && Object.hasOwn(errors, row.id)));
     if (
       !preamble
       || ids.has(preamble.id)
@@ -592,6 +627,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   return {
     revision: raw.revision as number,
     preambles,
+    ...(raw.restorablePreambles === undefined ? {} : { restorablePreambles }),
     ...(raw.textErrors === undefined ? {} : { textErrors: textErrors as Record<string, string> }),
     ...(raw.scriptErrors === undefined
       ? {}

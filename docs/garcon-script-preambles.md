@@ -12,39 +12,55 @@ shows the reason. Edit that entry in place, so chats and schedules keep their
 selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
 explains the changes to the calls.
 
-## Try a team
+## Choose a preamble for a chat
+
+Garcon ships Python preambles switched off by default. See the
+[preamble guide](https://docs.garconcode.com/preambles/) for the catalog and
+how to select, edit and restore entries. **Script: all calls** is manual-only.
+
+Each small guide lists its calls in **Calls**. A trailing `=` marks a keyword
+argument. For example, `get_turn(turn, offset=, limit_bytes=)` describes
+`get_turn(turn, offset=0, limit_bytes=4096)`.
+
+Prefer these entries for new assistant requests. The older `Garcon:` text
+preambles for identity, messages, delegated agents, schedules, tickets and
+Captain remain available for existing XML integrations. XML commands and
+Python calls use the same [Script rules](script-permissions.md).
+
+At the next applicable preamble boundary, `Script: all calls` generates its
+text from the executor's current Script rules, the chat's launch restriction
+and the capabilities available on the controller. A ready paired Bulk lane is
+required. Interactive guidance marks Ask operations as requiring approval.
+Unattended guidance includes only operations with effective Allow. CLI inputs,
+workflow and script control inputs, and script replies use the unattended
+profile. Managed script origins use the emit-only profile, which omits both
+generated examples and selected script group guidance. Literal-mode messages
+and steering inputs skip the preamble boundary altogether.
+
+See [Garcon Script](garcon-script.md) for block placement and how Garcon
+delivers results.
+
+## Choose Amp specialists
+
+Select **Script: garcon-amp** in the parent chat. Each specialist inherits
+the chat’s agent, model and effort by default. Ask for a change in plain words,
+for example “Use Fable for the Oracle from now on.” This saves the preference
+for all chats using the shared default. Say “in this chat only” to keep it local.
+See the [Amp source](../crates/garcon-stores/src/preambles/garcon-amp.py)
+for the available profiles and functions.
+
+## Lead a team
 
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.
-2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
-   functions. In Preambles, choose **Import .py**. Saving checks the script;
-   **Preview groups** optionally shows its guidance and signatures first.
-   Keep automatic inclusion off. Choose a project and executor scope that
-   covers both the parent and the intended children. Agent and tag filters
-   apply to automatic defaults. Manual selection still respects scope.
-3. Select the entry's **default** group in the parent chat. Ask the assistant
-   to run the following block. The parent needs `run_child_chats`.
-   The member needs `reply_parent`.
+2. Select the **default** group of `Script: garcon-manager` in the parent
+   chat. The parent needs `run_child_chats`. Members that report back need
+   `reply_parent`.
+3. Ask in plain words, for example: "Let a team member review the proposed
+   interface and tell me the risks it finds."
 
-```xml
-<garcon-script>
-return add_agent("review", "Review the proposed interface and report risks.")
-</garcon-script>
-```
-
-The block must be the last thing in the assistant's response, with no tool
-call after it. Some providers condense text written before a tool call, and a
-block inside that text never reaches Garcon.
-
-The child gets the **member** group on launch and inherits the parent's Script
-restriction. To limit the child to replies and calls without a rule, add
-`script_permissions={"reply_parent": "allow"}` to the start call.
-The child's assistant can call
-`message_manager("Found a missing error case")` without access to the
-parent's roster. Each chat has its own `chat_data`. The parent can call
-`message_team("review", "Check the retry path too")` to start or steer work.
-Inspect the delivery receipt. Wait for the child to finish before calling
-`remove_agent("review")`, which archives the child and keeps history.
+The [source](../crates/garcon-stores/src/preambles/garcon-manager.py) shows
+the guidance and functions of both groups and the shipped profiles.
 
 ## Declare the interface
 
@@ -148,52 +164,17 @@ launches before issuing a new block. A new invocation loads current code.
 
 ## Recover work safely
 
-The Manager example stores its roster in `chat_data["garcon_manager_roster"]`
-and reserves the `team-` reference prefix. Use unique labels such as
-`review` with at most 59 ASCII letters, digits, dots, underscores or hyphens.
-Run `garcon_manager_init()` to rebuild missing roster entries
-from accepted launches. It refuses ambiguous references, changed bindings
-and listings over 100 children. Inspect all pages manually in those cases.
-A failed script can leave an accepted launch even when its state never
-committed. A reference helps find it but cannot prevent duplicate launches.
-Never automatically repeat an uncertain launch or message.
-
-The example looks up existing labels in the saved roster for follow-ups
-and removals. Initialize it first. If archiving succeeded but saving the
-roster failed, reconcile the stale entry manually after verifying the
-child's identity and archive status. Archived children retain their launch binding and are excluded from the active roster.
-
-For independent consultations select [garcon-amp.py](examples/garcon-amp.py)
-and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
-reference of at most 56 characters to leave room for `-testing`. Two fresh children
-use inherited execution settings and give ordinary answers. The function
-starts them in sequence so their work can overlap, then registers one
-ordered watch. Its notice carries both complete answers, and one styled row
-shows them in the parent. After reading both answers, call `cleanup(turns)` with the two
-launch receipts returned by `consult` to delete those exact children. If the second
-start or watch fails, look for `audit7-design` and `audit7-testing` in `list_child_chats()`.
-When an answer was cut, read the rest with the saved turn receipt
-in `read_answer(turn, offset=next_offset)` and pass each
-new `next_offset` on. Treat missing evidence as uncertain.
-The example returns receipts and registers a watch. It does not merge the
-answers, retry failed starts, archive children or select different models.
-Both examples inherit the parent's execution target. Check artifact access
-on each executor. These examples coordinate Garcon
-chats only and provide no external process adapter.
+The Manager and Amp preambles keep the parent's project and executor by
+default. Check artifact access on each executor. They coordinate Garcon chats
+only and provide no external process adapter.
 
 See the [delegation API](garcon-script-reference.md#child-turn-results)
 for delivery, paging and archival limits.
 
-## Check an installation
-
-Use disposable chats and review the script results after each block.
-
-| Probe | Expected result |
-| --- | --- |
-| Select Manager's member group with only `reply_parent` allowed. Call `garcon_manager_init()` and then `message_manager("ready")` in separate blocks from a bound child. | The parent function is unavailable. The member can request delivery without reading the roster. |
-| Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
-| In Amp, request `watch_child_turns([])`. | Validation rejects the empty batch before registration. |
-| Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |
+The `legacy-agent-commands` log reports cumulative, process-local counts by
+fixed command family on the first use and at powers of two. These are live
+dispatch observations, not success counts. Logs contain no command bodies,
+chat identifiers, request references, ticket IDs or resource targets.
 
 ## Share settings across chats
 

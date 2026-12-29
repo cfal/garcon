@@ -37,6 +37,15 @@ describe('PreamblesStore', () => {
 		expect(store.snapshot?.preambles[0]?.script).toBe('source');
 	});
 
+	it('masks script source with composition errors', async () => {
+		const script = { ...preamble('a'), content: '', script: 'source' };
+		const catalog = { revision: 1, preambles: [script], textErrors: { a: 'Combined limit' } };
+		const store = new PreamblesStore({ get: vi.fn().mockResolvedValue(catalog) });
+		await store.ensureLoaded();
+		expect(store.preambles[0]?.script).toBe('');
+		expect(store.snapshot?.preambles[0]?.script).toBe('source');
+	});
+
 	it('publishes invalidations without eagerly loading the catalog', async () => {
 		const get = vi.fn();
 		const store = new PreamblesStore({ get });

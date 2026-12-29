@@ -70,9 +70,12 @@ fn rule(path: &str, nested: bool) -> Value {
 }
 
 fn entry(index: u64, input: &Value) -> Preamble {
+    let definition = normalize_preamble_definition_input(input).unwrap();
+    let built_in = false;
     Preamble {
         id: id(index),
-        definition: normalize_preamble_definition_input(input).unwrap(),
+        built_in,
+        definition,
         created_at: "2026-09-03T10:00:00.000Z".into(),
         updated_at: "2026-09-03T10:00:00.000Z".into(),
     }

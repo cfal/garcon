@@ -1,3 +1,6 @@
+#[path = "recipes/bundled_examples.rs"]
+mod bundled_examples;
+
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::garcon_commands::{GarconEdgeCommand, extract_garcon_commands};
 use garcon_contract::garcon_ticket_command::GarconTicketCommand;
@@ -379,9 +382,9 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::AddChatRow,
             json!({"chat_id":row.chat_id,"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":row.idempotency_key.is_some()}),
         ),
-        ScriptCall::ChatStatus(_) => workspace_answer(
+        ScriptCall::ChatStatus(request) => workspace_answer(
             ScriptCallResult::ChatStatus,
-            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
+            json!({"chat_id":request.chat_id.as_ref().unwrap_or(&chat_id),"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
         ),
         ScriptCall::ListAgents(_) => workspace_answer(
             ScriptCallResult::ListAgents,
@@ -443,6 +446,12 @@ fn workspace_answer<T: serde::de::DeserializeOwned>(
         result(serde_json::from_value(value.clone()).unwrap()),
         value,
     )
+}
+
+fn python_examples(text: &str) -> impl Iterator<Item = &str> {
+    text.split("~~~python\n")
+        .skip(1)
+        .map(|fence| fence.split_once("\n~~~").expect("closed example fence").0)
 }
 
 fn run_recipe(recipe: Recipe) {
@@ -562,11 +571,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         },
     )
     .unwrap();
-    let examples: Vec<_> = text
-        .split("~~~python\n")
-        .skip(1)
-        .map(|fence| fence.split_once("\n~~~").unwrap().0)
-        .collect();
+    let examples: Vec<_> = python_examples(&text).collect();
     let ordinary = || ScriptFunction::all().filter(|function| !function.preamble_only());
     assert_eq!(ordinary().count(), 69);
     assert_eq!(examples.len(), ordinary().count() + 2);

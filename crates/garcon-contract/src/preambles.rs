@@ -381,14 +381,25 @@ impl PreambleDefinition {
 #[serde(rename_all = "camelCase")]
 pub struct Preamble {
     pub id: PreambleId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built_in: bool,
     #[serde(flatten)]
     pub definition: PreambleDefinition,
     pub created_at: String,
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorablePreamble {
+    pub id: PreambleId,
+    pub title: String,
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreamblesSnapshot {
+    pub restorable_preambles: Vec<RestorablePreamble>,
     pub revision: u64,
     pub preambles: Vec<Preamble>,
 }
@@ -407,7 +418,9 @@ impl Serialize for PreamblesSnapshot {
             .collect();
         let mut snapshot = serializer.serialize_struct(
             "PreamblesSnapshot",
-            2 + usize::from(!errors.is_empty()) + usize::from(!text_errors.is_empty()),
+            2 + usize::from(!errors.is_empty())
+                + usize::from(!text_errors.is_empty())
+                + usize::from(!self.restorable_preambles.is_empty()),
         )?;
         snapshot.serialize_field("revision", &self.revision)?;
         snapshot.serialize_field("preambles", &self.preambles)?;
@@ -416,6 +429,9 @@ impl Serialize for PreamblesSnapshot {
         }
         if !text_errors.is_empty() {
             snapshot.serialize_field("textErrors", &text_errors)?;
+        }
+        if !self.restorable_preambles.is_empty() {
+            snapshot.serialize_field("restorablePreambles", &self.restorable_preambles)?;
         }
         snapshot.end()
     }
@@ -776,6 +792,7 @@ fn preamble(value: &Value, body: Body) -> Option<Preamble> {
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
         id,
+        built_in: false,
         definition,
         created_at,
         updated_at,
@@ -870,6 +887,7 @@ mod tests {
         assert!(error.contains("removed_call"), "{error}");
 
         let snapshot = PreamblesSnapshot {
+            restorable_preambles: Default::default(),
             revision: 3,
             preambles: vec![preamble],
         };

@@ -112,10 +112,10 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
     in_both_directions(async |fixture| {
         let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let id = "11111111-1111-4111-8111-111111111111";
-        let library = garcon_contract::script_library::parse_library(include_str!(
-            "../../../../docs/examples/garcon-manager.py"
-        )).unwrap();
-        let mut script = request("return message_team('missing', 'check')");
+        let source = include_str!("../../../garcon-stores/src/preambles/garcon-manager.py");
+        let library = garcon_contract::script_library::parse_library(source).unwrap();
+        let line = source.lines().position(|line| line.contains("options = read_profile(")).unwrap() as u32 + 1;
+        let mut script = request("return add_member('review', 'check', profile=5)");
         script.profile = ScriptProfile::Interactive {
             chat_data: Some(ScriptObject::new()),
             args: None,
@@ -124,7 +124,7 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
         let reply = fixture.client.step_script(&instance_id, script, None).await.unwrap();
         let ScriptStepReply::Failed {
             code: ScriptErrorCode::Runtime,
-            line: Some(35),
+            line: Some(reported),
             library_id: Some(library_id),
             message,
             ..
@@ -132,7 +132,8 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
             panic!("{reply:?}");
         };
         assert_eq!(library_id, id);
-        assert!(message.contains(&format!("{id}.py:35:")), "{message}");
+        assert_eq!(reported, line);
+        assert!(message.contains(&format!("{id}.py:{line}:")), "{message}");
     }).await;
 }
 }

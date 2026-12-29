@@ -1,5 +1,6 @@
 use garcon_js::clock::{InvalidTimeValue, parse_iso_timestamp, to_iso_string};
 
+#[derive(Clone, Copy)]
 pub(crate) struct CatalogTimestamp(i64);
 
 impl CatalogTimestamp {

@@ -74,6 +74,34 @@ impl Default for PreamblesFile {
 }
 
 impl PreamblesFile {
+    fn retired_ids(&self) -> (&[String], &[String]) {
+        self.retired_preamble_ids
+            .split_at(self.legacy_retired_count.unwrap_or_default())
+    }
+
+    fn restore_id(&mut self, id: &str) {
+        if let Some(index) = self.retired_preamble_ids.iter().position(|item| item == id) {
+            self.retired_preamble_ids.remove(index);
+            if let Some(count) = self.legacy_retired_count
+                && index < count
+            {
+                self.legacy_retired_count = (count > 1).then_some(count - 1);
+            }
+        }
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        if let Some(reason) = &self.read_only {
+            return Err(PreambleDomainError::new(
+                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
+                reason.clone(),
+                503,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     fn freeze(&mut self, reason: String) {
         use garcon_base::log::{Logger, create_logger};
         create_logger("preambles").warn(&reason);
@@ -339,12 +367,6 @@ impl CatalogPolicy for PreamblePolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BundledPreambleInstallResult {
-    pub installed: usize,
-    pub deferred: usize,
-}
-
 pub struct PreambleStore {
     data_locks: KeyedLock,
     data_writes: DetachedWrites,
@@ -472,6 +494,10 @@ impl PreambleStore {
 
     pub fn snapshot(&self) -> PreamblesSnapshot {
         self.catalog.with_state(|file| PreamblesSnapshot {
+            restorable_preambles: super::bundled::restorable(
+                &file.preambles,
+                &file.retired_preamble_ids,
+            ),
             revision: file.revision,
             preambles: file.preambles.clone(),
         })
@@ -495,19 +521,20 @@ impl PreambleStore {
         definitions: &[BundledPreambleDefinition],
         installed_at_ms: i64,
         retain: Option<RetainReferences>,
-    ) -> Result<BundledPreambleInstallResult> {
+    ) -> Result<usize> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
         for definition in definitions {
-            normalized.push(normalize_created(Preamble {
+            normalized.push(Preamble {
                 id: definition.id.clone(),
+                built_in: true,
                 definition: definition.definition.clone(),
                 created_at: timestamp.clone(),
                 updated_at: timestamp.clone(),
-            })?);
+            });
         }
 
-        let (revision, missing, install) = self.catalog.with_state(|file| {
+        let (revision, missing, install, upgrades) = self.catalog.with_state(|file| {
             let known: HashSet<_> = file
                 .preambles
                 .iter()
@@ -520,20 +547,27 @@ impl PreambleStore {
             });
             let slots = (PREAMBLE_MAX_COUNT - file.preambles.len())
                 .min(PREAMBLE_ID_LIFETIME_MAX_COUNT - file.lifetime_id_count());
-            (file.revision, normalized.len(), normalized.len().min(slots))
+            let install = normalized.len().min(slots);
+            let upgrades = file
+                .preambles
+                .iter()
+                .any(super::bundled::needs_builtin_upgrade);
+            (file.revision, normalized.len(), install, upgrades)
         });
         normalized.truncate(install);
-        if install > 0 {
+        if install > 0 || upgrades {
             self.mutate(revision, retain, move |file| {
+                for entry in &mut file.preambles {
+                    if super::bundled::needs_builtin_upgrade(entry) {
+                        super::bundled::mark_built_in(entry);
+                    }
+                }
                 file.preambles.extend(normalized);
                 Ok(())
             })
             .await?;
         }
-        Ok(BundledPreambleInstallResult {
-            installed: install,
-            deferred: missing - install,
-        })
+        Ok(missing - install)
     }
 
     pub async fn create_with_generated_id(
@@ -605,11 +639,88 @@ impl PreambleStore {
                 .ok_or_else(not_found)?;
             validate_short_name()?;
             current.updated_at = updated_at.monotonic_iso_after(&current.updated_at)?;
+            current.built_in = super::bundled::matches_shipped_definition(&id, &definition);
             current.definition = definition;
             file.broken.remove(&id);
             Ok(())
         })
         .await
+    }
+
+    pub(super) async fn restore_bundled(
+        self: &Rc<Self>,
+        ids: Vec<String>,
+        now_ms: i64,
+        expected_revision: u64,
+        retain: RetainReferences,
+    ) -> Result<()> {
+        let created_at = to_iso_string(now_ms)?;
+        let updated_at = CatalogTimestamp::new(now_ms)?;
+        let store = self.clone();
+        self.data_writes
+            .run(async move {
+                let keys = ids.iter().map(String::as_str).collect::<Vec<_>>();
+                store
+                    .data_locks
+                    .run_exclusive_many(&keys, || async {
+                        store.catalog.with_state(PreamblesFile::check_writable)?;
+                        let (catalog_guard, file) =
+                            store.catalog.acquire_revision(expected_revision).await?;
+                        let candidates: Vec<_> =
+                            super::bundled::restorable(&file.preambles, &file.retired_preamble_ids)
+                                .into_iter()
+                                .filter(|entry| ids.contains(&entry.id))
+                                .collect();
+                        if ids.is_empty() || candidates.len() != ids.len() {
+                            return Err(PreambleDomainError::new(
+                                PreambleErrorCode::VALIDATION_FAILED,
+                                "Select one or more deleted or edited built-in preambles",
+                                400,
+                            )
+                            .into());
+                        }
+                        let (legacy, _) = file.retired_ids();
+                        drop(catalog_guard);
+                        for candidate in candidates.iter().filter(|entry| entry.deleted) {
+                            let id = &candidate.id;
+                            prepare_restore(store.catalog.path(), id, legacy.contains(id)).await?;
+                        }
+                        files::sync_root(store.catalog.path()).await?;
+                        store
+                            .mutate(expected_revision, Some(retain), move |file| {
+                                for candidate in candidates {
+                                    if candidate.deleted {
+                                        let bundle =
+                                            super::bundled::shipped_definition(&candidate.id)
+                                                .ok_or("Missing shipped preamble definition")?;
+                                        file.restore_id(&candidate.id);
+                                        file.assert_create_bounds()?;
+                                        file.preambles.push(Preamble {
+                                            id: candidate.id,
+                                            built_in: true,
+                                            definition: bundle.definition.clone(),
+                                            created_at: created_at.clone(),
+                                            updated_at: created_at.clone(),
+                                        });
+                                    } else {
+                                        let current = file
+                                            .preambles
+                                            .iter_mut()
+                                            .find(|entry| entry.id == candidate.id)
+                                            .ok_or_else(not_found)?;
+                                        current.updated_at =
+                                            updated_at.monotonic_iso_after(&current.updated_at)?;
+                                        super::bundled::mark_built_in(current);
+                                        file.broken.remove(&candidate.id);
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .await
+                    })
+                    .await
+            })
+            .await
     }
 
     pub async fn remove(
@@ -670,14 +781,7 @@ impl PreambleStore {
         retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
-        if let Some(reason) = self.read_only_reason() {
-            return Err(PreambleDomainError::new(
-                PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
-                reason,
-                503,
-            )
-            .into());
-        }
+        self.catalog.with_state(PreamblesFile::check_writable)?;
         let store = Rc::clone(self);
         self.catalog
             .mutate_with_retention(
@@ -713,6 +817,28 @@ impl PreambleStore {
             .await?;
         Ok(())
     }
+}
+
+async fn prepare_restore(path: &Path, id: &str, legacy: bool) -> Result<()> {
+    let failure = |detail: String| {
+        PreambleDomainError::new(
+            PreambleErrorCode::VALIDATION_FAILED,
+            format!(
+                "Preamble folder could not be removed: {}{detail}",
+                files::folder_path(path, id).display()
+            ),
+            409,
+        )
+    };
+    if !legacy {
+        files::retire(path, id)
+            .await
+            .map_err(|error| failure(format!(" ({error})")))?;
+    }
+    if files::folder(path, id, false).await?.is_some() {
+        return Err(failure(String::new()).into());
+    }
+    Ok(())
 }
 
 fn normalize_created(value: Preamble) -> Result<Preamble> {

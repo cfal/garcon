@@ -334,28 +334,6 @@ async fn failed_new_folder_flush_never_publishes_a_body() {
 }
 
 #[tokio::test]
-async fn failed_bundled_write_skips_only_that_entry() {
-    run_local(async {
-        let root = tempfile::tempdir().unwrap();
-        let bundles = bundled::definitions().unwrap();
-        let dir = root.path().join("preambles").join(&bundles[1].id);
-        let _failure = garcon_base::json_file_store::testing::fail_directory_sync(&dir);
-        let store = initialize_preamble_store(root.path(), &ManualClock::new(0), None)
-            .await
-            .unwrap();
-        assert_eq!(store.snapshot().preambles.len(), bundles.len() - 1);
-        assert!(
-            !store
-                .snapshot()
-                .preambles
-                .iter()
-                .any(|entry| entry.id == bundles[1].id)
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn unreadable_pending_blocks_hand_edit_and_repair() {
     run_local(async {
         let root = Workspace::create().await;
@@ -499,18 +477,16 @@ async fn script_over_combined_limit_can_be_switched_off_or_shortened() {
             let snapshot = store.snapshot();
             let mut definition = snapshot.preambles[1].definition.clone();
             assert_eq!(definition.script.as_deref(), Some(source.as_str()));
-            assert!(definition.script_error().unwrap().contains("combined"));
-            assert_eq!(
-                json!(snapshot)["scriptErrors"][REMOTE],
-                definition.script_error().unwrap()
-            );
+            let error = definition.text_error.as_deref().unwrap();
+            assert!(error.contains("combined"));
+            assert_eq!(json!(snapshot)["textErrors"][REMOTE], error);
             definition.enabled = shorten;
             let expected = if shorten {
                 source.replace(&"x".repeat(32000), "short")
             } else {
                 source
             };
-            definition.script = Some(expected.parse().unwrap());
+            definition.script = Some(expected.parse().expect("shortened source parses"));
             let _no_body_write = (!shorten)
                 .then(|| fail_next_directory_sync(&root.0.path().join("preambles").join(REMOTE)));
             update(

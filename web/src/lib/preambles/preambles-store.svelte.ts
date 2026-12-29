@@ -3,6 +3,7 @@ import {
 	createPreamble,
 	getPreambles,
 	removePreamble,
+	restorePreambles,
 	reorderPreambles,
 	updatePreamble,
 } from '$lib/api/preambles.js';
@@ -17,6 +18,7 @@ export interface PreamblesStoreDeps {
 	create?: typeof createPreamble;
 	update?: typeof updatePreamble;
 	remove?: typeof removePreamble;
+	restore?: typeof restorePreambles;
 	reorder?: typeof reorderPreambles;
 }
 
@@ -41,8 +43,12 @@ export class PreamblesStore extends RevisionedCatalogStore<PreamblesSnapshot> {
 		const { preambles = [], textErrors, scriptErrors } = this.snapshot ?? {};
 		if (!textErrors && !scriptErrors) return preambles;
 		return preambles.map((entry) => {
-			if (scriptErrors?.[entry.id]) return { ...entry, script: '' };
-			return textErrors?.[entry.id] ? { ...entry, content: '' } : entry;
+			if (!textErrors?.[entry.id] && !scriptErrors?.[entry.id]) return entry;
+			return {
+				...entry,
+				content: '',
+				...(entry.script === undefined ? {} : { script: '' }),
+			};
 		});
 	}
 
@@ -60,6 +66,12 @@ export class PreamblesStore extends RevisionedCatalogStore<PreamblesSnapshot> {
 		if (!this.confirmed) await this.ensureLoaded();
 		const update = this.deps.update ?? updatePreamble;
 		return this.change(() => update({ expectedRevision, id, preamble: definition }));
+	}
+
+	async restore(ids: readonly string[], expectedRevision: number): Promise<PreamblesSnapshot> {
+		if (!this.confirmed) await this.ensureLoaded();
+		const restore = this.deps.restore ?? restorePreambles;
+		return this.change(() => restore({ expectedRevision, ids }));
 	}
 
 	async remove(id: string, expectedRevision: number): Promise<PreamblesSnapshot> {

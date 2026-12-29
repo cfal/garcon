@@ -5,9 +5,10 @@ use garcon_base::{event_loop::spawn_started, reference_retention::RetainReferenc
 use garcon_contract::{
     executors::effective_executor_id,
     preambles::{
-        Preamble, PreambleDefinition, PreambleErrorCode, PreambleProjectPathRule, PreambleScope,
-        PreamblesInvalidationReason, PreamblesSnapshot, is_preamble_id,
-        normalize_ordered_preamble_ids, normalize_preamble_definition_input,
+        PREAMBLE_MAX_COUNT, Preamble, PreambleDefinition, PreambleErrorCode,
+        PreambleProjectPathRule, PreambleScope, PreambleUuid, PreamblesInvalidationReason,
+        PreamblesSnapshot, is_preamble_id, normalize_ordered_preamble_ids,
+        normalize_preamble_definition_input,
     },
 };
 use garcon_js::{Clock, to_iso_string};
@@ -53,6 +54,7 @@ impl PreambleService {
                             move || generate(),
                             move |id| Preamble {
                                 id: id.to_owned(),
+                                built_in: false,
                                 definition,
                                 created_at: now.clone(),
                                 updated_at: now,
@@ -100,6 +102,34 @@ impl PreambleService {
                             now,
                             expected_revision,
                             validate_name,
+                            service.retain.clone(),
+                        ),
+                    )
+                    .await
+            })
+            .await
+    }
+
+    pub async fn restore(
+        self: &Rc<Self>,
+        expected_revision: u64,
+        ids: Vec<PreambleUuid>,
+    ) -> Result<PreamblesSnapshot> {
+        let ids: Vec<_> = ids.into_iter().map(PreambleUuid::into_string).collect();
+        if ids.len() > PREAMBLE_MAX_COUNT || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+            return Err(validation_error().into());
+        }
+        let now = self.clock.now_ms();
+        let service = self.clone();
+        self.short_names
+            .run_mutation(async move {
+                service
+                    .mutate(
+                        PreamblesInvalidationReason::Updated,
+                        service.store.restore_bundled(
+                            ids,
+                            now,
+                            expected_revision,
                             service.retain.clone(),
                         ),
                     )
