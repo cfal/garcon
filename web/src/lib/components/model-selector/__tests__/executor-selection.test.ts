@@ -32,7 +32,7 @@ function fixture(remoteAgent = 'sample', executor: 'fixed' | 'select' = 'select'
 	const onChange = vi.fn();
 	const selector = new ModelSelectorState({
 		modelCatalog: catalog, executors, value: { executorId: 'local', agentId: 'sample', model: 'same' },
-		mode: { executor, agent: 'select', source: 'select', surface: 'composer', ...(effort ? { effort } : {}),
+		mode: { executor, agent: 'select', source: 'select', surface: 'composer', ...(effort ? { effort } : {}) },
 		getRecents: (executorId) => buildModelSelectorRecents(catalog.forExecutor(executorId), [
 			{ agentId: 'sample', model: 'same', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
 			{ executorId: remoteExecutor.id, agentId: remoteAgent, model: 'same', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
