@@ -2144,6 +2144,7 @@ describe('ActiveTranscriptState', () => {
 		held.reject(new ApiError(409, 'Stale view', 'STALE_TRANSCRIPT_VIEW'));
 
 		await expect(successor).resolves.toEqual([expect.objectContaining({ content: 'current' })]);
+		await expect(load).resolves.toEqual([expect.objectContaining({ content: 'current' })]);
 		expect(chat.loadStatus).toBe('loaded');
 		expect(chat.loadError).toBeNull();
 	});
