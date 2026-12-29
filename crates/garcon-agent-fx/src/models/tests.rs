@@ -10,42 +10,50 @@ fn cached(value: &str) -> Listing {
 #[test]
 fn key_changes_and_native_confirmation_advance_the_epoch_and_fence_stale_publishes() {
     let mut cache = ListingCache::default();
-    let ListingPlan::Refresh(epoch_a) = cache.plan("a", ListingRead::Ordinary, 0) else {
+    let ListingPlan::Refresh(epoch_a) = cache.plan("a", 1, ListingRead::Ordinary, 0) else {
         panic!("expected cold refresh for a");
     };
     cache.publish(epoch_a, Some(cached("a-models")));
-    let ListingPlan::Cached(Ok(models)) = cache.plan("a", ListingRead::Strict, 0) else {
+    let ListingPlan::Cached(Ok(models)) = cache.plan("a", 1, ListingRead::Strict, 0) else {
         panic!("expected fresh cache hit for a");
     };
     assert_eq!(models[0].value, "a-models");
 
-    let ListingPlan::Refresh(confirmed) = cache.plan("a", ListingRead::NativeConfirmation, 0)
+    let ListingPlan::Refresh(confirmed) = cache.plan("a", 2, ListingRead::NativeConfirmation, 0)
     else {
         panic!("expected refresh for native confirmation");
     };
     assert!(confirmed > epoch_a);
+    assert!(matches!(
+        cache.plan("a", 1, ListingRead::NativeConfirmation, 0),
+        ListingPlan::Uncached
+    ));
     cache.publish(epoch_a, Some(cached("stale-a")));
     cache.publish(epoch_a, None);
     cache.publish(confirmed, Some(cached("confirmed")));
-    let ListingPlan::Cached(Ok(models)) = cache.plan("a", ListingRead::Strict, 0) else {
+    let ListingPlan::Cached(Ok(models)) = cache.plan("a", 2, ListingRead::Strict, 0) else {
         panic!("expected confirmed cache hit for a");
     };
     assert_eq!(models[0].value, "confirmed");
 
-    let ListingPlan::Refresh(epoch_b) = cache.plan("b", ListingRead::Strict, 0) else {
+    let ListingPlan::Refresh(epoch_b) = cache.plan("b", 3, ListingRead::Strict, 0) else {
         panic!("expected refresh on key change");
     };
     assert!(epoch_b > confirmed);
     assert!(cache.listing.is_none());
+    assert!(matches!(
+        cache.plan("a", 2, ListingRead::Strict, 0),
+        ListingPlan::Uncached
+    ));
     cache.publish(confirmed, Some(cached("late-a")));
     assert!(cache.listing.is_none());
     cache.publish(epoch_b, Some(cached("b-models")));
-    let ListingPlan::Cached(Ok(models)) = cache.plan("b", ListingRead::Ordinary, 0) else {
+    let ListingPlan::Cached(Ok(models)) = cache.plan("b", 3, ListingRead::Ordinary, 0) else {
         panic!("expected fresh cache hit for b");
     };
     assert_eq!(models[0].value, "b-models");
 
-    let ListingPlan::Refresh(reopened_a) = cache.plan("a", ListingRead::Strict, 0) else {
+    let ListingPlan::Refresh(reopened_a) = cache.plan("a", 4, ListingRead::Strict, 0) else {
         panic!("switching back to a must not resurrect an old slot");
     };
     assert!(reopened_a > epoch_b);
@@ -201,8 +209,9 @@ mod unix_tests {
     use super::*;
     use crate::{
         config::{FX_BINARY_VARIABLE, FxConfig},
-        status::FxProbes,
+        status::{FxAuth, FxProbes},
     };
+    use garcon_interface::services::AgentAuth;
 
     type HeldRelease<T> = (oneshot::Sender<ExecutorResult<T>>, ExecutorResult<T>);
     type GatedRunner<T> = Rc<dyn Fn(String) -> LocalBoxFuture<'static, ExecutorResult<T>>>;
@@ -653,6 +662,45 @@ mod unix_tests {
                 for background_fails in [false, true] {
                     background_swr_fenced_by_native_confirmation(background_fails).await;
                 }
+
+                let fx = Fixture::new_with_results(
+                    vec![test_status("same"); 5],
+                    vec![
+                        Ok(one_model("old")),
+                        Ok(one_model("pre-confirmation")),
+                        Ok(one_model("confirmed")),
+                    ],
+                );
+                assert_eq!(fx.value(ListingRead::Ordinary).await, "old");
+                fx.clock.advance(MODEL_LISTING_REUSE.as_millis() as i64);
+                fx.models.hold_next();
+                assert_eq!(fx.value(ListingRead::Ordinary).await, "old");
+                fx.models.started().await;
+                let background = fx.in_flight();
+
+                fx.status.hold_next();
+                let confirm = tokio::task::spawn_local({
+                    let listings = fx.listings.clone();
+                    async move {
+                        listings
+                            .list(ListingRead::NativeConfirmation, &CancellationToken::new())
+                            .await
+                    }
+                });
+                fx.status.started().await;
+                assert!(
+                    FxAuth(fx.listings.probes.clone())
+                        .status(CancellationToken::new())
+                        .await
+                        .unwrap()
+                        .authenticated
+                );
+                fx.status.release_next();
+                assert_eq!(confirm.await.unwrap().unwrap()[0].value, "confirmed");
+                fx.models.release_next();
+                assert_eq!(background.await.unwrap()[0].value, "pre-confirmation");
+                assert_eq!(fx.value(ListingRead::Strict).await, "confirmed");
+                assert_eq!(fx.models.calls.get(), 3);
             })
             .await;
     }

@@ -169,21 +169,32 @@ enum ListingPlan {
         epoch: u64,
     },
     Refresh(u64),
+    Uncached,
 }
 
 #[derive(Default)]
 struct ListingCache {
     key: String,
+    status_generation: u64,
     epoch: u64,
     listing: Option<Listing>,
 }
 
 impl ListingCache {
-    fn has_other_key(&self, key: &str) -> bool {
-        !self.key.is_empty() && self.key != key
-    }
-
-    fn plan(&mut self, key: &str, read: ListingRead, now: i64) -> ListingPlan {
+    fn plan(
+        &mut self,
+        key: &str,
+        status_generation: u64,
+        read: ListingRead,
+        now: i64,
+    ) -> ListingPlan {
+        if status_generation < self.status_generation
+            && (read == ListingRead::NativeConfirmation
+                || (!self.key.is_empty() && self.key != key))
+        {
+            return ListingPlan::Uncached;
+        }
+        self.status_generation = self.status_generation.max(status_generation);
         if self.key != key {
             self.key.clear();
             self.key.push_str(key);
@@ -286,19 +297,13 @@ impl ModelListings {
             return self.run_uncached(signal).await;
         }
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
-        if !self
-            .probes
-            .is_current_status(&snapshot.binary, snapshot.generation)
-            && (read == ListingRead::NativeConfirmation || self.cached.borrow().has_other_key(&key))
-        {
-            return self.run_uncached(signal).await;
-        }
-        let plan = self
-            .cached
-            .borrow_mut()
-            .plan(&key, read, self.clock.now_ms());
+        let plan =
+            self.cached
+                .borrow_mut()
+                .plan(&key, snapshot.generation, read, self.clock.now_ms());
         match plan {
             ListingPlan::Cached(result) => result,
+            ListingPlan::Uncached => self.run_uncached(signal).await,
             ListingPlan::Revalidate { result, epoch } => {
                 if snapshot.cached {
                     let status_refresh = snapshot.refresh.unwrap_or_else(|| {
@@ -329,12 +334,14 @@ impl ModelListings {
                         return self.run_uncached(signal).await;
                     }
                     let fresh_key = listing_key(&snapshot.binary, &fresh)?;
-                    match self
-                        .cached
-                        .borrow_mut()
-                        .plan(&fresh_key, read, self.clock.now_ms())
-                    {
+                    match self.cached.borrow_mut().plan(
+                        &fresh_key,
+                        snapshot.generation,
+                        read,
+                        self.clock.now_ms(),
+                    ) {
                         ListingPlan::Cached(result) => return result,
+                        ListingPlan::Uncached => return self.run_uncached(signal).await,
                         ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => {
                             epoch
                         }
@@ -376,11 +383,13 @@ impl ModelListings {
             let Ok(key) = listing_key(&binary, &status) else {
                 return;
             };
-            let epoch = match cached
-                .borrow_mut()
-                .plan(&key, ListingRead::Ordinary, clock.now_ms())
-            {
-                ListingPlan::Cached(_) => return,
+            let epoch = match cached.borrow_mut().plan(
+                &key,
+                generation,
+                ListingRead::Ordinary,
+                clock.now_ms(),
+            ) {
+                ListingPlan::Cached(_) | ListingPlan::Uncached => return,
                 ListingPlan::Revalidate { epoch, .. } | ListingPlan::Refresh(epoch) => epoch,
             };
             drop(start_refresh(
