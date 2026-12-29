@@ -1,21 +1,22 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import * as m from '$lib/paraglide/messages.js';
+	import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '$lib/components/ui/dropdown-menu';
 	import ChatScriptIcon from './ChatScriptIcon.svelte';
-	import { chatScriptTone, type ChatScriptPickerChoice } from './chat-script-picker';
+	import type { ChatScriptPickerChoice } from './chat-script-picker';
 	import { chatScriptChoiceDescription, chatScriptChoiceLabel } from './chat-script-picker-labels';
 
 	let {
 		selected,
+		menu = false,
 		disabled = false,
-		limitsAvailable = true,
-		presetsRequireLimits = true,
+		canSelect,
 		onSelect,
 	}: {
 		selected: ChatScriptPickerChoice;
+		menu?: boolean;
 		disabled?: boolean;
-		limitsAvailable?: boolean;
-		presetsRequireLimits?: boolean;
+		canSelect: (choice: ChatScriptPickerChoice) => boolean;
 		onSelect: (choice: ChatScriptPickerChoice) => void;
 	} = $props();
 
@@ -29,30 +30,51 @@
 	];
 </script>
 
-<div class="grid gap-1" role="group" aria-label={m.chat_script_picker_label()}>
+{#snippet option(choice: ChatScriptPickerChoice)}
+	<ChatScriptIcon {choice} class="mt-0.5 size-4 shrink-0" />
+	<span class="min-w-0 flex-1">
+		<span class="block text-sm font-medium">{chatScriptChoiceLabel(choice)}</span>
+		<span class="block text-xs wrap-anywhere text-muted-foreground">
+			{chatScriptChoiceDescription(choice)}
+		</span>
+	</span>
+{/snippet}
+
+{#snippet items()}
 	{#each choices as choice (choice)}
 		{@const active = selected === choice}
-		{@const requiresLimits = presetsRequireLimits ? choice !== 'executor' && choice !== 'off' : choice === 'custom'}
-		<button
-			type="button"
-			class="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 {active
-				? 'bg-accent/60'
-				: ''}"
-			aria-pressed={active}
-			data-script-permission-choice={choice}
-			disabled={disabled || (requiresLimits && !limitsAvailable)}
-			onclick={() => onSelect(choice)}
-		>
-			<span class="grid size-8 shrink-0 place-items-center rounded-md {chatScriptTone[choice]}">
-				<ChatScriptIcon {choice} />
-			</span>
-			<span class="min-w-0 flex-1">
-				<span class="block text-sm font-medium">{chatScriptChoiceLabel(choice)}</span>
-				<span class="block text-xs wrap-anywhere text-muted-foreground">
-					{chatScriptChoiceDescription(choice)}
-				</span>
-			</span>
-			{#if active}<Check class="size-4 shrink-0 text-foreground" aria-hidden="true" />{/if}
-		</button>
+		{#if menu}
+			<DropdownMenuRadioItem
+				value={choice}
+				class="items-start"
+				data-script-permission-choice={choice}
+				disabled={disabled || !canSelect(choice)}
+				onSelect={() => onSelect(choice)}
+			>
+				{@render option(choice)}
+			</DropdownMenuRadioItem>
+		{:else}
+			<button
+				type="button"
+				class="relative flex min-h-12 w-full min-w-0 items-start gap-2 rounded-(--menu-item-radius) py-2 ps-2 pe-8 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 {active
+					? 'bg-accent/60'
+					: ''}"
+				aria-pressed={active}
+				data-script-permission-choice={choice}
+				disabled={disabled || !canSelect(choice)}
+				onclick={() => onSelect(choice)}
+			>
+				{@render option(choice)}
+				{#if active}<Check class="absolute end-2 mt-0.5 size-4" aria-hidden="true" />{/if}
+			</button>
+		{/if}
 	{/each}
-</div>
+{/snippet}
+
+{#if menu}
+	<DropdownMenuRadioGroup value={selected}>{@render items()}</DropdownMenuRadioGroup>
+{:else}
+	<div class="grid gap-1" role="group" aria-label={m.chat_script_picker_label()}>
+		{@render items()}
+	</div>
+{/if}

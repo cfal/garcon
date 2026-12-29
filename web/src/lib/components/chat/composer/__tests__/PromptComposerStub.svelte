@@ -28,10 +28,9 @@
 	<div data-testid="composer-script-error">{scriptPermission.error ?? ''}</div>
 	<button
 		type="button"
-		data-testid="composer-script-refresh"
-		disabled={scriptPermission.busy}
-		onclick={() => scriptPermission?.onRefresh?.()}
-	>Refresh Script policy</button>
+		disabled={scriptPermission.busy || !scriptPermission.onRetryLimits}
+		onclick={() => scriptPermission?.onRetryLimits?.()}
+	>Retry Script policy</button>
 	<button
 		type="button"
 		data-testid="composer-script-open"
