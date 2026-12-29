@@ -214,6 +214,14 @@ impl FxProbes {
         self.is_current_binary(binary) && self.status_generation.get() == generation
     }
 
+    pub(crate) fn current_cached_status(&self, binary: &str) -> Option<FxStatus> {
+        self.status_cache
+            .borrow()
+            .as_ref()
+            .filter(|cached| cached.binary == binary)
+            .map(|cached| cached.status.clone())
+    }
+
     pub(crate) async fn version_checked_binary(
         &self,
         signal: Option<&CancellationToken>,

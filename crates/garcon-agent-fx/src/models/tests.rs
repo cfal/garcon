@@ -701,6 +701,32 @@ mod unix_tests {
                 assert_eq!(background.await.unwrap()[0].value, "pre-confirmation");
                 assert_eq!(fx.value(ListingRead::Strict).await, "confirmed");
                 assert_eq!(fx.models.calls.get(), 3);
+
+                let switched = Fixture::new(
+                    vec![test_status("a"), test_status("b"), test_status("a")],
+                    vec![one_model("b-live"), one_model("a-fresh")],
+                );
+                switched.status.hold_next();
+                let confirm = tokio::task::spawn_local({
+                    let listings = switched.listings.clone();
+                    async move {
+                        listings
+                            .list(ListingRead::NativeConfirmation, &CancellationToken::new())
+                            .await
+                    }
+                });
+                switched.status.started().await;
+                assert!(
+                    FxAuth(switched.listings.probes.clone())
+                        .status(CancellationToken::new())
+                        .await
+                        .unwrap()
+                        .authenticated
+                );
+                switched.status.release_next();
+                assert_eq!(confirm.await.unwrap().unwrap()[0].value, "b-live");
+                assert_eq!(switched.value(ListingRead::Strict).await, "a-fresh");
+                assert_eq!(switched.models.calls.get(), 2);
             })
             .await;
     }

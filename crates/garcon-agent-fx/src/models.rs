@@ -297,6 +297,18 @@ impl ModelListings {
             return self.run_uncached(signal).await;
         }
         let key = listing_key(&snapshot.binary, &snapshot.status)?;
+        if !self
+            .probes
+            .is_current_status(&snapshot.binary, snapshot.generation)
+            && self
+                .probes
+                .current_cached_status(&snapshot.binary)
+                .is_some_and(|current| {
+                    listing_key(&snapshot.binary, &current).ok().as_deref() != Some(key.as_str())
+                })
+        {
+            return self.run_uncached(signal).await;
+        }
         let plan =
             self.cached
                 .borrow_mut()
